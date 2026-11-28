@@ -989,9 +989,20 @@ def test_a_cache_without_the_tax_table_prices_no_return():
             _line_16(case, law)
 
 
+def test_an_amount_at_the_ceiling_by_subtraction_needs_no_rows():
+    # QDCG line 5 is 138,483.99 - 19,531.77 - 18,952.22 = $100,000 exactly,
+    # 99,999.99999999999 in floats. A cache holding only the ceiling prices it
+    # with the Tax Computation Worksheet rather than refusing it as a table
+    # amount: line 22 $16,914, line 18 38,483.99 x 15% = 5,772.60, line 23
+    # $22,686.60, against line 24's $138,483.99 x 24% - $7,153 = $26,083.16.
+    ctx = RB._Context(_ty2025_law()["federal"]["filing_statuses"]["single"]["brackets"], (48350, 533400),
+                      19531.77, 18952.22, tax_table={"max_taxable_income": 100000})
+    assert RB._tax(lambda field: {"line_15_taxable_income": 138483.99}[field], ctx) == 22686.60
+
+
 def test_a_pinned_row_the_cached_brackets_do_not_give_refuses():
     law = _ty2025_law()
-    law["federal"]["tax_table"]["pinned_rows"][3]["single"] = 3364
+    next(row for row in law["federal"]["tax_table"]["pinned_rows"] if row["at_least"] == 30000)["single"] = 3364
     with pytest.raises(RB.Unpriceable, match="30,000-30,050 row reads 3,364 for single"):
         _line_16(_ordinary_return(150000), law)
     # A joint filer's column is its own.

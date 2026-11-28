@@ -96,7 +96,7 @@ def _write_cache(tmp_path, year, sdi_wage_limit="omit"):
     data = {
         "tax_year": year,
         "_meta": {"fetched": datetime.now().isoformat()},
-        "federal": {"fbar_threshold": 10000, "amt": {"exemption": {"single": 88100, "mfj": 137000, "mfs": 68500}, "phaseout_start": {"single": 626350, "mfj": 1252700, "mfs": 626350}, "rate_28_breakpoint": 239100}},
+        "federal": {"fbar_threshold": 10000, "tax_table": {"max_taxable_income": 100000}, "amt": {"exemption": {"single": 88100, "mfj": 137000, "mfs": 68500}, "phaseout_start": {"single": 626350, "mfj": 1252700, "mfs": 626350}, "rate_28_breakpoint": 239100}},
         "state": state,
         "exchange_rates": {"EUR": 1.08},
     }
@@ -154,7 +154,7 @@ def test_empty_underpayment_rates_not_flagged(tmp_path):
     data = {
         "tax_year": 2025,
         "_meta": {"fetched": datetime.now().isoformat()},
-        "federal": {"fbar_threshold": 10000, "underpayment_rates": [], "amt": {"exemption": {"single": 88100, "mfj": 137000, "mfs": 68500}, "phaseout_start": {"single": 626350, "mfj": 1252700, "mfs": 626350}, "rate_28_breakpoint": 239100}},
+        "federal": {"fbar_threshold": 10000, "underpayment_rates": [], "tax_table": {"max_taxable_income": 100000}, "amt": {"exemption": {"single": 88100, "mfj": 137000, "mfs": 68500}, "phaseout_start": {"single": 626350, "mfj": 1252700, "mfs": 626350}, "rate_28_breakpoint": 239100}},
         "state": {"name": "California", "type": "graduated_income",
                   "sdi_rate": 0.012,
                   "exemption_phaseout": _ca_synthetic_exemption_phaseout(),
@@ -425,6 +425,7 @@ def test_freshness_unpinned_is_advisory_not_status_flip(tmp_path):
         "_meta": {"fetched": datetime.now().isoformat()},
         "federal": {
             "fbar_threshold": 10000,
+            "tax_table": {"max_taxable_income": 100000},
             "filing_statuses": {"single": {"standard_deduction": 15000,
                                            "brackets": [{"rate": 0.10, "min": 0,
                                                          "max": None}]}},
@@ -577,6 +578,7 @@ class TestFlFreshness:
             "tax_year": 2025,
             "federal": {
                 "fbar_threshold": 10000,
+                "tax_table": {"max_taxable_income": 100000},
                 "amt": {
                     "exemption": {"single": 88100, "mfj": 137000,
                                   "mfs": 68500},

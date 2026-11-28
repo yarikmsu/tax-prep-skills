@@ -82,16 +82,21 @@ def _medicare_figures(status: str) -> set[str]:
 def _tax_table_figures(result: dict, law: dict) -> set[str]:
     """The Tax Table keys line 16 reads. Every return needs the ceiling: it is
     what decides between the table and the Tax Computation Worksheet. The rows
-    are needed when line 15 less the qualified dividends and net long-term
-    gain, the smallest amount any line 16 worksheet prices, is below it, and
-    whenever that cannot be read."""
+    are needed when line 15 less the qualified dividends and net capital gain,
+    the smallest amount any line 16 worksheet prices, is below it, and
+    whenever that cannot be read. The gain is Schedule D lines 7 and 15 netted
+    by `net_capital_gains`, as `return_builder` nets them, so the gate asks
+    for exactly the rows the builder would price."""
+    from agents.lib.tax_computations import net_capital_gains
+
     form = result.get("form_1040") or {}
     fields = {"federal.tax_table.max_taxable_income"}
     ceiling = cache._get_path(law, "federal.tax_table.max_taxable_income")
     amounts = (form.get("line_15_taxable_income"), form.get("line_3a_qualified_dividends", 0),
+               cache._get_path(result, "schedule_d.part_i_short_term.line_7_net_short_term") or 0,
                cache._get_path(result, "schedule_d.part_ii_long_term.line_15_net_long_term") or 0)
     if not cache._is_number(ceiling) or not all(cache._is_number(a) for a in amounts) \
-            or amounts[0] - amounts[1] - max(0, amounts[2]) < ceiling:
+            or round(amounts[0] - amounts[1] - max(0.0, net_capital_gains(amounts[2], amounts[3])[0]), 2) < ceiling:
         fields.update({"federal.tax_table.row_segments", "federal.tax_table.pinned_rows"})
     return fields
 

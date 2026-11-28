@@ -29,7 +29,8 @@ STATUSES = ("single", "mfj", "mfs", "hoh", "qss")
 # rows $5 wide from 0, $10 from $5, $25 from $25 and $50 from $3,000 to the
 # $100,000 ceiling. Each pinned row is copied from the printed table, all four
 # columns (single, married filing jointly, married filing separately, head of
-# household), one in every run of rows and the $30,000 row among them.
+# household): the first and last row of every run of rows, the table's last
+# row among them, and three across the range, $30,000 included.
 TY2025_TAX_TABLE = {
     "max_taxable_income": 100000,
     "row_segments": [
@@ -40,8 +41,11 @@ TY2025_TAX_TABLE = {
     ],
     "pinned_rows": [
         {"at_least": 0, "less_than": 5, "single": 0, "mfj": 0, "mfs": 0, "hoh": 0},
+        {"at_least": 5, "less_than": 15, "single": 1, "mfj": 1, "mfs": 1, "hoh": 1},
         {"at_least": 15, "less_than": 25, "single": 2, "mfj": 2, "mfs": 2, "hoh": 2},
+        {"at_least": 25, "less_than": 50, "single": 4, "mfj": 4, "mfs": 4, "hoh": 4},
         {"at_least": 2975, "less_than": 3000, "single": 299, "mfj": 299, "mfs": 299, "hoh": 299},
+        {"at_least": 3000, "less_than": 3050, "single": 303, "mfj": 303, "mfs": 303, "hoh": 303},
         {"at_least": 30000, "less_than": 30050, "single": 3365, "mfj": 3126, "mfs": 3365, "hoh": 3263},
         {"at_least": 64850, "less_than": 64900, "single": 9187, "mfj": 7308, "mfs": 9187, "hoh": 7448},
         {"at_least": 96950, "less_than": 97000, "single": 16249, "mfj": 11163, "mfs": 16249, "hoh": 14510},

@@ -282,11 +282,17 @@ def check_tax_table(tax_table, brackets_by_column: "dict | None" = None, *,
     `tax_law_fetcher` runs at fetch and `return_builder` at use.
 
     The ceiling is a positive whole dollar and the segments run from 0 up to
-    it. Every pinned row is a row of the segments, every segment holds one
-    (the narrow bottom rows included), and every column `brackets_by_column`
-    has brackets for prices each pinned row as printed. That last check is the
-    one that catches a wrong width, a wrong segment or another year's brackets:
-    each alone still produces plausible whole dollars.
+    it. Every pinned row is a row of the segments, the first and the last row
+    of every segment are pinned (the narrow bottom rows included), and every
+    column `brackets_by_column` has brackets for prices each pinned row as
+    printed. The price check catches another year's brackets and a misread
+    width inside a pinned run: each alone still yields plausible whole
+    dollars. The end-row rule is what reaches a segment boundary: moved, it
+    asks for a row at the moved floor or ceiling that the printed table does
+    not print, so the fetch cannot copy one. The ceiling itself it cannot
+    prove: a misread ceiling ends a segment on a row the table also prints,
+    so the ceiling is read off the line 16 instructions and the table's last
+    row, both of which `/tax-setup` records.
 
     `complete` is False at fetch, which writes the block a key at a time, so a
     key not yet written is checked when it arrives. At use, rows that are there
@@ -314,11 +320,14 @@ def check_tax_table(tax_table, brackets_by_column: "dict | None" = None, *,
                 or row["less_than"] - row["at_least"] != segments[at][2]:
             raise ValueError(f"{_TAX_TABLE}.pinned_rows: {row['at_least']:,}-{row['less_than']:,} is not a row "
                              "of the cached row segments")
-        pinned.add(at)
-    for at, (over, top, width) in enumerate(segments):
-        if at not in pinned:
-            raise ValueError(f"{_TAX_TABLE}.pinned_rows pins no row of the {width:,}-wide segment from "
-                             f"{over:,} to {top:,}; pin one printed row of every segment")
+        pinned.add((row["at_least"], row["less_than"]))
+    for over, top, width in segments:
+        for low, high in ((over, over + width), (top - width, top)):
+            if (low, high) not in pinned:
+                raise ValueError(f"{_TAX_TABLE}.pinned_rows does not pin the {low:,}-{high:,} row, which "
+                                 f"{'opens' if low == over else 'closes'} the {width:,}-wide segment from "
+                                 f"{over:,} to {top:,}; pin the first and the last printed row of every "
+                                 "segment")
     for column, brackets in (brackets_by_column or {}).items():
         if not brackets:
             continue
@@ -354,6 +363,11 @@ def compute_regular_tax(taxable_income: float, brackets: list[dict],
     if (taxable_income is None or isinstance(taxable_income, bool)
             or not math.isfinite(taxable_income) or taxable_income < 0):
         raise ValueError(f"taxable_income must be a finite nonnegative amount, got {taxable_income!r}")
+    # The worksheets reach their amounts by subtraction (QDCG line 5, Schedule
+    # D line 21), and a float difference of amounts in cents can land a hair
+    # under a row floor or the ceiling (31,000 as 30,999.999999999996). Read
+    # at the cent, the amount the form carries, it finds its own row.
+    taxable_income = round(taxable_income, 2)
     check_tax_table(tax_table, complete=False)
     ceiling = tax_table.get("max_taxable_income")
     if ceiling is None:

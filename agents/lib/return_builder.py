@@ -429,6 +429,7 @@ def _require_table_rows(amount: float, ctx: "_Context") -> None:
     over-state the filed figure as readily as under-state it."""
     table = ctx.tax_table or {}
     ceiling = table.get("max_taxable_income")
+    amount = round(amount, 2)  # at the cent, as `compute_regular_tax` reads it
     if ceiling is None or (amount < ceiling and not table.get("row_segments")):
         raise Unpriceable(
             f"Form 1040 line 16 prices {amount:,.2f} with the Tax Table, which applies below "

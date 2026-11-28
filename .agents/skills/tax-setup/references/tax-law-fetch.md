@@ -66,8 +66,10 @@ covered year; part-year deductions, tax and AMT use these annual inputs.
   floor "but less than" its ceiling, from 0 up to the ceiling, including the
   narrower rows at the bottom of the table. Then copy `pinned_rows` from the
   printed table: `{at_least, less_than, single, mfj, mfs, hoh}`, all four
-  columns in whole dollars, at least one row from every segment and a few
-  across the range. Write the
+  columns in whole dollars: the first and the last row of every segment, so
+  the table's very last row (the one just above its "or over" line) among
+  them, and a few across the range. A boundary read in the wrong place asks
+  for a row the table does not print: stop and re-read it. Write the
   brackets first: `set` refuses a pinned row the cached segments and brackets
   do not reproduce, column by column, which is how a misread width or another
   year's brackets is caught at fetch. Never carry the rows over from another

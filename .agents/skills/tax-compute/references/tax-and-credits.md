@@ -180,7 +180,11 @@ only at line 15 leaves AGI pre-PFIC and those items understated:
 
 **6b. Compute the QDCG/bracket regular tax on the AUGMENTED line 15** (which already
 includes the PFIC ordinary income from 6a, and AGI/MAGI-dependent items already
-recomputed) → this is `form_8621_pfic.line_16_regular_tax`, and it is ALSO
+recomputed), passing `tax_table=federal.tax_table` to `compute_qdcg_tax`, or calling
+`compute_regular_tax(line_15, brackets, federal.tax_table)` when there is no
+preferential income, so it is the Tax Table below its ceiling as Form 1040 requires;
+the builder records this return out of scope and does not price it for you
+→ this is `form_8621_pfic.line_16_regular_tax`, and it is ALSO
 `form_1040.line_16_tax` **unchanged**: the §1291 deferred-tax/interest add-on does
 NOT go on line 16. Then finish the return NORMALLY through the nonrefundable credits
 (line 22) and the Schedule 2 Part II other taxes (line 23) to get the counterfactual

@@ -133,6 +133,8 @@ def _complete_federal_ty2026_tax_law():
     fed["amt"]["exemption"] = {"single": 90400, "mfj": 140600, "mfs": 70300}
     fed["amt"]["phaseout_start"] = {"single": 639300, "mfj": 1278700, "mfs": 639300}
     fed["amt"]["rate_28_breakpoint"] = 244600
+    # Every return's line 16 needs the Tax Table ceiling (AA121).
+    fed["tax_table"] = {"max_taxable_income": 100000}
     tl["exchange_rates"] = {"EUR": 1.08}
     return tl
 

@@ -42,8 +42,18 @@ P1040 = "https://www.irs.gov/pub/irs-prior/p1040--2025.pdf"
 NOW = datetime(2026, 2, 1, 12, 0, 0)
 
 
+# The pinned $30,000-$30,050 row, which the cases below misread one field at a time.
+ROW_30000 = next(i for i, row in enumerate(TY2025_TAX_TABLE["pinned_rows"]) if row["at_least"] == 30000)
+
+
 def _table():
     return copy.deepcopy(TY2025_TAX_TABLE)
+
+
+def _without(*floors):
+    """The printed table with the pinned rows starting at `floors` dropped."""
+    return dict(_table(), pinned_rows=[row for row in TY2025_TAX_TABLE["pinned_rows"]
+                                       if row["at_least"] not in floors])
 
 
 def test_the_30000_single_row_is_3365():
@@ -139,6 +149,46 @@ def test_planning_keeps_exact_brackets():
     assert compute_qdcg_tax(30000, 0, 0, SINGLE, 48350, 533400)["final_tax"] == 3361.50
 
 
+def test_an_amount_reached_by_subtraction_finds_its_own_row():
+    # QDCG line 5 is 54,716.06 - (2,432.66 + 21,283.40) = 31,000 exactly, but
+    # the float difference is 30,999.999999999996. Read at the cent, line 22 is
+    # row $31,000-$31,050 ($3,485), not $30,950-$31,000 ($3,479).
+    assert compute_qdcg_tax(54716.06, 2432.66, 21283.40, SINGLE, 48350, 533400,
+                            tax_table=_table())["ordinary_tax"] == 3485
+    # Schedule D Tax Worksheet line 21 is line 14: 96,830.58 less line 13
+    # (19,059.31 + 19,681.04 - 1,359.77 = 37,380.58) = 59,450 exactly. Line 44
+    # is row $59,450-$59,500 ($7,999), not $59,400-$59,450 ($7,988).
+    worksheet = compute_schedule_d_tax_worksheet(
+        96830.58, 19059.31, 19681.04, 19681.04, 0, 1359.77, SINGLE, 48350, 533400,
+        form_4952_line_4g=0, form_4952_line_4e=0, tax_table=_table())
+    assert (worksheet["line_21"], worksheet["line_44"]) == (59450, 7999)
+    # Line 5 exactly $100,000 (152,766.83 - 26,450.37 - 26,316.46) is the Tax
+    # Computation Worksheet, $16,914, not the last row's $16,909. Line 18
+    # 52,766.83 x 15% = 7,915.02; line 24 is $152,766.83 x 24% - $7,153 =
+    # $29,511.04; line 25 $24,829.02.
+    at_ceiling = compute_qdcg_tax(152766.83, 26450.37, 26316.46, SINGLE, 48350, 533400, tax_table=_table())
+    assert (at_ceiling["ordinary_tax"], at_ceiling["final_tax"]) == (16914, 24829.02)
+
+
+def test_a_moved_boundary_or_a_cut_ceiling_needs_a_row_the_table_does_not_print():
+    # The $25 rows end at $3,000. Moved to $3,500, the printed $3,000-$3,050
+    # pin is no row of the cached segments, and the $3,475-$3,500 row the
+    # moved run would close is not printed.
+    moved = _table()
+    moved["row_segments"][2]["not_over"] = moved["row_segments"][3]["over"] = 3500
+    with pytest.raises(ValueError, match="3,000-3,050 is not a row"):
+        check_tax_table(moved, {"single": SINGLE})
+    # A ceiling misread as $50,000 with the segments cut to it and the pins
+    # above it dropped: the run now closes on $49,950-$50,000, which must be
+    # pinned. That row IS printed, so this catches a fetch that keeps only
+    # the pins it has; reading the table's last row is what catches the rest.
+    cut = _table()
+    cut["max_taxable_income"] = cut["row_segments"][3]["not_over"] = 50000
+    cut["pinned_rows"] = [row for row in cut["pinned_rows"] if row["less_than"] <= 50000]
+    with pytest.raises(ValueError, match="49,950-50,000 row, which closes"):
+        check_tax_table(cut, {"single": SINGLE})
+
+
 def test_rows_below_the_ceiling_refuse_without_their_segments():
     with pytest.raises(ValueError, match="row_segments is not fetched"):
         compute_regular_tax(30000, SINGLE, {"max_taxable_income": 100000})
@@ -168,13 +218,16 @@ def _broken(path, value):
     (_broken(["row_segments", 2, "row_width"], 30), "whole rows of 30"),
     (_broken(["row_segments", 3, "not_over"], 99950), "end at 99,950"),
     (_broken(["row_segments", 1], {"over": 5, "not_over": 25}), "exactly"),
-    (_broken(["pinned_rows", 3, "at_least"], 30010), "not a row"),
-    (_broken(["pinned_rows", 3, "less_than"], 30100), "not a row"),
-    (_broken(["pinned_rows", 3, "single"], 3364.5), "whole-dollar"),
-    (_broken(["pinned_rows", 3, "hoh"], None), "whole-dollar"),
+    (_broken(["pinned_rows", ROW_30000, "at_least"], 30010), "not a row"),
+    (_broken(["pinned_rows", ROW_30000, "less_than"], 30100), "not a row"),
+    (_broken(["pinned_rows", ROW_30000, "single"], 3364.5), "whole-dollar"),
+    (_broken(["pinned_rows", ROW_30000, "hoh"], None), "whole-dollar"),
     (_broken(["pinned_rows", 1], {"at_least": 15, "less_than": 25, "single": 2}), "exactly"),
-    (_broken(["pinned_rows"], TY2025_TAX_TABLE["pinned_rows"][:1] + TY2025_TAX_TABLE["pinned_rows"][2:]),
-     "10-wide segment from 5 to 25"),
+    (_without(5), "5-15 row, which opens the 10-wide segment from 5 to 25"),
+    (_without(15), "15-25 row, which closes the 10-wide segment from 5 to 25"),
+    (_without(2975), "2,975-3,000 row, which closes the 25-wide segment"),
+    (_without(3000), "3,000-3,050 row, which opens the 50-wide segment"),
+    (_without(99950), "99,950-100,000 row, which closes the 50-wide segment"),
     (_broken(["pinned_rows"], TY2025_TAX_TABLE["pinned_rows"][::-1]), "above the one before"),
 ])
 def test_the_block_is_validated_at_the_boundary(table, message):
@@ -185,7 +238,7 @@ def test_the_block_is_validated_at_the_boundary(table, message):
 def test_a_pinned_row_the_brackets_do_not_give_is_refused():
     # Another year's brackets, or a misread row, still yield whole dollars;
     # only the printed row catches it. TY2025 single read with MFJ brackets.
-    table = _broken(["pinned_rows", 3, "single"], 3364)
+    table = _broken(["pinned_rows", ROW_30000, "single"], 3364)
     with pytest.raises(ValueError, match="30,000-30,050 row reads 3,364 for single.*give 3,365"):
         check_tax_table(table, {"single": SINGLE})
     with pytest.raises(ValueError, match="for single"):
@@ -217,7 +270,7 @@ def test_the_cache_writer_holds_the_pinned_rows_to_the_brackets(tmp_path):
     _cache(tmp_path)
     _set(tmp_path, "federal.filing_statuses.single.brackets", SINGLE)
     with pytest.raises(F.TaxLawSetError, match="for single"):
-        _set(tmp_path, "federal.tax_table", _broken(["pinned_rows", 3, "single"], 3364))
+        _set(tmp_path, "federal.tax_table", _broken(["pinned_rows", ROW_30000, "single"], 3364))
     _set(tmp_path, "federal.tax_table", _table())
     assert _read(tmp_path)["federal"]["tax_table"] == TY2025_TAX_TABLE
     # Brackets written after the table are held to it too.
@@ -278,3 +331,46 @@ def test_the_filing_gate_requires_the_ceiling_always_and_the_rows_below_it(line_
     assert applicable_law._tax_table_figures(result, law) == expected
     # Without the ceiling nothing can be ruled out.
     assert "federal.tax_table.row_segments" in applicable_law._tax_table_figures(result, {})
+
+
+def test_the_filing_gate_nets_schedule_d_as_the_builder_does():
+    # $150,000 taxable, a $60,000 long-term gain and a $20,000 short-term loss:
+    # the worksheets take the smaller of Schedule D lines 15 and 16, $40,000,
+    # so the smallest amount priced is $110,000 and no row is needed. Raw line
+    # 15 would have put it at $90,000 and asked for rows the return never reads.
+    result = {"form_1040": {"line_15_taxable_income": 150000, "line_3a_qualified_dividends": 0},
+              "schedule_d": {"part_i_short_term": {"line_7_net_short_term": -20000},
+                             "part_ii_long_term": {"line_15_net_long_term": 60000}}}
+    law = {"federal": {"tax_table": {"max_taxable_income": 100000}}}
+    assert applicable_law._tax_table_figures(result, law) == {"federal.tax_table.max_taxable_income"}
+    # With no loss the worksheet subtracts the whole $60,000: $90,000, a row.
+    result["schedule_d"]["part_i_short_term"]["line_7_net_short_term"] = 0
+    assert "federal.tax_table.row_segments" in applicable_law._tax_table_figures(result, law)
+    # Exactly $100,000 left by subtraction in floats (99,999.99999999999) is
+    # read at the cent, as the builder reads it: the worksheet, no rows.
+    result = {"form_1040": {"line_15_taxable_income": 138483.99, "line_3a_qualified_dividends": 19531.77},
+              "schedule_d": {"part_ii_long_term": {"line_15_net_long_term": 18952.22}}}
+    assert applicable_law._tax_table_figures(result, law) == {"federal.tax_table.max_taxable_income"}
+
+
+def test_the_freshness_check_names_a_missing_ceiling(tmp_path):
+    # Every return's line 16 needs the ceiling, and the seed has no block.
+    _cache(tmp_path)
+    ceiling = "federal.tax_table.max_taxable_income"
+    assert ceiling in F.check_freshness(2025, str(tmp_path))["null_fields"]
+    _set(tmp_path, "federal.tax_table.row_segments", TY2025_TAX_TABLE["row_segments"])
+    assert ceiling in F.check_freshness(2025, str(tmp_path))["null_fields"]
+    _set(tmp_path, "federal.tax_table.max_taxable_income", 100000)
+    fresh = F.check_freshness(2025, str(tmp_path))["null_fields"]
+    assert not any("tax_table" in field for field in fresh), fresh
+
+
+def test_the_pfic_step_and_the_credit_limit_name_the_table():
+    # A PFIC return is out of the builder's scope, so the skill's step 6b
+    # prices line 16 by hand and must pass the table itself.
+    from agents.lib.tax_computations.federal import international
+
+    text = (REPO / ".agents/skills/tax-compute/references/tax-and-credits.md").read_text(encoding="utf-8")
+    step = text[text.index("**6b."):text.index("**6c.")]
+    assert "tax_table=federal.tax_table" in step and "compute_regular_tax" in step
+    assert "Tax Table" in international.regular_tax_for_credit.__doc__

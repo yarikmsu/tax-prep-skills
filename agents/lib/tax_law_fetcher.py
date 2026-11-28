@@ -1612,10 +1612,10 @@ def check_freshness(year: int, workspace: str = ".") -> dict:
                     continue
                 if k == "sdi_wage_limit" and v is None and _sdi_null_is_valid:
                     continue
-                # The return builder and the filing gate require the ceiling
-                # for every return and the rows below it, per return; an
-                # unwritten key of this opt-in block is not a cache-wide gap.
-                if path == "federal.tax_table" and (v is None or v == []):
+                # Every return's line 16 needs the ceiling, so a null one is a
+                # gap. The rows are needed only by a return below it, which
+                # the return builder and the filing gate ask per return.
+                if path == "federal.tax_table" and k != "max_taxable_income" and (v is None or v == []):
                     continue
                 # underpayment_rates may legitimately stay empty: a
                 # withholding-only taxpayer never needs the §6621 timeline,
@@ -1719,6 +1719,14 @@ def check_freshness(year: int, workspace: str = ".") -> dict:
                     _walk(item, f"{path}[{i}]")
 
     _walk(data)
+
+    # The walker sees only present keys, and `federal.tax_table` is opt-in, so
+    # the seed (which the freshness auditor's replay is pinned to) carries none.
+    # The return builder refuses every return without its ceiling, so an absent
+    # block reads as the gap it is.
+    federal_block = data.get("federal")
+    if isinstance(federal_block, dict) and not isinstance(federal_block.get("tax_table"), dict):
+        null_fields.append("federal.tax_table.max_taxable_income")
 
     # Inverse of the sdi_wage_limit null exception above: the walker only
     # visits PRESENT keys, so a pre-2024 CA cache created before the field
