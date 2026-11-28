@@ -201,6 +201,172 @@ def compute_bracket_tax(taxable_income: float, brackets: list[dict]) -> tuple[fl
     return round(total_tax, 2), breakdown
 
 
+# The federal Tax Table (Form 1040 instructions, line 16): below its fetched
+# ceiling Form 1040 prices an amount with the TABLE's row, and from the ceiling
+# up with the Tax Computation Worksheet. Each row prints the bracket tax at the
+# row's MIDPOINT rounded half up to the dollar ($30,000-$30,050 single is
+# $3,364.50 at $30,025, printed $3,365), so exact brackets sit up to a few
+# dollars either side of the filed figure. The worksheet is the brackets
+# restated as a rate less a subtraction, so above the ceiling exact brackets
+# ARE the form. The four printed columns; a qualifying surviving spouse reads
+# married filing jointly, as the table's footnote says.
+TAX_TABLE_COLUMNS = ("single", "mfj", "mfs", "hoh")
+_TAX_TABLE = "federal.tax_table"
+
+
+def _whole_dollars(value, where: str, *, positive: bool) -> int:
+    lowest = 1 if positive else 0
+    if (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
+            or value != int(value) or value < lowest):
+        kind = "positive" if positive else "nonnegative"
+        raise ValueError(f"{where} must be a {kind} whole-dollar amount, got {value!r}")
+    return int(value)
+
+
+def tax_table_segments(segments, where: str = f"{_TAX_TABLE}.row_segments") -> "list[tuple[int, int, int]]":
+    """The SHAPE of the Tax Table's row segments, as (over, not_over, width).
+
+    Each segment is a run of rows of one width, each row at least its floor
+    but less than its ceiling (`over` is the first row's floor, `not_over` the
+    last row's ceiling), the shape New York's tables use. They start at 0 and
+    follow each other with no gap or overlap, and each holds whole rows: the
+    bottom rows are narrower than the $50 the table settles into, and a width
+    that does not divide its segment is a misread one."""
+    if not isinstance(segments, list) or not segments:
+        raise ValueError(f"{where} must be a non-empty list of {{over, not_over, row_width}} segments")
+    out: "list[tuple[int, int, int]]" = []
+    for i, segment in enumerate(segments):
+        at = f"{where}[{i}]"
+        if not isinstance(segment, dict) or set(segment) != {"over", "not_over", "row_width"}:
+            raise ValueError(f"{at} must be exactly {{over, not_over, row_width}}")
+        over = _whole_dollars(segment["over"], f"{at}.over", positive=False)
+        not_over = _whole_dollars(segment["not_over"], f"{at}.not_over", positive=True)
+        width = _whole_dollars(segment["row_width"], f"{at}.row_width", positive=True)
+        expected = out[-1][1] if out else 0
+        if over != expected:
+            raise ValueError(f"{at}.over is {over:,} and must be {expected:,}: the segments run from 0 "
+                             "with no gap or overlap")
+        if not_over <= over or (not_over - over) % width:
+            raise ValueError(f"{at} must hold whole rows of {width:,}, and {over:,} to {not_over:,} does not")
+        out.append((over, not_over, width))
+    return out
+
+
+def tax_table_pins(pins, where: str = f"{_TAX_TABLE}.pinned_rows") -> "list[dict]":
+    """The SHAPE of the printed rows a cache pins: each row's `at_least` and
+    `less_than` and the tax in every column, whole dollars as printed, in
+    ascending order."""
+    if not isinstance(pins, list) or not pins:
+        raise ValueError(f"{where} must be a non-empty list of printed rows")
+    keys = {"at_least", "less_than", *TAX_TABLE_COLUMNS}
+    rows: "list[dict]" = []
+    for i, row in enumerate(pins):
+        at = f"{where}[{i}]"
+        if not isinstance(row, dict) or set(row) != keys:
+            raise ValueError(f"{at} must be exactly {sorted(keys)}: a printed row's floor and ceiling "
+                             "and the tax in each column")
+        low = _whole_dollars(row["at_least"], f"{at}.at_least", positive=False)
+        high = _whole_dollars(row["less_than"], f"{at}.less_than", positive=True)
+        if high <= low or (rows and low < rows[-1]["less_than"]):
+            raise ValueError(f"{at} must be a row above the one before it, at least {low:,} but less than "
+                             f"{high:,}")
+        rows.append({"at_least": low, "less_than": high,
+                     **{column: _whole_dollars(row[column], f"{at}.{column}", positive=False)
+                        for column in TAX_TABLE_COLUMNS}})
+    return rows
+
+
+def check_tax_table(tax_table, brackets_by_column: "dict | None" = None, *,
+                    complete: bool = True) -> None:
+    """Every rule `federal.tax_table` must meet: the one copy, which
+    `tax_law_fetcher` runs at fetch and `return_builder` at use.
+
+    The ceiling is a positive whole dollar and the segments run from 0 up to
+    it. Every pinned row is a row of the segments, every segment holds one
+    (the narrow bottom rows included), and every column `brackets_by_column`
+    has brackets for prices each pinned row as printed. That last check is the
+    one that catches a wrong width, a wrong segment or another year's brackets:
+    each alone still produces plausible whole dollars.
+
+    `complete` is False at fetch, which writes the block a key at a time, so a
+    key not yet written is checked when it arrives. At use, rows that are there
+    must all be there.
+    """
+    if not isinstance(tax_table, dict):
+        raise ValueError(f"{_TAX_TABLE} must be an object")
+    raw_ceiling = tax_table.get("max_taxable_income")
+    ceiling = None if raw_ceiling is None else _whole_dollars(
+        raw_ceiling, f"{_TAX_TABLE}.max_taxable_income", positive=True)
+    raw_segments, raw_pins = tax_table.get("row_segments"), tax_table.get("pinned_rows")
+    segments = tax_table_segments(raw_segments) if raw_segments else []
+    pins = tax_table_pins(raw_pins) if raw_pins else []
+    if complete and (ceiling is None or not segments or not pins):
+        raise ValueError(f"{_TAX_TABLE} needs max_taxable_income, row_segments and pinned_rows together")
+    if segments and ceiling is not None and segments[-1][1] != ceiling:
+        raise ValueError(f"{_TAX_TABLE}.row_segments end at {segments[-1][1]:,} and the table at its "
+                         f"ceiling, {ceiling:,}")
+    if not (segments and pins):
+        return
+    pinned = set()
+    for row in pins:
+        at = next((i for i, (over, top, _width) in enumerate(segments) if over <= row["at_least"] < top), None)
+        if at is None or (row["at_least"] - segments[at][0]) % segments[at][2] \
+                or row["less_than"] - row["at_least"] != segments[at][2]:
+            raise ValueError(f"{_TAX_TABLE}.pinned_rows: {row['at_least']:,}-{row['less_than']:,} is not a row "
+                             "of the cached row segments")
+        pinned.add(at)
+    for at, (over, top, width) in enumerate(segments):
+        if at not in pinned:
+            raise ValueError(f"{_TAX_TABLE}.pinned_rows pins no row of the {width:,}-wide segment from "
+                             f"{over:,} to {top:,}; pin one printed row of every segment")
+    for column, brackets in (brackets_by_column or {}).items():
+        if not brackets:
+            continue
+        for row in pins:
+            computed, _ = _table_row_tax(row["at_least"], raw_segments,
+                                         lambda midpoint: compute_bracket_tax(midpoint, brackets)[0], _TAX_TABLE)
+            if computed != row[column]:
+                raise ValueError(
+                    f"{_TAX_TABLE}.pinned_rows: the printed {row['at_least']:,}-{row['less_than']:,} row reads "
+                    f"{row[column]:,} for {column}, and the cached brackets and row segments give "
+                    f"{computed:,.0f}. One of them was read wrong or is another year's: re-fetch it.")
+
+
+def compute_regular_tax(taxable_income: float, brackets: list[dict],
+                        tax_table: "dict | None" = None) -> float:
+    """The tax on an amount as Form 1040 figures it: the Tax Table below
+    `federal.tax_table.max_taxable_income`, the Tax Computation Worksheet
+    (exact brackets) from it up.
+
+    `tax_table` None is exact brackets throughout, which is what planning
+    wants: a marginal answer with no $50 steps. Only `return_builder` passes
+    the fetched table, for the return as filed. Federal rates carry two
+    decimals and every midpoint is a whole or half dollar, so the bracket tax
+    at a midpoint is exact to the cent before it is rounded half up to the
+    dollar (New York's five-decimal City rates are why its table is not).
+
+    A table that does not cover the amount refuses: below the ceiling exact
+    brackets sit a dollar or more either side of the filed figure, the
+    over-stating side included, so they are never the fallback.
+    """
+    if tax_table is None:
+        return compute_bracket_tax(taxable_income, brackets)[0]
+    if (taxable_income is None or isinstance(taxable_income, bool)
+            or not math.isfinite(taxable_income) or taxable_income < 0):
+        raise ValueError(f"taxable_income must be a finite nonnegative amount, got {taxable_income!r}")
+    check_tax_table(tax_table, complete=False)
+    ceiling = tax_table.get("max_taxable_income")
+    if ceiling is None:
+        raise ValueError(f"{_TAX_TABLE}.max_taxable_income is not fetched, so the Tax Table and the Tax "
+                         "Computation Worksheet cannot be told apart. Run /tax-setup.")
+    if taxable_income >= ceiling:
+        return compute_bracket_tax(taxable_income, brackets)[0]
+    if not tax_table.get("row_segments"):
+        raise ValueError(f"{taxable_income:,.2f} is below the Tax Table ceiling of {ceiling:,}, and "
+                         f"{_TAX_TABLE}.row_segments is not fetched. Run /tax-setup.")
+    tax, _ = _table_row_tax(taxable_income, tax_table["row_segments"],
+                            lambda midpoint: compute_bracket_tax(midpoint, brackets)[0], _TAX_TABLE)
+    return tax
 
 
 def compute_qdcg_tax(
@@ -210,6 +376,8 @@ def compute_qdcg_tax(
     brackets: list[dict],
     cg_zero_limit: float,
     cg_fifteen_limit: float,
+    *,
+    tax_table: "dict | None" = None,
 ) -> dict:
     """Qualified Dividends and Capital Gain Tax Worksheet.
 
@@ -223,6 +391,11 @@ def compute_qdcg_tax(
         brackets: Ordinary income brackets.
         cg_zero_limit: 0% capital gains threshold for filing status.
         cg_fifteen_limit: 15% capital gains threshold for filing status.
+        tax_table: the fetched `federal.tax_table`, for the return as filed:
+            lines 22 and 24 each use the Tax Table when their own amount is
+            below its ceiling (`compute_regular_tax`). None, for planning, is
+            exact brackets on both. `ordinary_breakdown` stays the exact
+            bracket split either way.
 
     Returns:
         Dict with keys including:
@@ -253,8 +426,10 @@ def compute_qdcg_tax(
     # deductions must not be taxed. When qdcg <= taxable_income this is a no-op.
     qdcg_taxed = min(qdcg, max(0.0, taxable_income))
 
-    # Tax on ordinary income
+    # Tax on ordinary income (worksheet line 22)
     ordinary_tax, ordinary_breakdown = compute_bracket_tax(ordinary_income, brackets)
+    if tax_table is not None:
+        ordinary_tax = compute_regular_tax(ordinary_income, brackets, tax_table)
 
     # Tax on QDCG at preferential rates (on the capped amount)
     qdcg_in_zero = max(0, min(qdcg_taxed, cg_zero_limit - ordinary_income))
@@ -266,8 +441,8 @@ def compute_qdcg_tax(
 
     total_tax = ordinary_tax + qdcg_tax
 
-    # Compare with regular tax (use lower)
-    regular_tax, _ = compute_bracket_tax(taxable_income, brackets)
+    # Compare with regular tax (line 24; use lower)
+    regular_tax = compute_regular_tax(taxable_income, brackets, tax_table)
     final_tax = min(total_tax, regular_tax)
 
     return {
@@ -450,6 +625,7 @@ def compute_schedule_d_tax_worksheet(
     *,
     form_4952_line_4g: float,
     form_4952_line_4e: float,
+    tax_table: "dict | None" = None,
 ) -> dict:
     """The Schedule D Tax Worksheet, line by line (Schedule D instructions).
 
@@ -461,10 +637,12 @@ def compute_schedule_d_tax_worksheet(
     line 4e, or the smaller dotted-line amount beside it.
 
     Lines 15 and 26 are the cached 0%/15% limits and line 19 the top of the
-    brackets taxed below 25%. Lines 44 and 46 use the Tax Table below $100,000;
-    this prices them with exact brackets, as every line 16 here is priced until
-    AA121 ships the Tax Table. Returns `line_1`..`line_47` (None for a line the
-    worksheet skips) and `final_tax`, line 47, rounded to the cent.
+    brackets taxed below 25%. Lines 44 and 46 use the Tax Table when their own
+    amount (line 21, line 1) is below its ceiling and the Tax Computation
+    Worksheet from it up: `tax_table` is the fetched `federal.tax_table`, and
+    None prices both with exact brackets (`compute_regular_tax`). Returns
+    `line_1`..`line_47` (None for a line the worksheet skips) and `final_tax`,
+    line 47, rounded to the cent.
     """
     if cg_zero_limit is None or cg_fifteen_limit is None:
         raise ValueError("Capital gains rate thresholds not loaded from tax_law JSON. "
@@ -482,9 +660,9 @@ def compute_schedule_d_tax_worksheet(
     zero, fifteen = (_amount(cg_zero_limit, "zero_pct_limit"), _amount(cg_fifteen_limit, "fifteen_pct_limit"))
     _worksheet_lines_1_to_22(w, zero, income_taxed_below_25_percent(brackets))
     _worksheet_lines_23_to_43(w, fifteen, line_18, line_19)
-    w[44] = compute_bracket_tax(w[21], brackets)[0]
+    w[44] = compute_regular_tax(w[21], brackets, tax_table)
     w[45] = sum(w[n] or 0.0 for n in (31, 34, 40, 43)) + w[44]
-    w[46] = compute_bracket_tax(w[1], brackets)[0]
+    w[46] = compute_regular_tax(w[1], brackets, tax_table)
     w[47] = min(w[45], w[46])
     out: dict = {f"line_{n}": (None if value is None else round(value, 2)) for n, value in w.items()}
     out["final_tax"] = out["line_47"]
@@ -3848,6 +4026,7 @@ from agents.lib.tax_computations._shared import (  # noqa: F401
     _prorated_mortgage_interest,
     _sched_a_amount,
     _split_remainder_last,
+    _table_row_tax,
     _validated_withholding_list,
 )
 # The federal forms that have moved into `federal/`, re-exported under the

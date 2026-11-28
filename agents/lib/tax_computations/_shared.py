@@ -89,6 +89,48 @@ def _round_half_up(value: "float | Decimal", places: int = 0) -> Decimal:
     exact = value if isinstance(value, Decimal) else Decimal(repr(value))
     return exact.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
 
+def _table_row_tax(taxable_income: float, segments: list, tax_at,
+                   source: str) -> "tuple[float, dict]":
+    """One row of a published tax table: the jurisdiction's own tax at the
+    row's MIDPOINT, rounded half up to the dollar.
+
+    The row arithmetic and nothing else, shared by New York's State and City
+    tables and the federal Tax Table, which are built the same way. Which tax
+    the midpoint is priced with stays with the caller (`tax_at`), and so does
+    when the table applies: New York's published bases and recapture and the
+    federal ceiling are each jurisdiction's own law.
+
+    `segments` are the fetched `{over, not_over, row_width}` runs of rows, each
+    row at least its floor but less than its ceiling, as both tables print
+    them. Their widths differ at the bottom of each table, so a single width
+    would put a small return in the wrong row. Returns the dollar tax and the
+    row it came from.
+    """
+    for segment in segments:
+        upper = segment.get("not_over")
+        if taxable_income >= segment["over"] and (upper is None
+                                                  or taxable_income < upper):
+            width = segment.get("row_width")
+            if not width:
+                raise ValueError(
+                    f"the tax-table segment containing {taxable_income:,.2f} "
+                    "has no row_width, so its midpoint cannot be found")
+            offset = taxable_income - segment["over"]
+            row_floor = segment["over"] + (offset // width) * width
+            midpoint = row_floor + width / 2
+            tax = float(_round_half_up(tax_at(midpoint)))
+            return tax, {
+                "method": "tax table",
+                "row": f"{row_floor:,.0f} - {row_floor + width:,.0f}",
+                "midpoint": midpoint,
+                "tax": tax,
+            }
+    raise ValueError(
+        f"taxable income {taxable_income:,.2f} is in the tax-table region and "
+        "no fetched row segment covers it; the segments must span 0 up to "
+        f"{source}.max_taxable_income")
+
+
 def _split_remainder_last(shortfall: float, weights: "list[float]") -> "list[float]":
     """Split `shortfall` proportionally to `weights`, rounding remainder on
     the LAST entry carrying positive weight — so the column always sums to

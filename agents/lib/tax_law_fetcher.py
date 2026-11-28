@@ -32,7 +32,13 @@ from agents.lib.capabilities import (  # noqa: E402
 )
 from agents.lib.secure_fs import (  # noqa: E402
     atomic_write, first_non_finite, is_reparse_point)
-from agents.lib.tax_computations import FORM_8938_THRESHOLDS  # noqa: E402
+from agents.lib.tax_computations import (  # noqa: E402
+    FORM_8938_THRESHOLDS,
+    TAX_TABLE_COLUMNS,
+    check_tax_table,
+    tax_table_pins,
+    tax_table_segments,
+)
 from agents.lib.tax_computations.charitable import SUBSTANTIATION_LIMITS  # noqa: E402
 from agents.lib.tax_computations._shared import _STATE_NAME_TO_CODE  # noqa: E402
 from agents.lib.tax_computations.federal.rentals import (  # noqa: E402
@@ -1606,9 +1612,10 @@ def check_freshness(year: int, workspace: str = ".") -> dict:
                     continue
                 if k == "sdi_wage_limit" and v is None and _sdi_null_is_valid:
                     continue
-                # The return-specific filing gate requires this ceiling only
-                # when applying a reviewed Schedule D Tax Worksheet.
-                if path == "federal.tax_table" and k == "max_taxable_income" and v is None:
+                # The return builder and the filing gate require the ceiling
+                # for every return and the rows below it, per return; an
+                # unwritten key of this opt-in block is not a cache-wide gap.
+                if path == "federal.tax_table" and (v is None or v == []):
                     continue
                 # underpayment_rates may legitimately stay empty: a
                 # withholding-only taxpayer never needs the §6621 timeline,
@@ -2253,6 +2260,8 @@ _TABLE_VALIDATORS = (
     (re.compile(r"^ptet\.[A-Z]{2}\.schedule$"), "ptet_schedule"),
     (re.compile(r"^federal\.irmaa\.tiers\.(single|mfj|mfs)$"), "tiers"),
     (re.compile(r"^state\.(nyc_tax\.)?tax_table\.table_bases$"), "table_bases"),
+    (re.compile(r"^federal\.tax_table\.row_segments$"), "federal_table_segments"),
+    (re.compile(r"^federal\.tax_table\.pinned_rows$"), "federal_table_pins"),
     (_NC_CHILD_TABLE, "nc_child_deduction"),
 )
 # Leaves whose fetched value is an ISO calendar date, not a number. The seed is
@@ -2517,6 +2526,13 @@ def _check_table(kind: str, dotted: str, value, *, writing: bool = True,
             _ny_table_bases_entries(value, dotted)
         except ValueError as exc:
             raise TaxLawSetError(str(exc)) from None
+    elif kind in ("federal_table_segments", "federal_table_pins"):
+        # The shape is the engine's own check; the ceiling, the segments and
+        # the brackets are compared across the cache in `_sanity`.
+        try:
+            (tax_table_segments if kind == "federal_table_segments" else tax_table_pins)(value, dotted)
+        except ValueError as exc:
+            raise TaxLawSetError(str(exc)) from None
     elif kind == "nc_child_deduction":
         _check_nc_child_table(dotted, value)
     elif kind == "ptet_schedule":
@@ -2634,7 +2650,7 @@ def cache_schema(data: dict, year: int, *, requested_federal_block: str = "") ->
     seed = create_empty_tax_law(year)
     federal = data.get("federal")
     present = federal.keys() if isinstance(federal, dict) else ()
-    optional = {"tax_table": {"max_taxable_income": None},
+    optional = {"tax_table": {"max_taxable_income": None, "row_segments": [], "pinned_rows": []},
                 "charitable_substantiation": dict.fromkeys(SUBSTANTIATION_LIMITS)}
     for key, block in optional.items():
         if key in present or key == requested_federal_block:
@@ -2810,6 +2826,18 @@ def _sanity(data: dict) -> None:
             raise TaxLawSetError(
                 f"{left} ({a}) differs from {right} ({b}) — §1(h) puts the two "
                 "in the same class; they are equal in every published table")
+    # The federal Tax Table against itself and the cached brackets: each
+    # pinned printed row must come out of the segments and the brackets, so a
+    # misread width or another year's brackets refuses whichever is written last.
+    table = _get_path(data, "federal.tax_table")
+    if isinstance(table, dict):
+        columns = {column: _get_path(data, f"federal.filing_statuses.{column}.brackets")
+                   for column in TAX_TABLE_COLUMNS}
+        try:
+            check_tax_table(table, {c: b for c, b in columns.items() if isinstance(b, list) and b},
+                            complete=False)
+        except ValueError as exc:
+            raise TaxLawSetError(str(exc)) from None
 
 
 def _structural_drift(data: dict, year: int) -> "list[str]":

@@ -35,7 +35,7 @@ Every income line is zero, so:
 | 13a-13c | **0** | no QBI, no Schedule 1-A, no non-itemizer charitable deduction |
 | 14 total deductions | **31,500** | 12 + 13 |
 | 15 taxable income | **0** | `max(0, 0 − 31,500)`. **Not −31,500** — the floor is the figure this line is about |
-| 16 tax | **0** | the bracket table applied to zero |
+| 16 tax | **0** | the Tax Table's first row, $0-$5, which the invented table pins at 0 |
 | 17-23 | **0** | no Schedule 2, no credits, no other taxes |
 | 24 total tax | **0** | |
 | 25a-25d withholding | **0** | there is no W-2 |

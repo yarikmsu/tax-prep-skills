@@ -34,13 +34,21 @@ from agents.lib import parse_records as PR  # noqa: E402
 from agents.lib import receipt as RC  # noqa: E402
 from agents.lib import return_builder as RB  # noqa: E402
 from agents.lib import tie_out as T  # noqa: E402
-from tests.filing_law import write_synthetic_filing_inputs, write_synthetic_filing_law  # noqa: E402
+from tests.filing_law import (  # noqa: E402
+    TABLE_ENDING_AT_FIVE,
+    TY2025_BRACKET_TOPS,
+    TY2025_TAX_TABLE,
+    write_synthetic_filing_inputs,
+    write_synthetic_filing_law,
+)
 
 GOLDEN_DIR = REPO / "evals" / "goldens" / "ca_mfj_2026"
 
 
 def _law():
-    """A minimal but complete federal block: round brackets, one status."""
+    """A minimal but complete federal block: round brackets, one status, and a
+    Tax Table ending at $5, so the line 16 these cases pin is the bracket tax
+    (the table's own cases use the TY2025 table)."""
     return {
         "federal": {
             "filing_statuses": {
@@ -52,8 +60,14 @@ def _law():
                 "zero_pct_limit": {"mfj": 90000},
                 "fifteen_pct_limit": {"mfj": 550000},
             },
+            "tax_table": json.loads(json.dumps(TABLE_ENDING_AT_FIVE)),
         },
     }
+
+
+def _ty2025_table():
+    """A copy of the printed TY2025 Tax Table (tests/filing_law.py)."""
+    return json.loads(json.dumps(TY2025_TAX_TABLE))
 
 
 def _template_1040():
@@ -450,10 +464,13 @@ def test_schedule_d_worksheet_tax_goes_to_line_16_without_exceeding_regular_tax(
         assert _build(ws)[1]["line_16_tax"] == expected
 
 
-@pytest.mark.parametrize("wages,provisional", [(48350, 5578.50), (48374, 5583.78)])
+@pytest.mark.parametrize("wages,provisional", [(48350, 5579), (48374, 5579)])
 def test_schedule_d_tax_uses_the_table_amount_even_when_exact_brackets_differ(wages, provisional):
-    # TY2025 single. The $125 gain is absorbed in the 12% bracket. Worksheet
-    # lines 44 and 46 use the printed $48,450–$48,500 Tax Table row of $5,579.
+    # TY2025 single, line 15 $48,475 or $48,499. The draft's QDCG line 22 is
+    # the $48,350-$48,400 row ($5,567) plus $125 x 15%, $5,585.75, so line 25
+    # takes line 24, the printed $48,450-$48,500 row of $5,579 in both cases,
+    # where exact brackets give $5,578.50 and $5,583.78. A reviewed $5,579 is
+    # taken as recorded.
     law = {"federal": {
         "filing_statuses": {"single": {"brackets": [
             {"rate": .10, "min": 0, "max": 11925},
@@ -461,7 +478,7 @@ def test_schedule_d_tax_uses_the_table_amount_even_when_exact_brackets_differ(wa
             {"rate": .22, "min": 48475, "max": None},
         ]}},
         "capital_gains_rates": {"zero_pct_limit": {"single": 48350}, "fifteen_pct_limit": {"single": 533400}},
-        "tax_table": {"max_taxable_income": 100000},
+        "tax_table": _ty2025_table(),
     }}
     form = _template_1040() | {"line_7_capital_gain": 125}
     result = {"meta": {"tax_year": 2025, "filing_status": "Single"}, "form_1040": form,
@@ -481,7 +498,7 @@ _WORKSHEET_LAW = {"federal": {
         {"rate": .22, "min": 48475, "max": None},
     ]}},
     "capital_gains_rates": {"zero_pct_limit": {"single": 48350}, "fifteen_pct_limit": {"single": 533400}},
-    "tax_table": {"max_taxable_income": 100000},
+    "tax_table": TY2025_TAX_TABLE,
 }}
 
 
@@ -504,22 +521,27 @@ def _worksheet_return(wages, worksheet_tax, *, qualified=0, ledger_gain=125, gai
 
 def test_a_worksheet_tax_below_the_qdcg_figure_is_accepted():
     # $49,475 taxable with $1,000 of qualified dividends: QDCG prices all
-    # $1,125 at 15%, $5,732.25. The worksheet's 25% line taxes the $125 at
-    # the 12% ordinary rate, $5,728.50 exact and $5,729 by the Tax Table.
-    assert _worksheet_return(48350, None, qualified=1000) == 5732.25
+    # $1,125 at 15% beside line 22's $48,350-$48,400 row ($5,567), $5,735.75.
+    # The worksheet's 25% line taxes the $125 at the 12% ordinary rate:
+    # line 44 is the $48,450-$48,500 row ($5,579) and line 47 $5,729.
+    assert _worksheet_return(48350, None, qualified=1000) == 5735.75
     assert _worksheet_return(48350, 5729, qualified=1000) == 5729
-    # Its floor below the ceiling is the tax on line 18 less half a Tax Table
-    # row: $48,350 - $25 taxes at $5,560.50.
-    assert _worksheet_return(48350, 5560.50, qualified=1000) == 5560.50
+    # Its floor is the table's row on line 18, $48,350 ($5,567), and its cap
+    # the row on line 15, $49,450-$49,500 ($5,799): both bounds are exact
+    # below the ceiling now that the engine has the table.
+    assert _worksheet_return(48350, 5567, qualified=1000) == 5567
     with pytest.raises(RB.Blocked, match="below the tax"):
-        _worksheet_return(48350, 5560.49, qualified=1000)
+        _worksheet_return(48350, 5566.99, qualified=1000)
+    assert _worksheet_return(48350, 5799, qualified=1000) == 5799
+    with pytest.raises(RB.Blocked, match="exceeds the regular tax"):
+        _worksheet_return(48350, 5799.01, qualified=1000)
 
 
 @pytest.mark.parametrize("wages,worksheet_tax", [(48350, 0), (48350, 5000), (100878, 0), (100878, 17000)])
 def test_a_worksheet_tax_below_its_line_18_tax_is_refused(wages, worksheet_tax):
     # Line 18 is line 15 less the qualified dividends and net capital gain;
-    # line 47 is never below the tax on it ($5,560.50 with half a Tax Table
-    # row below the ceiling; $17,107.16 on $100,878 above it).
+    # line 47 is never below the tax on it ($5,567, the $48,350-$48,400 row,
+    # below the ceiling; $17,107.16 on $100,878 above it).
     with pytest.raises(RB.Blocked, match="below the tax on Form 1040 line 15"):
         _worksheet_return(wages, worksheet_tax)
 
@@ -535,10 +557,12 @@ def test_the_regular_tax_cap_allows_its_whole_dollar_rounding(worksheet_tax, acc
 
 
 @pytest.mark.parametrize("wages,worksheet_tax,accepted", [
-    (99875, 16914, True), (99875, 16914.01, False), (99874.99, 16914.01, True),
+    (99875, 16914, True), (99875, 16914.01, False), (99874.99, 16909, True), (99874.99, 16909.01, False),
 ])
-def test_the_regular_tax_cap_starts_at_the_tax_table_ceiling(wages, worksheet_tax, accepted):
-    # $100,000 taxable: $5,578.50 + 22% × $51,525 = $16,914 exactly.
+def test_the_regular_tax_cap_is_the_table_row_below_the_ceiling(wages, worksheet_tax, accepted):
+    # $100,000 taxable is the Tax Computation Worksheet: $5,578.50 + 22% x
+    # $51,525 = $16,914 exactly. $99,999.99 is the $99,950-$100,000 row,
+    # $16,909. Before the engine had the table, nothing capped it.
     if accepted:
         assert _worksheet_return(wages, worksheet_tax) == worksheet_tax
     else:
@@ -560,10 +584,10 @@ def test_a_foreign_earned_income_return_skips_only_the_cap():
             _worksheet_return(100878, low, flags={"lives_abroad": True})
 
 
-def test_the_table_allowance_follows_line_21_not_line_15():
+def test_the_floor_prices_line_18_with_the_table_not_line_15():
     # Line 15 $100,000 with $1 of dividends and $1 of 2b gain: line 21 is
     # $99,999, which the table prices at $16,909 (row $99,950-$100,000), so
-    # line 47 is $16,909.15 although line 15 is at the ceiling.
+    # line 47 is $16,909.15 although line 15 is at the ceiling ($16,914).
     assert _worksheet_return(99998, 16909.15, qualified=1, ledger_gain=1, gain=1) == 16909.15
 
 
@@ -607,12 +631,7 @@ def test_a_worksheet_tax_must_be_recorded_to_the_cent():
 # worked by hand from the TY2025 Schedule D instructions (i1040sd--2025.pdf,
 # pp. 11-16) with Rev. Proc. 2024-40's brackets; each comment names the lines.
 
-_REV_PROC_2024_40_TOPS = {  # the 10% to 35% bracket tops; 37% is open
-    "single": (11925, 48475, 103350, 197300, 250525, 626350),
-    "mfj": (23850, 96950, 206700, 394600, 501050, 751600),
-    "mfs": (11925, 48475, 103350, 197300, 250525, 375800),
-    "hoh": (17000, 64850, 103350, 197300, 250500, 626350),
-}
+_REV_PROC_2024_40_TOPS = TY2025_BRACKET_TOPS  # the 10% to 35% bracket tops; 37% is open
 # The Schedule D Tax Worksheet's printed lines 15, 19 and 26 for each status.
 _PRINTED_LINES_15_19_26 = {
     "single": (48350, 197300, 533400), "mfj": (96700, 394600, 600050),
@@ -634,7 +653,7 @@ def _ty2025_law():
         "capital_gains_rates": {
             "zero_pct_limit": {s: lines[0] for s, lines in _PRINTED_LINES_15_19_26.items()},
             "fifteen_pct_limit": {s: lines[2] for s, lines in _PRINTED_LINES_15_19_26.items()}},
-        "tax_table": {"max_taxable_income": 100000},
+        "tax_table": _ty2025_table(),
     }}
 
 
@@ -665,7 +684,7 @@ def _line_16(case, law=None):
 
 def _single_context(qualified, net_ltcg):
     brackets = _ty2025_law()["federal"]["filing_statuses"]["single"]["brackets"]
-    return RB._Context(brackets, None, qualified, net_ltcg)
+    return RB._Context(brackets, None, qualified, net_ltcg, tax_table=_ty2025_table())
 
 
 def _changelog_case(**kwargs):
@@ -678,14 +697,15 @@ def _changelog_case(**kwargs):
 def test_the_engine_computes_the_changelog_case_below_the_qdcg_figure():
     # §1250 worksheet line 11 125 with nothing to net: Schedule D line 19 125,
     # line 18 0. Schedule D Tax Worksheet: line 21 = max(48,350, 48,475) =
-    # 48,475, so the 125 is taxed at 12% on line 44 ($5,578.50); line 31 is
-    # 1,000 x 15% = 150; line 47 $5,728.50 with exact brackets. QDCG, which a
-    # return the engine does not compute keeps as its draft, takes $5,732.25.
+    # 48,475, so the 125 is taxed at 12% on line 44, the $48,450-$48,500 row
+    # ($5,579; $5,578.50 by exact brackets); line 31 is 1,000 x 15% = 150;
+    # line 46 the $49,450-$49,500 row ($5,799); line 47 $5,729. QDCG, which a
+    # return the engine does not compute keeps as its draft, takes $5,735.75.
     case = _changelog_case()
     assert RB.schedule_d_rate_lines(*case) == {RB.LINE_18: 0, RB.LINE_19: 125}
-    assert _line_16(case) == 5728.50
-    RB._check_worksheet_tax(5728.50, 100000, 49475, _single_context(1000, 125))
-    assert _line_16(_changelog_case(flags={})) == 5732.25
+    assert _line_16(case) == 5729
+    RB._check_worksheet_tax(5729, 49475, _single_context(1000, 125))
+    assert _line_16(_changelog_case(flags={})) == 5735.75
 
 
 def test_both_categories_together():
@@ -699,7 +719,7 @@ def test_both_categories_together():
     case = _special_rate_return(220000, _BOTH, qualified=2000, long_term=13000)
     assert RB.schedule_d_rate_lines(*case) == {RB.LINE_18: 4000, RB.LINE_19: 2000}
     assert _line_16(case) == 50433
-    RB._check_worksheet_tax(50433, 100000, 235000, _single_context(2000, 13000))
+    RB._check_worksheet_tax(50433, 235000, _single_context(2000, 13000))
     assert _line_16(_special_rate_return(220000, _BOTH, qualified=2000, long_term=13000, flags={})) == 49713
 
 
@@ -714,7 +734,7 @@ def test_a_short_term_loss_nets_the_worksheet_inputs():
     case = _special_rate_return(220000, _BOTH, qualified=2000, long_term=13000, short_term=-5000)
     assert RB.schedule_d_rate_lines(*case) == {RB.LINE_18: 0, RB.LINE_19: 1000}
     assert _line_16(case) == 49063
-    RB._check_worksheet_tax(49063, 100000, 230000, _single_context(2000, 8000))
+    RB._check_worksheet_tax(49063, 230000, _single_context(2000, 8000))
 
 
 def test_the_long_term_carryover_nets_through_the_builder():
@@ -732,27 +752,45 @@ def test_the_long_term_carryover_nets_through_the_builder():
 
 def test_an_ordinary_long_term_gain_takes_no_worksheet_and_no_item():
     # $1,125 of stock gain and no special-rate box: QDCG prices all of it at
-    # 15% above the $48,350 0% band, $5,563.50 + $168.75 = $5,732.25.
+    # 15% above the $48,350 0% band beside line 22's $48,350-$48,400 row,
+    # $5,567 + $168.75 = $5,735.75 (line 24's $49,450-$49,500 row is $5,799).
     from agents.lib import material_evidence as ME
 
     case = _special_rate_return(48350, {"capital_gain_distributions": 0}, long_term=1125)
     assert RB.schedule_d_rate_lines(*case) is None
-    assert _line_16(case) == 5732.25
+    assert _line_16(case) == 5735.75
     result, ledger, profile = case
     assert ME.SCHEDULE_D_WORKSHEET_ITEM not in ME._required_filing_inputs(result, profile, {}, ledger=ledger)
 
 
-@pytest.mark.parametrize("recorded,accepted", [(5728.50, True), (5729, True), (5728.49, False), (5732.25, False)])
+@pytest.mark.parametrize("recorded,accepted", [(5729, True), (5728.50, False), (5729.01, False), (5735.75, False)])
 def test_a_recorded_worksheet_tax_must_be_the_computed_one(recorded, accepted):
-    # Line 16 takes the computed $5,728.50. A recorded figure may be it or
-    # its whole-dollar rounding, $5,729; anything else is refused naming both.
+    # Line 16 takes the computed $5,729, a whole dollar because line 44 is a
+    # Tax Table row. The exact-bracket $5,728.50 and the QDCG $5,735.75 are
+    # refused naming both.
     case = _changelog_case(worksheet_tax=recorded)
     if accepted:
-        assert _line_16(case) == 5728.50
+        assert _line_16(case) == 5729
     else:
         with pytest.raises(RB.Blocked) as refused:
             _line_16(case)
-        assert f"{recorded:,.2f}" in str(refused.value) and "5,728.50" in str(refused.value)
+        assert f"{recorded:,.2f}" in str(refused.value) and "5,729.00" in str(refused.value)
+
+
+@pytest.mark.parametrize("recorded,accepted", [(5729, True), (5733.78, False)])
+def test_a_recorded_tax_table_figure_is_the_computed_one(recorded, accepted):
+    # $48,374 of wages, $1,000 of dividends and a $125 box 2b gain: line 15
+    # $49,499, line 21 max(48,374, 48,499) = 48,499. Line 44 is the
+    # $48,450-$48,500 row ($5,579) and line 47 $5,729; exact brackets give
+    # $5,583.78 + $150 = $5,733.78. Before the engine had the table, the
+    # filer's correct $5,729 was refused and the exact figure taken.
+    case = _special_rate_return(48374, {"unrecaptured_section_1250_gain": 125}, qualified=1000,
+                                long_term=125, worksheet_tax=recorded)
+    if accepted:
+        assert _line_16(case) == 5729
+    else:
+        with pytest.raises(RB.Blocked, match="5,733.78.*5,729.00"):
+            _line_16(case)
 
 
 def test_a_recorded_figure_is_held_to_the_qdcg_line_16_the_netting_leaves():
@@ -788,7 +826,7 @@ def test_what_keeps_the_reviewed_worksheet(flags, long_term, reason):
     case[0]["schedule_d"]["part_ii_long_term"].update(long_term)
     assert reason in RB.special_rate_review(case[0], case[2])
     assert RB.schedule_d_rate_lines(*case) is None
-    assert _line_16(case) == 5732.25
+    assert _line_16(case) == 5735.75
     case[0]["schedule_d"]["tax_worksheet_tax"] = 5729
     assert _line_16(case) == 5729
 
@@ -808,14 +846,14 @@ def test_form_4952_line_4g_is_required_beside_investment_interest():
         with pytest.raises(RB.Blocked, match="form_4952_line_4g"):
             _line_16(_changelog_case(extra={"schedule_a": dict(schedule_a)}))
     elected = {"investment_interest": 500, "form_4952_line_4g": 0}
-    assert _line_16(_changelog_case(extra={"schedule_a": elected})) == 5728.50
+    assert _line_16(_changelog_case(extra={"schedule_a": elected})) == 5729
     # Electing all $1,000 (worksheet lines 3 1,000 and 4 0): line 6 is 0, line
-    # 21 49,475, and line 47 the regular tax, $5,578.50 + 22% x 1,000.
+    # 21 49,475, and line 47 the regular tax, the $49,450-$49,500 row, $5,799.
     elected.update(form_4952_line_4g=1000)
     with pytest.raises(RB.Blocked, match="form_4952_line_4e beside the Form 4952 line 4g election"):
         _line_16(_changelog_case(extra={"schedule_a": elected}))
     elected.update(form_4952_line_4e=0)
-    assert _line_16(_changelog_case(extra={"schedule_a": elected})) == 5798.50
+    assert _line_16(_changelog_case(extra={"schedule_a": elected})) == 5799
     for bad in (-1, 1000.001, float("nan"), True):
         with pytest.raises(RB.Blocked, match="to the cent"):
             _line_16(_changelog_case(extra={"schedule_a": {**elected, "form_4952_line_4g": bad}}))
@@ -823,38 +861,39 @@ def test_form_4952_line_4g_is_required_beside_investment_interest():
 
 def test_a_recorded_election_reaches_line_16_without_special_rate_gains():
     # $48,350 wages and $1,000 qualified dividends, no special-rate box: QDCG
-    # $5,563.50 + $150 = $5,713.50. Beside investment interest, line 4g is
-    # asked for, since an election left unrecorded would read as none.
-    # Electing all $1,000 (the header's "if you file Form 4952 and you have an
-    # amount on line 4g") leaves line 21 at 49,350: $5,578.50 + 22% x 875.
+    # line 22's $48,350-$48,400 row ($5,567) + $150 = $5,717. Beside
+    # investment interest, line 4g is asked for, since an election left
+    # unrecorded would read as none. Electing all $1,000 (the header's "if you
+    # file Form 4952 and you have an amount on line 4g") leaves line 21 at
+    # 49,350: the $49,350-$49,400 row, $5,777.
     def case(schedule_a, qualified=1000, long_term=0.0):
         return _special_rate_return(48350, {"capital_gain_distributions": 0}, qualified=qualified,
                                     long_term=long_term, extra={"schedule_a": schedule_a})
     with pytest.raises(RB.Blocked, match="form_4952_line_4g"):
         _line_16(case({"investment_interest": 500}))
-    assert _line_16(case({"investment_interest": 500, "form_4952_line_4g": 0})) == 5713.50
-    assert _line_16(case({})) == 5713.50
+    assert _line_16(case({"investment_interest": 500, "form_4952_line_4g": 0})) == 5717
+    assert _line_16(case({})) == 5717
     # Nothing to elect, so nothing to ask: no dividends and no net gain.
-    assert _line_16(case({"investment_interest": 500}, qualified=0)) == 5563.50
+    assert _line_16(case({"investment_interest": 500}, qualified=0)) == 5567
     # A net capital gain alone can be elected too (Form 4952 line 4e).
     with pytest.raises(RB.Blocked, match="form_4952_line_4g"):
         _line_16(case({"investment_interest": 500}, qualified=0, long_term=1000))
     elected = {"investment_interest": 500, "form_4952_line_4g": 1000, "form_4952_line_4e": 0}
-    assert _line_16(case(elected)) == 5771.00
+    assert _line_16(case(elected)) == 5777
 
 
 def test_form_4952_line_4g_is_bounded_by_4b_plus_4e():
     # TY2025 single: $48,350 wages and a $10,000 long-term gain, no dividends,
     # $8,000 of investment interest. Electing the whole gain (4g 10,000, 4e
     # 10,000): worksheet line 9 is 0, so line 21 is 58,350 and line 47 the
-    # regular tax, $5,578.50 + 22% x 9,875 = $7,751.00. A 4g of 10,000 beside
+    # regular tax, the $58,350-$58,400 row, $7,757. A 4g of 10,000 beside
     # a 4e of 0 is a form the instructions forbid (4g at most 4b + 4e).
     def case(schedule_a, qualified=0):
         return _special_rate_return(48350, {"capital_gain_distributions": 0}, qualified=qualified,
                                     long_term=10000, extra={"schedule_a": schedule_a})
     elected = {"investment_interest": 8000, "use_itemized": True,
                "form_4952_line_4g": 10000, "form_4952_line_4e": 10000}
-    assert _line_16(case(elected)) == 7751.00
+    assert _line_16(case(elected)) == 7757
     with pytest.raises(RB.Blocked, match="10,000.00 exceeds form_4952_line_4e 0.00 plus"):
         _line_16(case({**elected, "form_4952_line_4e": 0}))
     # With $1,000 of qualified dividends, 4g may reach 4e + 1,000 and no more.
@@ -866,7 +905,7 @@ def test_form_4952_line_4g_is_bounded_by_4b_plus_4e():
     standard = {"investment_interest": 8000, "use_itemized": False}
     with pytest.raises(RB.Blocked, match="form_4952_line_4g"):
         _line_16(case(standard))
-    assert _line_16(case({**standard, "form_4952_line_4g": 10000, "form_4952_line_4e": 10000})) == 7751.00
+    assert _line_16(case({**standard, "form_4952_line_4g": 10000, "form_4952_line_4e": 10000})) == 7757
 
 
 def test_a_recorded_figure_beside_an_election_alone_is_held_to_the_engine():
@@ -876,11 +915,11 @@ def test_a_recorded_figure_beside_an_election_alone_is_held_to_the_engine():
         return _special_rate_return(48350, {"capital_gain_distributions": 0}, qualified=1000,
                                     worksheet_tax=worksheet_tax, extra={"schedule_a": schedule_a})
     elected = {"investment_interest": 500, "form_4952_line_4g": 1000, "form_4952_line_4e": 0}
-    assert _line_16(case(5771, elected)) == 5771.00
-    with pytest.raises(RB.Blocked, match="5,700.00.*5,771.00"):
+    assert _line_16(case(5777, elected)) == 5777
+    with pytest.raises(RB.Blocked, match="5,700.00.*5,777.00"):
         _line_16(case(5700, elected))
     with pytest.raises(RB.Blocked, match="special-rate gain recorded in intake, or a Form 4952 line 4g"):
-        _line_16(case(5771, {**elected, "form_4952_line_4g": 0}))
+        _line_16(case(5777, {**elected, "form_4952_line_4g": 0}))
 
 
 @pytest.mark.parametrize("status", ["Single", "MFJ", "MFS", "HOH", "QSS"])
@@ -899,8 +938,64 @@ def test_every_status_brings_its_own_brackets_and_breakpoints(status, monkeypatc
     _line_16(_changelog_case(status=status), law)
     zero, line_19, fifteen = _PRINTED_LINES_15_19_26[key]
     assert seen["brackets"] is law["federal"]["filing_statuses"][key]["brackets"]
+    assert seen["tax_table"] is law["federal"]["tax_table"]
     assert (seen["cg_zero_limit"], seen["cg_fifteen_limit"]) == (zero, fifteen)
     assert income_taxed_below_25_percent(seen["brackets"]) == line_19
+
+
+# AA121: below the Tax Table ceiling line 16, and each worksheet line, is the
+# printed row for its own amount; from the ceiling up, the Tax Computation
+# Worksheet. Figures are the printed TY2025 table (Publication 1040 (2025),
+# pp. 2-13) and worksheet (p. 14); each comment names the row.
+
+def _ordinary_return(wages, *, qualified=0, status="Single"):
+    return _special_rate_return(wages, {"capital_gain_distributions": 0}, qualified=qualified, status=status)
+
+
+@pytest.mark.parametrize("wages,status,line_16", [
+    (30000, "Single", 3365),     # row $30,000-$30,050 ($3,361.50 by brackets)
+    (30049.99, "Single", 3365),
+    (30050, "Single", 3371),     # row $30,050-$30,100
+    (99999, "Single", 16909),    # row $99,950-$100,000
+    (100000, "Single", 16914),   # worksheet: $100,000 x 22% - $5,086.00
+    (30000, "HOH", 3263),
+    (30000, "QSS", 3126),        # the married-filing-jointly column
+])
+def test_line_16_is_the_tax_table_row_below_its_ceiling(wages, status, line_16):
+    assert _line_16(_ordinary_return(wages, status=status)) == line_16
+
+
+def test_an_investor_whose_ordinary_income_is_under_the_ceiling_gets_its_row():
+    # $90,000 of wages and $30,000 of qualified dividends: line 15 is $120,000,
+    # but QDCG line 22 prices $90,000, row $90,000-$90,050 ($14,720), and line
+    # 24 is the worksheet ($120,000 x 24% - $7,153 = $21,647). Line 25 is
+    # $14,720 + $4,500 = $19,220.
+    assert _line_16(_ordinary_return(90000, qualified=30000)) == 19220
+
+
+def test_a_cache_without_the_tax_table_prices_no_return():
+    # The ceiling decides between the table and the worksheet, so without it
+    # no return is priced; with only the ceiling, a return above it is.
+    law = _ty2025_law()
+    del law["federal"]["tax_table"]
+    for wages in (30000, 150000):
+        with pytest.raises(RB.Unpriceable, match="max_taxable_income is not fetched"):
+            _line_16(_ordinary_return(wages), law)
+    law["federal"]["tax_table"] = {"max_taxable_income": 100000}
+    # $150,000 x 24% - $7,153 = $28,847.
+    assert _line_16(_ordinary_return(150000), law) == 28847
+    for case in (_ordinary_return(30000), _ordinary_return(90000, qualified=30000)):
+        with pytest.raises(RB.Unpriceable, match="row_segments and pinned_rows are not fetched"):
+            _line_16(case, law)
+
+
+def test_a_pinned_row_the_cached_brackets_do_not_give_refuses():
+    law = _ty2025_law()
+    law["federal"]["tax_table"]["pinned_rows"][3]["single"] = 3364
+    with pytest.raises(RB.Unpriceable, match="30,000-30,050 row reads 3,364 for single"):
+        _line_16(_ordinary_return(150000), law)
+    # A joint filer's column is its own.
+    assert _line_16(_ordinary_return(30000, status="MFJ"), law) == 3126
 
 
 def test_lines_18_and_19_are_written_and_then_checked(tmp_path, capsys):
@@ -1394,6 +1489,26 @@ class TestOutOfScopeRefuses:
         ws = _workspace(tmp_path, records=[{"ordinary_dividends": 4000.0}],
                         extra={"form_8621_pfic": {"funds": [{"fund_id": "f1"}]}})
         assert RB._main(["--workspace", str(ws)]) == 2
+
+    def test_a_pfic_return_the_tax_table_cannot_price_is_not_waived(self, tmp_path):
+        """Out of scope is a pass, so it is granted only where the cache can
+        price line 16: the Tax Table ceiling for any return, and its rows for
+        the hand-kept line 15 below it."""
+        pfic = {"form_8621_pfic": {"funds": [{"fund_id": "f1"}]}}
+        law = _law()
+        del law["federal"]["tax_table"]
+        ws = _workspace(tmp_path, records=[{"ordinary_dividends": 4000.0}], extra=pfic, law=law, name="none")
+        with pytest.raises(RB.Unpriceable, match="max_taxable_income"):
+            _build(ws)
+        law["federal"]["tax_table"] = {"max_taxable_income": 100000}
+        ws = _workspace(tmp_path, {"line_15_taxable_income": 50000}, records=[{"ordinary_dividends": 4000.0}],
+                        extra=pfic, law=law, name="ceiling")
+        with pytest.raises(RB.Unpriceable, match="row_segments"):
+            _build(ws)
+        ws = _workspace(tmp_path, {"line_15_taxable_income": 150000}, records=[{"ordinary_dividends": 4000.0}],
+                        extra=pfic, law=law, name="above")
+        with pytest.raises(RB.OutOfScope, match="PFIC"):
+            _build(ws)
 
     def test_preferential_income_with_no_breakpoints_refuses(self, tmp_path):
         """The shared guard: a cache whose `capital_gains_rates` was never

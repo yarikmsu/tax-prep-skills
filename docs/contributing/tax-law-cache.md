@@ -8,9 +8,20 @@ map goes stale in a way the schema cannot.
 
 - `federal.filing_statuses.<single|mfj|mfs|hoh>.{brackets,standard_deduction}`
 - `federal.capital_gains_rates.{zero_pct_limit,fifteen_pct_limit}`
-- `federal.tax_table.max_taxable_income` — the covered year's exclusive Tax
-  Table ceiling from the federal Schedule D instructions. The reviewed
-  Schedule D worksheet is capped at ordinary bracket tax at or above it.
+- `federal.tax_table` — opt-in, outside `create_empty_tax_law` (the seed the
+  freshness auditor's replay is pinned to); `cache_schema` adds it when present
+  or written. `max_taxable_income` is the covered year's exclusive Tax Table
+  ceiling ($100,000): every return needs it, since it decides between the Tax
+  Table and the Tax Computation Worksheet. `row_segments` are
+  `{over, not_over, row_width}` runs of rows, each row at least its floor but
+  less than its ceiling, from 0 up to the ceiling in whole rows (TY2025: $5,
+  $10, $25, then $50 from $3,000). `pinned_rows` are printed rows,
+  `{at_least, less_than, single, mfj, mfs, hoh}` in whole dollars, at least one
+  in every segment; a qualifying surviving spouse reads `mfj`. The cache writer
+  and `return_builder` both run `tax_computations.check_tax_table`, which holds
+  each pinned row to the segments and the cached brackets, column by column.
+  The rows are required when line 15 less the qualified dividends and net
+  capital gain is under the ceiling. Planning reads none of it.
 - `federal.child_tax_credit.phase_out_start`
 - `federal.additional_medicare_tax.threshold`
 - `federal.niit.threshold`

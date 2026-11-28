@@ -218,6 +218,8 @@ Read `result.json` and the extracted software return. Compare every line.
 **Comparison rules:**
 - Tax software rounds to whole dollars; result.json keeps cents
 - Tolerance: ±$1 for rounding differences
+- Line 16 below the Tax Table ceiling is the printed row, a whole dollar, as
+  tax software enters it; beyond $1 there is a discrepancy, not a convention
 - Flag anything beyond $1 tolerance as a **discrepancy** (unless marked as expected from Step 1.5)
 
 **Key lines to verify (Form 1040):**

@@ -676,6 +676,30 @@ def test_law_a_return_uses_is_required_from_its_inputs(tmp_path, form_1040, bloc
     assert any(issue.startswith(block) and "missing" in issue for issue in filing_issues(result, {}, law))
 
 
+def test_every_return_needs_the_tax_table_ceiling_and_the_rows_below_it(tmp_path):
+    """AA121: the ceiling decides between the Tax Table and the Tax Computation
+    Worksheet, so every package needs it; the rows only where line 15 less the
+    qualified dividends and net capital gain is under it."""
+    from agents.lib.tax_computations.federal.applicable_law import filing_issues
+    from tests.filing_law import TY2025_TAX_TABLE, pin_synthetic_law
+
+    result_path = tmp_path / "result.json"
+    result_path.write_text(json.dumps(_result(form_1040={"line_15_taxable_income": 150000})), encoding="utf-8")
+    law = write_synthetic_filing_law(tmp_path)
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    assert filing_issues(result, {}, law) == []
+    missing = "federal.tax_table.{}: required covered-year figure is missing."
+    del law["federal"]["tax_table"]
+    assert missing.format("max_taxable_income") in filing_issues(result, {}, pin_synthetic_law(law))
+    law["federal"]["tax_table"] = {"max_taxable_income": 100000, "row_segments": [], "pinned_rows": []}
+    assert filing_issues(result, {}, pin_synthetic_law(law)) == []
+    result["form_1040"]["line_15_taxable_income"] = 30000
+    assert {missing.format("row_segments"), missing.format("pinned_rows")} <= set(filing_issues(result, {}, law))
+    law["federal"]["tax_table"] = dict(TY2025_TAX_TABLE, pinned_rows=[{"at_least": 0, "less_than": 5}])
+    assert ("federal.tax_table.pinned_rows: the applicable figure is invalid for this return."
+            in filing_issues(result, {}, pin_synthetic_law(law)))
+
+
 def test_a_cache_built_by_create_and_set_passes_for_a_schedule_c_return(tmp_path):
     """The seeded SE factor and rates were required with provenance nothing can
     give them, so every Schedule C cache built the documented way was blocked."""

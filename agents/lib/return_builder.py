@@ -105,6 +105,22 @@ reclassifies amounts OUT of lines 3a and 3b after the broker reported them, and
 this module does not model that; a return carrying one is BLOCKED, not built
 with the broker's figures.
 
+LINE 16 IS THE TAX TABLE BELOW ITS CEILING (AA121). Form 1040 requires the Tax
+Table when taxable income is under `federal.tax_table.max_taxable_income`
+($100,000) and the Tax Computation Worksheet from it up, and both capital-gain
+worksheets say the same of each line that taxes ordinary income (QDCG lines 22
+and 24, Schedule D Tax Worksheet lines 44 and 46), each on its own amount. A row
+prints the bracket tax at its midpoint rounded half up to the dollar, so exact
+brackets, the convention this module kept until then, sat a few dollars either
+side of the filed figure, and the IRS processed a different return from the one
+filed. The worksheet is exact brackets restated, so above the ceiling nothing
+changes. Every return now needs the fetched ceiling, the one figure that decides
+which method applies, and one whose smallest table-priced amount (line 15 less
+the qualified dividends and net capital gain) is under it needs the row segments
+and the printed rows the cache pins, each checked in this filer's column. Planning
+(`compute_scenario`, `projection`) keeps exact brackets, so a marginal answer has
+no $50 steps: the table is passed only here.
+
 THREE LIMITS ARE INHERITED HERE, NOT INTRODUCED, and are written down because a
 module that computes line 16 is where a reader will come looking for them.
 
@@ -121,11 +137,13 @@ module that computes line 16 is where a reader will come looking for them.
     computes it, with Form 4952 line 4g as an input. Where it cannot (see
     `special_rate_review`) the draft keeps the QDCG estimate until a reviewed
     worksheet supplies line 16, and filing requires that review.
-  - **The Tax Table** is required below $100,000 of taxable income and this
-    engine uses exact brackets throughout, here and in every planning skill,
-    the computed Schedule D Tax Worksheet's lines 44 and 46 included, until
-    AA121. The difference is at most a few dollars and is the repository's
-    convention, not this module's choice.
+  - **Form 2555's Foreign Earned Income Tax Worksheet** is not computed: the
+    exclusion is a MANUAL capability, and the worksheet's line 5 taxes Form
+    2555 line 2c, which no field holds. A filer living abroad gets line 16 on
+    line 15 alone, without the worksheet's stacking of the excluded income,
+    which under-states it where the exclusion is claimed. A reviewed Schedule
+    D worksheet figure there keeps exact brackets less a row each side and a
+    dollar for its floor, with no cap.
 
 THE PAYMENTS SIDE (second slice) had the same shape and two lines missing.
 Lines 25a and 25b are ledger sums like the income lines — box 2 of a W-2 is a
@@ -165,9 +183,11 @@ from agents.lib import receipt  # noqa: E402
 from agents.lib.projection import _full_status_key, capital_gains_limits  # noqa: E402
 from agents.lib.secure_fs import redact, write_secure  # noqa: E402
 from agents.lib.tax_computations import (  # noqa: E402
+    check_tax_table,
     compute_bracket_tax,
     compute_qdcg_tax,
     compute_rate_gain_lines,
+    compute_regular_tax,
     compute_schedule_d_tax_worksheet,
     net_capital_gains,
     qdcg_worksheet_applies,
@@ -374,7 +394,8 @@ class _Context:
     limits: "tuple[float, float] | None"
     qualified_dividends: float
     net_ltcg: float
-    schedule_d_tax: tuple[float, float] | None = None
+    # A reviewed `schedule_d.tax_worksheet_tax` that line 16 takes as recorded.
+    schedule_d_tax: "float | None" = None
     # Form 2555's line 16 comes from the Foreign Earned Income Tax Worksheet,
     # which stacks the exclusion: the regular tax on line 15 is no cap on it.
     # Keyed on `lives_abroad`, the nearest flag, so the floor stays.
@@ -384,11 +405,15 @@ class _Context:
     worksheet: "dict | None" = None
     # A `schedule_d.tax_worksheet_tax` beside a computed return, held to it.
     recorded_tax: "float | None" = None
+    # The checked `federal.tax_table`, which prices every amount below its
+    # ceiling. `_context` always sets it: None only in a hand-built context.
+    tax_table: "dict | None" = None
 
 
-# The Tax Table prices a $50 row at its midpoint, at most $25 below the
-# income, so below its ceiling the worksheet's line 44 can sit that far under
-# the exact tax (Form 1040 instructions, Tax Table).
+# A Form 2555 return's line 16 is the Foreign Earned Income Tax Worksheet,
+# which takes the Tax Table on two lines, one of them on Form 2555 line 2c,
+# which this module does not hold. Its reviewed floor allows half a $50 row on
+# each, as the printed table's rows are $50 wide from $3,000 up.
 _TAX_TABLE_HALF_ROW = 25
 
 
@@ -398,62 +423,88 @@ def _whole_dollar_slack(amount: float) -> "tuple[float, float]":
     return min(amount, rounded), max(amount, rounded)
 
 
-def _check_worksheet_tax(worksheet_tax: float, table_ceiling: float, taxable: float, ctx: "_Context") -> None:
+def _require_table_rows(amount: float, ctx: "_Context") -> None:
+    """Refuse when an amount the return prices sits below the Tax Table
+    ceiling and the cache holds only the ceiling: exact brackets there can
+    over-state the filed figure as readily as under-state it."""
+    table = ctx.tax_table or {}
+    ceiling = table.get("max_taxable_income")
+    if ceiling is None or (amount < ceiling and not table.get("row_segments")):
+        raise Unpriceable(
+            f"Form 1040 line 16 prices {amount:,.2f} with the Tax Table, which applies below "
+            f"{'its ceiling' if ceiling is None else f'{ceiling:,}'}, and tax_law federal.tax_table "
+            "row_segments and pinned_rows are not fetched. Run /tax-setup.")
+
+
+def _line_tax(amount: float, ctx: "_Context") -> float:
+    """The tax on one amount as Form 1040 figures it: the Tax Table's row
+    below its ceiling, the Tax Computation Worksheet from it up."""
+    _require_table_rows(amount, ctx)
+    return compute_regular_tax(amount, ctx.brackets, ctx.tax_table)
+
+
+def _check_worksheet_tax(worksheet_tax: float, taxable: float, ctx: "_Context") -> None:
     """The Schedule D Tax Worksheet's own bounds on its line 47.
 
-    Line 47 is the smaller of line 45 and line 46, the regular tax on line 1,
-    so from the Tax Table ceiling up it never exceeds the regular tax. It is
-    never below the tax on line 18, line 1 less line 10, and line 10 is at
-    most the qualified dividends plus the net capital gain: a $0 figure is not
-    a worksheet. Below the ceiling line 44 uses the Tax Table, so the floor
-    allows half a row; the cap there waits on AA121.
+    Line 47 is the smaller of line 45 and line 46, the tax on line 1 as Form
+    1040 figures it, so it never exceeds that tax: the Tax Table's row below
+    its ceiling, the Tax Computation Worksheet from it up. It is never below
+    the tax on line 18, line 1 less line 10, either: line 10 is at most the
+    qualified dividends plus the net capital gain, lines 44 and 46 tax line 21
+    and line 1, neither below line 18, and the table never prices a larger
+    amount lower. A $0 figure is not a worksheet. Each bound allows the
+    whole-dollar rounding of what it compares.
+
+    A Form 2555 return stacks the exclusion: the regular tax on line 15 is no
+    cap on it, and its floor keeps exact brackets less a row each side and a
+    dollar (`_TAX_TABLE_HALF_ROW`).
     """
     if taxable == 0 and worksheet_tax > 0:
         raise Blocked("Schedule D Tax Worksheet tax exceeds the regular tax on Form 1040 line 15.")
     ordinary = max(0.0, taxable - ctx.qualified_dividends - ctx.net_ltcg)
-    # The table prices line 21, never below `ordinary`: keyed on line 15, a
-    # correct return just above the ceiling lost its allowance. A Form 2555
-    # return stacks the exclusion and takes the table on two lines, so a row
-    # each side and a dollar.
     if ctx.foreign_earned_income:
-        ordinary, extra = max(0.0, ordinary - 2 * _TAX_TABLE_HALF_ROW), 1.0
-    elif ordinary < table_ceiling:
-        ordinary, extra = max(0.0, ordinary - _TAX_TABLE_HALF_ROW), 0.0
+        stacked = compute_bracket_tax(max(0.0, ordinary - 2 * _TAX_TABLE_HALF_ROW), ctx.brackets)[0]
+        floor = _whole_dollar_slack(stacked)[0] - 1.0
     else:
-        extra = 0.0
-    floor = _whole_dollar_slack(compute_bracket_tax(ordinary, ctx.brackets)[0])[0] - extra
+        floor = _whole_dollar_slack(_line_tax(ordinary, ctx))[0]
     if worksheet_tax < floor:
         raise Blocked("Schedule D Tax Worksheet tax is below the tax on Form 1040 line 15 less the qualified "
                       "dividends and net capital gain, which its line 18 taxes.")
-    if (not ctx.foreign_earned_income and taxable >= table_ceiling
-            and worksheet_tax > _whole_dollar_slack(compute_bracket_tax(taxable, ctx.brackets)[0])[1]):
+    if not ctx.foreign_earned_income and worksheet_tax > _whole_dollar_slack(_line_tax(taxable, ctx))[1]:
         raise Blocked("Schedule D Tax Worksheet tax exceeds the regular tax on Form 1040 line 15.")
 
 
 def _tax(g, ctx: "_Context") -> float:
     """Line 16 from the reviewed or computed Schedule D Tax Worksheet, QDCG, or
-    ordinary brackets.
+    the Tax Table and Tax Computation Worksheet.
+
+    Every one of them prices with the Tax Table below its ceiling, each line
+    on its own amount. The smallest amount any of them prices is line 15 less
+    the qualified dividends and net capital gain (the QDCG worksheet's line 5,
+    and never above the Schedule D worksheet's line 21), so the table's rows
+    are required whenever that is under the ceiling.
 
     A figure recorded beside a computed return must be the computed one or its
     whole-dollar rounding: line 16 takes the computed figure either way, and a
     hand figure that differs was worked from something this return does not say.
     """
     taxable = g("line_15_taxable_income")
+    _require_table_rows(max(0.0, taxable - ctx.qualified_dividends - ctx.net_ltcg), ctx)
     if ctx.schedule_d_tax is not None:
-        worksheet_tax, table_ceiling = ctx.schedule_d_tax
-        _check_worksheet_tax(worksheet_tax, table_ceiling, taxable, ctx)
-        return worksheet_tax
+        _check_worksheet_tax(ctx.schedule_d_tax, taxable, ctx)
+        return ctx.schedule_d_tax
     if ctx.worksheet is not None:
         try:
-            tax = compute_schedule_d_tax_worksheet(taxable, **ctx.worksheet)["final_tax"]
+            tax = compute_schedule_d_tax_worksheet(taxable, **ctx.worksheet,
+                                                   tax_table=ctx.tax_table)["final_tax"]
         except ValueError as exc:
             raise Blocked(f"Schedule D Tax Worksheet: {redact(exc)}") from None
     elif ctx.limits is not None:
         cg_zero, cg_fifteen = ctx.limits
         tax = compute_qdcg_tax(taxable, ctx.qualified_dividends, ctx.net_ltcg,
-                               ctx.brackets, cg_zero, cg_fifteen)["final_tax"]
+                               ctx.brackets, cg_zero, cg_fifteen, tax_table=ctx.tax_table)["final_tax"]
     else:
-        tax = compute_bracket_tax(taxable, ctx.brackets)[0]
+        tax = _line_tax(taxable, ctx)
     if ctx.recorded_tax is not None:
         low, high = _whole_dollar_slack(tax)
         if not low <= ctx.recorded_tax <= high:
@@ -481,7 +532,8 @@ DERIVATIONS = (
                lambda g, c: max(0.0, g("line_11_agi") - g("line_14_total_deductions"))),
     Derivation("line_16_tax",
                "the computed or reviewed Schedule D Tax Worksheet, the Qualified Dividends and Capital Gain Tax "
-               "Worksheet, or the ordinary brackets when there is no preferential income",
+               "Worksheet, or the Tax Table (the Tax Computation Worksheet from its ceiling up) when there is "
+               "no preferential income",
                _tax),
     Derivation("line_18_tax_plus_schedule2", "16 + 17",
                lambda g, c: g("line_16_tax") + g("line_17_schedule2_part1")),
@@ -1196,6 +1248,29 @@ def _worksheet_inputs(result: dict, rate_lines: "dict | None", nets: "tuple[floa
             "cg_fifteen_limit": cg_fifteen, "form_4952_line_4g": line_4g, "form_4952_line_4e": line_4e}
 
 
+def _tax_table(tax_law: dict, column: str, brackets: list) -> dict:
+    """`federal.tax_table`, checked, for every return.
+
+    The ceiling is what decides whether line 16 is the Tax Table or the Tax
+    Computation Worksheet, so a cache without it prices no return: at any
+    income, line 16 by exact brackets would be a guess that the return sits at
+    or above a ceiling nobody fetched. Rows that are there are checked against
+    the printed rows the cache pins, in this filer's column (`check_tax_table`).
+    Whether rows are NEEDED depends on line 15, which `_tax` asks.
+    """
+    table = _get_path(tax_law, "federal.tax_table")
+    try:
+        if not isinstance(table, dict) or table.get("max_taxable_income") is None:
+            raise ValueError("federal.tax_table.max_taxable_income is not fetched")
+        check_tax_table(table, {column: brackets},
+                        complete=bool(table.get("row_segments") or table.get("pinned_rows")))
+    except ValueError as exc:
+        raise Unpriceable(
+            f"tax_law {redact(exc)}. Form 1040 line 16 uses the Tax Table below its ceiling and the "
+            "Tax Computation Worksheet from it up. Run /tax-setup.") from None
+    return table
+
+
 def _context(result: dict, tax_law: dict, filing_status: str, *, special_rate_gains: bool = False,
              foreign_earned_income: bool = False, rate_lines: "dict | None" = None) -> _Context:
     """The law and the Schedule D figures line 16 prices.
@@ -1218,8 +1293,9 @@ def _context(result: dict, tax_law: dict, filing_status: str, *, special_rate_ga
         raise Unpriceable(
             f"tax_law federal.filing_statuses.{key}.brackets is missing or "
             "empty, so Form 1040 line 16 cannot be computed. Run /tax-setup.")
+    table = _tax_table(tax_law, key, brackets)
     recorded: "float | None" = None
-    reviewed: "tuple[float, float] | None" = None
+    reviewed: "float | None" = None
     worksheet_tax = _get_path(result, "schedule_d.tax_worksheet_tax")
     if worksheet_tax is not None:
         if not special_rate_gains and not _claims_an_amount(_section(result, "schedule_a").get(_FORM_4952_LINES[0])):
@@ -1232,18 +1308,14 @@ def _context(result: dict, tax_law: dict, filing_status: str, *, special_rate_ga
         # reviewed figure; anywhere else the engine prices the worksheet and the
         # recorded figure is checked against it.
         if rate_lines is None and special_rate_gains:
-            raw_ceiling = _get_path(tax_law, "federal.tax_table.max_taxable_income")
-            ceiling = _maybe_num(raw_ceiling)
-            if ceiling is None or ceiling <= 0 or ceiling != raw_ceiling or not ceiling.is_integer():
-                raise Unpriceable("Fetch the covered-year federal Tax Table ceiling before applying the Schedule D Tax Worksheet.")
-            reviewed = (recorded, ceiling)
+            reviewed = recorded
     net_st, net_lt = _schedule_d_nets(result)
     cap_input, _ordinary_short = net_capital_gains(net_st, net_lt)
     if reviewed is not None:
         qualified = _num((result.get("form_1040") or {}).get("line_3a_qualified_dividends", 0),
                          "form_1040.line_3a_qualified_dividends")
         return _Context(brackets, None, qualified, max(0.0, cap_input), schedule_d_tax=reviewed,
-                        foreign_earned_income=foreign_earned_income)
+                        foreign_earned_income=foreign_earned_income, tax_table=table)
     # The floor below is what decides whether the WORKSHEET RUNS, not what the
     # worksheet is handed: `compute_qdcg_tax` clamps a negative `net_ltcg`
     # itself, so a small loss reaches the same tax either way. A loss LARGER
@@ -1259,7 +1331,8 @@ def _context(result: dict, tax_law: dict, filing_status: str, *, special_rate_ga
     worksheet = _worksheet_inputs(result, rate_lines, (net_st, net_lt), qualified, brackets,
                                   (cg_zero, cg_fifteen))
     if worksheet is not None:
-        return _Context(brackets, None, qualified, net_ltcg, worksheet=worksheet, recorded_tax=recorded)
+        return _Context(brackets, None, qualified, net_ltcg, worksheet=worksheet, recorded_tax=recorded,
+                        tax_table=table)
     # The pair, and then whether it MATTERS — in that order and not the other
     # way round. `pair` only restates "the cache carries both breakpoints";
     # `qdcg_worksheet_applies` is what decides whether a missing one is a
@@ -1280,6 +1353,7 @@ def _context(result: dict, tax_law: dict, filing_status: str, *, special_rate_ga
         qualified_dividends=qualified,
         net_ltcg=net_ltcg,
         recorded_tax=recorded,
+        tax_table=table,
     )
 
 
@@ -1399,8 +1473,15 @@ def _build_with_payment_workpaper(result: dict, tax_law: dict, ledger, filing_st
                    special_rate_gains=has_special_rate_gains(ledger, profile or {}),
                    foreign_earned_income=((profile or {}).get("flags") or {}).get("lives_abroad") is True,
                    rate_lines=schedule_d_rate_lines(result, ledger, profile or {}))
-    if ctx.schedule_d_tax is not None and _pfic_is_in_play(result):
-        _tax(g, ctx)  # The PFIC return keeps its reviewed line 15 by hand.
+    if _pfic_is_in_play(result):
+        # The PFIC return keeps its line 15 by hand, so its reviewed worksheet
+        # and the Tax Table rows line 16 needs are asked of that figure here,
+        # before the out-of-scope waiver below.
+        if ctx.schedule_d_tax is not None:
+            _tax(g, ctx)
+        else:
+            _require_table_rows(max(0.0, g("line_15_taxable_income") - ctx.qualified_dividends
+                                    - ctx.net_ltcg), ctx)
     # LAST OF ALL, and after `_context`: the waiver `--check` records as a pass
     # is granted only to a return that is otherwise sound AND that this year's
     # cache can actually price. Asked earlier, it waived every refusal behind it

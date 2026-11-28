@@ -234,6 +234,20 @@ def tax_law() -> dict:
     fed["amt"]["exemption"] = {"single": 90400, "mfj": 140600, "mfs": 70300}
     fed["amt"]["phaseout_start"] = {"single": 639300, "mfj": 1278700, "mfs": 639300}
     fed["amt"]["rate_28_breakpoint"] = 244600
+    # Invented like the rest, in the printed table's shape: rows $5, $10, $25
+    # and $50 wide up to a $100,000 ceiling, the first row of each run pinned
+    # at what BRACKETS give its midpoint. Neither golden reaches a row above
+    # the first: zero_income's line 15 is $0, and ca_mfj_2026 prices only
+    # amounts above the ceiling.
+    fed["tax_table"] = {
+        "max_taxable_income": 100000,
+        "row_segments": [{"over": 0, "not_over": 5, "row_width": 5},
+                         {"over": 5, "not_over": 25, "row_width": 10},
+                         {"over": 25, "not_over": 3000, "row_width": 25},
+                         {"over": 3000, "not_over": 100000, "row_width": 50}],
+        "pinned_rows": [{"at_least": low, "less_than": high, **dict.fromkeys(("single", "mfj", "mfs", "hoh"), tax)}
+                        for low, high, tax in ((0, 5, 0), (5, 15, 1), (25, 50, 4), (3000, 3050, 303))],
+    }
     law["exchange_rates"] = {"EUR": 1.08}
     law["state"] = {
         "code": "CA", "name": "California", "authority": "Franchise Tax Board (FTB)",
