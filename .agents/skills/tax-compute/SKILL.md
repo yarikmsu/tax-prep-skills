@@ -297,6 +297,9 @@ Record these outcomes when the corresponding worksheets apply:
   income exceed the Additional Medicare threshold.
 - `input.payments` for Schedule 3 payments, excess Social Security withholding
   included, and manual Form 2210 work.
+- `input.schedule_d_tax_worksheet` for special-rate gains: `computed` when the
+  builder priced the worksheet, `reviewed` otherwise (Step 6 in
+  `references/tax-and-credits.md`).
 
 Use `computed`, `reviewed`, or `not_applicable` after completing the work.
 Keep an unresolved outcome `open`. Record a worked zero with the same inputs

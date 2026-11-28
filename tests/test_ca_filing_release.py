@@ -94,10 +94,15 @@ def test_two_w2s_and_posted_estimate_release(workspace):
     assert {"Line 26 — estimated payments $600.00", "Line 35a — refund $1,738.00", "Line 115 $792.52"} <= lines
 
 
-def test_reit_special_rate_distribution_blocks_release_until_worksheet_is_reviewed(workspace):
-    from agents.lib.tax_law_fetcher import set_figure
+def _with_flags(workspace, **flags):
+    profile_path = workspace / "taxpayer_profile.json"
+    profile = release.read_json(profile_path)
+    profile["flags"].update(flags)
+    release.write_json(profile_path, profile)
 
-    release.compute(workspace)
+
+def _add_box_2b(workspace):
+    """A $125 box 2b gain inside a $125 box 2a distribution on the broker form."""
     ledger_path = workspace / "parse_ledger.json"
     ledger = release.read_json(ledger_path)
     broker = next(record for record in ledger["records"] if record["doc_id"] == "broker")
@@ -112,6 +117,17 @@ def test_reit_special_rate_distribution_blocks_release_until_worksheet_is_review
     release.run(workspace, "return_builder")
     release.record_deduction(workspace)
     release.validate(workspace)
+    return ledger_path, ledger, broker, result_path
+
+
+def test_a_depreciated_sale_blocks_release_until_worksheet_is_reviewed(workspace):
+    from agents.lib.tax_law_fetcher import set_figure
+
+    # A depreciated-property sale is a Form 4797 line the engine cannot
+    # source, so the Schedule D Tax Worksheet stays a reviewed figure.
+    _with_flags(workspace, sold_depreciated_real_property=True)
+    release.compute(workspace)
+    ledger_path, ledger, broker, result_path = _add_box_2b(workspace)
 
     # Draft uses the ordinary preferential rate for these extra $125.
     assert release.read_json(result_path)["form_1040"]["line_16_tax"] == 22880.75
@@ -147,6 +163,39 @@ def test_reit_special_rate_distribution_blocks_release_until_worksheet_is_review
     release.write_json(workspace / worksheet, {"line_47_tax": 22892})
     _assert_ready(workspace)
     # A re-read box 2b changes only the ledger: the worksheet priced the old one.
+    broker["key_boxes"]["unrecaptured_section_1250_gain"] = 10
+    release.write_json(ledger_path, ledger)
+    _assert_refused(workspace, f"{reason}. The result, profile or covered-year law or parse ledger needs fresh review.")
+
+
+def test_a_reit_distribution_closes_the_worksheet_as_computed(workspace):
+    # Every line the rate worksheets read is sourced: box 2b on the ledger,
+    # and a no to the depreciated-sale and K-1 questions.
+    _with_flags(workspace, has_k1_income=False, lives_abroad=False)
+    release.compute(workspace)
+    ledger_path, ledger, broker, result_path = _add_box_2b(workspace)
+    result = release.read_json(result_path)
+    # Form 1040 line 15 $126,875. §1250 worksheet line 18 = 125 (Schedule D
+    # line 19). Tax Worksheet: line 13 4,500, line 21 = max(122,250, 122,375)
+    # = 122,375, taxed at $22,217.00; line 31 4,500 x 15% = $675; line 39 0;
+    # line 47 $22,892, the figure step 1's reviewer entered by hand.
+    assert result["form_1040"]["line_16_tax"] == 22892
+    assert (result["schedule_d"]["line_18_28_rate_gain"], result["schedule_d"]["line_19_unrecaptured_1250_gain"]) == (0, 125)
+    reason = "Open material item: Schedule D Tax Worksheet for Form 1040 line 16"
+    _assert_refused(workspace, reason)
+    release.run(workspace, "material_evidence", "--id", "input.schedule_d_tax_worksheet",
+                "--label", "Schedule D Tax Worksheet", "--outcome", "computed", "--input", result_path.name,
+                "--input", "taxpayer_profile.json", "--input", release.LAW, "--input", ledger_path.name)
+    release.validate(workspace)
+    _assert_ready(workspace)
+    # A hand figure that disagrees with the computed one is refused, both named.
+    computed = result_path.read_bytes()
+    release.write_json(result_path, {**result, "schedule_d": {**result["schedule_d"], "tax_worksheet_tax": 22880.75}})
+    refused = release.run(workspace, "return_builder", "--check", expected=2)
+    assert "22,880.75" in refused and "22,892.00" in refused
+    result_path.write_bytes(computed)
+    release.validate(workspace)
+    _assert_ready(workspace)
     broker["key_boxes"]["unrecaptured_section_1250_gain"] = 10
     release.write_json(ledger_path, ledger)
     _assert_refused(workspace, f"{reason}. The result, profile or covered-year law or parse ledger needs fresh review.")

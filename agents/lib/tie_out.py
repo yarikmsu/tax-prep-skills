@@ -131,7 +131,10 @@ _DOCUMENT_EXTENSIONS = {".pdf", ".xlsx", ".xls", ".csv"}
 # when repayments exceed gross benefits (Pub 915) — taxable SS is then $0 and
 # the repayment may be deductible, so a negative total becomes an advisory
 # instead of a sum tie (line 6a conventions vary for the repayment case).
-_SIGNED_CATEGORIES = {"ss_benefits"}
+# The long-term gain on 1099-B sales marked collectibles is a gain OR a loss:
+# the 28% Rate Gain Worksheet's line 1 nets the two.
+COLLECTIBLES_GAIN = "collectibles_long_term_gain"
+_SIGNED_CATEGORIES = {"ss_benefits", COLLECTIBLES_GAIN}
 
 # Categories captured for cross-checks but not sum-tied to a single line
 # (Box 3/5 wages never land on the return; SDI feeds the CA credit inputs;
@@ -161,6 +164,7 @@ _INFORMATIONAL = {"ss_wages", "ss_tips", "medicare_wages", "sdi_withheld",
                   "other_local_withholding"}
 _SPECIAL_RATE_GAIN_CATEGORIES = {
     "unrecaptured_section_1250_gain", "collectibles_gain_distributions", "collectibles_transactions",
+    COLLECTIBLES_GAIN,
 }
 _INFORMATIONAL.update(CA_INVESTMENT_COMPONENTS, _SPECIAL_RATE_GAIN_CATEGORIES)
 _INFORMATIONAL.add(source_reconciliation.BOOK_GROSS)
@@ -831,6 +835,13 @@ def load_ledger(raw: dict) -> "list[LedgerRecord]":
                 raise TieOutError(
                     f"{where}.key_boxes[{cat}] cannot be negative ({v})")
             validated.append((cat, v))
+        # A count of marked sales prices nothing: the Schedule D Tax Worksheet
+        # reads their gain or loss, which is required beside the count.
+        if dict(validated).get("collectibles_transactions", 0) > 0 and COLLECTIBLES_GAIN not in boxes:
+            raise TieOutError(
+                f"{where} ({redact(doc_id)}): collectibles_transactions counts 1099-B sales marked "
+                f"collectibles, so record {COLLECTIBLES_GAIN}, their long-term gain or (loss) for "
+                "Form 8949 Part II (0 when every marked sale was short-term).")
         validated.extend((_W2_BOXES[box][0], 0.0) for box, value in w2_status.items()
                          if value == "blank")
         person = rec.get("person") or "joint"
@@ -2190,7 +2201,8 @@ def category_sums(ledger: "list[LedgerRecord]") -> "dict[str, float]":
 
 
 def has_special_rate_gains(ledger: list[LedgerRecord], profile: dict) -> bool:
-    """The return needs review of a possible Schedule D Tax Worksheet.
+    """The return may need the Schedule D Tax Worksheet, computed by
+    `return_builder` where it can source every line and reviewed otherwise.
 
     A present answer that is not false holds it ("yes" as a string is not a
     "no"); an absent one is the capability gate's to ask, the flag being in

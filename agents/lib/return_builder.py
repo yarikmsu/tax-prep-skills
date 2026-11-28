@@ -115,12 +115,17 @@ module that computes line 16 is where a reader will come looking for them.
     field. So a holding-period disqualification failed the hard gate before this
     module existed and is refused by it now; the gap is the schema's.
   - **Collectibles (28%) and unrecaptured §1250 gain (25%)** may need the
-    Schedule D Tax Worksheet. The draft uses the ordinary QDCG estimate until
-    the reviewed worksheet supplies line 16. Filing requires that review.
+    Schedule D Tax Worksheet. Where intake sources every line its two rate
+    worksheets read (boxes 2b and 2d, the marked 1099-B sales' gain, Schedule
+    D lines 7 and 14), this module derives Schedule D lines 18 and 19 and
+    computes it, with Form 4952 line 4g as an input. Where it cannot (see
+    `special_rate_review`) the draft keeps the QDCG estimate until a reviewed
+    worksheet supplies line 16, and filing requires that review.
   - **The Tax Table** is required below $100,000 of taxable income and this
-    engine uses exact brackets throughout, here and in every planning skill. The
-    difference is at most a few dollars and is the repository's convention, not
-    this module's choice.
+    engine uses exact brackets throughout, here and in every planning skill,
+    the computed Schedule D Tax Worksheet's lines 44 and 46 included, until
+    AA121. The difference is at most a few dollars and is the repository's
+    convention, not this module's choice.
 
 THE PAYMENTS SIDE (second slice) had the same shape and two lines missing.
 Lines 25a and 25b are ledger sums like the income lines — box 2 of a W-2 is a
@@ -162,6 +167,8 @@ from agents.lib.secure_fs import redact, write_secure  # noqa: E402
 from agents.lib.tax_computations import (  # noqa: E402
     compute_bracket_tax,
     compute_qdcg_tax,
+    compute_rate_gain_lines,
+    compute_schedule_d_tax_worksheet,
     net_capital_gains,
     qdcg_worksheet_applies,
 )
@@ -180,6 +187,7 @@ from agents.lib.tie_out import (  # noqa: E402
     derive_other_forms_withholding,
     other_forms_withholding_differences,
     CATEGORY_TARGETS,
+    COLLECTIBLES_GAIN,
     TieOutError,
     _SIGNED_CATEGORIES as SIGNED_CATEGORIES,
     category_sums,
@@ -371,6 +379,11 @@ class _Context:
     # which stacks the exclusion: the regular tax on line 15 is no cap on it.
     # Keyed on `lives_abroad`, the nearest flag, so the floor stays.
     foreign_earned_income: bool = False
+    # The computed Schedule D Tax Worksheet's inputs, all but line 1, when
+    # Schedule D line 20 sends line 16 to it.
+    worksheet: "dict | None" = None
+    # A `schedule_d.tax_worksheet_tax` beside a computed return, held to it.
+    recorded_tax: "float | None" = None
 
 
 # The Tax Table prices a $50 row at its midpoint, at most $25 below the
@@ -418,17 +431,37 @@ def _check_worksheet_tax(worksheet_tax: float, table_ceiling: float, taxable: fl
 
 
 def _tax(g, ctx: "_Context") -> float:
-    """Line 16 from the reviewed Schedule D worksheet, QDCG, or ordinary brackets."""
+    """Line 16 from the reviewed or computed Schedule D Tax Worksheet, QDCG, or
+    ordinary brackets.
+
+    A figure recorded beside a computed return must be the computed one or its
+    whole-dollar rounding: line 16 takes the computed figure either way, and a
+    hand figure that differs was worked from something this return does not say.
+    """
     taxable = g("line_15_taxable_income")
     if ctx.schedule_d_tax is not None:
         worksheet_tax, table_ceiling = ctx.schedule_d_tax
         _check_worksheet_tax(worksheet_tax, table_ceiling, taxable, ctx)
         return worksheet_tax
-    if ctx.limits is not None:
+    if ctx.worksheet is not None:
+        try:
+            tax = compute_schedule_d_tax_worksheet(taxable, **ctx.worksheet)["final_tax"]
+        except ValueError as exc:
+            raise Blocked(f"Schedule D Tax Worksheet: {redact(exc)}") from None
+    elif ctx.limits is not None:
         cg_zero, cg_fifteen = ctx.limits
-        return compute_qdcg_tax(taxable, ctx.qualified_dividends, ctx.net_ltcg,
-                                ctx.brackets, cg_zero, cg_fifteen)["final_tax"]
-    return compute_bracket_tax(taxable, ctx.brackets)[0]
+        tax = compute_qdcg_tax(taxable, ctx.qualified_dividends, ctx.net_ltcg,
+                               ctx.brackets, cg_zero, cg_fifteen)["final_tax"]
+    else:
+        tax = compute_bracket_tax(taxable, ctx.brackets)[0]
+    if ctx.recorded_tax is not None:
+        low, high = _whole_dollar_slack(tax)
+        if not low <= ctx.recorded_tax <= high:
+            raise Blocked(
+                f"schedule_d.tax_worksheet_tax records {ctx.recorded_tax:,.2f}, and the engine computes "
+                f"Form 1040 line 16 as {tax:,.2f} from this return's Schedule D and intake. Line 16 takes "
+                "the computed figure: clear the recorded one, or correct the component it disagrees on.")
+    return tax
 
 
 # ORDER IS THE FORM'S ORDER, and it is load-bearing: each entry may read any
@@ -447,8 +480,8 @@ DERIVATIONS = (
     Derivation("line_15_taxable_income", "max(0, 11 - 14)",
                lambda g, c: max(0.0, g("line_11_agi") - g("line_14_total_deductions"))),
     Derivation("line_16_tax",
-               "the reviewed Schedule D Tax Worksheet, the Qualified Dividends and Capital Gain Tax Worksheet, or the "
-               "ordinary brackets when there is no preferential income",
+               "the computed or reviewed Schedule D Tax Worksheet, the Qualified Dividends and Capital Gain Tax "
+               "Worksheet, or the ordinary brackets when there is no preferential income",
                _tax),
     Derivation("line_18_tax_plus_schedule2", "16 + 17",
                lambda g, c: g("line_16_tax") + g("line_17_schedule2_part1")),
@@ -979,8 +1012,192 @@ def ledger_income(ledger, where: str = "parse_ledger.json") -> "dict[str, float]
     return out
 
 
+# Schedule D lines 18 and 19, DERIVED like the Form 1040 lines and never typed.
+LINE_18 = "line_18_28_rate_gain"
+LINE_19 = "line_19_unrecaptured_1250_gain"
+SCHEDULE_D_LINES = (LINE_18, LINE_19)
+_FORM_4952_LINES = ("form_4952_line_4g", "form_4952_line_4e")
+
+
+def special_rate_review(result: dict, profile: dict) -> "str | None":
+    """Why the Schedule D Tax Worksheet stays a reviewed figure, or None when
+    the engine sources every line the worksheets read.
+
+    The engine reads boxes 2b and 2d, the collectibles gain on marked 1099-B
+    sales, Schedule D line 14 and a line 7 loss. The other lines come from
+    forms it does not model, so each is ruled out by an answer or a field and
+    never assumed absent: an unanswered flag keeps the reviewed path.
+    """
+    flags = profile.get("flags") or {}
+    if flags.get("sold_depreciated_real_property") is not False:
+        return "a depreciated real property sale (Form 4797 or 6252), or a K-1 or Form 2439 gain"
+    if flags.get("has_k1_income") is not False:
+        return "Schedule K-1 income, whose section 1250 or collectibles gain the engine does not read"
+    if flags.get("lives_abroad") is not False:
+        return "Form 2555, whose Foreign Earned Income Tax Worksheet supplies the worksheet's line 1"
+    if _pfic_is_in_play(result):
+        return "a section 1291 PFIC result, whose Form 1040 lines are kept by hand"
+    long_term = _get_path(result, "schedule_d.part_ii_long_term")
+    long_term = long_term if isinstance(long_term, dict) else {}
+    if any(long_term.get(field) not in (None, 0) for field in ("line_11_1099b", "line_12_not_reported")):
+        return "an amount on Schedule D line 11 or 12 (Forms 2439, 4684, 4797, 6252, 6781 or 8824, or a K-1)"
+    form_8949 = _section(result, "form_8949")
+    rows = [*long_term.values(), *(form_8949.get("part_ii_long_term") or [])]
+    if any(isinstance(row, dict) and isinstance(row.get("adjustment_code"), str)
+           and "Q" in row["adjustment_code"].upper() for row in rows):
+        return "a section 1202 exclusion (Form 8949 code Q)"
+    return None
+
+
+def schedule_d_rate_lines(result: dict, ledger, profile: dict) -> "dict[str, float | None] | None":
+    """Schedule D lines 18 and 19 as the engine derives them, or None.
+
+    None when intake records no special-rate gain, and when
+    `special_rate_review` keeps the reviewed worksheet. Inside the dict a None
+    is Schedule D line 17's "No": lines 15 and 16 are not both gains.
+    """
+    if not has_special_rate_gains(ledger, profile) or special_rate_review(result, profile) is not None:
+        return None
+    net_st, net_lt = _schedule_d_nets(result)
+    sums = category_sums(ledger)
+    carryover = _path_num(result, "schedule_d.part_ii_long_term.line_14_prior_year_carryover",
+                          "schedule_d line 14")
+    try:
+        lines = compute_rate_gain_lines(
+            collectibles_8949=round(sums.get(COLLECTIBLES_GAIN, 0.0), 2),
+            collectibles_distributions=round(sums.get("collectibles_gain_distributions", 0.0), 2),
+            unrecaptured_1250_distributions=round(sums.get("unrecaptured_section_1250_gain", 0.0), 2),
+            schedule_d_line_7=net_st, schedule_d_line_14=carryover, schedule_d_line_15=net_lt)
+    except ValueError as exc:
+        raise Blocked(f"Schedule D lines 18 and 19: {redact(exc)}") from None
+    return {LINE_18: lines["line_18"], LINE_19: lines["line_19"]}
+
+
+def schedule_d_printed_lines(result: dict, ledger, profile: dict) -> "dict[str, float | None] | None":
+    """Schedule D lines 18 and 19 as the return prints them.
+
+    Derived where the engine works the rate worksheets; on the reviewed path
+    the reviewed worksheet's own figures, which the reviewed outcome binds
+    through result.json, so the printed Schedule D agrees with the line 16 it
+    supports; none without a special-rate gain. Line 16 never reads these.
+    """
+    lines = schedule_d_rate_lines(result, ledger, profile)
+    if lines is not None or not has_special_rate_gains(ledger, profile):
+        return lines
+    section = _section(result, "schedule_d")
+    return {field: None if section.get(field) is None else _cents(section.get(field), f"schedule_d.{field}")
+            for field in SCHEDULE_D_LINES}
+
+
+def schedule_d_differences(result: dict, lines: "dict | None") -> "list[str]":
+    """Schedule D lines 18 and 19 as recorded against what the engine derives.
+
+    `lines` is `schedule_d_printed_lines`' answer: a value where it has none,
+    on a return without a special-rate gain, is a difference too.
+    """
+    expected = lines or dict.fromkeys(SCHEDULE_D_LINES)
+    section = _section(result, "schedule_d")
+    out = []
+    for field in SCHEDULE_D_LINES:
+        was, now = section.get(field), expected[field]
+        recorded = _maybe_num(was)
+        if (was is None and now is None) or (recorded is not None and now is not None
+                                             and abs(recorded - now) < CENT):
+            continue
+        shown = "absent" if was is None else f"{recorded:,.2f}" if recorded is not None else redact(repr(was))
+        out.append(f"schedule_d.{field} {shown} -> {'null' if now is None else f'{now:,.2f}'}")
+    return out
+
+
+def _section(doc: dict, name: str) -> dict:
+    """A nested object, or an empty one for anything else."""
+    value = doc.get(name)
+    return value if isinstance(value, dict) else {}
+
+
+def _claims_an_amount(value) -> bool:
+    """A recorded positive amount, or a recorded value that is not a number."""
+    amount = _maybe_num(value)
+    return value is not None and (amount is None or amount > 0)
+
+
+def _cents(value, where: str) -> float:
+    amount = _maybe_num(value)
+    if amount is None or amount < 0 or amount != value:
+        raise Blocked(f"{where} must be a finite nonnegative amount to the cent.")
+    return amount
+
+
+def _form_4952(result: dict, *, required: bool, qualified: float) -> "tuple[float, float]":
+    """Form 4952 lines 4g and 4e: the Schedule D Tax Worksheet's lines 3 and 4.
+
+    The 4g election moves qualified dividends and net capital gain out of the
+    preferential stack, so one read as zero under-states the tax. Zero is
+    assumed only where Schedule A records no investment interest, so no Form
+    4952 is filed, or where `required` is false because the return has no
+    qualified dividends or net capital gain to elect; any other return records
+    line 4g (0 when nothing is elected), and line 4e beside a positive one. The
+    standard deduction is no exemption: Form 4952 line 8 also reaches Schedule E
+    and a business schedule.
+
+    Line 4g may not exceed line 4b plus line 4e, and line 4b is at most the
+    qualified dividends: past that the worksheet would drop the excess, below
+    the tax the election requires.
+    """
+    schedule_a = _section(result, "schedule_a")
+    raw_4g, raw_4e = (schedule_a.get(field) for field in _FORM_4952_LINES)
+    if raw_4g is None:
+        interest = (schedule_a.get("investment_interest"),
+                    _section(schedule_a, "inputs").get("investment_interest"))
+        if required and any(_claims_an_amount(value) for value in interest):
+            raise Blocked(
+                "Schedule A records investment interest, so Form 4952 line 4g may elect qualified "
+                "dividends or net capital gain out of the Schedule D Tax Worksheet's preferential "
+                "rates. Record schedule_a.form_4952_line_4g (0 when nothing is elected) and, beside "
+                "a positive one, form_4952_line_4e.")
+        return 0.0, 0.0
+    line_4g = _cents(raw_4g, "schedule_a.form_4952_line_4g")
+    if line_4g == 0:
+        return 0.0, 0.0
+    if raw_4e is None:
+        raise Blocked("Record schedule_a.form_4952_line_4e beside the Form 4952 line 4g election: "
+                      "the Schedule D Tax Worksheet's line 4 reads it.")
+    line_4e = _cents(raw_4e, "schedule_a.form_4952_line_4e")
+    if line_4g - line_4e > qualified + CENT:
+        raise Blocked(
+            f"schedule_a.form_4952_line_4g {line_4g:,.2f} exceeds form_4952_line_4e {line_4e:,.2f} plus "
+            f"the qualified dividends on Form 1040 line 3a, {qualified:,.2f}: Form 4952 line 4g may not "
+            "exceed line 4b plus line 4e, and line 4b is at most those dividends.")
+    return line_4g, line_4e
+
+
+def _worksheet_inputs(result: dict, rate_lines: "dict | None", nets: "tuple[float, float]",
+                      qualified: float, brackets: list, limits: tuple) -> "dict | None":
+    """The Schedule D Tax Worksheet's inputs when Schedule D line 20 sends line
+    16 to it: line 18 or 19 positive, or a Form 4952 line 4g election.
+
+    Without `rate_lines` both lines read zero: a return with no special-rate
+    gain, or the draft of one whose reviewed figure is still open.
+    """
+    net_st, net_lt = nets
+    electable = qualified > 0 or min(net_lt, net_st + net_lt) > 0
+    line_4g, line_4e = _form_4952(result, required=rate_lines is not None or electable, qualified=qualified)
+    line_18 = (rate_lines or {}).get(LINE_18) or 0.0
+    line_19 = (rate_lines or {}).get(LINE_19) or 0.0
+    if line_18 <= 0 and line_19 <= 0 and line_4g <= 0:
+        return None
+    cg_zero, cg_fifteen = limits
+    if cg_zero is None or cg_fifteen is None:
+        raise Unpriceable("Capital gains rate thresholds not loaded from tax_law JSON, and the "
+                          "Schedule D Tax Worksheet prices line 16. Run /tax-setup.")
+    return {"qualified_dividends": qualified, "schedule_d_line_15": net_lt,
+            "schedule_d_line_16": net_st + net_lt, "schedule_d_line_18": line_18,
+            "schedule_d_line_19": line_19, "brackets": brackets, "cg_zero_limit": cg_zero,
+            "cg_fifteen_limit": cg_fifteen, "form_4952_line_4g": line_4g, "form_4952_line_4e": line_4e}
+
+
 def _context(result: dict, tax_law: dict, filing_status: str, *, special_rate_gains: bool = False,
-             foreign_earned_income: bool = False) -> _Context:
+             foreign_earned_income: bool = False, rate_lines: "dict | None" = None) -> _Context:
     """The law and the Schedule D figures line 16 prices.
 
     `net_ltcg` is Schedule D line 15 run through the shared `net_capital_gains`
@@ -988,6 +1205,10 @@ def _context(result: dict, tax_law: dict, filing_status: str, *, special_rate_ga
     loss absorbed by a long-term gain leaves a gain that is still preferential,
     and a net loss is not preferential at all. Every other consumer of the
     worksheet nets the same way through the same function.
+
+    `rate_lines` is `schedule_d_rate_lines`' answer. With it the engine prices
+    a special-rate return itself and a recorded worksheet tax is only checked
+    against it; without it a special-rate return keeps the reviewed figure.
     """
     key = _full_status_key(filing_status, "return builder")
     federal = tax_law.get("federal") or {}
@@ -997,25 +1218,31 @@ def _context(result: dict, tax_law: dict, filing_status: str, *, special_rate_ga
         raise Unpriceable(
             f"tax_law federal.filing_statuses.{key}.brackets is missing or "
             "empty, so Form 1040 line 16 cannot be computed. Run /tax-setup.")
-    schedule_d_tax: "tuple[float, float] | None" = None
+    recorded: "float | None" = None
+    reviewed: "tuple[float, float] | None" = None
     worksheet_tax = _get_path(result, "schedule_d.tax_worksheet_tax")
     if worksheet_tax is not None:
-        if not special_rate_gains:
-            raise Blocked("Schedule D Tax Worksheet tax needs a special-rate gain recorded in intake.")
-        tax = _maybe_num(worksheet_tax)
-        if tax is None or tax < 0 or tax != worksheet_tax:
+        if not special_rate_gains and not _claims_an_amount(_section(result, "schedule_a").get(_FORM_4952_LINES[0])):
+            raise Blocked("Schedule D Tax Worksheet tax needs a special-rate gain recorded in intake, "
+                          "or a Form 4952 line 4g election.")
+        recorded = _maybe_num(worksheet_tax)
+        if recorded is None or recorded < 0 or recorded != worksheet_tax:
             raise Blocked("Schedule D Tax Worksheet tax must be a finite nonnegative amount to the cent.")
-        raw_ceiling = _get_path(tax_law, "federal.tax_table.max_taxable_income")
-        ceiling = _maybe_num(raw_ceiling)
-        if ceiling is None or ceiling <= 0 or ceiling != raw_ceiling or not ceiling.is_integer():
-            raise Unpriceable("Fetch the covered-year federal Tax Table ceiling before applying the Schedule D Tax Worksheet.")
-        schedule_d_tax = (tax, ceiling)
+        # Only a special-rate return the engine does not compute keeps the
+        # reviewed figure; anywhere else the engine prices the worksheet and the
+        # recorded figure is checked against it.
+        if rate_lines is None and special_rate_gains:
+            raw_ceiling = _get_path(tax_law, "federal.tax_table.max_taxable_income")
+            ceiling = _maybe_num(raw_ceiling)
+            if ceiling is None or ceiling <= 0 or ceiling != raw_ceiling or not ceiling.is_integer():
+                raise Unpriceable("Fetch the covered-year federal Tax Table ceiling before applying the Schedule D Tax Worksheet.")
+            reviewed = (recorded, ceiling)
     net_st, net_lt = _schedule_d_nets(result)
     cap_input, _ordinary_short = net_capital_gains(net_st, net_lt)
-    if schedule_d_tax is not None:
+    if reviewed is not None:
         qualified = _num((result.get("form_1040") or {}).get("line_3a_qualified_dividends", 0),
                          "form_1040.line_3a_qualified_dividends")
-        return _Context(brackets, None, qualified, max(0.0, cap_input), schedule_d_tax=schedule_d_tax,
+        return _Context(brackets, None, qualified, max(0.0, cap_input), schedule_d_tax=reviewed,
                         foreign_earned_income=foreign_earned_income)
     # The floor below is what decides whether the WORKSHEET RUNS, not what the
     # worksheet is handed: `compute_qdcg_tax` clamps a negative `net_ltcg`
@@ -1029,6 +1256,10 @@ def _context(result: dict, tax_law: dict, filing_status: str, *, special_rate_ga
                      "form_1040.line_3a_qualified_dividends")
     net_ltcg = max(0.0, cap_input)
     cg_zero, cg_fifteen = capital_gains_limits(tax_law, filing_status, "return builder")
+    worksheet = _worksheet_inputs(result, rate_lines, (net_st, net_lt), qualified, brackets,
+                                  (cg_zero, cg_fifteen))
+    if worksheet is not None:
+        return _Context(brackets, None, qualified, net_ltcg, worksheet=worksheet, recorded_tax=recorded)
     # The pair, and then whether it MATTERS — in that order and not the other
     # way round. `pair` only restates "the cache carries both breakpoints";
     # `qdcg_worksheet_applies` is what decides whether a missing one is a
@@ -1038,16 +1269,17 @@ def _context(result: dict, tax_law: dict, filing_status: str, *, special_rate_ga
     # matters, the line below has already raised.
     pair = None if cg_zero is None or cg_fifteen is None else (cg_zero, cg_fifteen)
     try:
-        worksheet = qdcg_worksheet_applies(qualified + net_ltcg, cg_zero, cg_fifteen)
+        applies = qdcg_worksheet_applies(qualified + net_ltcg, cg_zero, cg_fifteen)
     except ValueError as e:
         # An Unpriceable so the CLI reports it as a BLOCK naming /tax-setup
         # rather than as a crash.
         raise Unpriceable(str(e)) from None
     return _Context(
         brackets=brackets,
-        limits=pair if worksheet else None,
+        limits=pair if applies else None,
         qualified_dividends=qualified,
         net_ltcg=net_ltcg,
+        recorded_tax=recorded,
     )
 
 
@@ -1165,7 +1397,8 @@ def _build_with_payment_workpaper(result: dict, tax_law: dict, ledger, filing_st
 
     ctx = _context({**result, "form_1040": working}, tax_law, filing_status,
                    special_rate_gains=has_special_rate_gains(ledger, profile or {}),
-                   foreign_earned_income=((profile or {}).get("flags") or {}).get("lives_abroad") is True)
+                   foreign_earned_income=((profile or {}).get("flags") or {}).get("lives_abroad") is True,
+                   rate_lines=schedule_d_rate_lines(result, ledger, profile or {}))
     if ctx.schedule_d_tax is not None and _pfic_is_in_play(result):
         _tax(g, ctx)  # The PFIC return keeps its reviewed line 15 by hand.
     # LAST OF ALL, and after `_context`: the waiver `--check` records as a pass
@@ -2057,7 +2290,7 @@ def california_differences(result: dict, derived: dict) -> list[str]:
 
 def write(workspace: Path, result: dict, derived: "dict[str, float]", *, california=None,
           government=None, other_income=None, other_withholding=None, rental=None, federal_2210=None,
-          business_tax=None, medicare=None) -> bool:
+          business_tax=None, medicare=None, schedule_d_lines=None) -> bool:
     """Publish the derived lines. Returns whether anything was written.
 
     NOT WRITING AN UNCHANGED FILE IS THE CONTRACT, not an optimization: V8's
@@ -2092,12 +2325,16 @@ def write(workspace: Path, result: dict, derived: "dict[str, float]", *, califor
     business_changes = business_tax is not None and (business_tax != result.get("schedule_se") or
         business_tax["schedule_2_line_4_se_tax"] != (result.get("schedule_c") or {}).get("se_tax"))
     medicare_changes = schedule_c.medicare_differences(result, medicare)
+    rate_changes = schedule_d_differences(result, schedule_d_lines)
     if (not differences(result, derived) and not california_differences(result, california or {})
             and not gov_changes and not other_changes and not withholding_changes
             and not rental_changes and not payment_changes and not business_changes
-            and not medicare_changes):
+            and not medicare_changes and not rate_changes):
         return False
     updated = {**result, "form_1040": {**result["form_1040"], **derived}}
+    if rate_changes:
+        updated["schedule_d"] = {**(result.get("schedule_d") or {}),
+                                 **(schedule_d_lines or dict.fromkeys(SCHEDULE_D_LINES))}
     if federal_2210 is not None:
         updated["form_2210"] = federal_2210
     if business_tax is not None:
@@ -2310,7 +2547,14 @@ def _main(argv: list) -> int:
         derived, federal_2210 = _build_with_payment_workpaper(
             result, tax_law, ledger, _filing_status(profile, result), profile, business_tax=business_tax)
         changes = differences(original_result, derived)
+        rate_lines = schedule_d_printed_lines(result, ledger, profile)
+        rate_changes = schedule_d_differences(original_result, rate_lines)
         if args.check:
+            if rate_changes:
+                print("BLOCKED: Schedule D lines 18 and 19 are derived from the 28% Rate Gain and "
+                      "Unrecaptured Section 1250 Gain Worksheets and disagree: " + ", ".join(rate_changes),
+                      file=sys.stderr)
+                return _record_the_check(workspace, inputs, "FAILED", 2)
             if changes:
                 print(f"BLOCKED: {len(changes)} derived line(s) on Form 1040 "
                       f"disagree with the components they are computed from:\n"
@@ -2328,11 +2572,14 @@ def _main(argv: list) -> int:
                                       tax_law, ledger, profile)
         if write(workspace, original_result, derived, california=california, government=government,
                  other_income=other_income, other_withholding=other_withholding, rental=rental,
-                 federal_2210=federal_2210, business_tax=business_tax, medicare=medicare):
+                 federal_2210=federal_2210, business_tax=business_tax, medicare=medicare,
+                 schedule_d_lines=rate_lines):
             print(f"Rewrote {len(changes)} derived line(s) of Form 1040 "
                   f"lines 1-38:\n{_report(changes)}\n"
                   "Re-read result.json before using any figure below the "
                   "highest line listed.")
+            if rate_changes:
+                print("Rewrote Schedule D lines 18 and 19: " + ", ".join(rate_changes))
             if government is not None:
                 print("Rebuilt the government-benefits workpaper and Form1040 line8; re-run --check.")
             if other_income is not None:

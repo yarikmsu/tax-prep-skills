@@ -80,7 +80,11 @@ the covered-year Form 1116 instructions.
 ### 1099-B Extraction
 Must capture: Proceeds, cost basis, wash sale adjustments, gain/loss, box 3 (collectibles or QOF indicators), boxes 14-16 (state, state tax withheld).
 Count transactions with the collectibles
-box marked in `collectibles_transactions` for the Schedule D worksheet review.
+box marked in `collectibles_transactions`, and record their long-term gain or
+(loss), each sale's proceeds less basis plus its adjustment, in
+`collectibles_long_term_gain` (0 when every marked sale was short-term). The
+ledger refuses the count without it: the Schedule D Tax Worksheet's 28% line
+reads the amount.
 For TY2023-2024 crypto, also capture boxes 1a-1g, 2-13, 14-16 and CUSIP, keeping blanks explicit.
 Use the reviewed 1099-B input table in `docs/contributing/crypto-accounts.md`:
 an older summary that omitted a special-treatment box must be re-read from

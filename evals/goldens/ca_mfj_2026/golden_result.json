@@ -109,6 +109,8 @@
   },
   "schedule_d": {
     "tax_worksheet_tax": null,
+    "line_18_28_rate_gain": null,
+    "line_19_unrecaptured_1250_gain": null,
     "part_i_short_term": {
       "line_1a_1099b_box_a": {
         "proceeds": 0,

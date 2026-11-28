@@ -337,7 +337,6 @@ def _deduction_problem(result: dict, profile: dict, law: dict, method: str | Non
 def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | None = None) -> list[str]:
     """Check required outcomes against the snapshots being used at export."""
     from agents.lib.projection import ProjectionError
-    from agents.lib.tax_law_fetcher import _get_path, _is_number
 
     try:
         result = json.loads(captured.get("result.json") or b"{}")
@@ -370,16 +369,14 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
                 reasons.append(f"{prefix} The result, profile or covered-year law{ledger_note} needs fresh review.")
                 continue
             method = item.get("deduction_method")
-            if not _worksheet_attached(item_id, method, inputs, bound):
+            if not _worksheet_attached(item_id, method, inputs, bound, outcome):
                 reasons.append(f"{prefix} Attach the reviewed worksheet as a source.")
                 continue
             if item_id == SCHEDULE_D_WORKSHEET_ITEM:
-                if outcome != "reviewed":
-                    reasons.append(f"{prefix} Record the worksheet outcome as reviewed.")
+                detail = _schedule_d_worksheet_problem(result, profile, outcome)
+                if detail:
+                    reasons.append(f"{prefix} {detail}")
                     continue
-                tax = _get_path(result, "schedule_d.tax_worksheet_tax")
-                if not _is_number(tax) or tax < 0 or tax != result["form_1040"].get("line_16_tax"):
-                    reasons.append(f"{prefix} Record the reviewed tax and apply it to Form 1040 line 16.")
             if item_id == DEDUCTION_ITEM:
                 detail = _deduction_problem(result, profile, law, method)
                 if detail:
@@ -408,9 +405,29 @@ def _law_name(result, profile) -> str:
     return f"tax_law_{year}.json" if type(year) is int and 2000 <= year <= 2099 else ""
 
 
-def _worksheet_attached(item_id, method, inputs, mandatory) -> bool:
+def _worksheet_attached(item_id, method, inputs, mandatory, outcome=None) -> bool:
+    # The engine's own Schedule D Tax Worksheet is in the bound result.
     return bool(item_id == DEDUCTION_ITEM and method == "standard"
+                or item_id == SCHEDULE_D_WORKSHEET_ITEM and outcome == "computed"
                 or inputs.keys() - mandatory)
+
+
+def _schedule_d_worksheet_problem(result: dict, profile: dict, outcome: str) -> str:
+    """`computed` only where `return_builder` prices the worksheet itself, whose
+    gate then holds line 16 to it; `reviewed` anywhere, with the reviewed tax
+    on line 16 where the engine does not compute it."""
+    from agents.lib.return_builder import special_rate_review
+    from agents.lib.tax_law_fetcher import _get_path, _is_number
+
+    engine_prices = special_rate_review(result, profile) is None
+    if outcome == "computed" and engine_prices:
+        return ""
+    if outcome != "reviewed":
+        return "Record the worksheet outcome as reviewed."
+    tax = _get_path(result, "schedule_d.tax_worksheet_tax")
+    if not engine_prices and (not _is_number(tax) or tax < 0 or tax != result["form_1040"].get("line_16_tax")):
+        return "Record the reviewed tax and apply it to Form 1040 line 16."
+    return ""
 
 
 def reviewed_ledger_sources(item: dict, ledger_sha256: str | None) -> dict[str, str]:

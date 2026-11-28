@@ -1660,3 +1660,50 @@ def test_railroad_tax_counts_only_on_an_active_w2():
     assert _line_11([*primary, stray], 1000)
     assert _line_11([*primary, stray], 5000)
     assert not _line_11([*primary, stray], 1481.80)
+
+
+# AA122 step 2: the Schedule D Tax Worksheet closes as `computed` where the
+# return builder prices it, and stays `reviewed` everywhere else.
+
+_SOURCED_FLAGS = {"sold_depreciated_real_property": False, "has_k1_income": False, "lives_abroad": False}
+
+
+def _worksheet_issues(outcome, *, flags, attach=False, tax=None, line_16=5728.50):
+    form = {"line_12_standard_deduction": 30000, "line_7_capital_gain": 125, "line_16_tax": line_16}
+    result = {"meta": {"tax_year": 2025, "filing_status": "MFJ"}, "form_1040": form,
+              "schedule_d": {"tax_worksheet_tax": tax}}
+    files = {"result.json": json.dumps(result).encode(),
+             "taxpayer_profile.json": json.dumps({"filing_status": "MFJ", "tax_year": 2025, "flags": flags}).encode(),
+             "tax_law_2025.json": json.dumps(_LAW_2025).encode(), "parse_ledger.json": b'{"records": []}',
+             "reviews/worksheet.json": b"reviewed worksheet"}
+    digests = {name: receipt._sha256(data) for name, data in files.items()}
+    bound = [*_ALL, "parse_ledger.json", *(["reviews/worksheet.json"] if attach else [])]
+    items = {"input.deduction_election": {"label": "Deduction", "outcome": "reviewed", "deduction_method": "standard",
+                                          "inputs": {name: digests[name] for name in _ALL}},
+             material_evidence.SCHEDULE_D_WORKSHEET_ITEM: {"label": "Schedule D Tax Worksheet", "outcome": outcome,
+                                                           "inputs": {name: digests[name] for name in bound}}}
+    captured = {name: files[name] for name in (*_ALL, "parse_ledger.json")}
+    captured[material_evidence.FILENAME] = json.dumps({"version": 1, "items": items}).encode()
+    ledger = [tie_out.LedgerRecord("fund", "documents/fund.pdf", "1099-DIV", "Fund", "primary",
+                                   (("unrecaptured_section_1250_gain", 125),), None)]
+    return [issue for issue in material_evidence.filing_input_issues(captured, ledger=ledger)
+            if "Schedule D Tax Worksheet" in issue]
+
+
+def test_the_worksheet_closes_as_computed_only_where_the_engine_prices_it():
+    assert _worksheet_issues("computed", flags=_SOURCED_FLAGS) == []
+    sold = {**_SOURCED_FLAGS, "sold_depreciated_real_property": True}
+    assert any("Record the worksheet outcome as reviewed." in issue
+               for issue in _worksheet_issues("computed", flags=sold))
+    # An unanswered K-1 question is not a "no": the engine does not price it.
+    assert any("Record the worksheet outcome as reviewed." in issue
+               for issue in _worksheet_issues("computed", flags={**_SOURCED_FLAGS, "has_k1_income": None}))
+
+
+def test_a_reviewed_worksheet_still_binds_its_figure_where_the_engine_does_not():
+    sold = {**_SOURCED_FLAGS, "sold_depreciated_real_property": True}
+    assert any("Attach the reviewed worksheet" in issue for issue in _worksheet_issues("reviewed", flags=sold))
+    assert any("Record the reviewed tax" in issue for issue in _worksheet_issues("reviewed", flags=sold, attach=True))
+    assert _worksheet_issues("reviewed", flags=sold, attach=True, tax=5728.50) == []
+    # The engine's own figure needs no recorded twin: the builder's gate holds line 16.
+    assert _worksheet_issues("reviewed", flags=_SOURCED_FLAGS, attach=True) == []
