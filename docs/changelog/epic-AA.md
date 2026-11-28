@@ -5313,3 +5313,31 @@ and #118's backlog edits left to this record.
   past an election year, and past a year that deducted foreign tax they are
   offered to skip (Treas. Reg. §1.904-2(c)(3)(ii)). The checks live in
   `international.py`, adding no engine file.
+
+## AA122 — compute the Schedule D Tax Worksheet, second step (#174)
+
+- The engine works the 28% Rate Gain, Unrecaptured Section 1250 Gain and
+  Schedule D Tax Worksheets where it can source every line (boxes 2b and 2d, a
+  signed `collectibles_long_term_gain`, Schedule D lines 7, 14, 15 and 16, Form
+  4952 lines 4g and 4e), writes Schedule D lines 18 and 19, and closes the
+  worksheet item as `computed`. A depreciated-property sale, a K-1, Form 2555,
+  a PFIC or a section 1202 exclusion keeps step 1's reviewed figure.
+- Review: an independent implementation agreed in about 1.1 million cases.
+  Form 4952 line 4g was asked only on the computed path, so an unrecorded
+  election on a return without special-rate gains read as none; it is now asked
+  beside investment interest wherever there is something to elect, itemized or
+  not, and a 4g above 4b plus 4e, which the worksheet would partly drop, is
+  refused.
+
+## AA134 — the Form 8938 asset inventory, second step (#175)
+
+- Each asset records its owner, values, valuation method and source. A joint
+  return counts a joint asset once; a separate return counts half of it toward
+  the threshold and reports it whole, and leaves the spouse's own assets to the
+  spouse's return.
+- Review: a foreign trust interest of unknown value counted its distributions
+  alone, without the section 7520 value of the right to mandatory
+  distributions, and that value was read from a separate year-end field,
+  so a required form passed as not required. A text verdict beside no
+  accounts, or a section that was not an object, dropped the form; both are
+  refused.
