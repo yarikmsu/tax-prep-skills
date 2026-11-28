@@ -602,6 +602,283 @@ def test_a_worksheet_tax_must_be_recorded_to_the_cent():
         _worksheet_return(48350, 5579.001)
 
 
+# AA122 step 2: where the engine sources every line the two rate worksheets
+# read, it computes the Schedule D Tax Worksheet itself. Expected figures are
+# worked by hand from the TY2025 Schedule D instructions (i1040sd--2025.pdf,
+# pp. 11-16) with Rev. Proc. 2024-40's brackets; each comment names the lines.
+
+_REV_PROC_2024_40_TOPS = {  # the 10% to 35% bracket tops; 37% is open
+    "single": (11925, 48475, 103350, 197300, 250525, 626350),
+    "mfj": (23850, 96950, 206700, 394600, 501050, 751600),
+    "mfs": (11925, 48475, 103350, 197300, 250525, 375800),
+    "hoh": (17000, 64850, 103350, 197300, 250500, 626350),
+}
+# The Schedule D Tax Worksheet's printed lines 15, 19 and 26 for each status.
+_PRINTED_LINES_15_19_26 = {
+    "single": (48350, 197300, 533400), "mfj": (96700, 394600, 600050),
+    "mfs": (48350, 197300, 300000), "hoh": (64750, 197300, 566700),
+}
+# A return whose every special-rate line the engine can source.
+_SOURCED = {"sold_depreciated_real_property": False, "has_k1_income": False}
+_BOTH = {"collectibles_transactions": 1, "collectibles_long_term_gain": 3000,
+         "collectibles_gain_distributions": 1000, "unrecaptured_section_1250_gain": 2000}
+
+
+def _ty2025_law():
+    rates = (0.10, 0.12, 0.22, 0.24, 0.32, 0.35, 0.37)
+    return {"federal": {
+        "filing_statuses": {status: {"brackets": [
+            {"rate": rate, "min": low, "max": high}
+            for low, high, rate in zip((0, *tops), (*tops, None), rates)]}
+            for status, tops in _REV_PROC_2024_40_TOPS.items()},
+        "capital_gains_rates": {
+            "zero_pct_limit": {s: lines[0] for s, lines in _PRINTED_LINES_15_19_26.items()},
+            "fifteen_pct_limit": {s: lines[2] for s, lines in _PRINTED_LINES_15_19_26.items()}},
+        "tax_table": {"max_taxable_income": 100000},
+    }}
+
+
+def _special_rate_return(wages, boxes, *, qualified=0, long_term=0.0, short_term=0.0,
+                         worksheet_tax=None, flags=_SOURCED, status="Single", extra=None):
+    """Form 1040 line 15 is wages + qualified dividends + Schedule D line 16,
+    with no deduction; `boxes` sit on one fund record."""
+    form = _template_1040() | {"line_7_capital_gain": long_term + short_term,
+                               "line_3a_qualified_dividends": qualified,
+                               "line_3b_ordinary_dividends": qualified}
+    schedule_d = {"part_i_short_term": {"line_7_net_short_term": short_term},
+                  "part_ii_long_term": {"line_14_prior_year_carryover": 0, "line_15_net_long_term": long_term},
+                  "tax_worksheet_tax": worksheet_tax}
+    result = {"meta": {"tax_year": 2025, "filing_status": status}, "form_1040": form,
+              "schedule_d": schedule_d, **(extra or {})}
+    ledger = [T.LedgerRecord("wages", "documents/wages.pdf", "W-2", "Employer", "primary", (("wages", wages),), None),
+              T.LedgerRecord("fund", "documents/fund.pdf", "1099-DIV", "Fund", "primary", tuple(boxes.items()), None)]
+    if qualified:
+        ledger.append(T.LedgerRecord("div", "documents/div.pdf", "1099-DIV", "Fund", "primary",
+                                     (("ordinary_dividends", qualified), ("qualified_dividends", qualified)), None))
+    return result, ledger, {"filing_status": status, "flags": dict(flags)}
+
+
+def _line_16(case, law=None):
+    result, ledger, profile = case
+    return RB.build(result, law or _ty2025_law(), ledger, result["meta"]["filing_status"], profile)["line_16_tax"]
+
+
+def _single_context(qualified, net_ltcg):
+    brackets = _ty2025_law()["federal"]["filing_statuses"]["single"]["brackets"]
+    return RB._Context(brackets, None, qualified, net_ltcg)
+
+
+def _changelog_case(**kwargs):
+    # TY2025 single: $48,350 of wages, $1,000 of qualified dividends and a
+    # $125 box 2b gain (#168's changelog case): line 15 is $49,475.
+    return _special_rate_return(48350, {"unrecaptured_section_1250_gain": 125}, qualified=1000,
+                                long_term=125, **kwargs)
+
+
+def test_the_engine_computes_the_changelog_case_below_the_qdcg_figure():
+    # §1250 worksheet line 11 125 with nothing to net: Schedule D line 19 125,
+    # line 18 0. Schedule D Tax Worksheet: line 21 = max(48,350, 48,475) =
+    # 48,475, so the 125 is taxed at 12% on line 44 ($5,578.50); line 31 is
+    # 1,000 x 15% = 150; line 47 $5,728.50 with exact brackets. QDCG, which a
+    # return the engine does not compute keeps as its draft, takes $5,732.25.
+    case = _changelog_case()
+    assert RB.schedule_d_rate_lines(*case) == {RB.LINE_18: 0, RB.LINE_19: 125}
+    assert _line_16(case) == 5728.50
+    RB._check_worksheet_tax(5728.50, 100000, 49475, _single_context(1000, 125))
+    assert _line_16(_changelog_case(flags={})) == 5732.25
+
+
+def test_both_categories_together():
+    # $220,000 wages, $2,000 qualified dividends, Schedule D line 15 $13,000:
+    # a $3,000 marked collectibles sale, box 2a $6,000 holding box 2d $1,000
+    # and box 2b $2,000, and $4,000 of stock. 28% worksheet line 7 = 3,000 +
+    # 1,000 = 4,000 (Schedule D line 18); §1250 worksheet line 18 = 2,000
+    # (line 19). Tax Worksheet: line 21 220,000 -> 47,463; line 31 9,000 x
+    # 15% = 1,350; line 40 2,000 x 25% = 500; line 43 4,000 x 28% = 1,120;
+    # line 45 $50,433 against line 46's $52,263. QDCG: $47,463 + $2,250.
+    case = _special_rate_return(220000, _BOTH, qualified=2000, long_term=13000)
+    assert RB.schedule_d_rate_lines(*case) == {RB.LINE_18: 4000, RB.LINE_19: 2000}
+    assert _line_16(case) == 50433
+    RB._check_worksheet_tax(50433, 100000, 235000, _single_context(2000, 13000))
+    assert _line_16(_special_rate_return(220000, _BOTH, qualified=2000, long_term=13000, flags={})) == 49713
+
+
+def test_a_short_term_loss_nets_the_worksheet_inputs():
+    # The same return with a $5,000 short-term loss: Schedule D line 16 is
+    # 8,000 and Form 1040 line 15 230,000. The loss takes the whole 28% gain
+    # (28% worksheet line 6: 4,000 - 5,000 -> 0) and 1,000 of the 25% gain
+    # (§1250 lines 15-17: 2,000 - 1,000), so line 18 is 0 and line 19 1,000.
+    # Tax Worksheet: line 7 8,000, line 12 1,000, line 13 9,000, line 21
+    # 220,000 (47,463), line 31 1,350, line 40 1,000 x 25% = 250: $49,063.
+    # Unnetted (4,000 and 2,000) line 13 would be 4,000 and the tax higher.
+    case = _special_rate_return(220000, _BOTH, qualified=2000, long_term=13000, short_term=-5000)
+    assert RB.schedule_d_rate_lines(*case) == {RB.LINE_18: 0, RB.LINE_19: 1000}
+    assert _line_16(case) == 49063
+    RB._check_worksheet_tax(49063, 100000, 230000, _single_context(2000, 8000))
+
+
+def test_the_long_term_carryover_nets_through_the_builder():
+    # Box 2a $6,000 holding box 2d $1,000 and box 2b $2,000, less a $1,500
+    # carryover on Schedule D line 14: line 15 $4,500. 28% worksheet line 7 =
+    # 1,000 - 1,500 -> 0; §1250 lines 14-17: 1,000 - 1,500 -> 500, line 18
+    # 2,000 - 500 = 1,500. Tax Worksheet on $224,500: line 13 3,000, line 21
+    # 220,000 (47,463), line 31 450, line 40 1,500 x 25% = 375: $48,288.
+    boxes = {"collectibles_gain_distributions": 1000, "unrecaptured_section_1250_gain": 2000}
+    case = _special_rate_return(220000, boxes, long_term=4500)
+    case[0]["schedule_d"]["part_ii_long_term"]["line_14_prior_year_carryover"] = -1500
+    assert RB.schedule_d_rate_lines(*case) == {RB.LINE_18: 0, RB.LINE_19: 1500}
+    assert _line_16(case) == 48288
+
+
+def test_an_ordinary_long_term_gain_takes_no_worksheet_and_no_item():
+    # $1,125 of stock gain and no special-rate box: QDCG prices all of it at
+    # 15% above the $48,350 0% band, $5,563.50 + $168.75 = $5,732.25.
+    from agents.lib import material_evidence as ME
+
+    case = _special_rate_return(48350, {"capital_gain_distributions": 0}, long_term=1125)
+    assert RB.schedule_d_rate_lines(*case) is None
+    assert _line_16(case) == 5732.25
+    result, ledger, profile = case
+    assert ME.SCHEDULE_D_WORKSHEET_ITEM not in ME._required_filing_inputs(result, profile, {}, ledger=ledger)
+
+
+@pytest.mark.parametrize("recorded,accepted", [(5728.50, True), (5729, True), (5728.49, False), (5732.25, False)])
+def test_a_recorded_worksheet_tax_must_be_the_computed_one(recorded, accepted):
+    # Line 16 takes the computed $5,728.50. A recorded figure may be it or
+    # its whole-dollar rounding, $5,729; anything else is refused naming both.
+    case = _changelog_case(worksheet_tax=recorded)
+    if accepted:
+        assert _line_16(case) == 5728.50
+    else:
+        with pytest.raises(RB.Blocked) as refused:
+            _line_16(case)
+        assert f"{recorded:,.2f}" in str(refused.value) and "5,728.50" in str(refused.value)
+
+
+def test_a_recorded_figure_is_held_to_the_qdcg_line_16_the_netting_leaves():
+    # A $1,000 box 2d gain and a $5,000 short-term loss: 28% worksheet line 7
+    # = 1,000 - 5,000 -> 0 and no box 2b, so lines 18 and 19 are 0 and
+    # Schedule D line 20 sends line 16 to QDCG: $220,000 ordinary (47,463)
+    # plus 8,000 x 15% = $48,663. A recorded figure is held to that.
+    def case(recorded):
+        return _special_rate_return(220000, {"collectibles_gain_distributions": 1000}, long_term=13000,
+                                    short_term=-5000, worksheet_tax=recorded)
+
+    assert RB.schedule_d_rate_lines(*case(None)) == {RB.LINE_18: 0, RB.LINE_19: 0}
+    assert _line_16(case(None)) == _line_16(case(48663)) == 48663
+    with pytest.raises(RB.Blocked, match="48,700.00.*48,663.00"):
+        _line_16(case(48700))
+
+
+@pytest.mark.parametrize("flags,long_term,reason", [
+    ({"sold_depreciated_real_property": True}, {}, "Form 4797"),
+    ({"sold_depreciated_real_property": None}, {}, "Form 4797"),
+    ({"has_k1_income": True}, {}, "K-1"),
+    ({"has_k1_income": None}, {}, "K-1"),
+    ({"lives_abroad": True}, {}, "Form 2555"),
+    ({}, {"line_11_1099b": 500}, "line 11 or 12"),
+    ({}, {"line_12_not_reported": 500}, "line 11 or 12"),
+    ({}, {"line_8a_1099b_box_d": {"gain": 0, "adjustment_code": "q"}}, "code Q"),
+])
+def test_what_keeps_the_reviewed_worksheet(flags, long_term, reason):
+    # Each is a line the engine cannot source, so step 1 stays: no derived
+    # lines, the QDCG draft, and a reviewed figure within its bounds.
+    case = _changelog_case(flags={**_SOURCED, **flags})
+    case[0]["schedule_d"]["part_ii_long_term"].update(long_term)
+    assert reason in RB.special_rate_review(case[0], case[2])
+    assert RB.schedule_d_rate_lines(*case) is None
+    assert _line_16(case) == 5732.25
+    case[0]["schedule_d"]["tax_worksheet_tax"] = 5729
+    assert _line_16(case) == 5729
+
+
+def test_a_section_1202_row_or_a_pfic_keeps_the_reviewed_worksheet():
+    result, _, profile = _changelog_case()
+    result["form_8949"] = {"part_ii_long_term": [{"gain_loss": 0, "adjustment_code": "BQ"}]}
+    assert "code Q" in RB.special_rate_review(result, profile)
+    result, _, profile = _changelog_case(extra={"form_8621_pfic": {"funds": [{"fund_id": "x"}]}})
+    assert "PFIC" in RB.special_rate_review(result, profile)
+
+
+def test_form_4952_line_4g_is_required_beside_investment_interest():
+    # Schedule A records investment interest, so Form 4952 may elect the
+    # dividends into investment income: the worksheet will not read that as 0.
+    for schedule_a in ({"investment_interest": 500}, {"investment_interest": 0, "inputs": {"investment_interest": 500}}):
+        with pytest.raises(RB.Blocked, match="form_4952_line_4g"):
+            _line_16(_changelog_case(extra={"schedule_a": dict(schedule_a)}))
+    elected = {"investment_interest": 500, "form_4952_line_4g": 0}
+    assert _line_16(_changelog_case(extra={"schedule_a": elected})) == 5728.50
+    # Electing all $1,000 (worksheet lines 3 1,000 and 4 0): line 6 is 0, line
+    # 21 49,475, and line 47 the regular tax, $5,578.50 + 22% x 1,000.
+    elected.update(form_4952_line_4g=1000)
+    with pytest.raises(RB.Blocked, match="form_4952_line_4e beside the Form 4952 line 4g election"):
+        _line_16(_changelog_case(extra={"schedule_a": elected}))
+    elected.update(form_4952_line_4e=0)
+    assert _line_16(_changelog_case(extra={"schedule_a": elected})) == 5798.50
+    for bad in (-1, 1000.001, float("nan"), True):
+        with pytest.raises(RB.Blocked, match="to the cent"):
+            _line_16(_changelog_case(extra={"schedule_a": {**elected, "form_4952_line_4g": bad}}))
+
+
+def test_a_recorded_election_reaches_line_16_without_special_rate_gains():
+    # $48,350 wages and $1,000 qualified dividends, no special-rate box: QDCG
+    # $5,563.50 + $150 = $5,713.50, and no Form 4952 lines are asked for.
+    # Electing all $1,000 (the header's "if you file Form 4952 and you have an
+    # amount on line 4g") leaves line 21 at 49,350: $5,578.50 + 22% x 875.
+    case = _special_rate_return(48350, {"capital_gain_distributions": 0}, qualified=1000,
+                                extra={"schedule_a": {"investment_interest": 500}})
+    assert _line_16(case) == 5713.50
+    case[0]["schedule_a"].update(form_4952_line_4g=1000, form_4952_line_4e=0)
+    assert _line_16(case) == 5771.00
+
+
+@pytest.mark.parametrize("status", ["Single", "MFJ", "MFS", "HOH", "QSS"])
+def test_every_status_brings_its_own_brackets_and_breakpoints(status, monkeypatch):
+    from agents.lib.tax_computations import income_taxed_below_25_percent
+
+    key = {"QSS": "mfj"}.get(status, status.lower())
+    law, seen = _ty2025_law(), {}
+    real = RB.compute_schedule_d_tax_worksheet
+
+    def spy(taxable, **kwargs):
+        seen.update(kwargs)
+        return real(taxable, **kwargs)
+
+    monkeypatch.setattr(RB, "compute_schedule_d_tax_worksheet", spy)
+    _line_16(_changelog_case(status=status), law)
+    zero, line_19, fifteen = _PRINTED_LINES_15_19_26[key]
+    assert seen["brackets"] is law["federal"]["filing_statuses"][key]["brackets"]
+    assert (seen["cg_zero_limit"], seen["cg_fifteen_limit"]) == (zero, fifteen)
+    assert income_taxed_below_25_percent(seen["brackets"]) == line_19
+
+
+def test_lines_18_and_19_are_written_and_then_checked(tmp_path, capsys):
+    boxes = {"unrecaptured_section_1250_gain": 1000, "collectibles_transactions": 1,
+             "collectibles_long_term_gain": 500}
+    ws = _workspace(tmp_path, {"line_7_capital_gain": 3000}, records=[{"wages": 100000}, boxes])
+    profile_path, result_path = ws / "taxpayer_profile.json", ws / "result.json"
+    profile = {"filing_status": "MFJ", "tax_year": 2026, "flags": dict(_SOURCED)}
+    profile_path.write_text(json.dumps(profile), encoding="utf-8")
+    assert RB._main(["--workspace", str(ws)]) == 0
+    schedule_d = json.loads(result_path.read_text(encoding="utf-8"))["schedule_d"]
+    assert (schedule_d[RB.LINE_18], schedule_d[RB.LINE_19]) == (500, 1000)
+    assert RB._main(["--workspace", str(ws), "--check"]) == 0
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    result["schedule_d"][RB.LINE_19] = 900
+    result_path.write_text(json.dumps(result), encoding="utf-8")
+    assert RB._main(["--workspace", str(ws), "--check"]) == 2
+    assert "schedule_d.line_19_unrecaptured_1250_gain 900.00 -> 1,000.00" in capsys.readouterr().err
+    # On the reviewed path the engine derives neither line, so a value is typed.
+    result["schedule_d"][RB.LINE_19] = 1000
+    result_path.write_text(json.dumps(result), encoding="utf-8")
+    profile["flags"]["sold_depreciated_real_property"] = True
+    profile_path.write_text(json.dumps(profile), encoding="utf-8")
+    assert RB._main(["--workspace", str(ws), "--check"]) == 2
+    assert RB._main(["--workspace", str(ws)]) == 0
+    schedule_d = json.loads(result_path.read_text(encoding="utf-8"))["schedule_d"]
+    assert schedule_d[RB.LINE_18] is None and schedule_d[RB.LINE_19] is None
+
+
 class TestTheAmtReachesTotalTax:
     """The gap this slice closes. `form_6251.amt` was computed and recorded, and
     the 1040 had no line 17 field for it to land on — so an ISO exerciser's

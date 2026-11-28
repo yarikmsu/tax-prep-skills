@@ -9015,3 +9015,167 @@ def test_section_68_base_adds_the_itemized_deductions_back():
     assert "PROVISIONAL QBI deduction" in step, (
         "the compute step no longer says the base's QBI deduction is the "
         "provisional one, computed before the haircut")
+
+
+# ---------------------------------------------------------------------------
+# AA122 step 2: the Schedule D Tax Worksheet and Schedule D lines 18 and 19.
+# Every expected figure below is worked by hand from the TY2025 Schedule D
+# instructions (i1040sd--2025.pdf, pp. 11-16) with Rev. Proc. 2024-40's single
+# brackets; the comments name the worksheet lines.
+# ---------------------------------------------------------------------------
+
+from agents.lib.tax_computations import (  # noqa: E402
+    compute_rate_gain_lines,
+    compute_schedule_d_tax_worksheet,
+    income_taxed_below_25_percent,
+)
+
+_SINGLE_2025 = [{"rate": rate, "min": low, "max": high} for low, high, rate in zip(
+    (0, 11925, 48475, 103350, 197300, 250525, 626350),
+    (11925, 48475, 103350, 197300, 250525, 626350, None),
+    (0.10, 0.12, 0.22, 0.24, 0.32, 0.35, 0.37))]
+
+
+def _rate_lines(collectibles=0, distributed=0, unrecaptured=0, line_7=0, line_14=0, line_15=0):
+    return compute_rate_gain_lines(
+        collectibles_8949=collectibles, collectibles_distributions=distributed,
+        unrecaptured_1250_distributions=unrecaptured, schedule_d_line_7=line_7,
+        schedule_d_line_14=line_14, schedule_d_line_15=line_15)
+
+
+def _worksheet(taxable, qualified, line_15, line_16, line_18, line_19, *, line_4g=0, line_4e=0):
+    return compute_schedule_d_tax_worksheet(
+        taxable, qualified, line_15, line_16, line_18, line_19, _SINGLE_2025, 48350, 533400,
+        form_4952_line_4g=line_4g, form_4952_line_4e=line_4e)
+
+
+class TestTheRateGainWorksheets:
+
+    def test_both_categories_with_no_loss(self):
+        # 28%: line 1 3,000 + line 4 1,000 = line 7 4,000. §1250: line 11
+        # 2,000; line 17 is 0 (lines 14-16 net to a 4,000 gain), line 18 2,000.
+        lines = _rate_lines(collectibles=3000, distributed=1000, unrecaptured=2000, line_15=13000)
+        assert (lines["line_18"], lines["line_19"]) == (4000, 2000)
+
+    def test_a_short_term_loss_reaches_the_28_percent_gain_first(self):
+        # 28%: 3,000 + 1,000 + line 6 (5,000) = (1,000) -> line 7 0. §1250:
+        # line 17 = 4,000 - 5,000 -> 1,000 as a positive amount; line 18 =
+        # 2,000 - 1,000 = 1,000.
+        lines = _rate_lines(collectibles=3000, distributed=1000, unrecaptured=2000,
+                            line_7=-5000, line_15=13000)
+        assert (lines["line_18"], lines["line_19"]) == (0, 1000)
+        assert lines["rate_28_gain_worksheet"]["line_6"] == -5000
+        assert lines["unrecaptured_1250_gain_worksheet"]["line_17"] == 1000
+
+    def test_the_long_term_carryover_and_a_collectibles_loss_net_the_same_way(self):
+        # 28%: line 1 (500) + line 4 1,000 + line 5 (2,000) = (1,500) -> 0.
+        # §1250: line 17 = 500 - 2,000 -> 1,500; line 18 = 2,000 - 1,500 = 500.
+        lines = _rate_lines(collectibles=-500, distributed=1000, unrecaptured=2000,
+                            line_14=-2000, line_15=4000)
+        assert (lines["line_18"], lines["line_19"]) == (0, 500)
+
+    @pytest.mark.parametrize("line_7,line_15", [(0, 0), (0, -100), (-5000, 4000)])
+    def test_line_17_no_skips_lines_18_and_19(self, line_7, line_15):
+        # Schedule D line 17: lines 15 and 16 must both be gains.
+        lines = _rate_lines(unrecaptured=2000, line_7=line_7, line_15=line_15)
+        assert lines["line_18"] is None and lines["line_19"] is None
+
+    def test_a_positive_carryover_is_refused(self):
+        with pytest.raises(ValueError, match="negative number"):
+            _rate_lines(unrecaptured=100, line_14=100, line_15=1000)
+
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), True, "1000"])
+    def test_inputs_must_be_finite_numbers(self, bad):
+        with pytest.raises(ValueError, match="must be"):
+            _rate_lines(collectibles=bad, line_15=1000)
+
+
+class TestTheScheduleDTaxWorksheet:
+
+    def test_the_changelog_case_taxes_the_25_percent_gain_at_12_percent(self):
+        # TY2025 single, $48,350 ordinary, $1,000 qualified dividends and $125
+        # of box 2b gain: line 1 49,475; line 10 1,125; line 12 125; line 13
+        # 1,000; line 21 = max(48,350, min(48,475, 49,475)) = 48,475; line 22
+        # 0; line 30 1,000 -> line 31 150; line 39 = 125 - (49,600 - 49,475)
+        # = 0; line 44 = tax(48,475) = 5,578.50; line 45 5,728.50; line 46
+        # tax(49,475) = 5,798.50. QDCG puts all $1,125 at 15%: $5,732.25.
+        lines = _worksheet(49475, 1000, 125, 125, 0, 125)
+        assert lines["line_21"] == 48475 and lines["line_31"] == 150 and lines["line_39"] == 0
+        assert lines["final_tax"] == lines["line_47"] == 5728.50
+        assert compute_qdcg_tax(49475, 1000, 125, _SINGLE_2025, 48350, 533400)["final_tax"] == 5732.25
+
+    def test_both_rates_together(self):
+        # $220,000 ordinary, $2,000 qualified, $13,000 net long-term with lines
+        # 18 4,000 and 19 2,000: line 13 9,000; line 21 220,000; line 31
+        # 1,350; line 40 = 2,000 x 25% = 500; line 41 = 220,000 + 9,000 +
+        # 2,000; line 43 = 4,000 x 28% = 1,120; line 44 47,463; line 45
+        # 50,433; line 46 tax(235,000) = 52,263.
+        lines = _worksheet(235000, 2000, 13000, 13000, 4000, 2000)
+        assert [lines[f"line_{n}"] for n in (13, 21, 31, 40, 41, 43, 44, 46)] == [
+            9000, 220000, 1350, 500, 231000, 1120, 47463, 52263]
+        assert lines["final_tax"] == 50433
+
+    def test_a_form_4952_election_taxes_the_elected_dividends_as_ordinary(self):
+        # Line 3 1,000, line 4 0: line 5 1,000, line 6 0, line 10 125, line 13
+        # 0, so line 21 is all 49,475 and line 47 = tax(49,475) = 5,798.50.
+        assert _worksheet(49475, 1000, 125, 125, 0, 125, line_4g=1000)["final_tax"] == 5798.50
+        # Electing 4e's net capital gain instead (line 8 125, line 9 0) leaves
+        # the dividends at 15%: line 21 48,475, line 31 150 -> 5,728.50 again,
+        # the 125 at 12% either way.
+        assert _worksheet(49475, 1000, 125, 125, 0, 125, line_4g=125, line_4e=125)["final_tax"] == 5728.50
+        # With no box 2b the same 4e election is what moves the 125 off 15%:
+        # line 8 125, line 9 0, line 13 1,000, line 21 48,475 -> 5,728.50,
+        # where QDCG (no election) takes 5,732.25.
+        assert _worksheet(49475, 1000, 125, 125, 0, 0, line_4g=125, line_4e=125)["final_tax"] == 5728.50
+
+    def test_line_19_above_the_net_capital_gain_is_capped_by_line_12(self):
+        # A $2,000 box 2b gain beside a $1,000 stock loss: Schedule D line 15
+        # 1,000, line 19 2,000. Line 12 = min(1,000, 2,000) = 1,000, line 13
+        # 0, line 21 220,000 (47,463); line 35 = min(1,000, 2,000), line 38 0,
+        # line 40 1,000 x 25% = 250: $47,713, under line 46's $47,783.
+        lines = _worksheet(221000, 0, 1000, 1000, 0, 2000)
+        assert (lines["line_12"], lines["line_13"], lines["line_39"]) == (1000, 0, 1000)
+        assert lines["final_tax"] == 47713
+
+    def test_the_form_4952_lines_have_no_default(self):
+        with pytest.raises(TypeError, match="form_4952_line_4g"):
+            compute_schedule_d_tax_worksheet(49475, 1000, 125, 125, 0, 125, _SINGLE_2025, 48350, 533400)
+
+    def test_income_inside_the_zero_band_skips_lines_23_to_43(self):
+        # $30,000 taxable with a $2,000 box 2b gain: line 16 = min(30,000,
+        # 48,350) is line 1, so lines 23-43 are skipped and line 47 is the tax
+        # on line 21 = max(28,000, min(30,000, 30,000)) = 30,000 — the 25%
+        # gain sits in the 12% bracket: $1,192.50 + 12% x 18,075 = $3,361.50.
+        lines = _worksheet(30000, 0, 2000, 2000, 0, 2000)
+        assert all(lines[f"line_{n}"] is None for n in range(23, 44))
+        assert lines["line_21"] == 30000 and lines["final_tax"] == 3361.50
+
+    @pytest.mark.parametrize("taxable,qualified,gain", [
+        (49475, 1000, 125), (235000, 2000, 13000), (30000, 500, 2500), (700000, 9000, 40000), (0, 0, 0),
+        # $125 of dividends between the $48,350 0% band and the 12% top:
+        # 15% there costs more than 12%, so line 47 is line 46's $5,578.50.
+        (48475, 125, 0)])
+    def test_with_lines_18_19_and_4g_at_zero_it_is_the_qdcg_worksheet(self, taxable, qualified, gain):
+        # Schedule D line 20's "Yes": the two worksheets agree line for line.
+        expected = compute_qdcg_tax(taxable, qualified, gain, _SINGLE_2025, 48350, 533400)["final_tax"]
+        assert _worksheet(taxable, qualified, gain, gain, 0, 0)["final_tax"] == expected
+
+    def test_line_19_is_the_top_of_the_brackets_taxed_below_25_percent(self):
+        # §1(h)(1)(A)(ii)(I); the worksheet prints $197,300 for single.
+        assert income_taxed_below_25_percent(_SINGLE_2025) == 197300
+        assert income_taxed_below_25_percent([{"rate": 0.10, "min": 0, "max": None}]) == float("inf")
+        with pytest.raises(ValueError, match="finite"):
+            income_taxed_below_25_percent([{"rate": float("nan"), "min": 0, "max": None}])
+
+    @pytest.mark.parametrize("field", ["taxable_income", "qualified_dividends", "Form 4952 line 4g"])
+    def test_inputs_must_be_finite_nonnegative_amounts(self, field):
+        args = {"taxable_income": 49475, "qualified_dividends": 1000, "Form 4952 line 4g": 0}
+        args[field] = float("nan")
+        with pytest.raises(ValueError, match=field):
+            _worksheet(args["taxable_income"], args["qualified_dividends"], 125, 125, 0, 125,
+                       line_4g=args["Form 4952 line 4g"])
+
+    def test_missing_rate_thresholds_refuse(self):
+        with pytest.raises(ValueError, match="tax_law"):
+            compute_schedule_d_tax_worksheet(49475, 1000, 125, 125, 0, 125, _SINGLE_2025, None, 533400,
+                                             form_4952_line_4g=0, form_4952_line_4e=0)

@@ -4779,3 +4779,22 @@ def test_each_received_form_clears_one_expected_entry():
                  (("b", "First National Bank of Omaha"), ("a", "First National Bank")):
         received = _ledger(*(interest(doc_id, payer) for doc_id, payer in order))
         assert T.missing_expected_forms(received, expected) == []
+
+
+def test_a_collectibles_count_needs_its_long_term_gain_or_loss():
+    """AA122 step 2: the 28% Rate Gain Worksheet's line 1 is the collectibles
+    gain or (loss) on Form 8949 Part II, and a count of marked sales prices
+    nothing. The amount is recorded beside the count, signed."""
+    boxes = {"capital_proceeds": 5000.0, "collectibles_transactions": 2}
+    broker = _record(doc_id="broker", file="documents/broker.pdf", form_type="1099-B", key_boxes=boxes)
+    with pytest.raises(T.TieOutError, match="collectibles_long_term_gain"):
+        _ledger(broker)
+    boxes["collectibles_long_term_gain"] = -300.0
+    (record,) = _ledger(broker)
+    assert dict(record.key_boxes)["collectibles_long_term_gain"] == -300.0
+    # Every marked sale short-term: a recorded zero, not an absent amount.
+    boxes["collectibles_long_term_gain"] = 0
+    assert _ledger(broker)
+    boxes["collectibles_transactions"] = -1
+    with pytest.raises(T.TieOutError, match="cannot be negative"):
+        _ledger(broker)

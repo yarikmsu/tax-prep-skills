@@ -7,7 +7,8 @@ are structural IRS constants that rarely change:
   - Additional Medicare Tax: 0.9% (on wages > threshold)
   - Regular Medicare: 1.45% employee / 2.9% SE total
   - Social Security: 6.2% employee + 6.2% employer = 12.4% SE total
-  - Capital gains rates: 0% / 15% / 20%
+  - Capital gains rates: 0% / 15% / 20%, and the Schedule D Tax Worksheet's
+    25% / 28% (§1(h)(1)(E)-(F))
   - QBI deduction: 20% (Sec 199A)
 All bracket/threshold/credit values come from tax_law JSON.
 """
@@ -286,6 +287,208 @@ def compute_qdcg_tax(
         "final_tax": round(final_tax, 2),
         "used_qdcg_worksheet": final_tax < regular_tax,
     }
+
+
+# §1(h)(1)(C)-(F): 15%, 20%, 25% (unrecaptured §1250 gain) and 28%
+# (collectibles and §1202 gain) are statutory maximum rates, unindexed, like
+# the 15% and 20% `compute_qdcg_tax` applies. The breakpoints are indexed and
+# come from the cache: the Schedule D Tax Worksheet's lines 15 and 26 are the
+# 0%/15% limits and its line 19 is read off the status's brackets.
+_CG_FIFTEEN_RATE = 0.15
+_CG_TWENTY_RATE = 0.20
+_UNRECAPTURED_1250_RATE = 0.25
+_RATE_28_GAIN_RATE = 0.28
+# §1(h)(1)(A)(ii)(I): "the amount of taxable income taxed at a rate below 25
+# percent", which the worksheet prints on line 19 ($197,300 single, TY2025).
+_SPECIAL_RATE_FLOOR = 0.25
+
+
+def income_taxed_below_25_percent(brackets: list[dict]) -> float:
+    """Schedule D Tax Worksheet line 19's figure: the top of the brackets
+    taxed below 25%, read off the status's own cached brackets."""
+    top = 0.0
+    for bracket in brackets:
+        if not isinstance(bracket, dict):
+            raise ValueError("each bracket must be an object with rate, min and max")
+        rate = bracket.get("rate")
+        if isinstance(rate, bool) or not isinstance(rate, (int, float)) or not math.isfinite(rate):
+            raise ValueError(f"bracket rate must be a finite number, got {rate!r}")
+        if rate >= _SPECIAL_RATE_FLOOR:
+            break
+        if bracket.get("max") is None:
+            return math.inf
+        top = _amount(bracket["max"], "bracket max")
+    return top
+
+
+def compute_rate_gain_lines(
+    *,
+    collectibles_8949: float,
+    collectibles_distributions: float,
+    unrecaptured_1250_distributions: float,
+    schedule_d_line_7: float,
+    schedule_d_line_14: float,
+    schedule_d_line_15: float,
+) -> dict:
+    """Schedule D lines 18 and 19: the 28% Rate Gain Worksheet and the
+    Unrecaptured Section 1250 Gain Worksheet, netted as their printed lines say.
+
+    Only the inputs the engine sources are parameters, each a printed line:
+      collectibles_8949: 28% worksheet line 1, the collectibles gain or (loss)
+          reported on Form 8949 Part II (signed).
+      collectibles_distributions: its line 4, Form 1099-DIV box 2d.
+      unrecaptured_1250_distributions: the §1250 worksheet's line 11, box 2b.
+      schedule_d_line_7: a loss here is line 6 of the first worksheet and
+          line 15 of the second.
+      schedule_d_line_14: the long-term carryover, NEGATIVE as Schedule D
+          prints it (line 5 of the first worksheet, 16 of the second).
+      schedule_d_line_15: with line 7, decides Schedule D line 17.
+    A §1202 exclusion, Forms 2439, 4684, 4797, 6252, 6781 and 8824 and a K-1
+    have no parameter: a return with any of them works these by hand. Losses
+    reach the 28% gain first and the 25% gain only past it (§1250 lines 14-17).
+
+    Schedule D line 17 completes lines 18 and 19 only when lines 15 and 16 are
+    both gains, so otherwise both are None.
+    """
+    collectibles = _amount(collectibles_8949, "collectibles gain or loss", allow_negative=True)
+    distributed = _amount(collectibles_distributions, "collectibles gain distributions")
+    unrecaptured = _amount(unrecaptured_1250_distributions, "unrecaptured section 1250 gain")
+    short_term = _amount(schedule_d_line_7, "Schedule D line 7", allow_negative=True)
+    carryover = _amount(schedule_d_line_14, "Schedule D line 14", allow_negative=True)
+    long_term = _amount(schedule_d_line_15, "Schedule D line 15", allow_negative=True)
+    if carryover > 0:
+        raise ValueError("Schedule D line 14 is a carryover loss and is entered as a negative number")
+    short_loss = min(0.0, short_term)
+    rate_28 = {"line_1": collectibles, "line_2": 0.0, "line_3": 0.0, "line_4": distributed,
+               "line_5": carryover, "line_6": short_loss}
+    rate_28["line_7"] = max(0.0, sum(rate_28.values()))
+    gain_28 = collectibles + distributed  # lines 1 through 4
+    combined = gain_28 + short_loss + carryover  # §1250 lines 14 through 16
+    unrecaptured_lines = {"line_11": unrecaptured, "line_13": unrecaptured, "line_14": gain_28,
+                          "line_15": short_loss, "line_16": carryover, "line_17": max(0.0, -combined)}
+    unrecaptured_lines["line_18"] = max(0.0, unrecaptured - unrecaptured_lines["line_17"])
+    both_gains = long_term > 0 and long_term + short_term > 0
+
+    def cents(lines):
+        return {key: round(value, 2) for key, value in lines.items()}
+
+    return {
+        "rate_28_gain_worksheet": cents(rate_28),
+        "unrecaptured_1250_gain_worksheet": cents(unrecaptured_lines),
+        "line_18": round(rate_28["line_7"], 2) if both_gains else None,
+        "line_19": round(unrecaptured_lines["line_18"], 2) if both_gains else None,
+    }
+
+
+def _same_amount(a: float, b: float) -> bool:
+    return abs(a - b) < 0.005
+
+
+def _worksheet_lines_1_to_22(w: dict, cg_zero_limit: float, below_25: float) -> None:
+    """Schedule D Tax Worksheet lines 5-22, in place, from lines 1-4."""
+    w[5] = max(0.0, w[3] - w[4])
+    w[6] = max(0.0, w[2] - w[5])
+    w[8] = min(w[3], w[4])
+    w[9] = max(0.0, w[7] - w[8])
+    w[10] = w[6] + w[9]
+    w[12] = min(w[9], w[11])
+    w[13] = w[10] - w[12]
+    w[14] = max(0.0, w[1] - w[13])
+    w[15] = cg_zero_limit
+    w[16] = min(w[1], w[15])
+    w[17] = min(w[14], w[16])
+    w[18] = max(0.0, w[1] - w[10])
+    w[19] = min(w[1], below_25)
+    w[20] = min(w[14], w[19])
+    w[21] = max(w[18], w[20])
+    w[22] = w[16] - w[17]
+
+
+def _worksheet_lines_23_to_43(w: dict, cg_fifteen_limit: float, line_18: float, line_19: float) -> None:
+    """Lines 23-43, in place, honouring the worksheet's four skips: past line
+    16 or line 32 when it equals line 1, and past lines 35-40 or 41-43 when
+    Schedule D line 19 or line 18 is zero."""
+    if _same_amount(w[1], w[16]):
+        return
+    w[23] = min(w[1], w[13])
+    w[24] = w[22]
+    w[25] = max(0.0, w[23] - w[24])
+    w[26] = cg_fifteen_limit
+    w[27] = min(w[1], w[26])
+    w[28] = w[21] + w[22]
+    w[29] = max(0.0, w[27] - w[28])
+    w[30] = min(w[25], w[29])
+    w[31] = w[30] * _CG_FIFTEEN_RATE
+    w[32] = w[24] + w[30]
+    if _same_amount(w[1], w[32]):
+        return
+    w[33] = w[23] - w[32]
+    w[34] = w[33] * _CG_TWENTY_RATE
+    if line_19 > 0:
+        w[35] = min(w[9], line_19)
+        w[36] = w[10] + w[21]
+        w[37] = w[1]
+        w[38] = max(0.0, w[36] - w[37])
+        w[39] = max(0.0, w[35] - w[38])
+        w[40] = w[39] * _UNRECAPTURED_1250_RATE
+    if line_18 > 0:
+        w[41] = w[21] + w[22] + w[30] + w[33] + (w[39] or 0.0)
+        w[42] = w[1] - w[41]
+        w[43] = w[42] * _RATE_28_GAIN_RATE
+
+
+def compute_schedule_d_tax_worksheet(
+    taxable_income: float,
+    qualified_dividends: float,
+    schedule_d_line_15: float,
+    schedule_d_line_16: float,
+    schedule_d_line_18: float,
+    schedule_d_line_19: float,
+    brackets: list[dict],
+    cg_zero_limit: float,
+    cg_fifteen_limit: float,
+    *,
+    form_4952_line_4g: float,
+    form_4952_line_4e: float,
+) -> dict:
+    """The Schedule D Tax Worksheet, line by line (Schedule D instructions).
+
+    It replaces the QDCG worksheet when Schedule D line 18 or 19 is positive or
+    Form 4952 line 4g elects qualified dividends or net capital gain into
+    investment income. The Form 4952 lines are required: an election read as
+    zero taxes the elected income at preferential rates and under-states the
+    tax, so a caller passes 0 only for a return with no Form 4952. Line 4 is
+    line 4e, or the smaller dotted-line amount beside it.
+
+    Lines 15 and 26 are the cached 0%/15% limits and line 19 the top of the
+    brackets taxed below 25%. Lines 44 and 46 use the Tax Table below $100,000;
+    this prices them with exact brackets, as every line 16 here is priced until
+    AA121 ships the Tax Table. Returns `line_1`..`line_47` (None for a line the
+    worksheet skips) and `final_tax`, line 47, rounded to the cent.
+    """
+    if cg_zero_limit is None or cg_fifteen_limit is None:
+        raise ValueError("Capital gains rate thresholds not loaded from tax_law JSON. "
+                         "Run /tax-setup to fetch current rates.")
+    w: "dict[int, float | None]" = dict.fromkeys(range(1, 48))
+    w[1] = _amount(taxable_income, "taxable_income")
+    w[2] = _amount(qualified_dividends, "qualified_dividends")
+    w[3] = _amount(form_4952_line_4g, "Form 4952 line 4g")
+    w[4] = _amount(form_4952_line_4e, "Form 4952 line 4e")
+    w[7] = min(_amount(schedule_d_line_15, "Schedule D line 15", allow_negative=True),
+               _amount(schedule_d_line_16, "Schedule D line 16", allow_negative=True))
+    line_18 = _amount(schedule_d_line_18, "Schedule D line 18")
+    line_19 = _amount(schedule_d_line_19, "Schedule D line 19")
+    w[11] = line_18 + line_19
+    zero, fifteen = (_amount(cg_zero_limit, "zero_pct_limit"), _amount(cg_fifteen_limit, "fifteen_pct_limit"))
+    _worksheet_lines_1_to_22(w, zero, income_taxed_below_25_percent(brackets))
+    _worksheet_lines_23_to_43(w, fifteen, line_18, line_19)
+    w[44] = compute_bracket_tax(w[21], brackets)[0]
+    w[45] = sum(w[n] or 0.0 for n in (31, 34, 40, 43)) + w[44]
+    w[46] = compute_bracket_tax(w[1], brackets)[0]
+    w[47] = min(w[45], w[46])
+    out: dict = {f"line_{n}": (None if value is None else round(value, 2)) for n, value in w.items()}
+    out["final_tax"] = out["line_47"]
+    return out
 
 
 def compute_se_tax(
