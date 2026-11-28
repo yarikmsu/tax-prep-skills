@@ -81,8 +81,11 @@ step 1 (#168), AA134 step 1 (#169), AA133 (#170) and AA124 steps 1-2 (#171,
 #172), each fixed in review before merge. What review left that can over-state
 a return is AA142, not yet queued.
 
-**Next for implementation (owner, 2026-11-27; extended 2026-11-28):** AA122
-step 2; AA134 step 2; AA121; AA120 steps 1-2; AA127 steps 3a, 3b and 4; AA123 step 1;
+**Shipped since:** AA122 step 2 (#174) and AA134 step 2 (#175), each fixed in
+review before merge; what their reviews left joined AA142.
+
+**Next for implementation (owner, 2026-11-27; extended 2026-11-28):** AA121;
+AA120 steps 1-2; AA127 steps 3a, 3b and 4; AA123 step 1;
 AA126; AA125 steps 1-2; AA117 steps 1-3; AA118 steps 1-2; AA119 steps 1-4;
 AA135 steps 1-2; AA116 steps 1-2; AA110 steps 1-3; AA111 steps 1-4 — in that
 order, each step a pull request of its own. Their entries name the code, the
@@ -117,7 +120,7 @@ Trigger and range behavior is documented in
 | **0. Before 2026-12-31: small, dated planning fixes** | **AA84** the day FTB's missing inputs publish. | Q18. TY2026 filing work cannot be used before that year's documents arrive. AA127 step 2b shipped in #158. AA84 is blocked (blocked table). |
 | **1. Filing quality on every return, before TY2026 documents arrive** | **AA142** — two faults in one W-2 pair, Tier 1 withheld below the maximum and a remittance typed as both kinds, with the investor and itemizer gaps it lists. **AA115** gains one negative case per fix. | AA141 shipped in #164-#167; AA142 is what its review and those of #168-#172 left that can over-state a filed return, not yet written to the queue standard. W-2s arrive by January 31; corrected 1099s often in March. |
 | **2. Filing quality: as FTB and the IRS publish** | **AA83** — the TY2026 Form 540. **AA80** — the TY2026 part-year return. **AA48** — the TY2026 Form 8949 boxes. **Y8** — the 2027 §6621 quarters, the 2026 exchange rates and the TY2026 state tables. | AA83 decides whether any CA resident can file a TY2026 return here. AA48 blocks every TY2026 crypto import. AA80 serves fewer filers. Since AA58, Form 2210 leaves a quarter the cache does not hold uncomputed, so Y8 is the reminder to fetch it. The blocked table dates each check. |
-| **3. Filing quality for investors and itemizers** | **AA122** step 2 — the Schedule D Tax Worksheet. **AA134** step 2 — the asset inventory. **AA121** — the federal Tax Table. | In that order (owner, 2026-11-27). AA122 and AA134 step 1, AA133 and AA124 shipped in #168-#172. REIT funds and foreign accounts are what a brokerage household holds. AA121 (Q19) is a few dollars either way and reaches every filer whose ordinary income is under $100,000, investors with larger totals included. |
+| **3. Filing quality for investors and itemizers** | **AA121** — the federal Tax Table. | AA122, AA134, AA133 and AA124 shipped in #168-#175. AA121 (Q19) is a few dollars either way and reaches every filer whose ordinary income is under $100,000, investors with larger totals included. |
 | **4. Filing quality: mandatory forms with low reach** | **AA120** — the advance-payment question, then a reviewed Form 8962 on its Form 1040 path. | P0 for a filer it reaches, but no current user is known to have Marketplace coverage. Since #132 such a filer is held to a draft; what is missing is the route to a final package. It moves to tier 1 the day such a filer appears. |
 | **5. After-tax outcome** | **AA127** steps 3a, 3b and 4 — the sale date the plan assumes, the effects by year, then matching in the order of sale. **AA123** step 1 — California's screened family credits; step 2, the federal EIC, waits on a replay. **AA126** — Medicare costs in the single-year ladder. **AA125** — 1099-Q intake, then the election comparison. | Q16 sets AA123's shape, and AA125's comparison reads AA123's screen. AA126 reaches filers about 63 and older. |
 | **6. Ease of use** | **AA118** — setup and the support table from one coverage source. **AA117** — one document inventory. **AA119** — one finalization command. **AA135** — evidence-based review. | AA117's Windows path defect blocks every Windows tie-out rather than passing a wrong return. |
@@ -848,30 +851,6 @@ Trigger and range behavior is documented in
   [IRS Publication 1040, TY2025 Tax and EIC
   Tables](https://www.irs.gov/pub/irs-prior/p1040--2025.pdf)
 
-- **AA122 (P1, M): Price special-rate gains with the Schedule D Tax Worksheet.**
-  Known since V1 and written in `tax-gotchas.md` and `return_builder.py`'s
-  docstring: a REIT fund's 1099-DIV box 2b unrecaptured §1250 gain, a box 2d
-  collectibles gain, a 1099-B sale marked collectibles (gold and silver ETFs) or
-  a sale of depreciated real property is priced by `compute_qdcg_tax` at
-  0/15/20%, which under-states the tax; until #168 every gate stayed green. Two
-  steps, each one pull request.
-  **Step 1 shipped in #168:** boxes 2b and 2d and the 1099-B collectibles mark
-  are ledger categories, `sold_depreciated_real_property` is a required gate
-  question, and `input.schedule_d_tax_worksheet` holds the final package until
-  a reviewed figure is recorded in `schedule_d.tax_worksheet_tax`, which line 16
-  takes. The figure is bounded below by the tax on line 15 less qualified
-  dividends and net capital gain, and above by the regular tax from the Tax
-  Table ceiling up; a draft keeps the 0/15/20% figure with the banner.
-  **Step 2, compute the worksheet.** Carry the 28% and unrecaptured §1250
-  amounts as Schedule D lines 18 and 19 in `result_template.json`'s
-  `schedule_d`, net them as the covered-year Schedule D instructions direct, and
-  compute the Schedule D Tax Worksheet in `tax_computations` with the
-  investment-interest election (Form 4952 line 4g, not modeled today) as an
-  input; the item then closes as `computed`. Tests: both categories together,
-  short-term loss netting that changes the worksheet inputs, and the ordinary
-  long-term control. Found by the 2026-11-18 external review. [IRS Schedule D
-  instructions, TY2025](https://www.irs.gov/pub/irs-prior/i1040sd--2025.pdf)
-
 - **AA123 (P2, M): Screen the federal and California refundable credits (Q16).**
   The capability rule `earned_income_credit` (`agents/lib/capabilities.py`)
   discloses the federal EIC and FTB 3514's CalEITC, Young Child and Foster Youth
@@ -1337,28 +1316,6 @@ Trigger and range behavior is documented in
   TY2025](https://www.irs.gov/pub/irs-prior/i1040sd--2025.pdf) ·
   [Treas. Reg. §1.1091-1](https://www.ecfr.gov/current/title-26/chapter-I/subchapter-A/part-1/subject-group-ECFR4a3aa9fd5a8fa4c/section-1.1091-1)
 
-- **AA134 (P1, M): Require a reviewed asset inventory for Form 8938.** Two
-  steps, each one pull request.
-  **Step 1 shipped in #169:** an account missing either value, or with a
-  non-finite or negative one, is refused, and the package lists Form 8938 on a
-  boolean `form_8938_fatca.required`, refusing false above the living-abroad
-  threshold.
-  **Step 2, the inventory.** Each specified asset records its owner
-  (`taxpayer`, `spouse` or `joint`), year-end and maximum values with the
-  valuation method and source, and the covered-year rules apply: on a joint
-  return a jointly owned asset counts once; on a separate return the Form 8938
-  instructions count half of an asset owned jointly with a spouse toward the
-  threshold and report its whole value. Give `form_8938_fatca.accounts` that
-  row shape and replace every "realistic simultaneous peak" sentence, in
-  `tax-fbar/SKILL.md` (four places), `tax-compute/references/
-  international-and-optimization.md` and `docs/contributing/tax-gotchas.md`,
-  with the instructions' valuation rule. Tests: joint filing with a joint asset,
-  the separately filing spouse example, and a required form reaching the
-  package. P1 for filers with foreign accounts. Found by the 2026-11-18 external
-  review. [IRS Form 8938 instructions, Rev.
-  11/2021](https://www.irs.gov/pub/irs-prior/i8938--2021.pdf) · [IRB 2014-53,
-  T.D. 9706 and its joint-ownership example](https://www.irs.gov/irb/2014-53_IRB)
-
 - **AA135 (P3, M): Replace the overall audit-risk rating with evidence-based
   findings.** The rating is skill prose; no engine code produces it.
   `tax-review/references/report-templates.md` opens the IRS Officer section
@@ -1442,7 +1399,7 @@ Trigger and range behavior is documented in
   workpapers](https://www.irs.gov/irm/part4/irm_04-010-009) · [Form 8867
   instructions, Rev. 11/2025](https://www.irs.gov/instructions/i8867)
 
-- **AA142 (P3, M): Close what the reviews of #164-#172 left that can over-state
+- **AA142 (P3, M): Close what the reviews of #164-#175 left that can over-state
   a return.** Not yet written to the queue standard. Each gap is done when its
   rule turns a test red when reverted.
   **Excess Social Security.** `_review_related` in `agents/lib/tie_out.py`
@@ -1460,7 +1417,9 @@ Trigger and range behavior is documented in
   or for a §1202 exclusion. `compute_form_6251` in
   `agents/lib/tax_computations/federal/amt.py` reads no Schedule D line 18 or
   19, so Form 6251 Part III taxes those gains at 0/15/20% and under-states the
-  tentative minimum tax of a filer who has them.
+  tentative minimum tax of a filer who has them. Form 4952 line 4g is asked
+  only beside Schedule A investment interest, so an election whose interest is
+  on Schedule E or a business schedule is read as none.
   **Charitable gifts.** A household item over $500 not in good used condition
   needs a qualified appraisal (§170(f)(16)(C)) that the substantiation item does
   not ask for, and a vehicle the charity used, deducted at fair market value,
@@ -1468,8 +1427,15 @@ Trigger and range behavior is documented in
   **Form 1116.** The line 18 adjustment bound is loose, and line 17 has no bound
   of its own; both pass only through the reviewed workpaper.
   **Form 8938.** The package's ceiling reads `FORM_8938_THRESHOLDS`, from which
-  the cache is seeded, rather than the cache.
-  Found by the reviews of #164-#172.
+  the cache is seeded, rather than the cache, and it checks a `false` verdict
+  only against the living-abroad rows, so a filer in the US between the two
+  rows passes.
+  **FBAR currency rate.** `tax-fbar` converts each maximum at the IRS yearly
+  average rate in `exchange_rates`, where FinCEN's rule is the Treasury rate
+  for the last day of the calendar year (IRS Pub 5569). A currency that rose
+  during the year under-states the maximum and the $10,000 aggregate test.
+  Needs a source for the year-end Treasury rates.
+  Found by the reviews of #164-#175.
 
 ### Recovered design follow-ups — reviewed against the engine on 2026-10-03
 
@@ -1810,8 +1776,8 @@ merge.
 | AA139 | #152, #153, #154, #155 | Every dollar of Box 1a is routed, with a reviewed personal routing on any business return; an overlap needs a separate bound evidence file; each received form clears one expected entry; a long PDF and each crypto CSV bind to one digest. A rental 1099-K has no route, books are required only for the NEC and K pair across the household, and the intake prompt lists a missing payer once; a 1099 inside a consolidated statement is AA140's; the crypto JSON's digests are self-reported. |
 | AA140 | #159, #160, #161 | Excess Social Security is grouped by W-2 Box b EIN, a positive credit needing one on each of that employee's W-2s; an included 1099-NEC or 1099-K carries its amount, which the consolidated statement must cover, and a statement's own Box 1a is routed and counts as a 1099-K; a balance-due row beside a late installment and a following-year estimate beside line 10 need separate remittances, and line 10 off a joint return needs the Form 4868 ownership. A railroad bound by employer, a mistyped EIN, an included 1099-MISC and two payment row shapes are AA141's. |
 | AA141 | #164, #165, #166, #167 | Two or more balance-due rows each need separate remittances confirmed; related employer names with different EINs need a reviewed outcome when merging them lowers the credit; a railroad employee's share is bounded by employer, Social Security counted on that employer's own wages; an included 1099-MISC carries its amounts, which the statement must cover. Two faults in one W-2 pair, Tier 1 withheld below the maximum and a remittance typed as both kinds are AA142's; one included form linked into two statements rests on the series id, and a joint Form 4868 payment typed as a row on both separate returns on the `federal_review` confirmation. |
-| AA122 | #168 | OPEN: special-rate gains hold the final package until a reviewed Schedule D Tax Worksheet figure, bounded both ways, is recorded; step 2 computes the worksheet. Collectibles without a 1099-B mark and a §1202 exclusion are AA142's. |
-| AA134 | #169 | OPEN: a missing, non-finite or negative account value is refused, and the package lists Form 8938 on a boolean verdict; step 2, the asset inventory, remains. The package's ceiling reading the built-in thresholds is AA142's. |
+| AA122 | #168, #174 | Boxes 2b and 2d and the 1099-B collectibles mark hold the final package; the engine works the 28% Rate Gain, Unrecaptured Section 1250 Gain and Schedule D Tax Worksheets where it sources every line, and keeps a reviewed figure, bounded both ways, where it does not; Form 4952 line 4g is asked beside investment interest and bounded by 4b plus 4e. The worksheet's table lines wait on AA121; collectibles without a mark, a §1202 exclusion, Form 6251 Part III and a Form 4952 election off Schedule A are AA142's. |
+| AA134 | #169, #175 | Each Form 8938 asset records its owner, values, valuation method and source; a joint return counts a joint asset once, a separate return half toward the threshold and whole in the report; an interest valued by its distributions counts one last-day value in both tests; a non-boolean verdict or a non-object section is refused. The currency rate, the asset type and the owner labels are the filer's to get right; the package's ceiling and its `false` check are AA142's. |
 | AA133 | #170 | Each itemized gift needs its acknowledgment, and over $5,000 per item or group of similar items its appraisal, securities excepted; Form 8283 is listed over $500 of noncash gifts and in a carryover year; a vehicle the charity sold needs its Form 1098-C; a California-only itemizer is held. Intellectual property and inventory are asked for an appraisal they do not need, the safe direction, and the securities and vehicle labels are the reviewer's; a household item not in good used condition and a vehicle the charity used are AA142's. |
 | AA124 | #171, #172 | Foreign tax paid is a ledger category; the simplified credit needs every §904(j) condition, deducting or not claiming has a path, and Form 1116 needs each category's lines, Schedule B by origin year and a reviewed outcome, carryovers following one path from compute to rollover. The election's limit compares tax paid rather than creditable tax, and a high-tax kickout can refuse a correct external line 14, both the safe direction; the loose line 18 bound and line 17 are AA142's. |
 | AA109 | #124 | A header label reaches a value one cell off its column, past a blank row or under a header wrapped over two rows, and a dependents row one cell off its header masks in CSV and Excel. Whole values bound every crossing run; only routing, account and transit columns keep nine digits, and a comb in any other named column masks. A whole date stays whole only in an owned date column or under a flag label, so a count before a date beside any other label masks both, the safe direction. An unknown PDF glyph is a possible digit at any width, and only an IRS OMB number is metadata. What it left is AA110. |
