@@ -833,7 +833,7 @@ def test_acknowledged_form_8962_stays_open_while_a_manual_worksheet_is_advisory(
 # AA120: the TY2025 Form 8962 instructions ("Who Must File") require the form
 # when advance credit was paid for anyone in the tax family or the filer takes
 # the credit. Marketplace coverage with neither needs no Form 8962.
-_FORM_8962_QUESTIONS = ("has_advance_premium_credit", "claims_premium_tax_credit")
+_FORM_8962_QUESTIONS = capabilities._FORM_8962_QUESTIONS  # the engine's own list
 
 
 def _marketplace_profile(covered=True, acknowledged=(), **answers):

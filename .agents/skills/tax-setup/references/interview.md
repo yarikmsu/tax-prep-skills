@@ -990,10 +990,12 @@ federal credit is computed by the engine.
 - Charitable giving? (approximate amount, cash vs property donations) → sets `has_charitable_giving`
 - Energy-efficient home improvements? (heat pump, solar, insulation — 25C/25D) → sets `has_energy_credits`
 - EV purchase or lease this year? (30D/25E) → sets `has_ev_purchase`
-- Marketplace health insurance for you, your spouse or a dependent, including
-  a plan someone else enrolled them in? (Form 1095-A) → sets
-  `has_marketplace_insurance`. **If yes, ask both, from every Form 1095-A**
-  (get a copy from whoever enrolled a family member):
+- Marketplace health insurance for you, your spouse, a dependent, or anyone
+  you told the Marketplace would be in your tax family (a child you expected
+  to claim included), or a plan someone else enrolled them in — or did you
+  get any Form 1095-A? → sets `has_marketplace_insurance`. **If yes, ask
+  both, from every Form 1095-A** (get a copy from whoever enrolled a family
+  member; skip one with its VOID box checked and use the corrected copy):
   - Does column C of lines 21-32 (the monthly advance payments of the credit)
     show an amount for any month, for anyone in your tax family or anyone you
     enrolled? → sets `has_advance_premium_credit`
@@ -1005,7 +1007,9 @@ federal credit is computed by the engine.
   File"), and it is NOT computed: the `/tax-compute` capability gate blocks,
   and acknowledging it allows a draft only, so warn the user now. With
   coverage, an unanswered question holds the return the same way. Two noes
-  need no Form 8962, and the return can be final.
+  need no Form 8962, and the return can be final. A filer someone else claims
+  as a dependent answers both no: the person who claims them files the Form
+  8962.
 
 **Group 9 — Prior year carryforwards:**
 - Capital loss carryforward from prior year? Ask for the SHORT-term and
