@@ -41,9 +41,11 @@ Use `check_form_8938_required()` from `agents/lib/tax_computations/`:
   the year (Treas. Reg. §1.6038D-5): an account's periodic statements, or an
   asset's value on the last day you held it when it is held outside an
   account, unless you know either does not reflect the maximum. A foreign trust
-  interest of unknown value is its distributions plus the section 7520 value of
+  beneficiary's interest is its distributions plus the section 7520 value of
   the right to mandatory distributions; an estate, pension or deferred
-  compensation interest of unknown value, its distributions. Convert at the U.S. Treasury Bureau of
+  compensation interest of unknown value, its distributions. Record either as
+  both the year-end and the maximum value: one last-day value that counts in
+  both threshold tests. Convert at the U.S. Treasury Bureau of
   the Fiscal Service rate for the last day of the tax year, or the rate on an
   annual or more frequent account statement, not the yearly average rates in
   `exchange_rates`. Never lower a maximum toward a combined figure. The

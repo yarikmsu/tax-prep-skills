@@ -1485,8 +1485,15 @@ class TestCheckForm8938Required:
         # distributions ($40,000) plus the section 7520 value of the right to
         # mandatory distributions ($60,000), $100,000: over the $75,000 any-time
         # row for an unmarried filer in the US. Distributions alone read $40,000.
-        trust = _asset(0, 100000, valuation_method="trust_distributions_plus_7520")
+        trust = _asset(100000, 100000, valuation_method="trust_distributions_plus_7520")
         assert check_form_8938_required([trust], "single")["required"] is True
+        # That value counts in the year-end test too ((f)(2)(ii)): $60,000 is
+        # under the $75,000 any-time row but over the $50,000 year-end row.
+        for method in ("trust_distributions_plus_7520", "distributions_received"):
+            assert check_form_8938_required([_asset(60000, 60000, valuation_method=method)],
+                                            "single")["required"] is True
+            with pytest.raises(ValueError, match="record it as both year_end_value_usd and max_value_usd"):
+                check_form_8938_required([_asset(0, 60000, valuation_method=method)], "single")
         # The old single method name, which said distributions alone for a
         # trust too, is refused rather than read.
         with pytest.raises(ValueError, match="trust_distributions_plus_7520 or distributions_received"):

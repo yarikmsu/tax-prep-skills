@@ -213,6 +213,7 @@ FORM_8938_OWNERS = ("taxpayer", "spouse", "joint", "joint_with_other")
 # trust drop the mandatory right and can read a required form as not required.
 FORM_8938_VALUATION_METHODS = ("periodic_statement", "year_end_value", "reasonable_estimate",
                                "trust_distributions_plus_7520", "distributions_received")
+_LAST_DAY_METHODS = ("trust_distributions_plus_7520", "distributions_received")
 
 
 def _form_8938_value(account: dict, number: int, field: str) -> float:
@@ -277,6 +278,16 @@ def _form_8938_inventory(accounts: list[dict], filing_status: str) -> dict:
             raise ValueError(f"Form 8938 account #{number} max_value_usd is below its year_end_value_usd; the "
                              "maximum value during the year includes the last day.")
         _form_8938_valuation(account, number)
+        # (f)(2)(ii) and (f)(3)(ii): an interest valued by its distributions is
+        # valued as of the last day of the year, and that one value counts in
+        # both threshold tests; a separate year-end figure would let it pass
+        # the year-end test at 0.
+        if (account["valuation_method"] in _LAST_DAY_METHODS
+                and abs(values["max_value_usd"] - values["year_end_value_usd"]) >= 0.005):
+            raise ValueError(f"Form 8938 account #{number} is valued by {account['valuation_method']}, which "
+                             "fixes one value as of the last day of the tax year for both threshold tests "
+                             "(Treas. Reg. §1.6038D-5(f)(2)(ii), (f)(3)(ii)): record it as both "
+                             "year_end_value_usd and max_value_usd.")
         share = 0.5 if filing_status == "MFS" and owner == "joint" else 1.0
         for field, amount in values.items():
             counted[field] += share * amount

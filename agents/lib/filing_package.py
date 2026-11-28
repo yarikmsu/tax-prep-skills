@@ -320,8 +320,12 @@ def _form_8938(result: dict) -> dict | None:
     assets and their total are what the checklist states.
     """
     fatca = result.get("form_8938_fatca")
-    if not isinstance(fatca, dict):
+    if fatca is None:
         return None
+    # A list of assets or a bare flag would read as no section at all, dropping
+    # the form and Schedule B's foreign-account signal with it.
+    if not isinstance(fatca, dict):
+        raise FilingPackageError("form_8938_fatca must be an object holding required and accounts.")
     required = fatca.get("required")
     # Any recorded verdict that is not a boolean is refused before presence is
     # read: `"true"` beside no accounts reads as an empty section, which would

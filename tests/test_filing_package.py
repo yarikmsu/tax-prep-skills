@@ -114,6 +114,16 @@ def test_a_form_8938_verdict_must_be_recorded_as_a_boolean(verdict):
         FP.assembly_order(_fatca(**section))
 
 
+@pytest.mark.parametrize("section", [[{"year_end_value_usd": 500000, "max_value_usd": 700000}], True, "yes"])
+def test_a_form_8938_section_that_is_not_an_object_is_refused(section):
+    # Read as no section, a list of assets dropped the form and Schedule B's
+    # foreign-account signal.
+    result = _fatca()
+    result["form_8938_fatca"] = section
+    with pytest.raises(FP.FilingPackageError, match="form_8938_fatca must be an object"):
+        FP.assembly_order(result)
+
+
 @pytest.mark.parametrize("verdict", ["true", "True", "yes", 1, 0])
 def test_a_text_verdict_beside_no_accounts_is_refused_not_read_as_absent(verdict):
     # With no accounts the section reads as empty, so before this check a
