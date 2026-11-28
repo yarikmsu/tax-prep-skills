@@ -1201,6 +1201,14 @@ class TestComputeForm8606:
         assert r["line_15c_taxable_to_1040"] == 0.00
 
 
+def _asset(year_end, maximum, owner="taxpayer", **fields):
+    """One reviewed Form 8938 inventory row: owner, both values, method, source."""
+    row = {"owner": owner, "year_end_value_usd": year_end, "max_value_usd": maximum,
+           "valuation_method": "periodic_statement", "source": "annual statement"}
+    row.update(fields)
+    return row
+
+
 class TestCheckForm8938Required:
     """Tests for check_form_8938_required — FATCA threshold analysis."""
 
@@ -1212,7 +1220,7 @@ class TestCheckForm8938Required:
 
     def test_mfj_us_below_threshold(self):
         """MFJ US, totals AT the thresholds → not required ("more than")."""
-        accts = [{"year_end_value_usd": 100000, "max_value_usd": 150000}]
+        accts = [_asset(100000, 150000)]
         result = check_form_8938_required(accts, "mfj", False, self.THRESHOLDS)
         assert result["required"] is False
 
@@ -1224,55 +1232,52 @@ class TestCheckForm8938Required:
         seed = create_empty_tax_law(2026)["federal"]["form_8938_thresholds"]
         assert seed["mfj_us"] == {"year_end": 100000, "any_time": 150000}
         assert seed["single_foreign"] == {"year_end": 200000, "any_time": 300000}
-        accts = [{"year_end_value_usd": 120000, "max_value_usd": 120000}]
+        accts = [_asset(120000, 120000)]
         assert check_form_8938_required(accts, "mfj", False, seed)["required"] is True
         assert check_form_8938_required(accts, "mfj", False, None)["required"] is True
         assert check_form_8938_required(accts, "mfj", True, None)["required"] is False
 
     def test_mfj_us_year_end_triggers(self):
         """MFJ US, year-end exceeds threshold → required."""
-        accts = [
-            {"year_end_value_usd": 110000, "max_value_usd": 120000},
-            {"year_end_value_usd": 100000, "max_value_usd": 130000},
-        ]
+        accts = [_asset(110000, 120000), _asset(100000, 130000)]
         result = check_form_8938_required(accts, "mfj", False, self.THRESHOLDS)
         assert result["required"] is True  # total_ye=210K > 100K
 
     def test_mfj_us_any_time_triggers(self):
         """MFJ US, any-time max exceeds threshold → required."""
-        accts = [{"year_end_value_usd": 100000, "max_value_usd": 310000}]
+        accts = [_asset(100000, 310000)]
         result = check_form_8938_required(accts, "mfj", False, self.THRESHOLDS)
         assert result["required"] is True  # max=310K > 150K
 
     def test_single_us_threshold(self):
         """Single US, year-end exceeds single threshold → required."""
-        accts = [{"year_end_value_usd": 55000, "max_value_usd": 60000}]
+        accts = [_asset(55000, 60000)]
         result = check_form_8938_required(accts, "single", False, self.THRESHOLDS)
         assert result["required"] is True
 
     def test_hoh_uses_single_thresholds(self):
         """HoH uses single thresholds."""
-        accts = [{"year_end_value_usd": 55000, "max_value_usd": 60000}]
+        accts = [_asset(55000, 60000)]
         result = check_form_8938_required(accts, "hoh", False, self.THRESHOLDS)
         assert result["required"] is True
         assert result["threshold_year_end"] == 50000
 
     def test_mfs_uses_single_thresholds(self):
         """MFS uses single thresholds."""
-        accts = [{"year_end_value_usd": 55000, "max_value_usd": 60000}]
+        accts = [_asset(55000, 60000)]
         result = check_form_8938_required(accts, "mfs", False, self.THRESHOLDS)
         assert result["required"] is True
         assert result["threshold_year_end"] == 50000
 
     def test_foreign_resident_higher_thresholds(self):
         """Single abroad, below higher foreign thresholds → not required."""
-        accts = [{"year_end_value_usd": 150000, "max_value_usd": 250000}]
+        accts = [_asset(150000, 250000)]
         result = check_form_8938_required(accts, "single", True, self.THRESHOLDS)
         assert result["required"] is False
 
     def test_string_values_coerced(self):
         """String values like '$55,000' are coerced to float."""
-        accts = [{"year_end_value_usd": "$55,000", "max_value_usd": "60000"}]
+        accts = [_asset("$55,000", "60000")]
         result = check_form_8938_required(accts, "single", False, self.THRESHOLDS)
         assert result["required"] is True
         assert result["total_year_end"] == 55000.00
@@ -1281,10 +1286,11 @@ class TestCheckForm8938Required:
         """Empty accounts list → not required."""
         result = check_form_8938_required([], "mfj", False, self.THRESHOLDS)
         assert result["required"] is False
+        assert result["reported_assets"] == [] and result["reported_total_max"] == 0
 
     def test_exactly_at_threshold_not_required(self):
         """Exactly at threshold (not exceeding) → NOT required."""
-        accts = [{"year_end_value_usd": 100000, "max_value_usd": 150000}]
+        accts = [_asset(100000, 150000)]
         result = check_form_8938_required(accts, "mfj", False, self.THRESHOLDS)
         assert result["required"] is False
 
@@ -1317,7 +1323,7 @@ class TestCheckForm8938Required:
 
     def test_fallback_defaults_no_thresholds(self):
         """When form_8938_thresholds=None, uses IRS default thresholds."""
-        accts = [{"year_end_value_usd": 55000, "max_value_usd": 60000}]
+        accts = [_asset(55000, 60000)]
         result = check_form_8938_required(accts, "single", False, form_8938_thresholds=None)
         assert result["threshold_year_end"] == 50000  # IRS default single US
         assert result["threshold_any_time"] == 75000
@@ -1325,7 +1331,7 @@ class TestCheckForm8938Required:
 
     def test_fallback_defaults_mfj_abroad(self):
         """Fallback defaults for MFJ abroad use higher foreign thresholds."""
-        accts = [{"year_end_value_usd": 300000, "max_value_usd": 500000}]
+        accts = [_asset(300000, 500000)]
         result = check_form_8938_required(accts, "mfj", True, form_8938_thresholds=None)
         assert result["threshold_year_end"] == 400000  # MFJ abroad
         assert result["threshold_any_time"] == 600000
@@ -1333,13 +1339,13 @@ class TestCheckForm8938Required:
 
     def test_non_numeric_account_raises(self):
         """Non-numeric account value raises ValueError."""
-        accts = [{"year_end_value_usd": "abc", "max_value_usd": 5000}]
+        accts = [_asset("abc", 5000)]
         with pytest.raises(ValueError, match="non-numeric"):
             check_form_8938_required(accts, "mfj", False, self.THRESHOLDS)
 
     @pytest.mark.parametrize("field", ["year_end_value_usd", "max_value_usd"])
     def test_missing_account_value_cannot_clear_the_threshold(self, field):
-        account = {"year_end_value_usd": 40000, "max_value_usd": 40000}
+        account = _asset(40000, 40000)
         del account[field]
         with pytest.raises(ValueError, match=f"account #1.*{field}"):
             check_form_8938_required([account], "single", False, self.THRESHOLDS)
@@ -1349,13 +1355,164 @@ class TestCheckForm8938Required:
         # Its own message, not the total's overflow check, which masked a
         # removed isfinite test with "exceeds the finite range for the total".
         with pytest.raises(ValueError, match="account #1 max_value_usd must be finite and nonnegative"):
-            check_form_8938_required([{"year_end_value_usd": 0, "max_value_usd": bad}], "single")
+            check_form_8938_required([_asset(0, bad)], "single")
 
     @pytest.mark.parametrize("bad", [None, True, "nan", float("inf"), "-1", -0.01, 10**400])
     def test_invalid_account_value_names_the_account_and_field(self, bad):
-        account = {"year_end_value_usd": 0, "max_value_usd": bad}
         with pytest.raises(ValueError, match="account #2.*max_value_usd"):
-            check_form_8938_required([{"year_end_value_usd": 0, "max_value_usd": 0}, account], "single")
+            check_form_8938_required([_asset(0, 0), _asset(0, bad)], "single")
+
+    # --- AA134 step 2: the owner rules (Form 8938 instructions, Rev. 11-2021,
+    # "Joint Interest Valuation" and "Reporting the Value of Jointly Owned
+    # Assets"; Treas. Reg. §1.6038D-2(c) and (d), T.D. 9706, IRB 2014-53).
+
+    # §1.6038D-2(f) example: H and W jointly own $90,000, H separately $10,000,
+    # W separately $1,000, each at that value all year.
+    H_AND_W_FOR_H = [_asset(90000, 90000, "joint"), _asset(10000, 10000, "taxpayer"),
+                     _asset(1000, 1000, "spouse")]
+
+    def test_a_joint_asset_counts_once_on_a_joint_return(self):
+        # §1.6038D-2(f)(2)(ii) and Instructions Example 7: "$90,000 (included
+        # only once), $10,000, and $1000, or $101,000" exceeds $100,000, and
+        # the single Form 8938 reports all three at their whole values.
+        result = check_form_8938_required(self.H_AND_W_FOR_H, "MFJ", False, self.THRESHOLDS)
+        assert (result["total_year_end"], result["total_max"]) == (101000, 101000)
+        assert result["required"] is True
+        assert result["reported_assets"] == [1, 2, 3]
+        assert result["reported_total_max"] == 101000
+        # Instructions Example 6: one joint asset of $60,000 on a joint return
+        # is counted once, $60,000, below $100,000 — not $120,000.
+        alone = check_form_8938_required([_asset(60000, 60000, "joint")], "MFJ", False, self.THRESHOLDS)
+        assert (alone["total_year_end"], alone["required"]) == (60000, False)
+
+    def test_the_separately_filing_spouse_example(self):
+        # §1.6038D-2(f)(2)(i) and Instructions Example 9. H: one-half of the
+        # joint asset, $45,000, plus his own $10,000 = $55,000 > $50,000, so H
+        # files; he reports the ENTIRE joint asset, $90,000, and his $10,000,
+        # never W's $1,000, which is hers.
+        husband = check_form_8938_required(self.H_AND_W_FOR_H, "MFS", False, self.THRESHOLDS)
+        assert (husband["total_year_end"], husband["total_max"]) == (55000, 55000)
+        assert husband["required"] is True
+        assert husband["reported_assets"] == [1, 2]
+        assert husband["reported_total_max"] == 100000
+        # W, from her own return: $45,000 + her $1,000 = $46,000, not required.
+        for_w = [_asset(90000, 90000, "joint"), _asset(10000, 10000, "spouse"),
+                 _asset(1000, 1000, "taxpayer")]
+        wife = check_form_8938_required(for_w, "MFS", False, self.THRESHOLDS)
+        assert (wife["total_year_end"], wife["required"]) == (46000, False)
+        assert (wife["reported_assets"], wife["reported_total_max"]) == ([1, 3], 91000)
+
+    def test_a_half_share_is_compared_before_rounding(self):
+        # One-half of $100,000.01 is $50,000.005, which is more than $50,000;
+        # a comparison of the cent-rounded half could read it as $50,000.00.
+        result = check_form_8938_required([_asset(100000.01, 100000.01, "joint")], "MFS")
+        assert result["required"] is True
+
+    def test_a_spouses_own_asset_on_each_return(self):
+        # Instructions: a joint return reports "any specified foreign financial
+        # asset that you or your spouse separately owns"; a separate return
+        # reports the assets "you own individually". Example 9: W's $1,000 is
+        # not in H's $55,000.
+        own = [_asset(60000, 60000, "spouse")]
+        joint = check_form_8938_required(own, "MFJ", False, self.THRESHOLDS)
+        assert (joint["total_year_end"], joint["reported_assets"]) == (60000, [1])
+        separate = check_form_8938_required(own, "MFS", False, self.THRESHOLDS)
+        assert (separate["total_year_end"], separate["total_max"]) == (0, 0)
+        assert (separate["reported_assets"], separate["reported_total_max"]) == ([], 0)
+        # Read by neither figure, so only its owner is required.
+        bare = check_form_8938_required([{"owner": "spouse"}], "MFS")
+        assert bare["reported_assets"] == []
+
+    def test_a_non_spouse_co_owner_counts_the_entire_value(self):
+        # Instructions Example 4: an unmarried filer and an unrelated U.S.
+        # resident jointly own $60,000; each counts the whole and must file.
+        single = check_form_8938_required([_asset(60000, 60000, "joint_with_other")], "single")
+        assert (single["total_year_end"], single["required"]) == (60000, True)
+        # Example 11: abroad, separate returns, spouse not a specified
+        # individual — the entire joint $150,000 plus the filer's $60,000 is
+        # $210,000 > $200,000. Halving the joint asset gives $135,000.
+        abroad = [_asset(150000, 150000, "joint_with_other"), _asset(10000, 10000, "spouse"),
+                  _asset(60000, 60000, "taxpayer")]
+        result = check_form_8938_required(abroad, "MFS", True, self.THRESHOLDS)
+        assert (result["total_year_end"], result["required"]) == (210000, True)
+        assert (result["reported_assets"], result["reported_total_max"]) == ([1, 3], 210000)
+
+    @pytest.mark.parametrize("status", ["single", "hoh", "qss"])
+    @pytest.mark.parametrize("owner", ["spouse", "joint"])
+    def test_a_spouse_or_joint_row_needs_a_married_return(self, status, owner):
+        # The half rule and the spouse's exclusion are rules for a married
+        # filer's separate return; excluding a mislabelled row on an unmarried
+        # return would drop the filer's own asset.
+        with pytest.raises(ValueError, match=f"account #2 owner {owner} needs a joint or separate return"):
+            check_form_8938_required([_asset(0, 0), _asset(60000, 60000, owner)], status)
+
+    @pytest.mark.parametrize("status", ["MFJ", "MFS", "single"])
+    @pytest.mark.parametrize("owner", [None, "", "both", "Joint", "Jane Example"])
+    def test_an_asset_needs_its_owner(self, status, owner):
+        # A guessed owner moves an asset between the two separate returns, or
+        # halves it: refused, by position, and the value is never echoed.
+        account = _asset(60000, 60000)
+        if owner is None:
+            del account["owner"]
+        else:
+            account["owner"] = owner
+        with pytest.raises(ValueError, match="account #1 owner must be taxpayer, spouse, joint or "
+                                             "joint_with_other") as refused:
+            check_form_8938_required([account], status)
+        assert "Jane" not in str(refused.value)
+
+    @pytest.mark.parametrize("field,value", [
+        ("valuation_method", None), ("valuation_method", "realistic_simultaneous_peak"),
+        ("valuation_method", "Periodic_Statement"), ("source", None), ("source", "  "), ("source", 7)])
+    @pytest.mark.parametrize("status,owner", [("MFJ", "spouse"), ("MFS", "joint"), ("single", "taxpayer")])
+    def test_a_read_asset_needs_its_valuation_method_and_source(self, field, value, status, owner):
+        account = _asset(60000, 60000, owner)
+        if value is None:
+            del account[field]
+        else:
+            account[field] = value
+        with pytest.raises(ValueError, match=f"account #1 {field} must be"):
+            check_form_8938_required([account], status)
+
+    @pytest.mark.parametrize("method", ["periodic_statement", "year_end_value", "reasonable_estimate",
+                                        "trust_distributions_plus_7520", "distributions_received"])
+    def test_each_valuation_method_from_the_regulations_is_accepted(self, method):
+        result = check_form_8938_required([_asset(1000, 1000, valuation_method=method)], "single")
+        assert result["reported_assets"] == [1]
+
+    def test_a_trust_interest_of_unknown_value_is_not_its_distributions_alone(self):
+        # §1.6038D-5(f)(2): a foreign trust beneficiary's maximum is the
+        # distributions ($40,000) plus the section 7520 value of the right to
+        # mandatory distributions ($60,000), $100,000: over the $75,000 any-time
+        # row for an unmarried filer in the US. Distributions alone read $40,000.
+        trust = _asset(100000, 100000, valuation_method="trust_distributions_plus_7520")
+        assert check_form_8938_required([trust], "single")["required"] is True
+        # That value counts in the year-end test too ((f)(2)(ii)): $60,000 is
+        # under the $75,000 any-time row but over the $50,000 year-end row.
+        for method in ("trust_distributions_plus_7520", "distributions_received"):
+            assert check_form_8938_required([_asset(60000, 60000, valuation_method=method)],
+                                            "single")["required"] is True
+            with pytest.raises(ValueError, match="record it as both year_end_value_usd and max_value_usd"):
+                check_form_8938_required([_asset(0, 60000, valuation_method=method)], "single")
+        # The old single method name, which said distributions alone for a
+        # trust too, is refused rather than read.
+        with pytest.raises(ValueError, match="trust_distributions_plus_7520 or distributions_received"):
+            check_form_8938_required([_asset(0, 40000, valuation_method="beneficiary_distributions")], "single")
+
+    def test_a_maximum_below_the_year_end_value_is_refused(self):
+        # §1.6038D-5(b)(1): the maximum is "a reasonable estimate of the
+        # asset's maximum fair market value during the taxable year", which
+        # includes the last day. A lowered "simultaneous peak" fails here.
+        with pytest.raises(ValueError, match="account #1 max_value_usd is below its year_end_value_usd"):
+            check_form_8938_required([_asset(60000, 59999.99)], "single")
+        assert check_form_8938_required([_asset(60000, 60000)], "single")["required"] is True
+
+    def test_a_reported_total_beyond_the_finite_range_is_refused(self):
+        # A separate return counts half of a joint asset, so its counted total
+        # can stay finite where the reported whole values do not.
+        big = [_asset(1e308, 1e308, "joint"), _asset(1e308, 1e308, "joint")]
+        with pytest.raises(ValueError, match="account #2 max_value_usd exceeds the finite range"):
+            check_form_8938_required(big, "MFS")
 
 
 class TestComputeTaxableSS:
@@ -5512,6 +5669,24 @@ def test_the_fbar_skill_states_the_form_8938_figures_the_engine_holds():
     line = next(l for l in text.splitlines() if "form_8938_thresholds" in l and "MFJ in US" in l)
     assert f"MFJ in US = {k(T['mfj_us']['year_end'])} year-end / {k(T['mfj_us']['any_time'])} any time" in line
     assert f"unmarried abroad = {k(T['single_foreign']['year_end'])} / {k(T['single_foreign']['any_time'])}" in line
+
+
+def test_the_skills_state_the_form_8938_inventory_the_engine_reads():
+    """AA134: the row values are the engine's closed sets, named in both skills
+    and the template, and the valuation rule replaced a "realistic
+    simultaneous peak" that told the agent to lower each asset's maximum."""
+    from agents.lib.tax_computations.federal.international import (
+        FORM_8938_OWNERS, FORM_8938_VALUATION_METHODS)
+    root = Path(__file__).resolve().parent.parent
+    template = json.loads((root / "agents/templates/result_template.json").read_text())
+    texts = {"tax-fbar": skill_text("tax-fbar"), "tax-compute": skill_text("tax-compute"),
+             "template": template["form_8938_fatca"]["_note_accounts"]}
+    for where, text in texts.items():
+        for value in FORM_8938_OWNERS + FORM_8938_VALUATION_METHODS:
+            assert value in text, (where, value)
+    gotchas = (root / "docs/contributing/tax-gotchas.md").read_text()
+    for where, text in [*texts.items(), ("tax-gotchas", gotchas)]:
+        assert "simultaneous" not in text.lower(), where
 
 
 # --- Z1 slice 2: the §601 schedule and the benefit recapture ----------------

@@ -103,7 +103,7 @@ Before computing FBAR values, verify the account list is complete. **First check
    - Foreign pension accounts
 
 3. For each account, confirm:
-   - Joint account or sole ownership?
+   - Who owns it: the filer alone, the spouse alone, the filer and spouse jointly, or the filer with someone else? (Form 8938's `owner`, Step 4; a separate return counts these differently)
    - Transit/pass-through account? (money passes through briefly — affects max value calculation)
    - Account opened or closed during the year?
 
@@ -187,7 +187,7 @@ Convert to USD using the IRS yearly average exchange rate from `tax_law_{year}.j
 For transit accounts (money passes through briefly): use the conservative maximum
 (highest balance at any point, even if temporary).
 
-**FBAR valuation rule:** Use the HIGHEST value at ANY point during the year (conservative). This will typically be ≥ the Form 8938 realistic simultaneous peak because FBAR counts each account's independent maximum, even if they didn't all peak simultaneously.
+**FBAR valuation rule:** Use the HIGHEST value at ANY point during the year (conservative), each account's own maximum. Form 8938 also reports each asset's own maximum value, but counts joint assets and values some interests under its own rules, so Step 4 records its values separately.
 
 ### 3.5. Value Reconciliation
 
@@ -222,9 +222,10 @@ For **MEDIUM** confidence:
 
 While preparing FBAR, separately evaluate Form 8938:
 - Use `check_form_8938_required()` from `agents/lib/tax_computations/`, passing `form_8938_thresholds` from `tax_law JSON`
-- Record `year_end_value_usd` and `max_value_usd` on every account (the screen refuses a missing one) and write its `required` result to `form_8938_fatca.required` — the filing package lists Form 8938 from that flag
-- ⚠️ Do NOT reuse the max values computed in Step 3. Compute separate REALISTIC simultaneous peak values for 8938 analysis.
-- FBAR uses conservative maximums; 8938 uses realistic simultaneous peak — these are different numbers.
+- Record one row per specified foreign financial asset in `form_8938_fatca.accounts`, each with `owner`, `year_end_value_usd`, `max_value_usd`, `valuation_method` and `source` (the document the values come from). The screen refuses a missing or unknown one, naming the row by position. Write its `required` result to `form_8938_fatca.required` — the filing package lists Form 8938 from that flag
+- **`owner` — ask, never assume:** `taxpayer` (the filer's alone), `spouse` (the spouse's alone, or with someone other than the filer), `joint` (the filer's and the spouse's together) or `joint_with_other` (the filer's with someone other than the spouse, or with a spouse who is not a specified individual, such as a nonresident alien spouse on a separate return). A joint return counts a joint asset once, at its whole value. A separate return counts HALF of a `joint` asset toward the threshold but reports its WHOLE value, counts `joint_with_other` whole, and leaves the spouse's own assets to the spouse's return (Treas. Reg. §1.6038D-2(c)-(d)). The screen returns both figures — `total_year_end`/`total_max` for the threshold, `reported_assets`/`reported_total_max` for the form — so report those rather than re-adding rows
+- **`max_value_usd` is each asset's own maximum value**, a reasonable estimate of its maximum fair market value during the year (§1.6038D-5(b)): for a financial account, its periodic statements (`periodic_statement`) unless you know they do not reflect the maximum; for an asset held outside an account, its value on the last day you held it (`year_end_value`) unless you know a higher one, such as a 52-week high; otherwise a `reasonable_estimate`; for a foreign trust interest whose fair market value you do not know, the distributions you received PLUS the section 7520 value of your right to mandatory distributions (`trust_distributions_plus_7520`, §1.6038D-5(f)(2)); for a foreign estate, pension or deferred-compensation interest whose value you do not know, the distributions you received (`distributions_received`, (f)(3)(ii)). Record either as BOTH `year_end_value_usd` and `max_value_usd`: it is one value as of the last day of the year that counts in both threshold tests ((f)(2)(ii), (f)(3)(ii)); the screen refuses the two apart. When you DO know a trust interest's fair market value, the threshold counts that value: record it as a `reasonable_estimate`, with `max_value_usd` the higher of that value and the distributions-plus-7520 sum. Never lower an asset's maximum toward a combined figure: the form reports each asset's own maximum. The law's any-time test is the aggregate value on any one day; the screen compares the sum of the counted maximums, which can only say "required" where a day-by-day total would not, never the reverse. A maximum below the year-end value is refused
+- Convert a foreign-currency value at the U.S. Treasury Bureau of the Fiscal Service rate for the LAST DAY of the tax year, even for an asset sold earlier, or at the rate on an account statement issued at least annually — not the yearly average rates in `exchange_rates`. A rate from another public source must be disclosed on Form 8938
 - Thresholds from `tax_law JSON` `federal.form_8938_thresholds` (e.g., MFJ in US = $100K year-end / $150K any time; unmarried abroad = $200K / $300K)
 
 Report whether Form 8938 is required separately from FBAR.
@@ -293,8 +294,9 @@ Create `FBAR_{year}_Preparation.md`:
 
 ## Form 8938 (FATCA) — Separate Analysis
 - **Required?** {Yes/No}
-- **Year-end aggregate:** ${amount} (threshold: ${threshold})
-- **Peak aggregate (realistic):** ${amount} (threshold: ${threshold})
+- **Year-end total counted:** ${total_year_end} (threshold: ${threshold_year_end})
+- **Any-time total counted (each counted asset's maximum, summed):** ${total_max} (threshold: ${threshold_any_time})
+- **Reported on this return:** accounts {reported_assets}, maximum values ${reported_total_max}
 - **Note:** {explanation of why 8938 differs from FBAR}
 
 ## Filing Checklist
