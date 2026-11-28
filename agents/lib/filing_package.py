@@ -32,8 +32,7 @@ from agents.lib.rollover import (  # noqa: E402
 from agents.lib import receipt  # noqa: E402
 from agents.lib.tax_computations._shared import _normalize_filing_status  # noqa: E402
 from agents.lib.tax_computations.federal.international import (  # noqa: E402
-    FORM_8938_THRESHOLDS,
-    form_8938_account_totals,
+    check_form_8938_required,
 )
 from agents.lib.tax_computations.federal.payments import reviewed_balance_due  # noqa: E402
 from agents.lib.tax_computations.state.registry import (  # noqa: E402
@@ -310,41 +309,47 @@ def _derived_schedules(result: dict, *, tax_law: dict | None = None) -> list:
     return out
 
 
-def _form_8938_files(result: dict) -> bool:
-    """The screen's recorded Form 8938 verdict, checked against its accounts.
+def _form_8938(result: dict) -> dict | None:
+    """The engine's Form 8938 screen of the recorded inventory, when the form files.
 
     The package lists the form on `required`, so a verdict nobody recorded, or
     a `false` its own accounts contradict, would drop a form the filer must
     file. Without the profile's residence the package cannot pick the
-    threshold row, but no filer of a status has a higher one than abroad.
+    threshold row, but no filer of a status has a higher one than abroad. The
+    screen counts each asset by the return's filing status, and its reported
+    assets and their total are what the checklist states.
     """
     fatca = result.get("form_8938_fatca")
     if not isinstance(fatca, dict):
-        return False
+        return None
     required = fatca.get("required")
     # A bare `required: true` is a verdict, though presence reads it as empty.
     if required is not True and not _section_present(result, "form_8938_fatca"):
-        return False
+        return None
     if type(required) is not bool:
         raise FilingPackageError("Record form_8938_fatca.required as true or false from check_form_8938_required.")
     accounts = fatca.get("accounts")
     if required and (not isinstance(accounts, list) or not accounts):
         raise FilingPackageError("Required Form 8938 needs its account records.")
     if not accounts:
-        return required
+        return None
     try:
-        year_end, any_time = form_8938_account_totals(accounts)
+        status = _normalize_filing_status((result.get("meta") or {}).get("filing_status"))
+    except ValueError:
+        raise FilingPackageError("Form 8938 counts a spouse's and a joint asset by filing status; "
+                                 "record meta.filing_status.") from None
+    try:
+        screen = check_form_8938_required(accounts, status, lives_abroad=True)
     except ValueError as exc:
         raise FilingPackageError(str(exc)) from None
-    try:
-        mfj = _normalize_filing_status((result.get("meta") or {}).get("filing_status")) == "MFJ"
-    except ValueError:
-        mfj = True  # The highest row: an unknown status never refuses a correct verdict.
-    highest = FORM_8938_THRESHOLDS["mfj_foreign" if mfj else "single_foreign"]
-    if not required and (year_end > highest["year_end"] or any_time > highest["any_time"]):
-        raise FilingPackageError("form_8938_fatca.required is false, but its accounts exceed every Form 8938 "
-                                 "threshold for this filing status. Re-run check_form_8938_required.")
-    return required
+    if not required:
+        if screen["required"]:
+            raise FilingPackageError("form_8938_fatca.required is false, but its accounts exceed every Form 8938 "
+                                     "threshold for this filing status. Re-run check_form_8938_required.")
+        return None
+    if not screen["reported_assets"]:
+        raise FilingPackageError("Required Form 8938 needs its account records: none is reported on this return.")
+    return screen
 
 
 def assembly_order(result: dict, *, tax_law: dict | None = None) -> list:
@@ -412,7 +417,7 @@ def assembly_order(result: dict, *, tax_law: dict | None = None) -> list:
         order.append({"key": "other_forms_withholding", "title": "Form 1040 line 25c withholding reconciliation", "sequence": None})
     # Form 8938 files WITH the return but the template models it as an
     # international-compliance block; keep it after the sequenced forms.
-    if _form_8938_files(result):
+    if _form_8938(result) is not None:
         order.append({"key": "form_8938_fatca",
                       "title": "Form 8938 (Statement of Specified Foreign "
                                "Financial Assets)", "sequence": "175"})
@@ -622,6 +627,17 @@ def attachment_checklist(result: dict, *, tax_law: dict | None = None) -> list:
             "Extension circle on D-400; otherwise request D-410. Payment "
             "is still due at the original deadline.",
         ]
+    form_8938 = _form_8938(result)
+    if form_8938 is not None:
+        reported = form_8938["reported_assets"]
+        line = ("Form 8938: complete the covered-year form and attach it to Form 1040. It reports "
+                f"form_8938_fatca.accounts {', '.join(f'#{n}' for n in reported)}, each at the maximum value "
+                f"of the entire asset (${form_8938['reported_total_max']:,.2f} in all); keep each asset's "
+                "valuation source with the return records.")
+        omitted = [n for n in range(1, len(result["form_8938_fatca"]["accounts"]) + 1) if n not in reported]
+        if omitted:
+            line += f" Not on this return: {', '.join(f'#{n}' for n in omitted)}, the spouse's own."
+        lines.append(line)
     # FBAR: never a categorical all-clear — absence of the section only
     # means /tax-fbar hasn't run (review P1: gating on the wrong signal
     # printed 'nothing files outside this package' for a foreign-account

@@ -129,7 +129,8 @@ assert r1291["complete"] is False  # no §6621 rates supplied → interest incom
 
 print("\n=== Form 8938 String Coercion Test ===")
 f8938 = check_form_8938_required(
-    [{"year_end_value_usd": "$5,000", "max_value_usd": "7500"}],
+    [{"owner": "joint", "year_end_value_usd": "$5,000", "max_value_usd": "7500",
+      "valuation_method": "periodic_statement", "source": "annual statement"}],
     "mfj",
 )
 print(json.dumps(f8938, indent=2))

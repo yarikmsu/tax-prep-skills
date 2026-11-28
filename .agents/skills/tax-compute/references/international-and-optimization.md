@@ -18,14 +18,34 @@ that produces the opportunities table.
 
 **Form 8938 check:**
 Use `check_form_8938_required()` from `agents/lib/tax_computations/`:
-- Record both `year_end_value_usd` and `max_value_usd` on each account. Resolve
-  any missing value before running the screen and retain the account records
-  in `form_8938_fatca.accounts` if the form is required.
+- Record one row per specified foreign financial asset in
+  `form_8938_fatca.accounts` with `owner` (`taxpayer`, `spouse`, `joint` with
+  the spouse, or `joint_with_other` for a co-owner who is not the spouse or a
+  spouse who is not a specified individual), `year_end_value_usd`,
+  `max_value_usd`, `valuation_method` (`periodic_statement`,
+  `year_end_value`, `reasonable_estimate` or `beneficiary_distributions`) and
+  `source`, the document the values come from. Resolve any missing or unknown
+  one before running the screen, which refuses it, and retain the rows if the
+  form is required.
 - Write the screen's `required` result, `true` or `false`, to
   `form_8938_fatca.required`. The filing package lists Form 8938 from it and
   refuses any other value.
-- ⚠️ Use REALISTIC simultaneous peak values, NOT conservative FBAR max values
-- FBAR and 8938 use different valuation approaches
+- The screen returns two separate figures: `total_year_end` and `total_max`,
+  what the threshold counts, and `reported_assets` and `reported_total_max`,
+  what the form reports. A joint return counts a joint asset once; a separate
+  return counts half of a `joint` asset toward the threshold, reports its whole
+  value, and leaves the spouse's own assets to the spouse's return. Use those
+  figures; never re-add the rows.
+- Each `max_value_usd` is that asset's own maximum fair market value during
+  the year (Treas. Reg. §1.6038D-5): an account's periodic statements, or an
+  asset's year-end value when it is held outside an account, unless you know
+  either does not reflect the maximum. Convert at the U.S. Treasury Bureau of
+  the Fiscal Service rate for the last day of the tax year, or the rate on an
+  annual or more frequent account statement, not the yearly average rates in
+  `exchange_rates`. Never lower a maximum toward a combined figure: the
+  any-time test sums the counted maximums.
+- FBAR and Form 8938 differ in the assets, thresholds, joint-ownership rules
+  and currency rate they use, so their values are recorded separately
 
 ### Step 11.5: Optimization Discovery Engine
 

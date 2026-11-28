@@ -193,34 +193,97 @@ def compute_ftc_limitation(
     }
 
 
-def form_8938_account_totals(accounts: list[dict]) -> tuple[float, float]:
-    """Validate and sum the year-end and maximum values for the Form 8938 screen."""
+# Whose interest a specified foreign financial asset is (Form 8938 instructions,
+# "Joint Interest Valuation"; Treas. Reg. §1.6038D-2(c)-(d)). `spouse` is the
+# spouse's alone or with someone other than the filer; `joint` is the filer's and
+# the spouse's together, both specified individuals; `joint_with_other` is the
+# filer's with anyone else — the instructions' own heading, "a spouse who is not
+# a specified individual or someone other than a spouse" — whose co-owner never
+# halves it. A joint return counts and reports every row once at its whole
+# value; a separate return counts half of a `joint` row, reports it whole, and
+# leaves the spouse's own rows to the spouse's return.
+FORM_8938_OWNERS = ("taxpayer", "spouse", "joint", "joint_with_other")
+# How an asset's maximum value was found (Treas. Reg. §1.6038D-5): the account's
+# periodic statements (d), an asset's value on the last day held (f)(1), a
+# reasonable estimate of its maximum fair market value (b)(1), or the
+# distributions rule for a trust, estate, pension or deferred compensation
+# interest whose value is unknown (f)(2)-(3).
+FORM_8938_VALUATION_METHODS = ("periodic_statement", "year_end_value", "reasonable_estimate",
+                               "beneficiary_distributions")
+
+
+def _form_8938_value(account: dict, number: int, field: str) -> float:
+    label = f"Form 8938 account #{number} {field}"
+    raw = account.get(field)
+    if raw is None:
+        raise ValueError(f"{label} is missing.")
+    try:
+        amount = _coerce_numeric(raw)
+    except (TypeError, OverflowError):
+        amount = None
+    if amount is None:
+        raise ValueError(f"{label} has a non-numeric or out-of-range value.")
+    if not math.isfinite(amount) or amount < 0:
+        raise ValueError(f"{label} must be finite and nonnegative.")
+    return amount
+
+
+def _form_8938_owner(account: dict, number: int, married: bool) -> str:
+    # Never echo the value: a name typed into the field would print.
+    owner = account.get("owner")
+    if not isinstance(owner, str) or owner not in FORM_8938_OWNERS:
+        raise ValueError(f"Form 8938 account #{number} owner must be taxpayer, spouse, joint or joint_with_other.")
+    if owner in ("spouse", "joint") and not married:
+        raise ValueError(f"Form 8938 account #{number} owner {owner} needs a joint or separate return; record "
+                         "the filer's asset as taxpayer, or as joint_with_other when held with someone else.")
+    return owner
+
+
+def _form_8938_valuation(account: dict, number: int) -> None:
+    if account.get("valuation_method") not in FORM_8938_VALUATION_METHODS:
+        raise ValueError(f"Form 8938 account #{number} valuation_method must be periodic_statement, "
+                         "year_end_value, reasonable_estimate or beneficiary_distributions.")
+    source = account.get("source")
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError(f"Form 8938 account #{number} source must be the document the values come from.")
+
+
+def _form_8938_inventory(accounts: list[dict], filing_status: str) -> dict:
+    """Count each asset toward the threshold and list what the form reports.
+
+    `filing_status` is canonical. The totals are unrounded so the threshold
+    test reads a separate return's half-cent; the caller rounds its output.
+    """
     if accounts is None:
         raise ValueError("accounts cannot be None. Pass an empty list [] if no foreign accounts.")
     if not isinstance(accounts, list):
         raise ValueError("Form 8938 accounts must be a list of account records.")
-    fields = ("year_end_value_usd", "max_value_usd")
-    totals = dict.fromkeys(fields, 0.0)
+    married = filing_status in ("MFJ", "MFS")
+    counted = {"year_end_value_usd": 0.0, "max_value_usd": 0.0}
+    reported: list[int] = []
+    reported_max = 0.0
     for number, account in enumerate(accounts, 1):
         if not isinstance(account, dict):
             raise ValueError(f"Form 8938 account #{number} must be an object.")
-        for field in fields:
-            label = f"Form 8938 account #{number} {field}"
-            raw = account.get(field)
-            if raw is None:
-                raise ValueError(f"{label} is missing.")
-            try:
-                amount = _coerce_numeric(raw)
-            except (TypeError, OverflowError):
-                amount = None
-            if amount is None:
-                raise ValueError(f"{label} has a non-numeric or out-of-range value.")
-            if not math.isfinite(amount) or amount < 0:
-                raise ValueError(f"{label} must be finite and nonnegative.")
-            totals[field] += amount
-            if not math.isfinite(totals[field]):
-                raise ValueError(f"{label} exceeds the finite range for the total.")
-    return totals["year_end_value_usd"], totals["max_value_usd"]
+        owner = _form_8938_owner(account, number, married)
+        if filing_status == "MFS" and owner == "spouse":
+            continue
+        values = {field: _form_8938_value(account, number, field) for field in counted}
+        if values["max_value_usd"] < values["year_end_value_usd"]:
+            raise ValueError(f"Form 8938 account #{number} max_value_usd is below its year_end_value_usd; the "
+                             "maximum value during the year includes the last day.")
+        _form_8938_valuation(account, number)
+        share = 0.5 if filing_status == "MFS" and owner == "joint" else 1.0
+        for field, amount in values.items():
+            counted[field] += share * amount
+            if not math.isfinite(counted[field]):
+                raise ValueError(f"Form 8938 account #{number} {field} exceeds the finite range for the total.")
+        reported.append(number)
+        reported_max += values["max_value_usd"]
+        if not math.isfinite(reported_max):
+            raise ValueError(f"Form 8938 account #{number} max_value_usd exceeds the finite range for the total.")
+    return {"total_year_end": counted["year_end_value_usd"], "total_max": counted["max_value_usd"],
+            "reported_assets": reported, "reported_total_max": reported_max}
 
 
 def check_form_8938_required(
@@ -235,19 +298,27 @@ def check_form_8938_required(
     MFS, HoH) use the "single" thresholds.
 
     Args:
-        accounts: List of {"year_end_value_usd": float, "max_value_usd": float}.
-                  Values can be strings like "$5,000" — they will be coerced to float.
+        accounts: The inventory, `form_8938_fatca.accounts`: one row per
+                  specified foreign financial asset with `owner` (one of
+                  FORM_8938_OWNERS), `year_end_value_usd`, `max_value_usd`,
+                  `valuation_method` (one of FORM_8938_VALUATION_METHODS) and
+                  `source`, the document the values come from. Values can be
+                  strings like "$5,000" — they will be coerced to float.
         filing_status: "single", "mfj", "mfs", "hoh".
         lives_abroad: Whether taxpayer lives outside the US.
         form_8938_thresholds: Thresholds from tax_law JSON (federal.form_8938_thresholds).
                               If None, uses IRS default thresholds as fallback.
 
     Returns:
-        Dict with threshold analysis.
+        Dict with threshold analysis. `total_year_end` and `total_max` are what
+        the threshold counts (half of a `joint` asset on a separate return);
+        `reported_assets` are the 1-based positions the form lists and
+        `reported_total_max` their whole maximum values. The any-time test
+        sums each counted asset's own maximum, a bound on the total on any day.
 
     Raises:
-        ValueError: If either account value is missing or invalid, or if the
-                    threshold dictionary has wrong keys or None values.
+        ValueError: If an owner, value, method or source is missing or invalid,
+                    or if the threshold dictionary has wrong keys or None values.
     """
     # X8: this had its own lowercase-only set, so it REFUSED the canonical
     # "MFJ" that `_normalize_filing_status` returns — a fifth spelling of the
@@ -280,17 +351,20 @@ def check_form_8938_required(
                 "not yet populated from tax_law JSON. Run /tax-setup to fetch."
             )
 
-    total_year_end, total_max = form_8938_account_totals(accounts)
-    required = total_year_end > threshold["year_end"] or total_max > threshold["any_time"]
+    inventory = _form_8938_inventory(accounts, filing_status.upper())
+    required = (inventory["total_year_end"] > threshold["year_end"]
+                or inventory["total_max"] > threshold["any_time"])
 
     return {
         "filing_status": filing_status,
         "lives_abroad": lives_abroad,
         "threshold_year_end": threshold["year_end"],
         "threshold_any_time": threshold["any_time"],
-        "total_year_end": round(total_year_end, 2),
-        "total_max": round(total_max, 2),
+        "total_year_end": round(inventory["total_year_end"], 2),
+        "total_max": round(inventory["total_max"], 2),
         "required": required,
+        "reported_assets": inventory["reported_assets"],
+        "reported_total_max": round(inventory["reported_total_max"], 2),
     }
 
 
