@@ -114,6 +114,14 @@ def test_a_form_8938_verdict_must_be_recorded_as_a_boolean(verdict):
         FP.assembly_order(_fatca(**section))
 
 
+@pytest.mark.parametrize("verdict", ["true", "True", "yes", 1, 0])
+def test_a_text_verdict_beside_no_accounts_is_refused_not_read_as_absent(verdict):
+    # With no accounts the section reads as empty, so before this check a
+    # "true" dropped the form and printed the no-foreign-accounts line.
+    with pytest.raises(FP.FilingPackageError, match=r"form_8938_fatca\.required as true or false"):
+        FP.assembly_order(_fatca(required=verdict, accounts=[]))
+
+
 @pytest.mark.parametrize("status,year_end,any_time,refused", [
     ("Single", 200000, 300000, False), ("Single", 200000.01, 200000.01, True), ("Single", 0, 300000.01, True),
     ("MFJ", 400000, 600000, False), ("MFJ", 400000.01, 400000.01, True), ("HoH", 200000, 300000, False),

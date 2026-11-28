@@ -323,6 +323,11 @@ def _form_8938(result: dict) -> dict | None:
     if not isinstance(fatca, dict):
         return None
     required = fatca.get("required")
+    # Any recorded verdict that is not a boolean is refused before presence is
+    # read: `"true"` beside no accounts reads as an empty section, which would
+    # drop the form and print the no-foreign-accounts line.
+    if required is not None and type(required) is not bool:
+        raise FilingPackageError("Record form_8938_fatca.required as true or false from check_form_8938_required.")
     # A bare `required: true` is a verdict, though presence reads it as empty.
     if required is not True and not _section_present(result, "form_8938_fatca"):
         return None

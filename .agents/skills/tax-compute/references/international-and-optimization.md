@@ -23,7 +23,8 @@ Use `check_form_8938_required()` from `agents/lib/tax_computations/`:
   the spouse, or `joint_with_other` for a co-owner who is not the spouse or a
   spouse who is not a specified individual), `year_end_value_usd`,
   `max_value_usd`, `valuation_method` (`periodic_statement`,
-  `year_end_value`, `reasonable_estimate` or `beneficiary_distributions`) and
+  `year_end_value`, `reasonable_estimate`, `trust_distributions_plus_7520` or
+  `distributions_received`) and
   `source`, the document the values come from. Resolve any missing or unknown
   one before running the screen, which refuses it, and retain the rows if the
   form is required.
@@ -38,14 +39,18 @@ Use `check_form_8938_required()` from `agents/lib/tax_computations/`:
   figures; never re-add the rows.
 - Each `max_value_usd` is that asset's own maximum fair market value during
   the year (Treas. Reg. §1.6038D-5): an account's periodic statements, or an
-  asset's year-end value when it is held outside an account, unless you know
-  either does not reflect the maximum. Convert at the U.S. Treasury Bureau of
+  asset's value on the last day you held it when it is held outside an
+  account, unless you know either does not reflect the maximum. A foreign trust
+  interest of unknown value is its distributions plus the section 7520 value of
+  the right to mandatory distributions; an estate, pension or deferred
+  compensation interest of unknown value, its distributions. Convert at the U.S. Treasury Bureau of
   the Fiscal Service rate for the last day of the tax year, or the rate on an
   annual or more frequent account statement, not the yearly average rates in
-  `exchange_rates`. Never lower a maximum toward a combined figure: the
-  any-time test sums the counted maximums.
-- FBAR and Form 8938 differ in the assets, thresholds, joint-ownership rules
-  and currency rate they use, so their values are recorded separately
+  `exchange_rates`. Never lower a maximum toward a combined figure. The
+  screen's any-time test sums the counted maximums, a bound on the total on
+  any one day: it can only say "required" where a day-by-day total would not.
+- FBAR and Form 8938 differ in the assets, thresholds and joint-ownership rules
+  they use, so their values are recorded separately
 
 ### Step 11.5: Optimization Discovery Engine
 

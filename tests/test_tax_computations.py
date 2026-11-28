@@ -1475,10 +1475,22 @@ class TestCheckForm8938Required:
             check_form_8938_required([account], status)
 
     @pytest.mark.parametrize("method", ["periodic_statement", "year_end_value", "reasonable_estimate",
-                                        "beneficiary_distributions"])
+                                        "trust_distributions_plus_7520", "distributions_received"])
     def test_each_valuation_method_from_the_regulations_is_accepted(self, method):
         result = check_form_8938_required([_asset(1000, 1000, valuation_method=method)], "single")
         assert result["reported_assets"] == [1]
+
+    def test_a_trust_interest_of_unknown_value_is_not_its_distributions_alone(self):
+        # §1.6038D-5(f)(2): a foreign trust beneficiary's maximum is the
+        # distributions ($40,000) plus the section 7520 value of the right to
+        # mandatory distributions ($60,000), $100,000: over the $75,000 any-time
+        # row for an unmarried filer in the US. Distributions alone read $40,000.
+        trust = _asset(0, 100000, valuation_method="trust_distributions_plus_7520")
+        assert check_form_8938_required([trust], "single")["required"] is True
+        # The old single method name, which said distributions alone for a
+        # trust too, is refused rather than read.
+        with pytest.raises(ValueError, match="trust_distributions_plus_7520 or distributions_received"):
+            check_form_8938_required([_asset(0, 40000, valuation_method="beneficiary_distributions")], "single")
 
     def test_a_maximum_below_the_year_end_value_is_refused(self):
         # §1.6038D-5(b)(1): the maximum is "a reasonable estimate of the

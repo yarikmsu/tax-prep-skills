@@ -205,11 +205,14 @@ def compute_ftc_limitation(
 FORM_8938_OWNERS = ("taxpayer", "spouse", "joint", "joint_with_other")
 # How an asset's maximum value was found (Treas. Reg. §1.6038D-5): the account's
 # periodic statements (d), an asset's value on the last day held (f)(1), a
-# reasonable estimate of its maximum fair market value (b)(1), or the
-# distributions rule for a trust, estate, pension or deferred compensation
-# interest whose value is unknown (f)(2)-(3).
+# reasonable estimate of its maximum fair market value (b)(1), and for an
+# interest whose value is unknown two different rules: a foreign trust
+# beneficiary's distributions PLUS the section 7520 value of the right to
+# mandatory distributions (f)(2), and a foreign estate, pension or deferred
+# compensation interest's distributions alone (f)(3). Distributions alone for a
+# trust drop the mandatory right and can read a required form as not required.
 FORM_8938_VALUATION_METHODS = ("periodic_statement", "year_end_value", "reasonable_estimate",
-                               "beneficiary_distributions")
+                               "trust_distributions_plus_7520", "distributions_received")
 
 
 def _form_8938_value(account: dict, number: int, field: str) -> float:
@@ -242,7 +245,8 @@ def _form_8938_owner(account: dict, number: int, married: bool) -> str:
 def _form_8938_valuation(account: dict, number: int) -> None:
     if account.get("valuation_method") not in FORM_8938_VALUATION_METHODS:
         raise ValueError(f"Form 8938 account #{number} valuation_method must be periodic_statement, "
-                         "year_end_value, reasonable_estimate or beneficiary_distributions.")
+                         "year_end_value, reasonable_estimate, trust_distributions_plus_7520 or "
+                         "distributions_received.")
     source = account.get("source")
     if not isinstance(source, str) or not source.strip():
         raise ValueError(f"Form 8938 account #{number} source must be the document the values come from.")
