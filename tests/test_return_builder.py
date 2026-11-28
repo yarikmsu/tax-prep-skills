@@ -619,7 +619,7 @@ _PRINTED_LINES_15_19_26 = {
     "mfs": (48350, 197300, 300000), "hoh": (64750, 197300, 566700),
 }
 # A return whose every special-rate line the engine can source.
-_SOURCED = {"sold_depreciated_real_property": False, "has_k1_income": False}
+_SOURCED = {"sold_depreciated_real_property": False, "has_k1_income": False, "lives_abroad": False}
 _BOTH = {"collectibles_transactions": 1, "collectibles_long_term_gain": 3000,
          "collectibles_gain_distributions": 1000, "unrecaptured_section_1250_gain": 2000}
 
@@ -776,6 +776,7 @@ def test_a_recorded_figure_is_held_to_the_qdcg_line_16_the_netting_leaves():
     ({"has_k1_income": True}, {}, "K-1"),
     ({"has_k1_income": None}, {}, "K-1"),
     ({"lives_abroad": True}, {}, "Form 2555"),
+    ({"lives_abroad": None}, {}, "Form 2555"),
     ({}, {"line_11_1099b": 500}, "line 11 or 12"),
     ({}, {"line_12_not_reported": 500}, "line 11 or 12"),
     ({}, {"line_8a_1099b_box_d": {"gain": 0, "adjustment_code": "q"}}, "code Q"),
@@ -822,14 +823,38 @@ def test_form_4952_line_4g_is_required_beside_investment_interest():
 
 def test_a_recorded_election_reaches_line_16_without_special_rate_gains():
     # $48,350 wages and $1,000 qualified dividends, no special-rate box: QDCG
-    # $5,563.50 + $150 = $5,713.50, and no Form 4952 lines are asked for.
+    # $5,563.50 + $150 = $5,713.50. Beside investment interest, line 4g is
+    # asked for, since an election left unrecorded would read as none.
     # Electing all $1,000 (the header's "if you file Form 4952 and you have an
     # amount on line 4g") leaves line 21 at 49,350: $5,578.50 + 22% x 875.
-    case = _special_rate_return(48350, {"capital_gain_distributions": 0}, qualified=1000,
-                                extra={"schedule_a": {"investment_interest": 500}})
-    assert _line_16(case) == 5713.50
-    case[0]["schedule_a"].update(form_4952_line_4g=1000, form_4952_line_4e=0)
-    assert _line_16(case) == 5771.00
+    def case(schedule_a, qualified=1000, long_term=0.0):
+        return _special_rate_return(48350, {"capital_gain_distributions": 0}, qualified=qualified,
+                                    long_term=long_term, extra={"schedule_a": schedule_a})
+    with pytest.raises(RB.Blocked, match="form_4952_line_4g"):
+        _line_16(case({"investment_interest": 500}))
+    assert _line_16(case({"investment_interest": 500, "form_4952_line_4g": 0})) == 5713.50
+    assert _line_16(case({})) == 5713.50
+    # Nothing to elect, so nothing to ask: no dividends and no net gain.
+    assert _line_16(case({"investment_interest": 500}, qualified=0)) == 5563.50
+    # A net capital gain alone can be elected too (Form 4952 line 4e).
+    with pytest.raises(RB.Blocked, match="form_4952_line_4g"):
+        _line_16(case({"investment_interest": 500}, qualified=0, long_term=1000))
+    elected = {"investment_interest": 500, "form_4952_line_4g": 1000, "form_4952_line_4e": 0}
+    assert _line_16(case(elected)) == 5771.00
+
+
+def test_a_recorded_figure_beside_an_election_alone_is_held_to_the_engine():
+    # The election alone sends line 16 to the worksheet, which the engine
+    # works: a recorded figure is checked against it, never taken on review.
+    def case(worksheet_tax, schedule_a):
+        return _special_rate_return(48350, {"capital_gain_distributions": 0}, qualified=1000,
+                                    worksheet_tax=worksheet_tax, extra={"schedule_a": schedule_a})
+    elected = {"investment_interest": 500, "form_4952_line_4g": 1000, "form_4952_line_4e": 0}
+    assert _line_16(case(5771, elected)) == 5771.00
+    with pytest.raises(RB.Blocked, match="5,700.00.*5,771.00"):
+        _line_16(case(5700, elected))
+    with pytest.raises(RB.Blocked, match="special-rate gain recorded in intake, or a Form 4952 line 4g"):
+        _line_16(case(5771, {**elected, "form_4952_line_4g": 0}))
 
 
 @pytest.mark.parametrize("status", ["Single", "MFJ", "MFS", "HOH", "QSS"])
@@ -868,15 +893,30 @@ def test_lines_18_and_19_are_written_and_then_checked(tmp_path, capsys):
     result_path.write_text(json.dumps(result), encoding="utf-8")
     assert RB._main(["--workspace", str(ws), "--check"]) == 2
     assert "schedule_d.line_19_unrecaptured_1250_gain 900.00 -> 1,000.00" in capsys.readouterr().err
-    # On the reviewed path the engine derives neither line, so a value is typed.
-    result["schedule_d"][RB.LINE_19] = 1000
+    # On the reviewed path the reviewed worksheet's lines print as recorded,
+    # so Schedule D agrees with the line 16 it supports; line 16 never reads them.
+    result["schedule_d"][RB.LINE_19] = 900
     result_path.write_text(json.dumps(result), encoding="utf-8")
     profile["flags"]["sold_depreciated_real_property"] = True
     profile_path.write_text(json.dumps(profile), encoding="utf-8")
-    assert RB._main(["--workspace", str(ws), "--check"]) == 2
     assert RB._main(["--workspace", str(ws)]) == 0
     schedule_d = json.loads(result_path.read_text(encoding="utf-8"))["schedule_d"]
-    assert schedule_d[RB.LINE_18] is None and schedule_d[RB.LINE_19] is None
+    assert (schedule_d[RB.LINE_18], schedule_d[RB.LINE_19]) == (500, 900)
+    assert RB._main(["--workspace", str(ws), "--check"]) == 0
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    result["schedule_d"][RB.LINE_19] = "900"
+    result_path.write_text(json.dumps(result), encoding="utf-8")
+    assert RB._main(["--workspace", str(ws), "--check"]) == 2
+    assert "schedule_d.line_19_unrecaptured_1250_gain must be a finite nonnegative amount" in capsys.readouterr().err
+
+
+def test_a_typed_line_18_without_a_special_rate_gain_is_a_difference():
+    # No special-rate box: there is no worksheet to carry lines 18 and 19.
+    case = _special_rate_return(48350, {"capital_gain_distributions": 0}, qualified=1000)
+    case[0]["schedule_d"][RB.LINE_18] = 500
+    assert RB.schedule_d_printed_lines(*case) is None
+    assert RB.schedule_d_differences(case[0], RB.schedule_d_printed_lines(*case)) == [
+        "schedule_d.line_18_28_rate_gain 500.00 -> null"]
 
 
 class TestTheAmtReachesTotalTax:

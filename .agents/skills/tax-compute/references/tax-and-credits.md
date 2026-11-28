@@ -34,17 +34,18 @@ Section 1250 Gain Worksheet and the Schedule D Tax Worksheet itself
 (`compute_rate_gain_lines`, `compute_schedule_d_tax_worksheet`) when it can
 source every line they read: boxes 2b and 2d, `collectibles_long_term_gain` on
 marked 1099-B sales, the Schedule D line 14 carryover and a line 7 loss. That
-takes `sold_depreciated_real_property` and `has_k1_income` answered false, no
-`lives_abroad` (Form 2555), no §1291 PFIC result, zero in the internal
+takes `sold_depreciated_real_property`, `has_k1_income` and `lives_abroad`
+(Form 2555) answered false, no §1291 PFIC result, zero in the internal
 `schedule_d` fields `line_11_1099b` and `line_12_not_reported`, and no Form
 8949 Part II row with code Q. It writes Schedule D lines 18 and 19
 (`schedule_d.line_18_28_rate_gain` and `line_19_unrecaptured_1250_gain`;
 never type them) and line 16, pricing the worksheet's Tax Table lines 44 and 46
-with exact brackets until AA121. When Schedule A records investment interest,
-record Form 4952 line 4g in `schedule_a.form_4952_line_4g` (0 when nothing is
-elected) and line 4e, or its dotted-line amount, in `form_4952_line_4e`
-beside a positive 4g: the builder refuses the worksheet without them, and a
-positive 4g sends line 16 to the worksheet on any return. Leave
+with exact brackets until AA121. When Schedule A records investment interest on
+a return with qualified dividends or a net capital gain, record Form 4952 line
+4g in `schedule_a.form_4952_line_4g` (0 when nothing is elected) and line 4e,
+or its dotted-line amount, in `form_4952_line_4e` beside a positive 4g: the
+builder refuses line 16 without them, special-rate gains or not, and a positive
+4g sends line 16 to the worksheet on any return, which the builder works. Leave
 `schedule_d.tax_worksheet_tax` null; a recorded figure must be the computed one
 or its whole-dollar rounding. Record `input.schedule_d_tax_worksheet` as
 `computed` through `material_evidence`, with `result.json`,
@@ -55,8 +56,10 @@ instructions. Work the Schedule D Tax Worksheet
 when required after netting the gains and losses. If the instructions direct
 another line 16 method after netting, document that determination and work the
 directed tax calculation. Enter the reviewed tax in `schedule_d.tax_worksheet_tax`
-and rerun the builder to derive Form 1040 line 16; Schedule D lines 18 and 19
-stay null in `result.json`, carried by the reviewed worksheet. Record
+and rerun the builder to derive Form 1040 line 16. Record the reviewed
+worksheet's Schedule D lines 18 and 19 in the same two fields, so the printed
+Schedule D agrees with line 16; the builder checks only that each is an amount
+to the cent, and line 16 never reads them. Record
 `input.schedule_d_tax_worksheet` as `reviewed` through `material_evidence`,
 with the worksheet, `result.json`, `taxpayer_profile.json`, the covered-year
 law cache, `parse_ledger.json` and the source documents used. The builder

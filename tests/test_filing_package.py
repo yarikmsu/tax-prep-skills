@@ -1665,7 +1665,7 @@ def test_railroad_tax_counts_only_on_an_active_w2():
 # AA122 step 2: the Schedule D Tax Worksheet closes as `computed` where the
 # return builder prices it, and stays `reviewed` everywhere else.
 
-_SOURCED_FLAGS = {"sold_depreciated_real_property": False, "has_k1_income": False}
+_SOURCED_FLAGS = {"sold_depreciated_real_property": False, "has_k1_income": False, "lives_abroad": False}
 
 
 def _worksheet_issues(outcome, *, flags, attach=False, tax=None, line_16=5728.50):

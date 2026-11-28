@@ -171,7 +171,7 @@ def test_a_depreciated_sale_blocks_release_until_worksheet_is_reviewed(workspace
 def test_a_reit_distribution_closes_the_worksheet_as_computed(workspace):
     # Every line the rate worksheets read is sourced: box 2b on the ledger,
     # and a no to the depreciated-sale and K-1 questions.
-    _with_flags(workspace, has_k1_income=False)
+    _with_flags(workspace, has_k1_income=False, lives_abroad=False)
     release.compute(workspace)
     ledger_path, ledger, broker, result_path = _add_box_2b(workspace)
     result = release.read_json(result_path)

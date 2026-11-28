@@ -1033,7 +1033,7 @@ def special_rate_review(result: dict, profile: dict) -> "str | None":
         return "a depreciated real property sale (Form 4797 or 6252), or a K-1 or Form 2439 gain"
     if flags.get("has_k1_income") is not False:
         return "Schedule K-1 income, whose section 1250 or collectibles gain the engine does not read"
-    if flags.get("lives_abroad") is True:
+    if flags.get("lives_abroad") is not False:
         return "Form 2555, whose Foreign Earned Income Tax Worksheet supplies the worksheet's line 1"
     if _pfic_is_in_play(result):
         return "a section 1291 PFIC result, whose Form 1040 lines are kept by hand"
@@ -1073,12 +1073,27 @@ def schedule_d_rate_lines(result: dict, ledger, profile: dict) -> "dict[str, flo
     return {LINE_18: lines["line_18"], LINE_19: lines["line_19"]}
 
 
+def schedule_d_printed_lines(result: dict, ledger, profile: dict) -> "dict[str, float | None] | None":
+    """Schedule D lines 18 and 19 as the return prints them.
+
+    Derived where the engine works the rate worksheets; on the reviewed path
+    the reviewed worksheet's own figures, which the reviewed outcome binds
+    through result.json, so the printed Schedule D agrees with the line 16 it
+    supports; none without a special-rate gain. Line 16 never reads these.
+    """
+    lines = schedule_d_rate_lines(result, ledger, profile)
+    if lines is not None or not has_special_rate_gains(ledger, profile):
+        return lines
+    section = _section(result, "schedule_d")
+    return {field: None if section.get(field) is None else _cents(section.get(field), f"schedule_d.{field}")
+            for field in SCHEDULE_D_LINES}
+
+
 def schedule_d_differences(result: dict, lines: "dict | None") -> "list[str]":
     """Schedule D lines 18 and 19 as recorded against what the engine derives.
 
-    A value where the engine derives none is a difference too: on the reviewed
-    path the reviewed worksheet carries them, and a typed one would read as
-    derived.
+    `lines` is `schedule_d_printed_lines`' answer: a value where it has none,
+    on a return without a special-rate gain, is a difference too.
     """
     expected = lines or dict.fromkeys(SCHEDULE_D_LINES)
     section = _section(result, "schedule_d")
@@ -1119,8 +1134,9 @@ def _form_4952(result: dict, *, required: bool) -> "tuple[float, float]":
     The 4g election moves qualified dividends and net capital gain out of the
     preferential stack, so one read as zero under-states the tax. Zero is
     assumed only where Schedule A records no investment interest, so no Form
-    4952 is filed; with `required` any other return records line 4g (0 when
-    nothing is elected), and line 4e beside a positive one.
+    4952 is filed, or where `required` is false because the return has no
+    qualified dividends or net capital gain to elect; any other return records
+    line 4g (0 when nothing is elected), and line 4e beside a positive one.
     """
     schedule_a = _section(result, "schedule_a")
     raw_4g, raw_4e = (schedule_a.get(field) for field in _FORM_4952_LINES)
@@ -1151,7 +1167,9 @@ def _worksheet_inputs(result: dict, rate_lines: "dict | None", nets: "tuple[floa
     Without `rate_lines` both lines read zero: a return with no special-rate
     gain, or the draft of one whose reviewed figure is still open.
     """
-    line_4g, line_4e = _form_4952(result, required=rate_lines is not None)
+    net_st, net_lt = nets
+    electable = qualified > 0 or min(net_lt, net_st + net_lt) > 0
+    line_4g, line_4e = _form_4952(result, required=rate_lines is not None or electable)
     line_18 = (rate_lines or {}).get(LINE_18) or 0.0
     line_19 = (rate_lines or {}).get(LINE_19) or 0.0
     if line_18 <= 0 and line_19 <= 0 and line_4g <= 0:
@@ -1160,7 +1178,6 @@ def _worksheet_inputs(result: dict, rate_lines: "dict | None", nets: "tuple[floa
     if cg_zero is None or cg_fifteen is None:
         raise Unpriceable("Capital gains rate thresholds not loaded from tax_law JSON, and the "
                           "Schedule D Tax Worksheet prices line 16. Run /tax-setup.")
-    net_st, net_lt = nets
     return {"qualified_dividends": qualified, "schedule_d_line_15": net_lt,
             "schedule_d_line_16": net_st + net_lt, "schedule_d_line_18": line_18,
             "schedule_d_line_19": line_19, "brackets": brackets, "cg_zero_limit": cg_zero,
@@ -1193,12 +1210,16 @@ def _context(result: dict, tax_law: dict, filing_status: str, *, special_rate_ga
     reviewed: "tuple[float, float] | None" = None
     worksheet_tax = _get_path(result, "schedule_d.tax_worksheet_tax")
     if worksheet_tax is not None:
-        if not special_rate_gains:
-            raise Blocked("Schedule D Tax Worksheet tax needs a special-rate gain recorded in intake.")
+        if not special_rate_gains and not _claims_an_amount(_section(result, "schedule_a").get(_FORM_4952_LINES[0])):
+            raise Blocked("Schedule D Tax Worksheet tax needs a special-rate gain recorded in intake, "
+                          "or a Form 4952 line 4g election.")
         recorded = _maybe_num(worksheet_tax)
         if recorded is None or recorded < 0 or recorded != worksheet_tax:
             raise Blocked("Schedule D Tax Worksheet tax must be a finite nonnegative amount to the cent.")
-        if rate_lines is None:
+        # Only a special-rate return the engine does not compute keeps the
+        # reviewed figure; anywhere else the engine prices the worksheet and the
+        # recorded figure is checked against it.
+        if rate_lines is None and special_rate_gains:
             raw_ceiling = _get_path(tax_law, "federal.tax_table.max_taxable_income")
             ceiling = _maybe_num(raw_ceiling)
             if ceiling is None or ceiling <= 0 or ceiling != raw_ceiling or not ceiling.is_integer():
@@ -2514,7 +2535,7 @@ def _main(argv: list) -> int:
         derived, federal_2210 = _build_with_payment_workpaper(
             result, tax_law, ledger, _filing_status(profile, result), profile, business_tax=business_tax)
         changes = differences(original_result, derived)
-        rate_lines = schedule_d_rate_lines(result, ledger, profile)
+        rate_lines = schedule_d_printed_lines(result, ledger, profile)
         rate_changes = schedule_d_differences(original_result, rate_lines)
         if args.check:
             if rate_changes:
