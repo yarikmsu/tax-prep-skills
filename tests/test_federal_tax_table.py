@@ -353,16 +353,21 @@ def test_the_filing_gate_nets_schedule_d_as_the_builder_does():
     assert applicable_law._tax_table_figures(result, law) == {"federal.tax_table.max_taxable_income"}
 
 
-def test_the_freshness_check_names_a_missing_ceiling(tmp_path):
-    # Every return's line 16 needs the ceiling, and the seed has no block.
-    _cache(tmp_path)
-    ceiling = "federal.tax_table.max_taxable_income"
-    assert ceiling in F.check_freshness(2025, str(tmp_path))["null_fields"]
-    _set(tmp_path, "federal.tax_table.row_segments", TY2025_TAX_TABLE["row_segments"])
-    assert ceiling in F.check_freshness(2025, str(tmp_path))["null_fields"]
-    _set(tmp_path, "federal.tax_table.max_taxable_income", 100000)
-    fresh = F.check_freshness(2025, str(tmp_path))["null_fields"]
-    assert not any("tax_table" in field for field in fresh), fresh
+def test_a_cache_without_the_table_stays_fresh_for_planning(tmp_path):
+    # Planning never reads the table, so an absent block is no cache-wide gap:
+    # a FRESH-only consumer (the multi-year Roth plan) keeps working until the
+    # covered year's table prints. Filing refuses it per return instead
+    # (`applicable_law` and `return_builder` require the ceiling).
+    from agents.lib import roth_plan
+    import tests.test_ty2026_readiness as readiness
+    law = readiness._complete_federal_ty2026_tax_law()
+    law["federal"].pop("tax_table", None)
+    law["state"] = F.create_state_template("TX", 2026)
+    F.save_tax_law(2026, law, str(tmp_path))
+    fresh = F.check_freshness(2026, str(tmp_path))
+    assert fresh["status"] == "FRESH", fresh
+    assert not any("tax_table" in field for field in fresh["null_fields"])
+    roth_plan.fresh_laws({"years": [{"law": {"mode": "fetched"}, "year": 2026, "premium_law": None}]}, tmp_path)
 
 
 def test_the_pfic_step_and_the_credit_limit_name_the_table():
