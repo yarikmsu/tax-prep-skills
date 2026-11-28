@@ -175,10 +175,13 @@ RULES: "tuple[Rule, ...]" = (
          "Rental real estate income", "Schedule E / Form 8582",
          "Rental income and expenses, depreciation, and the §469 passive-loss "
          "limits are not computed."),
+    # Fires only when _form_8962_required says so, not on its flag alone.
     Rule("marketplace_insurance", "has_marketplace_insurance", UNSUPPORTED,
          "Marketplace (ACA) health insurance", "Form 8962",
-         "Premium-tax-credit reconciliation is MANDATORY when advance PTC was "
-         "paid — filing without it delays refunds and triggers IRS letters.",
+         "Form 8962 is MANDATORY when advance premium tax credit was paid for "
+         "anyone in the tax family or the credit is claimed, and it is not "
+         "computed: an acknowledgment allows a draft only. Filing without it "
+         "delays refunds and triggers IRS letters.",
          required_form=True),
     Rule("part_year_residency", "moved_states_this_year", UNSUPPORTED,
          "Moved states during the tax year", "Part-year state returns",
@@ -652,6 +655,35 @@ def _flag_value(flags: dict, name: str) -> bool:
     return value
 
 
+# AA120: the TY2025 Form 8962 instructions ("Who Must File") require the form
+# when advance credit was paid for anyone in the tax family or the filer takes
+# the credit. Marketplace coverage with neither needs no Form 8962.
+_MARKETPLACE_RULE_ID = "marketplace_insurance"
+_FORM_8962_QUESTIONS = ("has_advance_premium_credit", "claims_premium_tax_credit")
+
+
+def _form_8962_unanswered(flags: dict) -> list[str]:
+    """The Form 8962 questions a Marketplace filer left absent or null."""
+    if not _flag_value(flags, "has_marketplace_insurance"):
+        return []
+    return [name for name in _FORM_8962_QUESTIONS if flags.get(name) is None]
+
+
+def _form_8962_required(flags: dict) -> bool:
+    """Either answer true requires the form, whatever the coverage answer:
+    someone else can enroll a member of the tax family. With coverage, an
+    unanswered question requires it too, so a profile written before the
+    questions holds rather than reading as no."""
+    answers = [_flag_value(flags, name) for name in _FORM_8962_QUESTIONS]
+    return any(answers) or bool(_form_8962_unanswered(flags))
+
+
+def _rule_triggered(rule: Rule, flags: dict) -> bool:
+    if rule.rule_id == _MARKETPLACE_RULE_ID:
+        return _form_8962_required(flags)
+    return _flag_value(flags, rule.flag)
+
+
 def _validated_acknowledged(profile: dict, extra: "set[str] | None") -> "set[str]":
     raw = profile.get("acknowledged_limitations")
     if raw is None:
@@ -1121,7 +1153,7 @@ def required_form_items(profile: dict) -> dict[str, str]:
     if not isinstance(flags, dict):
         raise CapabilityError("flags must be an object (not a scalar/list)")
     return {f"form.{rule.rule_id}": f"{rule.form} ({rule.situation})"
-            for rule in RULES if rule.required_form and _flag_value(flags, rule.flag)
+            for rule in RULES if rule.required_form and _rule_triggered(rule, flags)
             and (rule.state is None or rule.state == _filing_state(profile))}
 
 
@@ -1218,9 +1250,13 @@ def evaluate(profile: dict, extra_acknowledged: "set[str] | None" = None) -> Cap
             _flag_value(flags, rule.flag)  # Still reject malformed flag values.
             continue
         # _flag_value FIRST, so a non-bool answer still hard-errors.
-        if not (_flag_value(flags, rule.flag) or derived.get(rule.flag)):
+        if not (_rule_triggered(rule, flags) or derived.get(rule.flag)):
             continue
         form, note = rule.form, rule.note
+        unanswered = _form_8962_unanswered(flags) if rule.rule_id == _MARKETPLACE_RULE_ID else []
+        if unanswered:
+            note += (" Unanswered: " + ", ".join(f"flags.{name}" for name in unanswered)
+                     + ". Absence is not 'no'; with both answered false, no Form 8962 is needed.")
         if ca_plan and rule.state == "CA":
             form = form.replace("Schedule CA (540)", "Schedule CA (540NR)").replace("Schedule P (540)", "Schedule P (540NR)")
             replacements = {"ca_blind_exemption": "Form540NR line8", "ca_use_tax": "CDTFA separate use-tax filing",

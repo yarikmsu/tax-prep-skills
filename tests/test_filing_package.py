@@ -830,6 +830,134 @@ def test_acknowledged_form_8962_stays_open_while_a_manual_worksheet_is_advisory(
     assert _package(tmp_path).returncode == 0
 
 
+# AA120: the TY2025 Form 8962 instructions ("Who Must File") require the form
+# when advance credit was paid for anyone in the tax family or the filer takes
+# the credit. Marketplace coverage with neither needs no Form 8962.
+_FORM_8962_QUESTIONS = ("has_advance_premium_credit", "claims_premium_tax_credit")
+
+
+def _marketplace_profile(covered=True, acknowledged=(), **answers):
+    flags = dict.fromkeys(capabilities._REQUIRED_GATE_FLAGS, False)
+    flags.update(has_marketplace_insurance=covered, **answers)
+    return {"tax_year": 2025, "address": {"state": "FL"}, "filing_status": "MFJ",
+            "flags": flags, "acknowledged_limitations": list(acknowledged)}
+
+
+def _marketplace_gates(tmp_path, profile):
+    """Write the workspace and run the capability gate, then the other two."""
+    (tmp_path / "taxpayer_profile.json").write_text(json.dumps(profile))
+    (tmp_path / "result.json").write_text(json.dumps(_result(schedule_d={"line_16": 5000})))
+    write_synthetic_filing_law(tmp_path)
+    write_synthetic_filing_inputs(tmp_path)
+    gate = subprocess.run([sys.executable, "-m", "agents.lib.capabilities",
+                           "--workspace", str(tmp_path)], capture_output=True, text=True,
+                          cwd=FIX_REPO)
+    for name in ("return_builder", "tie_out"):
+        receipt.record(tmp_path, name, receipt.PASS)
+    return gate
+
+
+def _held_to_a_draft(tmp_path):
+    final = _package(tmp_path)
+    assert final.returncode == 2 and final.stdout == ""
+    assert "Open material item: Form 8962" in final.stderr
+    draft = _package(tmp_path, "--draft", "--json")
+    assert draft.returncode == 0, draft.stderr
+    assert not json.loads(draft.stdout)["validated"]
+
+
+def test_marketplace_coverage_with_neither_advance_credit_nor_a_claim_files_final(tmp_path):
+    profile = _marketplace_profile(**dict.fromkeys(_FORM_8962_QUESTIONS, False))
+    report = capabilities.evaluate(profile)
+    assert (report.blocking, report.acknowledged) == ((), ())
+    assert capabilities.required_form_items(profile) == {}
+
+    gate = _marketplace_gates(tmp_path, profile)
+    assert gate.returncode == 0, gate.stdout + gate.stderr
+    assert "Form 8962" not in gate.stdout
+    items = json.loads((tmp_path / material_evidence.FILENAME).read_text())["items"]
+    assert "form.marketplace_insurance" not in items
+    final = _package(tmp_path, "--json")
+    assert final.returncode == 0, final.stderr
+    assert json.loads(final.stdout)["validated"] is True
+
+
+@pytest.mark.parametrize("answer", _FORM_8962_QUESTIONS)
+def test_advance_credit_or_a_claim_is_blocked_then_draft_only_when_acknowledged(tmp_path, answer):
+    answers = dict.fromkeys(_FORM_8962_QUESTIONS, False) | {answer: True}
+    profile = _marketplace_profile(**answers)
+    gate = _marketplace_gates(tmp_path, profile)
+    assert gate.returncode == 2, gate.stdout + gate.stderr
+    assert "`marketplace_insurance`" in gate.stdout
+
+    profile["acknowledged_limitations"] = ["marketplace_insurance"]
+    gate = _marketplace_gates(tmp_path, profile)
+    assert gate.returncode == 0, gate.stdout + gate.stderr
+    assert "NOT COMPUTED (user acknowledged)" in gate.stdout
+    _held_to_a_draft(tmp_path)
+
+
+@pytest.mark.parametrize("answers", [
+    {},
+    {"has_advance_premium_credit": False},
+    {"claims_premium_tax_credit": False},
+    {"has_advance_premium_credit": False, "claims_premium_tax_credit": None},
+    {"has_advance_premium_credit": None, "claims_premium_tax_credit": False},
+])
+def test_an_unanswered_form_8962_question_holds_and_is_never_read_as_no(tmp_path, answers):
+    profile = _marketplace_profile(**answers)
+    unanswered = [name for name in _FORM_8962_QUESTIONS if answers.get(name) is None]
+    assert list(capabilities.required_form_items(profile)) == ["form.marketplace_insurance"]
+    [finding] = capabilities.evaluate(profile).blocking
+    assert finding.rule_id == "marketplace_insurance"
+    for name in _FORM_8962_QUESTIONS:
+        assert (f"flags.{name}" in finding.note) == (name in unanswered), finding.note
+
+    profile["acknowledged_limitations"] = ["marketplace_insurance"]
+    gate = _marketplace_gates(tmp_path, profile)
+    assert gate.returncode == 0, gate.stdout + gate.stderr
+    _held_to_a_draft(tmp_path)
+
+
+@pytest.mark.parametrize("value", ["no", "false", 0, 1, []])
+@pytest.mark.parametrize("answer", _FORM_8962_QUESTIONS)
+def test_a_form_8962_answer_that_is_not_true_or_false_is_refused(answer, value):
+    for covered in (True, False):
+        profile = _marketplace_profile(covered, **{answer: value})
+        with pytest.raises(capabilities.CapabilityError, match=f"flags.{answer} must be true/false"):
+            capabilities.evaluate(profile)
+        with pytest.raises(capabilities.CapabilityError, match=f"flags.{answer} must be true/false"):
+            capabilities.required_form_items(profile)
+
+
+@pytest.mark.parametrize("answer", _FORM_8962_QUESTIONS)
+def test_either_yes_requires_form_8962_whatever_the_coverage_answer(answer):
+    """Someone else can enroll a member of the tax family, so a filer can
+    answer no to their own coverage and still owe the reconciliation."""
+    for covered in (False, None):
+        profile = _marketplace_profile(covered, **{answer: True})
+        assert list(capabilities.required_form_items(profile)) == ["form.marketplace_insurance"]
+        assert [f.rule_id for f in capabilities.evaluate(profile).blocking] == ["marketplace_insurance"]
+
+
+@pytest.mark.parametrize("covered", [False, None])
+def test_no_coverage_with_the_questions_unanswered_needs_no_form_8962(covered):
+    """The template's null default is the answer for a filer with no coverage."""
+    profile = _marketplace_profile(covered, **dict.fromkeys(_FORM_8962_QUESTIONS))
+    assert capabilities.required_form_items(profile) == {}
+    assert capabilities.evaluate(profile).blocking == ()
+
+
+def test_the_form_8962_questions_are_null_in_the_template_and_asked_by_the_interview():
+    from tests.skill_text import skill_text
+
+    template = json.loads((FIX_REPO / "agents/templates/taxpayer_profile_template.json").read_text())
+    setup = skill_text("tax-setup")
+    for name in _FORM_8962_QUESTIONS:
+        assert name in template["flags"] and template["flags"][name] is None, name
+        assert f"`{name}`" in setup, name
+
+
 @pytest.mark.parametrize("wage, box1_status", [(None, None), (None, "unread"), (0, None), (38000, None)])
 def test_w2_box_outcomes_reach_the_filing_gate(tmp_path, wage, box1_status):
     documents = tmp_path / "documents"

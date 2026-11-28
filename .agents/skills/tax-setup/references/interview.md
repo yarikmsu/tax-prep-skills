@@ -990,10 +990,22 @@ federal credit is computed by the engine.
 - Charitable giving? (approximate amount, cash vs property donations) → sets `has_charitable_giving`
 - Energy-efficient home improvements? (heat pump, solar, insulation — 25C/25D) → sets `has_energy_credits`
 - EV purchase or lease this year? (30D/25E) → sets `has_ev_purchase`
-- Marketplace health insurance? (Form 1095-A) → sets `has_marketplace_insurance`
-  (Form 8962 APTC reconciliation is NOT modeled — the `/tax-compute` capability
-  gate will block; reconciliation is mandatory when advance PTC was paid, so
-  warn the user now)
+- Marketplace health insurance for you, your spouse or a dependent, including
+  a plan someone else enrolled them in? (Form 1095-A) → sets
+  `has_marketplace_insurance`. **If yes, ask both, from every Form 1095-A**
+  (get a copy from whoever enrolled a family member):
+  - Does column C of lines 21-32 (the monthly advance payments of the credit)
+    show an amount for any month, for anyone in your tax family or anyone you
+    enrolled? → sets `has_advance_premium_credit`
+  - Will you claim the premium tax credit on this return? → sets
+    `claims_premium_tax_credit`. If unsure, answer yes.
+
+  Record each true or false; with no coverage, leave both `null`. A yes to
+  either means Form 8962 is required (Form 8962 instructions, "Who Must
+  File"), and it is NOT computed: the `/tax-compute` capability gate blocks,
+  and acknowledging it allows a draft only, so warn the user now. With
+  coverage, an unanswered question holds the return the same way. Two noes
+  need no Form 8962, and the return can be final.
 
 **Group 9 — Prior year carryforwards:**
 - Capital loss carryforward from prior year? Ask for the SHORT-term and

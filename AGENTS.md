@@ -187,7 +187,8 @@ agent cannot open.
   gate (`agents/lib/capabilities.py`). Situations the engine cannot compute BLOCK
   with the named form (exit 2) unless the user explicitly acknowledges the
   limitation in `acknowledged_limitations`, with the decision recorded in
-  `answers.md`. Unknown ids hard-error so a typo cannot silently unblock nothing.
+  `answers.md`; an acknowledged mandatory form allows a draft only. Unknown ids
+  hard-error so a typo cannot silently unblock nothing.
   Every capability rule's flag must exist in
   `taxpayer_profile_template.json` **and** be asked by the `tax-setup` interview
   (enforced by test) — a rule keyed on a flag nothing sets is dead code, and Form

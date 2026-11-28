@@ -73,7 +73,7 @@ After computing the return, systematically check for missed optimization opportu
 - EV credit: Clean Vehicle (30D), Previously Owned (25E) — same check: **confirm availability and cap for the covered year** before claiming either
 - Dependent Care Credit (Form 2441) — verify current limits on the web if legislation changed
 - Adoption Credit (Form 8839) — the per-child exclusion AND the OBBBA refundable portion are both INDEXED; take both from the covered year's instructions, and record which year's figures were used
-- Premium Tax Credit (Form 8962) — if marketplace insurance
+- Premium Tax Credit (Form 8962) — if marketplace insurance. Required when advance credit was paid or the credit is claimed; with coverage and neither, ask whether the credit was worth claiming
 
 **Category 3 — Retirement optimization:**
 - 401(k) utilization: current deferral as % of max from `tax_law_{year}.json`. If `age_60_63`: use `catch_up_60_63` (supersedes `catch_up_50_plus`). If `age_50_plus` but NOT `age_60_63`: use `catch_up_50_plus`.
