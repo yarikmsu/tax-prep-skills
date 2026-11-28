@@ -5,6 +5,36 @@ from datetime import datetime
 
 from agents.lib import material_evidence
 from agents.lib.tax_law_fetcher import _figure_digests, create_empty_tax_law, create_state_template, source_pins
+from evals import ca_filing_2025
+
+# The printed TY2025 federal Tax Table, kept with the release fixture's cited law.
+TY2025_TAX_TABLE = ca_filing_2025.TY2025_TAX_TABLE
+
+# Rev. Proc. 2024-40's TY2025 bracket tops, 10% to 35%; 37% is open.
+TY2025_BRACKET_TOPS = {
+    "single": (11925, 48475, 103350, 197300, 250525, 626350),
+    "mfj": (23850, 96950, 206700, 394600, 501050, 751600),
+    "mfs": (11925, 48475, 103350, 197300, 250525, 375800),
+    "hoh": (17000, 64850, 103350, 197300, 250500, 626350),
+}
+
+
+def ty2025_brackets(status: str) -> list:
+    rates = (0.10, 0.12, 0.22, 0.24, 0.32, 0.35, 0.37)
+    tops = TY2025_BRACKET_TOPS[status]
+    return [{"rate": rate, "min": low, "max": high}
+            for low, high, rate in zip((0, *tops), (*tops, None), rates)]
+
+
+# A synthetic Tax Table whose region ends at $5: one row, $0-$5, priced $0 at its
+# $2.50 midpoint by any bottom rate under 20%. Fixtures testing something other
+# than the table carry it, so each line 16 they pin is the bracket tax the Tax
+# Computation Worksheet gives; the table itself is tested on TY2025_TAX_TABLE.
+TABLE_ENDING_AT_FIVE = {
+    "max_taxable_income": 5,
+    "row_segments": [{"over": 0, "not_over": 5, "row_width": 5}],
+    "pinned_rows": [{"at_least": 0, "less_than": 5, "single": 0, "mfj": 0, "mfs": 0, "hoh": 0}],
+}
 
 
 def pin_synthetic_law(law: dict, *, retrieved: datetime | None = None) -> dict:
@@ -43,6 +73,8 @@ def write_synthetic_filing_law(workspace) -> dict:
         law.setdefault("state", create_state_template("FL", year))
     if result.get("schedule_c", {}).get("activities"):
         federal.setdefault("qbi_threshold", {"mfj": 300000})
+    # Every return's line 16 reads the Tax Table ceiling.
+    federal.setdefault("tax_table", json.loads(json.dumps(TABLE_ENDING_AT_FIVE)))
     # Statutory blocks `create` ships complete: wages and investment income
     # require them, and an unchanged seed needs no fetch provenance.
     seed = create_empty_tax_law(year)["federal"]

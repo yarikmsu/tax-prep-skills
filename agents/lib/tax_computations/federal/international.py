@@ -67,7 +67,8 @@ def regular_tax_for_credit(result: dict) -> float:
     The 2025 Form 1116 instructions: "Enter the total of Form 1040, 1040-SR, or
     1040-NR, line 16, and Schedule 2 (Form 1040), Part I, line 1z, less any tax
     included on line 16 from Form 4972." return_builder derives line 16 from
-    the brackets, so it never holds Form 4972 tax.
+    the Tax Table, the Tax Computation Worksheet or the capital-gain
+    worksheets, none of which holds Form 4972 tax.
     """
     form = result.get("form_1040") or {}
     line_16 = _money(form.get("line_16_tax", 0), "Form 1040 line 16")

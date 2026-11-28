@@ -79,6 +79,28 @@ def _medicare_figures(status: str) -> set[str]:
     return {"federal.additional_medicare_tax.rate", f"federal.additional_medicare_tax.threshold.{key}"}
 
 
+def _tax_table_figures(result: dict, law: dict) -> set[str]:
+    """The Tax Table keys line 16 reads. Every return needs the ceiling: it is
+    what decides between the table and the Tax Computation Worksheet. The rows
+    are needed when line 15 less the qualified dividends and net capital gain,
+    the smallest amount any line 16 worksheet prices, is below it, and
+    whenever that cannot be read. The gain is Schedule D lines 7 and 15 netted
+    by `net_capital_gains`, as `return_builder` nets them, so the gate asks
+    for exactly the rows the builder would price."""
+    from agents.lib.tax_computations import net_capital_gains
+
+    form = result.get("form_1040") or {}
+    fields = {"federal.tax_table.max_taxable_income"}
+    ceiling = cache._get_path(law, "federal.tax_table.max_taxable_income")
+    amounts = (form.get("line_15_taxable_income"), form.get("line_3a_qualified_dividends", 0),
+               cache._get_path(result, "schedule_d.part_i_short_term.line_7_net_short_term") or 0,
+               cache._get_path(result, "schedule_d.part_ii_long_term.line_15_net_long_term") or 0)
+    if not cache._is_number(ceiling) or not all(cache._is_number(a) for a in amounts) \
+            or round(amounts[0] - amounts[1] - max(0.0, net_capital_gains(amounts[2], amounts[3])[0]), 2) < ceiling:
+        fields.update({"federal.tax_table.row_segments", "federal.tax_table.pinned_rows"})
+    return fields
+
+
 def _federal_figures(result: dict, profile: dict, law: dict, year: int, status: str) -> set[str]:
     from agents.lib.tax_computations.charitable import SUBSTANTIATION_LIMITS, substantiated_gifts
     from agents.lib.tax_computations.federal.schedule_c import schedule_c_net
@@ -91,8 +113,7 @@ def _federal_figures(result: dict, profile: dict, law: dict, year: int, status: 
 
     if _positive(form.get("line_3a_qualified_dividends")) or _positive(cache._get_path(result, "schedule_d.part_ii_long_term.line_15_net_long_term")):
         fields.update(f"federal.capital_gains_rates.{key}.{filing_key}" for key in ("zero_pct_limit", "fifteen_pct_limit"))
-    if cache._get_path(result, "schedule_d.tax_worksheet_tax") is not None:
-        fields.add("federal.tax_table.max_taxable_income")
+    fields.update(_tax_table_figures(result, law))
     if (profile.get("dependents") or result.get("dependents") or _positive(form.get("line_19_ctc"))
             or _positive(form.get("line_28_refundable_actc"))):
         fields.update({"federal.child_tax_credit.amount_per_child", "federal.child_tax_credit.refundable_limit",

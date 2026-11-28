@@ -56,11 +56,24 @@ covered year; part-year deductions, tax and AMT use these annual inputs.
   filing separately is half of joint. A cache carrying only `single`/`mfj`
   makes the engine REFUSE to price preferential income for an HoH or MFS
   filer rather than use the single figure.
-- For a reviewed Schedule D Tax Worksheet, fetch
-  `federal.tax_table.max_taxable_income` from the covered year's Schedule D
-  instructions. Use the exclusive Tax Table ceiling printed on the worksheet
-  for the ordinary-tax comparison. Fetch it for the return year whenever the
-  worksheet is needed.
+- Fetch `federal.tax_table` for every return from the covered year's Tax
+  Table (Form 1040 instructions, or Publication 1040 `p1040--{year}.pdf`):
+  Form 1040 line 16 uses it below its ceiling and the Tax Computation
+  Worksheet from it up, so the return builder refuses a cache without the
+  ceiling. Record `max_taxable_income`, the exclusive ceiling the line 16
+  instructions print. Record `row_segments` exactly as printed: each run of
+  rows of one width as `{over, not_over, row_width}`, each row "at least" its
+  floor "but less than" its ceiling, from 0 up to the ceiling, including the
+  narrower rows at the bottom of the table. Then copy `pinned_rows` from the
+  printed table: `{at_least, less_than, single, mfj, mfs, hoh}`, all four
+  columns in whole dollars: the first and the last row of every segment, so
+  the table's very last row (the one just above its "or over" line) among
+  them, and a few across the range. A boundary read in the wrong place asks
+  for a row the table does not print: stop and re-read it. Write the
+  brackets first: `set` refuses a pinned row the cached segments and brackets
+  do not reproduce, column by column, which is how a misread width or another
+  year's brackets is caught at fetch. Never carry the rows over from another
+  year's cache; TY2026 needs its rows from the TY2026 table at season open.
 - Search: `"Medicare IRMAA {year} income brackets Part B Part D"` — populate `federal.irmaa.tiers`
   (`single`/`mfj`/`mfs` lists of `{magi_threshold, annual_surcharge_per_person}`, annualizing the
   monthly Part B + Part D surcharge above the standard premium). `magi_threshold` is the

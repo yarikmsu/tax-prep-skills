@@ -23,6 +23,16 @@ builder does, so you can say which path it took and why, and so you can check
 the inputs it read (line 15, line 3a, and Schedule D line 15) are the ones you
 meant.
 
+**The Tax Table.** Below `federal.tax_table.max_taxable_income` the builder
+prices line 16, and each ordinary-tax line of the worksheets below on its own
+amount, with the covered year's Tax Table: the printed row, which is the
+brackets at its midpoint rounded half up to the dollar. From the ceiling up it
+uses the Tax Computation Worksheet, which is the exact bracket tax. It refuses a
+cache without the ceiling, and one without `row_segments` and `pinned_rows`
+whenever line 15 less the qualified dividends and net capital gain is under it,
+naming `/tax-setup`; a pinned row the cached brackets do not reproduce in the
+filer's column refuses too. Planning skills keep exact brackets.
+
 **Special-rate gains.** Line 16 may need the Schedule D Tax Worksheet when
 Form 1099-DIV reports box 2b or 2d, Form 1099-B marks a collectibles sale, or
 the taxpayer sold depreciated real property, received an installment payment on
@@ -39,8 +49,8 @@ takes `sold_depreciated_real_property`, `has_k1_income` and `lives_abroad`
 `schedule_d` fields `line_11_1099b` and `line_12_not_reported`, and no Form
 8949 Part II row with code Q. It writes Schedule D lines 18 and 19
 (`schedule_d.line_18_28_rate_gain` and `line_19_unrecaptured_1250_gain`;
-never type them) and line 16, pricing the worksheet's Tax Table lines 44 and 46
-with exact brackets until AA121. When Schedule A records investment interest on
+never type them) and line 16, pricing worksheet lines 44 and 46 with the Tax
+Table below its ceiling. When Schedule A records investment interest on
 a return with qualified dividends or a net capital gain, record Form 4952 line
 4g in `schedule_a.form_4952_line_4g` (0 when nothing is elected) and line 4e,
 or its dotted-line amount, in `form_4952_line_4e` beside a positive 4g: the
@@ -67,11 +77,12 @@ to the cent, and line 16 never reads them. Record
 with the worksheet, `result.json`, `taxpayer_profile.json`, the covered-year
 law cache, `parse_ledger.json` and the source documents used. The builder
 refuses a figure below the tax on line 15 less the qualified dividends and net
-capital gain (the worksheet's line 18), allowing half a Tax Table row below the
-table's ceiling, and from the ceiling up a figure above the regular tax on
-line 15, allowing its whole-dollar rounding. A Form 2555 return's line 16 comes
-from the Foreign Earned Income Tax Worksheet, so a filer living abroad keeps the
-floor, with two table rows and a dollar of allowance, but not the cap. Recompute dependent tax worksheets
+capital gain (the worksheet's line 18), or above the tax on line 15, each
+figured as Form 1040 figures it (the Tax Table's row below its ceiling) and
+allowing its whole-dollar rounding. A Form 2555 return's line 16 comes
+from the Foreign Earned Income Tax Worksheet, so a filer living abroad keeps a
+floor on exact brackets, with two table rows and a dollar of allowance, but not
+the cap. Recompute dependent tax worksheets
 from the updated line 16 and rerun the validation gates. While
 the worksheet review is open, the ordinary calculation is provisional and
 only a draft can be exported.
@@ -91,7 +102,10 @@ only a draft can be exported.
   run `/tax-setup` — never substitute another status's breakpoint (MFS's 15%
   breakpoint is half of joint, far below single's)
 
-If no qualified dividends and no net capital gain: use regular bracket tax via `compute_bracket_tax()`.
+If no qualified dividends and no net capital gain: line 16 is `compute_regular_tax()` on line 15,
+the Tax Table below its ceiling and the Tax Computation Worksheet (exact brackets) from it up.
+The builder passes `tax_table` (`federal.tax_table`) to the worksheet as well, which prices its
+lines 22 and 24 each on its own amount.
 
 **PFIC §1291 — order matters (ordinary income BEFORE the tax calc; the add-on
 AFTER):** if `form_8621_pfic` carries computed funds (Step for PFIC above), do
@@ -166,7 +180,11 @@ only at line 15 leaves AGI pre-PFIC and those items understated:
 
 **6b. Compute the QDCG/bracket regular tax on the AUGMENTED line 15** (which already
 includes the PFIC ordinary income from 6a, and AGI/MAGI-dependent items already
-recomputed) → this is `form_8621_pfic.line_16_regular_tax`, and it is ALSO
+recomputed), passing `tax_table=federal.tax_table` to `compute_qdcg_tax`, or calling
+`compute_regular_tax(line_15, brackets, federal.tax_table)` when there is no
+preferential income, so it is the Tax Table below its ceiling as Form 1040 requires;
+the builder records this return out of scope and does not price it for you
+→ this is `form_8621_pfic.line_16_regular_tax`, and it is ALSO
 `form_1040.line_16_tax` **unchanged**: the §1291 deferred-tax/interest add-on does
 NOT go on line 16. Then finish the return NORMALLY through the nonrefundable credits
 (line 22) and the Schedule 2 Part II other taxes (line 23) to get the counterfactual

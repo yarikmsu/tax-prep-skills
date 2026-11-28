@@ -19,6 +19,7 @@ from agents.lib.tax_computations._shared import (
     _normalize_filing_status,
     _round_half_up,
     _split_remainder_last,
+    _table_row_tax,
 )
 
 
@@ -659,30 +660,13 @@ def _ny_table_tax(taxable_income: float, brackets: dict, schedule: str,
             "schedule instead is worth up to two dollars in EITHER direction. "
             "Re-run /tax-setup.")
     table, notes = _ny_table_bases(brackets, schedule, tax_table, source)
-    for segment in segments:
-        upper = segment.get("not_over")
-        if taxable_income >= segment["over"] and (upper is None
-                                                  or taxable_income < upper):
-            width = segment.get("row_width")
-            if not width:
-                raise ValueError(
-                    f"the tax-table segment containing {taxable_income:,.2f} "
-                    "has no row_width, so its midpoint cannot be found")
-            offset = taxable_income - segment["over"]
-            row_floor = segment["over"] + (offset // width) * width
-            midpoint = row_floor + width / 2
-            at_midpoint, _ = _ny_schedule_tax(midpoint, table, schedule)
-            tax = float(_ny_round_half_up(at_midpoint))
-            return tax, [{
-                "method": "tax table",
-                "row": f"{row_floor:,.0f} - {row_floor + width:,.0f}",
-                "midpoint": midpoint,
-                "tax": tax,
-            }], notes
-    raise ValueError(
-        f"taxable income {taxable_income:,.2f} is in the tax-table region and "
-        "no fetched row segment covers it; the segments must span 0 up to "
-        f"{source}.max_taxable_income")
+    # The schedule tax at the midpoint stays UNROUNDED: the City's rates run to
+    # five decimals, and rounding to cents first tips rows a dollar high (see
+    # `_ny_schedule_tax`). The row lookup and the dollar rounding are shared.
+    tax, row = _table_row_tax(
+        taxable_income, segments,
+        lambda midpoint: _ny_schedule_tax(midpoint, table, schedule)[0], source)
+    return tax, [row], notes
 
 
 def _ny_result(exact: float, schedule: str, regime: str, recaptured: float,

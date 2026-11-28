@@ -23,7 +23,35 @@ SCHEDULE_X = "https://www.ftb.ca.gov/forms/2025/2025-540-tax-rate-schedules.pdf"
 SCHEDULE_P = "https://www.ftb.ca.gov/forms/2025/2025-540-p-instructions.html"
 FTB_5805 = "https://www.ftb.ca.gov/forms/2025/2025-5805-instructions.html"
 FORM_540_ES = "https://www.ftb.ca.gov/forms/2025/2025-540-es-instructions.html"
+TAX_TABLE = "https://www.irs.gov/pub/irs-prior/p1040--2025.pdf"
 STATUSES = ("single", "mfj", "mfs", "hoh", "qss")
+# The TY2025 federal Tax Table as Publication 1040 (2025) prints it, pp. 2-13:
+# rows $5 wide from 0, $10 from $5, $25 from $25 and $50 from $3,000 to the
+# $100,000 ceiling. Each pinned row is copied from the printed table, all four
+# columns (single, married filing jointly, married filing separately, head of
+# household): the first and last row of every run of rows, the table's last
+# row among them, and three across the range, $30,000 included.
+TY2025_TAX_TABLE = {
+    "max_taxable_income": 100000,
+    "row_segments": [
+        {"over": 0, "not_over": 5, "row_width": 5},
+        {"over": 5, "not_over": 25, "row_width": 10},
+        {"over": 25, "not_over": 3000, "row_width": 25},
+        {"over": 3000, "not_over": 100000, "row_width": 50},
+    ],
+    "pinned_rows": [
+        {"at_least": 0, "less_than": 5, "single": 0, "mfj": 0, "mfs": 0, "hoh": 0},
+        {"at_least": 5, "less_than": 15, "single": 1, "mfj": 1, "mfs": 1, "hoh": 1},
+        {"at_least": 15, "less_than": 25, "single": 2, "mfj": 2, "mfs": 2, "hoh": 2},
+        {"at_least": 25, "less_than": 50, "single": 4, "mfj": 4, "mfs": 4, "hoh": 4},
+        {"at_least": 2975, "less_than": 3000, "single": 299, "mfj": 299, "mfs": 299, "hoh": 299},
+        {"at_least": 3000, "less_than": 3050, "single": 303, "mfj": 303, "mfs": 303, "hoh": 303},
+        {"at_least": 30000, "less_than": 30050, "single": 3365, "mfj": 3126, "mfs": 3365, "hoh": 3263},
+        {"at_least": 64850, "less_than": 64900, "single": 9187, "mfj": 7308, "mfs": 9187, "hoh": 7448},
+        {"at_least": 96950, "less_than": 97000, "single": 16249, "mfj": 11163, "mfs": 16249, "hoh": 14510},
+        {"at_least": 99950, "less_than": 100000, "single": 16909, "mfj": 11823, "mfs": 16909, "hoh": 15170},
+    ],
+}
 W2_FIELDS = {
     "Box 1 Wages": "wages",
     "Box 2 Federal income tax withheld": "federal_withholding_w2",
@@ -49,6 +77,9 @@ def seed_law(workspace: Path) -> None:
         ("federal.filing_statuses.single.standard_deduction", 15750, "https://www.irs.gov/irb/2025-45_IRB"),
         ("federal.capital_gains_rates.zero_pct_limit.single", 48350, IRS),
         ("federal.capital_gains_rates.fifteen_pct_limit.single", 533400, IRS),
+        # Written after the brackets, so the cache writer holds each pinned
+        # single-column row to them.
+        ("federal.tax_table", TY2025_TAX_TABLE, TAX_TABLE),
         ("state.type", "graduated_income", SCHEDULE_X),
         ("state.standard_deduction.single", 5706, FTB),
         ("state.brackets", _brackets((11079, 26264, 41452, 57542, 72724, 371479, 445771, 742953),

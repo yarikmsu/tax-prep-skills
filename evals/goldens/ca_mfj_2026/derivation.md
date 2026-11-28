@@ -45,7 +45,10 @@ box 4 is 184,500 × 6.2% = **11,439.00**, and box 6 is 185,000 × 1.45% =
 is 2,600 + 7,000 = **9,600**, so ordinary income is 164,700 − 9,600 = **155,100**.
 
 - Ordinary: 12,000 × 10% = 1,200, plus (155,100 − 12,000) × 22% = 143,100 × 22%
-  = 31,482 → **32,682**.
+  = 31,482 → **32,682**. Both amounts the worksheet taxes at ordinary rates
+  (155,100 on its line 5, 164,700 on line 1) are above the invented $100,000
+  Tax Table ceiling, so both use the Tax Computation Worksheet, which is the
+  brackets.
 - At 0%: the MFJ breakpoint is 98,000 of TAXABLE income, and ordinary income
   (155,100) is already above it, so **none** of the preferential income falls in
   the 0% band. This is the case worth having in a golden: it is the one an agent
