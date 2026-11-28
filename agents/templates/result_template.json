@@ -207,7 +207,7 @@
     "investment_interest": 0,
     "form_4952_line_4g": null,
     "form_4952_line_4e": null,
-    "_note_form_4952": "Form 4952 line 4g (the qualified dividends and net capital gain elected into investment income; 0 when nothing is elected) and line 4e, or the smaller dotted-line amount beside it. The Schedule D Tax Worksheet reads them as its lines 3 and 4. Required when investment interest is recorded and the return has qualified dividends or a net capital gain to elect; a positive 4g sends line 16 to the worksheet on any return, which return_builder then works.",
+    "_note_form_4952": "Form 4952 line 4g (the qualified dividends and net capital gain elected into investment income; 0 when nothing is elected) and line 4e, or the smaller dotted-line amount beside it. The Schedule D Tax Worksheet reads them as its lines 3 and 4. Required when investment interest is recorded and the return has qualified dividends or a net capital gain to elect, itemized or not; 4g may not exceed 4b plus 4e; a positive 4g sends line 16 to the worksheet on any return, which return_builder then works.",
     "charitable_deductible": 0,
     "charitable_carryforward": 0,
     "charitable_ledger": null,

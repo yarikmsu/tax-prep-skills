@@ -843,6 +843,32 @@ def test_a_recorded_election_reaches_line_16_without_special_rate_gains():
     assert _line_16(case(elected)) == 5771.00
 
 
+def test_form_4952_line_4g_is_bounded_by_4b_plus_4e():
+    # TY2025 single: $48,350 wages and a $10,000 long-term gain, no dividends,
+    # $8,000 of investment interest. Electing the whole gain (4g 10,000, 4e
+    # 10,000): worksheet line 9 is 0, so line 21 is 58,350 and line 47 the
+    # regular tax, $5,578.50 + 22% x 9,875 = $7,751.00. A 4g of 10,000 beside
+    # a 4e of 0 is a form the instructions forbid (4g at most 4b + 4e).
+    def case(schedule_a, qualified=0):
+        return _special_rate_return(48350, {"capital_gain_distributions": 0}, qualified=qualified,
+                                    long_term=10000, extra={"schedule_a": schedule_a})
+    elected = {"investment_interest": 8000, "use_itemized": True,
+               "form_4952_line_4g": 10000, "form_4952_line_4e": 10000}
+    assert _line_16(case(elected)) == 7751.00
+    with pytest.raises(RB.Blocked, match="10,000.00 exceeds form_4952_line_4e 0.00 plus"):
+        _line_16(case({**elected, "form_4952_line_4e": 0}))
+    # With $1,000 of qualified dividends, 4g may reach 4e + 1,000 and no more.
+    assert _line_16(case({**elected, "form_4952_line_4e": 9000}, qualified=1000)) > 0
+    with pytest.raises(RB.Blocked, match="line 4b plus line 4e"):
+        _line_16(case({**elected, "form_4952_line_4e": 8999.99}, qualified=1000))
+    # The standard deduction is no exemption: Form 4952 line 8 also reaches
+    # Schedule E and a business schedule, so 4g is still asked and honored.
+    standard = {"investment_interest": 8000, "use_itemized": False}
+    with pytest.raises(RB.Blocked, match="form_4952_line_4g"):
+        _line_16(case(standard))
+    assert _line_16(case({**standard, "form_4952_line_4g": 10000, "form_4952_line_4e": 10000})) == 7751.00
+
+
 def test_a_recorded_figure_beside_an_election_alone_is_held_to_the_engine():
     # The election alone sends line 16 to the worksheet, which the engine
     # works: a recorded figure is checked against it, never taken on review.

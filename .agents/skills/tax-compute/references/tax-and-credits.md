@@ -45,7 +45,10 @@ a return with qualified dividends or a net capital gain, record Form 4952 line
 4g in `schedule_a.form_4952_line_4g` (0 when nothing is elected) and line 4e,
 or its dotted-line amount, in `form_4952_line_4e` beside a positive 4g: the
 builder refuses line 16 without them, special-rate gains or not, and a positive
-4g sends line 16 to the worksheet on any return, which the builder works. Leave
+4g sends line 16 to the worksheet on any return, which the builder works. Line
+4g may not exceed line 4b plus line 4e (the builder refuses 4g above 4e plus the
+qualified dividends). The standard deduction does not excuse it: Form 4952 line
+8 also reaches Schedule E and a business schedule. Leave
 `schedule_d.tax_worksheet_tax` null; a recorded figure must be the computed one
 or its whole-dollar rounding. Record `input.schedule_d_tax_worksheet` as
 `computed` through `material_evidence`, with `result.json`,

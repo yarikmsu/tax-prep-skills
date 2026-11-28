@@ -1128,7 +1128,7 @@ def _cents(value, where: str) -> float:
     return amount
 
 
-def _form_4952(result: dict, *, required: bool) -> "tuple[float, float]":
+def _form_4952(result: dict, *, required: bool, qualified: float) -> "tuple[float, float]":
     """Form 4952 lines 4g and 4e: the Schedule D Tax Worksheet's lines 3 and 4.
 
     The 4g election moves qualified dividends and net capital gain out of the
@@ -1136,7 +1136,13 @@ def _form_4952(result: dict, *, required: bool) -> "tuple[float, float]":
     assumed only where Schedule A records no investment interest, so no Form
     4952 is filed, or where `required` is false because the return has no
     qualified dividends or net capital gain to elect; any other return records
-    line 4g (0 when nothing is elected), and line 4e beside a positive one.
+    line 4g (0 when nothing is elected), and line 4e beside a positive one. The
+    standard deduction is no exemption: Form 4952 line 8 also reaches Schedule E
+    and a business schedule.
+
+    Line 4g may not exceed line 4b plus line 4e, and line 4b is at most the
+    qualified dividends: past that the worksheet would drop the excess, below
+    the tax the election requires.
     """
     schedule_a = _section(result, "schedule_a")
     raw_4g, raw_4e = (schedule_a.get(field) for field in _FORM_4952_LINES)
@@ -1156,7 +1162,13 @@ def _form_4952(result: dict, *, required: bool) -> "tuple[float, float]":
     if raw_4e is None:
         raise Blocked("Record schedule_a.form_4952_line_4e beside the Form 4952 line 4g election: "
                       "the Schedule D Tax Worksheet's line 4 reads it.")
-    return line_4g, _cents(raw_4e, "schedule_a.form_4952_line_4e")
+    line_4e = _cents(raw_4e, "schedule_a.form_4952_line_4e")
+    if line_4g - line_4e > qualified + CENT:
+        raise Blocked(
+            f"schedule_a.form_4952_line_4g {line_4g:,.2f} exceeds form_4952_line_4e {line_4e:,.2f} plus "
+            f"the qualified dividends on Form 1040 line 3a, {qualified:,.2f}: Form 4952 line 4g may not "
+            "exceed line 4b plus line 4e, and line 4b is at most those dividends.")
+    return line_4g, line_4e
 
 
 def _worksheet_inputs(result: dict, rate_lines: "dict | None", nets: "tuple[float, float]",
@@ -1169,7 +1181,7 @@ def _worksheet_inputs(result: dict, rate_lines: "dict | None", nets: "tuple[floa
     """
     net_st, net_lt = nets
     electable = qualified > 0 or min(net_lt, net_st + net_lt) > 0
-    line_4g, line_4e = _form_4952(result, required=rate_lines is not None or electable)
+    line_4g, line_4e = _form_4952(result, required=rate_lines is not None or electable, qualified=qualified)
     line_18 = (rate_lines or {}).get(LINE_18) or 0.0
     line_19 = (rate_lines or {}).get(LINE_19) or 0.0
     if line_18 <= 0 and line_19 <= 0 and line_4g <= 0:
