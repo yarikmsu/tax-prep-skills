@@ -67,7 +67,8 @@ with the decision recorded in `answers.md`): rental Schedule E outside the
 reviewed residential path (`rental_income`; TY2025 direct U.S. long-term
 buildings/structural improvements are computed for CA and no-income-tax
 resident regimes with required basis/at-risk and related-form review), Form
-8962 (`marketplace_insurance`), part-year residency (`part_year_residency`), a move
+8962 when advance credit was paid or the credit is claimed (`marketplace_insurance`),
+part-year residency (`part_year_residency`), a move
 abroad (`move_abroad`), residency in a US territory (`territory_resident`), residency
 in a second state (`statutory_residency_second_state`), income sourced to another state
 (`nonresident_source_income`), Schedule H (`household_employees`), kiddie tax
@@ -174,9 +175,15 @@ file alone: the tie-out refuses to re-run after the file it bound is gone, but
 deleting the file together with the receipt and re-running every gate drops
 it. The record guards against stale evidence, not against its own deletion.
 
-The capability gate registers the Marketplace Form 8962 item. The generic
-writer reserves required-form ids for their filing workflows. Completing Form
-8962 will require its checked return entries and attachment under AA120.
+The capability gate registers the Marketplace Form 8962 item when
+`has_advance_premium_credit` or `claims_premium_tax_credit` is true, or when a
+filer with `has_marketplace_insurance` left either unanswered: absence is not
+"no", so a profile from before the questions stays draft-only. Two explicit
+noes need no Form 8962, and the package can be final. Either yes counts
+whatever the coverage answer, since someone else can enroll a member of the tax
+family. A non-boolean answer is refused. The generic writer reserves
+required-form ids for their filing workflows. Completing Form 8962 will require
+its checked return entries and attachment under AA120 step 2.
 Existing manual-worksheet advice remains part of the limitations manifest.
 
 The tie-out derives separate evidence items for W-2 boxes 1 and 2 from the

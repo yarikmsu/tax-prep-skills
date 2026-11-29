@@ -251,7 +251,7 @@ Simulate a tax professional reviewing for optimization.
 | 19 | Credits | Energy credits — 25C (home improvement) / 25D (solar)? | |
 | 20 | Credits | EV credit — 30D (new) / 25E (used)? | |
 | 21 | Credits | Earned Income Credit (if applicable)? | |
-| 22 | Credits | Premium Tax Credit (Form 8962, if marketplace insurance)? | |
+| 22 | Credits | Premium Tax Credit (Form 8962, required with advance credit or a claim)? | |
 | 23 | International | FBAR filed (if aggregate foreign accounts >$10K)? | |
 | 24 | International | Form 8938 threshold evaluated? | |
 | 25 | International | Schedule B Part III checked "Yes" for foreign accounts? | |

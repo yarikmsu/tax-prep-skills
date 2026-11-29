@@ -310,9 +310,11 @@ creating them. Use generic labels without taxpayer data. A changed or missing
 dependency reopens the item until it has been reviewed again. The tie-out
 records the digest of `material_evidence.json` before final export.
 
-The capability gate registers Form 8962 for a Marketplace case. An
-acknowledgment permits continuing the computation for a draft. Final export
-requires a completed filing route for the form, which is unavailable here.
+The capability gate registers Form 8962 when advance credit was paid or the
+credit is claimed, or when a Marketplace filer left either question
+unanswered; two noes register nothing. An acknowledgment permits continuing
+the computation for a draft. Final export requires a completed filing route
+for the form, which is unavailable here.
 Manual-worksheet findings continue to carry their existing instructions.
 
 ### Step 12.7: Parse-to-return tie-out (HARD GATE)

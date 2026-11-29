@@ -285,8 +285,8 @@ published.
     Across all returns the field counts slightly more than returns with rent,
     because of its royalties, so nothing is added there.
   - The marketplace figure is field `N85775`, returns with an advance premium tax
-    credit. The gate's question asks about any marketplace plan, subsidized or
-    not, so this undercounts it.
+    credit. The gate also blocks a filer who claims the credit with no advance
+    payments, so this undercounts it.
 - **Moves**: IRS Statistics of Income
   [migration data](https://www.irs.gov/statistics/soi-tax-stats-migration-data),
   2022 to 2023. Households whose return address moved to or from another state
