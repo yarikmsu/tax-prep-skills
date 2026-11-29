@@ -298,6 +298,10 @@ class HoldingLot:
     # confirmed, and for lots with nothing to harvest.
     history_gap: 'str | None' = None
     classification_gaps: list[str] = field(default_factory=list)
+    # Other lots whose own purchase, inside this lot's window, the matcher set
+    # aside as theirs rather than as a replacement (AA127 step 3a). This lot
+    # is clear only if they are sold too; kept, their shares replace its sale.
+    sell_with: list[str] = field(default_factory=list)
 
     @property
     def held_back(self) -> bool:
@@ -629,7 +633,7 @@ def _apply_wash_sale_prorate(
     )
     prorated_by_id = {}
     for lot in losing_lots:
-        reasons, gaps, matches = [], [], []
+        reasons, gaps, matches, sell_with = [], [], [], []
         shares_left = lot.quantity
         for buy in replacements:
             ticker = buy["ticker"]
@@ -649,6 +653,10 @@ def _apply_wash_sale_prorate(
             # leave these shares to replace this lot instead.
             gaps.extend(f"{description} also matched lot {other}; unless lot {other} is sold "
                         "first, it may replace this one" for other in buy["excluded_lots"])
+            # The shares this purchase set aside as other lots' own count as
+            # theirs only while those lots are sold in the same plan.
+            if ticker == lot.ticker and lot.id not in buy["own_lots"]:
+                sell_with.extend(own for own in buy["own_lots"] if own not in sell_with)
             take = min(shares_left, buy["remaining"])
             if take > 0:
                 matches.append((buy, take))
@@ -697,7 +705,7 @@ def _apply_wash_sale_prorate(
             lot, disallowed_loss=disallowed, allowed_loss=allowed,
             wash_sale_status=status, wash_sale_blocked=status == "fully_blocked",
             wash_sale_reason="; ".join(reasons) or None,
-            wash_sale_adjustments=adjustments, classification_gaps=gaps,
+            wash_sale_adjustments=adjustments, classification_gaps=gaps, sell_with=sell_with,
         )
 
     _hold_for_unsold_acquisitions(prorated_by_id, replacements, classifications)
@@ -1021,6 +1029,16 @@ class HarvestReport:
     tax_year: int
     created: str
     as_of: str
+    # AA127 step 3a: the sale the figures price. `as_of_source` is "holdings"
+    # when holdings.json gives `as_of` and "today" when the run's date stood
+    # in; `window_closes` is the last day a purchase replaces that sale;
+    # `sale_valid_through` the last trade date the figures still hold for;
+    # `no_buy_tickers` what not to buy, in any pooled account, through
+    # `window_closes`.
+    as_of_source: 'Literal["holdings", "today"]'
+    window_closes: str
+    sale_valid_through: str
+    no_buy_tickers: 'list[str]'
     filing_status: 'str | None'
     anchor: dict  # {"line_24", "baseline_recompute_total"}
 
@@ -1174,8 +1192,7 @@ def _wa_harvest_pricer(result, profile, tax_law, holdings, year, lots, as_of):
     if (not isinstance(taxable, dict) or set(taxable) != {l.id for l in lt_lots}
             or any(type(v) is not bool for v in taxable.values())):
         return None, "Classify every eligible LT lot with a boolean in wa_harvest.taxable_lots."
-    if as_of.year != year:
-        return None, "WA harvest trade date must be in the computed tax year."
+    # build_harvest refuses an as_of outside the tax year before this runs.
     # The legacy federal planner uses 365 days; WA savings must not call a
     # leap-year anniversary sale long-term. Exact anniversaries are still ST.
     for lot in lt_lots:
@@ -1212,6 +1229,49 @@ def _wa_harvest_pricer(result, profile, tax_law, holdings, year, lots, as_of):
     except (ValueError, TypeError, LossHarvestError):
         return None, "WA worksheet or annual law is incomplete/unsupported; rerun /tax-compute."
     return price, "WA excise repriced from allowed, classified LT losses; ST losses save no WA tax. Deductions held unchanged; no credits."
+
+
+def _no_buy_tickers(eligible: 'list[HoldingLot]',
+                    classifications: dict[tuple[str, str], str]) -> 'list[str]':
+    """Each sold lot's ticker and every ticker reviewed `identical` to one, sorted."""
+    sold = {lot.ticker for lot in eligible}
+    tickers = set(sold)
+    for pair, decision in classifications.items():
+        if decision == "identical" and sold & set(pair):
+            tickers |= set(pair)
+    return sorted(tickers)
+
+
+def _sale_valid_through(eligible: 'list[HoldingLot]', txns: 'list[dict]',
+                        window_closes: datetime.date, year: int,
+                        classifications: dict[tuple[str, str], str]) -> datetime.date:
+    """The last trade date for which the plan's figures still hold (AA127 step 3a).
+
+    The earliest of: December 31 of the tax year, since a later sale is the
+    next year's loss; 31 days before the first purchase listed after the
+    window that may replace a sold lot, since a later sale brings it inside
+    the 30 days; and each short-term lot's last short-term day, counted as
+    `derive_holding_period` counts. A purchase may replace a sold lot unless
+    it is reviewed `not_identical` to it; an unreviewed one may.
+    """
+    limits = [datetime.date(year, 12, 31)]
+    sold = {lot.ticker for lot in eligible}
+    later = []
+    for index, txn in enumerate(txns):
+        where = f"recent_transactions[{index}]"
+        if _txn_kind(txn, where) != "buy":
+            continue
+        bought = txn.get("ticker")
+        bought = bought.strip().upper() if isinstance(bought, str) else ""
+        tdate = _parse_txn_date(txn.get("date"), label=where)
+        if tdate > window_closes and any(
+                _decision(ticker, bought, classifications) != "not_identical" for ticker in sold):
+            later.append(tdate)
+    if later:
+        limits.append(min(later) - datetime.timedelta(days=WASH_SALE_WINDOW_DAYS + 1))
+    limits += [lot.acquired + datetime.timedelta(days=LT_THRESHOLD_DAYS)
+               for lot in eligible if lot.holding_period == "short"]
+    return min(limits)
 
 
 def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
@@ -1313,8 +1373,18 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
             "harvest on the Form 8958 allocation by hand")
     lots, txns, as_of = parse_holdings(holdings, today=today, owner_required=status == "MFS",
                                        spouse_excluded=spouse_excluded)
+    as_of_source = "holdings" if holdings.get("as_of") else "today"
+    if as_of.year != year:
+        # The loss belongs to the year of the trade date (Pub. 550): a January
+        # sale was priced on the prior year's return.
+        named = "" if as_of_source == "holdings" else " (today; holdings.json gives none)"
+        raise LossHarvestError(
+            f"as_of {as_of.isoformat()}{named} is outside tax year {year}: a sale's loss "
+            "belongs to the return for the year of its trade date. Set as_of to the planned "
+            f"{year} trade date, or plan the sale on the {as_of.year} return")
     coverage = parse_transaction_coverage(holdings)
-    lots = _apply_wash_sale_prorate(lots, txns, as_of, _wash_sale_classifications(holdings),
+    classifications = _wash_sale_classifications(holdings)
+    lots = _apply_wash_sale_prorate(lots, txns, as_of, classifications,
                                    spouse_excluded=spouse_excluded)
     listed = holdings.get("recent_transactions") is not None
     lots = _apply_history_coverage(
@@ -1504,9 +1574,15 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         state_savings = 0.0
 
     refuse_where_the_charity_cap_moves(result, base_out["agi"], [harvested_agi], repriced=repriced)
+    window_closes = as_of + datetime.timedelta(days=WASH_SALE_WINDOW_DAYS)
     return HarvestReport(
         schema=SCHEMA, name=name, tax_year=year, created=today.isoformat(),
-        as_of=as_of.isoformat(), filing_status=filing_status, anchor=anchor,
+        as_of=as_of.isoformat(), as_of_source=as_of_source,
+        window_closes=window_closes.isoformat(),
+        sale_valid_through=_sale_valid_through(
+            eligible, txns, window_closes, year, classifications).isoformat(),
+        no_buy_tickers=_no_buy_tickers(eligible, classifications),
+        filing_status=filing_status, anchor=anchor,
         lots=sorted_lots, eligible_lot_ids=[l.id for l in eligible],
         st_loss_harvested=st_loss, lt_loss_harvested=lt_loss,
         total_loss_harvested=total_loss, wash_sale_blocked_loss=blocked_loss,
@@ -1560,7 +1636,9 @@ def _lot_to_dict(l: HoldingLot) -> dict:
 def _report_to_dict(r: HarvestReport) -> dict:
     return {
         "schema": r.schema, "name": r.name, "tax_year": r.tax_year,
-        "created": r.created, "as_of": r.as_of, "filing_status": r.filing_status,
+        "created": r.created, "as_of": r.as_of, "as_of_source": r.as_of_source,
+        "window_closes": r.window_closes, "sale_valid_through": r.sale_valid_through,
+        "no_buy_tickers": r.no_buy_tickers, "filing_status": r.filing_status,
         "anchor": r.anchor,
         "lots": [_lot_to_dict(l) for l in r.lots],
         "eligible_lot_ids": r.eligible_lot_ids,
@@ -1606,8 +1684,15 @@ def _pct(v) -> str:
 def render_markdown(r: HarvestReport) -> str:
     lines = [f"# Tax-Loss Harvest \"{r.name}\" — TY{r.tax_year}", ""]
 
+    source = ("`holdings.json` `as_of`" if r.as_of_source == "holdings"
+              else "today's date, as `holdings.json` gives no `as_of`")
     lines += ["## What this models", "",
-              f"- As of: {r.as_of}",
+              f"- Sale (trade) date: **{r.as_of}**, from {source}",
+              f"- These figures hold for a sale from {r.as_of} through **{r.sale_valid_through}**. "
+              "That date is the earliest of December 31; 31 days before the first purchase "
+              "listed after the sale's 30 days that may replace it; and the last short-term day "
+              f"of a short-term lot. A sale before {r.as_of} or after {r.sale_valid_through} "
+              "needs a re-run with `as_of` set to its trade date.",
               f"- Filing status: {r.filing_status or 'unknown'}",
               f"- Federal ordinary marginal rate: **{_pct(r.fed_ordinary_mtr)}**; "
               f"LTCG rate at current income: **{_pct(r.fed_ltcg_mtr)}**",
@@ -1758,8 +1843,8 @@ def render_markdown(r: HarvestReport) -> str:
                      else "- No eligible losing lots — nothing to harvest.")
     else:
         lines += ["| Lot | Ticker | Account | Held | Allowed loss | "
-                  "Disallowed (§1091) | Est. $ saved/$ |",
-                  "|---|---|---|---|---:|---:|---:|"]
+                  "Disallowed (§1091) | Est. $ saved/$ | Sell with |",
+                  "|---|---|---|---|---:|---:|---:|---|"]
         for l in eligible:
             disallowed_cell = (_money(l.disallowed_loss)
                                if l.disallowed_loss > 0
@@ -1767,7 +1852,14 @@ def render_markdown(r: HarvestReport) -> str:
             lines.append(
                 f"| {l.id} | {l.ticker} | {l.account} | "
                 f"{l.holding_period.upper()} | {_money(l.allowed_loss)} | "
-                f"{disallowed_cell} | {_pct(l.est_value_per_dollar)} |")
+                f"{disallowed_cell} | {_pct(l.est_value_per_dollar)} | "
+                f"{', '.join(l.sell_with) or '—'} |")
+        if any(l.sell_with for l in eligible):
+            lines += ["",
+                      "_**Sell with:** a purchase in the 30 days around this lot's sale bought "
+                      "the lots named in its row. The figures count those shares as theirs, not "
+                      "as a replacement, so they hold only if those lots are sold too. Kept, "
+                      "their shares replace this sale and can disallow its loss (§1091)._"]
         # Partial-block footnote — only render when there's anything partial to footnote.
         partials = [l for l in eligible if l.wash_sale_status == "partial"]
         if partials:
@@ -1873,6 +1965,9 @@ def render_markdown(r: HarvestReport) -> str:
                 f"{l.holding_period.upper()} | {_money(unr_gain)} |")
         lines.append("")
 
+    no_buy = ([f"- After a sale on {r.as_of}, do not buy {', '.join(r.no_buy_tickers)}, in any "
+               f"account the file pools, through {r.window_closes}: your IRAs and your "
+               "spouse's accounts included."] if r.no_buy_tickers else [])
     lines += ["## Caveats",
               "- **Wash sale §1091 is bilateral and SHARE-PRORATED.** A buy of N "
               "replacement shares in the ±30-day window disallows the loss on only "
@@ -1920,8 +2015,7 @@ def render_markdown(r: HarvestReport) -> str:
               "holding period; the seller's own IRA/Roth-IRA permanently loses that loss. "
               "Unknown quantities or account types remain unresolved. Future-year "
               "Schedule D tax and chained wash sales are not priced here.",
-              "- After harvesting, do NOT buy the same security (in any pooled account, "
-              "including IRAs and your spouse's accounts) for 31 days.",
+              *no_buy,
               "- **Tax-advantaged-account lots are excluded from harvest** (`tax_advantaged: "
               "true` per lot in `holdings.json`). §165 does not allow Schedule D capital "
               "losses for sales inside IRA/401(k)/HSA/Roth accounts — harvesting there yields "

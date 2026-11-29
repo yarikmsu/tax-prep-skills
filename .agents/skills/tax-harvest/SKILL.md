@@ -113,8 +113,13 @@ permissions through the same guarded writer `/tax-scenario` uses.
 }
 ```
 
-- **`as_of`** (optional): date used for holding-period and wash-sale window calculations.
-  Defaults to today.
+- **`as_of`** (optional): the trade date of the planned sale, used for holding-period and
+  wash-sale window calculations. Defaults to today. It must fall in the tax year: a sale's
+  loss belongs to the return for the year of its trade date, so the scanner refuses an
+  `as_of` in another year, and a missing one when today is in another year. The figures
+  hold for a sale from
+  `as_of` through the report's `sale_valid_through`; a sale outside those dates needs a
+  re-run with `as_of` set to its trade date.
 - **Date fields are TRADE dates, not settlement dates.** `acquired`, `recent_transactions[].date`,
   and `as_of` MUST all be trade dates per IRS Pub. 550 (gain/loss is recognized on trade
   date; §1091's ±30-day window is also measured from trade date). A Schwab/Fidelity CSV
@@ -266,10 +271,17 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
 4. **Render.** Run the same command without `--json` to print the markdown report. Save
    it to `scenarios/{name}.md`, immediately run
    `sh agents/lib/run.sh -m agents.lib.secure_fs scenarios/{name}.md`, and walk the user through:
+   - **What this models** — the sale date the figures price (`as_of`), where it came from
+     (`as_of_source`: `holdings.json` or today), and `sale_valid_through`, the last trade
+     date the figures hold for. It is the earliest of December 31, 31 days before the
+     first purchase listed after the sale's 30 days that may replace it, and the last
+     short-term day of a short-term lot.
    - **Bottom-line table** — eligible loss, federal/state savings, carryforward.
    - **Schedule D after harvest** — baseline vs. post-harvest net ST/LT.
    - **Harvest plan** — ranked eligible lots with per-lot value-per-dollar (ST losses
-     rank above LT losses when there is ordinary income to offset).
+     rank above LT losses when there is ordinary income to offset). A lot's **Sell with**
+     cell (`sell_with` in the JSON) names the lots whose own purchase falls in its 30
+     days: it is clear only if they are sold too.
    - **Wash-sale blocked lots** — what's locked out, by which transaction, until when.
    - **Held back** — losses excluded from savings pending transaction history or
      review of the purchases listed for the lot. Re-run after resolving the review.
@@ -285,9 +297,14 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    - **Short-sale exception (§1233):** if the harvest is closing a short position,
      gain/loss is recognized on the **settlement** date, not the trade date. Plan to
      close short positions earlier in December so settlement still falls in this tax year.
-   - For the next **31 days from the latest harvest sell**, do NOT buy the same security
-     in any account (yours, spouse's, IRA). A buy poisons the loss. §1091's ±30-day
-     window is measured from the trade date, the same date Schedule D recognizes.
+   - **Sell on a date the report names:** from `as_of` through `sale_valid_through`
+     ("What this models"), each lot together with the lots its "Sell with" cell names. For
+     any other trade date, set `as_of` to it and re-run before trading.
+   - **After the sale, do NOT buy** any ticker in `no_buy_tickers`, in any account the
+     file pools (yours, spouse's, IRA), through `window_closes`, 30 days after the sale;
+     the report's caveats name both. A buy poisons the loss. §1091's ±30-day window is
+     measured from the trade date, the same date Schedule D recognizes, so a sale after
+     `as_of` moves `window_closes` later: re-run on the actual trade date.
    - For wash-blocked lots, note the **unblocking date** (31 days past the blocking buy)
      and re-run `/tax-harvest` then.
 
@@ -319,7 +336,7 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
 - **Wash sale §1091 is bilateral** — buys ±30 days from the sale poison the loss. The
   scanner can check the trailing window directly (in `recent_transactions`) and the
   forward window only if the user lists planned buys; after harvesting, the user must
-  not buy the security in any pooled account for 31 days.
+  not buy a `no_buy_tickers` ticker in any pooled account through `window_closes`.
 - **Different tickers require a reviewed §1091 decision.** Review the security
   pair using the facts and circumstances of the transaction.
 - **Accounts are pooled across the file.** The user controls which accounts to include.

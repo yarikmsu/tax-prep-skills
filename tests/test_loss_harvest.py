@@ -2884,3 +2884,162 @@ def test_a_community_property_domicile_is_refused_whatever_the_mailing_address()
     with pytest.raises(lh.LossHarvestError, match="Form 8958"):
         lh.build_harvest(result, profile, _load("tax_law_2026.json"),
                          _holdings_with([_owned("T1", "taxpayer")]), 2026, name="cp", today=TODAY)
+
+
+# --------------------------------------------------------------------------
+# AA127 step 3a: the sale the plan assumes
+# --------------------------------------------------------------------------
+#
+# The figures price a sale on `as_of`. A later sale can bring a listed
+# purchase inside its 30 days, turn a short-term lot long-term, or land in
+# the next tax year, so the report dates the sale it priced.
+
+def _with_buy(holdings, ticker, date, quantity=100, account="Schwab Brokerage"):
+    holdings["recent_transactions"].append({"ticker": ticker, "account": account,
+                                            "date": date, "kind": "buy", "quantity": quantity})
+    return holdings
+
+
+def test_the_report_dates_the_sale_and_the_window_after_it():
+    r = _build()
+    assert (r.as_of, r.as_of_source) == ("2026-12-15", "holdings")
+    assert r.window_closes == "2027-01-14"      # as_of + 30, the last day a purchase replaces the sale
+    assert r.sale_valid_through == "2026-12-31"
+    assert r.no_buy_tickers == ["AAPL", "TSLA", "VTSAX"]
+    assert {key: lh._report_to_dict(r)[key] for key in
+            ("as_of_source", "window_closes", "no_buy_tickers", "sale_valid_through")} == {
+        "as_of_source": "holdings", "window_closes": "2027-01-14",
+        "no_buy_tickers": ["AAPL", "TSLA", "VTSAX"], "sale_valid_through": "2026-12-31"}
+    md = lh.render_markdown(r)
+    assert "- Sale (trade) date: **2026-12-15**, from `holdings.json` `as_of`" in md
+    assert "These figures hold for a sale from 2026-12-15 through **2026-12-31**" in md
+    assert ("do not buy AAPL, TSLA, VTSAX, in any account the file pools, "
+            "through 2027-01-14") in md
+    assert "for 31 days" not in md
+
+
+@pytest.mark.parametrize("ticker,through", [
+    ("VTSAX", "2026-12-20"),   # a sale after 12-20 has the 01-20 purchase inside its 30 days
+    ("XYZ", "2026-12-20"),     # unreviewed against the lots sold: it may replace them
+    ("META", "2026-12-31"),    # reviewed not_identical to all three
+])
+def test_a_later_listed_purchase_ends_the_dates_the_figures_hold_for(ticker, through):
+    r = _build(holdings=_with_buy(_load("holdings.json"), ticker, "2027-01-20"))
+    assert r.total_savings == 1886.25           # outside a 12-15 sale's window: no figure moves
+    assert r.sale_valid_through == through
+
+
+def test_a_purchase_on_the_day_the_window_closes_is_priced_not_dated():
+    # Inside the sale's 30 days, so the figures already count it.
+    r = _build(holdings=_with_buy(_load("holdings.json"), "VTSAX", "2027-01-14", quantity=10))
+    assert next(l for l in r.lots if l.id == "L1").disallowed_loss == 150.0   # 10/100 × 1,500
+    assert r.sale_valid_through == "2026-12-31"
+
+
+def test_the_no_buy_list_adds_each_ticker_reviewed_identical_to_a_sold_lot():
+    h = _load("holdings.json")
+    h["wash_sale_classifications"] += [
+        _review_pair("VTI", "VTSAX", "identical"),     # the sold ticker second in the pair
+        _review_pair("AAPL", "AAPLX", "identical"),    # and first
+        _review_pair("NVDA", "QQQ", "identical"),      # NVDA is at a gain: not sold
+    ]
+    assert _build(holdings=h).no_buy_tickers == ["AAPL", "AAPLX", "TSLA", "VTI", "VTSAX"]
+
+
+def test_a_short_term_lot_dates_the_plan_to_its_last_short_term_day():
+    h = _load("holdings.json")
+    next(lot for lot in h["lots"] if lot["id"] == "L2")["acquired"] = "2025-12-20"
+    r = _build(holdings=h)
+    assert "L2" in r.eligible_lot_ids
+    assert r.sale_valid_through == "2026-12-20"
+    acquired = datetime.date(2025, 12, 20)
+    assert lh.derive_holding_period(acquired, datetime.date(2026, 12, 20)) == "short"  # 365 days
+    assert lh.derive_holding_period(acquired, datetime.date(2026, 12, 21)) == "long"   # 366
+
+
+def _sale_on_today():
+    # No as_of, so the sale is today's; a VTSAX purchase is listed for 2027-01-05.
+    h = _load("holdings.json")
+    h.pop("as_of")
+    h["transaction_coverage"].update({"from": "2026-11-01", "through": "2026-12-01"})
+    return _with_buy(h, "VTSAX", "2027-01-05")
+
+
+def test_an_omitted_as_of_is_dated_from_today():
+    today = datetime.date(2026, 12, 1)
+    r = _build(holdings=_sale_on_today(), today=today)
+    assert (r.as_of, r.as_of_source) == ("2026-12-01", "today")
+    assert r.total_savings == 1886.25           # L1 reads clear for a sale on 12-01 ...
+    assert r.sale_valid_through == "2026-12-05"   # ... and the 01-05 purchase replaces one after 12-05
+    later = _build(holdings={**_sale_on_today(), "as_of": "2026-12-20"}, today=today)
+    assert later.total_savings == 1464.75       # as it does on 12-20, blocking L1
+    assert "from today's date" in lh.render_markdown(r)
+
+
+@pytest.mark.parametrize("as_of,lots,today,source", [
+    ("2027-01-04", None, TODAY, "holdings"),
+    ("2025-12-31", [_losing_lot("Y1", "VTI", "2025-06-01", 10)], TODAY, "holdings"),
+    (None, None, datetime.date(2027, 1, 2), "today"),
+])
+def test_a_sale_outside_the_tax_year_is_refused(as_of, lots, today, source):
+    # The loss belongs to the year of the trade date: priced on TY2026, a
+    # 2027-01-04 sale of the fixture saved $2,097.
+    h = _load("holdings.json") if lots is None else _holdings_with(lots)
+    if as_of is None:
+        h.pop("as_of")
+    else:
+        h["as_of"] = as_of
+    sale = as_of or today.isoformat()
+    match = (f"as_of {sale} \\(today; holdings.json gives none\\) is outside tax year 2026"
+             if source == "today" else f"as_of {sale} is outside tax year 2026")
+    with pytest.raises(lh.LossHarvestError, match=match):
+        _build(holdings=h, today=today)
+
+
+def _old_and_new(new_value, fills=(100,)):
+    # NEW's own listed purchase falls inside OLD's 30 days.
+    old = dict(_losing_lot("OLD", "VTI", "2025-01-10", 100), cost_basis=12000, current_value=10000)
+    new = dict(_losing_lot("NEW", "VTI", "2026-12-01", 100), cost_basis=11000,
+               current_value=new_value)
+    return _scan([old, new], [_in_window_buy("VTI", fill, account="Brokerage") for fill in fills])
+
+
+@pytest.mark.parametrize("fills", [(100,), (60, 40)])   # one order, or split fills
+def test_a_lot_cleared_by_another_lots_own_purchase_is_sold_with_it(fills):
+    report, by_id = _old_and_new(10000, fills)
+    assert by_id["OLD"].sell_with == ["NEW"]
+    assert by_id["NEW"].sell_with == []
+    # The figures are main's: both clear, the whole 3,000 harvested.
+    assert set(report.eligible_lot_ids) == {"OLD", "NEW"}
+    assert (by_id["OLD"].allowed_loss, by_id["NEW"].allowed_loss) == (2000, 1000)
+    assert report.wash_sale_blocked_loss == 0
+    assert report.total_savings == 895.0
+    rows = lh.render_markdown(report).splitlines()
+    assert any(row.startswith("| Lot |") and row.endswith("| Sell with |") for row in rows)
+    assert any(row.startswith("| OLD |") and row.endswith("| NEW |") for row in rows)
+    assert any(row.startswith("| NEW |") and row.endswith("| — |") for row in rows)
+    assert any(row.startswith("_**Sell with:**") for row in rows)
+    assert {lot["id"]: lot["sell_with"] for lot in lh._report_to_dict(report)["lots"]} == {
+        "OLD": ["NEW"], "NEW": []}
+
+
+def test_a_purchase_whose_lot_is_not_sold_blocks_the_older_lot_as_on_main():
+    report, by_id = _old_and_new(12000)         # NEW at a gain: not sold, so it replaces OLD
+    assert by_id["OLD"].wash_sale_status == "fully_blocked"
+    assert by_id["OLD"].disallowed_loss == 2000
+    assert by_id["OLD"].sell_with == []
+    assert report.eligible_lot_ids == []
+    md = lh.render_markdown(report)
+    assert report.no_buy_tickers == [] and "do not buy" not in md   # nothing is sold
+    assert "_**Sell with:**" not in md
+
+
+def test_a_cross_ticker_purchase_that_bought_a_lot_holds_the_loss_rather_than_pairing():
+    # Same-ticker only: VTI shares that bought the etf lot are held against
+    # the VTSAX lot as before, not listed as a lot to sell with it.
+    _, lots = _scan([_losing_lot("fund", "VTSAX", "2024-01-01", 100),
+                     _losing_lot("etf", "VTI", "2026-12-01", 25)],
+                    [_in_window_buy("VTI", 30, account="Brokerage")],
+                    [("VTSAX", "VTI", "identical")])
+    assert lots["fund"].held_back
+    assert lots["fund"].sell_with == []
