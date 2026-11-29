@@ -49,6 +49,14 @@ covered year; part-year deductions, tax and AMT use these annual inputs.
   Get `acknowledgment_minimum` from the covered-year Schedule A instructions,
   and `form_8283_threshold` and `qualified_appraisal_threshold` from the
   covered-year Form 8283 instructions. Pin the source for each figure.
+- When Form 8962 is required (`has_advance_premium_credit` or
+  `claims_premium_tax_credit` is true), fetch
+  `federal.premium_tax_credit.repayment_limitation_applies` from the covered
+  year's Form 8962 instructions (`i8962--{year}.pdf`): `true` when line 28
+  reads a Table 5 repayment limitation (TY2025), `false` when they say the
+  limitation no longer applies (TY2026: "Repayment limitation for excess
+  advance premium tax credit (APTC) eliminated"). Pin the instructions as the
+  source. The return builder refuses an excess advance payment without it.
 - Search: `"IRS {year} capital gains tax brackets"` — populate
   `federal.capital_gains_rates.zero_pct_limit` and `fifteen_pct_limit` for ALL
   FOUR statuses (`single`, `mfj`, `mfs`, `hoh`; QSS reads `mfj`) from the Rev.

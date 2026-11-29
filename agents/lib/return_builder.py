@@ -603,7 +603,7 @@ COMPONENT_FIELDS = SLICE_FIELDS - DERIVED_FIELDS
 RULES = {d.field: d.formula for d in DERIVATIONS}
 RULES.update({field: f"the parse ledger's {category} total"
               for category, field in ledger_lines().items()})
-RULES[AMT_FIELD] = "Schedule 2 Part I = the Form 6251 AMT"
+RULES[AMT_FIELD] = "Schedule 2 Part I = the Form 6251 AMT plus the Form 8962 excess advance credit repayment"
 RULES[federal_payments.LINE_26] = "the reviewed federal estimates and applied overpayment"
 RULES[federal_payments.LINE_38] = "the reviewed Form 2210 calculation or IRS assessment"
 RULES["line_8_schedule1_other"] = "Schedule 1 income including reviewed Schedule C line 31"
@@ -681,27 +681,140 @@ def _path_num(doc: dict, dotted: str, where: str) -> float:
 
 
 def _amt(result: dict) -> float:
-    """Schedule 2 Part I, which this slice reads as the Form 6251 AMT alone.
+    """The Form 6251 AMT, Schedule 2 line 2.
 
-    Part I is line 1 (AMT) plus line 2 (excess advance premium tax credit), and
-    Form 8962 is a capability-gate BLOCK, so the AMT is the whole of it on any
-    return that reaches here. What it must NOT be is checked in `_check`.
+    Schedule 2 Part I is line 3: line 1z (additions to tax, of which this slice
+    models line 1a, the Form 8962 repayment) plus line 2. `_schedule_2_part_1`
+    adds the two; what line 17 must NOT be is checked in `_check_the_amt`.
     """
     return round(_path_num(result, "form_6251.amt", "form_6251.amt"), 2)
 
 
-def _check_the_amt(result: dict) -> None:
+# AA120. Form 8962 is not computed: the reviewed form's Part II and III lines
+# are recorded in this section and checked against the form's own arithmetic.
+FORM_8962 = "form_8962"
+_PTC_LINES = ("line_24_total_ptc", "line_25_advance_ptc", "line_26_net_ptc",
+              "line_27_excess_advance_ptc", "line_28_repayment_limitation",
+              "line_29_excess_advance_ptc_repayment")
+# The fetched answer to whether the covered year limits the repayment (Table 5
+# for line 28). OBBBA repealed the limit for tax years beginning after 2025;
+# the TY2026 draft form reserves lines 28 and 29 and sends line 27 to Schedule
+# 2 line 1a. A year switch here would be tax law in code (AGENTS.md §2).
+REPAYMENT_LIMITATION = "federal.premium_tax_credit.repayment_limitation_applies"
+
+
+@dataclass(frozen=True)
+class PremiumTaxCredit:
+    """The two Form 8962 figures that reach Form 1040."""
+    net_credit: float  # line 26 -> Schedule 3 line 9 -> line 31
+    repayment: float   # line 29, or line 27 without a limitation -> Schedule 2 line 1a -> line 17
+
+
+def _ptc_blank_or_figure(section: dict, line: str, *, blank_ok: bool = True) -> "float | None":
+    """A Form 8962 line as the worked form records it: a non-negative amount to
+    the cent. Absent is refused, never read as 0; null only where the form
+    leaves the line blank."""
+    if line not in section:
+        raise Blocked(f"form_8962.{line} is missing. Record every line of the worked Form 8962; "
+                      "an absent line is not a zero.")
+    value = section[line]
+    if value is None and blank_ok:
+        return None
+    amount = _maybe_num(value)
+    if amount is None or value < 0 or abs(value - amount) > 1e-9:
+        raise Blocked(f"form_8962.{line} must be a non-negative amount in dollars and cents"
+                      + (", or null where the form leaves it blank" if blank_ok else "") + ".")
+    return amount
+
+
+def _ptc_figure(section: dict, line: str) -> float:
+    amount = _ptc_blank_or_figure(section, line, blank_ok=False)
+    return 0.0 if amount is None else amount  # never None: blank_ok=False refuses null
+
+
+def premium_tax_credit(result: dict, tax_law: "dict | None") -> "PremiumTaxCredit | None":
+    """The reviewed Form 8962, held to the form's own arithmetic. None when the
+    return carries no Form 8962 (absent, or the untouched template of nulls).
+
+    Both directions that over-state a refund are refused: a net credit above
+    line 24 less line 25, and a repayment below what lines 27-29 allow.
+    """
+    section = result.get(FORM_8962)
+    if section is None:
+        return None
+    if not isinstance(section, dict):
+        raise Blocked("form_8962 must be an object.")
+    if all(section.get(key) is None for key in ("tax_year", *_PTC_LINES)):
+        return None
+    year = (result.get("meta") or {}).get("tax_year")
+    if type(section.get("tax_year")) is not int or section["tax_year"] != year:
+        raise Blocked("form_8962.tax_year must be the return's tax year: a Form 8962 "
+                      "worked for another year does not reconcile this one.")
+    line_24, line_25, line_26, line_27 = (_ptc_figure(section, line) for line in _PTC_LINES[:4])
+    line_28, line_29 = (_ptc_blank_or_figure(section, line) for line in _PTC_LINES[4:])
+    if abs(line_26 - max(0.0, line_24 - line_25)) > CENT:
+        raise Blocked(f"Form 8962 line 26 is {line_26:,.2f}, but lines 24 and 25 give "
+                      f"{max(0.0, line_24 - line_25):,.2f}: line 26 is line 24 less line 25, "
+                      "and 0 when line 25 is not less.")
+    if abs(line_27 - max(0.0, line_25 - line_24)) > CENT:
+        raise Blocked(f"Form 8962 line 27 is {line_27:,.2f}, but lines 24 and 25 give "
+                      f"{max(0.0, line_25 - line_24):,.2f}: line 27 is line 25 less line 24, "
+                      "and 0 when line 25 is not more.")
+    if line_27 == 0:
+        if line_28 is not None or line_29 not in (None, 0):
+            raise Blocked("Form 8962 has no excess advance payment (line 27 is 0), so lines 28 "
+                          "and 29 are skipped: record line 28 as null and line 29 as 0.")
+        return PremiumTaxCredit(line_26, 0.0)
+    limited = _get_path(tax_law or {}, REPAYMENT_LIMITATION)
+    if type(limited) is not bool:
+        raise Blocked(f"Form 8962 line 27 is {line_27:,.2f}, and whether the covered year limits "
+                      f"its repayment is not in the cache: fetch {REPAYMENT_LIMITATION} from the "
+                      "covered year's Form 8962 instructions with tax_law_fetcher.py set.")
+    if not limited:
+        if line_28 is not None or line_29 is not None:
+            raise Blocked("The covered year has no repayment limitation: its Form 8962 reserves "
+                          "lines 28 and 29, and line 27 is the repayment on Schedule 2 line 1a. "
+                          "Record lines 28 and 29 as null.")
+        return PremiumTaxCredit(line_26, line_27)
+    if line_28 is not None and line_28 <= 0:
+        raise Blocked("Form 8962 line 28 is a Table 5 amount, or blank (null) when line 5 is "
+                      "400 or more; a zero limitation is not on the table.")
+    expected = line_27 if line_28 is None else min(line_27, line_28)
+    if line_29 is None or abs(line_29 - expected) > CENT:
+        raise Blocked(f"Form 8962 line 29 must be {expected:,.2f}: the smaller of line 27 and "
+                      "line 28, or line 27 when line 28 is blank.")
+    return PremiumTaxCredit(line_26, line_29)
+
+
+def schedule_2_line_1a(result: dict, tax_law: "dict | None") -> float:
+    """The Form 8962 repayment on Schedule 2 line 1a, for a reader asking how
+    much of line 17 is not AMT. 0 when the return has no readable Form 8962,
+    so the whole line stays the AMT's to review."""
+    try:
+        ptc = premium_tax_credit(result, tax_law)
+    except ReturnBuilderError:
+        return 0.0
+    return ptc.repayment if ptc else 0.0
+
+
+def _schedule_2_part_1(result: dict, ptc: "PremiumTaxCredit | None") -> float:
+    """Form 1040 line 17: Schedule 2 line 3 = line 1z (the Form 8962
+    repayment on line 1a) + line 2 (the AMT)."""
+    return round(_amt(result) + (ptc.repayment if ptc else 0.0), 2)
+
+
+def _check_the_amt(result: dict, ptc: "PremiumTaxCredit | None" = None) -> None:
     """A PRESENT `form_6251` whose `amt` is null is not a zero AMT: the section
     is written when the form applies, so a null there is a computation that did
     not finish, and read as zero it drops out of total tax exactly as the
     missing line-17 field used to.
 
-    A recorded line 17 ABOVE the AMT means Schedule 2 Part I carries something
-    else, and rebuilding it from the AMT alone would take the difference out of
-    total tax. Refuse rather than replace. BELOW the AMT is the ordinary
-    stale-or-not-yet-filled case — the first build pass runs before Step 6.5 —
-    and is simply rebuilt, because a gate that fires on correct in-progress work
-    is one an agent learns to reason past.
+    A recorded line 17 ABOVE the AMT plus the Form 8962 repayment means
+    Schedule 2 Part I carries something else, and rebuilding it from those two
+    would take the difference out of total tax. Refuse rather than replace.
+    BELOW is the ordinary stale-or-not-yet-filled case — the first build pass
+    runs before Step 6.5 — and is simply rebuilt, because a gate that fires on
+    correct in-progress work is one an agent learns to reason past.
     """
     form_6251 = result.get("form_6251")
     if isinstance(form_6251, dict) and form_6251.get("amt") is None:
@@ -714,15 +827,16 @@ def _check_the_amt(result: dict) -> None:
     if recorded is None:
         return
     recorded = _num(recorded, f"form_1040.{AMT_FIELD}")
-    amt = _amt(result)
-    if recorded - amt > CENT:
+    part_1 = _schedule_2_part_1(result, ptc)
+    if recorded - part_1 > CENT:
         raise Blocked(
             f"Form 1040 line 17 reads {recorded:,.2f} against a Form 6251 "
-            f"AMT of {amt:,.2f}. Schedule 2 Part I is the AMT plus excess "
-            "advance premium tax credit, and the second is a capability-"
-            "gate block — so a larger line 17 is something this slice does "
-            "not model, and rebuilding it from the AMT alone would remove "
-            "the difference from total tax.")
+            f"AMT of {_amt(result):,.2f} and a Form 8962 excess advance credit "
+            f"repayment of {(ptc.repayment if ptc else 0.0):,.2f}. Schedule 2 "
+            "Part I is those two here, and the other additions to tax on line 1z "
+            "are not modeled, so rebuilding line 17 would remove the difference "
+            "from total tax. A repayment belongs in form_8962, never typed "
+            "into line 17.")
 
 
 def _check_components(lines: dict) -> None:
@@ -770,11 +884,13 @@ def _schedule_d_nets(result: dict) -> "tuple[float, float]":
     )
 
 
-def check(result: dict, profile: "dict | None" = None, *, filing_status: str | None = None) -> None:
+def check(result: dict, profile: "dict | None" = None, *, filing_status: str | None = None,
+          tax_law: "dict | None" = None) -> "PremiumTaxCredit | None":
     """Everything wrong with the return AS RECORDED, in one place and before
-    any arithmetic.
+    any arithmetic. Returns the checked Form 8962 figures the build carries.
 
-    The profile supplies opening workpapers for the applicable tax sections.
+    The profile supplies opening workpapers for the applicable tax sections,
+    and the law whether the covered year limits a Form 8962 repayment.
 
     Split across the value-assemblers it was easier to write in, a reader
     looking for "what does this refuse" had to open a function whose name says
@@ -787,9 +903,10 @@ def check(result: dict, profile: "dict | None" = None, *, filing_status: str | N
     — after these checks and after the return has been priced.
     """
     _check_components(result.get("form_1040") or {})
-    _check_the_amt(result)
+    ptc = premium_tax_credit(result, tax_law)
+    _check_the_amt(result, ptc)
     _check_the_payments(result, (filing_status, (result.get("meta") or {}).get("filing_status"),
-                                 (profile or {}).get("filing_status")))
+                                 (profile or {}).get("filing_status")), ptc)
     _check_charitable_vintages(result, profile)
     if profile is not None:
         from agents.lib.tax_computations.federal.ira_basis import validate_individual_8606
@@ -801,6 +918,7 @@ def check(result: dict, profile: "dict | None" = None, *, filing_status: str | N
         raise Blocked("Individual IRA validation needs the taxpayer profile")
     net_st, net_lt = _schedule_d_nets(result)
     _check_line_7_against_schedule_d(result, net_st + net_lt)
+    return ptc
 
 
 def _check_charitable_vintages(result, profile):
@@ -844,7 +962,8 @@ def _check_charitable_vintages(result, profile):
             raise Blocked(f"{jurisdiction} charitable carryover unresolved: {exc}") from exc
 
 
-def _check_the_payments(result: dict, statuses: tuple[object, ...]) -> None:
+def _check_the_payments(result: dict, statuses: tuple[object, ...],
+                        ptc: "PremiumTaxCredit | None" = None) -> None:
     """Excess social security withholding is inside line 31, not beside it.
 
     `schedule_3_line_11_excess_ss` is persisted at the 1040 level so
@@ -854,6 +973,10 @@ def _check_the_payments(result: dict, statuses: tuple[object, ...]) -> None:
     the way Schedule D is line 7's: a figure recorded on its own line and larger
     than the total it is part of is either double-counted downstream or missing
     from line 31, and both directions move a refund.
+
+    The Form 8962 net credit is Schedule 3 line 9, inside the same total. Line
+    31 stays a component, since Schedule 3 lines 12-14 have no fields, so it is
+    held to contain lines 9, 10 and 11 rather than rebuilt from them.
     """
     excess = _path_num(result, "form_1040.schedule_3_line_11_excess_ss",
                        "schedule_3_line_11_excess_ss")
@@ -872,18 +995,27 @@ def _check_the_payments(result: dict, statuses: tuple[object, ...]) -> None:
             "line 33 adds line 31 and not the two — so an excess larger than "
             "the total it belongs to means either that line 31 never picked it "
             "up, which loses the credit, or that it is being counted twice.")
+    net_credit = ptc.net_credit if ptc else 0.0
+    if net_credit + excess - part_2 > CENT:
+        raise Blocked(
+            f"Schedule 3 line 9 (net premium tax credit, Form 8962 line 26) is "
+            f"{net_credit:,.2f} beside excess social security of {excess:,.2f}, "
+            f"and the Schedule 3 Part II total on Form 1040 line 31 is "
+            f"{part_2:,.2f}. Both lines are inside Part II: include the net "
+            "credit in line 31.")
     # Schedule 3 line 10 is inside Part II as well. Null means not yet
     # reviewed; a recorded amount must be a real payment that line 31 holds.
     form = result.get("form_1040") or {}
     if form.get(federal_payments.EXTENSION_PAYMENT) is not None:
         extension = _path_num(result, "form_1040.schedule_3_line_10_extension_payment",
                               "schedule_3_line_10_extension_payment")
-        if extension < 0 or extension + excess - part_2 > CENT:
+        if extension < 0 or extension + excess + net_credit - part_2 > CENT:
             raise Blocked(
                 f"Schedule 3 line 10 (extension payment) is {extension:,.2f} beside "
-                f"excess social security of {excess:,.2f} and a Schedule 3 Part II total "
-                f"of {part_2:,.2f} on Form 1040 line 31. Both lines are inside Part II, "
-                "so line 31 must hold them: correct line 10 or line 31.")
+                f"excess social security of {excess:,.2f}, a net premium tax credit of "
+                f"{net_credit:,.2f} and a Schedule 3 Part II total of {part_2:,.2f} on "
+                "Form 1040 line 31. All three lines are inside Part II, so line 31 must "
+                "hold them: correct line 10 or line 31.")
         try:
             federal_payments.check_extension_allocation(form, None, statuses)
         except ValueError as exc:
@@ -1457,7 +1589,7 @@ def _build_with_payment_workpaper(result: dict, tax_law: dict, ledger, filing_st
     result = {**result, "form_1040": {**result["form_1040"],
         **({"line_8_schedule1_other": settled_income} if settled_income is not None else {}),
         **({"line_25c_other_withholding": other_withholding["total"]} if other_withholding is not None else {})}}
-    check(result, profile, filing_status=filing_status)
+    ptc = check(result, profile, filing_status=filing_status, tax_law=tax_law)
 
     try:
         payments = federal_payments.reviewed_payments(result, profile or {}, filing_status)
@@ -1465,7 +1597,8 @@ def _build_with_payment_workpaper(result: dict, tax_law: dict, ledger, filing_st
         raise Blocked(str(exc)) from None
     config = ((profile or {}).get("estimated_payments") or {}).get("federal_2210")
     working = {**result["form_1040"], **ledger_income(ledger),
-               AMT_FIELD: _amt(result), federal_payments.LINE_26: payments.line_26 if payments else 0.0}
+               AMT_FIELD: _schedule_2_part_1(result, ptc),
+               federal_payments.LINE_26: payments.line_26 if payments else 0.0}
 
     def g(field: str) -> float:
         return _num(working.get(field, 0), f"form_1040.{field}")

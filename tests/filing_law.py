@@ -104,6 +104,8 @@ def write_synthetic_filing_inputs(workspace) -> None:
     worksheet.write_text('{"review": "Synthetic worksheet fixtures"}', encoding="utf-8")
     sources = ["result.json", "taxpayer_profile.json", law_name]
     for item_id in material_evidence._required_filing_inputs(result, profile, law):
+        if item_id == material_evidence.FORM_8962_ITEM:
+            continue  # bound to the ledger and each Form 1095-A, so its tests record it
         method = None
         if item_id == material_evidence.DEDUCTION_ITEM:
             if (result.get("schedule_a") or {}).get("use_itemized") is True:

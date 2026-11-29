@@ -76,6 +76,8 @@ _FEDERAL_SEQUENCE = {
     "form_8889_hsa": ("Form 8889 (Health Savings Accounts)", "52"),
     "form_8995_qbi": ("Form 8995 (QBI Deduction)", "55"),
     "form_8959_additional_medicare": ("Form 8959 (Additional Medicare Tax)", "71"),
+    # TY2025 and TY2026 forms both print Attachment Sequence No. 73.
+    "form_8962": ("Form 8962 (Premium Tax Credit)", "73"),
 }
 
 # From the state registry (W10): it listed California alone, so a New York
@@ -479,6 +481,12 @@ def attachment_checklist(result: dict, *, tax_law: dict | None = None) -> list:
     for owner, detail in (business_tax.get("by_owner") or {}).items():
         if detail.get("approved_form_4361") and not detail.get("line_12_se_tax"):
             lines.append(f"Schedule 2 line 4: report the approved Form 4361 exception for the {owner} where applicable. Retain the IRS approval.")
+
+    if _section_present(result, "form_8962"):
+        lines.append(
+            "Form 8962: complete the covered-year form from the reviewed form_8962 lines and attach it "
+            "to Form 1040. Do NOT attach Form 1095-A: keep each one, and any CORRECTED one, with the "
+            "return records. Line 25 is the total of their column C (line 33C).")
 
     if _section_present(result, "form_8949"):
         lines.append(

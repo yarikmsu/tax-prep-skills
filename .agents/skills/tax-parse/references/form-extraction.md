@@ -118,3 +118,26 @@ ledger row in step 6.5 explains held-vs-sold and the per-FILE record rule.
 ### HSA (1099-SA + 5498-SA)
 1099-SA: Boxes 1 (distributions), 2 (earnings on excess), 3 (distribution code)
 5498-SA: Boxes 1 (contributions), 2 (employer contributions)
+
+### Form 1095-A (Health Insurance Marketplace Statement)
+One form per Marketplace policy; Form 8962 reads every one in the tax family.
+Must capture: line 2 (policy number, for a Part IV allocation only), lines
+10-11 (policy dates), Part II lines 16-20 coverage start and end months, and
+Part III lines 21-33 columns A (enrollment premium), B (second lowest cost
+silver plan premium) and C (advance payment of the premium tax credit), every
+month and the line 33 annual totals.
+- The ledger records `advance_premium_tax_credit` = line 33 column C, the
+  annual advance payments; 0 when column C is blank. Check it against the sum
+  of lines 21-32 column C and re-read a form whose total does not match.
+- "VOID" checked: the form was sent in error. Record it as a skip with that
+  reason, and do not use it or the form it voids (Form 8962 instructions).
+- "CORRECTED" checked: use it, and record the original it replaces as a skip
+  ("superseded by a corrected Form 1095-A").
+- A form issued to someone outside the tax family (an adult child the filer
+  told the Marketplace would not be a dependent) belongs to that person's
+  return: skip it with the reason.
+- Part I lines 5 and 8 and Part II column B are SSNs, and lines 6 and 9 and
+  Part II column C dates of birth. Never extract them, even into an
+  intermediate file (AGENTS.md §1): a first name and the coverage months
+  identify a covered individual in the summary.
+- Form 1095-A is never attached to the return; the worked Form 8962 is.

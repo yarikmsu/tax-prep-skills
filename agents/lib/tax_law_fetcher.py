@@ -1639,6 +1639,8 @@ def check_freshness(year: int, workspace: str = ".") -> dict:
                     continue
                 if path == "federal.charitable_substantiation" and v is None:
                     continue  # Applicable filing law requires these for current itemized gifts.
+                if path == "federal.premium_tax_credit" and v is None:
+                    continue  # The return builder and filing law require it for a Form 8962 repayment.
                 # federal.schedule_1a is OPT-IN per taxpayer (tips/overtime/
                 # car-loan/senior) — a null block is the DEFAULT, not a gap.
                 # compute_schedule_1a hard-errors at the point of use when a
@@ -2586,7 +2588,8 @@ def _check_against(dotted: str, ref, value, *, top: bool = True,
         if pattern.match(dotted) and not isinstance(ref, dict):
             _check_table(kind, dotted, value, writing=strict, year=year)
             return
-    if re.fullmatch(r"retirement_conformity\.[A-Z]{2}\.(employee_401k|traditional_ira|hsa)", dotted):
+    if (re.fullmatch(r"retirement_conformity\.[A-Z]{2}\.(employee_401k|traditional_ira|hsa)", dotted)
+            or dotted == "federal.premium_tax_credit.repayment_limitation_applies"):
         if type(value) is not bool:
             raise TaxLawSetError(f"{dotted}: expected true or false")
         return
@@ -2651,7 +2654,10 @@ def cache_schema(data: dict, year: int, *, requested_federal_block: str = "") ->
     federal = data.get("federal")
     present = federal.keys() if isinstance(federal, dict) else ()
     optional = {"tax_table": {"max_taxable_income": None, "row_segments": [], "pinned_rows": []},
-                "charitable_substantiation": dict.fromkeys(SUBSTANTIATION_LIMITS)}
+                "charitable_substantiation": dict.fromkeys(SUBSTANTIATION_LIMITS),
+                # AA120: whether the covered year's Form 8962 limits an excess
+                # advance credit repayment (Table 5, line 28). True or false.
+                "premium_tax_credit": {"repayment_limitation_applies": None}}
     for key, block in optional.items():
         if key in present or key == requested_federal_block:
             seed["federal"][key] = block

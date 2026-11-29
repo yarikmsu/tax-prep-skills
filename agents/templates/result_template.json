@@ -78,7 +78,7 @@
     "line_15_taxable_income": 0,
     "line_16_tax": 0,
     "line_17_schedule2_part1": 0,
-    "_note_line_17": "Form 1040 line 17 = Schedule 2 Part I. Line 1 is the Form 6251 AMT; line 2 is excess advance premium tax credit, which the capability gate BLOCKS, so in practice this is form_6251.amt. It has to be a FIELD: line 18 = 16 + 17 is the base the CTC Credit Limit Worksheet and line 22 both read, and with no line 17 an AMT filer's line 22 and line 24 were the regular tax alone \u2014 the AMT dropped off the return entirely, understating total tax for exactly the ISO exerciser Form 6251 is included for. Derived by agents/lib/return_builder.py; do not type it.",
+    "_note_line_17": "Form 1040 line 17 = Schedule 2 Part I (line 3): line 1z additions to tax, of which line 1a is the Form 8962 excess advance premium tax credit repayment from the form_8962 section, plus line 2, the Form 6251 AMT. So this is form_6251.amt plus that repayment. It has to be a FIELD: line 18 = 16 + 17 is the base the CTC Credit Limit Worksheet and line 22 both read, and with no line 17 an AMT filer's line 22 and line 24 were the regular tax alone \u2014 the AMT dropped off the return entirely, understating total tax for exactly the ISO exerciser Form 6251 is included for. Derived by agents/lib/return_builder.py; do not type it.",
     "line_18_tax_plus_schedule2": 0,
     "line_19_ctc": 0,
     "line_20_schedule3_line8": 0,
@@ -105,7 +105,7 @@
     "schedule_3_line_10_joint_4868": null,
     "schedule_3_line_10_allocation_confirmed": null,
     "schedule_3_line_11_excess_ss": 0,
-    "_note_excess_ss": "Schedule 3 line 11: per-person compute_excess_ss_withholding() excess_credit sum (multi-employer over the wage base). Flows into line_31_schedule3_part2 -> line_33. Persisted here so /tax-generate and /tax-verify can audit the refundable payment instead of it silently folding into line 33.",
+    "_note_excess_ss": "Schedule 3 line 11: per-person compute_excess_ss_withholding() excess_credit sum (multi-employer over the wage base). Flows into line_31_schedule3_part2 -> line_33, beside Schedule 3 line 9, the form_8962 line 26 net premium tax credit, which line 31 must hold too. Persisted here so /tax-generate and /tax-verify can audit the refundable payment instead of it silently folding into line 33.",
     "line_33_total_payments": 0,
     "line_34_overpayment": 0,
     "line_35a_refund": 0,
@@ -978,6 +978,18 @@
     "nonrefundable_credit_schedule3_line3": 0,
     "no_refundable_aotc_checkbox": false,
     "notes": []
+  },
+
+  "form_8962": {
+    "_include_if": "the capability gate requires Form 8962: flags.has_advance_premium_credit or flags.claims_premium_tax_credit is true, or a Marketplace filer left either unanswered",
+    "_note": "The REVIEWED Form 8962 (not computed): copy Part II and III from the worked covered-year form, every line in dollars and cents. Line 25 is the total of each Form 1095-A's column C (line 33C), never below the ledger's advance_premium_tax_credit total. Lines 26 and 27 are line 24 less 25 and 25 less 24, each 0 when the form says to skip it. Line 28 is the covered year's Table 5 amount, or null when it is blank (line 5 at 400 or more); line 29 is the smaller of 27 and 28, or 27 when 28 is blank, and 0 with 28 null when line 27 is 0. A year with no repayment limitation (federal.premium_tax_credit.repayment_limitation_applies false; TY2026 reserves lines 28 and 29) records both as null, and line 27 is the repayment. agents/lib/return_builder.py refuses any other figure, puts line 26 inside Form 1040 line 31 (Schedule 3 line 9) and the repayment into line 17 (Schedule 2 line 1a). Record input.form_8962 with the worked form and each Form 1095-A. Leave every line null until the form is worked: null lines read as no Form 8962, never as zeros.",
+    "tax_year": null,
+    "line_24_total_ptc": null,
+    "line_25_advance_ptc": null,
+    "line_26_net_ptc": null,
+    "line_27_excess_advance_ptc": null,
+    "line_28_repayment_limitation": null,
+    "line_29_excess_advance_ptc_repayment": null
   },
 
   "form_8606": {

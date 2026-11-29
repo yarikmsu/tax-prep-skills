@@ -300,6 +300,9 @@ Record these outcomes when the corresponding worksheets apply:
 - `input.schedule_d_tax_worksheet` for special-rate gains: `computed` when the
   builder priced the worksheet, `reviewed` otherwise (Step 6 in
   `references/tax-and-credits.md`).
+- `input.form_8962` for a Form 8962: `reviewed`, with `parse_ledger.json`,
+  every parsed Form 1095-A and the worked form as inputs (Step 9 in
+  `references/tax-and-credits.md`).
 
 Use `computed`, `reviewed`, or `not_applicable` after completing the work.
 Keep an unresolved outcome `open`. Record a worked zero with the same inputs
@@ -313,8 +316,9 @@ records the digest of `material_evidence.json` before final export.
 The capability gate registers Form 8962 when advance credit was paid or the
 credit is claimed, or when a Marketplace filer left either question
 unanswered; two noes register nothing. An acknowledgment permits continuing
-the computation for a draft. Final export requires a completed filing route
-for the form, which is unavailable here.
+the computation for a draft. The engine does not compute Form 8962: final
+export requires the worked form in `form_8962`, passing the builder's checks,
+and a current `input.form_8962` review, which closes the form item.
 Manual-worksheet findings continue to carry their existing instructions.
 
 ### Step 12.7: Parse-to-return tie-out (HARD GATE)

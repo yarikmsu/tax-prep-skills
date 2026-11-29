@@ -135,6 +135,7 @@ _DOCUMENT_EXTENSIONS = {".pdf", ".xlsx", ".xls", ".csv"}
 # the 28% Rate Gain Worksheet's line 1 nets the two.
 COLLECTIBLES_GAIN = "collectibles_long_term_gain"
 _SIGNED_CATEGORIES = {"ss_benefits", COLLECTIBLES_GAIN}
+ADVANCE_PTC = "advance_premium_tax_credit"
 
 # Categories captured for cross-checks but not sum-tied to a single line
 # (Box 3/5 wages never land on the return; SDI feeds the CA credit inputs;
@@ -305,11 +306,15 @@ CATEGORY_TARGETS = {
     "city_withholding_yonkers": ("new_york_it201", ["refundable_credits_and_payments.line_74_yonkers_withholding"]),
     "state_withholding_nc": ("north_carolina_d400",
                              ["line_20a_withholding", "line_20b_spouse_withholding"]),
+    # AA120: each Form 1095-A's column C annual total (line 33C) → the reviewed
+    # Form 8962 line 25. AT-LEAST: an advance payment left off line 25 is a
+    # repayment left off Schedule 2, the refund-raising direction.
+    ADVANCE_PTC: ("form_8962", ["line_25_advance_ptc"]),
 }
 
 # Categories where the return may legitimately report MORE than the ledger
 # (cash receipts without a 1099); only ledger > result fails (under-report).
-_AT_LEAST_CATEGORIES = {"self_employment_gross"}
+_AT_LEAST_CATEGORIES = {"self_employment_gross", ADVANCE_PTC}
 
 # AA59: categories the ledger records only so the gate can refuse them, each an
 # amount a return this toolkit computes owes but has no line for. Dropped, a
@@ -746,6 +751,15 @@ def _w2_form(form_type: str) -> "re.Match | None":
 
 def _is_w2(form_type: str, boxes: dict) -> bool:
     return _w2_form(form_type) is not None or any(category in boxes for category in _W2_SIGNALS)
+
+
+_FORM_1095A = re.compile(r"1095-?A(?![0-9A-Z])")
+
+
+def is_form_1095a(record: "LedgerRecord") -> bool:
+    """A Form 1095-A record, by its form type or its column C category."""
+    return (_FORM_1095A.search(record.form_type.upper()) is not None
+            or any(category == ADVANCE_PTC for category, _ in record.key_boxes))
 
 
 def _is_w2c(form_type: str) -> bool:
@@ -3559,6 +3573,10 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
             section_name = _category_target(result, cat)[0]
             if isinstance(result.get(section_name), dict):
                 unverifiable.append(cat)
+            elif cat == ADVANCE_PTC and sums[cat] == 0:
+                # No advance credit was paid: Form 8962 is required only if the
+                # credit is claimed, which the capability gate holds.
+                pass
             else:
                 missing_targets.append(
                     f"{cat} (ledger total {round(sums[cat], 2):,.2f}) — no "
@@ -3575,6 +3593,13 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
             category=cat, ledger_total=round(sums[cat], 2),
             result_total=round(result_total, 2), delta=delta,
             ok=ok, advisory=cat in _ADVISORY_MISMATCH_CATEGORIES))
+
+    for rec in ledger:
+        if rec.skipped is None and is_form_1095a(rec) and ADVANCE_PTC not in dict(rec.key_boxes):
+            missing_targets.append(
+                f"{redact(rec.doc_id)}: a Form 1095-A records {ADVANCE_PTC}, its column C "
+                "annual total (line 33C), 0 when column C is blank; without it Form 8962 "
+                "line 25 is checked against nothing")
 
     from agents.lib.tax_computations.federal.ira_basis import tie_individual_8606
     try:

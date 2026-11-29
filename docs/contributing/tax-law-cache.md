@@ -30,6 +30,13 @@ map goes stale in a way the schema cannot.
   Required for current-year itemized gifts. The acknowledgment threshold is
   inclusive. Form 8283 and qualified appraisal requirements use amounts over
   their thresholds, subject to the applicable instructions.
+- `federal.premium_tax_credit.repayment_limitation_applies` — opt-in, added by
+  `cache_schema` like `tax_table`, never seeded. A boolean from the covered
+  year's Form 8962 instructions: `true` where line 28 limits an excess advance
+  credit repayment to Table 5 (TY2025), `false` where the limit does not apply
+  (repealed for tax years beginning after 2025; the TY2026 form reserves lines
+  28 and 29). The return builder and the filing-law gate require it when
+  Form 8962 line 27 is positive.
 - `federal.irmaa.tiers.<single|mfj|mfs>` — a list of
   `{magi_threshold, annual_surcharge_per_person}`, each threshold the figure
   CMS prints. A tier applies ABOVE it, and from 2019 the top tier AT it

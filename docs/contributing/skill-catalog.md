@@ -67,7 +67,8 @@ with the decision recorded in `answers.md`): rental Schedule E outside the
 reviewed residential path (`rental_income`; TY2025 direct U.S. long-term
 buildings/structural improvements are computed for CA and no-income-tax
 resident regimes with required basis/at-risk and related-form review), Form
-8962 when advance credit was paid or the credit is claimed (`marketplace_insurance`),
+8962 when advance credit was paid or the credit is claimed (`marketplace_insurance`;
+acknowledged, it is a draft until the reviewed form is recorded),
 part-year residency (`part_year_residency`), a move
 abroad (`move_abroad`), residency in a US territory (`territory_resident`), residency
 in a second state (`statutory_residency_second_state`), income sourced to another state
@@ -182,8 +183,13 @@ filer with `has_marketplace_insurance` left either unanswered: absence is not
 noes need no Form 8962, and the package can be final. Either yes counts
 whatever the coverage answer, since someone else can enroll a member of the tax
 family. A non-boolean answer is refused. The generic writer reserves
-required-form ids for their filing workflows. Completing Form 8962 will require
-its checked return entries and attachment under AA120 step 2.
+required-form ids for their filing workflows. Form 8962's workflow is the
+reviewed route of AA120 step 2: the worked form in `form_8962`, held by
+`return_builder` to its line 26, 27 and 29 arithmetic and the covered year's
+fetched repayment rule, carried into Form 1040 lines 17 and 31, and line 25
+tied at least to the Forms 1095-A by the tie-out. The item closes when
+`input.form_8962` is reviewed with the ledger, each Form 1095-A and the worked
+form, and none of them has changed.
 Existing manual-worksheet advice remains part of the limitations manifest.
 
 The tie-out derives separate evidence items for W-2 boxes 1 and 2 from the

@@ -32,6 +32,10 @@ PERSONAL_1099K_ITEM = "input.1099k_personal_routing"
 BUSINESS_OVERLAP_ITEM = "input.business_receipt_overlap"
 EXCESS_SS_EMPLOYERS_ITEM = "input.excess_ss_employers"
 SCHEDULE_D_WORKSHEET_ITEM = "input.schedule_d_tax_worksheet"
+FORM_8962_ITEM = "input.form_8962"
+# A required form with a reviewed route closes when its route item is
+# reviewed and current; `filing_input_issues` holds that item to the form.
+FORM_ROUTES = {"form.marketplace_insurance": FORM_8962_ITEM}
 DEDUCTION_METHODS = ("standard", "itemized", "standard_worksheet")
 _FILING_INPUT_LABELS = {
     DEDUCTION_ITEM: "Form 1040 line 12 deduction election",
@@ -41,6 +45,7 @@ _FILING_INPUT_LABELS = {
     BUSINESS_OVERLAP_ITEM: "Overlapping business receipt evidence",
     EXCESS_SS_EMPLOYERS_ITEM: "Schedule 3 line 11 employer identity",
     SCHEDULE_D_WORKSHEET_ITEM: "Schedule D Tax Worksheet for Form 1040 line 16",
+    FORM_8962_ITEM: "Form 8962 premium tax credit and each Form 1095-A it reads",
     "input.nonrefundable_credits": "Form 1040 lines 19–20 nonrefundable credit worksheets",
     "input.amt": "Form 6251 alternative minimum tax worksheet",
     "input.other_taxes": "Schedule 2 Part II other-tax worksheets",
@@ -158,9 +163,28 @@ def sync_group(workspace: Path, prefix: str, replacements: dict) -> None:
         _write(workspace, updated)
 
 
+def _sources_unchanged(workspace: Path, item: dict) -> bool:
+    for name, previous in item["inputs"].items():
+        try:
+            path = _dependency(workspace, name)
+            if not (path.is_file() and receipt._file_digest(path) == previous):
+                return False
+        except (OSError, RolloverError, MaterialEvidenceError, receipt.ReceiptError):
+            return False
+    return True
+
+
+def _route_closed(workspace: Path, item: dict | None) -> bool:
+    return (isinstance(item, dict) and item.get("outcome") == "reviewed"
+            and bool(item.get("inputs")) and _sources_unchanged(workspace, item))
+
+
 def open_items(workspace: Path, items: dict, required: dict[str, str]) -> list[str]:
-    """Report open or stale items, including required forms absent from the file."""
-    reasons = [f"Open material item: {label}." for label in required.values()]
+    """Report open or stale items, including required forms absent from the file.
+
+    A required form stays open unless its reviewed route item is current."""
+    reasons = [f"Open material item: {label}." for item_id, label in required.items()
+               if not _route_closed(workspace, items.get(FORM_ROUTES.get(item_id, "")))]
     for item_id, item in sorted(items.items()):
         if item_id in required:
             continue
@@ -168,15 +192,8 @@ def open_items(workspace: Path, items: dict, required: dict[str, str]) -> list[s
         if item["outcome"] == "open":
             reasons.append(f"Open material item: {label}.")
             continue
-        for name, previous in item["inputs"].items():
-            try:
-                path = _dependency(workspace, name)
-                unchanged = path.is_file() and receipt._file_digest(path) == previous
-            except (OSError, RolloverError, MaterialEvidenceError, receipt.ReceiptError):
-                unchanged = False
-            if not unchanged:
-                reasons.append(f"Open material item: {label}. A source changed or is missing.")
-                break
+        if not _sources_unchanged(workspace, item):
+            reasons.append(f"Open material item: {label}. A source changed or is missing.")
     return reasons
 
 
@@ -201,6 +218,7 @@ def _required_filing_inputs(result: dict, profile: dict, law: dict | None = None
                             ledger: list | None = None) -> dict[str, bool]:
     """Applicable inputs, with True when a positive amount is already claimed
     or the return's own inputs make the item apply."""
+    from agents.lib.return_builder import schedule_2_line_1a
     from agents.lib.tax_law_fetcher import _get_path
     from agents.lib.tie_out import filing_medicare_wages, has_rrta_tier1_withholding, has_special_rate_gains
     from agents.lib.yoy_diff import _section_present
@@ -211,6 +229,8 @@ def _required_filing_inputs(result: dict, profile: dict, law: dict | None = None
     required = {DEDUCTION_ITEM: True}
     if has_special_rate_gains(ledger or [], profile):
         required[SCHEDULE_D_WORKSHEET_ITEM] = True
+    if _form_8962_required(result, profile):
+        required[FORM_8962_ITEM] = True
 
     def flags_set(*names):
         return any(flags.get(name) is True for name in names)
@@ -226,7 +246,10 @@ def _required_filing_inputs(result: dict, profile: dict, law: dict | None = None
     if credits or amt_credit or profile.get("dependents") or result.get("dependents") or flags_set(
             "has_dependent_care", "has_education_expenses", "has_foreign_tax_paid", "has_energy_credits", "has_ev_purchase"):
         required["input.nonrefundable_credits"] = credits
-    amt = positive_lines("line_17_schedule2_part1")
+    # Line 17 also holds the Form 8962 repayment (Schedule 2 line 1a), which
+    # is not an AMT; an unreadable Form 8962 leaves the whole line to review.
+    amt = positive_lines("line_17_schedule2_part1") and _positive(
+        round(form["line_17_schedule2_part1"] - schedule_2_line_1a(result, law), 2))
     if amt or amt_credit or flags_set("has_iso_exercise") or (result.get("schedule_a") or {}).get("use_itemized") is True or _section_present(result, "form_6251"):
         required["input.amt"] = amt
     se_total = (result.get("schedule_se") or {}).get("schedule_2_line_4_se_tax")
@@ -279,6 +302,42 @@ def _required_filing_inputs(result: dict, profile: dict, law: dict | None = None
     if (result.get("form_1116_ftc") or {}).get("method") == "form_1116":
         required[FORM_1116_ITEM] = True
     return required
+
+
+def _form_8962_required(result: dict, profile: dict) -> bool:
+    """The capability gate requires the form, or the return carries one."""
+    from agents.lib import capabilities
+    from agents.lib.yoy_diff import _section_present
+
+    try:
+        required = "form.marketplace_insurance" in capabilities.required_form_items(profile)
+    except capabilities.CapabilityError:
+        required = True
+    return required or _section_present(result, "form_8962")
+
+
+def _form_8962_problem(result: dict, law: dict, ledger: list | None, inputs: dict, bound: set,
+                       outcome: str) -> str:
+    """The worked form, checked on the captured result and law, and bound to
+    every Form 1095-A it reads and to itself."""
+    from agents.lib.return_builder import ReturnBuilderError, premium_tax_credit
+    from agents.lib.tie_out import is_form_1095a
+
+    if outcome != "reviewed":
+        return "Record the worked Form 8962 as reviewed: the engine does not compute it."
+    try:
+        if premium_tax_credit(result, law) is None:
+            return "Record the worked Form 8962 in result.json form_8962."
+    except ReturnBuilderError as exc:
+        return redact(str(exc))
+    forms = {record.file for record in ledger or [] if record.skipped is None and is_form_1095a(record)}
+    if not forms:
+        return "Record each Form 1095-A the form reads in the parse ledger."
+    if not forms <= inputs.keys():
+        return "Attach each Form 1095-A in the parse ledger as a source."
+    if not inputs.keys() - bound - forms:
+        return "Attach the worked Form 8962 as a source."
+    return ""
 
 
 def _deduction_facts(profile: dict, key: str) -> tuple[bool, bool]:
@@ -361,8 +420,10 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
                 reasons.append(f"{prefix} The return still reports an applicable amount or election.")
                 continue
             # The worksheet reads box 2b and 2d amounts the return does not
-            # restate, so a re-read source changes only the ledger.
-            bound = mandatory | ({"parse_ledger.json"} if item_id == SCHEDULE_D_WORKSHEET_ITEM else set())
+            # restate, so a re-read source changes only the ledger; the
+            # Form 8962 reads each Form 1095-A's column C total there.
+            bound = mandatory | ({"parse_ledger.json"} if item_id in (SCHEDULE_D_WORKSHEET_ITEM, FORM_8962_ITEM)
+                                 else set())
             if not bound <= inputs.keys() or any(not captured.get(name) or
                     inputs[name] != receipt._sha256(captured[name] or b"") for name in bound):
                 ledger_note = " or parse ledger" if "parse_ledger.json" in bound else ""
@@ -377,6 +438,11 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
                 if detail:
                     reasons.append(f"{prefix} {detail}")
                     continue
+            if item_id == FORM_8962_ITEM:
+                detail = _form_8962_problem(result, law, ledger, inputs, bound, outcome)
+                if detail:
+                    reasons.append(f"{prefix} {detail}")
+                continue
             if item_id == DEDUCTION_ITEM:
                 detail = _deduction_problem(result, profile, law, method)
                 if detail:

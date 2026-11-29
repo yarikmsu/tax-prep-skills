@@ -6,7 +6,7 @@ income is final.
 ## Contents
 
 - [Step 6: Compute Tax (Form 1040 Line 16)](#step-6-compute-tax-form-1040-line-16)
-- [Step 6.5: AMT (Form 6251 → Schedule 2 line 1 → 1040 line 17)](#step-65-amt-form-6251-schedule-2-line-1-1040-line-17)
+- [Step 6.5: AMT (Form 6251 → Schedule 2 line 2 → 1040 line 17)](#step-65-amt-form-6251-schedule-2-line-2-1040-line-17)
 - [Step 7: Compute Credits (Form 1040 Lines 19-21)](#step-7-compute-credits-form-1040-lines-19-21)
 - [Step 8: Compute Other Taxes (Form 1040 Line 23)](#step-8-compute-other-taxes-form-1040-line-23)
 - [Step 9: Compute Payments and Result (Form 1040 Lines 25-37)](#step-9-compute-payments-and-result-form-1040-lines-25-37)
@@ -209,7 +209,7 @@ FAILS** unless, when `total_1291_addon` is nonzero: `total_1291_addon` == Σ fun
 (All §1291 figures are ≥ 0; a NEGATIVE or non-finite amount is malformed and also
 FAILS — a loss disposition is a Schedule D capital loss, not a §1291 entry.)
 
-### Step 6.5: AMT (Form 6251 → Schedule 2 line 1 → 1040 line 17)
+### Step 6.5: AMT (Form 6251 → Schedule 2 line 2 → 1040 line 17)
 
 Run `compute_form_6251()` **whenever the return itemizes, or ANY addback
 input is nonzero** (`has_iso_exercise`, private-activity-bond interest, a
@@ -256,13 +256,16 @@ $250-450K band):
   AMT — pass the amount claimed so it's added back to AMTI.
 - Pass `qualified_dividends`/`net_ltcg` + the capital_gains_rates limits so
   Part III taxes them at 0/15/20 inside AMT.
-- **Routing:** `amt` → Schedule 2 line 1 → 1040 **line 17** (tax BEFORE
-  credits), NOT line 23. This matters downstream: the CTC Credit Limit
-  Worksheet A base in Step 7 is line 18 = line 16 + Schedule 2 line 1 —
+- **Routing:** `amt` → Schedule 2 line 2 → line 3 → 1040 **line 17** (tax
+  BEFORE credits), NOT line 23. Schedule 2 line 3 also adds line 1z, whose
+  line 1a is a Form 8962 excess advance credit repayment (Step 9). This
+  matters downstream: the CTC Credit Limit
+  Worksheet A base in Step 7 is line 18 = line 16 + line 17 —
   omitting the AMT from it under-allows nonrefundable CTC and spills the
   difference into refundable ACTC. **`form_1040.line_17_schedule2_part1` and
-  `line_18_tax_plus_schedule2` are DERIVED** from `form_6251.amt`: write the
-  AMT into `form_6251` and let `return_builder` place it. Until this slice the
+  `line_18_tax_plus_schedule2` are DERIVED** from `form_6251.amt` and the
+  `form_8962` repayment: write the AMT into `form_6251` and let
+  `return_builder` place it. Until this slice the
   1040 had no line 17 field at all, so an AMT filer's line 22 and line 24 were
   the regular tax alone and the AMT never reached total tax. Copy the result into the `form_6251`
   section. **CA AMT is now computed** — a CA ISO exerciser's Schedule P (540)
@@ -296,8 +299,8 @@ Pass the full Schedule 8812 inputs, not just the child count:
   relatives) each earn the $500 nonrefundable ODC; the phase-out reduces the
   COMBINED CTC+ODC.
 - `tax_liability` — the **Credit Limit Worksheet A amount**, NOT raw line 18:
-  line 18 tax (= line 16 **+ Schedule 2 line 1 AMT** from Step 6.5 — the AMT
-  is part of the pre-credit base) MINUS the nonrefundable credits claimed
+  line 18 tax (= line 16 **+ line 17**, the Step 6.5 AMT plus any Form 8962
+  repayment — both are part of the pre-credit base) MINUS the nonrefundable credits claimed
   before the CTC (Schedule 3 part I — FTC, dependent care, education,
   residential energy, etc.). Passing raw line 18 lets the CTC consume tax
   already used by earlier credits, overstating line 19 and suppressing the
@@ -558,8 +561,9 @@ Line 28: `compute_child_tax_credit()`'s `refundable_actc` — write it to
 Line 29: refundable AOTC (Form 8863 line 8)
 Line 31: Schedule 3 Part II total. Excess social security withholding is INSIDE
          it — record the audit figure in `schedule_3_line_11_excess_ss` AND
-         include it in line 31. The builder refuses an excess larger than the
-         total it belongs to.
+         include it in line 31. So is line 9, the Form 8962 net premium tax
+         credit (`form_8962.line_26_net_ptc`). The builder refuses a line 31
+         below lines 9, 10 and 11 together.
 Line 26: DERIVED — reviewed federal estimates plus any applied prior-year
          overpayment. See Step 9.5 for the shared payment records.
 Line 33: DERIVED — total payments = 25d + 26 + 27 + 28 + 29 + 31
@@ -575,6 +579,39 @@ Line 37: DERIVED — amount owed = max(0, 24 + 38 - 33). The line 38 penalty IS
 Line 38: estimated-tax penalty (Step 9.5). Reviewed federal payments feed
          Form 2210 and the builder writes line 38 before computing settlement.
 ```
+
+**Premium tax credit (Form 8962 → Schedule 3 line 9 or Schedule 2 line 1a):**
+the engine does NOT compute Form 8962; it records the worked one. When the
+capability gate registers it (`has_advance_premium_credit` or
+`claims_premium_tax_credit`), work the covered-year form from every Form 1095-A
+and copy Part II and III into `form_8962`, each line in dollars and cents, and
+`tax_year`. The builder refuses anything else (TY2025 Form 8962 and its
+instructions):
+
+- Line 25 is the total of each Form 1095-A's column C (line 33C). The tie-out
+  refuses it below the ledger's `advance_premium_tax_credit` total: an advance
+  payment left off is a repayment left off. A Part IV allocation that moves
+  part of a shared policy to another taxpayer cannot be recorded here.
+- Line 26 = max(0, 24 - 25), the net credit. It goes on Schedule 3 line 9:
+  include it in `line_31_schedule3_part2`.
+- Line 27 = max(0, 25 - 24). When it is positive, the covered year decides the
+  rest, from `federal.premium_tax_credit.repayment_limitation_applies`
+  (`/tax-setup` fetches it):
+  - `true` (TY2025): line 28 is the Table 5 amount for line 5 and the filing
+    status, or null when line 5 is 400 or more (line 28 blank); line 29 is the
+    smaller of 27 and 28, or 27 when 28 is blank. A self-employed health
+    insurance deduction or an individual not lawfully present changes line 28
+    (Pub. 974).
+  - `false` (TY2026: the limitation is repealed and the draft form reserves
+    lines 28 and 29): both null, and line 27 is the repayment.
+- With line 27 at 0, line 28 is null and line 29 is 0.
+
+The repayment reaches Schedule 2 line 1a and line 17 through the builder;
+never type it into line 17. Record `input.form_8962` as `reviewed` with the
+result, profile, law cache, `parse_ledger.json`, each parsed Form 1095-A and
+the worked form (owner-only under `reviews/`). That closes the required form
+item; an edited result or a re-read Form 1095-A reopens it. The package lists
+Form 8962 (sequence 73); Form 1095-A is kept, never attached.
 
 **Excess Social Security withholding (Schedule 3 line 11 → line 31):** Run
 `compute_excess_ss_withholding()` for **EVERY person with at least one W-2** —
