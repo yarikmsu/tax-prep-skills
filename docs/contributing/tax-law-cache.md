@@ -42,7 +42,9 @@ map goes stale in a way the schema cannot.
   other filing status, lowest household-income band first, whole dollars and
   strictly increasing (TY2025: 375/975/1,625 and 750/1,950/3,250). Indexed.
   Required, the filer's column only, where the limitation applies and line 27
-  is positive; line 28 must then be one of them or blank.
+  is positive. Line 28 is then line 5's band amount in that column, blank at
+  400 and over; a higher amount or a blank inside a band passes only with
+  `form_8962.line_28_pub_974_reason`, and a lower one never.
 - `federal.premium_tax_credit.poverty_lines.{contiguous,alaska,hawaii}.{rows,each_additional}`
   — opt-in in the same block. Tables 1-1 to 1-3 of the covered year's Form 8962
   instructions (TY2025 prints the 2024 poverty lines): eight whole-dollar rows

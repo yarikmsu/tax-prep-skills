@@ -717,9 +717,22 @@ _POVERTY_REGIONS = {"AK": "alaska", "HI": "hawaii"}  # every other state and DC:
 # The two cases the line 28 instructions send to Pub. 974, either of which
 # can give a limitation above Table 5's (never below it).
 PUB_974_REASONS = ("self_employed_health_insurance", "not_lawfully_present")
-# A worked form may be rounded to whole dollars (Form 1040 instructions); the
-# Part I identities allow the half dollar that rounding can move a line.
-_WHOLE_DOLLAR = 0.5
+
+
+
+def _whole_dollars(amount: float) -> float:
+    """The Form 1040 instructions' rounding: "drop amounts under 50 cents and
+    increase amounts from 50 to 99 cents to the next dollar" (half up)."""
+    return float(math.floor(round(amount, 2) + 0.5))
+
+
+def _as_worked(recorded: float, exact: float) -> bool:
+    """A recorded line is the exact figure to the cent, or that figure rounded
+    to whole dollars: "If you do round to whole dollars, you must round all
+    amounts", and "include cents when adding the amounts and round off only the
+    total". A half-dollar tolerance let line 3 or 2a sit 50 cents under a
+    band's edge, which no honest rounding of a figure at or above it does."""
+    return abs(recorded - exact) <= CENT or recorded == _whole_dollars(exact)
 
 
 @dataclass(frozen=True)
@@ -833,7 +846,7 @@ def _household_income_percentage(section: dict) -> "tuple[float, int]":
     over line 4, times 100, with "any numbers after the decimal point" dropped."""
     line_2a, line_2b = (_ptc_figure(section, line, signed=True) for line in _PTC_PART_I[:2])
     line_3, line_4 = (_ptc_figure(section, line) for line in _PTC_PART_I[2:4])
-    if abs(line_3 - max(0.0, line_2a + line_2b)) > _WHOLE_DOLLAR:
+    if not _as_worked(line_3, max(0.0, line_2a + line_2b)):
         raise Blocked(f"Form 8962 line 3 is {line_3:,.2f}, but lines 2a and 2b give "
                       f"{max(0.0, line_2a + line_2b):,.2f}: line 3 is their sum, or 0 when it is negative.")
     if line_4 <= 0:
@@ -864,6 +877,17 @@ def _poverty_line(tax_law: "dict | None", state: object, family: int) -> float:
     return float(rows[family - 1] if family <= 8 else rows[7] + (family - 8) * extra)
 
 
+def confirmed_dependents(dependents: object) -> int:
+    """The profile's real dependents: the shipped template's placeholder entry
+    (`_template_placeholder: true`) is not one. Every dependent count here
+    reads this, so a profile still carrying the placeholder neither adds a
+    California exemption nor widens Form 8962's tax family."""
+    if (not isinstance(dependents, list) or any(not isinstance(d, dict) for d in dependents)
+            or any(type(d.get("_template_placeholder", False)) is not bool for d in dependents)):
+        raise ValueError("record the confirmed dependent list and boolean template markers")
+    return sum(not d.get("_template_placeholder", False) for d in dependents)
+
+
 def _check_tax_family(section: dict, tax_law: "dict | None", filing_status: "str | None",
                       profile: "dict | None") -> None:
     """Lines 1, 2b and 4 against the return. The tax family "generally includes
@@ -873,11 +897,12 @@ def _check_tax_family(section: dict, tax_law: "dict | None", filing_status: "str
     dependents' modified AGI (Worksheet 1-2): 0 when there are none."""
     if not isinstance(profile, dict):
         raise Blocked("Form 8962 lines 1, 2b and 4 are read against the taxpayer profile.")
-    dependents = profile.get("dependents") or []
-    if not isinstance(dependents, list):
-        raise Blocked("taxpayer_profile.json dependents must be a list.")
+    try:
+        dependents = confirmed_dependents(profile.get("dependents", []))
+    except ValueError as exc:
+        raise Blocked(str(exc)) from None
     joint = _canonical_status(filing_status, "Form 8962 line 1") == "MFJ"
-    most = 1 + joint + len(dependents)
+    most = 1 + joint + dependents
     family = section.get(_PTC_PART_I[5])
     if type(family) is not int or not 1 <= family <= most:
         raise Blocked(f"Form 8962 line 1 (tax family size) must be a whole number from 1 to {most}: "
@@ -962,7 +987,7 @@ def _check_modified_agi(modified_agi: float, g: "Callable[[str], float]") -> Non
     band and a smaller repayment. Read on the DERIVED lines, after the build."""
     floor = round(g("line_11_agi") + g("line_2a_tax_exempt_interest")
                   + max(0.0, g("line_6a_social_security") - g("line_6b_taxable_ss")), 2)
-    if modified_agi < floor - _WHOLE_DOLLAR:
+    if modified_agi < floor - CENT and modified_agi != _whole_dollars(floor):
         raise Blocked(f"Form 8962 line 2a (modified AGI) is {modified_agi:,.2f}, below the "
                       f"{floor:,.2f} that Form 1040 lines 11, 2a, 6a and 6b give (Worksheet 1-1): "
                       "line 2a is AGI plus tax-exempt interest and untaxed social security, and "
@@ -2295,14 +2320,11 @@ def _ca_exemption_facts(profile: dict, status: str) -> tuple[dict, bool]:
     spouse_blind = fact("spouse_blind", eligibility) if status == "mfj" else False
     spouse_senior = fact("age_65_plus_spouse", flags) if status == "mfj" else False
     personal = (2 if status == "qss" else int(not own_claimed)) + (int(not spouse_claimed) if status == "mfj" else 0)
-    dependents = profile.get("dependents")
-    if (not isinstance(dependents, list) or any(not isinstance(d, dict) for d in dependents)
-            or any(type(d.get("_template_placeholder", False)) is not bool for d in dependents)):
-        raise ValueError("record the confirmed dependent list and boolean template markers")
+    dependents = confirmed_dependents(profile.get("dependents"))
     counts = {"personal": personal,
               "blind": int(own_blind and not own_claimed) + int(spouse_blind and not spouse_claimed),
               "senior": int(own_senior and not own_claimed) + int(spouse_senior and not spouse_claimed),
-              "dependent": sum(not d.get("_template_placeholder", False) for d in dependents)}
+              "dependent": dependents}
     return counts, own_claimed or (status == "mfj" and spouse_claimed)
 
 
@@ -2531,12 +2553,7 @@ def build_california(result: dict, tax_law: dict, ledger, profile: dict) -> dict
         if fs != "mfj" and own_claimed and fact("primary_schedule_p_child"):
             raise ValueError("Schedule P line 22's child exemption limit is not computed; prepare Form 540 "
                              "line 61 and Schedule P outside this toolkit")
-        deps = profile.get("dependents")
-        if not isinstance(deps, list) or any(not isinstance(d, dict) for d in deps):
-            raise ValueError("profile.dependents must be the confirmed dependent list")
-        if any(type(d.get("_template_placeholder", False)) is not bool for d in deps):
-            raise ValueError("dependent template markers must be booleans")
-        count = sum(not d.get("_template_placeholder", False) for d in deps)
+        count = confirmed_dependents(profile.get("dependents"))
         if ca.get("ca_preference_adjustments_confirmed") is not True:
             raise ValueError("work and confirm all Schedule P Part I adjustments, including signed reductions")
         adjustments = ca.get("schedule_ca_adjustments")

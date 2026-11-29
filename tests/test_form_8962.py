@@ -379,10 +379,39 @@ def test_line_2b_may_be_negative_only_beside_dependents():
         _ptc(_with_family(LIMITED_REPAYMENT, 1, line_2b=-500.00))
 
 
+_PLACEHOLDER = json.loads((REPO / "agents/templates/taxpayer_profile_template.json").read_text())["dependents"]
+
+
+def test_the_template_s_placeholder_dependent_is_not_a_dependent():
+    """p22: a profile still carrying the template's placeholder widened line 1
+    and freed line 2b, turning a 10,000 repayment into 975."""
+    assert _PLACEHOLDER and all(d.get("_template_placeholder") is True for d in _PLACEHOLDER)
+    placeholder = _profile("Single", dependents=_PLACEHOLDER)
+    with pytest.raises(RB.Blocked, match="line 1 \\(tax family size\\) must be a whole number from 1 to 1"):
+        _ptc(_with_family(_section(1000.00, 3500.00, 975, 975), 2), status="Single", profile=placeholder)
+    with pytest.raises(RB.Blocked, match="the profile lists no dependents: it is 0"):
+        _ptc(_with_family(_section(1000.00, 3500.00, 975, 975), 1, line_2b=-500.00), status="Single",
+             profile=placeholder)
+    real = _profile("Single", dependents=[{"name": "child"}, *_PLACEHOLDER])
+    assert _ptc(_with_family(_section(1000.00, 3500.00, 975, 975), 2, line_2b=-500.00), status="Single",
+                profile=real).repayment == 975.0
+
+
+def test_every_dependent_count_in_the_builder_shares_one_reader():
+    assert RB.confirmed_dependents([{"name": "a"}, *_PLACEHOLDER]) == 1
+    assert RB.confirmed_dependents([]) == 0
+    for bad in (None, {"a": 1}, ["x"], [{"_template_placeholder": "yes"}]):
+        with pytest.raises(ValueError, match="record the confirmed dependent list"):
+            RB.confirmed_dependents(bad)
+    source = (REPO / "agents/lib/return_builder.py").read_text()
+    assert source.count("_template_placeholder") == 3  # the reader and its docstring only
+
+
 @pytest.mark.parametrize("profile, law_edit, message", [
     ({"filing_status": "MFJ", "dependents": []}, None, "record the profile's address.state"),
     (None, "rows", "fetch federal.premium_tax_credit.poverty_lines.contiguous"),
-    ({"filing_status": "MFJ", "address": {"state": "FL"}, "dependents": {"a": 1}}, None, "dependents must be a list"),
+    ({"filing_status": "MFJ", "address": {"state": "FL"}, "dependents": {"a": 1}}, None,
+     "record the confirmed dependent list"),
 ])
 def test_line_4_needs_the_state_the_table_and_a_dependents_list(profile, law_edit, message):
     law = _law()
@@ -569,13 +598,14 @@ _INCOME = [{"wages": 40000.00}, {"tax_exempt_interest": 1500.00}, {"ss_benefits"
 
 
 @pytest.mark.parametrize("line_2a, line_5, refused", [(45000.00, 298, False), (41500.00, 275, False),
-                                                       (41499.50, 275, False), (41499.49, 275, True),
-                                                       (40000.00, 265, True)])
+                                                       (41499.99, 275, True), (41499.50, 275, True),
+                                                       (41499.00, 275, True), (40000.00, 265, True)])
 def test_line_2a_may_not_fall_below_the_return_s_agi_and_additions(tmp_path, line_2a, line_5, refused):
     """Wages 40,000 and tax-exempt interest 1,500: Worksheet 1-1 lines 1 and 2
-    put line 2a at 41,500 or more (line 3, Form 2555, is never negative), less
-    the 50 cents a whole-dollar form may round away. The builder reads the
-    DERIVED lines 11 and 2a, not the ones recorded."""
+    put line 2a at 41,500 or more (line 3, Form 2555, is never negative), to
+    the cent. 41,499.50 is no rounding of 41,500 (a whole-dollar form shows
+    41,500), and a half-dollar allowance let line 5 drop a band. The builder
+    reads the DERIVED lines 11 and 2a, not the ones recorded."""
     section = dict(LIMITED_REPAYMENT, line_2a_modified_agi=line_2a, line_3_household_income=line_2a,
                    line_5=line_5)
     if refused:
@@ -592,6 +622,65 @@ def test_the_floor_counts_untaxed_social_security(tmp_path):
                    line_5=275)
     with pytest.raises(RB.Blocked, match="below the 53,500.00"):
         _build(tmp_path, section, records=_INCOME, line_12_standard_deduction=30000)
+
+
+def test_a_whole_dollar_line_2a_rounds_its_floor_half_up(tmp_path):
+    """Form 1040 instructions: "If you do round to whole dollars, you must round
+    all amounts ... drop amounts under 50 cents and increase amounts from 50 to
+    99 cents to the next dollar." Wages 40,000.40 put the floor at 41,500.40:
+    41,500 is its rounding, 41,499 is not, and 41,500.40 to the cent passes."""
+    for line_2a, refused in ((41500.00, False), (41500.40, False), (41499.00, True), (41500.39, True)):
+        section = dict(LIMITED_REPAYMENT, line_2a_modified_agi=line_2a, line_3_household_income=line_2a,
+                       line_5=275)
+        workspace = tmp_path / str(line_2a)
+        workspace.mkdir()
+        income = [{"wages": 40000.40}, {"tax_exempt_interest": 1500.00}]
+        if refused:
+            with pytest.raises(RB.Blocked, match="line 2a \\(modified AGI\\)"):
+                _build(workspace, section, records=income, line_12_standard_deduction=30000)
+        else:
+            _build(workspace, section, records=income, line_12_standard_deduction=30000)
+
+
+def _at_the_400_percent_cliff(line_2a, line_3, line_5, line_28, line_29):
+    """p21: MFJ, a family of two (line 4 20,440: 400% is 81,760.00), AGI
+    81,760.00, line 27 10,000. The honest line 5 is 400: no limitation."""
+    section = _with_family(_section(2000.00, 12000.00, line_28, line_29, line_5=line_5), 2)
+    return dict(section, line_2a_modified_agi=line_2a, line_3_household_income=line_3, line_5=line_5)
+
+
+@pytest.mark.parametrize("line_2a, line_3, message", [
+    (81760.00, 81759.50, "line 3 is 81,759.50, but lines 2a and 2b give 81,760.00"),
+    (81759.50, 81759.50, "line 2a \\(modified AGI\\) is 81,759.50, below the 81,760.00"),
+], ids=["line-3-half-dollar-under", "line-2a-half-dollar-under"])
+def test_half_a_dollar_cannot_drop_line_5_a_band(tmp_path, line_2a, line_3, message):
+    with pytest.raises(RB.Blocked, match=message):
+        _build(tmp_path, _at_the_400_percent_cliff(line_2a, line_3, 399, 3250, 3250),
+               records=[{"taxable_interest": 81760.00}], line_12_standard_deduction=30000)
+
+
+def test_a_dollar_under_with_cents_is_refused_too(tmp_path):
+    """p21 both_one_dollar_below: AGI 81,760.49, line 2a 81,759.99, line 3 81,759.49."""
+    with pytest.raises(RB.Blocked, match="line 3 is 81,759.49, but lines 2a and 2b give 81,759.99"):
+        _build(tmp_path, _at_the_400_percent_cliff(81759.99, 81759.49, 399, 3250, 3250),
+               records=[{"taxable_interest": 81760.49}], line_12_standard_deduction=30000)
+    assert not RB._as_worked(81759.99, 81760.49)  # nor is line 2a a rounding of its floor
+
+
+def test_the_honest_400_percent_return_repays_in_full(tmp_path):
+    derived = _build(tmp_path, _at_the_400_percent_cliff(81760.00, 81760.00, 400, None, 10000),
+                     records=[{"taxable_interest": 81760.00}], line_12_standard_deduction=30000)
+    assert derived["line_17_schedule2_part1"] == 10000.0
+
+
+@pytest.mark.parametrize("recorded, exact, worked", [
+    (81760.00, 81760.00, True), (81760.00, 81759.99, True), (81759.99, 81760.00, False),
+    (81760.00, 81760.004, True),
+    (81760.00, 81759.50, True), (81759.00, 81759.49, True), (81759.50, 81760.00, False),
+    (81760.00, 81760.49, True), (81761.00, 81760.50, True), (81760.00, 81760.50, False),
+])
+def test_a_line_is_its_exact_figure_or_that_figure_rounded_half_up(recorded, exact, worked):
+    assert RB._as_worked(recorded, exact) is worked
 
 
 def test_the_floor_is_asked_only_where_table_5_is_read(tmp_path):
@@ -711,6 +800,44 @@ def test_a_void_skip_without_its_partner_for_the_same_policy_is_refused(fields):
     assert failed and len(refusals) == 2, refusals
 
 
+def _policy_v(doc_id, form_type="1095-A", **source):
+    return dict(_1095a(None, doc_id, f"documents/{doc_id}.pdf"), form_type=form_type, key_boxes={},
+                skipped="void: sent in error", source_form={"tax_year": 2025, "series_id": "policy-v", **source})
+
+
+@pytest.mark.parametrize("records", [
+    [_policy_v("void", "1095-A VOID"), _policy_v("l1"), _policy_v("l2")],
+    [_policy_v("void", "1095-A VOID"), _policy_v("l1", account_last4="1111"), _policy_v("l2", account_last4="2222")],
+    [_policy_v("v1", "1095-A VOID"), _policy_v("v2", "1095-A VOID"), _policy_v("orig")],
+], ids=["one-void-two-live", "account-on-live-only", "two-voids-one-original"])
+def test_a_void_form_pairs_one_to_one(records):
+    """p23: one VOID form excused every live form sharing its series_id."""
+    failed, refusals = _skip_refusals([*records, _1095a(3600.00, "own", "documents/own.pdf")])
+    assert failed and len(refusals) == 3, refusals
+    assert any("records share one filer, payer, source_form.tax_year and series_id" in t
+               and "account_last4" in t for t in refusals), refusals
+
+
+def test_a_void_typed_form_kept_in_the_sums_excuses_nothing():
+    """p25: a live policy typed with the printed header (VOID) and kept, beside
+    a second policy of the same series skipped as void. A VOID form is never
+    used, so the skipped form's partner must be skipped too."""
+    kept = dict(_1095a(3600.00, "a", "documents/a.pdf"),
+                form_type="1095-A Health Insurance Marketplace Statement VOID CORRECTED",
+                source_form={"tax_year": 2025, "series_id": "mkt-ident"})
+    skipped = dict(_1095a(None, "b", "documents/b.pdf"), key_boxes={}, skipped="void",
+                   source_form={"tax_year": 2025, "series_id": "mkt-ident"})
+    failed, refusals = _skip_refusals([kept, skipped])
+    assert failed and any(t.startswith("b: a skipped Form 1095-A takes") for t in refusals), refusals
+
+
+def test_policy_numbers_tell_two_policies_of_one_series_apart():
+    """With account_last4 on every form, each VOID form pairs with its own."""
+    records = [_policy_v("void-1", "1095-A VOID", account_last4="1111"), _policy_v("orig-1", account_last4="1111"),
+               _policy_v("void-2", "1095-A VOID", account_last4="2222"), _policy_v("orig-2", account_last4="2222")]
+    assert not _tie([*records, _1095a(3600.00, "own", "documents/own.pdf")], NET_CREDIT).failed
+
+
 def test_a_void_form_s_partner_must_be_a_form_1095a():
     _, void = _void_pair()
     other = dict(_1095a(None, "statement", "documents/statement.pdf"), form_type="1099-INT",
@@ -789,6 +916,23 @@ def test_a_superseded_pair_with_different_policy_numbers_is_refused():
 def test_a_superseded_skip_needs_a_form_marked_corrected(form_type):
     failed, refusals = _skip_refusals(_superseded_pair(corrected={"form_type": form_type}))
     assert failed and refusals
+
+
+@pytest.mark.parametrize("form_type, void, corrected", [
+    ("Form 1095-A CORRECTED (not VOID)", False, True), ("Form 1095-A VOID (not CORRECTED)", True, False),
+    ("1095-A (VOID box not checked)", False, False), ("1095-A CORRECTED box: empty", False, False),
+    ("1095-A Health Insurance Marketplace Statement VOID CORRECTED", True, True),
+])
+def test_a_negation_binds_only_to_the_nearest_mark(form_type, void, corrected):
+    assert (T._marked(form_type, "VOID"), T._marked(form_type, "CORRECTED")) == (void, corrected)
+
+
+def test_a_corrected_form_typed_not_void_passes_the_skip_rule():
+    """The tie-out's skip rule reads it as CORRECTED. (source_reconciliation's
+    superseded check still compares the form names letter for letter, so this
+    spelling is refused there; that check is shared with W-2s and 1099s.)"""
+    _, refusals = _skip_refusals(_superseded_pair(corrected={"form_type": "Form 1095-A CORRECTED (not VOID)"}))
+    assert refusals == []
 
 
 def test_superseded_by_another_policy_s_corrected_form_is_refused():
