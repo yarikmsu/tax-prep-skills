@@ -5341,3 +5341,26 @@ and #118's backlog edits left to this record.
   so a required form passed as not required. A text verdict beside no
   accounts, or a section that was not an object, dropped the form; both are
   refused.
+
+## AA121 — the federal Tax Table (#177)
+
+- Line 16 below the ceiling, and each table line of the QDCG and Schedule D
+  Tax Worksheets, is priced with the printed Tax Table, fetched into the opt-in
+  `federal.tax_table` block with its row segments and pinned rows; the row
+  arithmetic is shared with New York. Planning stays on exact brackets.
+- Review: all 2,062 printed TY2025 rows matched in every column. A worksheet
+  amount reached by subtraction could land a hair under a row floor and read
+  the row below, $5-$12 low; amounts are now read at the cent. A moved segment
+  boundary passed with printed pins, so each segment's first and last row must
+  be pinned. Naming the missing block in the freshness check stopped the
+  multi-year Roth plan on TY2026 caches, and was reverted.
+
+## AA120 — the advance-payment questions, first step (#178)
+
+- Two questions from every Form 1095-A, advance credit paid and the credit
+  claimed, decide whether Form 8962 is required: two noes reach a final
+  package, an unanswered one holds it, and a yes stays a draft until step 2.
+- Review: the questions followed coverage for the filer, a spouse or a
+  dependent only, but Form 8962 is also required for someone the filer told
+  the Marketplace would be in the tax family; the coverage question now names
+  them and any Form 1095-A received.

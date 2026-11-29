@@ -81,11 +81,13 @@ step 1 (#168), AA134 step 1 (#169), AA133 (#170) and AA124 steps 1-2 (#171,
 #172), each fixed in review before merge. What review left that can over-state
 a return is AA142, not yet queued.
 
-**Shipped since:** AA122 step 2 (#174) and AA134 step 2 (#175), each fixed in
-review before merge; what their reviews left joined AA142.
+**Shipped since:** AA122 step 2 (#174), AA134 step 2 (#175), AA121 (#177) and
+AA120 step 1 (#178), each fixed in review before merge; what their reviews left
+joined AA142. AA143, a line 16 the engine under-states for a filer living
+abroad, is filed and not yet queued.
 
-**Next for implementation (owner, 2026-11-27; extended 2026-11-28):** AA121;
-AA120 steps 1-2; AA127 steps 3a, 3b and 4; AA123 step 1;
+**Next for implementation (owner, 2026-11-27; extended 2026-11-28):** AA120
+step 2; AA127 steps 3a, 3b and 4; AA123 step 1;
 AA126; AA125 steps 1-2; AA117 steps 1-3; AA118 steps 1-2; AA119 steps 1-4;
 AA135 steps 1-2; AA116 steps 1-2; AA110 steps 1-3; AA111 steps 1-4 — in that
 order, each step a pull request of its own. Their entries name the code, the
@@ -120,8 +122,8 @@ Trigger and range behavior is documented in
 | **0. Before 2026-12-31: small, dated planning fixes** | **AA84** the day FTB's missing inputs publish. | Q18. TY2026 filing work cannot be used before that year's documents arrive. AA127 step 2b shipped in #158. AA84 is blocked (blocked table). |
 | **1. Filing quality on every return, before TY2026 documents arrive** | **AA142** — two faults in one W-2 pair, Tier 1 withheld below the maximum and a remittance typed as both kinds, with the investor and itemizer gaps it lists. **AA115** gains one negative case per fix. | AA141 shipped in #164-#167; AA142 is what its review and those of #168-#172 left that can over-state a filed return, not yet written to the queue standard. W-2s arrive by January 31; corrected 1099s often in March. |
 | **2. Filing quality: as FTB and the IRS publish** | **AA83** — the TY2026 Form 540. **AA80** — the TY2026 part-year return. **AA48** — the TY2026 Form 8949 boxes. **Y8** — the 2027 §6621 quarters, the 2026 exchange rates and the TY2026 state tables. | AA83 decides whether any CA resident can file a TY2026 return here. AA48 blocks every TY2026 crypto import. AA80 serves fewer filers. Since AA58, Form 2210 leaves a quarter the cache does not hold uncomputed, so Y8 is the reminder to fetch it. The blocked table dates each check. |
-| **3. Filing quality for investors and itemizers** | **AA121** — the federal Tax Table. | AA122, AA134, AA133 and AA124 shipped in #168-#175. AA121 (Q19) is a few dollars either way and reaches every filer whose ordinary income is under $100,000, investors with larger totals included. |
-| **4. Filing quality: mandatory forms with low reach** | **AA120** — the advance-payment question, then a reviewed Form 8962 on its Form 1040 path. | P0 for a filer it reaches, but no current user is known to have Marketplace coverage. Since #132 such a filer is held to a draft; what is missing is the route to a final package. It moves to tier 1 the day such a filer appears. |
+| **3. Filing quality for investors and itemizers** | — | AA122, AA134, AA133, AA124 and AA121 shipped in #168-#177. |
+| **4. Filing quality: mandatory forms with low reach** | **AA120** step 2 — a reviewed Form 8962 on its Form 1040 path. | Step 1 shipped in #178. P0 for a filer it reaches, but no current user is known to have Marketplace coverage. Since #132 such a filer is held to a draft; what is missing is the route to a final package. It moves to tier 1 the day such a filer appears. |
 | **5. After-tax outcome** | **AA127** steps 3a, 3b and 4 — the sale date the plan assumes, the effects by year, then matching in the order of sale. **AA123** step 1 — California's screened family credits; step 2, the federal EIC, waits on a replay. **AA126** — Medicare costs in the single-year ladder. **AA125** — 1099-Q intake, then the election comparison. | Q16 sets AA123's shape, and AA125's comparison reads AA123's screen. AA126 reaches filers about 63 and older. |
 | **6. Ease of use** | **AA118** — setup and the support table from one coverage source. **AA117** — one document inventory. **AA119** — one finalization command. **AA135** — evidence-based review. | AA117's Windows path defect blocks every Windows tie-out rather than passing a wrong return. |
 | **7. Parser maintenance and other states** | **AA116** — a committed masking fuzz harness, then only the rules it shows safe. **AA110** — residual identifier layouts. **AA111** — parse cost. **AA79** — TY2026 NY and NC payment forecasts. | AA110 and AA111 measure identifier protection, lost figures and false refusals together. No current user files in New York or North Carolina; AA79 is read the day those instructions publish, since the last 2026 estimate is due 2027-01-15. |
@@ -774,17 +776,11 @@ Trigger and range behavior is documented in
   all, and one with neither advance credit nor a claim never needed Form 8962.
   A return with advance credit paid and no Form 8962 is incomplete: the IRS
   holds the refund and writes for the form. Two steps, each one pull request.
-  **Step 1, ask about advance payments.** `tax-setup/references/interview.md`
-  asks only "Marketplace health insurance? (Form 1095-A)". Ask whether Form
-  1095-A column C shows advance credit and whether the filer will claim the
-  credit, as two profile flags in `taxpayer_profile_template.json` (the
-  capability flag test requires both places), and key the required form on
-  either being true. A filer with Marketplace coverage and neither reaches a
-  final package. AGENTS.md §4's sentence on acknowledging a limitation gains
-  Q15's rule: an acknowledged mandatory form allows a draft only. Tests in
-  `tests/test_capabilities.py` and `tests/test_filing_package.py`: coverage with
-  neither (final package), advance credit with an acknowledgment only (draft,
-  refused final), and an unanswered question (held, never read as no).
+  **Step 1 shipped in #178:** two questions from every Form 1095-A, whether
+  column C shows advance credit for anyone in the tax family or anyone enrolled
+  (`has_advance_premium_credit`) and whether the filer claims the credit
+  (`claims_premium_tax_credit`), decide `form.marketplace_insurance`; coverage
+  with two noes reaches a final package, and an unanswered one holds it.
   **Step 2, a reviewed Form 8962.** The engine does not compute Form 8962; it
   records a reviewed one. Add a `form_8962` section to `result_template.json`
   with lines 24 (total credit), 25 (advance payments), 26 (net credit) and 27-29
@@ -813,43 +809,6 @@ Trigger and range behavior is documented in
   the one the flag describes. Found by the 2026-11-18
   external review and the code. [IRS Form 8962 instructions,
   TY2025](https://www.irs.gov/pub/irs-prior/i8962--2025.pdf)
-
-- **AA121 (P2, M): Apply the federal Tax Table where Form 1040 requires it (Q19).**
-  One pull request. In a TY2025 single-filer case with $30,000 of taxable
-  income, `compute_bracket_tax` returns $3,361.50 from brackets; the Tax Table
-  row ($30,000-$30,050) prices its midpoint, $30,025, at $3,364.50, which rounds
-  to $3,365. Per Q19, filed returns leave the exact-bracket convention
-  `return_builder.py`'s docstring records, and the docstring changes with it.
-  The IRS recomputes line 16 from the table, so the return as filed is not the
-  return as processed, and tax-verify's $1 tolerance flags every such return.
-  **Cache.** No federal `tax_table` key exists. Add one to
-  `tax_law_fetcher.create_empty_tax_law` with the ceiling ($100,000) and the
-  row segments by width, each row "at least" its floor "but less than" its
-  ceiling as the table prints it, a `_TABLE_VALIDATORS` entry, the fetch step
-  in `tax-setup`'s law-fetch reference, and its row in
-  `docs/contributing/tax-law-cache.md`. Pin a few printed rows per status from
-  the covered year's table and check the computed rows against them at fetch,
-  as `tax-law-fetch.md` does for New York.
-  **Arithmetic.** Share only the row arithmetic with New York: the segment
-  lookup, the midpoint and half-up rounding to the dollar in
-  `state/ny.py::_ny_table_tax`. Its `table_bases` and the recapture in
-  `compute_ny_tax` stay New York's.
-  **Filing only.** `compute_qdcg_tax` and `compute_bracket_tax` also serve
-  `compute_scenario` and `projection.project_federal_tax`, and planning keeps
-  exact brackets so marginal answers have no $50 steps: the table is opt-in,
-  used by `return_builder._tax` for line 16 below the ceiling and for both
-  ordinary-tax lines of the Qualified Dividends and Capital Gain Tax Worksheet
-  (lines 22 and 24), each below the ceiling on its own amount, which reaches an
-  investor whose ordinary income is under $100,000 while total taxable income
-  is above it. `applicable_law._federal_figures` requires the table whenever one
-  of those amounts is under the ceiling. Tests: the $30,000 row, both edges of
-  a row, $99,999 against $100,000 (the Tax Computation Worksheet), a worksheet
-  case with a table component, and a planning call unchanged. TY2026 needs its
-  rows from the TY2026 table at season open. Done when each rule turns a test
-  red when reverted. Found by the 2026-11-18 external review. [IRS Form 1040
-  instructions, TY2025](https://www.irs.gov/pub/irs-prior/i1040gi--2025.pdf) ·
-  [IRS Publication 1040, TY2025 Tax and EIC
-  Tables](https://www.irs.gov/pub/irs-prior/p1040--2025.pdf)
 
 - **AA123 (P2, M): Screen the federal and California refundable credits (Q16).**
   The capability rule `earned_income_credit` (`agents/lib/capabilities.py`)
@@ -1399,7 +1358,7 @@ Trigger and range behavior is documented in
   workpapers](https://www.irs.gov/irm/part4/irm_04-010-009) · [Form 8867
   instructions, Rev. 11/2025](https://www.irs.gov/instructions/i8867)
 
-- **AA142 (P3, M): Close what the reviews of #164-#175 left that can over-state
+- **AA142 (P3, M): Close what the reviews of #164-#178 left that can over-state
   a return.** Not yet written to the queue standard. Each gap is done when its
   rule turns a test red when reverted.
   **Excess Social Security.** `_review_related` in `agents/lib/tie_out.py`
@@ -1435,7 +1394,29 @@ Trigger and range behavior is documented in
   for the last day of the calendar year (IRS Pub 5569). A currency that rose
   during the year under-states the maximum and the $10,000 aggregate test.
   Needs a source for the year-end Treasury rates.
-  Found by the reviews of #164-#175.
+  **Tax Table.** A ceiling misread low, with its row segments cut and its
+  pinned rows re-copied to match, still validates and prices line 16 up to $6
+  low; the fetch step's order to pin the table's very last row is the only
+  check. A second printed reading of the ceiling (the Tax Computation
+  Worksheet's first row) would close it.
+  **Marketplace coverage.** `has_marketplace_insurance` defaults to false and is
+  not a required gate question, and nothing reads a Form 1095-A in
+  `documents/`, so a filer never asked reads as having no coverage.
+  Found by the reviews of #164-#178.
+
+- **AA143 (P1, M): Price a Form 2555 return's line 16 with the Foreign Earned
+  Income Tax Worksheet.** Not yet written to the queue standard. A filer living
+  abroad who claims the foreign earned income exclusion gets Form 1040 line 16
+  on line 15 alone (`return_builder.py`'s docstring records it): the worksheet
+  taxes line 15 plus the excluded income and subtracts the tax on the
+  exclusion, so the excluded income still sets the rate. Line 16 is
+  under-stated wherever the exclusion is claimed ($3,365 where the worksheet
+  gives $7,133 on $30,000 of line 15 with $100,000 excluded, TY2025 single),
+  while `feie` is a MANUAL capability rule, which does not block. Either
+  compute the worksheet from a recorded Form 2555 line 2c (and lines 42-45 for
+  the housing exclusion), or hold the final package on a reviewed line 16
+  bounded below by that stacking. Found by #177's review.
+  [IRS Form 2555 instructions, TY2025](https://www.irs.gov/pub/irs-prior/i2555--2025.pdf)
 
 ### Recovered design follow-ups — reviewed against the engine on 2026-10-03
 
@@ -1778,6 +1759,8 @@ merge.
 | AA141 | #164, #165, #166, #167 | Two or more balance-due rows each need separate remittances confirmed; related employer names with different EINs need a reviewed outcome when merging them lowers the credit; a railroad employee's share is bounded by employer, Social Security counted on that employer's own wages; an included 1099-MISC carries its amounts, which the statement must cover. Two faults in one W-2 pair, Tier 1 withheld below the maximum and a remittance typed as both kinds are AA142's; one included form linked into two statements rests on the series id, and a joint Form 4868 payment typed as a row on both separate returns on the `federal_review` confirmation. |
 | AA122 | #168, #174 | Boxes 2b and 2d and the 1099-B collectibles mark hold the final package; the engine works the 28% Rate Gain, Unrecaptured Section 1250 Gain and Schedule D Tax Worksheets where it sources every line, and keeps a reviewed figure, bounded both ways, where it does not; Form 4952 line 4g is asked beside investment interest and bounded by 4b plus 4e. The worksheet's table lines wait on AA121; collectibles without a mark, a §1202 exclusion, Form 6251 Part III and a Form 4952 election off Schedule A are AA142's. |
 | AA134 | #169, #175 | Each Form 8938 asset records its owner, values, valuation method and source; a joint return counts a joint asset once, a separate return half toward the threshold and whole in the report; an interest valued by its distributions counts one last-day value in both tests; a non-boolean verdict or a non-object section is refused. The currency rate, the asset type and the owner labels are the filer's to get right; the package's ceiling and its `false` check are AA142's. |
+| AA121 | #177 | Form 1040 line 16 below the ceiling, the QDCG worksheet's lines 22 and 24 and the Schedule D Tax Worksheet's lines 44 and 46 price their amounts with the fetched Tax Table, read at the cent; the opt-in `federal.tax_table` block pins each segment's first and last row against the cached brackets, and a cache without its ceiling refuses every return. Planning stays on exact brackets. A ceiling misread low with re-copied pins is AA142's; Form 2555's stacking is AA143. |
+| AA120 | #178 | OPEN: the two Form 1095-A questions decide whether Form 8962 is required; step 2, a reviewed Form 8962, remains. |
 | AA133 | #170 | Each itemized gift needs its acknowledgment, and over $5,000 per item or group of similar items its appraisal, securities excepted; Form 8283 is listed over $500 of noncash gifts and in a carryover year; a vehicle the charity sold needs its Form 1098-C; a California-only itemizer is held. Intellectual property and inventory are asked for an appraisal they do not need, the safe direction, and the securities and vehicle labels are the reviewer's; a household item not in good used condition and a vehicle the charity used are AA142's. |
 | AA124 | #171, #172 | Foreign tax paid is a ledger category; the simplified credit needs every §904(j) condition, deducting or not claiming has a path, and Form 1116 needs each category's lines, Schedule B by origin year and a reviewed outcome, carryovers following one path from compute to rollover. The election's limit compares tax paid rather than creditable tax, and a high-tax kickout can refuse a correct external line 14, both the safe direction; the loose line 18 bound and line 17 are AA142's. |
 | AA109 | #124 | A header label reaches a value one cell off its column, past a blank row or under a header wrapped over two rows, and a dependents row one cell off its header masks in CSV and Excel. Whole values bound every crossing run; only routing, account and transit columns keep nine digits, and a comb in any other named column masks. A whole date stays whole only in an owned date column or under a flag label, so a count before a date beside any other label masks both, the safe direction. An unknown PDF glyph is a possible digit at any width, and only an IRS OMB number is metadata. What it left is AA110. |
