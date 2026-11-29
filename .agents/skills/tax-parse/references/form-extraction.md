@@ -132,15 +132,25 @@ month and the line 33 annual totals.
 - These are the only two skips, and the tie-out refuses any other: a skip
   carries no amounts, so it would take column C out of line 25. Each needs
   its proof in the record, not just its reason.
-  - "VOID" checked: the form was sent in error. Name it in `form_type`
-    ("1095-A VOID"), skip it with the reason "VOID: sent in error", and use
-    neither it nor the form it voids (Form 8962 instructions).
+  - "VOID" checked: the policy's previously received form was sent in
+    error, and the instructions use neither. Every printed form has the word
+    VOID by its box, so the word alone proves nothing: keep BOTH forms in
+    the ledger as skips, the VOID one with "VOID" in its `form_type`, each
+    with a reason starting "void", and the same `person`, payer, covered
+    `source_form.tax_year` and `series_id` (and `account_last4`, the policy
+    number's last four, where recorded). A form type that says the box is
+    not checked is not VOID.
   - "CORRECTED" checked: use it, with "CORRECTED" in its `form_type`, and
     skip the original it replaces with the reason "superseded by a corrected
     Form 1095-A" and `source_form.superseded_by` naming the corrected
     record's `doc_id`. Give both the covered `tax_year` and the same
     `series_id` (the policy's lineage), and `source_form.corrected: true` on
     the corrected one, as in [source reconciliation](source-reconciliation.md).
+    Where both record `account_last4` (line 2's policy number), it must match.
+- California's FTB 3895 ("California Health Insurance Marketplace
+  Statement") is a state form, not a Form 1095-A: Form 8962 never reads it.
+- The `input.form_8962` review binds every Form 1095-A file, skipped ones
+  included, so the reviewer attaches and sees each.
 - A form issued to someone outside the tax family (an adult child the filer
   told the Marketplace would not be a dependent) belongs to that person's
   return: keep it out of `documents/`.

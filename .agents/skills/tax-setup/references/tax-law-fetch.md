@@ -61,6 +61,10 @@ covered year; part-year deductions, tax and AMT use these annual inputs.
   from the same instructions' Table 5: `single` and `other` (any other filing
   status), each the three line 28 amounts in order (line 5 under 200, 200 to
   under 300, 300 to under 400). They are indexed: never carry them over.
+  Fetch `federal.premium_tax_credit.poverty_lines.{contiguous,alaska,hawaii}`
+  from the same instructions' Tables 1-1, 1-2 and 1-3 (TY2025 prints the 2024
+  lines): `rows`, the eight amounts for a family of one to eight, and
+  `each_additional`, the amount added for each person above eight.
 - Search: `"IRS {year} capital gains tax brackets"` — populate
   `federal.capital_gains_rates.zero_pct_limit` and `fifteen_pct_limit` for ALL
   FOUR statuses (`single`, `mfj`, `mfs`, `hoh`; QSS reads `mfj`) from the Rev.

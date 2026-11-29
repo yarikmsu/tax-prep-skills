@@ -250,7 +250,7 @@ def _required_filing_inputs(result: dict, profile: dict, law: dict | None = None
     # is not an AMT; an unreadable Form 8962 leaves the whole line to review.
     return_status = (result.get("meta") or {}).get("filing_status") or profile.get("filing_status")
     amt = positive_lines("line_17_schedule2_part1") and _positive(
-        round(form["line_17_schedule2_part1"] - schedule_2_line_1a(result, law, return_status), 2))
+        round(form["line_17_schedule2_part1"] - schedule_2_line_1a(result, law, return_status, profile), 2))
     if amt or amt_credit or flags_set("has_iso_exercise") or (result.get("schedule_a") or {}).get("use_itemized") is True or _section_present(result, "form_6251"):
         required["input.amt"] = amt
     se_total = (result.get("schedule_se") or {}).get("schedule_2_line_4_se_tax")
@@ -328,12 +328,14 @@ def _form_8962_problem(result: dict, profile: dict, law: dict, ledger: list | No
         return "Record the worked Form 8962 as reviewed: the engine does not compute it."
     status = (result.get("meta") or {}).get("filing_status") or profile.get("filing_status")
     try:
-        if premium_tax_credit(result, law, status) is None:
+        if premium_tax_credit(result, law, status, profile) is None:
             return "Record the worked Form 8962 in result.json form_8962."
     except ReturnBuilderError as exc:
         return redact(str(exc))
-    forms = {record.file for record in ledger or [] if record.skipped is None and is_form_1095a(record)}
-    if not forms:
+    # Every Form 1095-A in the ledger is bound, a skipped one too: the reviewer
+    # attaches and sees each form a skip takes out of line 25.
+    forms = {record.file for record in ledger or [] if is_form_1095a(record)}
+    if not any(record.skipped is None and is_form_1095a(record) for record in ledger or []):
         return "Record each Form 1095-A the form reads in the parse ledger."
     # A yes to advance credit with no advance credit anywhere turns the whole
     # credit into a refund: column C misread as blank, or a wrong answer.
@@ -344,7 +346,7 @@ def _form_8962_problem(result: dict, profile: dict, law: dict, ledger: list | No
                 "line 25 or the Forms 1095-A column C total is 0. Re-read column C of each "
                 "Form 1095-A, or correct the answer.")
     if not forms <= inputs.keys():
-        return "Attach each Form 1095-A in the parse ledger as a source."
+        return "Attach each Form 1095-A in the parse ledger, a skipped one included, as a source."
     if not inputs.keys() - bound - forms:
         return "Attach the worked Form 8962 as a source."
     return ""

@@ -32,6 +32,7 @@ from agents.lib.tax_law_fetcher import (  # noqa: E402
     cache_schema,
     check_freshness,
     create_empty_tax_law,
+    create_state_template,
     save_tax_law,
     set_figure,
 )
@@ -46,8 +47,15 @@ LIMIT = RB.REPAYMENT_LIMITATION
 IRS_8962 = "https://www.irs.gov/pub/irs-prior/i8962--2025.pdf"
 
 
-# A two-person family's 2024 poverty line, which TY2025 uses (Table 1-1).
-POVERTY_LINE = 20440.00
+# TY2025 uses the 2024 poverty lines (Form 8962 instructions, Tables 1-1 to
+# 1-3): a family of one to eight, and the amount added per person above eight.
+POVERTY_TABLES = {
+    "contiguous": {"rows": [15060, 20440, 25820, 31200, 36580, 41960, 47340, 52720], "each_additional": 5380},
+    "alaska": {"rows": [18810, 25540, 32270, 39000, 45730, 52460, 59190, 65920], "each_additional": 6730},
+    "hawaii": {"rows": [17310, 23500, 29690, 35880, 42070, 48260, 54450, 60640], "each_additional": 6190},
+}
+# The fixture's tax family is one person in one of the 48 states (Table 1-1).
+POVERTY_LINE = 15060.00
 # The line 5 a Table 5 amount sits in: one value inside each band.
 _BAND_OF = {375: 150, 750: 150, 975: 250, 1950: 250, 1625: 350, 3250: 350}
 
@@ -55,9 +63,9 @@ _BAND_OF = {375: 150, 750: 150, 975: 250, 1950: 250, 1625: 350, 3250: 350}
 def _part_i(line_5):
     """Lines 2a-5 that Worksheet 2 turns into `line_5` (401: above 400%)."""
     household = round(POVERTY_LINE * (4.05 if line_5 == 401 else line_5 / 100), 2)
-    return {"line_2a_modified_agi": household, "line_2b_dependents_modified_agi": 0.00,
-            "line_3_household_income": household, "line_4_federal_poverty_line": POVERTY_LINE,
-            "line_5": line_5}
+    return {"line_1_tax_family_size": 1, "line_2a_modified_agi": household,
+            "line_2b_dependents_modified_agi": 0.00, "line_3_household_income": household,
+            "line_4_federal_poverty_line": POVERTY_LINE, "line_5": line_5}
 
 
 def _section(line_24, line_25, line_28=None, line_29=None, *, year=2025, part_v=False, line_5=None):
@@ -86,16 +94,22 @@ TABLE_5 = {"single": [375, 975, 1625], "other": [750, 1950, 3250]}
 
 def _ptc_block(limited=True):
     return {"repayment_limitation_applies": limited,
-            "repayment_limitations": json.loads(json.dumps(TABLE_5))}
+            "repayment_limitations": json.loads(json.dumps(TABLE_5)),
+            "poverty_lines": json.loads(json.dumps(POVERTY_TABLES))}
 
 
 def _law(limited=True):
     return {"federal": {"premium_tax_credit": _ptc_block(limited)}}
 
 
-def _ptc(section, law=None, year=2025, status="MFJ"):
+def _profile(status="MFJ", state="FL", dependents=()):
+    return {"filing_status": status, "address": {"state": state}, "dependents": list(dependents)}
+
+
+def _ptc(section, law=None, year=2025, status="MFJ", profile=None):
     return RB.premium_tax_credit({"meta": {"tax_year": year, "filing_status": status}, "form_8962": section},
-                                 _law() if law is None else law)
+                                 _law() if law is None else law, None,
+                                 _profile(status or "MFJ") if profile is None else profile)
 
 
 # --------------------------------------------------------------------------
@@ -108,7 +122,7 @@ def test_a_net_credit_is_line_24_less_line_25_and_repays_nothing():
 
 def test_an_excess_advance_payment_repays_the_smaller_of_lines_27_and_28():
     assert _ptc(LIMITED_REPAYMENT) == RB.PremiumTaxCredit(net_credit=0.0, repayment=1950.0,
-                                                          modified_agi=51100.0)
+                                                          modified_agi=37650.0)
 
 
 def test_a_limitation_above_the_excess_repays_the_excess():
@@ -155,7 +169,7 @@ def test_a_net_credit_off_the_form_is_refused(line, value, message):
     (1950, 2500, "line 29 must be 1,950.00"),
     (1950, None, "line 29 must be 1,950.00"),
     (None, 1950, "line 29 must be 2,500.00"),      # a blank line 28 repays it all
-    (0, 0, "line 28 is 0.00, but Table 5 for line 5 of 250 and this filing status gives 1,950.00"),
+    (0, 0, "line 28 is 0.00, below Table 5's 1,950.00 for line 5 of 250"),
 ])
 def test_a_repayment_off_the_form_is_refused(line_28, line_29, message):
     with pytest.raises(RB.Blocked, match=message):
@@ -223,8 +237,8 @@ def test_the_export_check_reads_table_5_by_the_profile_status():
     result = {"meta": {"tax_year": 2025}, "form_1040": {}, "form_8962": _section(1000.00, 3500.00, 975, 975)}
     ledger = T.load_ledger({"records": [_1095a(3500.00)]})
     inputs = dict.fromkeys(["documents/1095A.pdf", _WORKED], "0" * 64)
-    for status, problem in (("Single", ""), ("MFJ", "but Table 5 for line 5 of 250 and this filing status gives")):
-        profile = {"filing_status": status, "flags": {"has_advance_premium_credit": True}}
+    for status, problem in (("Single", ""), ("MFJ", "line 28 is 975.00, below Table 5's 1,950.00 for line 5 of 250")):
+        profile = dict(_profile(status), flags={"has_advance_premium_credit": True})
         assert problem in material_evidence._form_8962_problem(result, profile, _law(), ledger, inputs,
                                                                set(), "reviewed")
         if not problem:
@@ -238,8 +252,9 @@ def test_the_repayment_readers_take_the_profile_status_when_meta_has_none():
     result = {"meta": {"tax_year": 2025}, "form_1040": {"line_17_schedule2_part1": 1950.00},
               "form_8962": LIMITED_REPAYMENT}
     assert RB.schedule_2_line_1a(result, _law()) == 0.0          # unreadable without a status
-    assert RB.schedule_2_line_1a(result, _law(), "MFJ") == 1950.0
-    profile = {"tax_year": 2025, "filing_status": "MFJ"}
+    assert RB.schedule_2_line_1a(result, _law(), "MFJ") == 0.0          # nor without the profile
+    assert RB.schedule_2_line_1a(result, _law(), "MFJ", _profile()) == 1950.0
+    profile = dict(_profile(), tax_year=2025)
     assert "input.amt" not in material_evidence._required_filing_inputs(result, profile, _law())
     from agents.lib.tax_computations.federal.applicable_law import filing_issues
     assert not [i for i in filing_issues(result, profile, _filing_law(True), now=datetime(2026, 3, 1))
@@ -279,7 +294,7 @@ def test_line_28_is_line_5_s_table_5_amount_for_the_filing_status(status, line_5
     if ok:
         assert _ptc(section, status=status).repayment == repaid
     else:
-        with pytest.raises(RB.Blocked, match=f"but Table 5 for line 5 of {line_5} and this filing status gives"):
+        with pytest.raises(RB.Blocked, match=f"line 5 (of|is) {line_5}"):
             _ptc(section, status=status)
 
 
@@ -297,10 +312,117 @@ def test_table_5_band_edges(line_5, line_28):
     assert _ptc(section).repayment == repaid
 
 
+def _with_family(section, family, *, state_rows=POVERTY_TABLES["contiguous"], line_2b=0.00):
+    """`section` re-worked for a tax family of `family`: line 4 from the table,
+    and line 3 moved so line 5 stays in the same band."""
+    rows, extra = state_rows["rows"], state_rows["each_additional"]
+    line_4 = float(rows[family - 1] if family <= 8 else rows[7] + (family - 8) * extra)
+    household = round(line_4 * section["line_5"] / 100, 2) if section["line_5"] < 401 else round(line_4 * 4.05, 2)
+    return dict(section, line_1_tax_family_size=family, line_4_federal_poverty_line=line_4,
+                line_2a_modified_agi=round(household - line_2b, 2), line_2b_dependents_modified_agi=line_2b,
+                line_3_household_income=household)
+
+
+@pytest.mark.parametrize("status, dependents, family, ok", [
+    ("MFJ", 0, 1, True), ("MFJ", 0, 2, True), ("MFJ", 0, 3, False), ("Single", 0, 2, False),
+    ("HoH", 2, 3, True), ("HoH", 2, 4, False), ("MFS", 1, 2, True), ("QSS", 1, 3, False),
+    ("MFJ", 8, 10, True), ("MFJ", 0, 0, False),
+])
+def test_line_1_is_at_most_the_filer_the_joint_spouse_and_the_dependents(status, dependents, family, ok):
+    """"Your tax family generally includes you, your spouse if you are filing a
+    joint return, and your dependents"; the exceptions only take people out.
+    A larger line 1 raises line 4 and lowers line 5's band."""
+    profile = _profile(status, dependents=[{"name": f"child {n}"} for n in range(dependents)])
+    section = _with_family(LIMITED_REPAYMENT, max(family, 1))
+    section["line_1_tax_family_size"] = family
+    if ok:
+        assert _ptc(section, status=status, profile=profile).repayment == 1950.0
+    else:
+        with pytest.raises(RB.Blocked, match="line 1 \\(tax family size\\) must be a whole number from 1 to"):
+            _ptc(section, status=status, profile=profile)
+
+
+@pytest.mark.parametrize("state, region, family", [("FL", "contiguous", 1), ("DC", "contiguous", 3),
+                                                    ("AK", "alaska", 2), ("HI", "hawaii", 2),
+                                                    ("ak", "alaska", 1), ("FL", "contiguous", 10)])
+def test_line_4_is_the_poverty_line_for_line_1_and_the_state(state, region, family):
+    """Tables 1-1 to 1-3: "If your family size was more than 8 people, add
+    $5,380 for each additional person" (Alaska $6,730, Hawaii $6,190)."""
+    profile = _profile("MFJ", state, dependents=[{}] * (family - 1))
+    section = _with_family(LIMITED_REPAYMENT, family, state_rows=POVERTY_TABLES[region])
+    assert _ptc(section, profile=profile).repayment == 1950.0
+    if family == 10:
+        assert section["line_4_federal_poverty_line"] == 52720 + 2 * 5380
+    for wrong in (section["line_4_federal_poverty_line"] + 1000, 1000000.00):
+        bent = dict(section, line_4_federal_poverty_line=wrong)
+        with pytest.raises(RB.Blocked, match="line 4 must be"):
+            _ptc(bent, profile=profile)
+
+
+def test_a_bent_line_4_or_line_2b_cannot_pick_a_lower_band():
+    """p12_bend: line 4 typed 1,000,000 or line 2b of -60,000 turned a 10,000
+    repayment into 750. Above 400% the repayment is line 27, whole."""
+    honest = _section(2000.00, 12000.00, None, 10000)
+    assert _ptc(honest).repayment == 10000.0
+    with pytest.raises(RB.Blocked, match="line 4 must be 15,060.00"):
+        _ptc(dict(honest, line_4_federal_poverty_line=1000000.00, line_5=8, line_28_repayment_limitation=750,
+                  line_29_excess_advance_ptc_repayment=750))
+    with pytest.raises(RB.Blocked, match="line 2b is the modified AGI of your dependents"):
+        _ptc(dict(honest, line_2b_dependents_modified_agi=-60000.00))
+
+
+def test_line_2b_may_be_negative_only_beside_dependents():
+    with_dependent = _profile("HoH", dependents=[{"name": "child"}])
+    section = _with_family(LIMITED_REPAYMENT, 2, line_2b=-500.00)
+    assert _ptc(section, status="HoH", profile=with_dependent).repayment == 1950.0
+    with pytest.raises(RB.Blocked, match="the profile lists no dependents: it is 0"):
+        _ptc(_with_family(LIMITED_REPAYMENT, 1, line_2b=-500.00))
+
+
+@pytest.mark.parametrize("profile, law_edit, message", [
+    ({"filing_status": "MFJ", "dependents": []}, None, "record the profile's address.state"),
+    (None, "rows", "fetch federal.premium_tax_credit.poverty_lines.contiguous"),
+    ({"filing_status": "MFJ", "address": {"state": "FL"}, "dependents": {"a": 1}}, None, "dependents must be a list"),
+])
+def test_line_4_needs_the_state_the_table_and_a_dependents_list(profile, law_edit, message):
+    law = _law()
+    if law_edit:
+        law["federal"]["premium_tax_credit"]["poverty_lines"]["contiguous"]["rows"] = []
+    with pytest.raises(RB.Blocked, match=message):
+        _ptc(LIMITED_REPAYMENT, law, profile=profile)
+    with pytest.raises(RB.Blocked, match="read against the taxpayer profile"):
+        RB.premium_tax_credit({"meta": {"tax_year": 2025, "filing_status": "MFJ"}, "form_8962": LIMITED_REPAYMENT},
+                              _law())
+
+
+@pytest.mark.parametrize("reason", RB.PUB_974_REASONS)
+def test_a_pub_974_limitation_above_table_5_is_accepted_when_named(reason):
+    """Line 28 instructions send a self-employed health insurance deduction and
+    an enrollee not lawfully present to Pub. 974: the limitation may be higher
+    than Table 5's, so more is repaid, never less."""
+    above = _section(1000.00, 3500.00, 2700.00, 2500.00, line_5=250)
+    with pytest.raises(RB.Blocked, match="record form_8962.line_28_pub_974_reason") as refused:
+        _ptc(above)
+    assert "lower" not in str(refused.value) and "must be" not in str(refused.value)
+    assert _ptc(dict(above, line_28_pub_974_reason=reason)).repayment == 2500.0
+    blank = _section(1000.00, 3500.00, None, 2500.00, line_5=250)
+    assert _ptc(dict(blank, line_28_pub_974_reason=reason)).repayment == 2500.0
+    below = _section(1000.00, 3500.00, 975.00, 975.00, line_5=250)
+    with pytest.raises(RB.Blocked, match="below Table 5's 1,950.00"):
+        _ptc(dict(below, line_28_pub_974_reason=reason))
+
+
+def test_a_pub_974_reason_is_one_of_the_two_cases():
+    above = _section(1000.00, 3500.00, 2700.00, 2500.00, line_5=250)
+    for reason in ("other", True, ""):
+        with pytest.raises(RB.Blocked, match="line_28_pub_974_reason names the Pub. 974 case"):
+            _ptc(dict(above, line_28_pub_974_reason=reason))
+
+
 def test_a_wrong_band_cannot_shrink_a_repayment_above_400_percent():
     """Line 27 of $10,000 above 400% of the poverty line is repaid in full,
     never limited to $750 (p8_band)."""
-    with pytest.raises(RB.Blocked, match="gives blank"):
+    with pytest.raises(RB.Blocked, match="line 5 is 401: Table 5 gives no repayment limitation at 400 or more"):
         _ptc(_section(2000.00, 12000.00, 750, 750, line_5=401))
     assert _ptc(_section(2000.00, 12000.00, None, 10000)).repayment == 10000.0
 
@@ -325,13 +447,15 @@ def test_line_5_is_worksheet_2_with_decimals_dropped(ratio, line_5):
 
 def test_part_i_arithmetic_and_shape_are_refused_when_off():
     base = _part_i(250)
-    assert RB._household_income_percentage(dict(base, line_2a_modified_agi=60000.00,
-                                                line_2b_dependents_modified_agi=-8900.00)) == (60000.0, 250)
+    assert RB._household_income_percentage(dict(base, line_2a_modified_agi=46550.00,
+                                                line_2b_dependents_modified_agi=-8900.00)) == (46550.0, 250)
     floored = dict(base, line_2a_modified_agi=-500.00, line_2b_dependents_modified_agi=-100.00,
                    line_3_household_income=0.00, line_5=0)
     assert RB._household_income_percentage(floored) == (-500.0, 0)  # line 3 floors at 0
-    with pytest.raises(RB.Blocked, match="line 3 is 51,100.00, but lines 2a and 2b give 51,000.00"):
-        RB._household_income_percentage(dict(base, line_2a_modified_agi=51000.00))
+    with pytest.raises(RB.Blocked, match="line 3 is 37,650.00, but lines 2a and 2b give 37,649.49"):
+        RB._household_income_percentage(dict(base, line_2a_modified_agi=37649.49))
+    # A worked form in whole dollars moves a line by up to 50 cents.
+    assert RB._household_income_percentage(dict(base, line_2a_modified_agi=37649.50))[1] == 250
     with pytest.raises(RB.Blocked, match="line 4 is the federal poverty line"):
         RB._household_income_percentage(dict(base, line_4_federal_poverty_line=0.00))
     for line, value in (("line_5", "250"), ("line_5", True), ("line_5", None), ("line_5", 250.004),
@@ -389,7 +513,7 @@ def _build(tmp_path, section, *, law=None, meta_status="MFJ", records=(), **line
               "form_8962": section}
     (tmp_path / "documents").mkdir(exist_ok=True)
     (tmp_path / "result.json").write_text(json.dumps(result))
-    (tmp_path / "taxpayer_profile.json").write_text(json.dumps({"filing_status": "MFJ", "tax_year": 2025}))
+    (tmp_path / "taxpayer_profile.json").write_text(json.dumps(dict(_profile(), tax_year=2025)))
     (tmp_path / "tax_law_2025.json").write_text(json.dumps(law or _builder_law()))
     for number, key_boxes in enumerate(records):
         (tmp_path / "documents" / f"doc{number}.pdf").write_bytes(b"%PDF-1.4 synthetic\n")
@@ -444,14 +568,16 @@ def test_the_builder_reads_table_5_by_the_profile_status_when_meta_has_none(tmp_
 _INCOME = [{"wages": 40000.00}, {"tax_exempt_interest": 1500.00}, {"ss_benefits": 12000.00}]
 
 
-@pytest.mark.parametrize("line_2a, refused", [(51100.00, False), (41500.00, False), (41499.99, True),
-                                               (40000.00, True)])
-def test_line_2a_may_not_fall_below_the_return_s_agi_and_additions(tmp_path, line_2a, refused):
+@pytest.mark.parametrize("line_2a, line_5, refused", [(45000.00, 298, False), (41500.00, 275, False),
+                                                       (41499.50, 275, False), (41499.49, 275, True),
+                                                       (40000.00, 265, True)])
+def test_line_2a_may_not_fall_below_the_return_s_agi_and_additions(tmp_path, line_2a, line_5, refused):
     """Wages 40,000 and tax-exempt interest 1,500: Worksheet 1-1 lines 1 and 2
-    put line 2a at 41,500 or more (line 3, Form 2555, is never negative). The
-    builder reads the DERIVED lines 11 and 2a, not the ones recorded."""
-    section = dict(LIMITED_REPAYMENT, line_2a_modified_agi=line_2a,
-                   line_2b_dependents_modified_agi=round(51100.00 - line_2a, 2))
+    put line 2a at 41,500 or more (line 3, Form 2555, is never negative), less
+    the 50 cents a whole-dollar form may round away. The builder reads the
+    DERIVED lines 11 and 2a, not the ones recorded."""
+    section = dict(LIMITED_REPAYMENT, line_2a_modified_agi=line_2a, line_3_household_income=line_2a,
+                   line_5=line_5)
     if refused:
         with pytest.raises(RB.Blocked, match="line 2a \\(modified AGI\\) is .* below the"):
             _build(tmp_path, section, records=_INCOME[:2], line_12_standard_deduction=30000)
@@ -462,7 +588,8 @@ def test_line_2a_may_not_fall_below_the_return_s_agi_and_additions(tmp_path, lin
 
 def test_the_floor_counts_untaxed_social_security(tmp_path):
     """Line 4: "If line 6a is more than line 6b, subtract line 6b from line 6a"."""
-    section = dict(LIMITED_REPAYMENT, line_2a_modified_agi=41500.00, line_2b_dependents_modified_agi=9600.00)
+    section = dict(LIMITED_REPAYMENT, line_2a_modified_agi=41500.00, line_3_household_income=41500.00,
+                   line_5=275)
     with pytest.raises(RB.Blocked, match="below the 53,500.00"):
         _build(tmp_path, section, records=_INCOME, line_12_standard_deduction=30000)
 
@@ -525,8 +652,7 @@ def test_a_1095a_record_without_its_column_c_total_is_refused():
     report = _tie([misfiled], NET_CREDIT)
     assert report.failed
     assert any("records advance_premium_tax_credit" in t for t in report.missing_result_targets)
-    void = dict(_1095a(None), form_type="1095-A VOID", key_boxes={}, skipped="VOID: sent in error")
-    assert not _tie([void], None).failed
+    assert not _tie(_void_pair(), None).failed
 
 
 def _superseded_pair(**changes):
@@ -543,10 +669,65 @@ def _superseded_pair(**changes):
     return [original, corrected]
 
 
+def _void_pair(**changes):
+    """A Form 1095-A sent in error and the VOID form the Marketplace sent for
+    the same policy: the instructions use neither, so both are skipped."""
+    policy = {"tax_year": 2025, "series_id": "policy-v"}
+    original = dict(_1095a(None, "sent-in-error", "documents/1095A-error.pdf"), key_boxes={},
+                    skipped="void: the Marketplace's VOID form replaces it", source_form=dict(policy))
+    void = dict(_1095a(None, "void", "documents/1095A-void.pdf"), form_type="1095-A VOID", key_boxes={},
+                skipped="VOID: sent in error", source_form=dict(policy))
+    for record, fields in changes.items():
+        {"original": original, "void": void}[record].update(fields)
+    return [original, void]
+
+
 @pytest.mark.parametrize("reason", ["VOID: sent in error", "  void  ", "Void"])
-def test_a_form_marked_void_may_be_skipped(reason):
-    skip = dict(_1095a(None), form_type="Form 1095-A (VOID)", key_boxes={}, skipped=reason)
-    assert not _tie([skip, _1095a(3600.00, "own", "documents/own.pdf")], NET_CREDIT).failed
+def test_a_void_form_and_the_form_it_voids_may_both_be_skipped(reason):
+    """p13 void_pair: "Do not use the information on the Form 1095-A with the
+    'VOID' box checked or the previously received Form 1095-A"."""
+    pair = _void_pair(void={"skipped": reason, "form_type": "Form 1095-A (VOID)"})
+    assert not _tie([*pair, _1095a(3600.00, "own", "documents/own.pdf")], NET_CREDIT).failed
+    assert not _tie(pair, None).failed
+
+
+_OTHER_POLICY = {"tax_year": 2025, "series_id": "policy-w"}
+
+
+@pytest.mark.parametrize("fields", [
+    {"person": "spouse"}, {"payer": "Another Marketplace"},
+    {"source_form": {"tax_year": 2024, "series_id": "policy-v"}}, {"source_form": _OTHER_POLICY},
+    {"source_form": {"tax_year": 2025, "series_id": "policy-v", "account_last4": "1111"}},
+    {"form_type": "1095-A (VOID box not checked)"}, {"form_type": "1095-A, VOID: no"},
+    {"form_type": "1095-A unchecked VOID"}, {"form_type": "1095-A"},
+], ids=["person", "payer", "year", "series", "policy-number", "not-checked", "void-no", "unchecked", "no-void-form"])
+def test_a_void_skip_without_its_partner_for_the_same_policy_is_refused(fields):
+    """A void skip needs both forms of one policy; the original here carries
+    policy number 2222 where the field is compared."""
+    original, void = _void_pair()
+    original["source_form"]["account_last4"] = "2222"
+    void.update(fields)
+    failed, refusals = _skip_refusals([original, void, _1095a(3600.00, "own", "documents/own.pdf")])
+    assert failed and len(refusals) == 2, refusals
+
+
+def test_a_void_form_s_partner_must_be_a_form_1095a():
+    _, void = _void_pair()
+    other = dict(_1095a(None, "statement", "documents/statement.pdf"), form_type="1099-INT",
+                 key_boxes={"taxable_interest": 10.00}, source_form={"tax_year": 2025, "series_id": "policy-v"})
+    failed, refusals = _skip_refusals([void, other, _1095a(3600.00, "own", "documents/own.pdf")])
+    assert failed and refusals
+
+
+@pytest.mark.parametrize("form_type", ["1095-A Health Insurance Marketplace Statement VOID",
+                                       "1095-A (VOID box not checked)"])
+def test_a_live_policy_skipped_under_the_printed_header_is_refused(form_type):
+    """p14: the printed header carries the VOID label whether or not the box is
+    ticked, so a lone "VOID" form type proves nothing."""
+    skip = dict(_1095a(None, "sp", "documents/sp.pdf"), form_type=form_type, person="spouse",
+                key_boxes={}, skipped="VOID")
+    failed, refusals = _skip_refusals([_1095a(3600.00, "own", "documents/own.pdf"), skip])
+    assert failed and refusals
 
 
 def test_an_original_its_corrected_form_replaces_may_be_skipped():
@@ -591,6 +772,25 @@ def test_superseded_must_name_a_live_corrected_1095a(record, fields):
     assert failed and any(t.startswith("marketplace-1095a: a skipped Form 1095-A") for t in refusals), refusals
 
 
+def test_a_superseded_pair_with_different_policy_numbers_is_refused():
+    """A second live policy given the first one's series_id passed as
+    superseded; the policy numbers' last four differ where both are recorded."""
+    pair = _superseded_pair(original={"source_form": {"tax_year": 2025, "series_id": "policy-a",
+                                                       "superseded_by": "corrected", "account_last4": "1111"}},
+                            corrected={"source_form": {"tax_year": 2025, "series_id": "policy-a", "corrected": True,
+                                                       "account_last4": "2222"}})
+    failed, refusals = _skip_refusals(pair)
+    assert failed and refusals
+    pair[1]["source_form"]["account_last4"] = "1111"
+    assert not _tie(pair, NET_CREDIT).failed
+
+
+@pytest.mark.parametrize("form_type", ["1095-A uncorrected", "1095-A (CORRECTED box not checked)", "1095-A"])
+def test_a_superseded_skip_needs_a_form_marked_corrected(form_type):
+    failed, refusals = _skip_refusals(_superseded_pair(corrected={"form_type": form_type}))
+    assert failed and refusals
+
+
 def test_superseded_by_another_policy_s_corrected_form_is_refused():
     """The disposition evidence `source_reconciliation` already checks for any
     superseded form: one policy's lineage, never a second live policy."""
@@ -625,6 +825,8 @@ def test_a_line_25_mismatch_names_part_iv():
     ("1095_A", True), ("Health Insurance Marketplace Statement", True), ("FORM 1095-A (CORRECTED)", True),
     ("Marketplace Statement", True), ("Form 1095", True), ("FORM 1095 (CORRECTED)", True),
     ("1095-B", False), ("1095-C", False), ("Form 1095-B", False), ("1095B", False), ("W-2", False),
+    ("FTB 3895 California Health Insurance Marketplace Statement", False),
+    ("California Health Insurance Marketplace Statement", False), ("Form 3895", False),
 ])
 def test_every_spelling_of_form_1095a_is_one(form_type, found):
     record = T.load_ledger({"records": [dict(_1095a(None), form_type=form_type, key_boxes={"taxable_interest": 1.0})]})[0]
@@ -640,7 +842,9 @@ def test_the_repayment_rule_is_an_opt_in_true_or_false_figure(tmp_path):
     assert "premium_tax_credit" not in seed["federal"]  # the auditor's seed does not move
     assert cache_schema(seed, 2025, requested_federal_block="premium_tax_credit")["federal"][
         "premium_tax_credit"] == {"repayment_limitation_applies": None,
-                                  "repayment_limitations": {"single": [], "other": []}}
+                                  "repayment_limitations": {"single": [], "other": []},
+                                  "poverty_lines": {region: {"rows": [], "each_additional": None}
+                                                    for region in ("contiguous", "alaska", "hawaii")}}
     save_tax_law(2025, seed, str(tmp_path))
     for bad in ("true", 1, 0):
         with pytest.raises(TaxLawSetError, match="expected true or false"):
@@ -663,6 +867,20 @@ def test_table_5_is_three_whole_dollar_amounts_lowest_band_first(tmp_path, bad):
     assert data["federal"]["premium_tax_credit"]["repayment_limitations"] == TABLE_5
 
 
+@pytest.mark.parametrize("bad", [{"rows": [15060] * 8, "each_additional": 5380},
+                                 {"rows": POVERTY_TABLES["contiguous"]["rows"][:7], "each_additional": 5380},
+                                 {"rows": POVERTY_TABLES["contiguous"]["rows"], "each_additional": 5380.5},
+                                 {"rows": [15060.5, *POVERTY_TABLES["contiguous"]["rows"][1:]], "each_additional": 5380}])
+def test_the_poverty_tables_are_eight_whole_dollar_rows_and_the_extra(tmp_path, bad):
+    save_tax_law(2025, create_empty_tax_law(2025), str(tmp_path))
+    with pytest.raises(TaxLawSetError, match="poverty lines|each person above eight"):
+        set_figure(2025, f"{RB.POVERTY_LINES}.alaska", bad, IRS_8962, workspace=str(tmp_path))
+    for region, table in POVERTY_TABLES.items():
+        set_figure(2025, f"{RB.POVERTY_LINES}.{region}", table, IRS_8962, workspace=str(tmp_path))
+    data = json.loads((tmp_path / "tax_law_2025.json").read_text())
+    assert data["federal"]["premium_tax_credit"]["poverty_lines"] == POVERTY_TABLES
+
+
 def test_an_unfetched_repayment_rule_is_not_a_freshness_gap(tmp_path):
     data = create_empty_tax_law(2025)
     data["federal"]["premium_tax_credit"] = _ptc_block(None) | {"repayment_limitations": {"single": [], "other": []}}
@@ -678,13 +896,14 @@ def _filing_law(limited):
         "tax_table": json.loads(json.dumps(TABLE_ENDING_AT_FIVE))}}
     if limited is not None:
         law["federal"]["premium_tax_credit"] = _ptc_block(limited)
+    law["state"] = create_state_template("FL", 2025)  # the profiles' state of residence
     return pin_synthetic_law(law, retrieved=datetime(2026, 2, 1))
 
 
 def _filing_issues(section, limited, **lines):
     from agents.lib.tax_computations.federal.applicable_law import filing_issues
     result = {"meta": {"tax_year": 2025, "filing_status": "MFJ"}, "form_1040": lines, "form_8962": section}
-    return filing_issues(result, {"tax_year": 2025, "filing_status": "MFJ"}, _filing_law(limited),
+    return filing_issues(result, dict(_profile(), tax_year=2025), _filing_law(limited),
                          now=datetime(2026, 3, 1))
 
 
@@ -701,9 +920,16 @@ def test_filing_law_requires_the_table_5_column_only_in_a_limited_year(status, c
     law["federal"]["premium_tax_credit"]["repayment_limitations"][column] = []
     law = pin_synthetic_law(law, retrieved=datetime(2026, 2, 1))
     result = {"meta": {"tax_year": 2025, "filing_status": status}, "form_1040": {}, "form_8962": LIMITED_REPAYMENT}
-    profile = {"tax_year": 2025, "filing_status": status}
+    profile = dict(_profile(status), tax_year=2025)
     assert filing_issues(result, profile, law, now=datetime(2026, 3, 1)) == [
         f"{RB.REPAYMENT_LIMITS}.{column}: required covered-year figure is missing."]
+    for state, region in (("FL", "contiguous"), ("AK", "alaska"), ("HI", "hawaii")):
+        law = _filing_law(True)
+        law["federal"]["premium_tax_credit"]["poverty_lines"][region]["rows"] = []
+        law = pin_synthetic_law(law, retrieved=datetime(2026, 2, 1))
+        issues = filing_issues(result, dict(profile, address={"state": state}), law, now=datetime(2026, 3, 1))
+        # (AK and HI also ask for their state law block, which these fixtures leave out.)
+        assert f"{RB.POVERTY_LINES}.{region}.rows: required covered-year figure is missing." in issues, issues
     unlimited = _filing_law(False)
     unlimited["federal"]["premium_tax_credit"]["repayment_limitations"] = {"single": [], "other": []}
     assert filing_issues(dict(result, form_8962=_section(1000.00, 3500.00)), profile,
@@ -716,7 +942,7 @@ def test_a_line_17_that_is_only_the_repayment_asks_for_no_amt_law_or_review():
     issues = _filing_issues(LIMITED_REPAYMENT, True, line_17_schedule2_part1=2000.00)
     assert any(issue.startswith("federal.amt.") for issue in issues), issues
 
-    profile = {"tax_year": 2025, "filing_status": "MFJ"}
+    profile = dict(_profile(), tax_year=2025)
     law = _builder_law()
     result = {"meta": {"tax_year": 2025, "filing_status": "MFJ"},
               "form_1040": {"line_17_schedule2_part1": 1950.00}, "form_8962": LIMITED_REPAYMENT}
@@ -734,7 +960,8 @@ _SOURCES = ["result.json", "taxpayer_profile.json", "tax_law_2025.json", "parse_
             "documents/1095A.pdf", _WORKED]
 
 
-def _marketplace_workspace(tmp_path, section, *, column_c=3600.00, limited=True, advance=True, **lines):
+def _marketplace_workspace(tmp_path, section, *, column_c=3600.00, limited=True, advance=True,
+                           extra_records=(), **lines):
     """A Marketplace filer who acknowledged the gate and worked Form 8962."""
     flags = dict.fromkeys(capabilities._REQUIRED_GATE_FLAGS, False)
     flags.update(has_marketplace_insurance=True, has_advance_premium_credit=advance,
@@ -756,6 +983,9 @@ def _marketplace_workspace(tmp_path, section, *, column_c=3600.00, limited=True,
     if column_c is not None:
         (tmp_path / "documents" / "1095A.pdf").write_bytes(b"%PDF-1.4 synthetic Form 1095-A\n")
         PR.write_record(tmp_path, {k: v for k, v in _1095a(column_c).items() if k != "skipped"})
+    for record in extra_records:
+        (tmp_path / record["file"]).write_bytes(f"%PDF-1.4 synthetic {record['doc_id']}\n".encode())
+        PR.write_record(tmp_path, record)
     PR.write_ledger(tmp_path)
     (tmp_path / "reviews").mkdir()
     (tmp_path / _WORKED).write_bytes(b"%PDF-1.4 synthetic worked Form 8962\n")
@@ -864,6 +1094,23 @@ def test_a_claim_with_no_advance_credit_files_final(tmp_path):
     ws = _marketplace_workspace(tmp_path, _section(4200.00, 0.00, line_29=0), column_c=0.00, advance=False,
                                 line_31_schedule3_part2=4200.00)
     _review(ws)
+    _gates(ws)
+    final = _package(ws)
+    assert final.returncode == 0, final.stderr
+    assert json.loads(final.stdout)["validated"] is True
+
+
+def test_every_form_1095a_a_skipped_one_too_is_bound_to_the_review(tmp_path):
+    """A skip takes a form out of line 25, so the reviewer attaches and sees
+    it: a void pair reaches a final package only with both files bound."""
+    pair = _void_pair()
+    ws = _marketplace_workspace(tmp_path, NET_CREDIT, extra_records=pair, line_31_schedule3_part2=600.00)
+    _review(ws)
+    _gates(ws)
+    held = _package(ws)
+    assert held.returncode == 2
+    assert "Attach each Form 1095-A in the parse ledger, a skipped one included, as a source." in held.stderr
+    _review(ws, [*_SOURCES, *(record["file"] for record in pair)])
     _gates(ws)
     final = _package(ws)
     assert final.returncode == 0, final.stderr

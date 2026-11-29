@@ -2602,6 +2602,15 @@ def _check_against(dotted: str, ref, value, *, top: bool = True,
             raise TaxLawSetError(f"{dotted}: expected Table 5's three whole-dollar amounts, "
                                  "lowest household-income band first")
         return
+    if re.fullmatch(r"federal\.premium_tax_credit\.poverty_lines\.(contiguous|alaska|hawaii)\.rows", dotted):
+        # Tables 1-1 to 1-3 print a family of one to eight.
+        if (not isinstance(value, list) or len(value) != 8
+                or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
+                       or v <= 0 or int(v) != v for v in value)
+                or value != sorted(set(value))):
+            raise TaxLawSetError(f"{dotted}: expected the table's eight whole-dollar poverty lines, "
+                                 "a family of one first")
+        return
     if isinstance(ref, list):
         if not isinstance(value, list):
             raise TaxLawSetError(f"{dotted}: expected a list")
@@ -2642,6 +2651,9 @@ def _check_against(dotted: str, ref, value, *, top: bool = True,
             raise TaxLawSetError(f"{dotted}: must be positive")
         if dotted == "federal.tax_table.max_taxable_income" and (value <= 0 or int(value) != value):
             raise TaxLawSetError(f"{dotted}: expected a positive whole-dollar ceiling")
+        if (re.fullmatch(r"federal\.premium_tax_credit\.poverty_lines\.[a-z]+\.each_additional", dotted)
+                and (value <= 0 or int(value) != value)):
+            raise TaxLawSetError(f"{dotted}: expected the whole-dollar amount added for each person above eight")
 
 
 def _check_dynamic_key(parent: str, key: str) -> None:
@@ -2668,7 +2680,10 @@ def cache_schema(data: dict, year: int, *, requested_federal_block: str = "") ->
                 # advance credit repayment, and Table 5's line 28 amounts by
                 # column (single, any other status), lowest band first.
                 "premium_tax_credit": {"repayment_limitation_applies": None,
-                                       "repayment_limitations": {"single": [], "other": []}}}
+                                       "repayment_limitations": {"single": [], "other": []},
+                                       # Tables 1-1 to 1-3: line 4's poverty lines.
+                                       "poverty_lines": {region: {"rows": [], "each_additional": None}
+                                                         for region in ("contiguous", "alaska", "hawaii")}}}
     for key, block in optional.items():
         if key in present or key == requested_federal_block:
             seed["federal"][key] = block

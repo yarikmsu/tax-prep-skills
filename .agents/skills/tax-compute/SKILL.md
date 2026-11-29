@@ -301,7 +301,7 @@ Record these outcomes when the corresponding worksheets apply:
   builder priced the worksheet, `reviewed` otherwise (Step 6 in
   `references/tax-and-credits.md`).
 - `input.form_8962` for a Form 8962: `reviewed`, with `parse_ledger.json`,
-  every parsed Form 1095-A and the worked form as inputs (Step 9 in
+  every Form 1095-A in the ledger, a skipped one included, and the worked form as inputs (Step 9 in
   `references/tax-and-credits.md`).
 
 Use `computed`, `reviewed`, or `not_applicable` after completing the work.

@@ -761,29 +761,71 @@ def _form_words(form_type: str) -> list[str]:
 def is_form_1095a(record: "LedgerRecord") -> bool:
     """A Form 1095-A record, by its form type or its column C category. "Form
     1095 A", an en dash, a non-breaking hyphen and an underscore all read as
-    the form, so do its title and a bare "Form 1095"; 1095-B and 1095-C do not."""
+    the form, so do its title and a bare "Form 1095"; 1095-B and 1095-C do not,
+    nor California's FTB 3895, which shares the title."""
     words = _form_words(record.form_type)
     bare = any(word == "1095A" or word == "1095" and following not in ("B", "C")
                for word, following in zip(words, [*words[1:], ""]))
-    return (bare or "MARKETPLACESTATEMENT" in "".join(words)
+    california = bool({"3895", "FTB", "CALIFORNIA"} & set(words))
+    return (bare or "MARKETPLACESTATEMENT" in "".join(words) and not california
             or any(category == ADVANCE_PTC for category, _ in record.key_boxes))
 
 
+_NEGATIONS = {"NOT", "NO", "UNCHECKED", "UNMARKED", "BLANK"}
+
+
+def _marked(form_type: str, mark: str) -> bool:
+    """`mark` is a word of the form type with no negation within three words of
+    it: "VOID box not checked" and "VOID: no" are not marked, nor "uncorrected"."""
+    words = _form_words(form_type)
+    return any(word == mark and not _NEGATIONS & set(words[max(0, i - 3):i + 4])
+               for i, word in enumerate(words))
+
+
+def _same_policy(first: "LedgerRecord", second: "LedgerRecord") -> bool:
+    """Two forms for one policy: the same filer and payer, and the same covered
+    year and `series_id` (the policy's lineage) recorded on both, and the same
+    policy number's last four (`account_last4`) where both carry it."""
+    a, b = first.source_form or {}, second.source_form or {}
+    return (first.doc_id != second.doc_id and first.person == second.person
+            and source_reconciliation._payer_identity(first.payer)
+            == source_reconciliation._payer_identity(second.payer)
+            and all(a.get(key) is not None and a.get(key) == b.get(key) for key in ("tax_year", "series_id"))
+            and _account_matches(first, second))
+
+
 def _form_1095a_skip_proven(record: "LedgerRecord", records: "dict[str, LedgerRecord]") -> bool:
-    """The two skips the Form 8962 instructions allow, each with its proof: a
-    form that is itself marked VOID, sent in error, and an original that a
-    CORRECTED Form 1095-A in the ledger replaces, named in
-    `source_form.superseded_by` (whose evidence `source_reconciliation`
-    checks). Any other skip takes column C out of line 25, the way past the tie
-    a shared policy's Part IV share would take."""
+    """The two skips the Form 8962 instructions allow, each with its proof.
+
+    VOID: "you previously received a Form 1095-A for the policy shown in Part I
+    that was sent in error ... Do not use the information on the Form 1095-A
+    with the 'VOID' box checked or the previously received Form 1095-A." Every
+    printed form carries the word VOID by its box, so the mark alone proves
+    nothing: a VOID skip needs its partner for the same policy, the form it
+    voids beside the VOID form, and either may then be skipped.
+
+    Superseded: a live CORRECTED Form 1095-A named in
+    `source_form.superseded_by`, for the same policy's number where both carry
+    it; `source_reconciliation` checks the rest of that disposition.
+
+    Any other skip takes column C out of line 25, the way past the tie a
+    shared policy's Part IV share would take."""
     word = re.match(r"(void|superseded)\b", (record.skipped or "").strip(), re.I)
     if word is None:
         return False
     if word.group(1).lower() == "void":
-        return "VOID" in _form_words(record.form_type)
+        void = _marked(record.form_type, "VOID")
+        return any(is_form_1095a(other) and _marked(other.form_type, "VOID") != void
+                   and _same_policy(record, other) for other in records.values())
     retained = records.get((record.source_form or {}).get("superseded_by", ""))
     return (retained is not None and retained.skipped is None and is_form_1095a(retained)
-            and source_reconciliation._marked_corrected(retained.form_type))
+            and _marked(retained.form_type, "CORRECTED") and _account_matches(record, retained))
+
+
+def _account_matches(first: "LedgerRecord", second: "LedgerRecord") -> bool:
+    a = (first.source_form or {}).get("account_last4")
+    b = (second.source_form or {}).get("account_last4")
+    return a is None or b is None or a == b
 
 
 def _is_w2c(form_type: str) -> bool:
@@ -3630,10 +3672,11 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
         elif rec.skipped is not None and not _form_1095a_skip_proven(rec, records_by_id):
             missing_targets.append(
                 f"{redact(rec.doc_id)}: a skipped Form 1095-A takes its advance payments out of "
-                "line 25. Keep it in the sums unless it is itself marked VOID, or a CORRECTED "
-                "Form 1095-A in the ledger replaces it and its source_form.superseded_by names "
-                "that record. A policy shared with another tax family needs Form 8962 Part IV, "
-                "which this toolkit does not support")
+                "line 25. Keep it in the sums unless the ledger holds both a VOID form and the "
+                "form it voids for the same policy (same filer, payer, source_form.tax_year and "
+                "series_id), or a CORRECTED Form 1095-A replaces it and its "
+                "source_form.superseded_by names that record. A policy shared with another tax "
+                "family needs Form 8962 Part IV, which this toolkit does not support")
 
     from agents.lib.tax_computations.federal.ira_basis import tie_individual_8606
     try:

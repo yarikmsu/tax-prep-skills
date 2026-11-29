@@ -611,19 +611,28 @@ instructions):
 - Line 27 = max(0, 25 - 24). When it is positive, the covered year decides the
   rest, from `federal.premium_tax_credit.repayment_limitation_applies`
   (`/tax-setup` fetches it):
-  - `true` (TY2025): record Part I lines 2a-5 as worked (`line_2a_modified_agi`,
-    `line_2b_dependents_modified_agi`, `line_3_household_income`,
-    `line_4_federal_poverty_line`, `line_5`). Line 3 is 2a plus 2b, either
-    may be negative, floored at 0; line 5 is Worksheet 2, line 3 over line 4
-    times 100 with the decimals dropped, or 401 above 400%. Line 2a may not
+  - `true` (TY2025): record Part I lines 1-5 as worked (`line_1_tax_family_size`,
+    `line_2a_modified_agi`, `line_2b_dependents_modified_agi`,
+    `line_3_household_income`, `line_4_federal_poverty_line`, `line_5`). Line
+    1 is at most you, your spouse on a joint return and the profile's
+    dependents. Line 2b is 0 when the profile lists no dependents. Line 4 is
+    the poverty line for line 1 and the profile's state (Alaska, Hawaii, or
+    the 48 states and DC), from `federal.premium_tax_credit.poverty_lines`.
+    Line 3 is 2a plus 2b, either may be negative, floored at 0; line 5 is
+    Worksheet 2, line 3 over line 4 times 100 with the decimals dropped, or
+    401 above 400%. A form worked in whole dollars may move line 3 or line
+    2a by 50 cents. Line 2a may not
     fall below Form 1040 line 11 plus line 2a and line 6a less 6b (Worksheet
     1-1); the builder checks it on the derived lines. Line 28 is then line
     5's band in the filing status's column of
     `federal.premium_tax_credit.repayment_limitations` (TY2025: Single $375 /
     $975 / $1,625, any other status $750 / $1,950 / $3,250, for line 5 under
     200 / 200 to under 300 / 300 to under 400), or null at 400 or more; the
-    builder refuses anything else. Line 29 is the smaller of 27 and 28, or 27
-    when 28 is blank. A self-employed health
+    builder refuses a lower one always, and a higher one or a blank unless
+    `line_28_pub_974_reason` names the Pub. 974 case behind it
+    (`self_employed_health_insurance` or `not_lawfully_present`), with that
+    worksheet attached. Line 29 is the smaller of 27 and 28, or 27 when 28 is
+    blank. A self-employed health
     insurance deduction or an individual not lawfully present changes line 28
     (Pub. 974).
   - `false` (TY2026: the limitation is repealed and the draft form reserves
@@ -632,8 +641,9 @@ instructions):
 
 The repayment reaches Schedule 2 line 1a and line 17 through the builder;
 never type it into line 17. Record `input.form_8962` as `reviewed` with the
-result, profile, law cache, `parse_ledger.json`, each parsed Form 1095-A and
-the worked form (owner-only under `reviews/`). That closes the required form
+result, profile, law cache, `parse_ledger.json`, every Form 1095-A in the
+ledger (a skipped one included) and the worked form (owner-only under
+`reviews/`). That closes the required form
 item; an edited result or a re-read Form 1095-A reopens it. The package lists
 Form 8962 (sequence 73); Form 1095-A is kept, never attached.
 

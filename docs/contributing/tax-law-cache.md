@@ -43,6 +43,12 @@ map goes stale in a way the schema cannot.
   strictly increasing (TY2025: 375/975/1,625 and 750/1,950/3,250). Indexed.
   Required, the filer's column only, where the limitation applies and line 27
   is positive; line 28 must then be one of them or blank.
+- `federal.premium_tax_credit.poverty_lines.{contiguous,alaska,hawaii}.{rows,each_additional}`
+  — opt-in in the same block. Tables 1-1 to 1-3 of the covered year's Form 8962
+  instructions (TY2025 prints the 2024 poverty lines): eight whole-dollar rows
+  for a family of one to eight, strictly increasing, and the amount added per
+  person above eight. Line 4 must equal the profile state's table at line 1:
+  Alaska, Hawaii, or the 48 states and DC. Required with Table 5.
 - `federal.irmaa.tiers.<single|mfj|mfs>` — a list of
   `{magi_threshold, annual_surcharge_per_person}`, each threshold the figure
   CMS prints. A tier applies ABOVE it, and from 2019 the top tier AT it
