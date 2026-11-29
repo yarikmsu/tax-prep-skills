@@ -298,9 +298,10 @@ class HoldingLot:
     # confirmed, and for lots with nothing to harvest.
     history_gap: 'str | None' = None
     classification_gaps: list[str] = field(default_factory=list)
-    # Other lots whose own purchase, inside this lot's window, the matcher set
-    # aside as theirs rather than as a replacement (AA127 step 3a). This lot
-    # is clear only if they are sold too; kept, their shares replace its sale.
+    # Other lots this lot is clear only alongside (AA127 step 3a): those a
+    # purchase inside its window bought, whose shares the matcher set aside as
+    # theirs, and earlier lots that took that purchase's shares first. Kept,
+    # those shares replace this lot's sale instead.
     sell_with: list[str] = field(default_factory=list)
 
     @property
@@ -622,7 +623,7 @@ def _apply_wash_sale_prorate(
                 replacements.append({**buy, "remaining": contribution,
                                      "owns_harvest_shares": contribution < buy_qty,
                                      "own_lots": [lot.id for lot in budget_lots] if contribution < buy_qty else [],
-                                     "excluded_lots": []})
+                                     "excluded_lots": [], "matched_lots": []})
 
     replacements.sort(key=lambda buy: (buy["date"], buy["index"]))
     # Assume oldest lots are sold first. For a shared acquisition date,
@@ -653,12 +654,14 @@ def _apply_wash_sale_prorate(
             # leave these shares to replace this lot instead.
             gaps.extend(f"{description} also matched lot {other}; unless lot {other} is sold "
                         "first, it may replace this one" for other in buy["excluded_lots"])
-            # The shares this purchase set aside as other lots' own count as
-            # theirs only while those lots are sold in the same plan.
-            if ticker == lot.ticker and lot.id not in buy["own_lots"]:
-                sell_with.extend(own for own in buy["own_lots"] if own not in sell_with)
+            # Shares set aside as other lots' own, or already matched to an
+            # earlier lot, stay off this lot only while those lots are sold.
+            together = [*(buy["own_lots"] if ticker == lot.ticker else []), *buy["matched_lots"]]
+            sell_with.extend(other for other in together
+                             if other != lot.id and other not in sell_with)
             take = min(shares_left, buy["remaining"])
             if take > 0:
+                buy["matched_lots"].append(lot.id)
                 matches.append((buy, take))
                 reasons.append(buy["reason"])
                 buy["remaining"] -= take
@@ -1036,6 +1039,9 @@ class HarvestReport:
     # `no_buy_tickers` what not to buy, in any pooled account, through
     # `window_closes`.
     as_of_source: 'Literal["holdings", "today"]'
+    # The date the file lists planned purchases through; None when it does
+    # not say, which clears no sale after `as_of`.
+    planned_purchases_through: 'str | None'
     window_closes: str
     sale_valid_through: str
     no_buy_tickers: 'list[str]'
@@ -1242,19 +1248,31 @@ def _no_buy_tickers(eligible: 'list[HoldingLot]',
     return sorted(tickers)
 
 
-def _sale_valid_through(eligible: 'list[HoldingLot]', txns: 'list[dict]',
-                        window_closes: datetime.date, year: int,
-                        classifications: dict[tuple[str, str], str]) -> datetime.date:
-    """The last trade date for which the plan's figures still hold (AA127 step 3a).
+def _planned_purchases_through(holdings: dict, as_of: datetime.date) -> 'datetime.date | None':
+    """The date `holdings.json` lists planned purchases through, or None when it does not say.
 
-    The earliest of: December 31 of the tax year, since a later sale is the
-    next year's loss; 31 days before the first purchase listed after the
-    window that may replace a sold lot, since a later sale brings it inside
-    the 30 days; and each short-term lot's last short-term day, counted as
-    `derive_holding_period` counts. A purchase may replace a sold lot unless
-    it is reviewed `not_identical` to it; an unreviewed one may.
+    Like `transaction_coverage`, an absent statement is never read as "nothing
+    planned": without it no sale after `as_of` is cleared. A malformed date,
+    or one before the sale, is refused.
     """
-    limits = [datetime.date(year, 12, 31)]
+    raw = holdings.get("planned_purchases_through")
+    if raw is None:
+        return None
+    through = _parse_txn_date(raw, "planned_purchases_through")
+    if through < as_of:
+        raise LossHarvestError(f"planned_purchases_through {through.isoformat()} is before "
+                               f"as_of {as_of.isoformat()}")
+    return through
+
+
+def _first_later_purchase(eligible: 'list[HoldingLot]', txns: 'list[dict]',
+                          window_closes: datetime.date,
+                          classifications: dict[tuple[str, str], str]) -> 'datetime.date | None':
+    """The first purchase listed after the window that may replace a sold lot.
+
+    It may unless it is reviewed `not_identical` to that lot; an unreviewed
+    one may.
+    """
     sold = {lot.ticker for lot in eligible}
     later = []
     for index, txn in enumerate(txns):
@@ -1267,8 +1285,48 @@ def _sale_valid_through(eligible: 'list[HoldingLot]', txns: 'list[dict]',
         if tdate > window_closes and any(
                 _decision(ticker, bought, classifications) != "not_identical" for ticker in sold):
             later.append(tdate)
-    if later:
-        limits.append(min(later) - datetime.timedelta(days=WASH_SALE_WINDOW_DAYS + 1))
+    return min(later, default=None)
+
+
+def _latest_covered_sale(coverage: 'dict | None', gap: 'str | None', as_of: datetime.date,
+                         today: datetime.date) -> 'datetime.date | None':
+    """The latest sale date `_coverage_gap` accepts for this file; None for no limit.
+
+    A later sale moves the window's start later, inside what the history
+    already covers, and keeps the same accounts and lots. It needs `through`
+    to reach the earlier of 30 days after the sale and today, so history
+    through today accepts any later sale and history that ends sooner accepts
+    one up to 30 days before it ends. History that does not confirm the
+    `as_of` sale confirms no later one.
+    """
+    if gap is not None or coverage is None:
+        return as_of
+    if coverage["through"] >= today:
+        return None
+    return coverage["through"] - datetime.timedelta(days=WASH_SALE_WINDOW_DAYS)
+
+
+def _sale_valid_through(as_of: datetime.date, year: int, eligible: 'list[HoldingLot]', *,
+                        planned_through: 'datetime.date | None',
+                        later_purchase: 'datetime.date | None',
+                        covered_through: 'datetime.date | None') -> datetime.date:
+    """The last trade date for which the plan's figures still hold (AA127 step 3a).
+
+    The earliest of: December 31 of the tax year, since a later sale is the
+    next year's loss; 30 days before `planned_through`, as a later sale's 30
+    days must have their planned purchases listed (`as_of` when the file does
+    not say); 31 days before `later_purchase`, which a later sale brings
+    inside the 30 days; the last sale date the transaction history confirms;
+    and each short-term lot's last short-term day, counted as
+    `derive_holding_period` counts.
+    """
+    window = datetime.timedelta(days=WASH_SALE_WINDOW_DAYS)
+    limits = [datetime.date(year, 12, 31),
+              max(as_of, planned_through - window) if planned_through else as_of]
+    if later_purchase is not None:
+        limits.append(later_purchase - window - datetime.timedelta(days=1))
+    if covered_through is not None:
+        limits.append(covered_through)
     limits += [lot.acquired + datetime.timedelta(days=LT_THRESHOLD_DAYS)
                for lot in eligible if lot.holding_period == "short"]
     return min(limits)
@@ -1382,13 +1440,14 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
             f"as_of {as_of.isoformat()}{named} is outside tax year {year}: a sale's loss "
             "belongs to the return for the year of its trade date. Set as_of to the planned "
             f"{year} trade date, or plan the sale on the {as_of.year} return")
+    planned_through = _planned_purchases_through(holdings, as_of)
     coverage = parse_transaction_coverage(holdings)
     classifications = _wash_sale_classifications(holdings)
     lots = _apply_wash_sale_prorate(lots, txns, as_of, classifications,
                                    spouse_excluded=spouse_excluded)
     listed = holdings.get("recent_transactions") is not None
-    lots = _apply_history_coverage(
-        lots, _coverage_gap(coverage, lots, txns, listed, as_of, today))
+    history_gap = _coverage_gap(coverage, lots, txns, listed, as_of, today)
+    lots = _apply_history_coverage(lots, history_gap)
 
     # Rates needed for est_value_per_dollar (ranking) — based on baseline state
     base_out = compute_scenario(base_inputs, {}, **rate_kwargs)
@@ -1578,9 +1637,13 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
     return HarvestReport(
         schema=SCHEMA, name=name, tax_year=year, created=today.isoformat(),
         as_of=as_of.isoformat(), as_of_source=as_of_source,
+        planned_purchases_through=None if planned_through is None else planned_through.isoformat(),
         window_closes=window_closes.isoformat(),
         sale_valid_through=_sale_valid_through(
-            eligible, txns, window_closes, year, classifications).isoformat(),
+            as_of, year, eligible, planned_through=planned_through,
+            later_purchase=_first_later_purchase(eligible, txns, window_closes, classifications),
+            covered_through=_latest_covered_sale(coverage, history_gap, as_of, today),
+        ).isoformat(),
         no_buy_tickers=_no_buy_tickers(eligible, classifications),
         filing_status=filing_status, anchor=anchor,
         lots=sorted_lots, eligible_lot_ids=[l.id for l in eligible],
@@ -1637,6 +1700,7 @@ def _report_to_dict(r: HarvestReport) -> dict:
     return {
         "schema": r.schema, "name": r.name, "tax_year": r.tax_year,
         "created": r.created, "as_of": r.as_of, "as_of_source": r.as_of_source,
+        "planned_purchases_through": r.planned_purchases_through,
         "window_closes": r.window_closes, "sale_valid_through": r.sale_valid_through,
         "no_buy_tickers": r.no_buy_tickers, "filing_status": r.filing_status,
         "anchor": r.anchor,
@@ -1686,13 +1750,19 @@ def render_markdown(r: HarvestReport) -> str:
 
     source = ("`holdings.json` `as_of`" if r.as_of_source == "holdings"
               else "today's date, as `holdings.json` gives no `as_of`")
+    planned = (f"**{r.planned_purchases_through}**" if r.planned_purchases_through
+               else "not stated (`planned_purchases_through`), so no later sale is cleared")
+    held_for = (f"a sale on **{r.as_of}** only" if r.sale_valid_through == r.as_of
+                else f"a sale from {r.as_of} through **{r.sale_valid_through}**")
     lines += ["## What this models", "",
               f"- Sale (trade) date: **{r.as_of}**, from {source}",
-              f"- These figures hold for a sale from {r.as_of} through **{r.sale_valid_through}**. "
-              "That date is the earliest of December 31; 31 days before the first purchase "
-              "listed after the sale's 30 days that may replace it; and the last short-term day "
-              f"of a short-term lot. A sale before {r.as_of} or after {r.sale_valid_through} "
-              "needs a re-run with `as_of` set to its trade date.",
+              f"- Planned purchases listed through: {planned}",
+              f"- These figures hold for {held_for}. The last such date is the earliest of "
+              "December 31; 30 days before the date planned purchases are listed through "
+              "(the sale date, when none is stated); 31 days before the first purchase listed "
+              "after the sale's 30 days that may replace it; the last sale date the transaction "
+              "history confirms; and the last short-term day of a short-term lot. A sale on any "
+              "other date needs a re-run with `as_of` set to its trade date.",
               f"- Filing status: {r.filing_status or 'unknown'}",
               f"- Federal ordinary marginal rate: **{_pct(r.fed_ordinary_mtr)}**; "
               f"LTCG rate at current income: **{_pct(r.fed_ltcg_mtr)}**",
@@ -1856,10 +1926,11 @@ def render_markdown(r: HarvestReport) -> str:
                 f"{', '.join(l.sell_with) or '—'} |")
         if any(l.sell_with for l in eligible):
             lines += ["",
-                      "_**Sell with:** a purchase in the 30 days around this lot's sale bought "
-                      "the lots named in its row. The figures count those shares as theirs, not "
-                      "as a replacement, so they hold only if those lots are sold too. Kept, "
-                      "their shares replace this sale and can disallow its loss (§1091)._"]
+                      "_**Sell with:** this lot is clear only if the lots named in its row are "
+                      "sold too. A purchase in the 30 days around its sale bought those lots, "
+                      "or the figures match its shares to their sale first. Kept, those lots "
+                      "leave that purchase to replace this sale, which can disallow its loss "
+                      "(§1091)._"]
         # Partial-block footnote — only render when there's anything partial to footnote.
         partials = [l for l in eligible if l.wash_sale_status == "partial"]
         if partials:
@@ -1965,9 +2036,11 @@ def render_markdown(r: HarvestReport) -> str:
                 f"{l.holding_period.upper()} | {_money(unr_gain)} |")
         lines.append("")
 
-    no_buy = ([f"- After a sale on {r.as_of}, do not buy {', '.join(r.no_buy_tickers)}, in any "
-               f"account the file pools, through {r.window_closes}: your IRAs and your "
-               "spouse's accounts included."] if r.no_buy_tickers else [])
+    no_buy = ([f"- After the sale, do not buy {', '.join(r.no_buy_tickers)}, or any "
+               "substantially identical security, or a contract or option to buy one, in any "
+               "account the file pools, through 30 days after your trade date "
+               f"({r.window_closes} for a sale on {r.as_of}): your IRAs and your spouse's "
+               "accounts included."] if r.no_buy_tickers else [])
     lines += ["## Caveats",
               "- **Wash sale §1091 is bilateral and SHARE-PRORATED.** A buy of N "
               "replacement shares in the ±30-day window disallows the loss on only "

@@ -2892,7 +2892,9 @@ def test_a_community_property_domicile_is_refused_whatever_the_mailing_address()
 #
 # The figures price a sale on `as_of`. A later sale can bring a listed
 # purchase inside its 30 days, turn a short-term lot long-term, or land in
-# the next tax year, so the report dates the sale it priced.
+# the next tax year, so the report dates the sale it priced. A later sale
+# is cleared only as far as the file lists planned purchases and confirms
+# its history.
 
 def _with_buy(holdings, ticker, date, quantity=100, account="Schwab Brokerage"):
     holdings["recent_transactions"].append({"ticker": ticker, "account": account,
@@ -2900,21 +2902,33 @@ def _with_buy(holdings, ticker, date, quantity=100, account="Schwab Brokerage"):
     return holdings
 
 
+def _planned(holdings, through="2027-01-30"):
+    # Planned purchases listed through 01-30 reach 30 days past any sale this year.
+    holdings["planned_purchases_through"] = through
+    return holdings
+
+
 def test_the_report_dates_the_sale_and_the_window_after_it():
-    r = _build()
+    r = _build(holdings=_planned(_load("holdings.json")))
     assert (r.as_of, r.as_of_source) == ("2026-12-15", "holdings")
     assert r.window_closes == "2027-01-14"      # as_of + 30, the last day a purchase replaces the sale
     assert r.sale_valid_through == "2026-12-31"
     assert r.no_buy_tickers == ["AAPL", "TSLA", "VTSAX"]
     assert {key: lh._report_to_dict(r)[key] for key in
-            ("as_of_source", "window_closes", "no_buy_tickers", "sale_valid_through")} == {
-        "as_of_source": "holdings", "window_closes": "2027-01-14",
-        "no_buy_tickers": ["AAPL", "TSLA", "VTSAX"], "sale_valid_through": "2026-12-31"}
+            ("as_of_source", "planned_purchases_through", "window_closes", "no_buy_tickers",
+             "sale_valid_through")} == {
+        "as_of_source": "holdings", "planned_purchases_through": "2027-01-30",
+        "window_closes": "2027-01-14", "no_buy_tickers": ["AAPL", "TSLA", "VTSAX"],
+        "sale_valid_through": "2026-12-31"}
     md = lh.render_markdown(r)
     assert "- Sale (trade) date: **2026-12-15**, from `holdings.json` `as_of`" in md
+    assert "- Planned purchases listed through: **2027-01-30**" in md
     assert "These figures hold for a sale from 2026-12-15 through **2026-12-31**" in md
-    assert ("do not buy AAPL, TSLA, VTSAX, in any account the file pools, "
-            "through 2027-01-14") in md
+    # Pub. 550: substantially identical securities and options count, and the
+    # 30 days run from the actual trade date.
+    assert ("do not buy AAPL, TSLA, VTSAX, or any substantially identical security, or a "
+            "contract or option to buy one, in any account the file pools, through 30 days "
+            "after your trade date (2027-01-14 for a sale on 2026-12-15)") in md
     assert "for 31 days" not in md
 
 
@@ -2924,14 +2938,15 @@ def test_the_report_dates_the_sale_and_the_window_after_it():
     ("META", "2026-12-31"),    # reviewed not_identical to all three
 ])
 def test_a_later_listed_purchase_ends_the_dates_the_figures_hold_for(ticker, through):
-    r = _build(holdings=_with_buy(_load("holdings.json"), ticker, "2027-01-20"))
+    r = _build(holdings=_with_buy(_planned(_load("holdings.json")), ticker, "2027-01-20"))
     assert r.total_savings == 1886.25           # outside a 12-15 sale's window: no figure moves
     assert r.sale_valid_through == through
 
 
 def test_a_purchase_on_the_day_the_window_closes_is_priced_not_dated():
     # Inside the sale's 30 days, so the figures already count it.
-    r = _build(holdings=_with_buy(_load("holdings.json"), "VTSAX", "2027-01-14", quantity=10))
+    r = _build(holdings=_with_buy(_planned(_load("holdings.json")), "VTSAX", "2027-01-14",
+                                  quantity=10))
     assert next(l for l in r.lots if l.id == "L1").disallowed_loss == 150.0   # 10/100 × 1,500
     assert r.sale_valid_through == "2026-12-31"
 
@@ -2949,7 +2964,7 @@ def test_the_no_buy_list_adds_each_ticker_reviewed_identical_to_a_sold_lot():
 def test_a_short_term_lot_dates_the_plan_to_its_last_short_term_day():
     h = _load("holdings.json")
     next(lot for lot in h["lots"] if lot["id"] == "L2")["acquired"] = "2025-12-20"
-    r = _build(holdings=h)
+    r = _build(holdings=_planned(h))
     assert "L2" in r.eligible_lot_ids
     assert r.sale_valid_through == "2026-12-20"
     acquired = datetime.date(2025, 12, 20)
@@ -2969,8 +2984,10 @@ def test_an_omitted_as_of_is_dated_from_today():
     today = datetime.date(2026, 12, 1)
     r = _build(holdings=_sale_on_today(), today=today)
     assert (r.as_of, r.as_of_source) == ("2026-12-01", "today")
-    assert r.total_savings == 1886.25           # L1 reads clear for a sale on 12-01 ...
-    assert r.sale_valid_through == "2026-12-05"   # ... and the 01-05 purchase replaces one after 12-05
+    assert r.total_savings == 1886.25           # L1 reads clear for a sale on 12-01
+    assert r.sale_valid_through == "2026-12-01"   # no planned purchases stated: that sale only
+    planned = _build(holdings=_planned(_sale_on_today()), today=today)
+    assert planned.sale_valid_through == "2026-12-05"   # the 01-05 purchase replaces one after 12-05
     later = _build(holdings={**_sale_on_today(), "as_of": "2026-12-20"}, today=today)
     assert later.total_savings == 1464.75       # as it does on 12-20, blocking L1
     assert "from today's date" in lh.render_markdown(r)
@@ -3043,3 +3060,107 @@ def test_a_cross_ticker_purchase_that_bought_a_lot_holds_the_loss_rather_than_pa
                     [("VTSAX", "VTI", "identical")])
     assert lots["fund"].held_back
     assert lots["fund"].sell_with == []
+
+
+# Review round 1: what the entry left out.
+
+@pytest.mark.parametrize("statement", [{}, {"planned_purchases_through": None}])
+def test_without_planned_purchases_the_figures_hold_only_for_the_sale_date(statement):
+    # The interview asked only for purchases in the 30 days after the as_of
+    # sale, so an absent statement is not "nothing planned".
+    r = _build(holdings={**_load("holdings.json"), **statement})
+    assert r.planned_purchases_through is None
+    assert r.sale_valid_through == "2026-12-15"
+    md = lh.render_markdown(r)
+    assert "- Planned purchases listed through: not stated" in md
+    assert "These figures hold for a sale on **2026-12-15** only" in md
+    # What clearing 12-31 missed: sold then, L1 meets a VTSAX buy on 01-20.
+    later = _with_buy({**_load("holdings.json"), "as_of": "2026-12-31"}, "VTSAX", "2027-01-20")
+    assert _build(holdings=later).total_savings == 1464.75
+
+
+@pytest.mark.parametrize("through,valid", [
+    ("2026-12-15", "2026-12-15"),   # the sale date itself: nothing later is cleared
+    ("2027-01-14", "2026-12-15"),   # window_closes: still only the as_of sale
+    ("2027-01-20", "2026-12-21"),   # a 12-21 sale's 30 days end on 01-20
+    ("2027-01-30", "2026-12-31"),
+    ("2027-02-28", "2026-12-31"),   # December 31 still ends the tax year
+])
+def test_planned_purchases_clear_sales_up_to_30_days_before_they_end(through, valid):
+    r = _build(holdings=_planned(_load("holdings.json"), through))
+    assert r.planned_purchases_through == through
+    assert r.sale_valid_through == valid
+
+
+@pytest.mark.parametrize("value,match", [
+    ("2026-12-14", "planned_purchases_through 2026-12-14 is before as_of 2026-12-15"),
+    ("01/30/2027", "planned_purchases_through date '01/30/2027' is not a valid"),
+    (True, "planned_purchases_through date must be YYYY-MM-DD"),
+])
+def test_a_malformed_planned_purchases_date_is_refused(value, match):
+    with pytest.raises(lh.LossHarvestError, match=match):
+        _build(holdings=_planned(_load("holdings.json"), value))
+
+
+def _stale_sale(through):
+    # One VTI lot sold on 11-01, scanned on 12-15; history from 10-02.
+    h = _holdings_with([_losing_lot("A", "VTI", "2024-01-10", 100)])
+    h.update(as_of="2026-11-01", planned_purchases_through="2027-01-30")
+    h["transaction_coverage"].update({"from": "2026-10-02", "through": through})
+    return h
+
+
+@pytest.mark.parametrize("through,valid", [
+    ("2026-12-01", "2026-11-01"),   # exactly what an 11-01 sale needs
+    ("2026-12-05", "2026-11-05"),
+    ("2026-12-15", "2026-12-31"),   # through today: any later sale is confirmed
+])
+def test_the_dates_stop_where_the_history_stops_confirming_a_sale(through, valid):
+    r = _build(holdings=_stale_sale(through))
+    assert r.eligible_lot_ids == ["A"]
+    assert r.sale_valid_through == valid
+
+    def history_gap(as_of):
+        return _build(holdings={**_stale_sale(through), "as_of": as_of}).lots[0].history_gap
+
+    # The history gate itself accepts the date and refuses the day after.
+    assert history_gap(valid) is None
+    if valid != "2026-12-31":
+        next_day = datetime.date.fromisoformat(valid) + datetime.timedelta(days=1)
+        assert history_gap(next_day.isoformat()) is not None
+
+
+def test_history_that_does_not_confirm_the_sale_clears_no_later_one():
+    r = _build(holdings=_planned(_without_coverage()))
+    assert r.eligible_lot_ids == []
+    assert r.sale_valid_through == "2026-12-15"
+
+
+def test_lots_bought_in_one_purchase_are_sold_together():
+    # One 100-share purchase bought A and B; kept, either one's shares
+    # replace the other's sale.
+    a = _losing_lot("A", "VTI", "2026-12-01", 50)
+    b = dict(_losing_lot("B", "VTI", "2026-12-01", 50), cost_basis=5500, current_value=5000)
+    buy = [_in_window_buy("VTI", 100, account="Brokerage")]
+    report, by_id = _scan([a, b], buy)
+    assert {lot_id: lot.sell_with for lot_id, lot in by_id.items()} == {"A": ["B"], "B": ["A"]}
+    assert report.total_savings == 499.5        # main's figures
+    _, kept = _scan([a, dict(b, cost_basis=4500)], buy)     # B kept, at a gain
+    assert kept["A"].wash_sale_status == "fully_blocked"
+    old = _losing_lot("OLD", "VTI", "2025-01-10", 100)
+    assert _scan([old, a, b], buy)[1]["OLD"].sell_with == ["A", "B"]
+
+
+def test_a_lot_cleared_because_an_earlier_lot_took_the_purchase_is_sold_with_it():
+    # The spouse's 100 shares replace OLD1's sale first; kept, OLD1 leaves
+    # them to replace OLD2's.
+    spouse = [_in_window_buy("VTI", 100, account="Spouse")]
+    old1 = _losing_lot("OLD1", "VTI", "2024-01-10", 200)
+    old2 = _losing_lot("OLD2", "VTI", "2024-06-10", 100)
+    report, by_id = _scan([old1, old2], spouse)
+    assert (by_id["OLD1"].wash_sale_status, by_id["OLD2"].wash_sale_status) == ("partial", "clear")
+    assert by_id["OLD2"].sell_with == ["OLD1"]
+    assert by_id["OLD1"].sell_with == []
+    assert report.total_savings == 1124.0       # main's figures
+    _, kept = _scan([dict(old1, current_value=26000), old2], spouse)   # OLD1 at a gain
+    assert kept["OLD2"].wash_sale_status == "fully_blocked"
