@@ -125,7 +125,7 @@ permissions through the same guarded writer `/tax-scenario` uses.
   planned through this date is listed in `recent_transactions` (step 2). It may not be
   before `as_of`. A sale after `as_of` needs its own 30 days after it covered, so the
   report clears sales only up to 30 days before this date. Without it the figures hold
-  only for a sale on `as_of`: an absent statement is never read as "nothing planned".
+  only for a sale on `as_of`: an absent statement clears no sale after `as_of`.
 - **Date fields are TRADE dates, not settlement dates.** `acquired`, `recent_transactions[].date`,
   and `as_of` MUST all be trade dates per IRS Pub. 550 (gain/loss is recognized on trade
   date; §1091's ±30-day window is also measured from trade date). A Schwab/Fidelity CSV
@@ -314,9 +314,11 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    - **Sell on a date the report names:** from `as_of` through `sale_valid_through`
      ("What this models"), each lot together with the lots its "Sell with" cell names. For
      any other trade date, set `as_of` to it and re-run before trading.
-   - **After the sale, do NOT buy** any ticker in `no_buy_tickers`, any substantially
-     identical security, or a contract or option to buy one, in any account the file
-     pools (yours, spouse's, IRA), through 30 days after the actual trade date. The
+   - **From today until 30 days after the actual trade date, do NOT buy** any ticker in
+     `no_buy_tickers` or any substantially identical security (nor acquire one in a fully
+     taxable trade, nor a contract or option to buy one), in any account the file pools
+     (yours, spouse's, IRA) or through a corporation you control: a buy before a later
+     trade date replaces the sale too. The
      report's caveats name that date for a sale on `as_of` (`window_closes`); a later
      sale moves it later by the same number of days. A buy poisons the loss. §1091's
      ±30-day window is measured from the trade date, the same date Schedule D recognizes.
@@ -350,9 +352,9 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
 ## Caveats (v1)
 - **Wash sale §1091 is bilateral** — buys ±30 days from the sale poison the loss. The
   scanner can check the trailing window directly (in `recent_transactions`) and the
-  forward window only if the user lists planned buys; after harvesting, the user must
-  not buy a `no_buy_tickers` ticker, a substantially identical security, or a contract
-  or option to buy one, in any pooled account through 30 days after the trade date.
+  forward window only if the user lists planned buys; from today until 30 days after
+  the trade date, the user must not buy a `no_buy_tickers` ticker, a substantially
+  identical security, or a contract or option to buy one, in any pooled account.
 - **Different tickers require a reviewed §1091 decision.** Review the security
   pair using the facts and circumstances of the transaction.
 - **Accounts are pooled across the file.** The user controls which accounts to include.

@@ -2924,11 +2924,15 @@ def test_the_report_dates_the_sale_and_the_window_after_it():
     assert "- Sale (trade) date: **2026-12-15**, from `holdings.json` `as_of`" in md
     assert "- Planned purchases listed through: **2027-01-30**" in md
     assert "These figures hold for a sale from 2026-12-15 through **2026-12-31**" in md
-    # Pub. 550: substantially identical securities and options count, and the
-    # 30 days run from the actual trade date.
-    assert ("do not buy AAPL, TSLA, VTSAX, or any substantially identical security, or a "
-            "contract or option to buy one, in any account the file pools, through 30 days "
-            "after your trade date (2027-01-14 for a sale on 2026-12-15)") in md
+    # Pub. 550: substantially identical securities, a fully taxable trade and
+    # options count, a controlled corporation's buy too, and the window runs 30
+    # days BEFORE a later trade date as well as after it, so it starts today.
+    assert ("- From today until 30 days after your trade date (2027-01-14 for a sale on "
+            "2026-12-15), do not buy AAPL, TSLA, VTSAX, or any substantially identical "
+            "security, or acquire one in a fully taxable trade, or a contract or option to "
+            "buy one, in any account the file pools: your IRAs, your spouse's accounts and a "
+            "corporation you control included.") in md
+    assert "After the sale, do not buy" not in md
     assert "for 31 days" not in md
 
 
@@ -3100,6 +3104,14 @@ def test_planned_purchases_clear_sales_up_to_30_days_before_they_end(through, va
 def test_a_malformed_planned_purchases_date_is_refused(value, match):
     with pytest.raises(lh.LossHarvestError, match=match):
         _build(holdings=_planned(_load("holdings.json"), value))
+
+
+def test_an_expired_planned_purchases_date_names_today_as_the_sale_date():
+    # With no as_of in the file the sale date is today, and the refusal says so.
+    holdings = _planned(_load("holdings.json"), "2026-12-14")
+    holdings.pop("as_of")
+    with pytest.raises(lh.LossHarvestError, match=r"before as_of 2026-12-15 \(today; holdings.json gives none\)"):
+        _build(holdings=holdings, today=datetime.date(2026, 12, 15))
 
 
 def _stale_sale(through):

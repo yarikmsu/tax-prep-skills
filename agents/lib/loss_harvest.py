@@ -1251,8 +1251,8 @@ def _no_buy_tickers(eligible: 'list[HoldingLot]',
 def _planned_purchases_through(holdings: dict, as_of: datetime.date) -> 'datetime.date | None':
     """The date `holdings.json` lists planned purchases through, or None when it does not say.
 
-    Like `transaction_coverage`, an absent statement is never read as "nothing
-    planned": without it no sale after `as_of` is cleared. A malformed date,
+    Like `transaction_coverage`, an absent statement clears no sale after
+    `as_of`. A malformed date,
     or one before the sale, is refused.
     """
     raw = holdings.get("planned_purchases_through")
@@ -1260,8 +1260,9 @@ def _planned_purchases_through(holdings: dict, as_of: datetime.date) -> 'datetim
         return None
     through = _parse_txn_date(raw, "planned_purchases_through")
     if through < as_of:
+        source = "" if holdings.get("as_of") else " (today; holdings.json gives none)"
         raise LossHarvestError(f"planned_purchases_through {through.isoformat()} is before "
-                               f"as_of {as_of.isoformat()}")
+                               f"as_of {as_of.isoformat()}{source}")
     return through
 
 
@@ -2036,11 +2037,14 @@ def render_markdown(r: HarvestReport) -> str:
                 f"{l.holding_period.upper()} | {_money(unr_gain)} |")
         lines.append("")
 
-    no_buy = ([f"- After the sale, do not buy {', '.join(r.no_buy_tickers)}, or any "
-               "substantially identical security, or a contract or option to buy one, in any "
-               "account the file pools, through 30 days after your trade date "
-               f"({r.window_closes} for a sale on {r.as_of}): your IRAs and your spouse's "
-               "accounts included."] if r.no_buy_tickers else [])
+    # §1091's window runs 30 days BEFORE the sale too: a buy between today and a
+    # later trade date the report clears replaces the sale just as one after it.
+    no_buy = ([f"- From today until 30 days after your trade date ({r.window_closes} for a "
+               f"sale on {r.as_of}), do not buy {', '.join(r.no_buy_tickers)}, or any "
+               "substantially identical security, or acquire one in a fully taxable trade, "
+               "or a contract or option to buy one, in any account the file pools: your "
+               "IRAs, your spouse's accounts and a corporation you control included."]
+              if r.no_buy_tickers else [])
     lines += ["## Caveats",
               "- **Wash sale §1091 is bilateral and SHARE-PRORATED.** A buy of N "
               "replacement shares in the ±30-day window disallows the loss on only "
