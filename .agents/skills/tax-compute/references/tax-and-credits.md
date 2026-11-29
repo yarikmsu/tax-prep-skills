@@ -620,9 +620,10 @@ instructions):
     the 48 states and DC), from `federal.premium_tax_credit.poverty_lines`.
     Line 3 is 2a plus 2b, either may be negative, floored at 0; line 5 is
     Worksheet 2, line 3 over line 4 times 100 with the decimals dropped, or
-    401 above 400%. Each line is its exact figure to the cent, or that
-    figure rounded to whole dollars half up, as the Form 1040 instructions
-    round (cents included when adding, only the total rounded). Line 1
+    401 above 400%. Line 3 is 2a plus 2b as recorded, to the cent. Work
+    lines 2a, 2b and 3 to the cent or all in whole dollars ("you must round
+    all amounts"): only a form rounded throughout may show line 2a as its
+    floor rounded half up. Line 1
     counts only real dependents, never the template's placeholder entry.
     Line 2a may not
     fall below Form 1040 line 11 plus line 2a and line 6a less 6b (Worksheet

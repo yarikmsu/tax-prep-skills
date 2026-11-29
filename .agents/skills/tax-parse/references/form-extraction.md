@@ -142,7 +142,8 @@ month and the line 33 annual totals.
     two or more forms share those fields, record `account_last4` on every
     one so each VOID form names the one form it voids. A VOID form kept in
     the sums excuses nothing. A form type that says the box is not checked is
-    not VOID.
+    not VOID. Write the plain form type `1095-A VOID` or `1095-A CORRECTED`
+    for a checked box, and `1095-A` when neither box is checked.
   - "CORRECTED" checked: use it, with "CORRECTED" in its `form_type`, and
     skip the original it replaces with the reason "superseded by a corrected
     Form 1095-A" and `source_form.superseded_by` naming the corrected

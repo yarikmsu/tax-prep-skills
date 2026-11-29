@@ -772,22 +772,18 @@ def is_form_1095a(record: "LedgerRecord") -> bool:
 
 
 _NEGATIONS = {"NOT", "NO", "UNCHECKED", "UNMARKED", "UNTICKED", "BLANK", "EMPTY", "FALSE"}
-_MARKS = {"VOID", "CORRECTED"}
 
 
 def _marked(form_type: str, mark: str) -> bool:
-    """`mark` is a word of the form type that no negation within three words
-    binds to: "VOID box not checked" and "VOID: no" are not marked, nor
-    "uncorrected". A negation binds to the nearest mark only, the one after it
-    on a tie, so "CORRECTED (not VOID)" is CORRECTED and not VOID."""
+    """`mark` is a word of the form type with no negation within three words of
+    it: "VOID box not checked" and "VOID: no" are not marked, nor "uncorrected".
+    A negation near both marks cancels both, so a form type read that way only
+    refuses: binding it to one mark read "VOID box not checked, CORRECTED box
+    checked" as VOID. The plain types "1095-A VOID" and "1095-A CORRECTED" are
+    what the parse writes for a checked box."""
     words = _form_words(form_type)
-    marks = [i for i, word in enumerate(words) if word in _MARKS]
-    negated = set()
-    for k, word in enumerate(words):
-        near = [i for i in marks if abs(i - k) <= 3]
-        if word in _NEGATIONS and near:
-            negated.add(min(near, key=lambda i: (abs(i - k), i < k)))
-    return any(words[i] == mark and i not in negated for i in marks)
+    return any(word == mark and not _NEGATIONS & set(words[max(0, i - 3):i + 4])
+               for i, word in enumerate(words))
 
 
 def _same_policy(first: "LedgerRecord", second: "LedgerRecord") -> bool:

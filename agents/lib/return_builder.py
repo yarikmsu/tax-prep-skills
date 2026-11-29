@@ -726,13 +726,11 @@ def _whole_dollars(amount: float) -> float:
     return float(math.floor(round(amount, 2) + 0.5))
 
 
-def _as_worked(recorded: float, exact: float) -> bool:
-    """A recorded line is the exact figure to the cent, or that figure rounded
-    to whole dollars: "If you do round to whole dollars, you must round all
-    amounts", and "include cents when adding the amounts and round off only the
-    total". A half-dollar tolerance let line 3 or 2a sit 50 cents under a
-    band's edge, which no honest rounding of a figure at or above it does."""
-    return abs(recorded - exact) <= CENT or recorded == _whole_dollars(exact)
+def _in_whole_dollars(section: dict) -> bool:
+    """Lines 2a, 2b and 3 all rounded to whole dollars: "If you do round to
+    whole dollars, you must round all amounts" (Form 1040 instructions)."""
+    return all(_ptc_figure(section, line, signed=True) == _whole_dollars(_ptc_figure(section, line, signed=True))
+               for line in _PTC_PART_I[:3])
 
 
 @dataclass(frozen=True)
@@ -742,6 +740,7 @@ class PremiumTaxCredit:
     net_credit: float  # line 26 -> Schedule 3 line 9 -> line 31
     repayment: float   # line 29, or line 27 without a limitation -> Schedule 2 line 1a -> line 17
     modified_agi: "float | None" = None
+    part_i_in_whole_dollars: bool = False  # lines 2a, 2b and 3 all rounded
 
 
 def _ptc_blank_or_figure(section: dict, line: str, *, blank_ok: bool = True,
@@ -846,7 +845,11 @@ def _household_income_percentage(section: dict) -> "tuple[float, int]":
     over line 4, times 100, with "any numbers after the decimal point" dropped."""
     line_2a, line_2b = (_ptc_figure(section, line, signed=True) for line in _PTC_PART_I[:2])
     line_3, line_4 = (_ptc_figure(section, line) for line in _PTC_PART_I[2:4])
-    if not _as_worked(line_3, max(0.0, line_2a + line_2b)):
+    # To the cent, as recorded: a form rounded to whole dollars rounds 2a and
+    # 2b too ("you must round all amounts"), so line 3 is still their sum. A
+    # rounded line 3 beside cents in 2a or 2b is mixed rounding, and a
+    # half-dollar allowance let line 3 sit under a band's edge.
+    if abs(line_3 - max(0.0, line_2a + line_2b)) > CENT:
         raise Blocked(f"Form 8962 line 3 is {line_3:,.2f}, but lines 2a and 2b give "
                       f"{max(0.0, line_2a + line_2b):,.2f}: line 3 is their sum, or 0 when it is negative.")
     if line_4 <= 0:
@@ -975,19 +978,30 @@ def _repayment(section: dict, line_26: float, line_27: float, line_28: "float | 
     if line_29 is None or abs(line_29 - expected) > CENT:
         raise Blocked(f"Form 8962 line 29 must be {expected:,.2f}: the smaller of line 27 and "
                       "line 28, or line 27 when line 28 is blank.")
-    return PremiumTaxCredit(line_26, line_29, modified_agi)
+    return PremiumTaxCredit(line_26, line_29, modified_agi, _in_whole_dollars(section))
 
 
-def _check_modified_agi(modified_agi: float, g: "Callable[[str], float]") -> None:
+def _check_modified_agi(modified_agi: float, g: "Callable[[str], float]", whole_dollars: bool) -> None:
     """Worksheet 1-1, line 2a: "1. Enter your AGI from Form 1040 ... line 11a",
     plus "2. ... tax-exempt interest from Form 1040 ... line 2a", "3. ... Form
     2555, lines 45 and 50" and "4. ... If line 6a is more than line 6b, subtract
     line 6b from line 6a". None of lines 2-4 is negative, so a line 2a below
     lines 1, 2 and 4 under-states household income, which picks a lower Table 5
-    band and a smaller repayment. Read on the DERIVED lines, after the build."""
+    band and a smaller repayment. Read on the DERIVED lines, after the build.
+
+    The floor rounded half up passes on a form rounded throughout, never beside
+    cents in lines 2b or 3: 2a rounded down with 2b in cents moved line 5 from
+    200 to 199 (p36)."""
     floor = round(g("line_11_agi") + g("line_2a_tax_exempt_interest")
                   + max(0.0, g("line_6a_social_security") - g("line_6b_taxable_ss")), 2)
-    if modified_agi < floor - CENT and modified_agi != _whole_dollars(floor):
+    if modified_agi >= floor - CENT:
+        return
+    if modified_agi == _whole_dollars(floor) and not whole_dollars:
+        raise Blocked(f"Form 8962 line 2a is {modified_agi:,.2f}, its {floor:,.2f} floor rounded to whole "
+                      "dollars, but line 2b or line 3 carries cents. \"If you do round to whole dollars, "
+                      "you must round all amounts\": round lines 2a, 2b and 3 alike, or enter line 2a "
+                      "to the cent.")
+    if modified_agi != _whole_dollars(floor):
         raise Blocked(f"Form 8962 line 2a (modified AGI) is {modified_agi:,.2f}, below the "
                       f"{floor:,.2f} that Form 1040 lines 11, 2a, 6a and 6b give (Worksheet 1-1): "
                       "line 2a is AGI plus tax-exempt interest and untaxed social security, and "
@@ -1843,7 +1857,7 @@ def _build_with_payment_workpaper(result: dict, tax_law: dict, ledger, filing_st
                 raise Blocked(str(exc)) from None
             working[federal_payments.LINE_38] = workpaper["line_38"]
     if ptc is not None and ptc.modified_agi is not None:
-        _check_modified_agi(ptc.modified_agi, g)
+        _check_modified_agi(ptc.modified_agi, g, ptc.part_i_in_whole_dollars)
     _check_the_refund(
         g("line_33_total_payments") - g("line_24_total_tax")
         - g("line_38_estimated_tax_penalty"),
