@@ -180,7 +180,8 @@ _ROOT = str(Path(__file__).resolve().parent.parent.parent)
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 from agents.lib import receipt  # noqa: E402
-from agents.lib.projection import _full_status_key, capital_gains_limits  # noqa: E402
+from agents.lib.projection import _canonical_status, _full_status_key, capital_gains_limits  # noqa: E402
+from agents.lib.projection.types import ProjectionError  # noqa: E402
 from agents.lib.secure_fs import redact, write_secure  # noqa: E402
 from agents.lib.tax_computations import (  # noqa: E402
     check_tax_table,
@@ -681,7 +682,7 @@ def _path_num(doc: dict, dotted: str, where: str) -> float:
 
 
 def _amt(result: dict) -> float:
-    """The Form 6251 AMT, Schedule 2 line 2.
+    """The Form 6251 AMT, Schedule 2 line 2 from TY2024 (line 1 before).
 
     Schedule 2 Part I is line 3: line 1z (additions to tax, of which this slice
     models line 1a, the Form 8962 repayment) plus line 2. `_schedule_2_part_1`
@@ -701,6 +702,10 @@ _PTC_LINES = ("line_24_total_ptc", "line_25_advance_ptc", "line_26_net_ptc",
 # the TY2026 draft form reserves lines 28 and 29 and sends line 27 to Schedule
 # 2 line 1a. A year switch here would be tax law in code (AGENTS.md §2).
 REPAYMENT_LIMITATION = "federal.premium_tax_credit.repayment_limitation_applies"
+# Table 5's line 28 amounts by column, lowest household-income band first.
+REPAYMENT_LIMITS = "federal.premium_tax_credit.repayment_limitations"
+# Form 8962 line 9's two questions. Part IV is refused; Part V moves line 26.
+_PTC_PARTS = ("part_iv_allocation", "part_v_alternative_calculation")
 
 
 @dataclass(frozen=True)
@@ -732,39 +737,79 @@ def _ptc_figure(section: dict, line: str) -> float:
     return 0.0 if amount is None else amount  # never None: blank_ok=False refuses null
 
 
-def premium_tax_credit(result: dict, tax_law: "dict | None") -> "PremiumTaxCredit | None":
+def premium_tax_credit(result: dict, tax_law: "dict | None",
+                       filing_status: "str | None" = None) -> "PremiumTaxCredit | None":
     """The reviewed Form 8962, held to the form's own arithmetic. None when the
     return carries no Form 8962 (absent, or the untouched template of nulls).
 
     Both directions that over-state a refund are refused: a net credit above
-    line 24 less line 25, and a repayment below what lines 27-29 allow.
+    what lines 24 and 25 allow, and a repayment below what lines 27-29 allow.
     """
     section = result.get(FORM_8962)
     if section is None:
         return None
     if not isinstance(section, dict):
         raise Blocked("form_8962 must be an object.")
-    if all(section.get(key) is None for key in ("tax_year", *_PTC_LINES)):
+    if all(section.get(key) is None for key in ("tax_year", *_PTC_PARTS, *_PTC_LINES)):
         return None
     year = (result.get("meta") or {}).get("tax_year")
     if type(section.get("tax_year")) is not int or section["tax_year"] != year:
         raise Blocked("form_8962.tax_year must be the return's tax year: a Form 8962 "
                       "worked for another year does not reconcile this one.")
+    for part in _PTC_PARTS:
+        if type(section.get(part)) is not bool:
+            raise Blocked(f"form_8962.{part} must be true or false: Form 8962 line 9 asks whether "
+                          "policy amounts are allocated (Part IV) or the alternative calculation "
+                          "for year of marriage is elected (Part V).")
+    if section["part_iv_allocation"]:
+        raise Blocked("Form 8962 Part IV (allocation of policy amounts with another taxpayer) is "
+                      "not supported: line 25 then holds only this return's share of each shared "
+                      "Form 1095-A, which needs its monthly column C. Work the form outside this "
+                      "toolkit; this return can be a draft only.")
     line_24, line_25, line_26, line_27 = (_ptc_figure(section, line) for line in _PTC_LINES[:4])
     line_28, line_29 = (_ptc_blank_or_figure(section, line) for line in _PTC_LINES[4:])
-    if abs(line_26 - max(0.0, line_24 - line_25)) > CENT:
-        raise Blocked(f"Form 8962 line 26 is {line_26:,.2f}, but lines 24 and 25 give "
-                      f"{max(0.0, line_24 - line_25):,.2f}: line 26 is line 24 less line 25, "
-                      "and 0 when line 25 is not less.")
+    _check_lines_26_and_27(line_24, line_25, line_26, line_27, section["part_v_alternative_calculation"])
+    if line_27 == 0:
+        if line_28 is not None or line_29 not in (None, 0):
+            raise Blocked("Form 8962 has no excess advance payment to repay (line 27 is 0), so lines "
+                          "28 and 29 are skipped: record line 28 as null and line 29 as 0.")
+        return PremiumTaxCredit(line_26, 0.0)
+    return PremiumTaxCredit(line_26, _repayment(line_27, line_28, line_29, tax_law,
+                                                filing_status or (result.get("meta") or {}).get("filing_status")))
+
+
+def _check_lines_26_and_27(line_24: float, line_25: float, line_26: float, line_27: float,
+                           part_v: bool) -> None:
+    """Lines 26 and 27. The TY2025 instructions, line 26: "If you elected the
+    alternative calculation for year of marriage, and line 24 is greater than
+    line 25, enter -0- on line 26 and skip lines 27 through 29." """
+    alternative = part_v and line_24 > line_25
+    net = 0.0 if alternative else max(0.0, line_24 - line_25)
+    if abs(line_26 - net) > CENT:
+        if alternative:
+            raise Blocked(f"Form 8962 line 26 is {line_26:,.2f}. With the Part V alternative "
+                          "calculation for year of marriage and line 24 above line 25, line 26 is 0 "
+                          "and lines 27 through 29 are skipped.")
+        raise Blocked(f"Form 8962 line 26 is {line_26:,.2f}, and lines 24 and 25 give {net:,.2f}: "
+                      "the amount by which line 24 exceeds line 25, or 0. A return that elected the "
+                      "Part V alternative calculation records part_v_alternative_calculation true.")
     if abs(line_27 - max(0.0, line_25 - line_24)) > CENT:
         raise Blocked(f"Form 8962 line 27 is {line_27:,.2f}, but lines 24 and 25 give "
                       f"{max(0.0, line_25 - line_24):,.2f}: line 27 is line 25 less line 24, "
                       "and 0 when line 25 is not more.")
-    if line_27 == 0:
-        if line_28 is not None or line_29 not in (None, 0):
-            raise Blocked("Form 8962 has no excess advance payment (line 27 is 0), so lines 28 "
-                          "and 29 are skipped: record line 28 as null and line 29 as 0.")
-        return PremiumTaxCredit(line_26, 0.0)
+
+
+def _table_5_column(filing_status: "str | None") -> str:
+    """Table 5's column: one for single filers, one for any other status."""
+    try:
+        return "single" if _canonical_status(filing_status, "Form 8962 Table 5") == "SINGLE" else "other"
+    except ProjectionError as exc:
+        raise Blocked(str(exc)) from None
+
+
+def _repayment(line_27: float, line_28: "float | None", line_29: "float | None",
+               tax_law: "dict | None", filing_status: "str | None") -> float:
+    """Line 29, or line 27 in a year without the limitation."""
     limited = _get_path(tax_law or {}, REPAYMENT_LIMITATION)
     if type(limited) is not bool:
         raise Blocked(f"Form 8962 line 27 is {line_27:,.2f}, and whether the covered year limits "
@@ -775,15 +820,24 @@ def premium_tax_credit(result: dict, tax_law: "dict | None") -> "PremiumTaxCredi
             raise Blocked("The covered year has no repayment limitation: its Form 8962 reserves "
                           "lines 28 and 29, and line 27 is the repayment on Schedule 2 line 1a. "
                           "Record lines 28 and 29 as null.")
-        return PremiumTaxCredit(line_26, line_27)
-    if line_28 is not None and line_28 <= 0:
-        raise Blocked("Form 8962 line 28 is a Table 5 amount, or blank (null) when line 5 is "
-                      "400 or more; a zero limitation is not on the table.")
+        return line_27
+    column = _table_5_column(filing_status)
+    leaf = f"{REPAYMENT_LIMITS}.{column}"
+    allowed = _get_path(tax_law or {}, leaf)
+    if (not isinstance(allowed, list) or len(allowed) != 3
+            or any(_maybe_num(amount) is None or amount <= 0 for amount in allowed)):
+        raise Blocked(f"Form 8962 line 27 is {line_27:,.2f} in a year that limits its repayment, "
+                      f"and the cache has no Table 5 amounts for line 28: fetch {leaf} from the "
+                      "covered year's Form 8962 instructions with tax_law_fetcher.py set.")
+    if line_28 is not None and line_28 not in allowed:
+        raise Blocked(f"Form 8962 line 28 is {line_28:,.2f}, which is not on Table 5 for this "
+                      f"filing status: it is one of {', '.join(f'{a:,.2f}' for a in allowed)}, or "
+                      "blank (null) when line 5 is 400 or more.")
     expected = line_27 if line_28 is None else min(line_27, line_28)
     if line_29 is None or abs(line_29 - expected) > CENT:
         raise Blocked(f"Form 8962 line 29 must be {expected:,.2f}: the smaller of line 27 and "
                       "line 28, or line 27 when line 28 is blank.")
-    return PremiumTaxCredit(line_26, line_29)
+    return line_29
 
 
 def schedule_2_line_1a(result: dict, tax_law: "dict | None") -> float:
@@ -903,7 +957,7 @@ def check(result: dict, profile: "dict | None" = None, *, filing_status: str | N
     — after these checks and after the return has been priced.
     """
     _check_components(result.get("form_1040") or {})
-    ptc = premium_tax_credit(result, tax_law)
+    ptc = premium_tax_credit(result, tax_law, filing_status)
     _check_the_amt(result, ptc)
     _check_the_payments(result, (filing_status, (result.get("meta") or {}).get("filing_status"),
                                  (profile or {}).get("filing_status")), ptc)

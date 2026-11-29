@@ -316,23 +316,32 @@ def _form_8962_required(result: dict, profile: dict) -> bool:
     return required or _section_present(result, "form_8962")
 
 
-def _form_8962_problem(result: dict, law: dict, ledger: list | None, inputs: dict, bound: set,
-                       outcome: str) -> str:
+def _form_8962_problem(result: dict, profile: dict, law: dict, ledger: list | None, inputs: dict,
+                       bound: set, outcome: str) -> str:
     """The worked form, checked on the captured result and law, and bound to
     every Form 1095-A it reads and to itself."""
     from agents.lib.return_builder import ReturnBuilderError, premium_tax_credit
-    from agents.lib.tie_out import is_form_1095a
+    from agents.lib.tie_out import ADVANCE_PTC, category_sums, is_form_1095a
 
     if outcome != "reviewed":
         return "Record the worked Form 8962 as reviewed: the engine does not compute it."
+    status = (result.get("meta") or {}).get("filing_status") or profile.get("filing_status")
     try:
-        if premium_tax_credit(result, law) is None:
+        if premium_tax_credit(result, law, status) is None:
             return "Record the worked Form 8962 in result.json form_8962."
     except ReturnBuilderError as exc:
         return redact(str(exc))
     forms = {record.file for record in ledger or [] if record.skipped is None and is_form_1095a(record)}
     if not forms:
         return "Record each Form 1095-A the form reads in the parse ledger."
+    # A yes to advance credit with no advance credit anywhere turns the whole
+    # credit into a refund: column C misread as blank, or a wrong answer.
+    if (profile.get("flags") or {}).get("has_advance_premium_credit") is True and (
+            not result["form_8962"]["line_25_advance_ptc"]
+            or not category_sums(ledger or []).get(ADVANCE_PTC)):
+        return ("flags.has_advance_premium_credit says advance credit was paid, but Form 8962 "
+                "line 25 or the Forms 1095-A column C total is 0. Re-read column C of each "
+                "Form 1095-A, or correct the answer.")
     if not forms <= inputs.keys():
         return "Attach each Form 1095-A in the parse ledger as a source."
     if not inputs.keys() - bound - forms:
@@ -439,7 +448,7 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
                     reasons.append(f"{prefix} {detail}")
                     continue
             if item_id == FORM_8962_ITEM:
-                detail = _form_8962_problem(result, law, ledger, inputs, bound, outcome)
+                detail = _form_8962_problem(result, profile, law, ledger, inputs, bound, outcome)
                 if detail:
                     reasons.append(f"{prefix} {detail}")
                 continue

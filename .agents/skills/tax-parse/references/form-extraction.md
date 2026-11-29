@@ -129,13 +129,18 @@ month and the line 33 annual totals.
 - The ledger records `advance_premium_tax_credit` = line 33 column C, the
   annual advance payments; 0 when column C is blank. Check it against the sum
   of lines 21-32 column C and re-read a form whose total does not match.
-- "VOID" checked: the form was sent in error. Record it as a skip with that
-  reason, and do not use it or the form it voids (Form 8962 instructions).
-- "CORRECTED" checked: use it, and record the original it replaces as a skip
-  ("superseded by a corrected Form 1095-A").
+- These are the only two skips, and the tie-out refuses any other reason: a
+  skip carries no amounts, so it would take column C out of line 25.
+  - "VOID" checked: the form was sent in error. Skip it with a reason starting
+    "VOID", and use neither it nor the form it voids (Form 8962 instructions).
+  - "CORRECTED" checked: use it, and skip the original it replaces with a
+    reason starting "superseded" ("superseded by a corrected Form 1095-A").
 - A form issued to someone outside the tax family (an adult child the filer
   told the Marketplace would not be a dependent) belongs to that person's
-  return: skip it with the reason.
+  return: keep it out of `documents/`.
+- A policy shared with another tax family (divorce, separation, married
+  filing separately) needs Form 8962 Part IV, which the toolkit does not
+  support: record the form's whole column C and leave the return a draft.
 - Part I lines 5 and 8 and Part II column B are SSNs, and lines 6 and 9 and
   Part II column C dates of birth. Never extract them, even into an
   intermediate file (AGENTS.md §1): a first name and the coverage months

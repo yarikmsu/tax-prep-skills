@@ -753,13 +753,20 @@ def _is_w2(form_type: str, boxes: dict) -> bool:
     return _w2_form(form_type) is not None or any(category in boxes for category in _W2_SIGNALS)
 
 
-_FORM_1095A = re.compile(r"1095-?A(?![0-9A-Z])")
-
-
 def is_form_1095a(record: "LedgerRecord") -> bool:
-    """A Form 1095-A record, by its form type or its column C category."""
-    return (_FORM_1095A.search(record.form_type.upper()) is not None
+    """A Form 1095-A record, by its form type or its column C category. The
+    type is read as the 1099-DA check reads one, letters and digits only, so
+    "Form 1095 A", an en dash and a non-breaking hyphen all match, and so does
+    the form's title."""
+    kind = re.sub(r"[^0-9A-Z]", "", record.form_type.upper())
+    return ("1095A" in kind or "HEALTHINSURANCEMARKETPLACESTATEMENT" in kind
             or any(category == ADVANCE_PTC for category, _ in record.key_boxes))
+
+
+# The two skips the Form 8962 instructions allow: a VOID form, sent in error,
+# and an original a CORRECTED form replaces. Any other skip drops column C
+# from line 25, the way past the tie a shared policy's Part IV share would take.
+_FORM_1095A_SKIPS = ("void", "superseded")
 
 
 def _is_w2c(form_type: str) -> bool:
@@ -3595,11 +3602,19 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
             ok=ok, advisory=cat in _ADVISORY_MISMATCH_CATEGORIES))
 
     for rec in ledger:
-        if rec.skipped is None and is_form_1095a(rec) and ADVANCE_PTC not in dict(rec.key_boxes):
+        if not is_form_1095a(rec):
+            continue
+        if rec.skipped is None and ADVANCE_PTC not in dict(rec.key_boxes):
             missing_targets.append(
                 f"{redact(rec.doc_id)}: a Form 1095-A records {ADVANCE_PTC}, its column C "
                 "annual total (line 33C), 0 when column C is blank; without it Form 8962 "
                 "line 25 is checked against nothing")
+        elif rec.skipped is not None and not rec.skipped.strip().lower().startswith(_FORM_1095A_SKIPS):
+            missing_targets.append(
+                f"{redact(rec.doc_id)}: a skipped Form 1095-A takes its advance payments out of "
+                "line 25. Only a VOID form or an original a CORRECTED form replaces may be skipped "
+                "(a reason starting \"VOID\" or \"superseded\"); a policy shared with another tax "
+                "family needs Form 8962 Part IV, which this toolkit does not support")
 
     from agents.lib.tax_computations.federal.ira_basis import tie_individual_8606
     try:
@@ -4132,6 +4147,14 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
         failed=failed, source_issues=source_issues, source_disclosures=source_review.disclosures)
 
 
+# What a mismatch in a category can mean beyond a dropped amount.
+_MISMATCH_NOTES = {
+    ADVANCE_PTC: (" — Form 8962 line 25 is below the Forms 1095-A column C total. Re-read "
+                  "column C, or correct line 25. A Part IV allocation of a policy shared with "
+                  "another tax family is not supported: such a return stays a draft"),
+}
+
+
 def render_markdown(report: TieOutReport) -> str:
     lines = ["# Parse-to-return tie-out", ""]
     lines.append(f"- Ledger records: {report.records} ({report.skipped} skipped with reason)")
@@ -4184,7 +4207,7 @@ def render_markdown(report: TieOutReport) -> str:
                     "legitimately recompute it (Form 8606 basis, QCD, "
                     "rollover)")
         else:
-            mark = "⛔ MISMATCH"
+            mark = "⛔ MISMATCH" + _MISMATCH_NOTES.get(c.category, "")
         lines.append(f"| {c.category} | {c.ledger_total:,.2f} | "
                      f"{c.result_total:,.2f} | {c.delta:,.2f} | {mark} |")
     if not report.sum_checks:

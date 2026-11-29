@@ -1639,8 +1639,8 @@ def check_freshness(year: int, workspace: str = ".") -> dict:
                     continue
                 if path == "federal.charitable_substantiation" and v is None:
                     continue  # Applicable filing law requires these for current itemized gifts.
-                if path == "federal.premium_tax_credit" and v is None:
-                    continue  # The return builder and filing law require it for a Form 8962 repayment.
+                if path.startswith("federal.premium_tax_credit") and v in (None, []):
+                    continue  # The return builder and filing law require these for a Form 8962 repayment.
                 # federal.schedule_1a is OPT-IN per taxpayer (tips/overtime/
                 # car-loan/senior) — a null block is the DEFAULT, not a gap.
                 # compute_schedule_1a hard-errors at the point of use when a
@@ -2593,6 +2593,15 @@ def _check_against(dotted: str, ref, value, *, top: bool = True,
         if type(value) is not bool:
             raise TaxLawSetError(f"{dotted}: expected true or false")
         return
+    if re.fullmatch(r"federal\.premium_tax_credit\.repayment_limitations\.(single|other)", dotted):
+        # Table 5 prints three bands under 400% of the poverty line.
+        if (not isinstance(value, list) or len(value) != 3
+                or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
+                       or v <= 0 or int(v) != v for v in value)
+                or value != sorted(set(value))):
+            raise TaxLawSetError(f"{dotted}: expected Table 5's three whole-dollar amounts, "
+                                 "lowest household-income band first")
+        return
     if isinstance(ref, list):
         if not isinstance(value, list):
             raise TaxLawSetError(f"{dotted}: expected a list")
@@ -2656,8 +2665,10 @@ def cache_schema(data: dict, year: int, *, requested_federal_block: str = "") ->
     optional = {"tax_table": {"max_taxable_income": None, "row_segments": [], "pinned_rows": []},
                 "charitable_substantiation": dict.fromkeys(SUBSTANTIATION_LIMITS),
                 # AA120: whether the covered year's Form 8962 limits an excess
-                # advance credit repayment (Table 5, line 28). True or false.
-                "premium_tax_credit": {"repayment_limitation_applies": None}}
+                # advance credit repayment, and Table 5's line 28 amounts by
+                # column (single, any other status), lowest band first.
+                "premium_tax_credit": {"repayment_limitation_applies": None,
+                                       "repayment_limitations": {"single": [], "other": []}}}
     for key, block in optional.items():
         if key in present or key == requested_federal_block:
             seed["federal"][key] = block

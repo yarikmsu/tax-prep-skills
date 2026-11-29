@@ -257,8 +257,10 @@ $250-450K band):
 - Pass `qualified_dividends`/`net_ltcg` + the capital_gains_rates limits so
   Part III taxes them at 0/15/20 inside AMT.
 - **Routing:** `amt` → Schedule 2 line 2 → line 3 → 1040 **line 17** (tax
-  BEFORE credits), NOT line 23. Schedule 2 line 3 also adds line 1z, whose
-  line 1a is a Form 8962 excess advance credit repayment (Step 9). This
+  BEFORE credits), NOT line 23. These are the line numbers from TY2024; the
+  TY2023 Schedule 2 printed the AMT on line 1 and the Form 8962 repayment on
+  line 2. Schedule 2 line 3 also adds line 1z, whose line 1a is a Form 8962
+  excess advance credit repayment (Step 9). This
   matters downstream: the CTC Credit Limit
   Worksheet A base in Step 7 is line 18 = line 16 + line 17 —
   omitting the AMT from it under-allows nonrefundable CTC and spills the
@@ -588,18 +590,32 @@ and copy Part II and III into `form_8962`, each line in dollars and cents, and
 `tax_year`. The builder refuses anything else (TY2025 Form 8962 and its
 instructions):
 
+- Line 9 is two answers, each `true` or `false`. `part_iv_allocation`: policy
+  amounts allocated with another taxpayer (divorce or separation, a policy
+  shared with another tax family, married filing separately). Part IV is NOT
+  supported and is refused, because line 25 then holds only this return's
+  share of a shared form's monthly column C: the return stays a draft.
+  `part_v_alternative_calculation`: the alternative calculation for year of
+  marriage. With it, and line 24 above line 25, line 26 is 0 and lines 27-29
+  are skipped (instructions, line 26).
+
 - Line 25 is the total of each Form 1095-A's column C (line 33C). The tie-out
   refuses it below the ledger's `advance_premium_tax_credit` total: an advance
   payment left off is a repayment left off. A Part IV allocation that moves
   part of a shared policy to another taxpayer cannot be recorded here.
-- Line 26 = max(0, 24 - 25), the net credit. It goes on Schedule 3 line 9:
-  include it in `line_31_schedule3_part2`.
+- Line 26 = max(0, 24 - 25), the net credit, except under Part V as above.
+  It goes on Schedule 3 line 9: include it in `line_31_schedule3_part2`.
+- `has_advance_premium_credit` true needs advance payments on line 25 and in
+  the ledger: a 0 in either is refused, so re-read column C or correct the
+  answer.
 - Line 27 = max(0, 25 - 24). When it is positive, the covered year decides the
   rest, from `federal.premium_tax_credit.repayment_limitation_applies`
   (`/tax-setup` fetches it):
   - `true` (TY2025): line 28 is the Table 5 amount for line 5 and the filing
-    status, or null when line 5 is 400 or more (line 28 blank); line 29 is the
-    smaller of 27 and 28, or 27 when 28 is blank. A self-employed health
+    status, or null when line 5 is 400 or more (line 28 blank); the builder
+    refuses any other amount against `federal.premium_tax_credit.repayment_limitations`
+    (TY2025: Single $375 / $975 / $1,625, any other status $750 / $1,950 /
+    $3,250). Line 29 is the smaller of 27 and 28, or 27 when 28 is blank. A self-employed health
     insurance deduction or an individual not lawfully present changes line 28
     (Pub. 974).
   - `false` (TY2026: the limitation is repealed and the draft form reserves

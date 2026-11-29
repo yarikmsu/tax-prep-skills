@@ -57,6 +57,10 @@ covered year; part-year deductions, tax and AMT use these annual inputs.
   limitation no longer applies (TY2026: "Repayment limitation for excess
   advance premium tax credit (APTC) eliminated"). Pin the instructions as the
   source. The return builder refuses an excess advance payment without it.
+  When it is `true`, also fetch `federal.premium_tax_credit.repayment_limitations`
+  from the same instructions' Table 5: `single` and `other` (any other filing
+  status), each the three line 28 amounts in order (line 5 under 200, 200 to
+  under 300, 300 to under 400). They are indexed: never carry them over.
 - Search: `"IRS {year} capital gains tax brackets"` — populate
   `federal.capital_gains_rates.zero_pct_limit` and `fifteen_pct_limit` for ALL
   FOUR statuses (`single`, `mfj`, `mfs`, `hoh`; QSS reads `mfj`) from the Rev.

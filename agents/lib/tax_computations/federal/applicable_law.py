@@ -102,7 +102,7 @@ def _tax_table_figures(result: dict, law: dict) -> set[str]:
 
 
 def _federal_figures(result: dict, profile: dict, law: dict, year: int, status: str) -> set[str]:
-    from agents.lib.return_builder import REPAYMENT_LIMITATION, schedule_2_line_1a
+    from agents.lib.return_builder import REPAYMENT_LIMITATION, REPAYMENT_LIMITS, schedule_2_line_1a
     from agents.lib.tax_computations.charitable import SUBSTANTIATION_LIMITS, substantiated_gifts
     from agents.lib.tax_computations.federal.schedule_c import schedule_c_net
 
@@ -121,9 +121,12 @@ def _federal_figures(result: dict, profile: dict, law: dict, year: int, status: 
                        f"federal.child_tax_credit.phase_out_start.{two_status_key}"})
     itemizes = (result.get("schedule_a") or {}).get("use_itemized") is True
     prior = profile.get("prior_year") or {}
-    # Form 8962 line 27: whether the year limits its repayment decides line 29.
+    # Form 8962 line 27: whether the year limits its repayment decides line 29,
+    # and in a year that does, Table 5's column for this status bounds line 28.
     if _positive(cache._get_path(result, "form_8962.line_27_excess_advance_ptc")):
         fields.add(REPAYMENT_LIMITATION)
+        if cache._get_path(law, REPAYMENT_LIMITATION) is True:
+            fields.add(f"{REPAYMENT_LIMITS}.{'single' if status == 'single' else 'other'}")
     # Line 17 also holds that repayment (Schedule 2 line 1a), which is no AMT.
     line_17 = form.get("line_17_schedule2_part1")
     amt_on_line_17 = (_positive(line_17) and isinstance(line_17, (int, float))

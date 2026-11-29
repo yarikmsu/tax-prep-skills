@@ -185,9 +185,11 @@ whatever the coverage answer, since someone else can enroll a member of the tax
 family. A non-boolean answer is refused. The generic writer reserves
 required-form ids for their filing workflows. Form 8962's workflow is the
 reviewed route of AA120 step 2: the worked form in `form_8962`, held by
-`return_builder` to its line 26, 27 and 29 arithmetic and the covered year's
-fetched repayment rule, carried into Form 1040 lines 17 and 31, and line 25
-tied at least to the Forms 1095-A by the tie-out. The item closes when
+`return_builder` to its line 26, 27 and 29 arithmetic, the Part V year of
+marriage rule and the covered year's fetched repayment rule and Table 5,
+carried into Form 1040 lines 17 and 31, and line 25 tied at least to the
+Forms 1095-A by the tie-out. A Part IV allocation of a shared policy is
+refused, so that return stays a draft. The item closes when
 `input.form_8962` is reviewed with the ledger, each Form 1095-A and the worked
 form, and none of them has changed.
 Existing manual-worksheet advice remains part of the limitations manifest.

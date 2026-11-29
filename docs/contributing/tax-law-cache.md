@@ -37,6 +37,12 @@ map goes stale in a way the schema cannot.
   (repealed for tax years beginning after 2025; the TY2026 form reserves lines
   28 and 29). The return builder and the filing-law gate require it when
   Form 8962 line 27 is positive.
+- `federal.premium_tax_credit.repayment_limitations.{single,other}` — opt-in in
+  the same block. Table 5's three line 28 amounts for single filers and for any
+  other filing status, lowest household-income band first, whole dollars and
+  strictly increasing (TY2025: 375/975/1,625 and 750/1,950/3,250). Indexed.
+  Required, the filer's column only, where the limitation applies and line 27
+  is positive; line 28 must then be one of them or blank.
 - `federal.irmaa.tiers.<single|mfj|mfs>` — a list of
   `{magi_threshold, annual_surcharge_per_person}`, each threshold the figure
   CMS prints. A tier applies ABOVE it, and from 2019 the top tier AT it
