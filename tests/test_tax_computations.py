@@ -8516,6 +8516,10 @@ class TestEveryEngineEntryPointValidatesItsFilingStatus:
             "conditional: only a positive extension payment can make its checks depend on "
             "filing status, which the extension allocation check validates before branching, "
             "and a Form 8962 repayment limited by Table 5, whose column check validates it."),
+        "return_builder.py::schedule_2_line_1a": (
+            "conditional: hands the status to premium_tax_credit, which reads it only for "
+            "Table 5's column in a limited year with an excess advance payment; an unreadable "
+            "form reads as no repayment, so the whole of line 17 stays the AMT's to review."),
         "return_builder.py::premium_tax_credit": (
             "conditional: the status picks Table 5's column for Form 8962 line 28, read only "
             "when a year that limits the repayment has an excess advance payment; "

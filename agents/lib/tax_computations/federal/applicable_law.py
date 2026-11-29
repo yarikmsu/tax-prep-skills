@@ -129,8 +129,9 @@ def _federal_figures(result: dict, profile: dict, law: dict, year: int, status: 
             fields.add(f"{REPAYMENT_LIMITS}.{'single' if status == 'single' else 'other'}")
     # Line 17 also holds that repayment (Schedule 2 line 1a), which is no AMT.
     line_17 = form.get("line_17_schedule2_part1")
+    return_status = (result.get("meta") or {}).get("filing_status") or profile.get("filing_status")
     amt_on_line_17 = (_positive(line_17) and isinstance(line_17, (int, float))
-                      and _positive(round(line_17 - schedule_2_line_1a(result, law), 2)))
+                      and _positive(round(line_17 - schedule_2_line_1a(result, law, return_status), 2)))
     if (itemizes or flags.get("has_iso_exercise") is True or _section_present(result, "form_6251")
             or amt_on_line_17 or _positive(prior.get("amt_credit_carryforward"))):
         amt_key = "single" if status == "hoh" else filing_key

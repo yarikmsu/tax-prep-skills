@@ -753,20 +753,37 @@ def _is_w2(form_type: str, boxes: dict) -> bool:
     return _w2_form(form_type) is not None or any(category in boxes for category in _W2_SIGNALS)
 
 
+def _form_words(form_type: str) -> list[str]:
+    """The letters-and-digits runs of a form type, as the 1099-DA check reads one."""
+    return re.findall(r"[0-9A-Z]+", form_type.upper())
+
+
 def is_form_1095a(record: "LedgerRecord") -> bool:
-    """A Form 1095-A record, by its form type or its column C category. The
-    type is read as the 1099-DA check reads one, letters and digits only, so
-    "Form 1095 A", an en dash and a non-breaking hyphen all match, and so does
-    the form's title."""
-    kind = re.sub(r"[^0-9A-Z]", "", record.form_type.upper())
-    return ("1095A" in kind or "HEALTHINSURANCEMARKETPLACESTATEMENT" in kind
+    """A Form 1095-A record, by its form type or its column C category. "Form
+    1095 A", an en dash, a non-breaking hyphen and an underscore all read as
+    the form, so do its title and a bare "Form 1095"; 1095-B and 1095-C do not."""
+    words = _form_words(record.form_type)
+    bare = any(word == "1095A" or word == "1095" and following not in ("B", "C")
+               for word, following in zip(words, [*words[1:], ""]))
+    return (bare or "MARKETPLACESTATEMENT" in "".join(words)
             or any(category == ADVANCE_PTC for category, _ in record.key_boxes))
 
 
-# The two skips the Form 8962 instructions allow: a VOID form, sent in error,
-# and an original a CORRECTED form replaces. Any other skip drops column C
-# from line 25, the way past the tie a shared policy's Part IV share would take.
-_FORM_1095A_SKIPS = ("void", "superseded")
+def _form_1095a_skip_proven(record: "LedgerRecord", records: "dict[str, LedgerRecord]") -> bool:
+    """The two skips the Form 8962 instructions allow, each with its proof: a
+    form that is itself marked VOID, sent in error, and an original that a
+    CORRECTED Form 1095-A in the ledger replaces, named in
+    `source_form.superseded_by` (whose evidence `source_reconciliation`
+    checks). Any other skip takes column C out of line 25, the way past the tie
+    a shared policy's Part IV share would take."""
+    word = re.match(r"(void|superseded)\b", (record.skipped or "").strip(), re.I)
+    if word is None:
+        return False
+    if word.group(1).lower() == "void":
+        return "VOID" in _form_words(record.form_type)
+    retained = records.get((record.source_form or {}).get("superseded_by", ""))
+    return (retained is not None and retained.skipped is None and is_form_1095a(retained)
+            and source_reconciliation._marked_corrected(retained.form_type))
 
 
 def _is_w2c(form_type: str) -> bool:
@@ -3601,6 +3618,7 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
             result_total=round(result_total, 2), delta=delta,
             ok=ok, advisory=cat in _ADVISORY_MISMATCH_CATEGORIES))
 
+    records_by_id = {rec.doc_id: rec for rec in ledger}
     for rec in ledger:
         if not is_form_1095a(rec):
             continue
@@ -3609,12 +3627,13 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
                 f"{redact(rec.doc_id)}: a Form 1095-A records {ADVANCE_PTC}, its column C "
                 "annual total (line 33C), 0 when column C is blank; without it Form 8962 "
                 "line 25 is checked against nothing")
-        elif rec.skipped is not None and not rec.skipped.strip().lower().startswith(_FORM_1095A_SKIPS):
+        elif rec.skipped is not None and not _form_1095a_skip_proven(rec, records_by_id):
             missing_targets.append(
                 f"{redact(rec.doc_id)}: a skipped Form 1095-A takes its advance payments out of "
-                "line 25. Only a VOID form or an original a CORRECTED form replaces may be skipped "
-                "(a reason starting \"VOID\" or \"superseded\"); a policy shared with another tax "
-                "family needs Form 8962 Part IV, which this toolkit does not support")
+                "line 25. Keep it in the sums unless it is itself marked VOID, or a CORRECTED "
+                "Form 1095-A in the ledger replaces it and its source_form.superseded_by names "
+                "that record. A policy shared with another tax family needs Form 8962 Part IV, "
+                "which this toolkit does not support")
 
     from agents.lib.tax_computations.federal.ira_basis import tie_individual_8606
     try:

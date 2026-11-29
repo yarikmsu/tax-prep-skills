@@ -706,19 +706,26 @@ REPAYMENT_LIMITATION = "federal.premium_tax_credit.repayment_limitation_applies"
 REPAYMENT_LIMITS = "federal.premium_tax_credit.repayment_limitations"
 # Form 8962 line 9's two questions. Part IV is refused; Part V moves line 26.
 _PTC_PARTS = ("part_iv_allocation", "part_v_alternative_calculation")
+# Part I lines 2a-5, required where Table 5 limits the repayment: line 5's
+# band picks the line 28 amount, and line 2a is held to the return's AGI.
+_PTC_PART_I = ("line_2a_modified_agi", "line_2b_dependents_modified_agi", "line_3_household_income",
+               "line_4_federal_poverty_line", "line_5")
 
 
 @dataclass(frozen=True)
 class PremiumTaxCredit:
-    """The two Form 8962 figures that reach Form 1040."""
+    """The two Form 8962 figures that reach Form 1040, and line 2a where the
+    repayment was read off Table 5 (the build holds it to the derived AGI)."""
     net_credit: float  # line 26 -> Schedule 3 line 9 -> line 31
     repayment: float   # line 29, or line 27 without a limitation -> Schedule 2 line 1a -> line 17
+    modified_agi: "float | None" = None
 
 
-def _ptc_blank_or_figure(section: dict, line: str, *, blank_ok: bool = True) -> "float | None":
-    """A Form 8962 line as the worked form records it: a non-negative amount to
-    the cent. Absent is refused, never read as 0; null only where the form
-    leaves the line blank."""
+def _ptc_blank_or_figure(section: dict, line: str, *, blank_ok: bool = True,
+                         signed: bool = False) -> "float | None":
+    """A Form 8962 line as the worked form records it: an amount to the cent,
+    non-negative unless the form combines negatives (lines 2a and 2b). Absent
+    is refused, never read as 0; null only where the form leaves it blank."""
     if line not in section:
         raise Blocked(f"form_8962.{line} is missing. Record every line of the worked Form 8962; "
                       "an absent line is not a zero.")
@@ -726,14 +733,14 @@ def _ptc_blank_or_figure(section: dict, line: str, *, blank_ok: bool = True) -> 
     if value is None and blank_ok:
         return None
     amount = _maybe_num(value)
-    if amount is None or value < 0 or abs(value - amount) > 1e-9:
-        raise Blocked(f"form_8962.{line} must be a non-negative amount in dollars and cents"
-                      + (", or null where the form leaves it blank" if blank_ok else "") + ".")
+    if amount is None or (value < 0 and not signed) or abs(value - amount) > 1e-9:
+        raise Blocked(f"form_8962.{line} must be a{'n' if signed else ' non-negative'} amount in dollars "
+                      "and cents" + (", or null where the form leaves it blank" if blank_ok else "") + ".")
     return amount
 
 
-def _ptc_figure(section: dict, line: str) -> float:
-    amount = _ptc_blank_or_figure(section, line, blank_ok=False)
+def _ptc_figure(section: dict, line: str, *, signed: bool = False) -> float:
+    amount = _ptc_blank_or_figure(section, line, blank_ok=False, signed=signed)
     return 0.0 if amount is None else amount  # never None: blank_ok=False refuses null
 
 
@@ -750,7 +757,7 @@ def premium_tax_credit(result: dict, tax_law: "dict | None",
         return None
     if not isinstance(section, dict):
         raise Blocked("form_8962 must be an object.")
-    if all(section.get(key) is None for key in ("tax_year", *_PTC_PARTS, *_PTC_LINES)):
+    if all(section.get(key) is None for key in ("tax_year", *_PTC_PARTS, *_PTC_PART_I, *_PTC_LINES)):
         return None
     year = (result.get("meta") or {}).get("tax_year")
     if type(section.get("tax_year")) is not int or section["tax_year"] != year:
@@ -774,8 +781,8 @@ def premium_tax_credit(result: dict, tax_law: "dict | None",
             raise Blocked("Form 8962 has no excess advance payment to repay (line 27 is 0), so lines "
                           "28 and 29 are skipped: record line 28 as null and line 29 as 0.")
         return PremiumTaxCredit(line_26, 0.0)
-    return PremiumTaxCredit(line_26, _repayment(line_27, line_28, line_29, tax_law,
-                                                filing_status or (result.get("meta") or {}).get("filing_status")))
+    return _repayment(section, line_26, line_27, line_28, line_29, tax_law,
+                      filing_status or (result.get("meta") or {}).get("filing_status"))
 
 
 def _check_lines_26_and_27(line_24: float, line_25: float, line_26: float, line_27: float,
@@ -807,8 +814,33 @@ def _table_5_column(filing_status: "str | None") -> str:
         raise Blocked(str(exc)) from None
 
 
-def _repayment(line_27: float, line_28: "float | None", line_29: "float | None",
-               tax_law: "dict | None", filing_status: "str | None") -> float:
+def _household_income_percentage(section: dict) -> "tuple[float, int]":
+    """Form 8962 lines 2a-5: line 2a and line 5, the percentage Table 5 reads.
+
+    Line 3: "Add the amounts on lines 2a and 2b. Combine them even if one or
+    both of them are negative. If the total is less than zero, enter -0-."
+    Worksheet 2: more than 400% of the poverty line enters 401; otherwise line 3
+    over line 4, times 100, with "any numbers after the decimal point" dropped."""
+    line_2a, line_2b = (_ptc_figure(section, line, signed=True) for line in _PTC_PART_I[:2])
+    line_3, line_4 = (_ptc_figure(section, line) for line in _PTC_PART_I[2:4])
+    if abs(line_3 - max(0.0, line_2a + line_2b)) > CENT:
+        raise Blocked(f"Form 8962 line 3 is {line_3:,.2f}, but lines 2a and 2b give "
+                      f"{max(0.0, line_2a + line_2b):,.2f}: line 3 is their sum, or 0 when it is negative.")
+    if line_4 <= 0:
+        raise Blocked("Form 8962 line 4 is the federal poverty line for the family size, from "
+                      "Table 1-1, 1-2 or 1-3.")
+    cents_3, cents_4 = round(line_3 * 100), round(line_4 * 100)
+    expected = 401 if cents_3 > 4 * cents_4 else cents_3 * 100 // cents_4
+    line_5 = section.get(_PTC_PART_I[4])
+    if _maybe_num(line_5) is None or line_5 != expected:  # the raw value: a whole number
+        raise Blocked(f"Form 8962 line 5 must be {expected}, Worksheet 2 of lines 3 and 4: the "
+                      "percentage with its decimals dropped, or 401 above 400% of the poverty line.")
+    return line_2a, expected
+
+
+def _repayment(section: dict, line_26: float, line_27: float, line_28: "float | None",
+               line_29: "float | None", tax_law: "dict | None",
+               filing_status: "str | None") -> PremiumTaxCredit:
     """Line 29, or line 27 in a year without the limitation."""
     limited = _get_path(tax_law or {}, REPAYMENT_LIMITATION)
     if type(limited) is not bool:
@@ -820,7 +852,7 @@ def _repayment(line_27: float, line_28: "float | None", line_29: "float | None",
             raise Blocked("The covered year has no repayment limitation: its Form 8962 reserves "
                           "lines 28 and 29, and line 27 is the repayment on Schedule 2 line 1a. "
                           "Record lines 28 and 29 as null.")
-        return line_27
+        return PremiumTaxCredit(line_26, line_27)
     column = _table_5_column(filing_status)
     leaf = f"{REPAYMENT_LIMITS}.{column}"
     allowed = _get_path(tax_law or {}, leaf)
@@ -829,23 +861,45 @@ def _repayment(line_27: float, line_28: "float | None", line_29: "float | None",
         raise Blocked(f"Form 8962 line 27 is {line_27:,.2f} in a year that limits its repayment, "
                       f"and the cache has no Table 5 amounts for line 28: fetch {leaf} from the "
                       "covered year's Form 8962 instructions with tax_law_fetcher.py set.")
-    if line_28 is not None and line_28 not in allowed:
-        raise Blocked(f"Form 8962 line 28 is {line_28:,.2f}, which is not on Table 5 for this "
-                      f"filing status: it is one of {', '.join(f'{a:,.2f}' for a in allowed)}, or "
-                      "blank (null) when line 5 is 400 or more.")
+    modified_agi, line_5 = _household_income_percentage(section)
+    # Table 5: less than 200; at least 200 but less than 300; at least 300 but
+    # less than 400; 400 or more leaves line 28 blank.
+    band = None if line_5 >= 400 else 0 if line_5 < 200 else 1 if line_5 < 300 else 2
+    limit = None if band is None else float(allowed[band])
+    if line_28 != limit:
+        raise Blocked(f"Form 8962 line 28 is {'blank' if line_28 is None else f'{line_28:,.2f}'}, but "
+                      f"Table 5 for line 5 of {line_5} and this filing status gives "
+                      f"{'blank' if limit is None else f'{limit:,.2f}'}.")
     expected = line_27 if line_28 is None else min(line_27, line_28)
     if line_29 is None or abs(line_29 - expected) > CENT:
         raise Blocked(f"Form 8962 line 29 must be {expected:,.2f}: the smaller of line 27 and "
                       "line 28, or line 27 when line 28 is blank.")
-    return line_29
+    return PremiumTaxCredit(line_26, line_29, modified_agi)
 
 
-def schedule_2_line_1a(result: dict, tax_law: "dict | None") -> float:
+def _check_modified_agi(modified_agi: float, g: "Callable[[str], float]") -> None:
+    """Worksheet 1-1, line 2a: "1. Enter your AGI from Form 1040 ... line 11a",
+    plus "2. ... tax-exempt interest from Form 1040 ... line 2a", "3. ... Form
+    2555, lines 45 and 50" and "4. ... If line 6a is more than line 6b, subtract
+    line 6b from line 6a". None of lines 2-4 is negative, so a line 2a below
+    lines 1, 2 and 4 under-states household income, which picks a lower Table 5
+    band and a smaller repayment. Read on the DERIVED lines, after the build."""
+    floor = round(g("line_11_agi") + g("line_2a_tax_exempt_interest")
+                  + max(0.0, g("line_6a_social_security") - g("line_6b_taxable_ss")), 2)
+    if modified_agi < floor - CENT:
+        raise Blocked(f"Form 8962 line 2a (modified AGI) is {modified_agi:,.2f}, below the "
+                      f"{floor:,.2f} that Form 1040 lines 11, 2a, 6a and 6b give (Worksheet 1-1): "
+                      "line 2a is AGI plus tax-exempt interest and untaxed social security, and "
+                      "any Form 2555 exclusion.")
+
+
+def schedule_2_line_1a(result: dict, tax_law: "dict | None", filing_status: "str | None" = None) -> float:
     """The Form 8962 repayment on Schedule 2 line 1a, for a reader asking how
     much of line 17 is not AMT. 0 when the return has no readable Form 8962,
-    so the whole line stays the AMT's to review."""
+    so the whole line stays the AMT's to review. The caller passes the status
+    the return reads, meta then profile, as the builder does."""
     try:
-        ptc = premium_tax_credit(result, tax_law)
+        ptc = premium_tax_credit(result, tax_law, filing_status)
     except ReturnBuilderError:
         return 0.0
     return ptc.repayment if ptc else 0.0
@@ -1686,6 +1740,8 @@ def _build_with_payment_workpaper(result: dict, tax_law: dict, ledger, filing_st
             except ValueError as exc:
                 raise Blocked(str(exc)) from None
             working[federal_payments.LINE_38] = workpaper["line_38"]
+    if ptc is not None and ptc.modified_agi is not None:
+        _check_modified_agi(ptc.modified_agi, g)
     _check_the_refund(
         g("line_33_total_payments") - g("line_24_total_tax")
         - g("line_38_estimated_tax_penalty"),

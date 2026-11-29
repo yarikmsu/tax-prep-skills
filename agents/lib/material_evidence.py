@@ -248,8 +248,9 @@ def _required_filing_inputs(result: dict, profile: dict, law: dict | None = None
         required["input.nonrefundable_credits"] = credits
     # Line 17 also holds the Form 8962 repayment (Schedule 2 line 1a), which
     # is not an AMT; an unreadable Form 8962 leaves the whole line to review.
+    return_status = (result.get("meta") or {}).get("filing_status") or profile.get("filing_status")
     amt = positive_lines("line_17_schedule2_part1") and _positive(
-        round(form["line_17_schedule2_part1"] - schedule_2_line_1a(result, law), 2))
+        round(form["line_17_schedule2_part1"] - schedule_2_line_1a(result, law, return_status), 2))
     if amt or amt_credit or flags_set("has_iso_exercise") or (result.get("schedule_a") or {}).get("use_itemized") is True or _section_present(result, "form_6251"):
         required["input.amt"] = amt
     se_total = (result.get("schedule_se") or {}).get("schedule_2_line_4_se_tax")

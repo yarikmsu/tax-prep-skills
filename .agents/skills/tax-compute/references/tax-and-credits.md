@@ -611,11 +611,19 @@ instructions):
 - Line 27 = max(0, 25 - 24). When it is positive, the covered year decides the
   rest, from `federal.premium_tax_credit.repayment_limitation_applies`
   (`/tax-setup` fetches it):
-  - `true` (TY2025): line 28 is the Table 5 amount for line 5 and the filing
-    status, or null when line 5 is 400 or more (line 28 blank); the builder
-    refuses any other amount against `federal.premium_tax_credit.repayment_limitations`
-    (TY2025: Single $375 / $975 / $1,625, any other status $750 / $1,950 /
-    $3,250). Line 29 is the smaller of 27 and 28, or 27 when 28 is blank. A self-employed health
+  - `true` (TY2025): record Part I lines 2a-5 as worked (`line_2a_modified_agi`,
+    `line_2b_dependents_modified_agi`, `line_3_household_income`,
+    `line_4_federal_poverty_line`, `line_5`). Line 3 is 2a plus 2b, either
+    may be negative, floored at 0; line 5 is Worksheet 2, line 3 over line 4
+    times 100 with the decimals dropped, or 401 above 400%. Line 2a may not
+    fall below Form 1040 line 11 plus line 2a and line 6a less 6b (Worksheet
+    1-1); the builder checks it on the derived lines. Line 28 is then line
+    5's band in the filing status's column of
+    `federal.premium_tax_credit.repayment_limitations` (TY2025: Single $375 /
+    $975 / $1,625, any other status $750 / $1,950 / $3,250, for line 5 under
+    200 / 200 to under 300 / 300 to under 400), or null at 400 or more; the
+    builder refuses anything else. Line 29 is the smaller of 27 and 28, or 27
+    when 28 is blank. A self-employed health
     insurance deduction or an individual not lawfully present changes line 28
     (Pub. 974).
   - `false` (TY2026: the limitation is repealed and the draft form reserves

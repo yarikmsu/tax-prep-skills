@@ -129,12 +129,18 @@ month and the line 33 annual totals.
 - The ledger records `advance_premium_tax_credit` = line 33 column C, the
   annual advance payments; 0 when column C is blank. Check it against the sum
   of lines 21-32 column C and re-read a form whose total does not match.
-- These are the only two skips, and the tie-out refuses any other reason: a
-  skip carries no amounts, so it would take column C out of line 25.
-  - "VOID" checked: the form was sent in error. Skip it with a reason starting
-    "VOID", and use neither it nor the form it voids (Form 8962 instructions).
-  - "CORRECTED" checked: use it, and skip the original it replaces with a
-    reason starting "superseded" ("superseded by a corrected Form 1095-A").
+- These are the only two skips, and the tie-out refuses any other: a skip
+  carries no amounts, so it would take column C out of line 25. Each needs
+  its proof in the record, not just its reason.
+  - "VOID" checked: the form was sent in error. Name it in `form_type`
+    ("1095-A VOID"), skip it with the reason "VOID: sent in error", and use
+    neither it nor the form it voids (Form 8962 instructions).
+  - "CORRECTED" checked: use it, with "CORRECTED" in its `form_type`, and
+    skip the original it replaces with the reason "superseded by a corrected
+    Form 1095-A" and `source_form.superseded_by` naming the corrected
+    record's `doc_id`. Give both the covered `tax_year` and the same
+    `series_id` (the policy's lineage), and `source_form.corrected: true` on
+    the corrected one, as in [source reconciliation](source-reconciliation.md).
 - A form issued to someone outside the tax family (an adult child the filer
   told the Marketplace would not be a dependent) belongs to that person's
   return: keep it out of `documents/`.
