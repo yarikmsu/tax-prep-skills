@@ -118,3 +118,51 @@ ledger row in step 6.5 explains held-vs-sold and the per-FILE record rule.
 ### HSA (1099-SA + 5498-SA)
 1099-SA: Boxes 1 (distributions), 2 (earnings on excess), 3 (distribution code)
 5498-SA: Boxes 1 (contributions), 2 (employer contributions)
+
+### Form 1095-A (Health Insurance Marketplace Statement)
+One form per Marketplace policy; Form 8962 reads every one in the tax family.
+Must capture: line 2 (policy number, for a Part IV allocation only), lines
+10-11 (policy dates), Part II lines 16-20 coverage start and end months, and
+Part III lines 21-33 columns A (enrollment premium), B (second lowest cost
+silver plan premium) and C (advance payment of the premium tax credit), every
+month and the line 33 annual totals.
+- The ledger records `advance_premium_tax_credit` = line 33 column C, the
+  annual advance payments; 0 when column C is blank. Check it against the sum
+  of lines 21-32 column C and re-read a form whose total does not match.
+- These are the only two skips, and the tie-out refuses any other: a skip
+  carries no amounts, so it would take column C out of line 25. Each needs
+  its proof in the record, not just its reason.
+  - "VOID" checked: the policy's previously received form was sent in
+    error, and the instructions use neither. Every printed form has the word
+    VOID by its box, so the word alone proves nothing: keep BOTH forms in
+    the ledger as skips, the VOID one with "VOID" in its `form_type`, each
+    with a reason starting "void", and the same `person`, payer, covered
+    `source_form.tax_year` and `series_id` (and `account_last4`, the policy
+    number's last four, where recorded). The pairing is one to one: when
+    two or more forms share those fields, record `account_last4` on every
+    one so each VOID form names the one form it voids. A VOID form kept in
+    the sums excuses nothing. A form type that says the box is not checked is
+    not VOID. Write the plain form type `1095-A VOID` or `1095-A CORRECTED`
+    for a checked box, and `1095-A` when neither box is checked.
+  - "CORRECTED" checked: use it, with "CORRECTED" in its `form_type`, and
+    skip the original it replaces with the reason "superseded by a corrected
+    Form 1095-A" and `source_form.superseded_by` naming the corrected
+    record's `doc_id`. Give both the covered `tax_year` and the same
+    `series_id` (the policy's lineage), and `source_form.corrected: true` on
+    the corrected one, as in [source reconciliation](source-reconciliation.md).
+    Where both record `account_last4` (line 2's policy number), it must match.
+- California's FTB 3895 ("California Health Insurance Marketplace
+  Statement") is a state form, not a Form 1095-A: Form 8962 never reads it.
+- The `input.form_8962` review binds every Form 1095-A file, skipped ones
+  included, so the reviewer attaches and sees each.
+- A form issued to someone outside the tax family (an adult child the filer
+  told the Marketplace would not be a dependent) belongs to that person's
+  return: keep it out of `documents/`.
+- A policy shared with another tax family (divorce, separation, married
+  filing separately) needs Form 8962 Part IV, which the toolkit does not
+  support: record the form's whole column C and leave the return a draft.
+- Part I lines 5 and 8 and Part II column B are SSNs, and lines 6 and 9 and
+  Part II column C dates of birth. Never extract them, even into an
+  intermediate file (AGENTS.md §1): a first name and the coverage months
+  identify a covered individual in the summary.
+- Form 1095-A is never attached to the return; the worked Form 8962 is.

@@ -180,8 +180,10 @@ RULES: "tuple[Rule, ...]" = (
          "Marketplace (ACA) health insurance", "Form 8962",
          "Form 8962 is MANDATORY when advance premium tax credit was paid for "
          "anyone in the tax family or the credit is claimed, and it is not "
-         "computed: an acknowledgment allows a draft only. Filing without it "
-         "delays refunds and triggers IRS letters.",
+         "computed: an acknowledgment allows a draft until the worked form is "
+         "recorded in result.json form_8962 and reviewed as input.form_8962 "
+         "with each Form 1095-A. Filing without it delays refunds and triggers "
+         "IRS letters.",
          required_form=True),
     Rule("part_year_residency", "moved_states_this_year", UNSUPPORTED,
          "Moved states during the tax year", "Part-year state returns",

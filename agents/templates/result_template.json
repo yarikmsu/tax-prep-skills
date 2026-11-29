@@ -78,7 +78,7 @@
     "line_15_taxable_income": 0,
     "line_16_tax": 0,
     "line_17_schedule2_part1": 0,
-    "_note_line_17": "Form 1040 line 17 = Schedule 2 Part I. Line 1 is the Form 6251 AMT; line 2 is excess advance premium tax credit, which the capability gate BLOCKS, so in practice this is form_6251.amt. It has to be a FIELD: line 18 = 16 + 17 is the base the CTC Credit Limit Worksheet and line 22 both read, and with no line 17 an AMT filer's line 22 and line 24 were the regular tax alone \u2014 the AMT dropped off the return entirely, understating total tax for exactly the ISO exerciser Form 6251 is included for. Derived by agents/lib/return_builder.py; do not type it.",
+    "_note_line_17": "Form 1040 line 17 = Schedule 2 Part I (line 3), numbered so from TY2024: line 1z additions to tax, of which line 1a is the Form 8962 excess advance premium tax credit repayment from the form_8962 section, plus line 2, the Form 6251 AMT. So this is form_6251.amt plus that repayment. It has to be a FIELD: line 18 = 16 + 17 is the base the CTC Credit Limit Worksheet and line 22 both read, and with no line 17 an AMT filer's line 22 and line 24 were the regular tax alone \u2014 the AMT dropped off the return entirely, understating total tax for exactly the ISO exerciser Form 6251 is included for. Derived by agents/lib/return_builder.py; do not type it.",
     "line_18_tax_plus_schedule2": 0,
     "line_19_ctc": 0,
     "line_20_schedule3_line8": 0,
@@ -105,7 +105,7 @@
     "schedule_3_line_10_joint_4868": null,
     "schedule_3_line_10_allocation_confirmed": null,
     "schedule_3_line_11_excess_ss": 0,
-    "_note_excess_ss": "Schedule 3 line 11: per-person compute_excess_ss_withholding() excess_credit sum (multi-employer over the wage base). Flows into line_31_schedule3_part2 -> line_33. Persisted here so /tax-generate and /tax-verify can audit the refundable payment instead of it silently folding into line 33.",
+    "_note_excess_ss": "Schedule 3 line 11: per-person compute_excess_ss_withholding() excess_credit sum (multi-employer over the wage base). Flows into line_31_schedule3_part2 -> line_33, beside Schedule 3 line 9, the form_8962 line 26 net premium tax credit, which line 31 must hold too. Persisted here so /tax-generate and /tax-verify can audit the refundable payment instead of it silently folding into line 33.",
     "line_33_total_payments": 0,
     "line_34_overpayment": 0,
     "line_35a_refund": 0,
@@ -978,6 +978,27 @@
     "nonrefundable_credit_schedule3_line3": 0,
     "no_refundable_aotc_checkbox": false,
     "notes": []
+  },
+
+  "form_8962": {
+    "_include_if": "the capability gate requires Form 8962: flags.has_advance_premium_credit or flags.claims_premium_tax_credit is true, or a Marketplace filer left either unanswered",
+    "_note": "The REVIEWED Form 8962 (not computed): copy Part II and III from the worked covered-year form, every line in dollars and cents. Line 25 is the total of each Form 1095-A's column C (line 33C), never below the ledger's advance_premium_tax_credit total. part_iv_allocation and part_v_alternative_calculation answer line 9, true or false: Part IV (policy amounts allocated with another taxpayer) is NOT supported and is refused, so that return stays a draft; with Part V elected and line 24 above line 25, line 26 is 0 and lines 27-29 are skipped. Otherwise lines 26 and 27 are line 24 less 25 and 25 less 24, each 0 when the form says to skip it. Line 28 is the covered year's Table 5 amount for line 5's band (under 200, 200 to under 300, 300 to under 400) in the filing status's column, from federal.premium_tax_credit.repayment_limitations, or null when it is blank (line 5 at 400 or more). Where Table 5 applies (a limited year with line 27 above 0), record lines 1-5 as worked, lines 2a, 2b and 3 to the cent or all in whole dollars (half up; line 3 is always 2a plus 2b as recorded): line 1 at most you, your spouse on a joint return and the profile's real dependents (never the template's placeholder); 2a and 2b may be negative, 2b is 0 with no dependents, line 3 is their sum or 0, line 4 the poverty line for line 1 and the profile's state from federal.premium_tax_credit.poverty_lines, and line 5 the whole-number Worksheet 2 percentage (decimals dropped; 401 above 400%); line 2a may not fall below Form 1040 line 11 plus line 2a and line 6a less 6b (Worksheet 1-1). A line 28 above Table 5's, or blank where it gives one, needs line_28_pub_974_reason (self_employed_health_insurance or not_lawfully_present) and its Pub. 974 worksheet; below it is always refused; line 29 is the smaller of 27 and 28, or 27 when 28 is blank, and 0 with 28 null when line 27 is 0. A year with no repayment limitation (federal.premium_tax_credit.repayment_limitation_applies false; TY2026 reserves lines 28 and 29) records both as null, and line 27 is the repayment. agents/lib/return_builder.py refuses any other figure, puts line 26 inside Form 1040 line 31 (Schedule 3 line 9) and the repayment into line 17 (Schedule 2 line 1a). Record input.form_8962 with the worked form and each Form 1095-A. Leave every line null until the form is worked: null lines read as no Form 8962, never as zeros.",
+    "tax_year": null,
+    "part_iv_allocation": null,
+    "part_v_alternative_calculation": null,
+    "line_1_tax_family_size": null,
+    "line_2a_modified_agi": null,
+    "line_2b_dependents_modified_agi": null,
+    "line_3_household_income": null,
+    "line_4_federal_poverty_line": null,
+    "line_5": null,
+    "line_24_total_ptc": null,
+    "line_25_advance_ptc": null,
+    "line_26_net_ptc": null,
+    "line_27_excess_advance_ptc": null,
+    "line_28_repayment_limitation": null,
+    "line_28_pub_974_reason": null,
+    "line_29_excess_advance_ptc_repayment": null
   },
 
   "form_8606": {

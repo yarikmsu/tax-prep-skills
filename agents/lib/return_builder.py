@@ -180,7 +180,8 @@ _ROOT = str(Path(__file__).resolve().parent.parent.parent)
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 from agents.lib import receipt  # noqa: E402
-from agents.lib.projection import _full_status_key, capital_gains_limits  # noqa: E402
+from agents.lib.projection import _canonical_status, _full_status_key, capital_gains_limits  # noqa: E402
+from agents.lib.projection.types import ProjectionError  # noqa: E402
 from agents.lib.secure_fs import redact, write_secure  # noqa: E402
 from agents.lib.tax_computations import (  # noqa: E402
     check_tax_table,
@@ -603,7 +604,7 @@ COMPONENT_FIELDS = SLICE_FIELDS - DERIVED_FIELDS
 RULES = {d.field: d.formula for d in DERIVATIONS}
 RULES.update({field: f"the parse ledger's {category} total"
               for category, field in ledger_lines().items()})
-RULES[AMT_FIELD] = "Schedule 2 Part I = the Form 6251 AMT"
+RULES[AMT_FIELD] = "Schedule 2 Part I = the Form 6251 AMT plus the Form 8962 excess advance credit repayment"
 RULES[federal_payments.LINE_26] = "the reviewed federal estimates and applied overpayment"
 RULES[federal_payments.LINE_38] = "the reviewed Form 2210 calculation or IRS assessment"
 RULES["line_8_schedule1_other"] = "Schedule 1 income including reviewed Schedule C line 31"
@@ -681,27 +682,363 @@ def _path_num(doc: dict, dotted: str, where: str) -> float:
 
 
 def _amt(result: dict) -> float:
-    """Schedule 2 Part I, which this slice reads as the Form 6251 AMT alone.
+    """The Form 6251 AMT, Schedule 2 line 2 from TY2024 (line 1 before).
 
-    Part I is line 1 (AMT) plus line 2 (excess advance premium tax credit), and
-    Form 8962 is a capability-gate BLOCK, so the AMT is the whole of it on any
-    return that reaches here. What it must NOT be is checked in `_check`.
+    Schedule 2 Part I is line 3: line 1z (additions to tax, of which this slice
+    models line 1a, the Form 8962 repayment) plus line 2. `_schedule_2_part_1`
+    adds the two; what line 17 must NOT be is checked in `_check_the_amt`.
     """
     return round(_path_num(result, "form_6251.amt", "form_6251.amt"), 2)
 
 
-def _check_the_amt(result: dict) -> None:
+# AA120. Form 8962 is not computed: the reviewed form's Part II and III lines
+# are recorded in this section and checked against the form's own arithmetic.
+FORM_8962 = "form_8962"
+_PTC_LINES = ("line_24_total_ptc", "line_25_advance_ptc", "line_26_net_ptc",
+              "line_27_excess_advance_ptc", "line_28_repayment_limitation",
+              "line_29_excess_advance_ptc_repayment")
+# The fetched answer to whether the covered year limits the repayment (Table 5
+# for line 28). OBBBA repealed the limit for tax years beginning after 2025;
+# the TY2026 draft form reserves lines 28 and 29 and sends line 27 to Schedule
+# 2 line 1a. A year switch here would be tax law in code (AGENTS.md §2).
+REPAYMENT_LIMITATION = "federal.premium_tax_credit.repayment_limitation_applies"
+# Table 5's line 28 amounts by column, lowest household-income band first.
+REPAYMENT_LIMITS = "federal.premium_tax_credit.repayment_limitations"
+# Form 8962 line 9's two questions. Part IV is refused; Part V moves line 26.
+_PTC_PARTS = ("part_iv_allocation", "part_v_alternative_calculation")
+# Part I lines 2a-5, required where Table 5 limits the repayment: line 5's
+# band picks the line 28 amount, and line 2a is held to the return's AGI.
+_PTC_PART_I = ("line_2a_modified_agi", "line_2b_dependents_modified_agi", "line_3_household_income",
+               "line_4_federal_poverty_line", "line_5", "line_1_tax_family_size")
+# Tables 1-1 to 1-3 (the prior year's poverty lines): eight printed rows and
+# the amount added for each person above eight, by region of residence.
+POVERTY_LINES = "federal.premium_tax_credit.poverty_lines"
+_POVERTY_REGIONS = {"AK": "alaska", "HI": "hawaii"}  # every other state and DC: "contiguous"
+# The two cases the line 28 instructions send to Pub. 974, either of which
+# can give a limitation above Table 5's (never below it).
+PUB_974_REASONS = ("self_employed_health_insurance", "not_lawfully_present")
+
+
+
+def _whole_dollars(amount: float) -> float:
+    """The Form 1040 instructions' rounding: "drop amounts under 50 cents and
+    increase amounts from 50 to 99 cents to the next dollar" (half up)."""
+    return float(math.floor(round(amount, 2) + 0.5))
+
+
+def _in_whole_dollars(section: dict) -> bool:
+    """Lines 2a, 2b and 3 all rounded to whole dollars: "If you do round to
+    whole dollars, you must round all amounts" (Form 1040 instructions)."""
+    return all(_ptc_figure(section, line, signed=True) == _whole_dollars(_ptc_figure(section, line, signed=True))
+               for line in _PTC_PART_I[:3])
+
+
+@dataclass(frozen=True)
+class PremiumTaxCredit:
+    """The two Form 8962 figures that reach Form 1040, and line 2a where the
+    repayment was read off Table 5 (the build holds it to the derived AGI)."""
+    net_credit: float  # line 26 -> Schedule 3 line 9 -> line 31
+    repayment: float   # line 29, or line 27 without a limitation -> Schedule 2 line 1a -> line 17
+    modified_agi: "float | None" = None
+    part_i_in_whole_dollars: bool = False  # lines 2a, 2b and 3 all rounded
+
+
+def _ptc_blank_or_figure(section: dict, line: str, *, blank_ok: bool = True,
+                         signed: bool = False) -> "float | None":
+    """A Form 8962 line as the worked form records it: an amount to the cent,
+    non-negative unless the form combines negatives (lines 2a and 2b). Absent
+    is refused, never read as 0; null only where the form leaves it blank."""
+    if line not in section:
+        raise Blocked(f"form_8962.{line} is missing. Record every line of the worked Form 8962; "
+                      "an absent line is not a zero.")
+    value = section[line]
+    if value is None and blank_ok:
+        return None
+    amount = _maybe_num(value)
+    if amount is None or (value < 0 and not signed) or abs(value - amount) > 1e-9:
+        raise Blocked(f"form_8962.{line} must be a{'n' if signed else ' non-negative'} amount in dollars "
+                      "and cents" + (", or null where the form leaves it blank" if blank_ok else "") + ".")
+    return amount
+
+
+def _ptc_figure(section: dict, line: str, *, signed: bool = False) -> float:
+    amount = _ptc_blank_or_figure(section, line, blank_ok=False, signed=signed)
+    return 0.0 if amount is None else amount  # never None: blank_ok=False refuses null
+
+
+def premium_tax_credit(result: dict, tax_law: "dict | None", filing_status: "str | None" = None,
+                       profile: "dict | None" = None) -> "PremiumTaxCredit | None":
+    """The reviewed Form 8962, held to the form's own arithmetic. None when the
+    return carries no Form 8962 (absent, or the untouched template of nulls).
+
+    Both directions that over-state a refund are refused: a net credit above
+    what lines 24 and 25 allow, and a repayment below what lines 27-29 allow.
+    """
+    section = result.get(FORM_8962)
+    if section is None:
+        return None
+    if not isinstance(section, dict):
+        raise Blocked("form_8962 must be an object.")
+    if all(section.get(key) is None for key in ("tax_year", *_PTC_PARTS, *_PTC_PART_I, *_PTC_LINES)):
+        return None
+    year = (result.get("meta") or {}).get("tax_year")
+    if type(section.get("tax_year")) is not int or section["tax_year"] != year:
+        raise Blocked("form_8962.tax_year must be the return's tax year: a Form 8962 "
+                      "worked for another year does not reconcile this one.")
+    for part in _PTC_PARTS:
+        if type(section.get(part)) is not bool:
+            raise Blocked(f"form_8962.{part} must be true or false: Form 8962 line 9 asks whether "
+                          "policy amounts are allocated (Part IV) or the alternative calculation "
+                          "for year of marriage is elected (Part V).")
+    if section["part_iv_allocation"]:
+        raise Blocked("Form 8962 Part IV (allocation of policy amounts with another taxpayer) is "
+                      "not supported: line 25 then holds only this return's share of each shared "
+                      "Form 1095-A, which needs its monthly column C. Work the form outside this "
+                      "toolkit; this return can be a draft only.")
+    line_24, line_25, line_26, line_27 = (_ptc_figure(section, line) for line in _PTC_LINES[:4])
+    line_28, line_29 = (_ptc_blank_or_figure(section, line) for line in _PTC_LINES[4:])
+    _check_lines_26_and_27(line_24, line_25, line_26, line_27, section["part_v_alternative_calculation"])
+    if line_27 == 0:
+        if line_28 is not None or line_29 not in (None, 0):
+            raise Blocked("Form 8962 has no excess advance payment to repay (line 27 is 0), so lines "
+                          "28 and 29 are skipped: record line 28 as null and line 29 as 0.")
+        return PremiumTaxCredit(line_26, 0.0)
+    return _repayment(section, line_26, line_27, line_28, line_29, tax_law,
+                      filing_status or (result.get("meta") or {}).get("filing_status"), profile)
+
+
+def _check_lines_26_and_27(line_24: float, line_25: float, line_26: float, line_27: float,
+                           part_v: bool) -> None:
+    """Lines 26 and 27. The TY2025 instructions, line 26: "If you elected the
+    alternative calculation for year of marriage, and line 24 is greater than
+    line 25, enter -0- on line 26 and skip lines 27 through 29." """
+    alternative = part_v and line_24 > line_25
+    net = 0.0 if alternative else max(0.0, line_24 - line_25)
+    if abs(line_26 - net) > CENT:
+        if alternative:
+            raise Blocked(f"Form 8962 line 26 is {line_26:,.2f}. With the Part V alternative "
+                          "calculation for year of marriage and line 24 above line 25, line 26 is 0 "
+                          "and lines 27 through 29 are skipped.")
+        raise Blocked(f"Form 8962 line 26 is {line_26:,.2f}, and lines 24 and 25 give {net:,.2f}: "
+                      "the amount by which line 24 exceeds line 25, or 0. A return that elected the "
+                      "Part V alternative calculation records part_v_alternative_calculation true.")
+    if abs(line_27 - max(0.0, line_25 - line_24)) > CENT:
+        raise Blocked(f"Form 8962 line 27 is {line_27:,.2f}, but lines 24 and 25 give "
+                      f"{max(0.0, line_25 - line_24):,.2f}: line 27 is line 25 less line 24, "
+                      "and 0 when line 25 is not more.")
+
+
+def _table_5_column(filing_status: "str | None") -> str:
+    """Table 5's column: one for single filers, one for any other status."""
+    try:
+        return "single" if _canonical_status(filing_status, "Form 8962 Table 5") == "SINGLE" else "other"
+    except ProjectionError as exc:
+        raise Blocked(str(exc)) from None
+
+
+def _household_income_percentage(section: dict) -> "tuple[float, int]":
+    """Form 8962 lines 2a-5: line 2a and line 5, the percentage Table 5 reads.
+
+    Line 3: "Add the amounts on lines 2a and 2b. Combine them even if one or
+    both of them are negative. If the total is less than zero, enter -0-."
+    Worksheet 2: more than 400% of the poverty line enters 401; otherwise line 3
+    over line 4, times 100, with "any numbers after the decimal point" dropped."""
+    line_2a, line_2b = (_ptc_figure(section, line, signed=True) for line in _PTC_PART_I[:2])
+    line_3, line_4 = (_ptc_figure(section, line) for line in _PTC_PART_I[2:4])
+    # To the cent, as recorded: a form rounded to whole dollars rounds 2a and
+    # 2b too ("you must round all amounts"), so line 3 is still their sum. A
+    # rounded line 3 beside cents in 2a or 2b is mixed rounding, and a
+    # half-dollar allowance let line 3 sit under a band's edge.
+    if abs(line_3 - max(0.0, line_2a + line_2b)) > CENT:
+        raise Blocked(f"Form 8962 line 3 is {line_3:,.2f}, but lines 2a and 2b give "
+                      f"{max(0.0, line_2a + line_2b):,.2f}: line 3 is their sum, or 0 when it is negative.")
+    if line_4 <= 0:
+        raise Blocked("Form 8962 line 4 is the federal poverty line for the family size, from "
+                      "Table 1-1, 1-2 or 1-3.")
+    cents_3, cents_4 = round(line_3 * 100), round(line_4 * 100)
+    expected = 401 if cents_3 > 4 * cents_4 else cents_3 * 100 // cents_4
+    line_5 = section.get(_PTC_PART_I[4])
+    if _maybe_num(line_5) is None or line_5 != expected:  # the raw value: a whole number
+        raise Blocked(f"Form 8962 line 5 must be {expected}, Worksheet 2 of lines 3 and 4: the "
+                      "percentage with its decimals dropped, or 401 above 400% of the poverty line.")
+    return line_2a, expected
+
+
+def _poverty_line(tax_law: "dict | None", state: object, family: int) -> float:
+    """Line 4: Table 1-1, 1-2 or 1-3 for the family size and state, adding the
+    table's amount for each person above eight."""
+    if not isinstance(state, str) or len(state.strip()) != 2:
+        raise Blocked("Form 8962 line 4 reads the poverty line for the state of residence: record "
+                      "the profile's address.state.")
+    leaf = f"{POVERTY_LINES}.{_POVERTY_REGIONS.get(state.strip().upper(), 'contiguous')}"
+    table = _get_path(tax_law or {}, leaf)
+    rows = table.get("rows") if isinstance(table, dict) else None
+    extra = _maybe_num(table.get("each_additional")) if isinstance(table, dict) else None
+    if not isinstance(rows, list) or len(rows) != 8 or extra is None or any(_maybe_num(row) is None for row in rows):
+        raise Blocked(f"Form 8962 line 4 needs the covered year's poverty line table: fetch {leaf} "
+                      "from the Form 8962 instructions with tax_law_fetcher.py set.")
+    return float(rows[family - 1] if family <= 8 else rows[7] + (family - 8) * extra)
+
+
+def confirmed_dependents(dependents: object) -> int:
+    """The profile's real dependents: the shipped template's placeholder entry
+    (`_template_placeholder: true`) is not one. Every dependent count here
+    reads this, so a profile still carrying the placeholder neither adds a
+    California exemption nor widens Form 8962's tax family."""
+    if (not isinstance(dependents, list) or any(not isinstance(d, dict) for d in dependents)
+            or any(type(d.get("_template_placeholder", False)) is not bool for d in dependents)):
+        raise ValueError("record the confirmed dependent list and boolean template markers")
+    return sum(not d.get("_template_placeholder", False) for d in dependents)
+
+
+def _check_tax_family(section: dict, tax_law: "dict | None", filing_status: "str | None",
+                      profile: "dict | None") -> None:
+    """Lines 1, 2b and 4 against the return. The tax family "generally includes
+    you, your spouse if you are filing a joint return, and your dependents",
+    and its exceptions only take people out, so line 1 is at most that count;
+    a larger one raises line 4 and lowers line 5's band. Line 2b is the
+    dependents' modified AGI (Worksheet 1-2): 0 when there are none."""
+    if not isinstance(profile, dict):
+        raise Blocked("Form 8962 lines 1, 2b and 4 are read against the taxpayer profile.")
+    try:
+        dependents = confirmed_dependents(profile.get("dependents", []))
+    except ValueError as exc:
+        raise Blocked(str(exc)) from None
+    joint = _canonical_status(filing_status, "Form 8962 line 1") == "MFJ"
+    most = 1 + joint + dependents
+    family = section.get(_PTC_PART_I[5])
+    if type(family) is not int or not 1 <= family <= most:
+        raise Blocked(f"Form 8962 line 1 (tax family size) must be a whole number from 1 to {most}: "
+                      "you, your spouse on a joint return, and the dependents the profile lists.")
+    if not dependents and _ptc_figure(section, _PTC_PART_I[1], signed=True) != 0:
+        raise Blocked("Form 8962 line 2b is the modified AGI of your dependents who must file "
+                      "(Worksheet 1-2), and the profile lists no dependents: it is 0.")
+    expected = _poverty_line(tax_law, (profile.get("address") or {}).get("state"), family)
+    if _ptc_figure(section, _PTC_PART_I[3]) != expected:
+        raise Blocked(f"Form 8962 line 4 must be {expected:,.2f}, the poverty line for a tax family "
+                      "of line 1's size in the state of residence (Tables 1-1 to 1-3).")
+
+
+def _check_line_28(section: dict, line_5: int, line_28: "float | None", limit: "float | None") -> None:
+    """Line 28 against Table 5. A limitation below the table's under-states the
+    repayment and is always refused. One above it, or a blank, comes only from
+    the two cases the instructions send to Pub. 974, recorded by name."""
+    shown = "blank" if line_28 is None else f"{line_28:,.2f}"
+    reason = section.get("line_28_pub_974_reason")
+    if reason is not None and reason not in PUB_974_REASONS:
+        raise Blocked("form_8962.line_28_pub_974_reason names the Pub. 974 case behind line 28: "
+                      f"one of {', '.join(PUB_974_REASONS)}, or null.")
+    if limit is None:
+        if line_28 is not None:
+            raise Blocked(f"Form 8962 line 5 is {line_5}: Table 5 gives no repayment limitation at 400 "
+                          "or more, so line 28 stays blank and line 29 is line 27.")
+        return
+    if line_28 is not None and line_28 < limit:
+        raise Blocked(f"Form 8962 line 28 is {shown}, below Table 5's {limit:,.2f} for line 5 of "
+                      f"{line_5} and this filing status: a repayment limitation is never less than "
+                      "the table's amount.")
+    if line_28 != limit and reason is None:
+        raise Blocked(f"Form 8962 line 28 is {shown}, and Table 5 gives {limit:,.2f} for line 5 of "
+                      f"{line_5} and this filing status. A different limitation comes only from Pub. "
+                      "974's worksheets, for a self-employed health insurance deduction or an enrollee "
+                      "not lawfully present: record form_8962.line_28_pub_974_reason with that "
+                      "worksheet, or work lines 1-5 again.")
+
+
+def _repayment(section: dict, line_26: float, line_27: float, line_28: "float | None",
+               line_29: "float | None", tax_law: "dict | None",
+               filing_status: "str | None", profile: "dict | None") -> PremiumTaxCredit:
+    """Line 29, or line 27 in a year without the limitation."""
+    limited = _get_path(tax_law or {}, REPAYMENT_LIMITATION)
+    if type(limited) is not bool:
+        raise Blocked(f"Form 8962 line 27 is {line_27:,.2f}, and whether the covered year limits "
+                      f"its repayment is not in the cache: fetch {REPAYMENT_LIMITATION} from the "
+                      "covered year's Form 8962 instructions with tax_law_fetcher.py set.")
+    if not limited:
+        if line_28 is not None or line_29 is not None:
+            raise Blocked("The covered year has no repayment limitation: its Form 8962 reserves "
+                          "lines 28 and 29, and line 27 is the repayment on Schedule 2 line 1a. "
+                          "Record lines 28 and 29 as null.")
+        return PremiumTaxCredit(line_26, line_27)
+    column = _table_5_column(filing_status)
+    leaf = f"{REPAYMENT_LIMITS}.{column}"
+    allowed = _get_path(tax_law or {}, leaf)
+    if (not isinstance(allowed, list) or len(allowed) != 3
+            or any(_maybe_num(amount) is None or amount <= 0 for amount in allowed)):
+        raise Blocked(f"Form 8962 line 27 is {line_27:,.2f} in a year that limits its repayment, "
+                      f"and the cache has no Table 5 amounts for line 28: fetch {leaf} from the "
+                      "covered year's Form 8962 instructions with tax_law_fetcher.py set.")
+    _check_tax_family(section, tax_law, filing_status, profile)
+    modified_agi, line_5 = _household_income_percentage(section)
+    # Table 5: less than 200; at least 200 but less than 300; at least 300 but
+    # less than 400; 400 or more leaves line 28 blank.
+    band = None if line_5 >= 400 else 0 if line_5 < 200 else 1 if line_5 < 300 else 2
+    _check_line_28(section, line_5, line_28, None if band is None else float(allowed[band]))
+    expected = line_27 if line_28 is None else min(line_27, line_28)
+    if line_29 is None or abs(line_29 - expected) > CENT:
+        raise Blocked(f"Form 8962 line 29 must be {expected:,.2f}: the smaller of line 27 and "
+                      "line 28, or line 27 when line 28 is blank.")
+    return PremiumTaxCredit(line_26, line_29, modified_agi, _in_whole_dollars(section))
+
+
+def _check_modified_agi(modified_agi: float, g: "Callable[[str], float]", whole_dollars: bool) -> None:
+    """Worksheet 1-1, line 2a: "1. Enter your AGI from Form 1040 ... line 11a",
+    plus "2. ... tax-exempt interest from Form 1040 ... line 2a", "3. ... Form
+    2555, lines 45 and 50" and "4. ... If line 6a is more than line 6b, subtract
+    line 6b from line 6a". None of lines 2-4 is negative, so a line 2a below
+    lines 1, 2 and 4 under-states household income, which picks a lower Table 5
+    band and a smaller repayment. Read on the DERIVED lines, after the build.
+
+    The floor rounded half up passes on a form rounded throughout, never beside
+    cents in lines 2b or 3: 2a rounded down with 2b in cents moved line 5 from
+    200 to 199 (p36)."""
+    floor = round(g("line_11_agi") + g("line_2a_tax_exempt_interest")
+                  + max(0.0, g("line_6a_social_security") - g("line_6b_taxable_ss")), 2)
+    if modified_agi >= floor - CENT:
+        return
+    if modified_agi == _whole_dollars(floor) and not whole_dollars:
+        raise Blocked(f"Form 8962 line 2a is {modified_agi:,.2f}, its {floor:,.2f} floor rounded to whole "
+                      "dollars, but line 2b or line 3 carries cents. \"If you do round to whole dollars, "
+                      "you must round all amounts\": round lines 2a, 2b and 3 alike, or enter line 2a "
+                      "to the cent.")
+    if modified_agi != _whole_dollars(floor):
+        raise Blocked(f"Form 8962 line 2a (modified AGI) is {modified_agi:,.2f}, below the "
+                      f"{floor:,.2f} that Form 1040 lines 11, 2a, 6a and 6b give (Worksheet 1-1): "
+                      "line 2a is AGI plus tax-exempt interest and untaxed social security, and "
+                      "any Form 2555 exclusion.")
+
+
+def schedule_2_line_1a(result: dict, tax_law: "dict | None", filing_status: "str | None" = None,
+                       profile: "dict | None" = None) -> float:
+    """The Form 8962 repayment on Schedule 2 line 1a, for a reader asking how
+    much of line 17 is not AMT. 0 when the return has no readable Form 8962,
+    so the whole line stays the AMT's to review. The caller passes the status
+    the return reads, meta then profile, as the builder does."""
+    try:
+        ptc = premium_tax_credit(result, tax_law, filing_status, profile)
+    except ReturnBuilderError:
+        return 0.0
+    return ptc.repayment if ptc else 0.0
+
+
+def _schedule_2_part_1(result: dict, ptc: "PremiumTaxCredit | None") -> float:
+    """Form 1040 line 17: Schedule 2 line 3 = line 1z (the Form 8962
+    repayment on line 1a) + line 2 (the AMT)."""
+    return round(_amt(result) + (ptc.repayment if ptc else 0.0), 2)
+
+
+def _check_the_amt(result: dict, ptc: "PremiumTaxCredit | None" = None) -> None:
     """A PRESENT `form_6251` whose `amt` is null is not a zero AMT: the section
     is written when the form applies, so a null there is a computation that did
     not finish, and read as zero it drops out of total tax exactly as the
     missing line-17 field used to.
 
-    A recorded line 17 ABOVE the AMT means Schedule 2 Part I carries something
-    else, and rebuilding it from the AMT alone would take the difference out of
-    total tax. Refuse rather than replace. BELOW the AMT is the ordinary
-    stale-or-not-yet-filled case — the first build pass runs before Step 6.5 —
-    and is simply rebuilt, because a gate that fires on correct in-progress work
-    is one an agent learns to reason past.
+    A recorded line 17 ABOVE the AMT plus the Form 8962 repayment means
+    Schedule 2 Part I carries something else, and rebuilding it from those two
+    would take the difference out of total tax. Refuse rather than replace.
+    BELOW is the ordinary stale-or-not-yet-filled case — the first build pass
+    runs before Step 6.5 — and is simply rebuilt, because a gate that fires on
+    correct in-progress work is one an agent learns to reason past.
     """
     form_6251 = result.get("form_6251")
     if isinstance(form_6251, dict) and form_6251.get("amt") is None:
@@ -714,15 +1051,16 @@ def _check_the_amt(result: dict) -> None:
     if recorded is None:
         return
     recorded = _num(recorded, f"form_1040.{AMT_FIELD}")
-    amt = _amt(result)
-    if recorded - amt > CENT:
+    part_1 = _schedule_2_part_1(result, ptc)
+    if recorded - part_1 > CENT:
         raise Blocked(
             f"Form 1040 line 17 reads {recorded:,.2f} against a Form 6251 "
-            f"AMT of {amt:,.2f}. Schedule 2 Part I is the AMT plus excess "
-            "advance premium tax credit, and the second is a capability-"
-            "gate block — so a larger line 17 is something this slice does "
-            "not model, and rebuilding it from the AMT alone would remove "
-            "the difference from total tax.")
+            f"AMT of {_amt(result):,.2f} and a Form 8962 excess advance credit "
+            f"repayment of {(ptc.repayment if ptc else 0.0):,.2f}. Schedule 2 "
+            "Part I is those two here, and the other additions to tax on line 1z "
+            "are not modeled, so rebuilding line 17 would remove the difference "
+            "from total tax. A repayment belongs in form_8962, never typed "
+            "into line 17.")
 
 
 def _check_components(lines: dict) -> None:
@@ -770,11 +1108,13 @@ def _schedule_d_nets(result: dict) -> "tuple[float, float]":
     )
 
 
-def check(result: dict, profile: "dict | None" = None, *, filing_status: str | None = None) -> None:
+def check(result: dict, profile: "dict | None" = None, *, filing_status: str | None = None,
+          tax_law: "dict | None" = None) -> "PremiumTaxCredit | None":
     """Everything wrong with the return AS RECORDED, in one place and before
-    any arithmetic.
+    any arithmetic. Returns the checked Form 8962 figures the build carries.
 
-    The profile supplies opening workpapers for the applicable tax sections.
+    The profile supplies opening workpapers for the applicable tax sections,
+    and the law whether the covered year limits a Form 8962 repayment.
 
     Split across the value-assemblers it was easier to write in, a reader
     looking for "what does this refuse" had to open a function whose name says
@@ -787,9 +1127,10 @@ def check(result: dict, profile: "dict | None" = None, *, filing_status: str | N
     — after these checks and after the return has been priced.
     """
     _check_components(result.get("form_1040") or {})
-    _check_the_amt(result)
+    ptc = premium_tax_credit(result, tax_law, filing_status, profile)
+    _check_the_amt(result, ptc)
     _check_the_payments(result, (filing_status, (result.get("meta") or {}).get("filing_status"),
-                                 (profile or {}).get("filing_status")))
+                                 (profile or {}).get("filing_status")), ptc)
     _check_charitable_vintages(result, profile)
     if profile is not None:
         from agents.lib.tax_computations.federal.ira_basis import validate_individual_8606
@@ -801,6 +1142,7 @@ def check(result: dict, profile: "dict | None" = None, *, filing_status: str | N
         raise Blocked("Individual IRA validation needs the taxpayer profile")
     net_st, net_lt = _schedule_d_nets(result)
     _check_line_7_against_schedule_d(result, net_st + net_lt)
+    return ptc
 
 
 def _check_charitable_vintages(result, profile):
@@ -844,7 +1186,8 @@ def _check_charitable_vintages(result, profile):
             raise Blocked(f"{jurisdiction} charitable carryover unresolved: {exc}") from exc
 
 
-def _check_the_payments(result: dict, statuses: tuple[object, ...]) -> None:
+def _check_the_payments(result: dict, statuses: tuple[object, ...],
+                        ptc: "PremiumTaxCredit | None" = None) -> None:
     """Excess social security withholding is inside line 31, not beside it.
 
     `schedule_3_line_11_excess_ss` is persisted at the 1040 level so
@@ -854,6 +1197,10 @@ def _check_the_payments(result: dict, statuses: tuple[object, ...]) -> None:
     the way Schedule D is line 7's: a figure recorded on its own line and larger
     than the total it is part of is either double-counted downstream or missing
     from line 31, and both directions move a refund.
+
+    The Form 8962 net credit is Schedule 3 line 9, inside the same total. Line
+    31 stays a component, since Schedule 3 lines 12-14 have no fields, so it is
+    held to contain lines 9, 10 and 11 rather than rebuilt from them.
     """
     excess = _path_num(result, "form_1040.schedule_3_line_11_excess_ss",
                        "schedule_3_line_11_excess_ss")
@@ -872,18 +1219,27 @@ def _check_the_payments(result: dict, statuses: tuple[object, ...]) -> None:
             "line 33 adds line 31 and not the two — so an excess larger than "
             "the total it belongs to means either that line 31 never picked it "
             "up, which loses the credit, or that it is being counted twice.")
+    net_credit = ptc.net_credit if ptc else 0.0
+    if net_credit + excess - part_2 > CENT:
+        raise Blocked(
+            f"Schedule 3 line 9 (net premium tax credit, Form 8962 line 26) is "
+            f"{net_credit:,.2f} beside excess social security of {excess:,.2f}, "
+            f"and the Schedule 3 Part II total on Form 1040 line 31 is "
+            f"{part_2:,.2f}. Both lines are inside Part II: include the net "
+            "credit in line 31.")
     # Schedule 3 line 10 is inside Part II as well. Null means not yet
     # reviewed; a recorded amount must be a real payment that line 31 holds.
     form = result.get("form_1040") or {}
     if form.get(federal_payments.EXTENSION_PAYMENT) is not None:
         extension = _path_num(result, "form_1040.schedule_3_line_10_extension_payment",
                               "schedule_3_line_10_extension_payment")
-        if extension < 0 or extension + excess - part_2 > CENT:
+        if extension < 0 or extension + excess + net_credit - part_2 > CENT:
             raise Blocked(
                 f"Schedule 3 line 10 (extension payment) is {extension:,.2f} beside "
-                f"excess social security of {excess:,.2f} and a Schedule 3 Part II total "
-                f"of {part_2:,.2f} on Form 1040 line 31. Both lines are inside Part II, "
-                "so line 31 must hold them: correct line 10 or line 31.")
+                f"excess social security of {excess:,.2f}, a net premium tax credit of "
+                f"{net_credit:,.2f} and a Schedule 3 Part II total of {part_2:,.2f} on "
+                "Form 1040 line 31. All three lines are inside Part II, so line 31 must "
+                "hold them: correct line 10 or line 31.")
         try:
             federal_payments.check_extension_allocation(form, None, statuses)
         except ValueError as exc:
@@ -1457,7 +1813,7 @@ def _build_with_payment_workpaper(result: dict, tax_law: dict, ledger, filing_st
     result = {**result, "form_1040": {**result["form_1040"],
         **({"line_8_schedule1_other": settled_income} if settled_income is not None else {}),
         **({"line_25c_other_withholding": other_withholding["total"]} if other_withholding is not None else {})}}
-    check(result, profile, filing_status=filing_status)
+    ptc = check(result, profile, filing_status=filing_status, tax_law=tax_law)
 
     try:
         payments = federal_payments.reviewed_payments(result, profile or {}, filing_status)
@@ -1465,7 +1821,8 @@ def _build_with_payment_workpaper(result: dict, tax_law: dict, ledger, filing_st
         raise Blocked(str(exc)) from None
     config = ((profile or {}).get("estimated_payments") or {}).get("federal_2210")
     working = {**result["form_1040"], **ledger_income(ledger),
-               AMT_FIELD: _amt(result), federal_payments.LINE_26: payments.line_26 if payments else 0.0}
+               AMT_FIELD: _schedule_2_part_1(result, ptc),
+               federal_payments.LINE_26: payments.line_26 if payments else 0.0}
 
     def g(field: str) -> float:
         return _num(working.get(field, 0), f"form_1040.{field}")
@@ -1499,6 +1856,8 @@ def _build_with_payment_workpaper(result: dict, tax_law: dict, ledger, filing_st
             except ValueError as exc:
                 raise Blocked(str(exc)) from None
             working[federal_payments.LINE_38] = workpaper["line_38"]
+    if ptc is not None and ptc.modified_agi is not None:
+        _check_modified_agi(ptc.modified_agi, g, ptc.part_i_in_whole_dollars)
     _check_the_refund(
         g("line_33_total_payments") - g("line_24_total_tax")
         - g("line_38_estimated_tax_penalty"),
@@ -1975,14 +2334,11 @@ def _ca_exemption_facts(profile: dict, status: str) -> tuple[dict, bool]:
     spouse_blind = fact("spouse_blind", eligibility) if status == "mfj" else False
     spouse_senior = fact("age_65_plus_spouse", flags) if status == "mfj" else False
     personal = (2 if status == "qss" else int(not own_claimed)) + (int(not spouse_claimed) if status == "mfj" else 0)
-    dependents = profile.get("dependents")
-    if (not isinstance(dependents, list) or any(not isinstance(d, dict) for d in dependents)
-            or any(type(d.get("_template_placeholder", False)) is not bool for d in dependents)):
-        raise ValueError("record the confirmed dependent list and boolean template markers")
+    dependents = confirmed_dependents(profile.get("dependents"))
     counts = {"personal": personal,
               "blind": int(own_blind and not own_claimed) + int(spouse_blind and not spouse_claimed),
               "senior": int(own_senior and not own_claimed) + int(spouse_senior and not spouse_claimed),
-              "dependent": sum(not d.get("_template_placeholder", False) for d in dependents)}
+              "dependent": dependents}
     return counts, own_claimed or (status == "mfj" and spouse_claimed)
 
 
@@ -2211,12 +2567,7 @@ def build_california(result: dict, tax_law: dict, ledger, profile: dict) -> dict
         if fs != "mfj" and own_claimed and fact("primary_schedule_p_child"):
             raise ValueError("Schedule P line 22's child exemption limit is not computed; prepare Form 540 "
                              "line 61 and Schedule P outside this toolkit")
-        deps = profile.get("dependents")
-        if not isinstance(deps, list) or any(not isinstance(d, dict) for d in deps):
-            raise ValueError("profile.dependents must be the confirmed dependent list")
-        if any(type(d.get("_template_placeholder", False)) is not bool for d in deps):
-            raise ValueError("dependent template markers must be booleans")
-        count = sum(not d.get("_template_placeholder", False) for d in deps)
+        count = confirmed_dependents(profile.get("dependents"))
         if ca.get("ca_preference_adjustments_confirmed") is not True:
             raise ValueError("work and confirm all Schedule P Part I adjustments, including signed reductions")
         adjustments = ca.get("schedule_ca_adjustments")

@@ -132,7 +132,7 @@ def compute_form_6251(
     MFS note: the §55(d)(3) MFS exemption-recapture addback (AMTI increased
     when over the phase-out ceiling) is NOT modeled — caveated.
 
-    Returns dict: amti, exemption_allowed, tmt, amt (Schedule 2 line 1),
+    Returns dict: amti, exemption_allowed, tmt, amt (Schedule 2 line 2 from TY2024; line 1 before),
     form_8801_carryforward (deferral-attributable AMT — persists to next
     year via /tax-rollover), notes.
     """
@@ -255,7 +255,7 @@ def compute_form_6251(
         0.0, ex - po_rate * max(0.0, amti_full - ph_start))
     if amt > 0:
         notes.append(
-            f"AMT of ${amt:,.2f} applies (Schedule 2 line 1). "
+            f"AMT of ${amt:,.2f} applies (Schedule 2 line 2 from TY2024). "
             f"${credit:,.2f} of it is deferral-attributable (ISO) and "
             "becomes a Form 8801 minimum tax credit carryforward — record "
             "it; losing it forfeits the money permanently")

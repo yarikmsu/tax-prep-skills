@@ -135,6 +135,7 @@ _DOCUMENT_EXTENSIONS = {".pdf", ".xlsx", ".xls", ".csv"}
 # the 28% Rate Gain Worksheet's line 1 nets the two.
 COLLECTIBLES_GAIN = "collectibles_long_term_gain"
 _SIGNED_CATEGORIES = {"ss_benefits", COLLECTIBLES_GAIN}
+ADVANCE_PTC = "advance_premium_tax_credit"
 
 # Categories captured for cross-checks but not sum-tied to a single line
 # (Box 3/5 wages never land on the return; SDI feeds the CA credit inputs;
@@ -305,11 +306,15 @@ CATEGORY_TARGETS = {
     "city_withholding_yonkers": ("new_york_it201", ["refundable_credits_and_payments.line_74_yonkers_withholding"]),
     "state_withholding_nc": ("north_carolina_d400",
                              ["line_20a_withholding", "line_20b_spouse_withholding"]),
+    # AA120: each Form 1095-A's column C annual total (line 33C) → the reviewed
+    # Form 8962 line 25. AT-LEAST: an advance payment left off line 25 is a
+    # repayment left off Schedule 2, the refund-raising direction.
+    ADVANCE_PTC: ("form_8962", ["line_25_advance_ptc"]),
 }
 
 # Categories where the return may legitimately report MORE than the ledger
 # (cash receipts without a 1099); only ledger > result fails (under-report).
-_AT_LEAST_CATEGORIES = {"self_employment_gross"}
+_AT_LEAST_CATEGORIES = {"self_employment_gross", ADVANCE_PTC}
 
 # AA59: categories the ledger records only so the gate can refuse them, each an
 # amount a return this toolkit computes owes but has no line for. Dropped, a
@@ -746,6 +751,116 @@ def _w2_form(form_type: str) -> "re.Match | None":
 
 def _is_w2(form_type: str, boxes: dict) -> bool:
     return _w2_form(form_type) is not None or any(category in boxes for category in _W2_SIGNALS)
+
+
+def _form_words(form_type: str) -> list[str]:
+    """The letters-and-digits runs of a form type, as the 1099-DA check reads one."""
+    return re.findall(r"[0-9A-Z]+", form_type.upper())
+
+
+def is_form_1095a(record: "LedgerRecord") -> bool:
+    """A Form 1095-A record, by its form type or its column C category. "Form
+    1095 A", an en dash, a non-breaking hyphen and an underscore all read as
+    the form, so do its title and a bare "Form 1095"; 1095-B and 1095-C do not,
+    nor California's FTB 3895, which shares the title."""
+    words = _form_words(record.form_type)
+    bare = any(word == "1095A" or word == "1095" and following not in ("B", "C")
+               for word, following in zip(words, [*words[1:], ""]))
+    california = bool({"3895", "FTB", "CALIFORNIA"} & set(words))
+    return (bare or "MARKETPLACESTATEMENT" in "".join(words) and not california
+            or any(category == ADVANCE_PTC for category, _ in record.key_boxes))
+
+
+_NEGATIONS = {"NOT", "NO", "UNCHECKED", "UNMARKED", "UNTICKED", "BLANK", "EMPTY", "FALSE"}
+
+
+def _marked(form_type: str, mark: str) -> bool:
+    """`mark` is a word of the form type with no negation within three words of
+    it: "VOID box not checked" and "VOID: no" are not marked, nor "uncorrected".
+    A negation near both marks cancels both, so a form type read that way only
+    refuses: binding it to one mark read "VOID box not checked, CORRECTED box
+    checked" as VOID. The plain types "1095-A VOID" and "1095-A CORRECTED" are
+    what the parse writes for a checked box."""
+    words = _form_words(form_type)
+    return any(word == mark and not _NEGATIONS & set(words[max(0, i - 3):i + 4])
+               for i, word in enumerate(words))
+
+
+def _same_policy(first: "LedgerRecord", second: "LedgerRecord") -> bool:
+    """Two forms for one policy: the same filer and payer, and the same covered
+    year and `series_id` (the policy's lineage) recorded on both, and the same
+    policy number's last four (`account_last4`) where both carry it."""
+    a, b = first.source_form or {}, second.source_form or {}
+    return (first.doc_id != second.doc_id and first.person == second.person
+            and source_reconciliation._payer_identity(first.payer)
+            == source_reconciliation._payer_identity(second.payer)
+            and all(a.get(key) is not None and a.get(key) == b.get(key) for key in ("tax_year", "series_id"))
+            and _account_matches(first, second))
+
+
+_SKIP_UNPROVEN = (
+    "a skipped Form 1095-A takes its advance payments out of line 25. Keep it in the sums unless "
+    "the ledger holds a VOID form and the one form it voids for the same policy, both skipped "
+    "(same filer, payer, source_form.tax_year and series_id), or a CORRECTED Form 1095-A "
+    "replaces it and its source_form.superseded_by names that record. A policy shared with "
+    "another tax family needs Form 8962 Part IV, which this toolkit does not support")
+_SKIP_AMBIGUOUS = (
+    "a skipped Form 1095-A cannot show which form its VOID pair is: {count} records share one "
+    "filer, payer, source_form.tax_year and series_id. Give each policy its own series_id, and "
+    "record account_last4 (line 2's policy number) on every form, so a VOID form pairs with the "
+    "one form it voids")
+
+
+def _skip_word(record: "LedgerRecord") -> str:
+    """The whole first word of a skip reason, when it is one of the two."""
+    word = re.match(r"(void|superseded)\b", (record.skipped or "").strip(), re.I)
+    return word.group(1).lower() if word else ""
+
+
+def _void_partners(record: "LedgerRecord", records: "dict[str, LedgerRecord]") -> "list[LedgerRecord]":
+    """Every Form 1095-A of the other kind (VOID against not) for this policy."""
+    void = _marked(record.form_type, "VOID")
+    return [other for other in records.values() if is_form_1095a(other)
+            and _marked(other.form_type, "VOID") != void and _same_policy(record, other)]
+
+
+def _form_1095a_skip_problem(record: "LedgerRecord", records: "dict[str, LedgerRecord]") -> str:
+    """Why a skipped Form 1095-A is not proven, or "" when it is. The two skips
+    the Form 8962 instructions allow, each with its proof.
+
+    VOID: "you previously received a Form 1095-A for the policy shown in Part I
+    that was sent in error ... Do not use the information on the Form 1095-A
+    with the 'VOID' box checked or the previously received Form 1095-A." Every
+    printed form carries the word VOID by its box, so the mark proves nothing
+    alone. A VOID skip needs its ONE partner for the same policy, the form it
+    voids beside the VOID form, paired one to one, and that partner skipped as
+    void too: neither is used. A VOID form kept in the sums is no VOID form.
+
+    Superseded: a live CORRECTED Form 1095-A named in
+    `source_form.superseded_by`, for the same policy's number where both carry
+    it; `source_reconciliation` checks the rest of that disposition.
+
+    Any other skip takes column C out of line 25, the way past the tie a
+    shared policy's Part IV share would take."""
+    word = _skip_word(record)
+    if word == "void":
+        partners = _void_partners(record, records)
+        mirror = _void_partners(partners[0], records) if len(partners) == 1 else []
+        if len(partners) > 1 or len(mirror) > 1:
+            return _SKIP_AMBIGUOUS.format(count=1 + max(len(partners), len(mirror)))
+        return "" if partners and _skip_word(partners[0]) == "void" else _SKIP_UNPROVEN
+    if word == "superseded":
+        retained = records.get((record.source_form or {}).get("superseded_by", ""))
+        if (retained is not None and retained.skipped is None and is_form_1095a(retained)
+                and _marked(retained.form_type, "CORRECTED") and _account_matches(record, retained)):
+            return ""
+    return _SKIP_UNPROVEN
+
+
+def _account_matches(first: "LedgerRecord", second: "LedgerRecord") -> bool:
+    a = (first.source_form or {}).get("account_last4")
+    b = (second.source_form or {}).get("account_last4")
+    return a is None or b is None or a == b
 
 
 def _is_w2c(form_type: str) -> bool:
@@ -3559,6 +3674,10 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
             section_name = _category_target(result, cat)[0]
             if isinstance(result.get(section_name), dict):
                 unverifiable.append(cat)
+            elif cat == ADVANCE_PTC and sums[cat] == 0:
+                # No advance credit was paid: Form 8962 is required only if the
+                # credit is claimed, which the capability gate holds.
+                pass
             else:
                 missing_targets.append(
                     f"{cat} (ledger total {round(sums[cat], 2):,.2f}) — no "
@@ -3575,6 +3694,18 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
             category=cat, ledger_total=round(sums[cat], 2),
             result_total=round(result_total, 2), delta=delta,
             ok=ok, advisory=cat in _ADVISORY_MISMATCH_CATEGORIES))
+
+    records_by_id = {rec.doc_id: rec for rec in ledger}
+    for rec in ledger:
+        if not is_form_1095a(rec):
+            continue
+        if rec.skipped is None and ADVANCE_PTC not in dict(rec.key_boxes):
+            missing_targets.append(
+                f"{redact(rec.doc_id)}: a Form 1095-A records {ADVANCE_PTC}, its column C "
+                "annual total (line 33C), 0 when column C is blank; without it Form 8962 "
+                "line 25 is checked against nothing")
+        elif rec.skipped is not None and (problem := _form_1095a_skip_problem(rec, records_by_id)):
+            missing_targets.append(f"{redact(rec.doc_id)}: {problem}")
 
     from agents.lib.tax_computations.federal.ira_basis import tie_individual_8606
     try:
@@ -4107,6 +4238,14 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
         failed=failed, source_issues=source_issues, source_disclosures=source_review.disclosures)
 
 
+# What a mismatch in a category can mean beyond a dropped amount.
+_MISMATCH_NOTES = {
+    ADVANCE_PTC: (" — Form 8962 line 25 is below the Forms 1095-A column C total. Re-read "
+                  "column C, or correct line 25. A Part IV allocation of a policy shared with "
+                  "another tax family is not supported: such a return stays a draft"),
+}
+
+
 def render_markdown(report: TieOutReport) -> str:
     lines = ["# Parse-to-return tie-out", ""]
     lines.append(f"- Ledger records: {report.records} ({report.skipped} skipped with reason)")
@@ -4159,7 +4298,7 @@ def render_markdown(report: TieOutReport) -> str:
                     "legitimately recompute it (Form 8606 basis, QCD, "
                     "rollover)")
         else:
-            mark = "⛔ MISMATCH"
+            mark = "⛔ MISMATCH" + _MISMATCH_NOTES.get(c.category, "")
         lines.append(f"| {c.category} | {c.ledger_total:,.2f} | "
                      f"{c.result_total:,.2f} | {c.delta:,.2f} | {mark} |")
     if not report.sum_checks:

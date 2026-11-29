@@ -78,7 +78,7 @@ def test_full_table_ordering_pins_every_sequence():
     # presence) and 08 (Schedule B Part III, from the form_8938 foreign
     # signal). 02/03/17/47 correctly absent — their value gates are 0 here.
     assert seqs == [None, "01", "06", "07", "08", "09", "12", "12A",
-                    "19", "32", "48", "50", "52", "55", "71", "175",
+                    "19", "32", "48", "50", "52", "55", "71", "73", "175",
                     "STATE", "STATE"]
 
 

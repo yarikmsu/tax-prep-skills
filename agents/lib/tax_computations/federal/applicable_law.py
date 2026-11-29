@@ -102,6 +102,8 @@ def _tax_table_figures(result: dict, law: dict) -> set[str]:
 
 
 def _federal_figures(result: dict, profile: dict, law: dict, year: int, status: str) -> set[str]:
+    from agents.lib.return_builder import (POVERTY_LINES, REPAYMENT_LIMITATION, REPAYMENT_LIMITS,
+                                           _POVERTY_REGIONS as POVERTY_REGIONS, schedule_2_line_1a)
     from agents.lib.tax_computations.charitable import SUBSTANTIATION_LIMITS, substantiated_gifts
     from agents.lib.tax_computations.federal.schedule_c import schedule_c_net
 
@@ -120,8 +122,23 @@ def _federal_figures(result: dict, profile: dict, law: dict, year: int, status: 
                        f"federal.child_tax_credit.phase_out_start.{two_status_key}"})
     itemizes = (result.get("schedule_a") or {}).get("use_itemized") is True
     prior = profile.get("prior_year") or {}
+    # Form 8962 line 27: whether the year limits its repayment decides line 29,
+    # and in a year that does, Table 5's column for this status bounds line 28.
+    if _positive(cache._get_path(result, "form_8962.line_27_excess_advance_ptc")):
+        fields.add(REPAYMENT_LIMITATION)
+        if cache._get_path(law, REPAYMENT_LIMITATION) is True:
+            fields.add(f"{REPAYMENT_LIMITS}.{'single' if status == 'single' else 'other'}")
+            # Line 4's table, for the state of residence (Tables 1-1 to 1-3).
+            state = str((profile.get("address") or {}).get("state") or "").strip().upper()
+            region = f"{POVERTY_LINES}.{POVERTY_REGIONS.get(state, 'contiguous')}"
+            fields.update({f"{region}.rows", f"{region}.each_additional"})
+    # Line 17 also holds that repayment (Schedule 2 line 1a), which is no AMT.
+    line_17 = form.get("line_17_schedule2_part1")
+    return_status = (result.get("meta") or {}).get("filing_status") or profile.get("filing_status")
+    amt_on_line_17 = (_positive(line_17) and isinstance(line_17, (int, float))
+                      and _positive(round(line_17 - schedule_2_line_1a(result, law, return_status, profile), 2)))
     if (itemizes or flags.get("has_iso_exercise") is True or _section_present(result, "form_6251")
-            or _positive(form.get("line_17_schedule2_part1")) or _positive(prior.get("amt_credit_carryforward"))):
+            or amt_on_line_17 or _positive(prior.get("amt_credit_carryforward"))):
         amt_key = "single" if status == "hoh" else filing_key
         fields.update({f"federal.amt.exemption.{amt_key}", f"federal.amt.phaseout_start.{amt_key}", "federal.amt.rate_28_breakpoint"})
         if cache._get_path(law, "federal.amt.phaseout_rate") is not None:
