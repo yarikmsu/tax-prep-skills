@@ -81,13 +81,13 @@ step 1 (#168), AA134 step 1 (#169), AA133 (#170) and AA124 steps 1-2 (#171,
 #172), each fixed in review before merge. What review left that can over-state
 a return is AA142, not yet queued.
 
-**Shipped since:** AA122 step 2 (#174), AA134 step 2 (#175), AA121 (#177) and
-AA120 step 1 (#178), each fixed in review before merge; what their reviews left
-joined AA142. AA143, a line 16 the engine under-states for a filer living
+**Shipped since:** AA122 step 2 (#174), AA134 step 2 (#175), AA121 (#177),
+AA120 steps 1-2 (#178, #186) and AA127 step 3a (#185), each fixed in review
+before merge; what their reviews left joined AA142. AA143, a line 16 the engine under-states for a filer living
 abroad, is filed and not yet queued.
 
-**Next for implementation (owner, 2026-11-27; extended 2026-11-28):** AA120
-step 2; AA127 steps 3a, 3b and 4; AA123 step 1;
+**Next for implementation (owner, 2026-11-27; extended 2026-11-28):** AA127
+steps 3b and 4; AA123 step 1;
 AA126; AA125 steps 1-2; AA117 steps 1-3; AA118 steps 1-2; AA119 steps 1-4;
 AA135 steps 1-2; AA116 steps 1-2; AA110 steps 1-3; AA111 steps 1-4 — in that
 order, each step a pull request of its own. Their entries name the code, the
@@ -120,11 +120,11 @@ Trigger and range behavior is documented in
 | When | What | Why |
 |---|---|---|
 | **0. Before 2026-12-31: small, dated planning fixes** | **AA84** the day FTB's missing inputs publish. | Q18. TY2026 filing work cannot be used before that year's documents arrive. AA127 step 2b shipped in #158. AA84 is blocked (blocked table). |
-| **1. Filing quality on every return, before TY2026 documents arrive** | **AA142** — two faults in one W-2 pair, Tier 1 withheld below the maximum and a remittance typed as both kinds, with the investor and itemizer gaps it lists. **AA115** gains one negative case per fix. | AA141 shipped in #164-#167; AA142 is what its review and those of #168-#172 left that can over-state a filed return, not yet written to the queue standard. W-2s arrive by January 31; corrected 1099s often in March. |
+| **1. Filing quality on every return, before TY2026 documents arrive** | **AA142** — two faults in one W-2 pair, Tier 1 withheld below the maximum and a remittance typed as both kinds, with the investor and itemizer gaps it lists. **AA115** gains one negative case per fix. | AA141 shipped in #164-#167; AA142 is what its review and those of #168-#186 left that can over-state a filed return, not yet written to the queue standard. W-2s arrive by January 31; corrected 1099s often in March. |
 | **2. Filing quality: as FTB and the IRS publish** | **AA83** — the TY2026 Form 540. **AA80** — the TY2026 part-year return. **AA48** — the TY2026 Form 8949 boxes. **Y8** — the 2027 §6621 quarters, the 2026 exchange rates and the TY2026 state tables. | AA83 decides whether any CA resident can file a TY2026 return here. AA48 blocks every TY2026 crypto import. AA80 serves fewer filers. Since AA58, Form 2210 leaves a quarter the cache does not hold uncomputed, so Y8 is the reminder to fetch it. The blocked table dates each check. |
 | **3. Filing quality for investors and itemizers** | — | AA122, AA134, AA133, AA124 and AA121 shipped in #168-#177. |
-| **4. Filing quality: mandatory forms with low reach** | **AA120** step 2 — a reviewed Form 8962 on its Form 1040 path. | Step 1 shipped in #178. P0 for a filer it reaches, but no current user is known to have Marketplace coverage. Since #132 such a filer is held to a draft; what is missing is the route to a final package. It moves to tier 1 the day such a filer appears. |
-| **5. After-tax outcome** | **AA127** steps 3a, 3b and 4 — the sale date the plan assumes, the effects by year, then matching in the order of sale. **AA123** step 1 — California's screened family credits; step 2, the federal EIC, waits on a replay. **AA126** — Medicare costs in the single-year ladder. **AA125** — 1099-Q intake, then the election comparison. | Q16 sets AA123's shape, and AA125's comparison reads AA123's screen. AA126 reaches filers about 63 and older. |
+| **4. Filing quality: mandatory forms with low reach** | — | AA120 shipped in #178 and #186: a reviewed Form 8962 reaches a final package. `household_employees` (Schedule H), `pfic_taxable_event` (Form 8621), `rental_income` (Schedule E) and `foreign_asset_reporting` (Form 8938) carry no `required_form`; marking one makes its filers draft-only, so each goes with a route of its own. `kiddie_tax`'s Form 8615 belongs on the child's return. |
+| **5. After-tax outcome** | **AA127** steps 3b and 4 — the effects by year, then matching in the order of sale. **AA123** step 1 — California's screened family credits; step 2, the federal EIC, waits on a replay. **AA126** — Medicare costs in the single-year ladder. **AA125** — 1099-Q intake, then the election comparison. | Q16 sets AA123's shape, and AA125's comparison reads AA123's screen. AA126 reaches filers about 63 and older. |
 | **6. Ease of use** | **AA118** — setup and the support table from one coverage source. **AA117** — one document inventory. **AA119** — one finalization command. **AA135** — evidence-based review. | AA117's Windows path defect blocks every Windows tie-out rather than passing a wrong return. |
 | **7. Parser maintenance and other states** | **AA116** — a committed masking fuzz harness, then only the rules it shows safe. **AA110** — residual identifier layouts. **AA111** — parse cost. **AA79** — TY2026 NY and NC payment forecasts. | AA110 and AA111 measure identifier protection, lost figures and false refusals together. No current user files in New York or North Carolina; AA79 is read the day those instructions publish, since the last 2026 estimate is due 2027-01-15. |
 | **Owner decision; excluded from the current implementation queue** | **Y1** — enable Discussions on the now-public repository, or demote the distribution goal in writing. | The TY2025 window ended 2026-10-15; the next opens in January 2027. |
@@ -766,50 +766,6 @@ Trigger and range behavior is documented in
   lock that `pdf_render` and `filing_package` alone do not.
   Found by the 2026-11-18 external review.
 
-- **AA120 (P0, M): Give Form 8962 its route to a final package (Q15).** Since
-  AA136 (#132) the filing-package CLI no longer reports `validated: true` for an
-  acknowledged Marketplace case: `capabilities.required_form_items` registers
-  `form.marketplace_insurance` (the one rule with `required_form=True`), and
-  `material_evidence.open_items` reports every required form open whatever its
-  record says, while `record` refuses `form.` ids. What is left is the other
-  half of Q15: no filer with Marketplace coverage can reach a final package at
-  all, and one with neither advance credit nor a claim never needed Form 8962.
-  A return with advance credit paid and no Form 8962 is incomplete: the IRS
-  holds the refund and writes for the form. Two steps, each one pull request.
-  **Step 1 shipped in #178:** two questions from every Form 1095-A, whether
-  column C shows advance credit for anyone in the tax family or anyone enrolled
-  (`has_advance_premium_credit`) and whether the filer claims the credit
-  (`claims_premium_tax_credit`), decide `form.marketplace_insurance`; coverage
-  with two noes reaches a final package, and an unanswered one holds it.
-  **Step 2, a reviewed Form 8962.** The engine does not compute Form 8962; it
-  records a reviewed one. Add a `form_8962` section to `result_template.json`
-  with lines 24 (total credit), 25 (advance payments), 26 (net credit) and 27-29
-  (excess, repayment limitation, repayment), each a figure from the worked form;
-  check 26 = max(0, 24 - 25), 27 = max(0, 25 - 24) and 29 = min(27, 28) where
-  the covered-year rules give a limitation, and line 25 against Form 1095-A's
-  column C, which `tax-parse` does not read today: record its annual total as a
-  ledger category (`tie_out.CATEGORY_TARGETS`). `return_builder` carries line 26
-  into Schedule 3 line 9 (inside line 31, so `_check_the_payments` counts it
-  beside lines 10 and 11) and line 29 into Schedule 2 line 1a, the excess
-  advance credit repayment (through line 1z into line 3, so line 17 becomes the
-  AMT plus line 29 and `_check_the_amt` stops refusing it). The
-  `form.marketplace_insurance` item closes when the section is complete and the
-  receipt binds it to the result; `filing_package._FEDERAL_SEQUENCE` lists Form
-  8962 and the attachment checklist names Form 1095-A. Tests: a net credit, an
-  excess repayment, and line 25 disagreeing with the 1095-A (refused). A TY2026
-  case with excess advance payments under the covered-year repayment rules
-  joins when the TY2026 instructions publish; it does not hold the step. Done
-  when each check turns a test red when reverted.
-  **Not queued:** `household_employees` (Schedule H), `pfic_taxable_event`
-  (Form 8621), `rental_income` (Schedule E) and `foreign_asset_reporting` (Form
-  8938) name forms the return needs when their situation applies, Schedule H
-  and Form 8938 above a threshold, but carry no `required_form`; marking each
-  makes its filers draft-only until it has a route of its own, so each goes
-  with its route. `kiddie_tax`'s Form 8615 belongs on the child's return, not
-  the one the flag describes. Found by the 2026-11-18
-  external review and the code. [IRS Form 8962 instructions,
-  TY2025](https://www.irs.gov/pub/irs-prior/i8962--2025.pdf)
-
 - **AA123 (P2, M): Screen the federal and California refundable credits (Q16).**
   The capability rule `earned_income_credit` (`agents/lib/capabilities.py`)
   discloses the federal EIC and FTB 3514's CalEITC, Young Child and Foster Youth
@@ -1096,7 +1052,7 @@ Trigger and range behavior is documented in
   not published until late 2027, so it reads "not modeled"; the multi-year
   plan's explicitly named hypothetical `premium_law` is the route for an
   estimate, and the ladder accepts fetched law only.
-  **Premium tax credit.** No engine path computes Form 8962 (AA120 step 2
+  **Premium tax credit.** No engine path computes Form 8962 (AA120, #186,
   records a reviewed one), so no rung can be repriced for it. When
   `has_marketplace_insurance` is true, print that a conversion raises household
   income (AGI plus tax-exempt interest, untaxed Social Security and excluded
@@ -1137,59 +1093,16 @@ Trigger and range behavior is documented in
   key; same-day lots match by loss per share; a lot the plan does not sell
   leaves its own purchase to replace the others, which are held; the history
   lists every share bought in the window; and MFS in a community-property state
-  is refused (Form 8958). Steps 3a and 3b change the report only and can land
-  in either order; step 4 changes the matcher and follows 3a. Each is one pull
+  is refused (Form 8958). Step 3a shipped in #185: an `as_of` outside the tax
+  year is refused, and the report names the sale it assumes (`as_of_source`),
+  the last day a purchase replaces it (`window_closes`), the tickers not to buy
+  (`no_buy_tickers`), the last trade date its figures hold for
+  (`sale_valid_through`, past `as_of` only with a `planned_purchases_through`
+  statement) and the lots each lot must be sold with (`sell_with`). Step 3b
+  changes the report only; step 4 changes the matcher. Each is one pull
   request in `agents/lib/loss_harvest.py` and `tests/test_loss_harvest.py`;
   step 3b also edits `agents/lib/tax_computations/__init__.py` and
   `tests/test_tax_computations.py`.
-  **Step 3a (tier 5), the sale the plan assumes.** Reproduced on main with the
-  harvest fixture: with `as_of` omitted, `--today` 2026-12-01, coverage from
-  2026-11-01 through 2026-12-01 and a 100-share VTSAX buy listed for
-  2027-01-05 in Schwab Brokerage, lot L1 reads clear and
-  the plan saves $1,886.25; the same file with `as_of` 2026-12-20 blocks L1 and
-  saves $1,464.75, and nothing says the figures hold only for a sale on
-  `as_of`. The fixture with an `as_of` of 2027-01-04 is priced on the TY2026 return ($2,097),
-  though the loss belongs to the year of the trade date. The report never
-  dates the post-sale window; its caveat says "for 31 days". In
-  `build_harvest`, refuse an `as_of` outside the tax year, naming both (the WA
-  pricer's own `as_of.year != year` degrade then cannot be reached; remove
-  it). Add to `HarvestReport` and `_report_to_dict`: `as_of_source`
-  (`"holdings"` or `"today"`); `window_closes`, `as_of` plus 30 days, the last
-  day a purchase replaces the sale; `no_buy_tickers`, each eligible lot's
-  ticker and every ticker `wash_sale_classifications` pairs with it as
-  `identical`, sorted; and `sale_valid_through`, the earliest of December 31 of
-  the tax year, 31 days before the first listed purchase dated after
-  `window_closes` whose ticker is not reviewed `not_identical` to an eligible
-  lot's, and each short-term eligible lot's last short-term day (`acquired`
-  plus 365 days, as `derive_holding_period` counts). Give `HoldingLot` a
-  `sell_with` list: in `_apply_wash_sale_prorate`, a same-ticker purchase whose
-  `own_lots` the lot is not in set those shares aside on the assumption that
-  those lots are sold, so the lot is clear only if they are. `render_markdown`
-  states the sale date and its source in "What this models", says the figures
-  hold for a sale from `as_of` through `sale_valid_through` and that a later or
-  earlier sale needs a re-run on its trade date, replaces the "for 31 days"
-  caveat with "do not buy {no_buy_tickers}, in any account the file pools,
-  through {window_closes}", and adds a "Sell with" column to the harvest plan.
-  Tests: (1) the fixture gives `window_closes` 2027-01-14,
-  `sale_valid_through` 2026-12-31 and `no_buy_tickers` AAPL, TSLA, VTSAX, and
-  the markdown names 2027-01-14; adding a 100-share VTSAX buy on 2027-01-20 in
-  Schwab Brokerage moves `sale_valid_through` to 2026-12-20 and leaves
-  `total_savings` at $1,886.25, and a META buy that day (reviewed
-  `not_identical` to all three) leaves it at 2026-12-31. (2) A short-term lot
-  acquired 2025-12-20 gives 2026-12-20: 365 days, still short; 2026-12-21 is
-  366. (3) The omitted-`as_of` file above gives `as_of` 2026-12-01,
-  `as_of_source` "today" and `sale_valid_through` 2026-12-05. (4) On TY2026,
-  `as_of` 2027-01-04 on the fixture and 2025-12-31 on a one-lot file acquired
-  before it are refused, each `pytest.raises` matching the message, which
-  names `as_of` and the year. (5) VTI lots OLD (acquired
-  2025-01-10, 100 shares, $2,000 loss) and NEW (2026-12-01, 100 shares, $1,000
-  loss, its buy listed) give OLD `sell_with` ["NEW"] and NEW none, figures
-  unchanged; the control with NEW at a gain blocks OLD fully, as on main. Done
-  when each rule turns its test red when reverted, and
-  `.agents/skills/tax-harvest/SKILL.md` says `as_of` must fall in the tax
-  year and the plan holds through `sale_valid_through`, and action plan step 5
-  points at the dates the report names, with no new dollar figure
-  (`test_portability.py` allows `$0` and `$3K` in this skill).
   **Step 3b (tier 5), effects by year.** Reproduced on main: with a baseline
   Schedule D line 7 of -$10,000, a $7,000 carryforward already, the fixture's
   $6,250 harvest saves $0 this year, and the report's one carryforward row
@@ -1234,7 +1147,9 @@ Trigger and range behavior is documented in
   **Step 4 (tier 5), match the sales the plan makes.** A matcher change, so a
   pull request of its own: the two limits #158's review left, and one found
   while writing this step. (a) The plan assumes every eligible lot is sold: in
-  3a's OLD and NEW, keeping NEW makes its purchase replace OLD, $2,000 deferred into NEW's basis,
+  #185's VTI lots OLD (acquired 2025-01-10, 100 shares, $2,000 loss) and NEW
+  (2026-12-01, 100 shares, $1,000 loss, its buy listed), keeping NEW makes its
+  purchase replace OLD, $2,000 deferred into NEW's basis,
   and nothing prices a subset. (b) VTI lot A1 (100 shares bought 2026-12-01,
   $2,000 loss) and VTSAX lot B1 (10 shares bought 2026-12-03, $100 loss),
   reviewed `identical`, each bought by its own listed purchase, hold each
@@ -1247,7 +1162,11 @@ Trigger and range behavior is documented in
   50 shares then disallow half of NEW's $3,000, so $1,500 is allowed. Bought
   2026-11-25 instead, both give $2,000. The render's "Cross-lot wash sales
   ... under-counted" caveat names (c); it over-states, AGENTS.md §4's
-  hard-error direction. Behavior: `holdings.json` takes optional
+  hard-error direction. (d) A loss passed to a lot the plan also sells
+  takes its holding period along (Pub. 550): #185 prices OLD and NEW sold
+  together as $2,000 long-term plus $1,000 short-term, where that reading gives
+  $3,000 long-term. How Treas. Reg. §1.1091-1 matches a replacement the same
+  plan sells needs a ruling; the pricing predates step 3a. Behavior: `holdings.json` takes optional
   `planned_sales`, lot ids, defaulting to the eligible lots recomputed until
   none drops out. Replace the own-acquisition budget and
   `_hold_for_unsold_acquisitions` with matching under Treas. Reg. §1.1091-1:
@@ -1358,7 +1277,7 @@ Trigger and range behavior is documented in
   workpapers](https://www.irs.gov/irm/part4/irm_04-010-009) · [Form 8867
   instructions, Rev. 11/2025](https://www.irs.gov/instructions/i8867)
 
-- **AA142 (P3, M): Close what the reviews of #164-#178 left that can over-state
+- **AA142 (P3, M): Close what the reviews of #164-#186 left that can over-state
   a return.** Not yet written to the queue standard. Each gap is done when its
   rule turns a test red when reverted.
   **Excess Social Security.** `_review_related` in `agents/lib/tie_out.py`
@@ -1402,7 +1321,18 @@ Trigger and range behavior is documented in
   **Marketplace coverage.** `has_marketplace_insurance` defaults to false and is
   not a required gate question, and nothing reads a Form 1095-A in
   `documents/`, so a filer never asked reads as having no coverage.
-  Found by the reviews of #164-#178.
+  **Form 8962.** Line 24, the credit, is the reviewer's: nothing recomputes
+  Part I's monthly columns. Line 2a's Worksheet 1-1 floor adds no Form 8814
+  child interest and no Form 2555 lines 45 and 50. Married filing separately
+  rests on the reviewer's reading of Exception 2's line A. Line 31 is checked
+  as a floor of Schedule 3 lines 9, 10 and 11, not as an identity, and Form
+  2210's refundable-credit input is the agent's figure. In the ledger, a second
+  policy given the first's `series_id`, with no `account_last4` on either
+  record, still passes as superseded, and a Form 1095-A under a title
+  `tie_out.is_form_1095a` does not know is skipped unbound. A TY2026 case,
+  with no repayment limitation, joins the tests when the TY2026 instructions
+  publish.
+  Found by the reviews of #164-#186.
 
 - **AA143 (P1, M): Price a Form 2555 return's line 16 with the Foreign Earned
   Income Tax Worksheet.** Not yet written to the queue standard. A filer living
@@ -1739,7 +1669,7 @@ merge.
 | AA96 | #94 | Split runs are positional targets only, never a sign that a label's value is there. Still printing: an unlabelled split. On a tilted page the overlay pass drops a split under a label whole, as on main, so its last four is lost. A split-shaped figure a label governs by position masks as an SSN, and one after a heading wrapped onto "number" makes the heading a label, which then masks nine-digit figures down its column, the safe direction. Two governed runs sharing digits mask whole, their neighbour's digits included. |
 | AA99 | #97 | A run governed on neither the original page nor the cleaned one still prints, as on main. A figure whose digits match a run governed on the original page masks wherever it prints, the safe direction. |
 | AA98 | #96 | A value is a label's own only within `_BESIDE` heights of the label or its dot leader. One further along its row leaves the label governing the line under it, which masks an identifier-shaped figure there, the safe direction. The overlay pass still decides which copies to keep as page text reads labels. |
-| AA127 | #128, #146, #158 | OPEN: no lot clears §1091 until `transaction_coverage` covers the window (#128); a purchase of another ticker needs a reviewed decision and a shared purchase holds the later lot (#146); every lot states `tax_advantaged`, a separate return each owner, and an unsold lot's own purchase holds the lots it may replace (#158). Step 3 remains in the Open entry. |
+| AA127 | #128, #146, #158, #185 | OPEN: no lot clears §1091 until `transaction_coverage` covers the window (#128); a purchase of another ticker needs a reviewed decision and a shared purchase holds the later lot (#146); every lot states `tax_advantaged`, a separate return each owner, and an unsold lot's own purchase holds the lots it may replace (#158); the report names the sale it assumes and the dates its figures hold for (#185). Steps 3b and 4 remain in the Open entry. |
 | AA125 | #130 | OPEN: the summed savings line is gone; comparing exclusive elections on one household baseline remains. |
 | AA118 | #131 | OPEN: the README's privacy and support claims and the persona guide's NC and WA scope are corrected; one coverage source for setup and the support table remains. |
 | AA136 | #132 | `material_evidence.json` binds each material outcome to its evidence and the receipt; deleting it together with the receipt drops items recorded only through the CLI, while required forms, W-2 boxes, sources and filing inputs are re-derived. A Marketplace filer with no advance credit is held to a draft until AA120. |
@@ -1760,7 +1690,7 @@ merge.
 | AA122 | #168, #174 | Boxes 2b and 2d and the 1099-B collectibles mark hold the final package; the engine works the 28% Rate Gain, Unrecaptured Section 1250 Gain and Schedule D Tax Worksheets where it sources every line, and keeps a reviewed figure, bounded both ways, where it does not; Form 4952 line 4g is asked beside investment interest and bounded by 4b plus 4e. The worksheet's table lines wait on AA121; collectibles without a mark, a §1202 exclusion, Form 6251 Part III and a Form 4952 election off Schedule A are AA142's. |
 | AA134 | #169, #175 | Each Form 8938 asset records its owner, values, valuation method and source; a joint return counts a joint asset once, a separate return half toward the threshold and whole in the report; an interest valued by its distributions counts one last-day value in both tests; a non-boolean verdict or a non-object section is refused. The currency rate, the asset type and the owner labels are the filer's to get right; the package's ceiling and its `false` check are AA142's. |
 | AA121 | #177 | Form 1040 line 16 below the ceiling, the QDCG worksheet's lines 22 and 24 and the Schedule D Tax Worksheet's lines 44 and 46 price their amounts with the fetched Tax Table, read at the cent; the opt-in `federal.tax_table` block pins each segment's first and last row against the cached brackets, and a cache without its ceiling refuses every return. Planning stays on exact brackets. A ceiling misread low with re-copied pins is AA142's; Form 2555's stacking is AA143. |
-| AA120 | #178 | OPEN: the two Form 1095-A questions decide whether Form 8962 is required; step 2, a reviewed Form 8962, remains. |
+| AA120 | #178, #186 | The two Form 1095-A questions decide whether Form 8962 is required. A reviewed Form 8962, held to its identities, Table 5 by line 5's band, the fetched poverty lines and every Form 1095-A in the ledger, skipped ones proven void or superseded, carries line 26 to Schedule 3 line 9 and line 29 to Schedule 2 line 1a and reaches a final package. Line 24 is the reviewer's figure and a Part IV allocation stays a draft; what can over-state a return is AA142's. |
 | AA133 | #170 | Each itemized gift needs its acknowledgment, and over $5,000 per item or group of similar items its appraisal, securities excepted; Form 8283 is listed over $500 of noncash gifts and in a carryover year; a vehicle the charity sold needs its Form 1098-C; a California-only itemizer is held. Intellectual property and inventory are asked for an appraisal they do not need, the safe direction, and the securities and vehicle labels are the reviewer's; a household item not in good used condition and a vehicle the charity used are AA142's. |
 | AA124 | #171, #172 | Foreign tax paid is a ledger category; the simplified credit needs every §904(j) condition, deducting or not claiming has a path, and Form 1116 needs each category's lines, Schedule B by origin year and a reviewed outcome, carryovers following one path from compute to rollover. The election's limit compares tax paid rather than creditable tax, and a high-tax kickout can refuse a correct external line 14, both the safe direction; the loose line 18 bound and line 17 are AA142's. |
 | AA109 | #124 | A header label reaches a value one cell off its column, past a blank row or under a header wrapped over two rows, and a dependents row one cell off its header masks in CSV and Excel. Whole values bound every crossing run; only routing, account and transit columns keep nine digits, and a comb in any other named column masks. A whole date stays whole only in an owned date column or under a flag label, so a count before a date beside any other label masks both, the safe direction. An unknown PDF glyph is a possible digit at any width, and only an IRS OMB number is metadata. What it left is AA110. |

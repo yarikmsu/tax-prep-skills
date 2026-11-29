@@ -5364,3 +5364,38 @@ and #118's backlog edits left to this record.
   dependent only, but Form 8962 is also required for someone the filer told
   the Marketplace would be in the tax family; the coverage question now names
   them and any Form 1095-A received.
+
+## AA127 — the sale date the harvest plan assumes, step 3a (#185)
+
+- An `as_of` outside the tax year is refused. The report names the sale it
+  assumes and where that date came from, the last day a purchase replaces it,
+  the tickers not to buy through that day, the last trade date its figures
+  hold for, and the lots each lot must be sold with; the plan gains a "Sell
+  with" column.
+- Review: the figures were said to hold through December 31 while the no-buy
+  line fit a sale on `as_of` only; a December 31 sale followed by a January
+  buy harvests $1,464.75, not the $1,886.25 the report gave. Without the
+  optional `planned_purchases_through` statement the figures now hold for a
+  sale on `as_of` alone. The no-buy window starts on `as_of`, since a buy in
+  the 30 days before a later trade date replaces the sale too, and the range
+  stops where the transaction-coverage gate would refuse a later sale.
+
+## AA120 — a reviewed Form 8962, second step (#186)
+
+- The engine records a reviewed Form 8962 rather than computing one. Lines
+  24-29 are held to their identities; where the covered year limits the
+  repayment, lines 1-5 are held to the profile, the fetched poverty-line
+  tables and Worksheet 2, and line 28 to line 5's Table 5 band. Line 26 reaches
+  Schedule 3 line 9 and line 29 Schedule 2 line 1a, so line 17 is the AMT plus
+  the repayment. Form 1095-A column C is a ledger category tied to line 25,
+  and `input.form_8962`, bound to every Form 1095-A, closes
+  `form.marketplace_insurance` for a final package.
+- Review, five rounds: a live second policy skipped as VOID or superseded
+  dropped its advance payments, and every printed Form 1095-A carries the
+  word VOID, so a void skip now needs its one partner form, both skipped, and
+  a superseded one its CORRECTED replacement. Table 5 read by column alone,
+  then lines 1, 2b and 4, then a half-dollar allowance and the profile
+  template's placeholder dependent each moved line 5 into a lower band and cut
+  a $10,000 repayment to as little as $750; each is now checked. Line 1 is
+  bounded above, since a larger tax family lowers the band. A correct Part V,
+  Pub. 974 or whole-dollar return, refused at first, now passes.
