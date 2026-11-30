@@ -31,6 +31,7 @@ sys.path.insert(0, str(REPO))
 
 from agents.lib import parse_records as PR  # noqa: E402
 from agents.lib import tie_out as T  # noqa: E402
+from agents.lib.secure_fs import write_secure  # noqa: E402
 
 
 def _workspace(tmp_path, *documents):
@@ -146,6 +147,15 @@ class TestTheLedgerIsDerivedAndNotTranscribed:
 
 
 class TestCoverageIsCheckedWhileTheDocumentIsStillOpen:
+    def test_legacy_per_document_records_rebuild_without_reparsing(self, tmp_path):
+        ws = _workspace(tmp_path, "W2.pdf")
+        record = _record(file=r"documents\W2.pdf")
+        path = PR.write_record(ws, record)
+        assert json.loads(path.read_text(encoding="utf-8"))["file"] == "documents/W2.pdf"
+        write_secure(path, json.dumps(record))
+        assert PR.build_ledger(ws)["records"][0]["file"] == "documents/W2.pdf"
+        assert json.loads(path.read_text(encoding="utf-8"))["file"] == record["file"]
+
     def test_a_document_with_no_record_is_refused_and_NAMED(self, tmp_path):
         ws = _workspace(tmp_path, "W2.pdf", "1099INT.pdf")
         PR.write_record(ws, _record())

@@ -89,6 +89,31 @@ def test_duplicate_file_rejected():
         _ledger(_record(), _record(doc_id="w2-acme-again"))
 
 
+@pytest.mark.parametrize("raw", [r"documents\W2.pdf", "./documents/W2.pdf"])
+def test_legacy_source_paths_load_in_canonical_spelling(raw):
+    record, = _ledger(_record(file=raw))
+    assert record.file == "documents/W2.pdf"
+
+
+def test_source_path_aliases_are_duplicates_before_summing_wages():
+    with pytest.raises(T.TieOutError, match="duplicate file documents/W2.pdf"):
+        _ledger(_record(file="documents/W2.pdf"), _record(doc_id="alias", file=r"documents\W2.pdf"))
+
+
+@pytest.mark.parametrize("raw", [
+    "/abs/documents/W2.pdf",
+    r"C:\ws\documents\W2.pdf",
+    r"C:documents\W2.pdf",
+    r"\\server\share\documents\W2.pdf",
+    "documents/../result.json",
+    r"documents\sub\..\W2.pdf",
+    "summaries/x.md",
+])
+def test_source_paths_must_stay_under_documents(raw):
+    with pytest.raises(T.TieOutError, match=r"records\[0\]\.file: source path"):
+        _ledger(_record(file=raw))
+
+
 def test_non_skipped_record_needs_key_boxes():
     """An empty parse is either an explicit skip or a bug — never a silent
     empty record that trivially passes the sums."""
@@ -882,7 +907,7 @@ def test_overlap_evidence_is_no_document_the_ledger_already_holds(evidence, dige
     k = dict(_record(doc_id="k", file="documents/k.pdf", form_type="1099-K", person="primary",
                      key_boxes={"self_employment_gross": 120, "form_1099k_box_1a": 120}),
              source_sha256="b" * 64)
-    w2 = dict(_record(doc_id="w2", file="documents/w2.pdf"), source_sha256="f" * 64)
+    w2 = dict(_record(doc_id="w2", file=r"documents\w2.pdf"), source_sha256="f" * 64)
     rows = [{"payment_id": "payment-a", "amount": 120, "reported_by": ["nec", "k"], "evidence_file": evidence}]
     book = dict(_record(doc_id="books", file="documents/books.csv", form_type="business books", person="primary",
                         key_boxes={"self_employment_book_gross": 120}),
@@ -891,7 +916,7 @@ def test_overlap_evidence_is_no_document_the_ledger_already_holds(evidence, dige
     options = {"ledger_sha256": "e" * 64, "evidence_items": {"input.business_receipt_overlap": {
         "outcome": "reviewed", "inputs": {"parse_ledger.json": "e" * 64, evidence: digest}}}}
     report = T.evaluate(_ledger(nec, k, book, w2), result,
-                        [nec["file"], k["file"], book["file"], w2["file"]], **options)
+                        [nec["file"], k["file"], book["file"], "documents/w2.pdf"], **options)
     assert any("evidence_file" in issue for issue in report.source_issues), report.source_issues
 
 
@@ -945,15 +970,17 @@ def test_personal_1099k_review_follows_the_return_not_only_the_interview(busines
 
 
 @pytest.mark.parametrize("category", ["personal_1099k", "capital_proceeds"])
-def test_personal_1099k_on_a_business_return_needs_current_review(category):
+@pytest.mark.parametrize("spelling", ["documents/k.pdf", r"documents\k.pdf"])
+def test_personal_1099k_on_a_business_return_needs_current_review(category, spelling):
     record = _form("k", "1099-K", "Processor", "b" * 64, form_1099k_box_1a=120, **{category: 120})
+    record["file"] = spelling
     result = {"meta": {"tax_year": 2025}}
     profile = {"flags": {"has_self_employment": True}}
     ledger_digest = "a" * 64
 
     def routing_issues(item=None):
         report = T.evaluate(
-            _ledger(record), result, [record["file"]], profile=profile,
+            _ledger(record), result, ["documents/k.pdf"], profile=profile,
             evidence_items={"input.1099k_personal_routing": item}, ledger_sha256=ledger_digest,
         )
         return [problem for problem in report.source_issues if "input.1099k_personal_routing" in problem]
@@ -961,7 +988,7 @@ def test_personal_1099k_on_a_business_return_needs_current_review(category):
     assert routing_issues()
     item = {"outcome": "reviewed", "inputs": {"parse_ledger.json": ledger_digest}}
     assert routing_issues(item)
-    item["inputs"][record["file"]] = "b" * 64
+    item["inputs"]["documents/k.pdf"] = "b" * 64
     assert not routing_issues(item)
     item["inputs"]["parse_ledger.json"] = "c" * 64
     assert routing_issues(item)
