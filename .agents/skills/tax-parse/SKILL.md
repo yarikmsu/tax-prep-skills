@@ -66,6 +66,14 @@ Run the document scanner:
 sh agents/lib/run.sh agents/lib/parse_utils.py scan documents/
 ```
 
+The scan includes PDF, XLSX, XLS and CSV files in nested directories. It
+reports the count of dot-prefixed entries it ignored. Resolve each refusal
+before proceeding: copy linked sources into the workspace, rename paths
+that carry an identifier, and convert unsupported formats to PDF or move
+them out of `documents/`. For a legacy XLS, transcribe the source locally and
+use the digest command in step 6.5. Keep generated summaries and returns at
+the workspace root.
+
 If no documents found, ask the user where their documents are located — UNLESS
 `answers.md` affirmatively states the intake is empty. An empty `documents/` is
 two different situations and only the taxpayer can tell them apart: documents
@@ -346,9 +354,11 @@ sh agents/lib/run.sh -m agents.lib.parse_records --build-ledger
   hour later.
 
 Rules:
-- **Every file in `documents/` gets exactly one record** — parsed with
+- **Every inventoried source document gets exactly one record** — parsed with
   `key_boxes`, or `"skipped": "<reason>"` (duplicate scan, non-tax document,
-  informational-only). No file may be silently absent; the builder refuses it.
+  informational-only). Copy the scanner's canonical `file` as written,
+  including any subdirectory. The builder ignores dot-prefixed entries and
+  blocks while any refused source remains, even with a skip record.
 - Resolve federal wages and withholding on each W-2 using the
   [W-2 amount and blank rules](references/form-extraction.md#w-2-extraction). Preserve reported Tier 1 railroad withholding in `rrta_tier1_tax_withheld`.
   An unread box stays open and prevents final export, even when all amounts

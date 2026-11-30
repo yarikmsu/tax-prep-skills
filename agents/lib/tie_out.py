@@ -111,10 +111,15 @@ from agents.lib.tax_computations.federal.international import (  # noqa: E402
     check_foreign_tax_credit, FTC_STATEMENT_TAX, QUALIFIED_PAYEE_STATEMENTS,
 )
 from agents.lib.workspace import (  # noqa: E402
+    SOURCE_DOCUMENT_EXTENSIONS,
+    SourceInventory,
     WorkspaceError,
     add_workspace_argument,
+    canonical_source_path,
     hold_workspace,
     resolve_workspace,
+    source_display_name,
+    source_inventory,
 )
 
 
@@ -125,7 +130,7 @@ class TieOutError(Exception):
 DEFAULT_TOLERANCE = 1.0  # dollars; whole-dollar rounding across many docs
 
 # Source-document extensions that MUST have a ledger record.
-_DOCUMENT_EXTENSIONS = {".pdf", ".xlsx", ".xls", ".csv"}
+_DOCUMENT_EXTENSIONS = SOURCE_DOCUMENT_EXTENSIONS
 
 # Categories that may legitimately be negative: SSA-1099 box 5 goes negative
 # when repayments exceed gross benefits (Pub 915) — taxable SS is then $0 and
@@ -669,6 +674,7 @@ class TieOutReport:
     changed_sources: "tuple[str, ...]" = ()
     source_issues: "tuple[str, ...]" = ()
     source_disclosures: "tuple[str, ...]" = ()
+    refused_documents: "tuple[str, ...]" = ()
 
 
 def _num(value, where: str) -> float:
@@ -3500,6 +3506,7 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
              crypto_source: "dict | None" = None,
              profile: "dict | None" = None,
              tax_law: "dict | None" = None, *,
+             refused_documents: tuple[str, ...] = (),
              evidence_items: dict | None = None,
              ledger_sha256: str | None = None) -> TieOutReport:
     """Run checks A-D. document_files are workspace-relative paths of the
@@ -3513,7 +3520,7 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
     ledger_files = {r.file for r in ledger}
     doc_set = set(document_files)
     missing_records = tuple(sorted(doc_set - ledger_files))
-    phantom_files = tuple(sorted(ledger_files - doc_set))
+    phantom_files = tuple(source_display_name(file) for file in sorted(ledger_files - doc_set))
 
     # A "pending <skill>" skip is a promissory note: /tax-parse ledgers
     # unprocessed crypto CSVs as "pending /tax-parse-crypto", and coverage
@@ -3521,7 +3528,7 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
     # disposals never imported. The named skill's own record (an upsert by
     # file) replaces the pending skip when it runs.
     pending_skips = tuple(sorted(
-        f"{r.file} — {r.skipped}" for r in ledger
+        f"{source_display_name(r.file)} — {redact(r.skipped)}" for r in ledger
         if r.skipped is not None and r.skipped.strip().lower().startswith("pending")))
 
     sums = category_sums(ledger)
@@ -4221,7 +4228,7 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
 
     ny_city_and_yonkers = _ny_city_and_yonkers_findings(
         result, profile_flags, tolerance)
-    failed = bool(missing_records or phantom_files or pending_skips
+    failed = bool(missing_records or phantom_files or pending_skips or refused_documents
                   or missing_targets or pfic_incomplete
                   or ny_city_and_yonkers or source_issues
                   or any(not c.ok and not c.advisory for c in sum_checks))
@@ -4235,7 +4242,8 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
         ny_city_and_yonkers=ny_city_and_yonkers,
         unverifiable=tuple(unverifiable),
         advisories=tuple(advisories),
-        failed=failed, source_issues=source_issues, source_disclosures=source_review.disclosures)
+        failed=failed, source_issues=source_issues, source_disclosures=source_review.disclosures,
+        refused_documents=refused_documents)
 
 
 # What a mismatch in a category can mean beyond a dropped amount.
@@ -4250,6 +4258,8 @@ def render_markdown(report: TieOutReport) -> str:
     lines = ["# Parse-to-return tie-out", ""]
     lines.append(f"- Ledger records: {report.records} ({report.skipped} skipped with reason)")
     lines.append("")
+    if report.refused_documents:
+        lines += ["## ⛔ Refused source entries", "", *[f"- {f}" for f in report.refused_documents], ""]
     if report.missing_records:
         lines += ["## ⛔ Documents with NO ledger record (parsed nothing?)", ""]
         lines += [f"- {f}" for f in report.missing_records]
@@ -4322,16 +4332,8 @@ def render_markdown(report: TieOutReport) -> str:
     return "\n".join(lines)
 
 
-def list_document_files(workspace: Path) -> "list[str]":
-    docs = workspace / "documents"
-    if not docs.is_dir():
-        return []
-    out = []
-    for p in sorted(docs.rglob("*")):
-        if p.is_file() and not p.name.startswith(".") \
-                and p.suffix.lower() in _DOCUMENT_EXTENSIONS:
-            out.append(str(p.relative_to(workspace)))
-    return out
+def list_document_files(workspace: Path, inventory: SourceInventory | None = None) -> "list[str]":
+    return (inventory if inventory is not None else source_inventory(workspace)).documents
 
 
 def write_report(workspace: Path, markdown: str) -> Path:
@@ -4443,7 +4445,10 @@ def _source_outcomes(ledger: list[LedgerRecord], gate_inputs: dict) -> tuple[dic
     items = {}
     changed = []
     for number, record in enumerate(ledger, 1):
-        key = receipt._entry_key(str(Path(record.file)))
+        try:
+            key = receipt._entry_key(canonical_source_path(record.file))
+        except ValueError:
+            continue  # Coverage reports an ineligible path.
         current = gate_inputs.get(key, {}).get("digest")
         if current is None:
             continue  # Coverage reports a missing or ineligible file.
@@ -4484,7 +4489,8 @@ def _main(argv: list) -> int:
         # bound to. Hashing after the verdict would bind a PASS to a document
         # that arrived while the report was being written — a gate certifying a
         # file it never saw, which is what the receipt exists to catch (V8).
-        gate_inputs = receipt.gate_inputs(workspace, "tie_out", contents={
+        inventory = source_inventory(workspace)
+        gate_inputs = receipt.gate_inputs(workspace, "tie_out", inventory=inventory, contents={
             material_evidence.FILENAME: None,
             "parse_ledger.json": ledger_raw,
             crypto_name: crypto_raw,
@@ -4578,7 +4584,8 @@ def _main(argv: list) -> int:
             pfic_recompute_failures = _pfic_recompute_checks(
                 prof, result, _cy, args.tolerance, historical_top_rate=_hist_rate,
                 underpayment_rates=_under_rates)
-        report = evaluate(ledger, result, list_document_files(workspace),
+        report = evaluate(ledger, result, list_document_files(workspace, inventory),
+                          refused_documents=tuple(entry.diagnostic() for entry in inventory.refused),
                           tolerance=args.tolerance,
                           pfic_event_expected=pfic_event_expected,
                           expected_pfic_fund_ids=expected_pfic_fund_ids,
@@ -4621,6 +4628,7 @@ def _main(argv: list) -> int:
             "skipped": report.skipped,
             "missing_records": list(report.missing_records),
             "phantom_files": list(report.phantom_files),
+            "refused_documents": list(report.refused_documents),
             "changed_sources": list(report.changed_sources),
             "source_issues": list(report.source_issues),
             "source_disclosures": list(report.source_disclosures),

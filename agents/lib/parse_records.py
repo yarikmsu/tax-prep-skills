@@ -37,10 +37,13 @@ if _ROOT not in sys.path:
 from agents.lib.secure_fs import atomic_path, redact, secure_path  # noqa: E402
 from agents.lib.tie_out import TieOutError, load_ledger  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
+    SourceInventory,
     WorkspaceError,
     add_workspace_argument,
     hold_workspace,
     resolve_workspace,
+    source_display_name,
+    source_inventory,
 )
 
 SUFFIX = ".record.json"
@@ -152,13 +155,8 @@ def read_records(workspace: Path) -> "list[tuple[Path, dict]]":
     return out
 
 
-def _documents(workspace: Path) -> "set[str]":
-    """Every source file, as the workspace-relative paths a record names."""
-    base = Path(workspace) / "documents"
-    if not base.is_dir():
-        return set()
-    return {f"documents/{p.name}" for p in base.iterdir()
-            if p.is_file() and not p.name.startswith(".")}
+def _documents(workspace: Path, inventory: SourceInventory | None = None) -> "set[str]":
+    return set((inventory if inventory is not None else source_inventory(workspace)).documents)
 
 
 def build_ledger(workspace: Path) -> dict:
@@ -171,9 +169,12 @@ def build_ledger(workspace: Path) -> dict:
     point of deriving rather than assembling.
     """
     workspace = Path(workspace)
+    inventory = source_inventory(workspace)
+    if inventory.refused:
+        raise ParseRecordError("Refused source entries: " + "; ".join(entry.diagnostic() for entry in inventory.refused))
     records = read_records(workspace)
     covered = {data["file"] for _, data in records}
-    documents = _documents(workspace)
+    documents = _documents(workspace, inventory)
 
     missing = sorted(documents - covered)
     if missing:
@@ -186,7 +187,7 @@ def build_ledger(workspace: Path) -> dict:
     if phantom:
         raise ParseRecordError(
             f"{len(phantom)} record(s) name a file that is not in documents/: "
-            f"{', '.join(redact(p) for p in phantom)}. A record for a document "
+            f"{', '.join(source_display_name(p) for p in phantom)}. A record for a document "
             "nobody supplied earns coverage credit for amounts with no source.")
 
     ledger = {"records": [_ledger_view(data) for _, data in records]}
