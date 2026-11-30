@@ -664,14 +664,15 @@ def render(result: dict, out_path: Path, *,
     and not arithmetic. AGENTS.md §8's rule for every parse boundary applies to
     the boundary where a figure is PRINTED too.
     """
-    from agents.lib.tax_computations.state.registry import selected_ny_return, selected_ca_return, ca_section_key
+    from agents.lib.tax_computations.state.registry import reviewed_form_years, selected_ny_return, selected_ca_return, ca_section_key
     try:
         selected_ny_return(result)
         ca_form = selected_ca_return(result)
         if ca_form == "540NR":
-            nr = result.get(ca_section_key(ca_form))
+            section = ca_section_key(ca_form)
+            nr = result.get(section)
             if (not isinstance(nr, dict) or type(nr.get("computed_tax_year")) is not int
-                    or nr["computed_tax_year"] != 2025
+                    or nr["computed_tax_year"] not in reviewed_form_years(section)
                     or nr["computed_tax_year"] != (result.get("meta") or {}).get("tax_year")):
                 raise ValueError("selected Form540NR needs its reviewed-year computed return section")
     except ValueError as exc:

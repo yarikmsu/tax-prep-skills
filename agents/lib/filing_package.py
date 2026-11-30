@@ -37,6 +37,7 @@ from agents.lib.tax_computations.federal.international import (  # noqa: E402
 from agents.lib.tax_computations.federal.payments import reviewed_balance_due  # noqa: E402
 from agents.lib.tax_computations.state.registry import (  # noqa: E402
     STATE_SECTIONS,
+    reviewed_form_years,
 )
 from agents.lib.tax_computations.charitable import (  # noqa: E402
     form_1098c_attached, form_8283_required)
@@ -97,9 +98,10 @@ def _refuse_uncomputed_states(result: dict) -> None:
         selected_ny_return(result)
         ca_form = selected_ca_return(result)
         if ca_form == "540NR":
-            nr = result.get(ca_section_key(ca_form))
+            section = ca_section_key(ca_form)
+            nr = result.get(section)
             if (not isinstance(nr, dict) or type(nr.get("computed_tax_year")) is not int
-                    or nr["computed_tax_year"] != 2025
+                    or nr["computed_tax_year"] not in reviewed_form_years(section)
                     or nr["computed_tax_year"] != (result.get("meta") or {}).get("tax_year")
                     or nr.get("allocation_review_current") is not True):
                 raise ValueError("selected Form540NR needs its computed return and current allocation review before packaging")
@@ -578,9 +580,8 @@ def attachment_checklist(result: dict, *, tax_law: dict | None = None) -> list:
                        + _field_num(ca, "ca_withholding_592b_593", "ca_other_wh")
                        + _field_num(ca, "ca_excess_sdi_credit", "ca_sdi"))
             if ca.get("computed_tax_year") is not None:
-                from agents.lib.tax_computations.state.ca import _CA_540_REVIEWED_YEARS
                 if (type(ca["computed_tax_year"]) is not int
-                        or ca["computed_tax_year"] not in _CA_540_REVIEWED_YEARS
+                        or ca["computed_tax_year"] not in reviewed_form_years(ca_key)
                         or ca.get("ca_amount_owed") is None):
                     raise FilingPackageError("checked Form 540 needs its reviewed year and final amount owed")
                 ca_due = _field_num(ca, "ca_amount_owed", "CA checked balance")
