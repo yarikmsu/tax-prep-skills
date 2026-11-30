@@ -11,7 +11,7 @@ import json
 import math
 
 from agents.lib.tax_computations._shared import _amount, _normalize_filing_status
-from agents.lib.tax_computations.state.ca import compute_ca_exemption_credit, compute_ca_itemized
+from agents.lib.tax_computations.state.ca import compute_ca_exemption_credit, compute_ca_itemized, compute_ca_schedule_p
 from agents.lib.tax_computations.state.nc import compute_nc_d400
 from agents.lib.tax_computations.state.ny import (
     compute_city_and_yonkers_total,
@@ -145,11 +145,9 @@ def _ca(fagi: float, taxable_ss: float, plan: dict, cfg: dict, status: str, year
     adds = _number(p.get("additions"), "CA additions")
     other_subs = _number(p.get("subtractions_except_ss"), "CA subtractions_except_ss")
     agi = round(fagi + adds - other_subs - taxable_ss, 2)
-    # The existing Schedule P engine is an ISO path, not a general adjustment
-    # worksheet. Screen *every* point against the fetched Form 540 Box C amount.
     ceiling = _number(_obj(cfg.get("amt_screening"), "state.amt_screening").get(status),
                       "CA Schedule P screening ceiling", positive=True)
-    if p.get("no_amt_preferences_confirmed") is not True or agi > ceiling:
+    if p.get("no_amt_preferences_confirmed") is not True:
         raise StatePlanningError("CA Schedule P general AMT/credit limitations need a separate worksheet")
     key = "single" if status == "mfs" else "mfj" if status == "qss" else status
     raw = copy.deepcopy(_obj(p.get("itemized"), "CA raw itemized inputs"))
@@ -174,12 +172,25 @@ def _ca(fagi: float, taxable_ss: float, plan: dict, cfg: dict, status: str, year
         cfg.get("personal_exemption", {}).get("amount"),
         cfg.get("dependent_exemption", {}).get("amount"),
         _obj(cfg.get("exemption_phaseout"), "state.exemption_phaseout"))["exemption_credit"]
+    regular = max(0.0, tax - credit)
+    if agi > ceiling:
+        # Use the entire CA AGI as an AMTI ceiling when a standard-deduction
+        # filer confirms no preferences. Keep only points at which even that
+        # tentative minimum tax leaves the regular liability unchanged.
+        amt = _obj(cfg.get("amt"), "CA Schedule P state.amt")
+        if deduction["use_itemized"] or compute_ca_schedule_p(
+            agi, regular, status,
+            _number(_obj(amt.get("exemption"), "state.amt.exemption").get(status), "CA AMT exemption", positive=True),
+            _number(_obj(amt.get("phaseout_start"), "state.amt.phaseout_start").get(status), "CA AMT phaseout", positive=True),
+            tmt_rate=amt.get("tmt_rate"), phaseout_rate=amt.get("phaseout_rate"),
+        )["ca_amt"]:
+            raise StatePlanningError("CA Schedule P general AMT/credit limitations need a separate worksheet")
     surcharge = _obj(cfg.get("mental_health_surcharge"), "CA mental health surcharge")
     extra = round(max(0.0, taxable - _number(surcharge.get("threshold"), "CA surcharge threshold"))
                   * _number(surcharge.get("rate"), "CA surcharge rate"), 2)
-    total = round(max(0.0, tax - credit) + extra, 2)
+    total = round(regular + extra, 2)
     return dict(agi=agi, deduction=elected, taxable_income=taxable,
-                state_tax=total, local_tax=0.0, total_tax=total, exemption_credit=credit)
+                tax_before_credits=tax, state_tax=total, local_tax=0.0, total_tax=total, exemption_credit=credit)
 
 
 def _ny(fagi: float, taxable_ss: float, retirement_delta: float,

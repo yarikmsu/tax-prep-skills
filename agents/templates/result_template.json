@@ -972,6 +972,7 @@
     "_note": "Form 8863 education credits use compute_education_credits. For each coordinated student, store the full compute_qtp_coordination output with a unique local student_id. qtp_gross_distributions_total and qtp_earnings_total reconcile to 1099-Q boxes 1 and 2, including when the recipient files separately. qualified_expenses is the amount allocated to the selected credit. nonrefundable_credit_schedule3_line3 reduces the CTC Credit Limit Worksheet amount. refundable_aotc_line29 flows to Form 1040 line 29.",
     "students": [],
     "magi": 0,
+    "credit_limit_worksheet": null,
     "phase_out_ratio": 0,
     "aotc_tentative": 0,
     "llc_tentative": 0,

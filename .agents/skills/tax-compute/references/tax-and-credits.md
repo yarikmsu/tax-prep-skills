@@ -454,7 +454,8 @@ for any credits claimed on this return.
    credits — Schedule 3 **lines 1, 2, 6d, and 6l** (FTC, dependent care,
    Schedule R elderly/disabled, Form 8978): in this pipeline the FTC plus
    any hand-computed Form 2441 / Schedule R / 8978 amounts (manual
-   worksheets here, but the form still reserves their tax first).
+   worksheets here, but the form still reserves their tax first). Record the
+   available tax as `form_8863.credit_limit_worksheet`, including zero.
 5. Route the outputs: `nonrefundable_credit` → Schedule 3 line 3;
    `refundable_aotc` → **form_1040.line_29_refundable_aotc** (payments
    section — it pays out even at $0 tax and MUST be summed into
@@ -471,6 +472,27 @@ for any credits claimed on this return.
 6. Write the `form_8863` section to result.json, retaining the students'
    coordinated worksheets. Subtract
    Schedule 3 line 3 from the CTC's Credit Limit Worksheet amount above.
+7. To compare the reviewed elections after the full return is computed, confirm
+   `llc_eligible` per student and keep separately reviewed amounts
+   `aotc_qualified_expenses` and `llc_qualified_expenses` for eligible
+   credits. Use the applicable credit's expense rules before assistance.
+   Where scholarship terms allow nonqualified spending, record a `scholarship`
+   object per student with the `flexible_total` available for reviewed
+   nonqualified expenses,
+   the amount already `included` as income under the recorded election, and
+   `recipient_on_return`. Leave it absent if no such scholarship applies.
+   Check that the recorded taxable scholarship is already in the recipient's
+   income and its tax-free portion is in `tax_free_assistance`.
+
+   ```bash
+   sh agents/lib/run.sh -m agents.lib.education_plan --result result.json --year <YEAR> --name education-plan
+   ```
+
+   With the reviewed State Planning inputs, the comparison uses the full
+   return's settlement and reports one row per eligible household allocation.
+   Review any unranked results using their named limitations. After the user
+   selects an election, record it through step 1 and recompute the return,
+   including the tax and payment worksheets that depend on AGI.
 
 **Dependent-care credit (Form 2441, `has_dependent_care`):** run
 `compute_form_2441()` from `agents/lib/tax_computations/` (Schedule 3 line 6f
