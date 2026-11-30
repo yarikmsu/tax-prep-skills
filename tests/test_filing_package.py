@@ -466,6 +466,165 @@ def _package(tmp_path, *flags):
         capture_output=True, text=True, cwd=FIX_REPO)
 
 
+def _package_pdf_pages(path):
+    import pdfplumber
+
+    with pdfplumber.open(path) as pdf:
+        return [page.extract_text() or "" for page in pdf.pages], pdf.metadata
+
+
+def _pdf_workspace(tmp_path):
+    (tmp_path / "parse_ledger.json").write_text('{"records": []}')
+    (tmp_path / "result.json").write_text(json.dumps(_result(
+        meta={"tax_year": 2025, "filing_status": "MFJ", "limitations": ["Synthetic limitation."]},
+        form_1040={"line_11_agi": 100000, "line_9_total_income": 100000,
+                   "line_13b_schedule_1a_deductions": 0, "note": "Synthetic supporting detail."},
+        schedule_d={"part_i_short_term": {"line_1c_1099b_box_c": 250}},
+    ), indent=2))
+    _prepare_export(tmp_path)
+    for gate in receipt.REQUIRED_GATES:
+        receipt.record(tmp_path, gate, receipt.PASS)
+    return tmp_path / "Tax_Return_2025_Filing_Package.pdf"
+
+
+def test_pdf_writes_the_checked_return_and_orders_form_1040_lines(tmp_path):
+    path = _pdf_workspace(tmp_path)
+    out = _package(tmp_path, "--pdf")
+    assert out.returncode == 0, out.stderr
+    if sys.platform != "win32":
+        assert path.stat().st_mode & 0o777 == 0o600
+    pages, metadata = _package_pdf_pages(path)
+    digest = sha256((tmp_path / "result.json").read_bytes()).hexdigest()
+    assert metadata["Keywords"] == f"result.json sha256 {digest}; validated"
+    assert metadata["Author"] == metadata["Creator"] == "tax-prep-skills"
+    assert "NOT an e-file artifact" in pages[0]
+    assert "Synthetic limitation." in pages[0]
+    assert "Attachment checklist" in pages[0] and "Sign and date Form 1040" in pages[0]
+    assert pages[1].startswith("Part 2. Form workpapers\nForm 1040")
+    assert pages[1].index("Line 9") < pages[1].index("Line 11") < pages[1].index("Supporting detail")
+    assert "Line 13b" not in pages[1]
+    schedule_d_labels = " ".join(pages[2].replace("$250.00", "").split())
+    assert "internal name — place per the Schedule D instructions" in schedule_d_labels
+    assert "Line 1c" not in pages[2]
+
+
+def test_pdf_can_write_to_a_custom_workspace_path_and_repeat_identically(tmp_path):
+    default_path = _pdf_workspace(tmp_path)
+    custom_path = tmp_path / "custom.pdf"
+    first = _package(tmp_path, "--pdf", "--out", custom_path.name)
+    assert first.returncode == 0, first.stderr
+    second = _package(tmp_path, "--pdf")
+    assert second.returncode == 0, second.stderr
+    assert default_path.read_bytes() == custom_path.read_bytes()
+
+
+@pytest.mark.parametrize("output", ["../outside.pdf", "result.json"])
+def test_pdf_rejects_unsafe_output_paths(tmp_path, output):
+    _pdf_workspace(tmp_path)
+    result = (tmp_path / "result.json").read_bytes()
+    out = _package(tmp_path, "--pdf", "--out", output)
+    assert out.returncode == 1
+    assert (tmp_path / "result.json").read_bytes() == result
+    assert not list(tmp_path.glob("*.pdf"))
+    assert not (tmp_path.parent / "outside.pdf").exists()
+
+
+@pytest.mark.parametrize("stale", [True, False])
+def test_pdf_refuses_stale_receipt_and_marks_explicit_drafts(tmp_path, stale):
+    path = _pdf_workspace(tmp_path)
+    if stale:
+        p = tmp_path / "result.json"
+        result = json.loads(p.read_bytes())
+        result["form_1040"]["line_9_total_income"] += 0.01
+        p.write_text(json.dumps(result))
+        final = _package(tmp_path, "--pdf")
+        assert final.returncode == 2 and "REFUSED" in final.stderr
+        assert not path.exists()
+    draft = _package(tmp_path, "--pdf", "--draft")
+    assert draft.returncode == 0, draft.stderr
+    pages, metadata = _package_pdf_pages(path)
+    assert "NOT VALIDATED" in pages[0]
+    digest = sha256((tmp_path / "result.json").read_bytes()).hexdigest()
+    assert metadata["Keywords"] == f"result.json sha256 {digest}; draft"
+
+
+def test_pdf_refuses_nonfinite_supporting_figures_in_a_draft(tmp_path):
+    path = _pdf_workspace(tmp_path)
+    result = json.loads((tmp_path / "result.json").read_bytes())
+    result["form_1040"]["unrelated_workpaper_amount"] = float("nan")
+    (tmp_path / "result.json").write_text(json.dumps(result))
+    out = _package(tmp_path, "--pdf", "--draft")
+    assert out.returncode == 1 and "not a finite number" in out.stderr
+    assert not path.exists()
+
+
+def test_pdf_state_labels_and_nested_numbering(tmp_path):
+    result = _result(
+        california_540={"ca_total_tax": 800, "line_64": 800, "schedule_p": {"line_22": 0}},
+        new_york_it201={
+            "line_46_total_state_tax": 4200,
+            "line_58_total_city_and_yonkers": 160,
+            "yonkers": {"line_56_yonkers_nonresident_earnings_tax": 160, "note": "City note."},
+            "refundable_credits_and_payments": {"line_72_state_withholding": 120},
+        },
+    )
+    path = tmp_path / "package.pdf"
+    FP.render_pdf(result, path, checked=receipt.VerifyReport(True, []), result_sha256="a" * 64)
+    pages, _ = _package_pdf_pages(path)
+    ca_page, ny_page = pages[-2:]
+    assert "California Form 540 instructions for line placement" in ca_page
+    assert "Line 64" not in ca_page and "Line 22" not in ca_page
+    assert "Ca total tax" in ca_page and "$800.00" in ca_page
+    assert ny_page.index("Line 56") < ny_page.index("Line 58") < ny_page.index("Line 72")
+    assert ny_page.index("Line 72") < ny_page.index("Supporting detail") < ny_page.index("City note")
+
+
+def test_pdf_derived_schedule_rows_and_year_caveats(tmp_path):
+    form = {"line_9_total_income": 50000, "line_13a_qbi_deduction": 600,
+            "line_8_schedule1_other": 3000, "line_10_adjustments": 215,
+            "line_17_schedule2_part1": 400, "line_23_other_taxes": 430, "line_20_schedule3_line8": 100,
+            "schedule_3_line_11_excess_ss": 250, "line_31_schedule3_part2": 250,
+            "line_2b_taxable_interest": 2000, "line_3b_ordinary_dividends": 500, "line_28_refundable_actc": 135}
+    result = _result(
+        meta={"tax_year": 2024, "limitations": ["Synthetic limitation."]},
+        form_1040=form, schedule_c={"line_31_net": 3000, "se_tax": 430},
+        form_6251={"amt": 400}, form_8863={"nonrefundable_credit_schedule3_line3": 100},
+        interest_detail={"items": [{"payer": "Example Bank", "amount": 2000}]},
+        dividend_detail={"items": [{"payer": "Example Fund", "ordinary_dividends": 500}]},
+    )
+    path = tmp_path / "package.pdf"
+    FP.render_pdf(result, path, checked=receipt.VerifyReport(True, []), result_sha256="a" * 64)
+    pages, _ = _package_pdf_pages(path)
+    forms = {page.splitlines()[0]: page for page in pages}
+    assert "Line 13 — qbi deduction" in pages[1] and "Line 13a" not in pages[1]
+    assert "Line 3 — schedule c profit or loss" in forms[FP._SCHEDULE_1]
+    assert "Line 2 — alternative minimum tax $400.00" in forms["Schedule 2 (Additional Taxes)"]
+    assert "Line 3 — education credits $100.00" in forms["Schedule 3 (Additional Credits and Payments)"]
+    assert "Line 11 — excess social security withholding $250.00" in forms["Schedule 3 (Additional Credits and Payments)"]
+    schedule_b = next(page for title, page in forms.items() if title.startswith("Schedule B "))
+    assert "Example Bank" in schedule_b and "Example Fund" in schedule_b
+    assert "Line 12 — self employment tax $430.00" in forms["Schedule SE (Self-Employment Tax)"]
+    assert "Line 27 — additional child tax credit" in forms["Schedule 8812 (Credits for Qualifying Children)"]
+
+
+def test_pdf_shows_new_deduction_labels_and_charitable_detail(tmp_path):
+    result = _result(
+        meta={"tax_year": 2026, "limitations": ["Synthetic limitation."]},
+        form_1040={
+            "line_9_total_income": 50000, "line_13c_charitable_non_itemizer": 150,
+            "line_13b_schedule_1a_deductions": 200, "line_13a_qbi_deduction": 350,
+        },
+        charitable_non_itemizer={"eligible_cash_contributions": 150},
+        schedule_1a={"overtime": {"allowed": 200}},
+    )
+    path = tmp_path / "package.pdf"
+    FP.render_pdf(result, path, checked=receipt.VerifyReport(True, []), result_sha256="a" * 64)
+    pages, _ = _package_pdf_pages(path)
+    page = pages[1]
+    assert page.index("Line 13a") < page.index("Line 13b") < page.index("Line 13c")
+    assert "Eligible cash contributions $150.00" in page
+
+
 def test_cli_json_and_markdown(tmp_path):
     """`--draft`, because V8 refuses an unvalidated package: this workspace has
     no receipt, so the shape assertions run on the draft the escape hatch
@@ -1203,6 +1362,10 @@ def test_validated_package_shows_reviewed_source_dispositions(tmp_path):
     assert package.returncode == 0, package.stderr
     assert "Document #1 was an exact copy of retained document #2." in package.stdout
     assert "NOT FULLY VERIFIED" not in package.stdout
+    pdf = _package(tmp_path, "--pdf", "--out", "package.pdf")
+    assert pdf.returncode == 0, pdf.stderr
+    pages, _ = _package_pdf_pages(tmp_path / "package.pdf")
+    assert "Document #1 was an exact copy of retained document #2." in "\n".join(pages)
 
 
 def test_a_package_needs_the_derived_lines_gate_too(tmp_path):
@@ -1240,6 +1403,11 @@ def test_a_gate_with_no_verdict_stamps_the_package_but_does_not_refuse_it(tmp_pa
     assert "return_builder" in out.stdout
     # ...and NOT the draft banner: the package does describe this workspace.
     assert "NOT VALIDATED" not in out.stdout
+    pdf = _package(tmp_path, "--pdf", "--out", "package.pdf")
+    assert pdf.returncode == 0, pdf.stderr
+    pages, _ = _package_pdf_pages(tmp_path / "package.pdf")
+    assert "NOT FULLY VERIFIED" in pages[0] and "return_builder" in pages[0]
+    assert "NOT VALIDATED" not in pages[0]
 
 
 def test_a_document_that_arrives_after_the_tie_out_refuses_the_package(tmp_path):
