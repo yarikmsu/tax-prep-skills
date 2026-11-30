@@ -106,6 +106,26 @@ Must capture: Boxes 1, 2a, 2b, 4, 5, 7 (distribution code), 14-19 (state and loc
 Code G = direct rollover (not taxable but report on 1040 line 5a)
 Code 1 = early distribution (10% penalty unless exception)
 
+### Form 1099-Q (education distributions)
+
+- Record each form's covered year, ledger `doc_id`, box 1 gross distribution,
+  box 2 earnings or final-year loss, and box 3 basis. Reconcile box 1 to the
+  sum of the signed box 2 and box 3. Resolve a blank or masked amount against
+  the original statement and the program's basis records before proceeding.
+  Enter boxes 1 and 2 in `key_boxes` as `qtp_gross_distribution` and
+  `qtp_earnings`, including zeros. Keep box 3 in the local summary.
+- Inspect boxes 4, 5 and 6 to identify the transfer, plan and named recipient.
+  Record the student and whether the recipient files on this return. When
+  paid to the beneficiary or directly to their school, the beneficiary is
+  the recipient. Otherwise use the account owner. Keep identifiers masked.
+- Confirm the distribution use before applying the postsecondary worksheet.
+  Send transfers, Coverdell accounts, K–12 uses, §529(f) credentialing,
+  loan repayments and Roth IRA rollovers for separate review. Keep their
+  source forms in the ledger. Resolve their treatment before completion.
+
+[Form 1099-Q instructions](https://www.irs.gov/instructions/i1099q) ·
+[Publication 970, chapter 7](https://www.irs.gov/pub/irs-prior/p970--2025.pdf)
+
 ### Form 3921 (ISO exercise)
 One 3921 PER EXERCISE — a combined annual PDF holds several.
 Must capture (PER exercise): Box 1 (grant date), Box 2 (exercise date),

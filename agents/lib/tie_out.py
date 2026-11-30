@@ -95,6 +95,7 @@ from agents.lib.tax_computations import (  # noqa: E402
     compute_pfic_1291,
     compute_pfic_excess_distribution,
     compute_ca_schedule_ca,
+    compute_qtp_coordination,
 )
 from agents.lib.tax_computations.state.ca import CA_INVESTMENT_COMPONENTS, _ca_input  # noqa: E402
 from agents.lib.tax_computations.federal.government_benefits import (  # noqa: E402
@@ -134,7 +135,9 @@ _DOCUMENT_EXTENSIONS = {".pdf", ".xlsx", ".xls", ".csv"}
 # The long-term gain on 1099-B sales marked collectibles is a gain OR a loss:
 # the 28% Rate Gain Worksheet's line 1 nets the two.
 COLLECTIBLES_GAIN = "collectibles_long_term_gain"
-_SIGNED_CATEGORIES = {"ss_benefits", COLLECTIBLES_GAIN}
+QTP_GROSS = "qtp_gross_distribution"
+QTP_EARNINGS = "qtp_earnings"
+_SIGNED_CATEGORIES = {"ss_benefits", COLLECTIBLES_GAIN, QTP_EARNINGS}
 ADVANCE_PTC = "advance_premium_tax_credit"
 
 # Categories captured for cross-checks but not sum-tied to a single line
@@ -152,6 +155,7 @@ _INFORMATIONAL = {"ss_wages", "ss_tips", "medicare_wages", "sdi_withheld",
                   # The reviewed CA derivation below checks their use.
                   "state_refund_1099g", "personal_1099k", source_reconciliation.K_REPORTED_GROSS,
                   "qualified_tips", "qualified_overtime_premium",
+                  QTP_GROSS, QTP_EARNINGS,
                   # Form 3922 ESPP boxes — feed the §423 disposition split and
                   # FUTURE-year basis; no single result line to tie to.
                   "espp_purchase_info",
@@ -2967,8 +2971,76 @@ def _rental_checks(ledger, result: dict, profile, tax_law) -> list[str]:
         return [f"Residential rentals: {redact(exc)}"]
 
 
+def qtp_student_rows(result: dict) -> list[dict]:
+    """Find coordinated rows while allowing pre-worksheet Form 8863 results."""
+    section = result.get("form_8863")
+    if section is None:
+        return []
+    if not isinstance(section, dict) or not isinstance(section.get("students", []), list):
+        raise ValueError("form_8863.students must be a list")
+    return [row for row in section.get("students", []) if isinstance(row, dict)
+            and any(key.startswith("qtp_") for key in row)]
+
+
+def _qtp_workpapers(ledger: "list[LedgerRecord]", result: dict) -> list[dict]:
+    """Recompute each student and reconcile every distribution to a source form."""
+    sources = {}
+    for rec in ledger:
+        if rec.skipped is not None:
+            continue
+        boxes = dict(rec.key_boxes)
+        is_form = "1099Q" in source_reconciliation.form_code(rec.form_type)
+        if not is_form and not ({QTP_GROSS, QTP_EARNINGS} & boxes.keys()):
+            continue
+        if not is_form or not {QTP_GROSS, QTP_EARNINGS} <= boxes.keys():
+            raise ValueError("record both Form 1099-Q ledger categories, including zeros, on the source form")
+        sources[rec.doc_id] = boxes
+
+    built = []
+    students = set()
+    for row in qtp_student_rows(result):
+        student_id = row.get("student_id")
+        if not isinstance(student_id, str) or not student_id.strip() or student_id in students:
+            raise ValueError("each coordinated Form 8863 row needs a unique student_id")
+        students.add(student_id)
+        computed = compute_qtp_coordination(
+            qtp_qualified_expenses=row.get("qtp_qualified_expenses"),
+            credit_qualified_expenses=row.get("credit_qualified_expenses"),
+            tax_free_assistance=row.get("tax_free_assistance"), credit=row.get("credit"),
+            credit_expenses_allocated=row.get("credit_expenses_allocated"),
+            aotc_eligible=row.get("aotc_eligible"), qtp_distributions=row.get("qtp_distributions"))
+        if any(not ca_values_agree(row.get(key), value, exact=True) for key, value in computed.items()):
+            raise ValueError("Form 8863 student QTP amounts disagree with the recomputed worksheet")
+        for distribution in computed["qtp_distributions"]:
+            boxes = sources.pop(distribution["doc_id"], None)
+            if boxes is None or (boxes[QTP_GROSS], boxes[QTP_EARNINGS]) != (
+                    distribution["box_1"], distribution["box_2"]):
+                raise ValueError("each Form 8863 distribution must match one Form 1099-Q ledger row and its boxes 1 and 2")
+        built.append(computed)
+    if sources:
+        raise ValueError("each Form 1099-Q needs a coordinated Form 8863 student row")
+    return built
+
+
+def _qtp_checks(ledger: "list[LedgerRecord]", result: dict, profile: dict) -> list[str]:
+    from agents.lib.tax_computations import ca_540nr_plan, ny_it203_plan
+    from agents.lib.tax_computations.state.registry import selected_ca_return
+
+    try:
+        rows = _qtp_workpapers(ledger, result)
+        if any(row["qtp_over_distribution_on_return"] for row in rows):
+            state = (profile.get("address") or {}).get("state")
+            ca = (isinstance(state, str) and state.strip().upper() == "CA" and not ny_it203_plan(profile)
+                  or ca_540nr_plan(profile) or selected_ca_return(result))
+            if ca and (profile.get("flags") or {}).get("ca_has_other_taxes") is not True:
+                return ["QTP over-distribution: set flags.ca_has_other_taxes for FTB 3805P review"]
+    except (ValueError, TypeError, OverflowError) as exc:
+        return [f"Form 1099-Q: {redact(exc)}"]
+    return []
+
+
 def derive_schedule1_other_workpaper(ledger: "list[LedgerRecord]", result: dict, profile: dict, *, include_rentals=True) -> "dict | None":
-    """Non-benefit income: tracked MISC plus a separately confirmed remainder."""
+    """Tracked non-benefit income plus a separately confirmed remainder."""
     records, source_years = [], []
     for rec in ledger:
         boxes = dict(rec.key_boxes)
@@ -2998,20 +3070,24 @@ def derive_schedule1_other_workpaper(ledger: "list[LedgerRecord]", result: dict,
     positive = positive or any(r["w2g_income"]["box_1"] or r["w2g_income"]["schedule_1_income"]
         or r["w2g_income"]["schedule_c_gross"] or r["w2g_income"]["income_method"] == "reviewed_worksheet"
         for r in w2g_records)
+    qtp_taxable = round(sum(row["qtp_taxable_earnings_on_return"]
+                            for row in _qtp_workpapers(ledger, result)), 2)
     rentals = rental_is_active(ledger, result, profile)
     business_net = schedule_c.schedule_c_net(result, profile)
-    inactive = not positive and not rentals and business_net is None and (sheet is None or scaffold)
+    inactive = not positive and not qtp_taxable and not rentals and business_net is None and (sheet is None or scaffold)
     if not source_years and inactive:
         return None
     year = _covered_source_year(result, profile, source_years, "Schedule1")
     if inactive:
         return None
     if not isinstance(sheet, dict) or scaffold:
-        raise ValueError("confirm remaining Schedule1 income, excluding separately computed business income, rentals, MISC, W-2G and benefits")
+        raise ValueError("confirm remaining Schedule1 income, excluding separately computed business income, rentals, MISC, W-2G, QTP earnings and benefits")
     if business_net is not None and sheet.get("schedule_c_excluded_from_remaining") is not True:
         raise ValueError("confirm remaining Schedule1 income excluding Schedule C line 31, including zero")
     if rentals and sheet.get("rentals_excluded_from_remaining") is not True:
         raise ValueError("reconfirm remaining Schedule1 income EXCLUDING computed rentals; do not retain an old manual rental net")
+    if qtp_taxable and sheet.get("qtp_earnings_excluded_from_remaining") is not True:
+        raise ValueError("confirm remaining Schedule1 income excluding taxable QTP earnings, including zero")
     built = compute_schedule1_other(tax_year=year, records=records,
         remaining_income=sheet.get("remaining_income"),
         remaining_income_confirmed=sheet.get("remaining_income_confirmed"),
@@ -3020,6 +3096,10 @@ def derive_schedule1_other_workpaper(ledger: "list[LedgerRecord]", result: dict,
         built["schedule_c_excluded_from_remaining"] = True
         built["schedule_1_line_3_business_income"] = business_net
         built["total"] = round(built["total"] + business_net, 2)
+    if qtp_taxable:
+        built["qtp_earnings_excluded_from_remaining"] = True
+        built["qtp_taxable_earnings"] = qtp_taxable
+        built["total"] = round(built["total"] + qtp_taxable, 2)
     if rentals:
         built["rentals_excluded_from_remaining"] = True
         if include_rentals:
@@ -3563,6 +3643,7 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
                                                       sums.get("foreign_tax_paid", 0)))
     missing_targets.extend(_rental_checks(ledger, result, profile, tax_law))
     missing_targets.extend(_schedule1_other_checks(ledger, result, profile))
+    missing_targets.extend(_qtp_checks(ledger, result, profile or {}))
     missing_targets.extend(_government_income_checks(ledger, result, profile))
     missing_targets.extend(_ca_return_checks(
         result, profile, sums.get("state_refund_1099g", 0) > 0, tolerance))

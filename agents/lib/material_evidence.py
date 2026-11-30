@@ -266,7 +266,7 @@ def _required_filing_inputs(result: dict, profile: dict, law: dict | None = None
     or the return's own inputs make the item apply."""
     from agents.lib.return_builder import schedule_2_line_1a
     from agents.lib.tax_law_fetcher import _get_path
-    from agents.lib.tie_out import filing_medicare_wages, has_rrta_tier1_withholding, has_special_rate_gains
+    from agents.lib.tie_out import filing_medicare_wages, has_rrta_tier1_withholding, has_special_rate_gains, qtp_student_rows
     from agents.lib.yoy_diff import _section_present
     from agents.lib.tax_computations.charitable import substantiated_gifts
 
@@ -328,10 +328,11 @@ def _required_filing_inputs(result: dict, profile: dict, law: dict | None = None
     medicare_key = "single" if status == "qss" else key
     medicare_applies = _positive(earnings) and _above(
         earnings, _get_path(law, f"federal.additional_medicare_tax.threshold.{medicare_key}"))
-    if remainder or niit_applies or medicare_applies or flags_set(
+    qtp_applies = any(row.get("qtp_over_distribution_on_return") is True for row in qtp_student_rows(result))
+    if remainder or niit_applies or medicare_applies or qtp_applies or flags_set(
             "has_unreported_or_allocated_tips", "has_household_employees", "has_dependent_unearned_income",
             "has_hsa", "has_1099r") or _section_present(result, "form_8959_additional_medicare"):
-        required["input.other_taxes"] = remainder or niit_applies or medicare_applies
+        required["input.other_taxes"] = remainder or niit_applies or medicare_applies or qtp_applies
 
     # Excess Social Security withholding is part of line 31. The tie-out
     # checks it against W-2 boxes 3, 4 and 7, but a railroad employee's

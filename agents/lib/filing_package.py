@@ -41,6 +41,7 @@ from agents.lib.tax_computations.state.registry import (  # noqa: E402
 from agents.lib.tax_computations.charitable import (  # noqa: E402
     form_1098c_attached, form_8283_required)
 from agents.lib.projection import _section_computed  # noqa: E402
+from agents.lib.tie_out import qtp_student_rows  # noqa: E402
 from agents.lib.yoy_diff import _section_present  # noqa: E402
 from agents.lib.secure_fs import redact  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
@@ -176,6 +177,7 @@ def _derived_schedules(result: dict, *, tax_law: dict | None = None) -> list:
     misc_income = other_computed and _field_num(other_income, "miscellaneous_other_income", "MISC other income") != 0
     gambling_income = other_computed and any(_field_num(other_income, k, "W-2G income") != 0 for k in
         ("gambling_winnings", "gambling_income", "gambling_business_gross"))
+    qtp_income = other_computed and _field_num(other_income, "qtp_taxable_earnings", "taxable QTP earnings") != 0
     if other_computed:
         total = _field_num(other_income, "total", "non-benefit Schedule1 total")
         target = (government.get("other_income") if government_computed else
@@ -202,7 +204,8 @@ def _derived_schedules(result: dict, *, tax_law: dict | None = None) -> list:
         raise FilingPackageError("Rental workpapers need their computed tax-year witness")
     if (_field_num(f1040, "line_8_schedule1_other", "line_8") != 0
             or _field_num(f1040, "line_10_adjustments", "line_10") != 0
-            or _section_present(result, "schedule_c") or government_income or misc_income or gambling_income or rental_active):
+            or _section_present(result, "schedule_c") or government_income or misc_income or gambling_income
+            or qtp_income or rental_active):
         out.append(("Schedule 1 (Additional Income and Adjustments)", "01",
                     "schedule_1_government_benefits" if government_computed else
                     "schedule_1_other_income" if other_computed else None))
@@ -394,6 +397,10 @@ def assembly_order(result: dict, *, tax_law: dict | None = None) -> list:
             # tax not claimed; only a Form 1116 year attaches the form.
             if key == "form_1116_ftc" and section.get("method") != "form_1116":
                 continue
+            if key == "form_8863" and qtp_student_rows(result) and not any(
+                    _field_num(section, field, "education credit") > 0 for field in
+                    ("refundable_aotc_line29", "nonrefundable_credit_schedule3_line3")):
+                continue  # Retain the QTP worksheet without requiring a credit attachment.
             if key == "form_2210" and section.get("payment_table") is not None and (
                     section.get("method") == "irs_calculates" or section.get("no_penalty")):
                 continue

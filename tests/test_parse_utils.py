@@ -158,6 +158,10 @@ def test_classify_existing_types_unchanged():
     assert classify_document(None) == "unknown"
 
 
+def test_classify_1099q_before_broker_cost_basis():
+    assert classify_document("Form 1099-Q Payments From Qualified Education Programs\nCOST BASIS") == "1099-q"
+
+
 def test_classify_3921_beats_cost_basis_shadow():
     """Review round: broker-issued 3921 packets mention 'cost basis' in
     cover text — the generic 1099-b keyword must not shadow the specific
