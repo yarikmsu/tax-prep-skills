@@ -11,16 +11,19 @@ toolkit and not an assistant, and that every name on the page came from
 `result.json`.
 """
 
+import hashlib
 import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from agents.lib import pdf_render, receipt  # noqa: E402
+from agents.lib.secure_fs import write_secure  # noqa: E402
 from tests.skill_text import skill_text  # noqa: E402
 from tests.filing_law import write_synthetic_filing_inputs, write_synthetic_filing_law  # noqa: E402
 
@@ -33,6 +36,12 @@ def _text(path, pages=None):
     with pdfplumber.open(str(path)) as pdf:
         chosen = pdf.pages if pages is None else [pdf.pages[i] for i in pages]
         return "\n".join(p.extract_text() or "" for p in chosen)
+
+
+def _keywords(path):
+    import pdfplumber
+    with pdfplumber.open(str(path)) as pdf:
+        return pdf.metadata["Keywords"]
 
 
 def _result(**over):
@@ -235,7 +244,44 @@ class TestTheCli:
     def test_a_validated_return_renders(self, tmp_path):
         out = self._run(self._workspace(tmp_path, validated=True))
         assert out.returncode == 0, out.stderr
-        assert (tmp_path / "Tax_Return_2026_Summary.pdf").is_file()
+        summary = tmp_path / "Tax_Return_2026_Summary.pdf"
+        digest = hashlib.sha256((tmp_path / "result.json").read_bytes()).hexdigest()
+        assert _keywords(summary) == f"result.json sha256 {digest}; validated"
+
+    def test_rerendering_the_same_checked_inputs_is_byte_identical(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+        self._workspace(tmp_path, validated=True)
+        summary = tmp_path / "Tax_Return_2026_Summary.pdf"
+        first = self._run(tmp_path)
+        assert first.returncode == 0, first.stderr
+        original = summary.read_bytes()
+        # Cross ReportLab's default one-second metadata granularity.
+        time.sleep(1.1)
+        second = self._run(tmp_path)
+        assert second.returncode == 0, second.stderr
+        assert summary.read_bytes() == original
+
+    def test_one_cent_changes_the_summary_and_bound_result_digest(self, tmp_path):
+        self._workspace(tmp_path, validated=True)
+        summary = tmp_path / "Tax_Return_2026_Summary.pdf"
+        result_path = tmp_path / "result.json"
+        first = self._run(tmp_path)
+        assert first.returncode == 0, first.stderr
+        before = summary.read_bytes()
+        before_digest = _keywords(summary)
+
+        result = json.loads(result_path.read_bytes())
+        result["form_1040"]["line_11_agi"] += 0.01
+        write_secure(result_path, json.dumps(result))
+        write_synthetic_filing_inputs(tmp_path)
+        for gate in receipt.REQUIRED_GATES:
+            receipt.record(tmp_path, gate, receipt.PASS)
+        updated = self._run(tmp_path)
+        assert updated.returncode == 0, updated.stderr
+        assert summary.read_bytes() != before
+        digest = hashlib.sha256(result_path.read_bytes()).hexdigest()
+        assert _keywords(summary) == f"result.json sha256 {digest}; validated"
+        assert before_digest != _keywords(summary)
 
     def test_applicable_unverified_law_refuses_final_pdf(self, tmp_path):
         self._workspace(tmp_path, validated=True)
@@ -258,11 +304,16 @@ class TestTheCli:
         assert "REFUSED" in out.stderr and "--draft" in out.stderr
         assert not list(tmp_path.glob("*.pdf"))
 
-    def test_draft_renders_the_refusal_onto_page_one(self, tmp_path):
-        out = self._run(self._workspace(tmp_path, validated=False), "--draft")
+    @pytest.mark.parametrize("validated", [False, True])
+    def test_draft_identifies_its_source_and_marks_page_one(self, tmp_path, validated):
+        out = self._run(self._workspace(tmp_path, validated=validated), "--draft")
         assert out.returncode == 0, out.stderr
-        page1 = _text(tmp_path / "Tax_Return_2026_Summary.pdf", pages=[0])
-        assert "NOT VALIDATED" in page1 and "has not run" in page1
+        summary = tmp_path / "Tax_Return_2026_Summary.pdf"
+        page1 = _text(summary, pages=[0])
+        assert "NOT VALIDATED" in page1
+        assert ("has not run" in page1) is not validated
+        digest = hashlib.sha256((tmp_path / "result.json").read_bytes()).hexdigest()
+        assert _keywords(summary) == f"result.json sha256 {digest}; draft"
 
     def test_an_edited_result_is_refused_after_the_gates_ran(self, tmp_path):
         ws = self._workspace(tmp_path, validated=True)
