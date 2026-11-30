@@ -28,9 +28,9 @@ Wash-sale (§1091) detection — share-level proration (v1.5):
   other tickers hold the remaining loss back. An omitted share count on a
   replacement purchase can block the full loss.
 
-  The disallowed loss is added to the basis of the replacement shares per §1091,
-  which is OUT OF SCOPE for this skill (it affects FUTURE years' Schedule D when
-  those replacement shares are sold). Documented in caveats; not modeled in v1.
+  The report tracks deferred replacement basis, permanently disallowed loss and
+  unresolved adjustments for the sales in the plan. These amounts have no
+  current-year tax value in the report.
 
   A lot is cleared only against confirmed history (AA127). `transaction_coverage`
   states which accounts and dates `recent_transactions` covers; until it covers
@@ -49,7 +49,7 @@ import sys
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from agents.lib.capabilities import CapabilityError, in_community_property_state  # noqa: E402
@@ -88,6 +88,7 @@ from agents.lib.scenario import (  # noqa: E402
 from agents.lib.tax_computations import (  # noqa: E402
     qdcg_worksheet_applies,
     _coerce_numeric,
+    capital_loss_carryover,
     compute_niit,
     compute_scenario,
     state_brackets_for_status,
@@ -1022,8 +1023,26 @@ def _baseline_capital_gains(result: dict) -> 'tuple[float, float]':
 
 
 # --------------------------------------------------------------------------
-# Report dataclasses
+# Report types
 # --------------------------------------------------------------------------
+
+class CapitalLossByTerm(TypedDict):
+    short_term: float
+    long_term: float
+
+
+class CarryforwardEffects(TypedDict):
+    baseline: CapitalLossByTerm
+    after: CapitalLossByTerm
+    added: CapitalLossByTerm
+    lower_bound: bool
+
+
+class HarvestEffects(TypedDict):
+    current_year: dict[str, float]
+    carryforward: CarryforwardEffects
+    replacement_basis: dict[str, float]
+
 
 @dataclass(frozen=True)
 class HarvestReport:
@@ -1071,8 +1090,9 @@ class HarvestReport:
     baseline_net_lt_gain: float
     new_net_st_gain: float
     new_net_lt_gain: float
+    baseline_capital_loss_used_against_ordinary: float
     capital_loss_used_against_ordinary: float  # the $3K/$1.5K-MFS portion (>= 0)
-    capital_loss_carryforward: float           # excess (>= 0)
+    capital_loss_carryforward: float           # Schedule D worksheet total after harvest
 
     # Federal anchored savings (regular tax + NIIT layered on top)
     baseline_fed_tax: float
@@ -1096,6 +1116,7 @@ class HarvestReport:
     state_savings: float
 
     total_savings: float
+    effects: HarvestEffects
 
     # Rates surfaced for transparency in the markdown
     fed_ordinary_mtr: float
@@ -1557,14 +1578,9 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
 
     # Loss-cap accounting (signals to the user, separate from the keystone math
     # which applies the cap internally via capital_loss_limit):
-    combined = new_st + new_lt
     loss_cap = _capital_loss_limit(filing_status, "harvest")
-    if combined < 0:
-        used_against_ordinary = min(float(loss_cap), -combined)
-        carryforward = round(-combined - used_against_ordinary, 2)
-    else:
-        used_against_ordinary = 0.0
-        carryforward = 0.0
+    baseline_loss_deduction = min(loss_cap, max(0.0, -(base_st + base_lt)))
+    harvested_loss_deduction = min(loss_cap, max(0.0, -(new_st + new_lt)))
 
     # Federal anchored recompute via the keystone, expressed as a verbatim delta.
     delta = {
@@ -1589,6 +1605,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         harvested_niit = baseline_niit
         harvested_agi = base_out["agi"]
         harv_held = base_out
+        harv_out = base_out
         repriced, held_notes = False, []
     else:
         harv_held = compute_scenario(base_inputs, delta, **rate_kwargs)
@@ -1634,6 +1651,34 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         state_savings = 0.0
 
     refuse_where_the_charity_cap_moves(result, base_out["agi"], [harvested_agi], repriced=repriced)
+    baseline_taxable = base_out["taxable_income"]
+    harvested_taxable = harv_out["taxable_income"]
+    baseline_st_carry, baseline_lt_carry = capital_loss_carryover(
+        base_st, base_lt, loss_cap, baseline_taxable)
+    after_st_carry, after_lt_carry = capital_loss_carryover(
+        new_st, new_lt, loss_cap, harvested_taxable)
+    replacement_basis = {"deferred": 0.0, "permanent": 0.0, "unresolved": 0.0}
+    for lot in eligible:
+        for adjustment in lot.wash_sale_adjustments:
+            if adjustment["basis_increase"] is None:
+                replacement_basis["unresolved"] += adjustment["disallowed_loss"]
+            else:
+                replacement_basis["deferred"] += adjustment["basis_increase"]
+                replacement_basis["permanent"] += adjustment["permanent_loss"]
+    total_savings = round(fed_savings + state_savings, 2)
+    effects: HarvestEffects = {
+        "current_year": {"federal": fed_savings, "state": state_savings, "total": total_savings},
+        "carryforward": {
+            "baseline": {"short_term": baseline_st_carry, "long_term": baseline_lt_carry},
+            "after": {"short_term": after_st_carry, "long_term": after_lt_carry},
+            "added": {
+                "short_term": round(after_st_carry - baseline_st_carry, 2),
+                "long_term": round(after_lt_carry - baseline_lt_carry, 2),
+            },
+            "lower_bound": baseline_taxable == 0 or harvested_taxable == 0,
+        },
+        "replacement_basis": {key: round(amount, 2) for key, amount in replacement_basis.items()},
+    }
     window_closes = as_of + datetime.timedelta(days=WASH_SALE_WINDOW_DAYS)
     return HarvestReport(
         schema=SCHEMA, name=name, tax_year=year, created=today.isoformat(),
@@ -1656,8 +1701,9 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         baseline_net_lt_gain=round(base_lt, 2),
         new_net_st_gain=round(new_st, 2),
         new_net_lt_gain=round(new_lt, 2),
-        capital_loss_used_against_ordinary=round(used_against_ordinary, 2),
-        capital_loss_carryforward=round(carryforward, 2),
+        baseline_capital_loss_used_against_ordinary=round(baseline_loss_deduction, 2),
+        capital_loss_used_against_ordinary=round(harvested_loss_deduction, 2),
+        capital_loss_carryforward=round(after_st_carry + after_lt_carry, 2),
         baseline_fed_tax=line24, harvested_fed_tax=harvested_anchored,
         fed_savings=fed_savings,
         baseline_niit=baseline_niit, harvested_niit=harvested_niit,
@@ -1667,7 +1713,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         state_rate_floor_note=state_rate_floor_note,
         state_excise_unpriced=((tax_law.get("state") or {}).get("code") == "WA" and wa_price is None),
         state_excise_note=excise_note,
-        total_savings=round(fed_savings + state_savings, 2),
+        total_savings=total_savings, effects=effects,
         fed_ordinary_mtr=ord_mtr, fed_ltcg_mtr=ltcg_mtr,
         state_no_income_tax=no_income_tax,
         state_cache_mismatch=cache_mismatch,
@@ -1717,6 +1763,7 @@ def _report_to_dict(r: HarvestReport) -> dict:
         "baseline_net_lt_gain": r.baseline_net_lt_gain,
         "new_net_st_gain": r.new_net_st_gain,
         "new_net_lt_gain": r.new_net_lt_gain,
+        "baseline_capital_loss_used_against_ordinary": r.baseline_capital_loss_used_against_ordinary,
         "capital_loss_used_against_ordinary": r.capital_loss_used_against_ordinary,
         "capital_loss_carryforward": r.capital_loss_carryforward,
         "baseline_fed_tax": r.baseline_fed_tax,
@@ -1726,6 +1773,7 @@ def _report_to_dict(r: HarvestReport) -> dict:
         "niit_relief": r.niit_relief, "niit_modeled": r.niit_modeled,
         "state_modeled": r.state_modeled, "state_mtr": r.state_mtr,
         "state_savings": r.state_savings, "total_savings": r.total_savings,
+        "effects": r.effects,
         "state_rate_floor_note": r.state_rate_floor_note,
         "state_excise_unpriced": r.state_excise_unpriced,
         "state_excise_note": r.state_excise_note,
@@ -1880,12 +1928,24 @@ def render_markdown(r: HarvestReport) -> str:
         state_savings_suffix = " (no state income tax)"
     else:
         state_savings_suffix = " (not modeled)"
+    carryforward = r.effects["carryforward"]
+    added = carryforward["added"]
+    basis = r.effects["replacement_basis"]
     lines += [f"| State tax savings (est.) | "
               f"{_money(r.state_savings)}"
               f"{state_savings_suffix} |",
-              f"| **Total savings** | **{_money(r.total_savings)}** |",
+              f"| **Total savings this year** | **{_money(r.total_savings)}** |",
               f"| Capital-loss carryforward to next year | "
-              f"{_money(r.capital_loss_carryforward)} |", ""]
+              f"{_money(r.capital_loss_carryforward)} |",
+              f"| Short-term capital-loss carryforward added | {_money(added['short_term'])} |",
+              f"| Long-term capital-loss carryforward added | {_money(added['long_term'])} |",
+              f"| Wash-sale loss deferred into replacement basis | {_money(basis['deferred'])} |",
+              f"| Wash-sale loss permanently disallowed | {_money(basis['permanent'])} |",
+              f"| Wash-sale loss with unresolved replacement basis | {_money(basis['unresolved'])} |",
+              ""]
+    if carryforward["lower_bound"]:
+        lines += ["The carryforward estimates are lower bounds where taxable income is floored at $0. "
+                  "The IRS worksheet allows negative taxable income.", ""]
 
     lines += ["## Schedule D after harvest", "",
               "| | Baseline | After harvest |", "|---|---:|---:|",
@@ -1893,14 +1953,16 @@ def render_markdown(r: HarvestReport) -> str:
               f"{_money(r.baseline_net_st_gain)} | {_money(r.new_net_st_gain)} |",
               f"| Net long-term gain/(loss) | "
               f"{_money(r.baseline_net_lt_gain)} | {_money(r.new_net_lt_gain)} |",
-              f"| Used against ordinary income (capped) | $0 | "
+              f"| Capital-loss deduction (Schedule D line 21) | "
+              f"{_money(r.baseline_capital_loss_used_against_ordinary)} | "
               f"{_money(r.capital_loss_used_against_ordinary)} |", ""]
 
     # Eligible lots — the harvest plan, ranked. Partial-block lots appear here
     # (with their allowed/disallowed split) because their allowed portion IS
     # harvestable; only fully-blocked lots go to the wash-sale section.
     lines += ["## Harvest plan (eligible lots, ranked)", ""]
-    eligible = [l for l in r.lots if l.id in r.eligible_lot_ids]
+    eligible_ids = set(r.eligible_lot_ids)
+    eligible = [l for l in r.lots if l.id in eligible_ids]
     # The order decides the blocked and held figures as well as the eligible
     # ones, so it is stated whenever a purchase matched any lot.
     if any(l.wash_sale_adjustments or l.held_back for l in r.lots):
@@ -1959,16 +2021,17 @@ def render_markdown(r: HarvestReport) -> str:
     adjustments = [(lot, a) for lot in r.lots for a in lot.wash_sale_adjustments]
     if adjustments:
         lines += ["## Wash-sale replacement basis plan", "",
-                  "If the full losing lots are sold as priced, these adjustments apply "
-                  "to matched replacement shares. They add no current-year savings. "
+                  "These adjustments show how replacement shares match each losing lot. "
+                  "Only lots sold by this plan enter the replacement-basis totals. "
                   "The source holdings remain unchanged; reconcile the plan with "
                   "broker records after the actual trades.", "",
-                  "| Sold lot | Replacement ticker | Replacement date | Account | Shares | Basis increase | Permanent loss |",
+                  "| Losing lot | Replacement ticker | Replacement date | Account | Shares | Basis increase | Permanent loss |",
                   "|---|---|---|---|---:|---:|---:|"]
         for lot, a in adjustments:
             increase = "Unresolved" if a["basis_increase"] is None else _money(a["basis_increase"])
             permanent = "Unresolved" if a["permanent_loss"] is None else _money(a["permanent_loss"])
-            lines.append(f"| {lot.id} | {a['replacement_ticker']} | {a['replacement_acquired']} | {a['replacement_account']} | "
+            lot_label = lot.id if lot.id in eligible_ids else f"{lot.id} (not sold by this plan)"
+            lines.append(f"| {lot_label} | {a['replacement_ticker']} | {a['replacement_acquired']} | {a['replacement_account']} | "
                          f"{a['matched_quantity']:g} | {increase} | {permanent} |")
         if any(not a["complete"] for _, a in adjustments):
             lines += ["", "> **⚠ Replacement basis is unresolved:** supply actual purchase quantities "

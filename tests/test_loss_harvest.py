@@ -844,8 +844,37 @@ def test_wash_sale_basis_plan_separates_taxable_and_ira_replacements():
     assert ira["basis_increase"] == 0 and ira["permanent_loss"] == 100
     assert all(a["complete"] for a in lot.wash_sale_adjustments)
     assert h == before
-    assert "replacement basis plan" in lh.render_markdown(r)
+    md = lh.render_markdown(r)
+    assert "replacement basis plan" in md
+    assert "| Wash-sale loss deferred into replacement basis | $150 |" in md
+    assert "| Wash-sale loss permanently disallowed | $100 |" in md
+    assert r.effects["replacement_basis"] == {
+        "deferred": 150, "permanent": 100, "unresolved": 0,
+    }
     assert lh._report_to_dict(r)["lots"][0]["wash_sale_adjustments"]
+
+
+def test_replacement_effects_only_count_scheduled_sales():
+    report = _build()
+    assert report.effects["replacement_basis"] == {
+        "deferred": 0, "permanent": 0, "unresolved": 750,
+    }
+    assert "| Wash-sale loss with unresolved replacement basis | $750 |" in (
+        lh.render_markdown(report))
+
+    holdings = _holdings_with(
+        lots=[{"id": "blocked", "ticker": "ABC", "account": "Broker",
+               "acquired": "2024-01-01", "quantity": 10,
+               "cost_basis": 1000, "current_value": 500, "tax_advantaged": False}],
+        txns=[{"ticker": "ABC", "date": "2026-12-01", "quantity": 10,
+               "account": "Broker", "account_type": "taxable", "cost_basis": 600}])
+    blocked = _build(holdings=holdings)
+    assert blocked.wash_sale_blocked_loss == 500
+    assert blocked.eligible_lot_ids == []
+    assert blocked.effects["replacement_basis"] == {
+        "deferred": 0, "permanent": 0, "unresolved": 0,
+    }
+    assert "blocked (not sold by this plan)" in lh.render_markdown(blocked)
 
 
 def test_basis_plan_consumes_replacement_shares_once_across_lots():
@@ -1377,6 +1406,7 @@ def test_build_harvest_loss_exceeds_gains_triggers_3k_cap_and_carryforward():
     # Net loss 10000: $3000 used against ordinary, $7000 carries forward
     assert r.capital_loss_used_against_ordinary == 3000
     assert r.capital_loss_carryforward == 7000
+    assert r.effects["carryforward"]["after"] == {"short_term": 0, "long_term": 7000}
 
 
 def test_build_harvest_mfs_uses_1500_loss_cap():
@@ -1398,6 +1428,51 @@ def test_build_harvest_mfs_uses_1500_loss_cap():
     r = lh.build_harvest(res, profile, law, h, 2026, name="mfs-cap", today=TODAY)
     assert r.capital_loss_used_against_ordinary == 1500
     assert r.capital_loss_carryforward == 8500
+    assert r.effects["carryforward"]["after"] == {"short_term": 0, "long_term": 8500}
+
+
+def test_harvest_separates_existing_carryover_from_this_years_effects():
+    res = _load("result.json")
+    res["form_1040"]["line_7_capital_gain"] = -3000
+    res["schedule_d"] = {
+        "part_i_short_term": {"line_7_net_short_term": -10000},
+        "part_ii_long_term": {"line_15_net_long_term": 0},
+        "line_16_combined": -10000,
+    }
+    report = lh.build_harvest(
+        res, _load("taxpayer_profile.json"), _load("tax_law_2026.json"),
+        _load("holdings.json"), 2026, name="carryforward", today=TODAY)
+    effects = lh._report_to_dict(report)["effects"]
+    assert effects["current_year"] == {"federal": 0, "state": 0, "total": 0}
+    assert effects["carryforward"] == {
+        "baseline": {"short_term": 7000, "long_term": 0},
+        "after": {"short_term": 9500, "long_term": 3750},
+        "added": {"short_term": 2500, "long_term": 3750},
+        "lower_bound": False,
+    }
+    assert report.capital_loss_carryforward == 13250
+    md = lh.render_markdown(report)
+    assert "| **Total savings this year** | **$0** |" in md
+    assert "| Capital-loss deduction (Schedule D line 21) | $3,000 | $3,000 |" in md
+    assert "| Short-term capital-loss carryforward added | $2,500 |" in md
+    assert "| Long-term capital-loss carryforward added | $3,750 |" in md
+
+
+def test_carryforward_flags_taxable_income_floored_only_after_harvest():
+    res = _load("result.json")
+    res["form_1040"]["line_12_standard_deduction"] = 258000
+    res["form_1040"]["line_7_capital_gain"] = 2000
+    res["schedule_d"] = {
+        "part_i_short_term": {"line_7_net_short_term": 2000},
+        "part_ii_long_term": {"line_15_net_long_term": 0},
+        "line_16_combined": 2000,
+    }
+    report = lh.build_harvest(
+        res, _load("taxpayer_profile.json"), _load("tax_law_2026.json"),
+        _load("holdings.json"), 2026, name="carryforward", today=TODAY)
+    assert report.effects["carryforward"]["lower_bound"] is True
+    assert report.effects["carryforward"]["after"] == {"short_term": 0, "long_term": 1250}
+    assert "carryforward estimates are lower bounds" in lh.render_markdown(report)
 
 
 # --------------------------------------------------------------------------
@@ -2711,7 +2786,7 @@ def test_the_basis_plan_names_the_replacement_ticker():
     holdings = _cross_ticker_holdings()
     holdings["wash_sale_classifications"] = [_review_pair("VTSAX", "VTI", "identical")]
     md = lh.render_markdown(_build(holdings=holdings))
-    assert "| Sold lot | Replacement ticker |" in md
+    assert "| Losing lot | Replacement ticker |" in md
     assert any(line.startswith("| fund | VTI | 2026-12-01 |") for line in md.splitlines())
 
 

@@ -289,7 +289,12 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
      before the first purchase listed after the sale's 30 days that may replace it; the
      last sale date the transaction history confirms; and the last short-term day of a
      short-term lot.
-   - **Bottom-line table** — eligible loss, federal/state savings, carryforward.
+   - **Bottom-line table** — eligible loss and current-year federal and state tax savings.
+     The report shows how much short-term and long-term loss the plan adds to next
+     year's federal carryforward and how much loss it defers to replacement basis,
+     permanently disallows or leaves unresolved. The saved `effects` also records
+     baseline and post-harvest carryforwards by term. A zero taxable-income result
+     flags a lower bound because the IRS worksheet can use negative taxable income.
    - **Schedule D after harvest** — baseline vs. post-harvest net ST/LT.
    - **Harvest plan** — ranked eligible lots with per-lot value-per-dollar (ST losses
      rank above LT losses when there is ordinary income to offset). A lot's **Sell with**
