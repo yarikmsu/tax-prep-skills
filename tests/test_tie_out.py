@@ -4517,6 +4517,11 @@ def test_eic_cli_reads_the_screening_flag_from_the_profile(tmp_path):
     out = run()
     assert out.returncode == 0 and "UNANSWERED" in out.stdout
 
+    template = json.loads((REPO / "agents/templates/taxpayer_profile_template.json").read_text())
+    profile.write_text(json.dumps({"flags": template["flags"]}))
+    out = run()
+    assert out.returncode == 0 and "UNANSWERED" in out.stdout
+
 
 def test_eic_a_deleted_new_york_credit_block_is_still_reported():
     """An EMPTIED credit block already warned; a DELETED one went silent, which

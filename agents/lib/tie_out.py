@@ -3779,21 +3779,23 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
             if any(line.startswith("NY ") for line in zero_lines):
                 where.append(
                     "each IT-201 line from the form named beside it above")
-            if any(line.startswith("CA ") for line in zero_lines):
+            california = any(line.startswith("CA ") for line in zero_lines)
+            if california:
                 where.append(
                     "each California family-credit line named above from the covered year's "
                     "FTB 3514 eligibility and credit worksheets")
+            outcome = (" For California, record input.ca_family_credits with the reviewed "
+                       "FTB 3514 workpaper when the filing gate requires it." if california else "")
             advisories.append(
                 opening + " Nothing in this toolkit computes the EIC — not "
                 "federally, not for New York, New York City or California's family credits — and no "
-                "source document exists for this gate to tie it to, so a 0 "
-                "left there is a refund short by the whole credit that every "
-                "check passes. Each line named above has its OWN form and its "
+                "source document exists for this gate to tie it to. A missing "
+                "credit understates the refund. Each line named above has its OWN form and its "
                 "own eligibility test: take " + "; ".join(where) + ". Do NOT "
                 "copy one line's figure onto another. Work the ones that "
                 "apply, and record a worked $0 in answers.md so the next "
                 "reader knows the line was worked and not skipped. Never "
-                "guess one.")
+                "guess one." + outcome)
 
     # PFIC §1291 completeness (machine-checked, not just the tax-compute doc): a
     # §1291 result that computed but returned complete=False (short distribution

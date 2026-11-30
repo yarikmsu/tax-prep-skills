@@ -33,11 +33,13 @@ BUSINESS_OVERLAP_ITEM = "input.business_receipt_overlap"
 EXCESS_SS_EMPLOYERS_ITEM = "input.excess_ss_employers"
 SCHEDULE_D_WORKSHEET_ITEM = "input.schedule_d_tax_worksheet"
 FORM_8962_ITEM = "input.form_8962"
+CA_FAMILY_CREDITS_ITEM = "input.ca_family_credits"
 # A required form with a reviewed route closes when its route item is
 # reviewed and current; `filing_input_issues` holds that item to the form.
 FORM_ROUTES = {"form.marketplace_insurance": FORM_8962_ITEM}
 DEDUCTION_METHODS = ("standard", "itemized", "standard_worksheet")
 _FILING_INPUT_LABELS = {
+    CA_FAMILY_CREDITS_ITEM: "FTB 3514 CalEITC, Young Child and Foster Youth credit worksheets",
     DEDUCTION_ITEM: "Form 1040 line 12 deduction election",
     CHARITABLE_SUBSTANTIATION_ITEM: "Schedule A charitable substantiation",
     FORM_1116_ITEM: "Form 1116 and Schedule B workpapers",
@@ -214,6 +216,48 @@ def _above(value, threshold) -> bool:
     return not _is_number(threshold) or (_is_number(value) and value > threshold)
 
 
+def _income_rules_out_refundable_credit(form: dict, income_limit, investment_limit) -> bool:
+    """Use only Form 1040 amounts that can rule the credit out."""
+    from agents.lib.tax_law_fetcher import _is_number
+
+    agi = form.get("line_11_agi")
+    if not _is_number(agi) or not _positive(income_limit) or not _positive(investment_limit):
+        return False
+    if agi >= income_limit:
+        return True
+    # FTB 3514 Worksheet 1 and the federal investment-income worksheet
+    # add these lines in full. Unmodeled amounts can only add to the bound.
+    amounts = [form.get(line) for line in (
+        "line_2a_tax_exempt_interest", "line_2b_taxable_interest", "line_3b_ordinary_dividends",
+    )]
+    if any(value is not None and (not _is_number(value) or value < 0) for value in amounts):
+        return False
+    return round(sum(value for value in amounts if value is not None), 2) > investment_limit
+
+
+def _ca_family_credit_status(result: dict, profile: dict, law: dict) -> tuple[bool, bool] | None:
+    """Return (claimed, ruled out) for a California return."""
+    from agents.lib.tax_computations.state.registry import (
+        CA_FAMILY_CREDIT_LINES, ca_section_key, selected_ca_return,
+    )
+    from agents.lib.tax_law_fetcher import _get_path, declared_state_code
+    from agents.lib.yoy_diff import _section_present
+
+    sections = {ca_section_key(variant): lines for variant, lines in CA_FAMILY_CREDIT_LINES.items()}
+    if selected_ca_return(result) is None and not any(
+        _section_present(result, section) for section in sections
+    ):
+        return None
+    claimed = any(_positive(_get_path(result, f"{section}.{line}"))
+                  for section, lines in sections.items() for line in lines)
+    year = (result.get("meta") or {}).get("tax_year") or profile.get("tax_year")
+    if type(year) is not int or year != law.get("tax_year") or declared_state_code(law) != "CA":
+        return claimed, False
+    return claimed, _income_rules_out_refundable_credit(
+        result.get("form_1040") or {}, _get_path(law, "state.caleitc.income_limit"),
+        _get_path(law, "state.caleitc.investment_income_limit"))
+
+
 def _required_filing_inputs(result: dict, profile: dict, law: dict | None = None, *,
                             ledger: list | None = None) -> dict[str, bool]:
     """Applicable inputs, with True when a positive amount is already claimed
@@ -302,6 +346,11 @@ def _required_filing_inputs(result: dict, profile: dict, law: dict | None = None
         required[CHARITABLE_SUBSTANTIATION_ITEM] = True
     if (result.get("form_1116_ftc") or {}).get("method") == "form_1116":
         required[FORM_1116_ITEM] = True
+    ca_credit = _ca_family_credit_status(result, profile, law)
+    if ca_credit is not None:
+        claimed, ruled_out = ca_credit
+        if claimed or not ruled_out:
+            required[CA_FAMILY_CREDITS_ITEM] = claimed
     return required
 
 
@@ -420,11 +469,19 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
         law = json.loads(captured.get(law_name) or b"{}")
         mandatory = {"result.json", "taxpayer_profile.json", law_name}
         reasons = []
+        ca_credit = _ca_family_credit_status(result, profile, law)
         for item_id, positive in _required_filing_inputs(result, profile, law, ledger=ledger).items():
             item = items.get(item_id) or {}
             outcome = item.get("outcome")
             inputs = item.get("inputs") or {}
             prefix = f"Open material item: {_FILING_INPUT_LABELS[item_id]}."
+            if item_id == CA_FAMILY_CREDITS_ITEM:
+                if ca_credit == (True, True):
+                    reasons.append(f"{prefix} The covered-year limits rule out the claimed credit.")
+                    continue
+                if outcome == "computed":
+                    reasons.append(f"{prefix} Record the FTB 3514 outcome as reviewed.")
+                    continue
             if outcome not in OUTCOMES or outcome == "open":
                 reasons.append(prefix)
                 continue
@@ -534,6 +591,8 @@ def record(workspace: Path, item_id: str, label: str, outcome: str,
         if item_id not in _FILING_INPUT_LABELS:
             raise MaterialEvidenceError("unknown material filing input")
         label = _FILING_INPUT_LABELS[item_id]
+        if item_id == CA_FAMILY_CREDITS_ITEM and outcome == "computed":
+            raise MaterialEvidenceError("record the FTB 3514 outcome as reviewed")
         if item_id == DEDUCTION_ITEM and outcome != "open" and deduction_method not in DEDUCTION_METHODS:
             raise MaterialEvidenceError("record the reviewed deduction method")
     if deduction_method is not None and (item_id != DEDUCTION_ITEM or outcome == "open"):

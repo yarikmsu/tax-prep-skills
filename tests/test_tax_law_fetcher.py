@@ -72,6 +72,7 @@ def _ca_synthetic_form540_law():
     """Required, invented CA law unrelated to the specific cache gate tested."""
     statuses = ("single", "mfj", "mfs", "hoh", "qss")
     return {"code": "CA",
+            "caleitc": {"income_limit": 33000, "investment_income_limit": 5000},
             "tax_table": {"max_taxable_income": 10000, "rows": [
                 {"min": 0, "max": 10001, "tax": dict.fromkeys(statuses, 0)}]},
             "amt": {"tmt_rate": .07, "phaseout_rate": .25, "exemption": dict.fromkeys(statuses[:-1], 1000),
@@ -145,6 +146,23 @@ def test_absent_sdi_key_fine_for_2024_plus_ca(tmp_path):
     result = check_freshness(2025, str(tmp_path))
     assert not any("sdi_wage_limit" in f for f in result["null_fields"])
     assert result["status"] == "FRESH"
+
+
+@pytest.mark.parametrize("block", [None, {"income_limit": 33000},
+                                  {"income_limit": False, "investment_income_limit": 5000}])
+def test_unusable_ca_family_credit_limits_make_the_cache_incomplete(tmp_path, block):
+    _write_cache(tmp_path, 2025)
+    path = tmp_path / "tax_law_2025.json"
+    data = json.loads(path.read_text())
+    if block is None:
+        del data["state"]["caleitc"]
+    else:
+        data["state"]["caleitc"] = block
+    path.write_text(json.dumps(data))
+    report = check_freshness(2025, str(tmp_path))
+    assert report["status"] == "INCOMPLETE"
+    assert any(field.startswith("state.caleitc.") for field in report["null_fields"])
+
 
 def test_empty_underpayment_rates_not_flagged(tmp_path):
     """Self-review (PR #31): an empty federal.underpayment_rates is

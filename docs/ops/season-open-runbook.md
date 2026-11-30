@@ -41,6 +41,7 @@ the enacting statute; state figures come from the state tax authority.
 | `retirement_401k.secure_2_0_high_earner_threshold` | IRC §414(v)(7)(A) indexed | **FAIL-CLOSED for every covered year** — X10 removed the annual default; fetch the indexed threshold whenever the TY2026+ catch-up rule is evaluated |
 | `underpayment_rates` (§6621 quarterly) | IRS quarterly interest-rate news releases | see the two-window note below |
 | CA `underpayment_screen` + `estimated_tax_safe_harbor` | Covered-year FTB5805/540-ES instructions | Required regular-method parameters: current/prior floors and shares, AGI thresholds, weighted installments, effective due/early-filing/end dates. Ordinary `state.CA` pin stays annual. |
+| CA `caleitc` | Covered-year FTB 3514 instructions, Step 1 and Worksheet 1 | Fetch the federal AGI cutoff and maximum eligible investment income. The filing gate uses both for Form 540 and 540NR. |
 | CA `underpayment_rates` (R&TC19521 half-years) | FTB interest/estimate-penalty rate schedule + covered-year FTB5805 instructions | Separate `state.CA.underpayment_rates` source/provenance pin. Only this CA sub-pin enters `multi_period_pins`; calendar year or `YYYY-H1`/`YYYY-H2`, never federal quarters. Fetch through TY+1 penalty end; a missing half-year never carries forward. Empty is safe only when checked regular-method facts prove no priced days. |
 
 ### The `underpayment_rates` two-window rule (M3)

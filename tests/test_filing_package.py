@@ -1397,9 +1397,62 @@ _LAW_2025 = {"tax_year": 2025, "federal": {
     "additional_medicare_tax": {"rate": 0.009, "threshold": {"single": 200000, "mfj": 250000, "mfs": 125000}}}}
 
 
-def _inputs(form, profile=None, status="MFJ", **sections):
+def _inputs(form, profile=None, status="MFJ", *, law=_LAW_2025, **sections):
     result = {"meta": {"tax_year": 2025, "filing_status": status}, "form_1040": form, **sections}
-    return material_evidence._required_filing_inputs(result, profile or {"filing_status": status}, _LAW_2025)
+    return material_evidence._required_filing_inputs(result, profile or {"filing_status": status}, law)
+
+
+_CA_CREDIT_ITEM = "input.ca_family_credits"
+_FTB_3514 = "https://www.ftb.ca.gov/forms/2025/2025-3514-booklet.html"
+_CA_CREDIT_LIMITS = {"income_limit": 32901, "investment_income_limit": 4814}
+_CA_CREDIT_LAW = {**_LAW_2025, "state": {"code": "CA", "type": "graduated_income",
+                                       "caleitc": _CA_CREDIT_LIMITS}}
+
+
+@pytest.mark.parametrize("section", ["california_540", "california_540nr"])
+@pytest.mark.parametrize("agi,ordinary_dividends,required", [
+    (32900, 0, True),   # FTB 3514 TY2025 Step 1 requires AGI less than $32,901.
+    (32901, 0, False),
+    (30000, 1814, True),  # Worksheet 1 lines 1+3 exceed $4,814 only with the extra dollar.
+    (30000, 1815, False),
+])
+def test_ca_family_credit_screen_uses_fetched_agi_and_investment_boundaries(
+    section, agi, ordinary_dividends, required,
+):
+    form = {"line_11_agi": agi, "line_2a_tax_exempt_interest": 1000,
+            "line_2b_taxable_interest": 2000, "line_3b_ordinary_dividends": ordinary_dividends}
+    profile = {"filing_status": "Single", "flags": {"may_qualify_for_eic": False}}
+    inputs = _inputs(form, profile, "Single", law=_CA_CREDIT_LAW,
+                     **{section: {"computed_tax_year": 2025}})
+    assert (_CA_CREDIT_ITEM in inputs) is required
+    assert inputs.get(_CA_CREDIT_ITEM) is (False if required else None)
+    assert _CA_CREDIT_ITEM not in _inputs(form, profile, "Single", law=_CA_CREDIT_LAW)
+
+
+@pytest.mark.parametrize("bad", [None, "32901", float("nan"), float("inf"), False, 0])
+def test_an_unusable_ca_family_credit_income_limit_keeps_review_open(bad):
+    law = {**_CA_CREDIT_LAW, "state": {**_CA_CREDIT_LAW["state"], "caleitc": {
+        **_CA_CREDIT_LIMITS, "income_limit": bad}}}
+    assert _inputs({"line_11_agi": 200000}, law=law, california_540={"computed_tax_year": 2025})[
+        _CA_CREDIT_ITEM] is False
+
+
+@pytest.mark.parametrize("bad", [None, "30000", float("nan"), float("inf"), False])
+def test_unusable_agi_cannot_rule_out_the_ca_family_credits(bad):
+    form = {"line_11_agi": bad, "line_2b_taxable_interest": 10000}
+    assert _inputs(form, law=_CA_CREDIT_LAW, california_540={"computed_tax_year": 2025})[
+        _CA_CREDIT_ITEM] is False
+
+
+def test_present_ca_family_credit_limits_need_covered_year_provenance():
+    from agents.lib.tax_computations.federal.applicable_law import filing_issues
+
+    result = {"meta": {"tax_year": 2025, "filing_status": "Single"},
+              "california_540": {"ca_standard_deduction": 5706}}
+    law = {**_CA_CREDIT_LAW, "_sources": {"state.CA": _FTB_3514}}
+    issues = filing_issues(result, {"tax_year": 2025, "filing_status": "Single"}, law)
+    assert {f"state.caleitc.{key}: record covered-year live source provenance."
+            for key in _CA_CREDIT_LIMITS} <= set(issues)
 
 
 @pytest.mark.parametrize("category", ["unrecaptured_section_1250_gain", "collectibles_gain_distributions",
@@ -1673,6 +1726,44 @@ _ALL = ["result.json", "taxpayer_profile.json", "tax_law_2025.json"]
 def _deduction(**extra):
     return {"input.deduction_election": {"label": "Form 1040 line 12 deduction election", "outcome": "reviewed",
                                          "deduction_method": "standard", "names": list(_ALL), **extra}}
+
+
+@pytest.mark.parametrize("section,line", [("california_540", "line_75"),
+                                         ("california_540nr", "line_87")])
+@pytest.mark.parametrize("agi,amount,outcome,message", [
+    (32900, 0, None, "Open material item: FTB 3514"),
+    (32901, 0, None, None),
+    (40000, 300, "reviewed", "covered-year limits rule out"),
+    (30000, 300, "computed", "Record the FTB 3514 outcome as reviewed"),
+    (30000, 300, "not_applicable", "still reports an applicable amount"),
+    (30000, 0, "reviewed", None),
+    (30000, 300, "reviewed", None),
+])
+def test_ca_family_credit_outcome_controls_filing(section, line, agi, amount, outcome, message):
+    items = _deduction()
+    if outcome is not None:
+        items[_CA_CREDIT_ITEM] = {"label": "FTB 3514", "outcome": outcome,
+                                  "names": [*_ALL, "reviews/worksheet.json"]}
+    captured = _captured({"line_11_agi": agi, "line_12_standard_deduction": 30000}, items,
+                         sections={section: {"computed_tax_year": 2025, line: amount}},
+                         law_data=_CA_CREDIT_LAW)
+    issues = [issue for issue in material_evidence.filing_input_issues(captured) if "FTB 3514" in issue]
+    if message is None:
+        assert not issues
+    else:
+        assert any(message in issue for issue in issues)
+
+
+@pytest.mark.parametrize("variant,section,line", [("540", "california_540", "line_76"),
+                                                ("540NR", "california_540nr", "line_86")])
+def test_ca_family_credit_claim_lists_ftb_3514_attachment(variant, section, line):
+    computed = {"ca_standard_deduction": 5706} if variant == "540" else {
+        "allocation_review_current": True}
+    result = {"meta": {"tax_year": 2025, "ca_return_type": variant},
+              section: {"computed_tax_year": 2025, "ca_amount_owed": 0, line: 300, **computed}}
+    assert any("attach the completed FTB 3514" in item for item in FP.attachment_checklist(result))
+    result[section][line] = 0
+    assert not any("FTB 3514" in item for item in FP.attachment_checklist(result))
 
 
 _GIFT_REVIEW = "input.charitable_substantiation"

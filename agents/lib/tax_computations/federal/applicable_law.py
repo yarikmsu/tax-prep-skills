@@ -37,6 +37,10 @@ def _state_figures(result: dict, profile: dict, law: dict, year: int, status: st
         amt_key = "mfj" if status == "qss" else status
         fields.update({f"state.amt.exemption.{amt_key}", f"state.amt.phaseout_start.{amt_key}", "state.amt.tmt_rate",
                        "state.amt.phaseout_rate", "state.schedule_ca.fund_asset_minimum"})
+        for key in ("income_limit", "investment_income_limit"):
+            path = f"state.caleitc.{key}"
+            if cache._get_path(law, path) is not None:
+                fields.add(path)
         if profile.get("dependents") or result.get("dependents"):
             fields.add("state.dependent_exemption.amount")
         if (result.get("schedule_ca_itemized") or {}).get("use_itemized") is True:

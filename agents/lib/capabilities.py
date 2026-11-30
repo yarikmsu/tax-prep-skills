@@ -406,9 +406,9 @@ RULES: "tuple[Rule, ...]" = (
          "not for New York, New York City or California family credits. All listed lines are INPUTS "
          "that default to 0 and flow into the payments total, so leaving them "
          "0 for an eligible filer UNDERSTATES the refund by the whole of the "
-         "credit while every gate passes: the tie-out compares source "
+         "credit. The tie-out compares source "
          "documents against the return and a credit produces no source "
-         "document, so nothing downstream can notice. EACH LINE HAS ITS OWN "
+         "document. EACH LINE HAS ITS OWN "
          "FORM AND ITS OWN ELIGIBILITY TEST, and none of them is a copy of "
          "another: take line 27 from the covered year's EIC worksheet in the "
          "Form 1040 instructions (Pub 596), and each New York line from the "
@@ -1292,7 +1292,8 @@ def evaluate(profile: dict, extra_acknowledged: "set[str] | None" = None) -> Cap
             note = ("Federal EIC, CalEITC, Young Child Tax Credit and Foster Youth Tax Credit "
                     "are NOT computed. Work each covered-year eligibility worksheet separately; "
                     "a federal no does not rule out California's credits, including ITIN filers "
-                    "and the young-child credit with zero earned income.")
+                    "and the young-child credit with zero earned income. Record the reviewed "
+                    "FTB 3514 outcome as input.ca_family_credits when the filing gate requires it.")
         if ny_plan and rule.rule_id == "earned_income_credit":
             form = "Form 1040 line 27; IT-203 line 43 / IT-203-ATT refundable EIC and NYC EIC"
             note = ("EIC eligibility and source shares are not computed. Supply reviewed federal, "

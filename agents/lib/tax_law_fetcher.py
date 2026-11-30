@@ -469,6 +469,8 @@ def create_state_template(state: str, tax_year: "int | None" = None) -> dict:
             "brackets": [],  # [{"rate": 0.01, "min": 0, "max": 10412}, ...]
             "personal_exemption": {"amount": None},
             "dependent_exemption": {"amount": None},
+            # FTB 3514 Step 1 and Investment Income Worksheet 1.
+            "caleitc": {"income_limit": None, "investment_income_limit": None},
             # Required Form 540 table inputs, fetched for the covered year.
             # Published rows avoid assuming that the tax table is a schedule
             # evaluated at an inferred midpoint. Each row: min/max, tax by
@@ -1728,6 +1730,12 @@ def check_freshness(year: int, workspace: str = ".") -> dict:
     # required for the refundable excess-SDI credit — /tax-compute would later
     # hard-error with no refetch prompt. Flag the missing key explicitly.
     state_block = data.get("state")
+    if isinstance(state_block, dict) and _state_pin_code(state_block) == "CA":
+        for key in ("income_limit", "investment_income_limit"):
+            path = f"state.caleitc.{key}"
+            value = _get_path(data, path)
+            if (not _is_number(value) or value <= 0) and path not in null_fields:
+                null_fields.append(path)
     if (isinstance(state_block, dict)
             and state_block.get("name") == "California"
             and isinstance(data.get("tax_year"), int)
@@ -2302,7 +2310,7 @@ def _zero_is_a_figure(dotted: str) -> bool:
     of them is ever zero, so a federal zero is still the unfetched state
     wearing a number.
     """
-    return dotted.split(".", 1)[0] == "state"
+    return dotted.split(".", 1)[0] == "state" and not dotted.startswith("state.caleitc.")
 
 
 def _check_number(dotted: str, value, *, is_rate: "bool | None" = None,
