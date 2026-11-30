@@ -98,6 +98,17 @@ class CapabilityReport:
     limitations: "tuple[str, ...]"  # C2 manifest lines for result.json meta.limitations
 
 
+@dataclass(frozen=True)
+class Coverage:
+    state: str | None
+    tax_year: int
+    form: str | None
+    reviewed: bool | None
+    reviewed_years: tuple[int, ...]
+    residency: str | None
+    depth: str
+
+
 # The registry. Flags must exist in taxpayer_profile_template.json — the
 # /tax-setup interview is what sets them, so a rule keyed on a flag the
 # interview never asks is dead (the D1 lesson from expected_sources).
@@ -844,6 +855,40 @@ def _filing_state(profile: dict) -> "str | None":
     return "CA" if ca else "NY" if ny else _profile_state(profile)
 
 
+def _coverage_for_state(profile: dict, code: str | None) -> Coverage:
+    from agents.lib.tax_computations.state.registry import BY_CODE, BY_SECTION
+
+    year = profile.get("tax_year")
+    if type(year) is not int or not 2000 <= year <= 2099:
+        raise CapabilityError("tax_year must be a four-digit integer between 2000 and 2099")
+    filings = profile.get("state_filings") or {}
+    row = BY_CODE.get(code) if code is not None else None
+    if code == "CA" and filings.get("CA") is not None:
+        row = BY_SECTION["california_540nr"]
+    elif code == "NY" and filings.get("NY") is not None:
+        row = BY_SECTION["new_york_it203"]
+    if row is not None and row.reviewed_years is not None:
+        return Coverage(code, year, row.package_forms[0][1], year in row.reviewed_years,
+                        tuple(sorted(row.reviewed_years)), row.residency, row.depth)
+    no_tax = code in _NO_INCOME_TAX_STATES and (code != "TN" or _tn_hall_repealed(profile))
+    return Coverage(code, year, None, None, (), row.residency if row else None,
+                    "no_income_tax" if no_tax else "estimate_only")
+
+
+def coverage(profile: dict) -> Coverage:
+    """Report year-specific filing coverage for the validated filing plan."""
+    if not isinstance(profile, dict):
+        raise CapabilityError("taxpayer profile must be a JSON object")
+    return _coverage_for_state(profile, _filing_state(profile))
+
+
+def _unreviewed_form_note(report: Coverage) -> str:
+    from agents.lib.tax_computations.state.registry import format_form_years
+
+    return (f"{report.form} is unreviewed for TY{report.tax_year}. "
+            f"Reviewed form years are {format_form_years(report.reviewed_years)}.")
+
+
 # --- Residency -------------------------------------------------------------
 #
 # New York's statutory-residency test, and the ONLY state whose test this engine
@@ -959,6 +1004,8 @@ def _ny_statutory_resident(profile: dict) -> bool:
 
 
 def _state_note(profile: dict) -> str:
+    from agents.lib.tax_computations.state.registry import BY_CODE, BY_SECTION, format_form_years
+
     code = _filing_state(profile)
     if code is None:
         return "State: none configured — no state return computed."
@@ -972,7 +1019,8 @@ def _state_note(profile: dict) -> str:
     except ValueError as exc:
         raise CapabilityError(f"NY filing plan: {exc}") from None
     if ny_plan:
-        return ("State (NY): Form IT-203 computed in depth for TY2025 from reviewed source allocations, "
+        years = format_form_years(BY_SECTION["new_york_it203"].reviewed_years)
+        return (f"State (NY): Form IT-203 computed in depth for {years} from reviewed source allocations, "
                 "the all-source tax table/recapture and IT-196 deduction, and the four-decimal income percentage. "
                 "NYC part-year IT-360.1 uses resident-period income and prorated deductions. Credit and modification "
                 "worksheets are inputs. Other-state returns/credits, mixed spouses, MFS, IT-230 special ratios and IT-203 Yonkers tax remain manual. "
@@ -1017,13 +1065,15 @@ def _state_note(profile: dict) -> str:
             "sales or use tax is ASKED, never assumed to be zero. Part-year "
             "and nonresident returns require a separate declared IT-203 plan.")
     if code == "WA":
-        return ("State (WA): capital-gains excise computed in depth for TY2025 from confirmed LT classifications and worksheets. "
+        years = format_form_years(BY_CODE["WA"].reviewed_years)
+        return (f"State (WA): capital-gains excise computed in depth for {years} from confirmed LT classifications and worksheets. "
                 "No individual wage income tax. Short-term losses do not reduce the base. Separate spouses/RDPs, special federal gains and midyear domicile changes refuse. "
                 "Separate My DOR filing with federal copy; no required quarterly estimates. Federal extension alone does not extend WA filing.")
     if code == "NC":
+        years = format_form_years(BY_CODE["NC"].reviewed_years)
         return (
             "State (NC): Form D-400 computed in depth for a full-year resident "
-            "under the source-verified TY2025 D-401; other form years refuse. "
+            f"under the source-verified {years} D-401; other form years refuse. "
             "Includes Schedule S lines 1 and 17-21, independent NC Schedule A, "
             "the child deduction and D-400TC Part 1 from supplied inputs. "
             "Use tax is ASKED; D-422 interest and penalties are inputs. "
@@ -1219,6 +1269,12 @@ def evaluate(profile: dict, extra_acknowledged: "set[str] | None" = None) -> Cap
     except ValueError as exc:
         raise CapabilityError(f"CA filing plan: {exc}") from None
     state = "CA" if ca_plan else "NY" if ny_plan else _profile_state(profile)
+    filing_coverage = _coverage_for_state(profile, state)
+    if filing_coverage.reviewed is False:
+        _place(Finding(
+            "state_form_year_unreviewed", UNSUPPORTED, "State form year is unreviewed",
+            filing_coverage.form or "State return", _unreviewed_form_note(filing_coverage), acknowledged=False,
+        ))
     rental_plan = profile.get("rental_return")
     prior = profile.get("prior_year", {})
     if not isinstance(prior, dict):
@@ -1500,6 +1556,7 @@ def _main(argv: list) -> int:
                         help="comma-separated rule ids to acknowledge for this run "
                              "(in addition to profile acknowledged_limitations)")
     parser.add_argument("--json", action="store_true", help="emit JSON instead of markdown")
+    parser.add_argument("--coverage", action="store_true", help="display filing coverage during setup")
     args = parser.parse_args(argv)
 
     try:
@@ -1512,7 +1569,8 @@ def _main(argv: list) -> int:
         # — a workspace reads as less validated than it is — but the
         # declaration in `workspace.LOCKED_CLIS` is about who writes SHARED
         # state, and this writes it.
-        hold_workspace(workspace, "capabilities")
+        if not args.coverage:
+            hold_workspace(workspace, "capabilities")
         profile_path = _validate_subpath(
             (workspace / "taxpayer_profile.json").resolve(), workspace)
         if not profile_path.exists():
@@ -1527,6 +1585,22 @@ def _main(argv: list) -> int:
             profile = json.loads(raw)
         except json.JSONDecodeError as e:
             raise CapabilityError(f"taxpayer_profile.json is malformed: {redact(e)}")
+        if args.coverage:
+            from agents.lib.tax_computations.state.registry import format_form_years
+
+            selected = coverage(profile)
+            if args.json:
+                print(json.dumps(vars(selected), indent=2))
+            else:
+                fields = [selected.state or "State unspecified", f"TY{selected.tax_year}", selected.depth]
+                if selected.form:
+                    fields.extend((selected.form, selected.residency or ""))
+                if selected.reviewed is True:
+                    fields.append(f"Reviewed form years {format_form_years(selected.reviewed_years)}")
+                print(" · ".join(fields))
+                if selected.reviewed is False:
+                    print(_unreviewed_form_note(selected))
+            return 2 if selected.reviewed is False else 0
         # Captured before the evaluation, for the reason receipt.record's
         # docstring gives: the verdict is bound to the profile this gate read.
         extra = None

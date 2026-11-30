@@ -12,7 +12,7 @@ import math
 import re
 
 from agents.lib.tax_computations._shared import _normalize_filing_status
-from agents.lib.tax_computations.state.registry import reviewed_form_years
+from agents.lib.tax_computations.state.registry import format_form_years, reviewed_form_years
 
 
 _CA_540NR_REVIEWED_YEARS = reviewed_form_years("california_540nr")
@@ -45,7 +45,7 @@ _SCOPE_FACTS = (
 CA_NR_COMPONENT_LINES = (12, 41, 50, 51, 52, 53, 61, 73, 81, 82, 83, 84, 85, 86, 87,
                          91, 102, 120, 122, 123)
 CA_NR_NOTE = (
-    "Form540NR: reviewed TY2025 part-year return using actual source allocations, "
+    f"Form540NR: reviewed {format_form_years(_CA_540NR_REVIEWED_YEARS)} part-year return using actual source allocations, "
     "separate worldwide/California tax and AMT worksheets, and input-bound review. "
     "Residency, stock/business/capital-loss sourcing, conformity, deductions and credit "
     "eligibility require reviewed worksheets. Other-state returns, mixed joint periods, "
