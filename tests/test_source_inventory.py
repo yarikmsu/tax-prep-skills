@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,7 @@ def _source(ws: Path, path: str) -> Path:
     path = ws / "documents" / path
     path.parent.mkdir(parents=True, exist_ok=True)
     secure_path(path.parent)
-    write_secure(path, "synthetic source\n")
+    write_secure(path, f"synthetic source {path.name}\n")
     return path
 
 
@@ -28,6 +29,7 @@ def _readers(ws: Path) -> list[set[str]]:
     ]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="symlink creation requires a Windows privilege")
 def test_all_readers_share_supported_and_refused_paths(tmp_path, capsys):
     documents = ("Bank_1099.csv", "Broker.xlsx", "Fidelity_Tax_Summary.csv",
                  "Legacy.xls", "sub/Nested_1099.csv")
@@ -73,6 +75,34 @@ def test_nested_source_builds_a_ledger_and_ties_out(tmp_path):
     assert report.missing_records == report.phantom_files == ()
     assert not report.failed
     assert tie_out._source_outcomes(ledger, receipt.gate_inputs(tmp_path, "tie_out")) == ({}, ())
+
+
+def test_scanned_paths_survive_ledger_tie_out_and_receipt_on_the_host(tmp_path):
+    files = {"documents/W2_Acme.csv": ("W-2", {"wages": 123}),
+             "documents/sub/1099.csv": ("1099-INT", {"taxable_interest": 25})}
+    for name in files:
+        _source(tmp_path, name.removeprefix("documents/"))
+    for row in parse_utils.scan_workspace(str(tmp_path / "documents")):
+        form_type, boxes = files[row["file"]]
+        digest = hashlib.sha256(Path(row["path"]).read_bytes()).hexdigest()
+        record = _record(row["file"], digest=digest)
+        record.update(doc_id=Path(row["filename"]).stem, form_type=form_type, key_boxes=boxes)
+        parse_records.write_record(tmp_path, record)
+
+    ledger = tie_out.load_ledger(parse_records.build_ledger(tmp_path))
+    result = {"form_1040": {"line_1a_wages": 123, "line_2b_taxable_interest": 25}}
+    report = tie_out.evaluate(ledger, result, tie_out.list_document_files(tmp_path))
+    assert report.missing_records == report.phantom_files == ()
+    assert not report.failed
+    captured = receipt.gate_inputs(tmp_path, "tie_out")
+    assert receipt._entry_key("documents/sub/1099.csv") in captured
+    assert tie_out._source_outcomes(ledger, captured) == ({}, ())
+
+    if os.name == "nt":
+        # The former native-path string conversion is the Windows regression.
+        native_paths = [str(Path(name)) for name in files]
+        legacy = tie_out.evaluate(ledger, result, native_paths)
+        assert legacy.missing_records and legacy.phantom_files and legacy.failed
 
 
 @pytest.mark.parametrize("skipped", [False, True])

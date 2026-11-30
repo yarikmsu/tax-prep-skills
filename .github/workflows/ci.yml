@@ -131,8 +131,8 @@ jobs:
     # down. `run.sh` is the launcher every skill invokes, and its Windows venv
     # layout (`Scripts/` rather than `bin/`) had the same standing.
     #
-    # Scoped to those two modules rather than the whole suite: the rest assumes
-    # POSIX modes and would report a platform difference as a defect.
+    # Run the ACL, launcher and native source-path tests. The rest of the
+    # suite assumes POSIX modes.
     name: Tests (Windows, secure_fs and the launcher)
     runs-on: windows-latest
     steps:
@@ -147,7 +147,7 @@ jobs:
       - name: Install test tooling
         run: pip install -r requirements-test.txt
       - name: Run the cross-platform modules
-        run: python -m pytest tests/test_secure_fs.py tests/test_host_guard.py -v
+        run: python -m pytest tests/test_secure_fs.py tests/test_host_guard.py tests/test_source_inventory.py -v
 
   lint:
     name: Lint and types
