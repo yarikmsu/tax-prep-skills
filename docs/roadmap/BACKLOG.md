@@ -1183,7 +1183,10 @@ Trigger and range behavior is documented in
   a fuzz over small random files (a seed and file count in the PR) that no
   figure depends on the order of lots or purchases in the file, that allowed,
   deferred, permanent and unresolved amounts sum to the planned lots' losses,
-  and that adding a purchase never raises the allowed loss. Done when each
+  and that adding a purchase never raises the allowed loss for a fixed plan
+  without basis transfers. For a chain of sales, keep the sale-order result
+  and test the exception where an earlier purchase redirects a larger loss
+  into a later sale (Q24). Done when each
   rule turns its test red when reverted, and the cross-lot caveat, SKILL.md's
   "A lot the plan does not sell keeps the shares its own purchase bought"
   sentence and `test-invariants.md`'s `_hold_for_unsold_acquisitions` line
@@ -1487,6 +1490,7 @@ for the PR that carried them.
 | Q17 | AA133: a gift of $250 or more with no written acknowledgment? | Hold the final package until the acknowledgment is recorded or the gift is removed; drafts keep it with a banner, and nothing removes it automatically. Form 8283 joins the package for noncash gifts over $500. | 2026-11-18 |
 | Q18 | How is work ordered within California-first? | Filing quality, then after-tax outcome, then ease of use. A small planning fix whose value ends on a fixed date goes ahead of filing work that cannot be used before that date. | 2026-11-18 |
 | Q19 | AA121: should filed returns use the federal Tax Table rather than exact brackets? | Yes, at P2. Line 16 and the capital-gain worksheet's ordinary-tax lines follow the table the form requires; planning keeps exact brackets. | 2026-11-20 |
+| Q24 | AA127 step 4: what if an added purchase redirects a larger loss into a later sale and increases the allowed loss? | Use the sale-order result and document the exception. | 2026-11-29 |
 
 **Open, awaiting the owner.** Each is recorded rather than asked mid-flight, as
 above; the queue proceeds on the default shown until a ruling replaces it.
