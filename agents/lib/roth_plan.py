@@ -30,7 +30,7 @@ from agents.lib.tax_computations import (  # noqa: E402
     compute_se_tax, compute_taxable_ss,
 )
 from agents.lib.tax_computations.federal.irmaa import (  # noqa: E402
-    irmaa_status_key, irmaa_surcharge, read_irmaa_tiers,
+    irmaa_status_key, irmaa_surcharge, read_irmaa_tiers, validate_irmaa_enrollment,
 )
 
 SCHEMA = "roth-plan/v1"
@@ -184,17 +184,12 @@ def validate_plan(raw: dict, return_year: int) -> dict:
                     raise PlanError("MFS requires an explicit lived-apart-all-year answer")
             elif row[key] is not None:
                 raise PlanError("Non-MFS lived-apart answer must be null")
-        enrollees = _integer(row["medicare_enrollees_two_years_later"], 0, 2, "Medicare enrollee count")
-        if enrollees > 1 and row["filing_status"] != "MFJ":
-            raise PlanError("Two beneficiaries require a joint lookback return; model separate returns in separate plans")
-        months = row["medicare_months_two_years_later"]
-        if not isinstance(months, list) or len(months) != enrollees:
-            raise PlanError("Record enrollment months for each Medicare beneficiary")
-        for month in months:
-            _integer(month, 1, 12, "Medicare enrollment months")
-        if (type(row["medicare_parts_b_and_d_confirmed"]) is not bool
-                or (enrollees and row["medicare_parts_b_and_d_confirmed"] is not True)):
-            raise PlanError("The combined surcharge needs confirmed Part B and D enrollment")
+        try:
+            validate_irmaa_enrollment(row["filing_status"], row["medicare_enrollees_two_years_later"],
+                                      row["medicare_months_two_years_later"],
+                                      row["medicare_parts_b_and_d_confirmed"])
+        except ValueError as exc:
+            raise PlanError(str(exc)) from None
         ss = row["social_security_inputs"]
         if row["social_security"]:
             _obj(ss, {"tax_exempt_interest", "excluded_income_addbacks", "regular_worksheet_confirmed"}, "Social Security inputs")

@@ -59,6 +59,10 @@ from agents.lib.tax_computations import (  # noqa: E402
     compute_scenario,
 )
 from agents.lib.secure_fs import redact  # noqa: E402
+from agents.lib.tax_computations.federal.irmaa import (  # noqa: E402
+    validate_irmaa_enrollment,
+    validate_irmaa_premium_law,
+)
 from agents.lib.tax_computations.state.planning import price_state_points  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
     WorkspaceError,
@@ -79,7 +83,7 @@ class RothLadderError(Exception):
 class LadderRung:
     amount: float           # gross conversion modeled at this rung
     taxable_conversion: float  # taxable portion after Form 8606 pro-rata (== amount when no basis)
-    agi: float              # scenario AGI (== MAGI proxy)
+    agi: float              # scenario AGI
     taxable_income: float
     fed_tax_anchored: float  # line 24 + keystone marginal effect (ex-NIIT)
     niit_addon: float        # incremental NIIT vs the $0 rung
@@ -91,6 +95,8 @@ class LadderRung:
     state_local_cost: "float | None" = None
     combined_cost: "float | None" = None
     combined_marginal_rate: "float | None" = None
+    medicare_magi: float | None = None
+    medicare_premium_cost: float | None = None
 
 
 @dataclass(frozen=True)
@@ -118,7 +124,8 @@ class LadderReport:
     baseline_nii: float
     niit_threshold: "float | None"
     niit_modeled: bool       # False → no NIIT threshold in tax_law; surtax EXCLUDED
-    irmaa_modeled: bool      # False → no IRMAA tiers in tax_law; tiers NOT checked
+    irmaa_modeled: bool      # True when the premium-year tiers were checked
+    premium_year: int
     rungs: "list[LadderRung]"
     crossings: "list[ThresholdCrossing]"
     salt_cap_may_move: bool = True  # gates salt_phasedown_caveat
@@ -128,6 +135,9 @@ class LadderReport:
     schedule_a_held: "list[str]" = field(default_factory=list)
     state_effect: dict = field(default_factory=dict)
     ira_owner: "str | None" = None
+    irmaa_note: str | None = None
+    medicare_months: list[int] | None = None
+    marketplace_credit_warning: str | None = None
 
 
 def parse_sweep(max_amount, step) -> "list[float]":
@@ -256,12 +266,65 @@ def _resolve_basis(profile: dict, ira_basis, ira_value, ira_owner=None) -> "tupl
 def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
                  max_amount: float, step: float, name: str,
                  today: datetime.date,
-                 ira_basis=None, ira_value=None, ira_owner=None) -> LadderReport:
+                 ira_basis=None, ira_value=None, ira_owner=None,
+                 premium_law: dict | None = None,
+                 medicare_enrollees: int | None = None,
+                 medicare_months: list[int] | None = None,
+                 medicare_parts_b_and_d_confirmed: bool | None = None) -> LadderReport:
     from agents.lib.tax_computations.federal.rentals import rental_planning_block
     if rental_planning_block(profile, result):
         raise RothLadderError("Residential rental passive-loss limits and depreciation are not repriced by Roth ladders; recompute the return with revised inputs instead")
     filing_status = ((result.get("meta", {}) or {}).get("filing_status")
                      or profile.get("filing_status"))
+    premium_year = year + 2
+    enrollment_years = None
+    try:
+        if premium_law is not None:
+            validate_irmaa_premium_law(premium_law, premium_year)
+        if any(value is not None for value in (
+            medicare_enrollees, medicare_months, medicare_parts_b_and_d_confirmed,
+        )):
+            if medicare_enrollees == 0 and medicare_months is None:
+                medicare_months = []
+            confirmed = (False if medicare_parts_b_and_d_confirmed is None
+                         else medicare_parts_b_and_d_confirmed)
+            validate_irmaa_enrollment(filing_status, medicare_enrollees, medicare_months, confirmed)
+            enrollment_years = sum(medicare_months or []) / 12
+    except ValueError as exc:
+        raise RothLadderError(str(exc)) from None
+
+    flags = profile.get("flags") or {}
+    if not isinstance(flags, dict):
+        raise RothLadderError("Profile flags must be an object")
+    form = result.get("form_1040") or {}
+    lived_apart = profile.get("medicare_lived_apart_all_year")
+    irmaa_separate = _full_status_key(filing_status) == "mfs" and lived_apart is False
+    exempt_interest = None
+    irmaa_tiers = []
+    irmaa_note = None
+    residency = [label for flag, label in (
+        ("lives_abroad", "living abroad"),
+        ("bona_fide_territory_resident", "bona fide territory residency"),
+    ) if flags.get(flag) is True]
+    if residency:
+        irmaa_note = (f"The profile reports {' and '.join(residency)}. "
+                      "Medicare MAGI needs the excluded income addbacks.")
+    else:
+        exempt_interest = _num(form.get("line_2a_tax_exempt_interest"), "Form 1040 line 2a tax-exempt interest")
+        if exempt_interest < 0:
+            raise RothLadderError("Form 1040 line 2a tax-exempt interest must be nonnegative")
+        if premium_law is not None:
+            irmaa_tiers = _irmaa_tiers(premium_law, filing_status, lived_apart=lived_apart)
+        if not irmaa_tiers:
+            irmaa_note = (f"A complete table for this filing status is needed in `tax_law_{premium_year}.json`. "
+                          "Fetch the published premium-year figures when available.")
+    marketplace_warning = None
+    if flags.get("has_marketplace_insurance") is True:
+        marketplace_warning = (
+            "A conversion can raise Form 8962 household income. The worksheet includes tax-exempt "
+            "interest, untaxed Social Security and excluded foreign earned income in modified AGI. "
+            "The premium tax credit is not repriced, so the conversion cost can be higher.")
+
     rate_kwargs = _rate_kwargs(profile, tax_law, filing_status, result)
     base_inputs = extract_baseline_inputs(result)
     if base_inputs.get("social_security") is not None:
@@ -276,9 +339,6 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
 
     nii = _net_investment_income(base_inputs)
     niit_threshold, niit_rate = _niit_params(tax_law, filing_status)
-    lived_apart = profile.get("medicare_lived_apart_all_year")
-    irmaa_tiers = _irmaa_tiers(tax_law, filing_status, lived_apart=lived_apart)
-    irmaa_separate = _full_status_key(filing_status) == "mfs" and lived_apart is False
     cg_zero = rate_kwargs.get("cg_zero_limit")
     cg_fifteen = rate_kwargs.get("cg_fifteen_limit")
     preferential = (max(0.0, base_inputs.get("capital_gains", 0.0))
@@ -286,9 +346,6 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
                           max(0.0, base_inputs.get("ordinary_dividends", 0.0))))
 
     base_niit = compute_niit(base_out["agi"], nii, niit_threshold, rate=niit_rate)
-    base_irmaa_surcharge = _irmaa_surcharge(base_out["agi"], irmaa_tiers, separate=irmaa_separate, premium_year=year)
-    # IRMAA tiers already in effect at $0 are not "crossings"; only flag NEW tiers.
-    base_irmaa_idx = _irmaa_tiers_reached(base_out["agi"], irmaa_tiers, separate=irmaa_separate, premium_year=year)
 
     amounts = parse_sweep(max_amount, step)
     # When pro-rata is modeled, truncate the sweep at the IRA balance so every rung is an
@@ -307,11 +364,6 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
     seen_ltcg_0 = base_out["taxable_income"] > _ltcg_zero_ceiling
     seen_ltcg_15 = base_out["taxable_income"] > _ltcg_fifteen_ceiling
     seen_niit = (niit_threshold is not None and base_out["agi"] >= niit_threshold)
-    irmaa_crossed = base_irmaa_idx  # number of tiers already crossed at baseline
-    # Surcharge at the last-crossed tier (baseline tier at $0), so each crossing reports
-    # its INCREMENT over the previous tier, not over the $0 baseline (which would
-    # over-report every tier above the first when the crossings are read additively).
-    last_irmaa_surcharge = base_irmaa_surcharge
     prev_total = None
     prev_amount = None
 
@@ -329,6 +381,14 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
     scens, repriced, held_notes = reprice_outcomes(
         result, rate_kwargs, base_out["agi"], runs,
         [compute_scenario(i, d, **rate_kwargs) for i, d in runs])
+    base_irmaa_idx = (_irmaa_tiers_reached(
+        round(scens[0]["agi"] + exempt_interest, 2), irmaa_tiers,
+        separate=irmaa_separate, premium_year=premium_year) if exempt_interest is not None else 0)
+    # Crossings start above the zero-conversion rung's tier.
+    irmaa_crossed = base_irmaa_idx
+    base_irmaa_surcharge = (irmaa_tiers[base_irmaa_idx - 1]["annual_surcharge_per_person"]
+                           if base_irmaa_idx else 0.0)
+    last_irmaa_surcharge = base_irmaa_surcharge
 
     state_effect = price_state_points(
         result, tax_law, year, filing_status, base_inputs, base_out,
@@ -382,10 +442,18 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
 
         # IRMAA tiers — each new tier crossed by the conversion. est_annual_cost is the
         # INCREMENT over the previously-crossed tier so the crossings list sums correctly.
-        tiers_now = _irmaa_tiers_reached(scen["agi"], irmaa_tiers, separate=irmaa_separate, premium_year=year)
-        while tiers_now > irmaa_crossed:
+        medicare_magi = (round(scen["agi"] + exempt_interest, 2) if exempt_interest is not None else None)
+        tiers_now = (_irmaa_tiers_reached(
+            medicare_magi, irmaa_tiers, separate=irmaa_separate, premium_year=premium_year)
+            if medicare_magi is not None else 0)
+        medicare_cost = None
+        if irmaa_tiers and enrollment_years is not None:
+            annual = irmaa_tiers[tiers_now - 1]["annual_surcharge_per_person"] if tiers_now else 0.0
+            medicare_cost = round(_num((annual - base_irmaa_surcharge) * enrollment_years,
+                                       "Medicare premium cost"), 2)
+        while medicare_magi is not None and tiers_now > irmaa_crossed:
             tier = irmaa_tiers[irmaa_crossed]
-            at_least = year >= 2019 and irmaa_crossed == len(irmaa_tiers) - 1
+            at_least = premium_year >= 2019 and irmaa_crossed == len(irmaa_tiers) - 1
             irmaa_crossed += 1
             incremental = round(tier["annual_surcharge_per_person"] - last_irmaa_surcharge, 2)
             last_irmaa_surcharge = tier["annual_surcharge_per_person"]
@@ -394,7 +462,7 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
                 kind="irmaa",
                 label=(f"Medicare IRMAA surcharge tier (MAGI {'≥' if at_least else '>'} "
                        f"{_money(tier['magi_threshold'])})"),
-                at_amount=amt, magi=scen["agi"], est_annual_cost=incremental))
+                at_amount=amt, magi=medicare_magi, est_annual_cost=incremental))
 
         # When the sweep was truncated at the IRA balance (--max ran past B), flag the
         # final rung so the user sees the sweep stopped at their balance, not at --max.
@@ -415,7 +483,8 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
             fed_tax_anchored=fed_anchored, niit_addon=niit_addon, total_tax=total,
             cumulative_cost=round(total - line24, 2), marginal_rate=marginal, flags=flags,
             state_local_tax=state_tax, state_local_cost=state_cost,
-            combined_cost=combined_cost, combined_marginal_rate=combined_marginal))
+            combined_cost=combined_cost, combined_marginal_rate=combined_marginal,
+            medicare_magi=medicare_magi, medicare_premium_cost=medicare_cost))
         prev_total = total
         prev_amount = amt
 
@@ -428,13 +497,15 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
         basis_modeled=basis_modeled, ira_basis=basis, ira_value=value,
         baseline_nii=nii,
         niit_threshold=niit_threshold, niit_modeled=(niit_threshold is not None),
-        irmaa_modeled=bool(irmaa_tiers), rungs=rungs, crossings=crossings,
+        irmaa_modeled=bool(irmaa_tiers), premium_year=premium_year, rungs=rungs, crossings=crossings,
         salt_cap_may_move=(not repriced and salt_cap_may_move(
             result, tax_law, year, filing_status, base_out["agi"], priced)),
         medical_floor_may_move=(not repriced and medical_floor_may_move(
             result, base_out["agi"], priced)),
         schedule_a_repriced=repriced, schedule_a_held=held_notes, state_effect=state_effect,
-        ira_owner=ira_owner or ("primary" if basis_modeled else None))
+        ira_owner=ira_owner or ("primary" if basis_modeled else None),
+        irmaa_note=irmaa_note, medicare_months=None if medicare_months is None else list(medicare_months),
+        marketplace_credit_warning=marketplace_warning)
 
 
 def _report_to_dict(r: LadderReport) -> dict:
@@ -445,6 +516,9 @@ def _report_to_dict(r: LadderReport) -> dict:
         "ira_value": r.ira_value, "ira_owner": r.ira_owner, "baseline_nii": r.baseline_nii,
         "niit_threshold": r.niit_threshold,
         "niit_modeled": r.niit_modeled, "irmaa_modeled": r.irmaa_modeled,
+        "premium_year": r.premium_year, "irmaa_note": r.irmaa_note,
+        "medicare_months": r.medicare_months,
+        "marketplace_credit_warning": r.marketplace_credit_warning,
         "rungs": [vars(x) for x in r.rungs],
         "crossings": [vars(x) for x in r.crossings],
         "salt_cap_may_move": r.salt_cap_may_move,
@@ -487,33 +561,33 @@ def render_markdown(r: LadderReport) -> str:
                   "`--ira-basis` and `--ira-value` (or set individual opening basis and provide "
                   "`--ira-value`) to apply the Form 8606 pro-rata rule.", ""]
 
-    # Loud, unmissable banners when a threshold concern could not be checked — a $0
-    # NIIT column or "none tripped" must never be read as "no impact" when the truth
-    # is "no data". An empty IRMAA list is a legitimate not-on-Medicare state, so its
-    # note is informational; a missing NIIT threshold indicates incomplete tax_law.
     if not r.niit_modeled:
         lines += [f"> **⚠ NIIT NOT MODELED** — no `federal.niit.threshold` in "
                   f"`tax_law_{r.tax_year}.json`. The 3.8% surtax is **excluded from every "
                   "rung** below; a conversion may incur NIIT this ladder does not show. "
                   "Run `/tax-setup` to fetch it.", ""]
     if not r.irmaa_modeled:
-        lines += ["> **IRMAA not modeled** — no `federal.irmaa.tiers` populated in "
-                  f"`tax_law_{r.tax_year}.json`, so Medicare premium-surcharge tiers were "
-                  "**not checked**. Run `/tax-setup` to fetch them, or ignore if not on "
-                  "Medicare.", ""]
+        lines += [f"> **IRMAA not modeled for premium year {r.premium_year}.** {r.irmaa_note}", ""]
+    elif r.medicare_months is None:
+        lines += ["> **Medicare premium cost needs enrollment information.** The ladder shows "
+                  "tier crossings and annual surcharge changes per beneficiary.", ""]
+    if r.marketplace_credit_warning is not None:
+        lines += [f"> **Marketplace coverage.** {r.marketplace_credit_warning}", ""]
 
     tx_hdr = " Taxable convert |" if r.basis_modeled else ""
     tx_sep = "---:|" if r.basis_modeled else ""
     lines += ["## Ladder", "",
-              f"| Convert |{tx_hdr} Taxable income | Fed tax | NIIT add | Federal total | Federal cost | Federal marginal rate | Flags |",
-              f"|---:|{tx_sep}---:|---:|---:|---:|---:|---:|---|"]
+              f"| Convert |{tx_hdr} Taxable income | Fed tax | NIIT add | Federal total | Federal cost | "
+              f"Federal marginal rate | Medicare MAGI | Medicare premium cost (premium year {r.premium_year}) | Flags |",
+              f"|---:|{tx_sep}---:|---:|---:|---:|---:|---:|---:|---:|---|"]
     for rung in r.rungs:
         tx_cell = f" {_money(rung.taxable_conversion)} |" if r.basis_modeled else ""
         lines.append(
             f"| {_money(rung.amount)} |{tx_cell} {_money(rung.taxable_income)} | "
             f"{_money(rung.fed_tax_anchored)} | {_money(rung.niit_addon)} | "
             f"{_money(rung.total_tax)} | {_money(rung.cumulative_cost)} | "
-            f"{_pct(rung.marginal_rate)} | {', '.join(rung.flags) or '—'} |")
+            f"{_pct(rung.marginal_rate)} | {_money(rung.medicare_magi)} | "
+            f"{_money(rung.medicare_premium_cost)} | {', '.join(rung.flags) or '—'} |")
     lines.append("")
 
     if r.state_effect.get("modeled"):
@@ -541,6 +615,8 @@ def render_markdown(r: LadderReport) -> str:
     else:
         for c in r.crossings:
             cost = "" if c.est_annual_cost is None else f" — est. +{_money(c.est_annual_cost)}/yr"
+            if cost and c.kind == "irmaa":
+                cost += " per beneficiary"
             lines.append(f"- **At {_money(c.at_amount)} converted** (MAGI {_money(c.magi)}): "
                          f"{c.label}{cost}.")
     lines.append("")
@@ -551,16 +627,16 @@ def render_markdown(r: LadderReport) -> str:
               "treated as taxable. Basis is aggregated across all traditional/SEP/SIMPLE "
               "IRAs (per IRS rules) and is per-individual — a couple each converting needs "
               "separate runs.",
-              "- MAGI is approximated as AGI; tax-exempt-interest / foreign-EI add-backs "
-              "are not modeled.",
+              f"- Medicare MAGI adds Form 1040 line 2a tax-exempt interest to each rung's "
+              f"AGI and uses the {r.premium_year} premium-year table.",
               "- NIIT add-on uses baseline net investment income held fixed (a conversion "
               "is not itself investment income). NII = interest + ordinary dividends + net "
               "long-term gains; net **short-term** gains (routed to ordinary income by the "
               "toolkit) are not added back, so baseline NII may be understated if you have "
               "large short-term gains.",
-              "- IRMAA is a Medicare **premium** surcharge (2-year lookback), not income "
-              "tax — shown as a flagged side cost, never added to the tax total. Surcharge "
-              "is per beneficiary; double it if both spouses are on Medicare.",
+              "- Medicare premium cost is the change in Part B and Part D surcharges "
+              "from the zero-conversion rung for the entered enrollment months. Federal "
+              "and combined income-tax costs are shown separately.",
               "- Marginal-rate column already reflects LTCG bracket bumping (the QDCG "
               "worksheet stacks the conversion under preferential income).",
               "- HOH/QSS use the unmarried Medicare table. MFS requires an explicit "
@@ -588,6 +664,13 @@ def render_markdown(r: LadderReport) -> str:
 
 def _main(argv: list) -> int:
     import argparse
+
+    def months_arg(raw: str) -> list[int]:
+        try:
+            return [int(part) for part in raw.split(",")]
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError("use one comma-separated whole month count per enrollee") from exc
+
     parser = argparse.ArgumentParser(prog="agents.lib.roth_ladder")
     parser.add_argument("--result", required=True, help="path to result.json")
     add_workspace_argument(parser)
@@ -603,6 +686,12 @@ def _main(argv: list) -> int:
     parser.add_argument("--ira-value", default=None,
                         help="total beginning-of-year traditional/SEP/SIMPLE IRA balance; "
                              "required to apply Form 8606 pro-rata")
+    parser.add_argument("--medicare-enrollees", type=int, choices=(0, 1, 2),
+                        help="beneficiaries in the premium year, with two allowed on a joint return")
+    parser.add_argument("--medicare-months", type=months_arg,
+                        help="premium-year enrollment months per beneficiary, comma-separated")
+    parser.add_argument("--medicare-parts-b-and-d-confirmed", action="store_true", default=None,
+                        help="confirm both Part B and Part D for the entered months")
     parser.add_argument("--json", action="store_true", help="emit JSON instead of markdown")
     parser.add_argument("--no-save", action="store_true",
                         help="do not write scenarios/<name>.json")
@@ -618,6 +707,11 @@ def _main(argv: list) -> int:
         profile = _read_json(workspace / "taxpayer_profile.json")
         tax_law_path = workspace / f"tax_law_{year}.json"
         tax_law = _read_json(tax_law_path) if tax_law_path.exists() else {}
+        premium_path = _resolve_under(f"tax_law_{year + 2}.json", workspace)
+        try:
+            premium_law = _read_json(premium_path) if premium_path.exists() else None
+        except OSError:
+            raise RothLadderError("Could not read the premium-year law cache") from None
 
         name = _validate_name(args.name)
         amounts = parse_sweep(args.max, args.step)  # validate early
@@ -631,7 +725,11 @@ def _main(argv: list) -> int:
     try:
         report = build_ladder(result, profile, tax_law, year, max_amount=amounts[-1],
                               step=_coerce_numeric(args.step, default=5000), name=name,
-                              today=today, ira_basis=args.ira_basis, ira_value=args.ira_value, ira_owner=args.ira_owner)
+                              today=today, ira_basis=args.ira_basis, ira_value=args.ira_value,
+                              ira_owner=args.ira_owner, premium_law=premium_law,
+                              medicare_enrollees=args.medicare_enrollees,
+                              medicare_months=args.medicare_months,
+                              medicare_parts_b_and_d_confirmed=args.medicare_parts_b_and_d_confirmed)
     except (RothLadderError, ScenarioError, ProjectionError, ValueError) as e:
         print(f"ERROR: {redact(e)}", file=sys.stderr)
         return 1
