@@ -397,6 +397,8 @@ Rules:
   | 1099-NEC box 1 (TY2025) / box 1a (TY2026, already includes 1b/1d) / reviewed 1099-MISC business box 3 and boxes 5/6 / 1099-K box 1a (business/gig) | `self_employment_gross` (AT-LEAST tie: Schedule C gross receipts may exceed it via cash income, but never fall below; EXACT to the receipt-level books when both a 1099-NEC and a business 1099-K are present, see [source reconciliation](references/source-reconciliation.md)) |
   | Form 1099-K box 1a and personal receipts | Record the original gross in `form_1099k_box_1a` and the reviewed personal portion in `personal_1099k`. For a business return, follow the [personal-routing evidence](references/source-reconciliation.md#business-forms-1099-nec-and-1099-k). |
   | 1099-SA box 1 | `hsa_distributions` |
+  | 1099-Q box 1 | `qtp_gross_distribution` → reconcile to each student's Form 8863 QTP workpaper |
+  | 1099-Q box 2 | `qtp_earnings` → reconcile to the same workpaper, including a signed final-year loss |
   | W-2 box 12 code W | `hsa_contributions` (payroll: employer + cafeteria-plan employee) |
   | 5498-SA box 2 | `hsa_contributions` — **ONLY the portion NOT already on a W-2 box 12-W** (direct personal contributions). A 5498-SA that merely restates payroll contributions is `"skipped": "duplicates W-2 box 12-W"` — recording both double-counts the same dollars and false-fails the tie-out |
   | 1099-MISC nonbusiness box 3 / box 8 substitute payments | `miscellaneous_other_income` → checked non-benefit Schedule1 workpaper, then actual Form1040 line8 |

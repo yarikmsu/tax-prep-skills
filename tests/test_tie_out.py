@@ -119,6 +119,69 @@ def test_negative_amount_rejected_for_unsigned_category():
         _ledger(_record(key_boxes={"wages": -5.0}))
 
 
+def _qtp_case(gross=5300, earnings=950, *, on_return=True):
+    ledger = _ledger(_record(doc_id="qtp", file="documents/1099-Q.pdf", form_type="1099-Q",
+                             key_boxes={"qtp_gross_distribution": gross, "qtp_earnings": earnings}))
+    row = T.compute_qtp_coordination(
+        qtp_qualified_expenses=8300, credit_qualified_expenses=8300, tax_free_assistance=3100,
+        credit=None, credit_expenses_allocated=0, aotc_eligible=True, qtp_distributions=[{
+            "doc_id": "qtp", "use": "postsecondary", "box_1": gross, "box_2": earnings,
+            "box_3": gross - earnings, "recipient": "beneficiary", "recipient_on_return": on_return,
+        }])
+    return ledger, {"meta": {"tax_year": 2025}, "form_8863": {"students": [dict(row, student_id="student-1")]},
+                    "form_1040": {"line_8_schedule1_other": 0}}
+
+
+def test_qtp_ledger_evidence_requires_the_student_workpaper():
+    ledger, result = _qtp_case(on_return=False)
+    files = [ledger[0].file]
+    assert not T.evaluate(ledger, result, files).failed
+    result.pop("form_8863")
+    report = T.evaluate(ledger, result, files)
+    assert report.failed
+    assert any("each Form 1099-Q needs a coordinated Form 8863 student row" in problem
+               for problem in report.missing_result_targets)
+
+
+def test_qtp_rejects_an_amount_that_differs_from_the_ledger_by_a_cent():
+    ledger, result = _qtp_case(on_return=False)
+    _, changed_result = _qtp_case(earnings=950.01, on_return=False)
+    result["form_8863"] = changed_result["form_8863"]
+    report = T.evaluate(ledger, result, [ledger[0].file])
+    assert report.failed
+    assert any("boxes 1 and 2" in problem for problem in report.missing_result_targets)
+
+
+def test_qtp_earnings_reach_schedule1_once():
+    ledger, result = _qtp_case()
+    result["schedule_1_other_income"] = {"remaining_income": 10, "remaining_income_confirmed": True}
+    with pytest.raises(ValueError, match="excluding taxable QTP earnings"):
+        T.derive_schedule1_other_workpaper(ledger, result, {})
+    result["schedule_1_other_income"]["qtp_earnings_excluded_from_remaining"] = True
+    workpaper = T.derive_schedule1_other_workpaper(ledger, result, {})
+    assert workpaper["qtp_taxable_earnings"] == 17.92
+    assert workpaper["total"] == 27.92
+    result["schedule_1_other_income"] = workpaper
+    result["form_1040"]["line_8_schedule1_other"] = 27.92
+    assert not T.evaluate(ledger, result, [ledger[0].file]).failed
+    result["form_1040"]["line_8_schedule1_other"] = 10
+    assert T.evaluate(ledger, result, [ledger[0].file]).failed
+
+
+def test_qtp_final_year_loss_ties_as_a_signed_ledger_amount():
+    ledger, result = _qtp_case(earnings=-50)
+    assert not T.evaluate(ledger, result, [ledger[0].file]).failed
+
+
+def test_ca_qtp_over_distribution_requires_the_3805p_capability_flag():
+    ledger, result = _qtp_case(gross=9000)
+    profile = {"address": {"state": "CA"}, "flags": {"ca_has_other_taxes": False}}
+    report = T.evaluate(ledger, result, [ledger[0].file], profile=profile)
+    assert any("FTB 3805P review" in problem for problem in report.missing_result_targets)
+    profile["flags"]["ca_has_other_taxes"] = True
+    assert not T._qtp_checks(ledger, result, profile)
+
+
 def test_nan_amount_rejected():
     with pytest.raises(T.TieOutError, match="finite"):
         _ledger(_record(key_boxes={"wages": float("nan")}))
