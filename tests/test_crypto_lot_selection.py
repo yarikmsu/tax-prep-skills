@@ -188,6 +188,7 @@ def test_tie_out_reads_the_actual_profile_answer(tmp_path, capsys, answer):
 
 def test_skipped_interview_never_answers_fifo_for_a_later_crypto_import():
     profile = json.loads((REPO / 'agents/templates/taxpayer_profile_template.json').read_text())
+    profile['tax_year'] = 2025
     assert profile['flags']['has_crypto_specific_identification'] is None
     profile['flags']['has_crypto'] = True
     assert any(f.rule_id == 'unanswered_crypto_lot_selection'
