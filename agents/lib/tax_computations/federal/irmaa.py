@@ -38,9 +38,10 @@ def validate_irmaa_premium_law(premium_law: dict, premium_year: int) -> None:
 
 def validate_irmaa_enrollment(filing_status: str, enrollees, months, parts_confirmed) -> None:
     """Validate month counts for the combined Part B and Part D surcharge."""
+    status = _normalize_filing_status(filing_status)
     if type(enrollees) is not int or not 0 <= enrollees <= 2:
         raise ValueError("Medicare enrollee count is outside its documented integer range")
-    if enrollees > 1 and _normalize_filing_status(filing_status) != "MFJ":
+    if enrollees > 1 and status != "MFJ":
         raise ValueError("Two beneficiaries require a joint lookback return; model separate returns in separate plans")
     if not isinstance(months, list) or len(months) != enrollees:
         raise ValueError("Record enrollment months for each Medicare beneficiary")

@@ -727,6 +727,13 @@ def test_explicit_zero_medicare_enrollees_prices_zero_premium_cost():
     assert all(rung.medicare_premium_cost == 0 for rung in report.rungs)
 
 
+def test_zero_medicare_enrollees_still_require_a_valid_filing_status():
+    from agents.lib.tax_computations.federal.irmaa import validate_irmaa_enrollment
+
+    with pytest.raises(ValueError, match="filing.?status"):
+        validate_irmaa_enrollment("invalid", 0, [], False)
+
+
 def test_cli_year_mismatch_errors(tmp_path):
     ws = _ws(tmp_path)
     p = _cli(["--result", "result.json", "--workspace", str(ws), "--year", "2025"], REPO)
