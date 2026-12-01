@@ -38,7 +38,8 @@ class StateSection:
     statement was populated (`yoy_diff._section_present`).
     `package_forms` are the (result section, title) pairs `/tax-generate`'s
     filing package assembles after the federal forms, in order; empty for a
-    state that files no return.
+    state that files no return. `software_section` describes the typical
+    software area for this row's main form.
     """
     code: str
     section: str
@@ -48,6 +49,7 @@ class StateSection:
     package_forms: "tuple[tuple[str, str], ...]" = ()
     regime: str = "graduated_income"
     variant: str | None = None
+    software_section: str | None = None
 
 
 # In DETECTION order: `projection._detect_prior_state` takes the first section
@@ -55,6 +57,7 @@ class StateSection:
 STATE_SECTIONS: "tuple[StateSection, ...]" = (
     StateSection(
         code="CA", section="california_540",
+        software_section="California return / Resident income tax",
         package_forms=(
             ("california_540", "California Form 540"),
             ("schedule_ca_itemized", "California Schedule CA (540)"),
@@ -78,6 +81,7 @@ STATE_SECTIONS: "tuple[StateSection, ...]" = (
     ),
     StateSection(
         code="NY", section="new_york_it201",
+        software_section="New York return / Resident income tax",
         package_forms=(("new_york_it201", "New York Form IT-201"),),
         # Line 72's box 17 withholding lands before IT-201 is computed, so it
         # proves nothing; line 34's standard deduction has a floor for every
@@ -98,6 +102,7 @@ STATE_SECTIONS: "tuple[StateSection, ...]" = (
     ),
     StateSection(
         code="NC", section="north_carolina_d400",
+        software_section="North Carolina return / Individual income tax",
         package_forms=(("north_carolina_d400", "North Carolina Form D-400"),),
         evidence_fields=("line_15_nc_tax", "line_14_nc_taxable_income",
                          "line_12b", "line_11_deduction"),
@@ -111,6 +116,7 @@ STATE_SECTIONS: "tuple[StateSection, ...]" = (
 
 STATE_SECTIONS += (StateSection(
     code="WA", section="washington_ltcg_excise", regime="capital_gains_excise",
+    software_section="Washington return / Capital gains excise tax",
     evidence_fields=("computed_tax_year",),
     mover_fields=(("State excise taxable gain", "washington_ltcg_excise.taxable_wa_gain"),
                   ("State excise total tax", "washington_ltcg_excise.total_tax")),
@@ -119,6 +125,7 @@ STATE_SECTIONS += (StateSection(
 
 STATE_SECTIONS += (StateSection(
     code="NY", section="new_york_it203", variant="IT203",
+    software_section="New York return / Nonresident or part-year income tax",
     evidence_fields=("computed_tax_year", "line_33_deduction"),
     mover_fields=(("State taxable income", "new_york_it203.line_37_taxable_income"),
                   ("State allocated tax", "new_york_it203.line_50_state_tax"),
@@ -129,6 +136,7 @@ STATE_SECTIONS += (StateSection(
 
 STATE_SECTIONS += (StateSection(
     code="CA", section="california_540nr", variant="540NR",
+    software_section="California return / Nonresident or part-year income tax",
     evidence_fields=("computed_tax_year",),
     mover_fields=(("State taxable income", "california_540nr.line_35"),
                   ("State total tax", "california_540nr.line_74"),

@@ -798,8 +798,6 @@ _SOFTWARE_SECTIONS = {
     "179": "Federal income / Rental property depreciation",
     "858": "Federal income / Rental passive losses",
     "other_forms_withholding": "Federal payments / Other withholding",
-    "california_540": "California return / Resident income tax",
-    "california_540nr": "California return / Nonresident or part-year income tax",
     "schedule_ca_itemized": "California return / Deductions and adjustments",
     "california_540nr.schedule_ca": "California return / Allocation of income and deductions",
     "california_540nr.schedule_p": "California return / Alternative minimum tax",
@@ -807,10 +805,7 @@ _SOFTWARE_SECTIONS = {
     "california_540nr.ftb_3804_cr": "California return / Pass-through entity tax credit",
     "schedule_e_rentals.california": "California return / Rental passive losses",
     "ftb_3885a": "California return / Rental property depreciation",
-    "new_york_it201": "New York return / Resident income tax",
-    "new_york_it203": "New York return / Nonresident or part-year income tax",
-    "north_carolina_d400": "North Carolina return / Individual income tax",
-    "washington_ltcg_excise": "Washington return / Capital gains excise tax",
+    **{row.section: row.software_section for row in STATE_SECTIONS if row.software_section is not None},
 }
 
 
