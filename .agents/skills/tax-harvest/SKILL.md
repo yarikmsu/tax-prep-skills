@@ -294,8 +294,8 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
      year's federal carryforward and how much loss it defers to replacement basis,
      permanently disallows or leaves unresolved. The saved `effects` also records
      baseline and post-harvest carryforwards, by term and in total. When taxable
-     income may be below $0 after the harvest, or the return gives only a capped
-     Form 1040 line 7, the report marks the carryforwards as lower bounds. When
+     income may be below $0 after the harvest, or the return gives only a Form 1040
+     line 7 loss at the cap, the report marks the carryforwards as lower bounds. When
      taxable income may be below $0, or Schedule D has no short- and long-term
      detail, the report gives only the total added, not a split by term.
    - **Schedule D after harvest** — baseline vs. post-harvest net ST/LT.

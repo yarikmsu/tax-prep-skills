@@ -1010,23 +1010,26 @@ def _baseline_capital_gains(result: dict) -> 'tuple[float, float, GainsSource]':
     Falls back gracefully when Schedule D detail is absent: treats line 16, or
     else line 7, as net LT (matches scenario.py extract_baseline_inputs). The
     source tells the carryover worksheet that the split by term is unknown, and
-    that line 7 holds a loss already capped by Schedule D line 21. A zero
-    baseline has nothing to split, so it counts as known by term.
+    that line 7 may hold a loss already capped by Schedule D line 21. A zero
+    line 16 or line 7 is no split either: offsetting terms also net to zero.
     """
     sd = result.get("schedule_d")
     if isinstance(sd, dict):
-        net_st = _num(((sd.get("part_i_short_term") or {})
-                       .get("line_7_net_short_term") or 0), "net_st")
-        net_lt = _num(((sd.get("part_ii_long_term") or {})
-                       .get("line_15_net_long_term") or 0), "net_lt")
-        if net_st or net_lt:
+        raw_st = (sd.get("part_i_short_term") or {}).get("line_7_net_short_term")
+        raw_lt = (sd.get("part_ii_long_term") or {}).get("line_15_net_long_term")
+        if (raw_st is None) != (raw_lt is None):
+            # One term read as 0 would move the other's loss into the carryover.
+            raise LossHarvestError("Schedule D records only one of line 7 and line 15; "
+                                   "record both terms, or neither")
+        net_st = _num(raw_st or 0, "net_st")
+        net_lt = _num(raw_lt or 0, "net_lt")
+        combined = _num(sd.get("line_16_combined") or 0, "line_16_combined")
+        if net_st or net_lt or (raw_st is not None and not combined):
             return net_st, net_lt, "by_term"
         # No detail — fall through to combined
-        combined = _num(sd.get("line_16_combined") or 0, "line_16_combined")
-        return 0.0, combined, "line_16" if combined else "by_term"
-    line_7 = _num(((result.get("form_1040") or {})
-                   .get("line_7_capital_gain") or 0), "line_7")
-    return 0.0, line_7, "line_7" if line_7 else "by_term"
+        return 0.0, combined, "line_16"
+    return 0.0, _num(((result.get("form_1040") or {})
+                      .get("line_7_capital_gain") or 0), "line_7"), "line_7"
 
 
 # --------------------------------------------------------------------------
@@ -1044,7 +1047,7 @@ class CarryforwardEffects(TypedDict):
     after: CapitalLossByTerm
     added: CapitalLossByTerm
     lower_bound: bool
-    floor_may_bind: bool
+    lower_bound_reasons: list[str]  # "taxable_income", "line_7_capped"
     gains_source: GainsSource
 
 
@@ -1071,7 +1074,10 @@ def _taxable_income_may_be_negative(result: dict, harvested_loss_deduction: floa
     agi, deductions = f.get("line_11_agi"), f.get("line_14_total_deductions")
     if agi is None or deductions is None:
         return True
-    return_taxable = _num(agi, "line_11_agi") - _num(deductions, "line_14_total_deductions")
+    deductions = _num(deductions, "line_14_total_deductions")
+    if deductions < _num(f.get("line_12_standard_deduction") or 0, "line_12"):
+        return True  # Line 14 includes line 12: the template's 0 was never derived.
+    return_taxable = _num(agi, "line_11_agi") - deductions
     return return_taxable + harvested_taxable - base_taxable < 0
 
 
@@ -1092,13 +1098,15 @@ def _carryforward_effects(base: 'tuple[float, float]', after: 'tuple[float, floa
         return {"short_term": st if split else None, "long_term": lt if split else None,
                 "total": round(st + lt, 2)}
 
-    added_split = by_term and not floor_may_bind
-    capped_line_7 = source == "line_7" and sum(base) < 0
+    reasons = ["taxable_income"] if floor_may_bind else []
+    if source == "line_7" and sum(base) <= -loss_cap:
+        reasons.append("line_7_capped")  # The real Schedule D loss may be larger.
     return {"baseline": carry(base_st, base_lt, by_term),
             "after": carry(after_st, after_lt, by_term),
-            "added": carry(round(after_st - base_st, 2), round(after_lt - base_lt, 2), added_split),
-            "lower_bound": floor_may_bind or capped_line_7,
-            "floor_may_bind": floor_may_bind, "gains_source": source}
+            "added": carry(round(after_st - base_st, 2), round(after_lt - base_lt, 2),
+                           by_term and not floor_may_bind),
+            "lower_bound": bool(reasons), "lower_bound_reasons": reasons,
+            "gains_source": source}
 
 
 @dataclass(frozen=True)
@@ -1993,14 +2001,15 @@ def render_markdown(r: HarvestReport) -> str:
               f"| Wash-sale loss permanently disallowed | {_money(basis['permanent'])} |",
               f"| Wash-sale loss with unresolved replacement basis | {_money(basis['unresolved'])} |",
               ""]
-    if carryforward["floor_may_bind"]:
+    reasons = carryforward["lower_bound_reasons"]
+    if "taxable_income" in reasons:
         lines += ["Taxable income may be below $0 after the harvest, and the IRS worksheet then "
                   "uses less of the capital-loss deduction. The carryforward figures are lower "
                   "bounds, and the carryforward added is not split by term.", ""]
-    if carryforward["gains_source"] != "by_term":
+    if carryforward["gains_source"] != "by_term" and carryforward["after"]["total"] > 0:
         lines += ["The return has no Schedule D short- and long-term detail, so the "
                   "carryforward is not split by term.", ""]
-    if carryforward["gains_source"] == "line_7" and r.baseline_net_st_gain + r.baseline_net_lt_gain < 0:
+    if "line_7_capped" in reasons:
         lines += ["Form 1040 line 7 caps a net capital loss, so the carryforward figures "
                   "are lower bounds.", ""]
 

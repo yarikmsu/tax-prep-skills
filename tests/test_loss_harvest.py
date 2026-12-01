@@ -1463,7 +1463,7 @@ def test_harvest_separates_existing_carryover_from_this_years_effects():
         "baseline": {"short_term": 7000, "long_term": 0, "total": 7000},
         "after": {"short_term": 9500, "long_term": 3750, "total": 13250},
         "added": {"short_term": 2500, "long_term": 3750, "total": 6250},
-        "lower_bound": False, "floor_may_bind": False, "gains_source": "by_term",
+        "lower_bound": False, "lower_bound_reasons": [], "gains_source": "by_term",
     }
     assert report.capital_loss_carryforward == 13250
     md = lh.render_markdown(report)
@@ -1501,9 +1501,10 @@ def test_carryforward_flags_a_negative_return_taxable_income():
     assert "carryforward figures are lower bounds" in lh.render_markdown(report)
 
 
-def test_carryforward_flags_a_return_without_line_14():
-    report = _carryover_build(_by_term(-10000, 0), -3000, deductions=None)
-    assert report.effects["carryforward"]["lower_bound"] is True
+@pytest.mark.parametrize("deductions", [None, 0])  # Absent, or the template's underived 0.
+def test_carryforward_flags_a_return_without_line_14(deductions):
+    report = _carryover_build(_by_term(-10000, 0), -3000, deductions=deductions)
+    assert report.effects["carryforward"]["lower_bound_reasons"] == ["taxable_income"]
 
 
 def test_carryforward_has_no_bound_without_a_capital_loss():
@@ -1522,7 +1523,7 @@ def test_carryforward_has_no_term_split_without_schedule_d_detail():
         "baseline": {"short_term": None, "long_term": None, "total": 17000},
         "after": {"short_term": None, "long_term": None, "total": 23250},
         "added": {"short_term": None, "long_term": None, "total": 6250},
-        "lower_bound": False, "floor_may_bind": False, "gains_source": "line_16",
+        "lower_bound": False, "lower_bound_reasons": [], "gains_source": "line_16",
     }
     md = lh.render_markdown(report)
     assert "not split by term" in md
@@ -1534,7 +1535,39 @@ def test_carryforward_from_a_capped_line_7_is_a_lower_bound():
     carryforward = report.effects["carryforward"]
     assert carryforward["lower_bound"] is True
     assert carryforward["after"] == {"short_term": None, "long_term": None, "total": 6250}
-    assert "Form 1040 line 7" in lh.render_markdown(report)
+    assert carryforward["lower_bound_reasons"] == ["line_7_capped"]
+    assert "Form 1040 line 7 caps" in lh.render_markdown(report)
+
+
+def test_an_uncapped_line_7_loss_is_not_a_lower_bound():
+    report = _carryover_build(None, -2000)
+    carryforward = report.effects["carryforward"]
+    assert carryforward["lower_bound"] is False
+    assert carryforward["after"] == {"short_term": None, "long_term": None, "total": 5250}
+    assert "lower bounds" not in lh.render_markdown(report)
+
+
+def test_no_term_note_without_a_carryforward():
+    report = _carryover_build(None, 20000, agi=278000)
+    assert report.effects["carryforward"]["after"]["total"] == 0
+    assert "not split by term" not in lh.render_markdown(report)
+
+
+@pytest.mark.parametrize("schedule_d, line_7", [({"line_16_combined": 0}, 0), (None, 0)])
+def test_a_zero_combined_baseline_is_not_split_by_term(schedule_d, line_7):
+    # ST +10,000 and LT -10,000 also net to zero, so the split stays unknown.
+    report = _carryover_build(schedule_d, line_7)
+    carryforward = report.effects["carryforward"]
+    assert carryforward["added"] == {"short_term": None, "long_term": None, "total": 3250}
+    assert "not split by term" in lh.render_markdown(report)
+
+
+@pytest.mark.parametrize("part", ["part_i_short_term", "part_ii_long_term"])
+def test_schedule_d_with_one_term_is_refused(part):
+    schedule_d = _by_term(-10000, 0)
+    del schedule_d[part]
+    with pytest.raises(lh.LossHarvestError, match="line 7 and line 15"):
+        _carryover_build(schedule_d, -3000)
 
 
 # --------------------------------------------------------------------------
