@@ -1096,11 +1096,83 @@ def _unmapped_field_error():
                      "re-export with searchable text or use a local OCR copy.")
 
 
+def _pdf_font_names_unique(page, chars: list[dict], tick) -> bool:
+    """Prove that printed font names give the decoder's resource partition."""
+    from pdfminer.pdfinterp import LITERAL_FORM
+    from pdfminer.pdftypes import PDFObjRef, PDFStream
+    from pdfplumber.page import fix_fontname_bytes
+
+    def loaded(value):
+        # Layout has resolved resources it used. Leave unresolved resources to
+        # the normal interpreter instead of opening extra objects to optimize.
+        if isinstance(value, PDFObjRef):
+            entry = value.doc._cached_objs.get(value.objid) if value.doc else None
+            return entry[0] if entry is not None else None
+        return value
+
+    cached_fonts = page.pdf.rsrcmgr._cached_fonts
+    pending = [page.page_obj.resources]
+    seen: set[int] = set()
+    named: dict[str, object] = {}
+    direct_fonts = 0
+    has_form = False
+    while pending:
+        tick()
+        resources = loaded(pending.pop())
+        if not isinstance(resources, dict):
+            return False
+        if id(resources) in seen:
+            continue
+        seen.add(id(resources))
+        fonts = loaded(resources.get("Font", {}))
+        objects = loaded(resources.get("XObject", {}))
+        if not isinstance(fonts, dict) or not isinstance(objects, dict):
+            return False
+        for spec in fonts.values():
+            tick()
+            if not isinstance(spec, PDFObjRef):
+                direct_fonts += 1
+                continue
+            font = cached_fonts.get(spec.objid)
+            if font is None:
+                return False
+            name = font.fontname
+            if isinstance(name, bytes):
+                name = fix_fontname_bytes(name)
+            if not isinstance(name, str) or named.setdefault(name, font) is not font:
+                return False
+        for spec in objects.values():
+            tick()
+            stream = loaded(spec)
+            if not isinstance(stream, PDFStream):
+                return False
+            if stream.get("Subtype") is LITERAL_FORM and "BBox" in stream:
+                has_form = True
+                if form_resources := stream.get("Resources"):
+                    pending.append(form_resources)
+    if has_form and direct_fonts:
+        # A form can instantiate the same direct definition on each use,
+        # including when it inherits an outer resource dictionary.
+        return False
+
+    observed_direct: set[str] = set()
+    for char in chars:
+        tick()
+        name = char.get("fontname")
+        if not isinstance(name, str) or name == "unknown":
+            return False
+        if name not in named:
+            observed_direct.add(name)
+    # Without forms each direct definition creates one font. Require a
+    # distinct observed name for each, apart from all cached font names.
+    return len(observed_direct) == direct_fonts
+
+
 def _font_resource_chars(page, tick):
     """Classification copies retaining the decoder's actual font identity.
 
     pdfplumber exposes a font name, which multiple resources can share. Replay
-    only pages with unknowns through its own device, tagging LTChars while the
+    ambiguous pages with unknowns through its own device, tagging LTChars while the
     font object is available. Source page objects and returned words stay intact.
     Keep fonts alive during replay, including uncached inline form resources,
     so object identities cannot be recycled between forms.
@@ -1146,7 +1218,7 @@ def _safe_pdf_page(page, tick):
     """
     tick()
     chars = page.chars
-    if any(_UNMAPPED_GLYPH.fullmatch(c["text"]) for c in chars):
+    if any(_UNMAPPED_GLYPH.fullmatch(c["text"]) for c in chars) and not _pdf_font_names_unique(page, chars, tick):
         chars = _font_resource_chars(page, tick)
     _refuse_unreadable_identifier(chars, tick)
     hidden = _overlaid_digits(page.chars, tick)
