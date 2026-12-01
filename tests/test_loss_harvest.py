@@ -844,8 +844,37 @@ def test_wash_sale_basis_plan_separates_taxable_and_ira_replacements():
     assert ira["basis_increase"] == 0 and ira["permanent_loss"] == 100
     assert all(a["complete"] for a in lot.wash_sale_adjustments)
     assert h == before
-    assert "replacement basis plan" in lh.render_markdown(r)
+    md = lh.render_markdown(r)
+    assert "replacement basis plan" in md
+    assert "| Wash-sale loss deferred into replacement basis | $150 |" in md
+    assert "| Wash-sale loss permanently disallowed | $100 |" in md
+    assert r.effects["replacement_basis"] == {
+        "deferred": 150, "permanent": 100, "unresolved": 0,
+    }
     assert lh._report_to_dict(r)["lots"][0]["wash_sale_adjustments"]
+
+
+def test_replacement_effects_only_count_scheduled_sales():
+    report = _build()
+    assert report.effects["replacement_basis"] == {
+        "deferred": 0, "permanent": 0, "unresolved": 750,
+    }
+    assert "| Wash-sale loss with unresolved replacement basis | $750 |" in (
+        lh.render_markdown(report))
+
+    holdings = _holdings_with(
+        lots=[{"id": "blocked", "ticker": "ABC", "account": "Broker",
+               "acquired": "2024-01-01", "quantity": 10,
+               "cost_basis": 1000, "current_value": 500, "tax_advantaged": False}],
+        txns=[{"ticker": "ABC", "date": "2026-12-01", "quantity": 10,
+               "account": "Broker", "account_type": "taxable", "cost_basis": 600}])
+    blocked = _build(holdings=holdings)
+    assert blocked.wash_sale_blocked_loss == 500
+    assert blocked.eligible_lot_ids == []
+    assert blocked.effects["replacement_basis"] == {
+        "deferred": 0, "permanent": 0, "unresolved": 0,
+    }
+    assert "blocked (not sold by this plan)" in lh.render_markdown(blocked)
 
 
 def test_basis_plan_consumes_replacement_shares_once_across_lots():
@@ -1377,6 +1406,8 @@ def test_build_harvest_loss_exceeds_gains_triggers_3k_cap_and_carryforward():
     # Net loss 10000: $3000 used against ordinary, $7000 carries forward
     assert r.capital_loss_used_against_ordinary == 3000
     assert r.capital_loss_carryforward == 7000
+    assert r.effects["carryforward"]["after"] == {
+        "short_term": 0, "long_term": 7000, "total": 7000}
 
 
 def test_build_harvest_mfs_uses_1500_loss_cap():
@@ -1398,6 +1429,145 @@ def test_build_harvest_mfs_uses_1500_loss_cap():
     r = lh.build_harvest(res, profile, law, h, 2026, name="mfs-cap", today=TODAY)
     assert r.capital_loss_used_against_ordinary == 1500
     assert r.capital_loss_carryforward == 8500
+    assert r.effects["carryforward"]["after"] == {
+        "short_term": 0, "long_term": 8500, "total": 8500}
+
+
+def _carryover_build(schedule_d, line_7, *, agi=255000, deductions=30000, standard=30000):
+    res = _load("result.json")
+    res["form_1040"]["line_7_capital_gain"] = line_7
+    res["form_1040"]["line_11_agi"] = agi
+    res["form_1040"]["line_12_standard_deduction"] = standard
+    if deductions is not None:
+        res["form_1040"]["line_14_total_deductions"] = deductions
+    if schedule_d is None:
+        del res["schedule_d"]
+    else:
+        res["schedule_d"] = schedule_d
+    return lh.build_harvest(
+        res, _load("taxpayer_profile.json"), _load("tax_law_2026.json"),
+        _load("holdings.json"), 2026, name="carryforward", today=TODAY)
+
+
+def _by_term(short_term, long_term):
+    return {"part_i_short_term": {"line_7_net_short_term": short_term},
+            "part_ii_long_term": {"line_15_net_long_term": long_term},
+            "line_16_combined": short_term + long_term}
+
+
+def test_harvest_separates_existing_carryover_from_this_years_effects():
+    report = _carryover_build(_by_term(-10000, 0), -3000)
+    effects = lh._report_to_dict(report)["effects"]
+    assert effects["current_year"] == {"federal": 0, "state": 0, "total": 0}
+    assert effects["carryforward"] == {
+        "baseline": {"short_term": 7000, "long_term": 0, "total": 7000},
+        "after": {"short_term": 9500, "long_term": 3750, "total": 13250},
+        "added": {"short_term": 2500, "long_term": 3750, "total": 6250},
+        "lower_bound": False, "lower_bound_reasons": [], "gains_source": "by_term",
+    }
+    assert report.capital_loss_carryforward == 13250
+    md = lh.render_markdown(report)
+    assert "| **Total savings this year** | **$0** |" in md
+    assert "| Capital-loss deduction (Schedule D line 21) | $3,000 | $3,000 |" in md
+    assert "| Capital-loss carryforward added | $6,250 |" in md
+    assert "| Short-term capital-loss carryforward added | $2,500 |" in md
+    assert "| Long-term capital-loss carryforward added | $3,750 |" in md
+    assert "lower bounds" not in md
+
+
+def test_carryforward_flags_taxable_income_floored_only_after_harvest():
+    # The keystone's taxable income is 2,000 before the harvest and floors at 0
+    # after it (true -1,000), so the worksheet uses less than the 3,000 cap.
+    report = _carryover_build(_by_term(2000, 0), 2000, agi=260000,
+                              deductions=258000, standard=258000)
+    carryforward = report.effects["carryforward"]
+    assert carryforward["lower_bound"] is True
+    assert carryforward["after"] == {"short_term": 0, "long_term": 1250, "total": 1250}
+    # The floor can move the deduction between terms, so only the total is a bound.
+    assert carryforward["added"] == {"short_term": None, "long_term": None, "total": 1250}
+    md = lh.render_markdown(report)
+    assert "carryforward figures are lower bounds" in md
+    assert "| Capital-loss carryforward added | $1,250 |" in md
+    assert "Short-term capital-loss carryforward added" not in md
+
+
+def test_carryforward_flags_a_negative_return_taxable_income():
+    # The keystone omits line-10 adjustments, so its taxable income stays
+    # positive while the return's line 11 less line 14 is below zero.
+    report = _carryover_build(_by_term(-10000, 0), -3000, deductions=258000)
+    carryforward = report.effects["carryforward"]
+    assert carryforward["lower_bound"] is True
+    assert carryforward["added"] == {"short_term": None, "long_term": None, "total": 6250}
+    assert "carryforward figures are lower bounds" in lh.render_markdown(report)
+
+
+@pytest.mark.parametrize("deductions", [None, 0])  # Absent, or the template's underived 0.
+def test_carryforward_flags_a_return_without_line_14(deductions):
+    report = _carryover_build(_by_term(-10000, 0), -3000, deductions=deductions)
+    assert report.effects["carryforward"]["lower_bound_reasons"] == ["taxable_income"]
+
+
+def test_carryforward_has_no_bound_without_a_capital_loss():
+    report = _carryover_build(_by_term(20000, 0), 20000, agi=278000,
+                              deductions=None, standard=300000)
+    carryforward = report.effects["carryforward"]
+    assert carryforward["lower_bound"] is False
+    assert carryforward["after"] == {"short_term": 0, "long_term": 0, "total": 0}
+    assert "lower bounds" not in lh.render_markdown(report)
+
+
+def test_carryforward_has_no_term_split_without_schedule_d_detail():
+    report = _carryover_build({"line_16_combined": -20000}, -3000)
+    carryforward = report.effects["carryforward"]
+    assert carryforward == {
+        "baseline": {"short_term": None, "long_term": None, "total": 17000},
+        "after": {"short_term": None, "long_term": None, "total": 23250},
+        "added": {"short_term": None, "long_term": None, "total": 6250},
+        "lower_bound": False, "lower_bound_reasons": [], "gains_source": "line_16",
+    }
+    md = lh.render_markdown(report)
+    assert "not split by term" in md
+    assert "Short-term capital-loss carryforward added" not in md
+
+
+def test_carryforward_from_a_capped_line_7_is_a_lower_bound():
+    report = _carryover_build(None, -3000)
+    carryforward = report.effects["carryforward"]
+    assert carryforward["lower_bound"] is True
+    assert carryforward["after"] == {"short_term": None, "long_term": None, "total": 6250}
+    assert carryforward["lower_bound_reasons"] == ["line_7_capped"]
+    assert "Form 1040 line 7 caps" in lh.render_markdown(report)
+
+
+def test_an_uncapped_line_7_loss_is_not_a_lower_bound():
+    report = _carryover_build(None, -2000)
+    carryforward = report.effects["carryforward"]
+    assert carryforward["lower_bound"] is False
+    assert carryforward["after"] == {"short_term": None, "long_term": None, "total": 5250}
+    assert "lower bounds" not in lh.render_markdown(report)
+
+
+def test_no_term_note_without_a_carryforward():
+    report = _carryover_build(None, 20000, agi=278000)
+    assert report.effects["carryforward"]["after"]["total"] == 0
+    assert "not split by term" not in lh.render_markdown(report)
+
+
+@pytest.mark.parametrize("schedule_d, line_7", [({"line_16_combined": 0}, 0), (None, 0)])
+def test_a_zero_combined_baseline_is_not_split_by_term(schedule_d, line_7):
+    # ST +10,000 and LT -10,000 also net to zero, so the split stays unknown.
+    report = _carryover_build(schedule_d, line_7)
+    carryforward = report.effects["carryforward"]
+    assert carryforward["added"] == {"short_term": None, "long_term": None, "total": 3250}
+    assert "not split by term" in lh.render_markdown(report)
+
+
+@pytest.mark.parametrize("part", ["part_i_short_term", "part_ii_long_term"])
+def test_schedule_d_with_one_term_is_refused(part):
+    schedule_d = _by_term(-10000, 0)
+    del schedule_d[part]
+    with pytest.raises(lh.LossHarvestError, match="line 7 and line 15"):
+        _carryover_build(schedule_d, -3000)
 
 
 # --------------------------------------------------------------------------
@@ -2711,7 +2881,7 @@ def test_the_basis_plan_names_the_replacement_ticker():
     holdings = _cross_ticker_holdings()
     holdings["wash_sale_classifications"] = [_review_pair("VTSAX", "VTI", "identical")]
     md = lh.render_markdown(_build(holdings=holdings))
-    assert "| Sold lot | Replacement ticker |" in md
+    assert "| Losing lot | Replacement ticker |" in md
     assert any(line.startswith("| fund | VTI | 2026-12-01 |") for line in md.splitlines())
 
 

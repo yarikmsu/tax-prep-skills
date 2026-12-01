@@ -1266,6 +1266,30 @@ def net_capital_gains(net_st: float, net_lt: float) -> "tuple[float, float]":
     return combined, 0.0  # short-term loss absorbed by long-term gain → surviving gain is LT
 
 
+def capital_loss_carryover(
+    net_short_term: float, net_long_term: float, loss_limit: float, taxable_income: float,
+) -> tuple[float, float]:
+    """Return positive (short-term, long-term) Schedule D loss carryovers.
+
+    Follows the IRS Capital Loss Carryover Worksheet, lines 1–13. Its line 1
+    accepts taxable income before the Form 1040 line 15 floor.
+    https://www.irs.gov/instructions/i1040sd
+    """
+    if not all(math.isfinite(value) for value in (
+        net_short_term, net_long_term, loss_limit, taxable_income,
+    )) or loss_limit < 0:
+        raise ValueError("Capital loss carryover requires finite inputs and a nonnegative loss limit")
+
+    schedule_d_loss = max(0.0, -(net_short_term + net_long_term))
+    deduction = min(loss_limit, schedule_d_loss)  # Worksheet line 2.
+    used = min(deduction, max(0.0, taxable_income + deduction))  # Line 4.
+    short_loss = max(0.0, -net_short_term)  # Line 5.
+    long_loss = max(0.0, -net_long_term)  # Line 9.
+    short_carryover = max(0.0, short_loss - (used + max(0.0, net_long_term)))
+    long_carryover = max(0.0, long_loss - (max(0.0, net_short_term) + max(0.0, used - short_loss)))
+    return round(short_carryover, 2), round(long_carryover, 2)
+
+
 _QBI_MINIMUM_FROM = 2026  # §70105 minimum QBI deduction, OBBBA — TY2026+
 
 # §199A(b)(3)(B) / (e)(2) phase-in range — the band above the threshold over

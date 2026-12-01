@@ -20,6 +20,7 @@ from tests.skill_text import skill_text  # noqa: E402
 from tests.engine_tree import engine_files, engine_relpath  # noqa: E402
 from agents.lib.tax_law_fetcher import create_empty_tax_law  # noqa: E402
 from agents.lib.tax_computations import (
+    capital_loss_carryover,
     qdcg_worksheet_applies,
     _coerce_numeric,
     compute_bracket_tax,
@@ -73,6 +74,30 @@ from agents.lib.tax_computations import (
     prior_year_agi_threshold,
     prior_year_prong,
 )
+
+@pytest.mark.parametrize("short_term,long_term,limit,taxable,expected", [
+    (-12500, -3750, 3000, 30000, (9500, 3750)),  # Deduction uses ST first.
+    (-1000, -5000, 3000, 30000, (0, 3000)),    # The remaining $2,000 uses LT.
+    (2000, -7000, 3000, 30000, (0, 2000)),      # ST gain and deduction use LT.
+    (-8000, 0, 3000, -2000, (7000, 0)),        # Worksheet line 4 is only $1,000.
+    (-5000, 0, 1500, 30000, (3500, 0)),        # MFS uses the caller's limit.
+    (-5000, 2000, 3000, -5000, (3000, 0)),     # LT gain offsets ST; line 4 is zero.
+    (-5000, 5000, 3000, 30000, (0, 0)),        # Gains use the whole loss.
+])
+def test_capital_loss_carryover_worksheet(short_term, long_term, limit, taxable, expected):
+    assert capital_loss_carryover(short_term, long_term, limit, taxable) == expected
+
+
+@pytest.mark.parametrize("inputs", [
+    (float("nan"), 0, 3000, 0),
+    (0, float("inf"), 3000, 0),
+    (0, 0, -1, 0),
+    (0, 0, 3000, float("-inf")),
+])
+def test_capital_loss_carryover_refuses_invalid_inputs(inputs):
+    with pytest.raises(ValueError):
+        capital_loss_carryover(*inputs)
+
 
 # TY2025 MFJ Brackets (OBBBA)
 MFJ_BRACKETS_2025 = [
