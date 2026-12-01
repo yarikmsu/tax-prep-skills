@@ -184,10 +184,11 @@ If any of checks 1-5 fails: print warnings and ask "Proceed with PDF generation 
 sh agents/lib/run.sh -m agents.lib.finalize
 ```
 
-Finalization holds the workspace lock while it reruns the capabilities,
-derived-lines and tie-out gates. It writes the summary with `pdf_render.py`
-and writes the filing package from the same checked `result.json`. Both
-PDFs record its SHA-256 and are secured before publication.
+Finalization holds the workspace lock while it reruns the capabilities
+(Step 0.7), derived-lines (Step 12.6) and tie-out (Step 12.7) gates from
+`/tax-compute`. It writes the summary with `pdf_render.py` and writes the
+filing package from the same checked `result.json`. Both PDFs record its
+SHA-256 and are secured before publication.
 
 The summary opens with **Scope & Limitations**. It includes a saved
 year-over-year report when its title years and current-year totals match.
