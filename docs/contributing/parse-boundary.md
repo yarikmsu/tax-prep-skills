@@ -446,3 +446,41 @@ and the same corpus sizes, the candidate had 2,273 fewer detections in L
 (5,746 versus 8,019) and zero new detections in L or S. S had 2,376 on both
 sides. The candidate changed 464 Note flag cells in I and added no other cell
 changes. There were 950 grouped-amount losses on each side.
+
+#### AA110 PDF decoder sweep
+
+List the source URLs with `--list-sources`, then place the listed blank forms
+and public teaching exports in a local directory. The sweep opens the files
+locally and reports refusal counts and one-based page numbers. The optional
+baseline comes from `git archive <ref> agents requirements.txt` unpacked into
+a separate directory. The sweep compares internal digests of masked output and
+reports the pages that changed.
+
+```sh
+sh agents/lib/run.sh -m scripts.sweep_pdf_decoding --list-sources
+sh agents/lib/run.sh -m scripts.sweep_pdf_decoding /path/to/local/pdfs
+sh agents/lib/run.sh -m scripts.sweep_pdf_decoding /path/to/local/pdfs --baseline /path/to/unpacked-archive
+```
+
+Step 2 measured main at `ad4ab7e1` on 225 pages across 15 PDFs. The IH
+teaching example came from the 18-page `IHexpforms.pdf` export linked by Utah
+State's sample return archive. The four extraction routes (text, words, identity
+words and tables) refused the same pages in every mode. The punctuation mode
+removes symbols as well as punctuation. Each digit mode removes that digit
+wherever it occurs.
+
+| Decoder failure | Refused pages per route |
+|-----------------|------------------------:|
+| None | 0 |
+| Symbols | 0 |
+| Punctuation | 54 |
+| Digit 0 | 48 |
+| Digit 1 | 47 |
+| Digit 2 | 11 |
+| Digit 3 | 2 |
+| Digit 4 | 2 |
+| Digit 5 | 1 |
+| Digit 6 | 1 |
+| Digit 7 | 1 |
+| Digit 8 | 1 |
+| Digit 9 | 1 |
