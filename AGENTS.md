@@ -279,9 +279,8 @@ never the code. One read site: `workspace.resolve_workspace`.
 - `documents/` — source tax documents; place files here for parsing
 - `summaries/` — per-document parsed data, markdown
 - `holdings.json` — optional brokerage lots for `tax-harvest`
-- `reviews/` — persisted `tax-review` workpapers (`{year}-review.md`) and findings
-  (`{year}-findings.json`), owner-only via `secure_fs`, the directory included.
-  Archived at cutover.
+- `reviews/` — `{year}-review.md` and `{year}-findings.json`, owner-only with their
+  directory via `secure_fs`. Archived at cutover.
 - `scenarios/` — derived planning artifacts; never mutated elsewhere
 - `tax_calendar_<year>.ics` — RFC 5545 calendar of the year's deadlines
 - `.tax-workspace.{lock,abandoned}` — the RUN lock, and what an interrupted
