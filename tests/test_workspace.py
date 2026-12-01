@@ -534,7 +534,7 @@ class TestEveryWriterOfSharedStateTakesTheLock:
     def test_the_set_is_not_empty_and_names_the_pipeline(self):
         assert len(W.LOCKED_CLIS) >= 8
         for name in ("tax_law_fetcher", "return_builder", "tie_out",
-                     "parse_records", "capabilities", "archive"):
+                     "parse_records", "capabilities", "finalize", "archive"):
             assert name in W.LOCKED_CLIS, name
 
     def test_every_writer_of_the_RECEIPT_is_in_the_set(self):
