@@ -16,7 +16,7 @@ import sys
 import time
 import zipfile
 from hashlib import sha256
-from itertools import accumulate, combinations
+from itertools import accumulate, combinations, product
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
@@ -1024,6 +1024,37 @@ def _unreadable_field_candidates(chars: list[dict], unknown: set[int], protected
     return list(found.values()), markings
 
 
+def _needs_overlay_probe(chars: list[dict], tick) -> bool:
+    """Can any reading of the level glyphs cross a label's letters?
+
+    Markings change text only. An overlay can hide a rotated run on its own;
+    on level pages it needs a digit or delimiter to cross a label letter.
+    Index every nonletter as a possible digit or delimiter. Disjoint strips
+    rule out a crossing in every marking. Retain full probes if even an index
+    of all possible label letters could exhaust the normal overlap budget.
+    """
+    letters: set[tuple[int, int]] = set()
+    nonletters: set[tuple[int, int]] = set()
+    entries = 0
+    for char in chars:
+        tick()
+        if abs(_angle(char)) > _LEVEL or not all(
+                math.isfinite(char[key]) for key in ("x0", "x1", "top", "bottom")):
+            return True
+        own, opposite = (letters, nonletters) if char["text"].isalpha() else (nonletters, letters)
+        horizontal = _strip_span(char["x0"], char["x1"])
+        vertical = _strip_span(char["top"], char["bottom"])
+        entries += len(horizontal) * len(vertical)
+        if entries > MAX_OVERLAY_INDEX_ENTRIES:
+            return True
+        for cell in product(horizontal, vertical):
+            tick()
+            if cell in opposite:
+                return True
+            own.add(cell)
+    return False
+
+
 def _refuse_unreadable_field(chars: list[dict], unknown: set[int], tick) -> None:
     from pdfplumber.utils import extract_words
 
@@ -1032,6 +1063,9 @@ def _refuse_unreadable_field(chars: list[dict], unknown: set[int], tick) -> None
     candidates, markings = _unreadable_field_candidates(chars, unknown, protected, tick)
     if not candidates:
         return
+    candidate_unknown = {id(c) for group in candidates for c in group} & unknown
+    positions = [i for i, c in enumerate(chars) if id(c) in candidate_unknown]
+    probe_overlay = len(markings) == 1 or _needs_overlay_probe(chars, tick)
     # A mark stands in as a space, as the candidates were read: a digit in its
     # place would join a readable neighbour to the field and hide its shape.
     for marks in markings:
@@ -1039,13 +1073,12 @@ def _refuse_unreadable_field(chars: list[dict], unknown: set[int], tick) -> None
                   else " " if id(c) in marks else "0"} for c in chars]
         # Stand-ins classify only; they never become known positional runs.
         textual = _readable_identifier_glyphs(extract_words(probe, return_chars=True), tick, positional=False)
-        reached = {id(c) for c, replacement in zip(chars, probe) if id(replacement) in textual}
-        if any(reached & {id(c) for c in group} & unknown for group in candidates):
+        if any(id(probe[i]) in textual for i in positions):
             _unmapped_field_error()
-        hidden = _overlaid_digits(probe, tick)
-        crossed = {id(c) for c, replacement in zip(chars, probe) if id(replacement) in hidden}
-        if any(crossed & {id(c) for c in group} & unknown for group in candidates):
-            _unmapped_field_error()
+        if probe_overlay:
+            hidden = _overlaid_digits(probe, tick)
+            if any(id(probe[i]) in hidden for i in positions):
+                _unmapped_field_error()
     # The original positional rules decide ownership. Extra targets cannot
     # fill a label or change its meaning, and carry opaque markers rather
     # than guessed digits. Their source words cease to be column barriers.
