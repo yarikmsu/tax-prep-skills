@@ -12,7 +12,8 @@ from tests.test_unreadable_identifier_fields import ROUTES
 @pytest.mark.parametrize("layout", ["beside", "below"])
 @pytest.mark.parametrize("digit", [0, 4, 8])
 @pytest.mark.parametrize("in_forms", [False, True], ids=["page resources", "direct form resources"])
-def test_same_named_font_resources_can_give_one_cid_mixed_roles(tmp_path, route, layout, digit, in_forms):
+def test_same_named_font_resources_can_give_one_cid_mixed_roles(
+        tmp_path, monkeypatch, route, layout, digit, in_forms):
     import pdfplumber
 
     digits = "".join(("912", "34", "5678"))
@@ -26,12 +27,24 @@ def test_same_named_font_resources_can_give_one_cid_mixed_roles(tmp_path, route,
         chars = document.pages[0].chars
         unreadable = [c for c in chars if c["text"].startswith("(cid:")]
         assert len(unreadable) == 3 and len({(c["fontname"], c["text"]) for c in unreadable}) == 1
-        assert len(document.pages[0].page_obj.resources["Font"]) == 2
+        # Form-only collisions must reach the form dictionaries. The page
+        # itself exposes just one font name in that case.
+        assert len(document.pages[0].page_obj.resources["Font"]) == (1 if in_forms else 2)
         classified = P._font_resource_chars(document.pages[0], lambda: None)
         assert len({c["_font_resource"] for c in classified}) == (len(items) if in_forms else 2)
+    replay = P._font_resource_chars
+    replays = 0
+
+    def count(page, tick):
+        nonlocal replays
+        replays += 1
+        return replay(page, tick)
+
+    monkeypatch.setattr(P, "_font_resource_chars", count)
     with pytest.raises(ValueError, match="unmapped font") as error:
         _read(route, path, tmp_path)
     assert "(cid:" not in str(error.value) and digits not in str(error.value)
+    assert replays == 1
 
 
 def test_font_resource_classification_copies_keep_source_objects_and_check_the_deadline(tmp_path):

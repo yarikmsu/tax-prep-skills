@@ -239,9 +239,11 @@ An unknown glyph is a possible digit at every width: proportional figures and
 mixed horizontal scaling invalidate the former width exclusion. Each unknown
 glyph kind is local to the decoder's actual font resource, not its printed font
 name: two resources can share both a name and a CID while the occurrences play
-different roles. Pages with unknowns are replayed through the pinned PDF device
-for classification copies carrying that identity; source objects and returned
-words retain their original fields. The replay checks the extraction deadline.
+different roles. When the page and its forms establish unique decoder font
+names, the initial extraction already has that partition. Other pages with
+unknowns are replayed through the pinned PDF device for classification copies
+carrying resource identity. Source objects and returned words retain their
+original fields. The resource inspection and replay check the extraction deadline.
 Each unknown kind in a group that could hold an identifier also gets a separator
 reading. Combinations of kinds are included, such as unmapped dashes
 plus a final period; neither reading withdraws the other. Choices leaving fewer
