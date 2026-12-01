@@ -245,3 +245,79 @@ def test_module_entrypoint_uses_the_workspace_environment(workspace):
     assert json.loads(process.stdout)["findings"] == []
     assert not process.stderr
     assert not _store(workspace).exists()
+
+
+_REVIEW_SKILL = Path(__file__).resolve().parents[1] / ".agents" / "skills" / "tax-review"
+
+
+@pytest.fixture
+def review_text():
+    return (
+        (_REVIEW_SKILL / "SKILL.md").read_text(encoding="utf-8"),
+        (_REVIEW_SKILL / "references" / "report-templates.md").read_text(encoding="utf-8"),
+    )
+
+
+@pytest.mark.parametrize("obsolete", [
+    "Overall Risk Level",
+    "Overall audit risk level",
+    "Risk: {low",
+    "DIF Score",
+    "Audit Trigger Assessment",
+    "IRS audit rate {year} by income level",
+])
+def test_review_procedure_and_template_omit_population_ratings(review_text, obsolete):
+    assert obsolete.casefold() not in "\n".join(review_text).casefold()
+    frontmatter = review_text[0].split("---", 2)[1]
+    assert "audit risk" not in frontmatter.casefold().replace("-", " ")
+
+
+def test_unusual_figure_prompts_ask_for_evidence_before_recording_a_finding(review_text):
+    skill, _ = review_text
+    step = skill.split("### 2. IRS Officer Review", 1)[1].split("### 3. EA", 1)[0]
+    prompts = step.split("**Unusual-figure prompts**", 1)[1].split("**Information Return Matching", 1)[0]
+    questions = [bullet.strip() for bullet in prompts.split("\n- ")[1:]]
+    assert len(questions) == 8
+    assert all("?" in question for question in questions)
+    assert "only if the amount is material or the position remains unsupported" in " ".join(step.split())
+
+
+def test_eic_remains_an_eligibility_check_and_8867_is_reserved_for_paid_preparers(review_text):
+    skill, _ = review_text
+    section = skill.split("**EIC eligibility checks.**", 1)[1].split("**International Compliance:", 1)[0]
+    checks, scope = section.split("Form 8867 is for paid tax return preparers.", 1)
+    assert "8867" not in checks
+    assert "i8867" in scope
+    assert "Qualifying child" in checks and "Investment income" in checks
+    assert "flags.may_qualify_for_eic" in checks
+    assert "8867-style" not in skill
+
+
+def test_findings_table_uses_reported_status_digest_and_all_six_columns(review_text):
+    skill, template = review_text
+    flat = " ".join(skill.split())
+    assert "agents.lib.review_findings status --json" in flat
+    assert "result_sha256" in flat
+    assert "If the result digest differs from Step 1, reload the return" in flat
+    assert "agents.lib.review_findings record" in flat
+    assert "Counts of open and reopened findings" in skill.split("### 5. Summary", 1)[1]
+    table = template.split("### Findings\n", 1)[1].split("### Information Return Matching", 1)[0]
+    header = next(row for row in table.splitlines() if row.startswith("|"))
+    assert [cell.strip() for cell in header.strip("|").split("|")] == [
+        "Return line", "Rule", "Evidence reviewed", "Open discrepancy", "Dollar effect", "Status",
+    ]
+    report = template.split("# Tax Return Review", 1)[1]
+    assert report.index("Reviewed result SHA-256 `{result_sha256}`") < report.index("### Findings")
+    assert "`evidence_sha256`" in template
+    assert "not calculated" in table and "{open, cleared, or reopened}" in table
+
+
+def test_review_prices_supported_income_corrections_with_a_read_only_scenario(review_text):
+    skill, _ = review_text
+    report_step = skill.split("### 4. Generate Review Report", 1)[1].split("### 4.5.", 1)[0]
+    flat = " ".join(report_step.replace("\\", "").split())
+    assert "difference that can be modeled as ordinary income" in flat
+    assert ("sh agents/lib/run.sh -m agents.lib.scenario --result result.json --year {year} "
+            "--no-save other_income={difference}" in flat)
+    assert "reported federal tax change for `--dollar-effect`" in flat
+    assert "Omit `--dollar-effect` in other cases" in flat
