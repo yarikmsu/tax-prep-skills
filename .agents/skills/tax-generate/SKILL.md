@@ -250,8 +250,8 @@ sh agents/lib/run.sh -m agents.lib.filing_package --result result.json --pdf
 ```
 
 The engine writes `Tax_Return_{year}_Filing_Package.pdf` in the workspace with
-owner-only permissions. It renders parts 1 and 2 from the same result bytes
-the receipt checked. Page 1 carries the Scope & Limitations and e-file notice.
+owner-only permissions. It renders all four parts from the result bytes the
+receipt checked. Page 1 carries the Scope & Limitations and e-file notice.
 
 1. **Assembly order and attachment checklist.** The engine supplies the
    computed order, checklist and source form reconciliation. Spot-check
@@ -259,29 +259,17 @@ the receipt checked. Page 1 carries the Scope & Limitations and e-file notice.
 2. **Form workpapers.** The engine prints numbered lines in numeric order,
    separates supporting detail, and flags internal field names that need the
    filing-year instructions for placement.
+3. **Transfer mapping.** The engine gives each form or workpaper a typical
+   software section. Use the filing-year form instructions for any unmapped
+   entry.
+4. **Sign and file.** The engine repeats the checklist's signature, assembly,
+   mailing and applicable state instructions and its FBAR reminder. Confirm
+   current mailing addresses before mailing the official forms.
 
 The command refuses with exit 2 when the validation receipt is stale or
 material outcomes are open. Resolve the listed items and re-run
 `/tax-compute` to refresh all three gates. For a draft, add `--draft`.
 The PDF marks it **NOT VALIDATED** on page 1. Never file from a draft.
-
-Use the following transfer and paper-filing guidance in the filing handoff.
-
-3. **Transfer mapping** — one table: each package form → where it is
-   entered in tax software (generic area names: "Income → Wages (W-2)",
-   "Deductions & Credits → Education", "Other Tax Situations → AMT"...).
-   Do NOT name a specific vendor's menu paths as authoritative — label the
-   column "typical software section".
-4. **Sign-and-file page** — paper-filing steps (sign/date both spouses,
-   assemble in sequence order, mail to the address for the taxpayer's
-   state + payment/no-payment variant — instruct the user to CONFIRM the
-   current IRS mailing address on irs.gov, addresses change). **The CA
-   return is a SEPARATE envelope to the FTB** (payment vs refund PO boxes
-   differ — confirm on ftb.ca.gov), with the checklist's federal-copy and
-   payment mechanics. E-file alternative (Free File / software using the
-   transfer mapping), and the FBAR reminder exactly as the checklist
-   words it (three-way: files-separately / determination-PENDING /
-   no-signals — never a categorical all-clear).
 
 The summary PDF and filing package are separate artifacts.
 

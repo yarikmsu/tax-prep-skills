@@ -450,12 +450,24 @@ def assembly_order(result: dict, *, tax_law: dict | None = None) -> list:
     return order
 
 
-def attachment_checklist(result: dict, *, tax_law: dict | None = None) -> list:
-    """Human checklist lines for what physically attaches to a paper filing."""
+def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[list[str], list[str]]:
+    """Build the attachment checklist and its signing and submission instructions."""
     _refuse_uncomputed_states(result)
-    lines = [
+    lines: list[str] = []
+    sign_and_file: list[str] = []
+
+    def filing_steps(*items: str) -> None:
+        lines.extend(items)
+        sign_and_file.extend(items)
+
+    filing_steps(
         "Sign and date Form 1040 (both spouses on a joint return) — an "
         "unsigned return is not filed.",
+        "Put Form 1040 first and assemble the federal attachments in the sequence shown in Part 1.",
+        "Confirm the current IRS mailing address on irs.gov for where you live and whether "
+        "you are enclosing a payment.",
+    )
+    lines += [
         "Attach each W-2, Copy B, to the front of Form 1040.",
         "Attach a 1099 ONLY when it shows federal income tax withheld "
         "(e.g. 1099-R with withholding).",
@@ -515,7 +527,7 @@ def attachment_checklist(result: dict, *, tax_law: dict | None = None) -> list:
             remaining_balance = round(balance_due - already_paid, 2)
             lines.append(f"Federal balance after reviewed early payments: ${remaining_balance:,.2f} of Form 1040 line 37 remains to be paid.")
     if remaining_balance > 0:
-        lines.append(
+        filing_steps(
             "Federal balance due: include Form 1040-V — payee 'United "
             "States Treasury', memo with SSN, tax year, and 'Form 1040'; "
             "do NOT staple the payment to the return (or pay via IRS "
@@ -541,15 +553,14 @@ def attachment_checklist(result: dict, *, tax_law: dict | None = None) -> list:
     ca_form = selected_ca_return(result) or "540"
     ca_key = ca_section_key(ca_form)
     if _section_present(result, ca_key):
-        lines.append(
-            f"California Form {ca_form} mails in its OWN envelope to the FTB — "
-            "the payment and refund addresses are DIFFERENT PO boxes; "
-            "confirm the current addresses on ftb.ca.gov.")
-        lines.append(
+        filing_steps(
+            f"California Form {ca_form} mails in its OWN envelope to the FTB. "
+            "Confirm the current mailing address for returns with or without payment on ftb.ca.gov.",
             f"CA {ca_form} attachments: W-2s (Copy 2) and W-2G/1099/592-B/593 forms showing CA withholding, Schedule CA ({ca_form}) when "
             "present, and a COMPLETE copy of the federal return whenever "
             "any federal schedule other than A or B was filed — for this "
-            "toolkit's returns that is almost always.")
+            "toolkit's returns that is almost always.",
+        )
         ca = result.get(ca_key) or {}
         amt_credit = (ca.get("schedule_p") or {}).get("ftb_3510") or {}
         ptet = ca.get("ftb_3804_cr") or {}
@@ -584,7 +595,7 @@ def attachment_checklist(result: dict, *, tax_law: dict | None = None) -> list:
             else:
                 ca_due = max(0, ca_tax - ca_paid)
             if ca_due > 0:
-                lines.append(
+                filing_steps(
                     "CA balance due: check payable to 'Franchise Tax "
                     f"Board' with SSN and the covered year and Form {ca_form} in the "
                     f"memo, or pay via FTB Web Pay (mandatory e-pay may "
@@ -594,7 +605,7 @@ def attachment_checklist(result: dict, *, tax_law: dict | None = None) -> list:
     if _section_present(result, "new_york_it201"):
         # The TY2025 IT-201 instructions: Step 11 ("Finish your return"),
         # line 56, line 72's withholding forms and line 80's payment.
-        lines.append(
+        filing_steps(
             "New York Form IT-201 mails to the NYS Tax Department, not the "
             "IRS — a return enclosing a payment and one "
             "without go to DIFFERENT PO boxes; confirm the current addresses "
@@ -620,15 +631,17 @@ def attachment_checklist(result: dict, *, tax_law: dict | None = None) -> list:
                 "Income Tax' — last four SSN digits and '{tax year} Income "
                 "Tax' on it — with Form IT-201-V, at the payment address.")
     if _section_present(result, "new_york_it203"):
-        lines += ["IT-203 files separately from the federal paper return. Attach IT-2/IT-1099-R, IT-203-B allocation schedules, IT-225, IT-196, IT-203-ATT and supporting credit forms when used; IT-360.1 for part-year NYC. Do not attach federal W-2; use IT-2. Confirm current mailing address at tax.ny.gov. Pay NY balance online or with IT-201-V; extension requires separate IT-370."]
+        filing_steps("IT-203 files separately from the federal paper return. Attach IT-2/IT-1099-R, IT-203-B allocation schedules, IT-225, IT-196, IT-203-ATT and supporting credit forms when used; IT-360.1 for part-year NYC. Do not attach federal W-2; use IT-2. Confirm current mailing address at tax.ny.gov. Pay NY balance online or with IT-201-V; extension requires separate IT-370.")
     if _section_present(result, "washington_ltcg_excise"):
-        lines.append("WA excise files separately through My DOR with the federal return copy. Filing is required after a WA extension request or payment even if tax is zero. Final federal changes affecting WA gains or tax require a WA amendment within 90 days. No quarterly vouchers.")
+        filing_steps("WA excise files separately through My DOR with the federal return copy. Filing is required after a WA extension request or payment even if tax is zero. Final federal changes affecting WA gains or tax require a WA amendment within 90 days. No quarterly vouchers.")
     if _section_present(result, "north_carolina_d400"):
-        lines += [
+        filing_steps(
             "North Carolina Form D-400 files separately from the federal "
             "paper return. Refund returns use PO Box R; returns without a "
             "refund use PO Box 25000. Confirm the current address in the "
             "covered year's D-401 instructions on ncdor.gov.",
+        )
+        lines += [
             "D-400 attachments: W-2s and 1099s showing NC withholding; "
             "Schedule S, Schedule A and D-400TC when used; a copy of each "
             "other-state or country return supporting the Part 1 credit; "
@@ -652,6 +665,10 @@ def attachment_checklist(result: dict, *, tax_law: dict | None = None) -> list:
         if omitted:
             line += f" Not on this return: {', '.join(f'#{n}' for n in omitted)}, the spouse's own."
         lines.append(line)
+    filing_steps(
+        "To file electronically, check whether you qualify for IRS Free File at irs.gov/freefile "
+        "or use tax software. Use Part 3 to find the relevant areas of the software.",
+    )
     # FBAR: never a categorical all-clear — absence of the section only
     # means /tax-fbar hasn't run (review P1: gating on the wrong signal
     # printed 'nothing files outside this package' for a foreign-account
@@ -661,20 +678,26 @@ def attachment_checklist(result: dict, *, tax_law: dict | None = None) -> list:
                        or interest.get("fbar_required") is True
                        or _section_present(result, "form_8938_fatca"))
     if _section_present(result, "fbar_fincen_114"):
-        lines.append(
+        filing_steps(
             "FBAR (FinCEN 114) is NOT part of this package — it files "
             "separately on the BSA e-filing system (see /tax-fbar).")
     elif foreign_signals:
-        lines.append(
+        filing_steps(
             "FOREIGN-ACCOUNT SIGNALS present but no FBAR section — the "
             "FBAR determination is PENDING: run /tax-fbar before filing "
             "(it files separately on the BSA system; nonfiling penalties "
             "start around $10K per violation).")
     else:
-        lines.append(
+        filing_steps(
             "No foreign-account signals in this return. If you DO have "
             "foreign accounts, run /tax-fbar — the FBAR files separately "
             "(BSA e-filing), never with this package.")
+    return lines, sign_and_file
+
+
+def attachment_checklist(result: dict, *, tax_law: dict | None = None) -> list[str]:
+    """Human checklist for attaching and submitting the return."""
+    lines, _ = _paper_checklists(result, tax_law=tax_law)
     return lines
 
 
@@ -746,6 +769,61 @@ _PACKAGE_LINE_LABELS = {
     ("schedule_d", "line_1c_1099b_box_c"):
         "1099-B Box C (internal name — place per the Schedule D instructions)",
 }
+
+_SOFTWARE_SECTIONS = {
+    "form_1040": "Federal return / Personal information, income, deductions and payments",
+    "01": "Federal income and adjustments",
+    "1A": "Federal deductions / Additional deductions",
+    "02": "Federal taxes / AMT and other taxes",
+    "03": "Federal credits and payments",
+    "06": "Federal payments / Underpayment penalty",
+    "07": "Federal deductions / Itemized deductions",
+    "08": "Federal income / Interest, dividends and foreign accounts",
+    "09": "Federal income / Self-employment",
+    "12": "Federal income / Capital gains and losses",
+    "12A": "Federal income / Investment sales",
+    "13": "Federal income / Rental properties",
+    "17": "Federal taxes / Self-employment tax",
+    "19": "Federal credits / Foreign tax credit",
+    "32": "Federal taxes / Alternative minimum tax",
+    "36": "Federal deductions / Noncash charitable gifts",
+    "47": "Federal credits / Child and dependent credits",
+    "48": "Federal income / IRA distributions, basis and conversions",
+    "50": "Federal credits / Education",
+    "52": "Federal deductions and taxes / Health savings accounts",
+    "55": "Federal deductions / Qualified business income",
+    "71": "Federal taxes / Additional Medicare Tax",
+    "73": "Federal credits / Marketplace health coverage",
+    "175": "Federal disclosures / Foreign financial assets",
+    "179": "Federal income / Rental property depreciation",
+    "858": "Federal income / Rental passive losses",
+    "other_forms_withholding": "Federal payments / Other withholding",
+    "california_540": "California return / Resident income tax",
+    "california_540nr": "California return / Nonresident or part-year income tax",
+    "schedule_ca_itemized": "California return / Deductions and adjustments",
+    "california_540nr.schedule_ca": "California return / Allocation of income and deductions",
+    "california_540nr.schedule_p": "California return / Alternative minimum tax",
+    "california_540nr.schedule_p.ftb_3510": "California return / Prior alternative minimum tax credit",
+    "california_540nr.ftb_3804_cr": "California return / Pass-through entity tax credit",
+    "schedule_e_rentals.california": "California return / Rental passive losses",
+    "ftb_3885a": "California return / Rental property depreciation",
+    "new_york_it201": "New York return / Resident income tax",
+    "new_york_it203": "New York return / Nonresident or part-year income tax",
+    "north_carolina_d400": "North Carolina return / Individual income tax",
+    "washington_ltcg_excise": "Washington return / Capital gains excise tax",
+}
+
+
+def _transfer_rows(order: list[dict]) -> list[tuple[str, str]]:
+    rows = []
+    for entry in order:
+        key = entry["key"] or ""
+        software_section = (_SOFTWARE_SECTIONS.get(key)
+                            or _SOFTWARE_SECTIONS.get(key.rsplit(".", 1)[-1])
+                            or _SOFTWARE_SECTIONS.get(entry["sequence"])
+                            or "Enter per the form's instructions.")
+        rows.append((entry["title"], software_section))
+    return rows
 
 
 def _section_data(result: dict, dotted_key: str) -> dict:
@@ -900,7 +978,7 @@ def render_pdf(result: dict, out_path: Path, *, checked: receipt.VerifyReport,
         ]))
 
     order = assembly_order(result, tax_law=checked.filing_law)
-    checklist = attachment_checklist(result, tax_law=checked.filing_law)
+    checklist, sign_and_file = _paper_checklists(result, tax_law=checked.filing_law)
     year = result["meta"].get("tax_year")
     year = year if type(year) is int else None
     title = f"Tax Return Filing Package {year}" if year else "Tax Return Filing Package"
@@ -956,6 +1034,14 @@ def render_pdf(result: dict, out_path: Path, *, checked: receipt.VerifyReport,
             story.append(table(("Field", "Value"), supporting, (230, 226)))
         if not numbered and not supporting:
             story.append(paragraph("Complete this form using the attachment checklist and the filing-year instructions."))
+    story.extend([
+        PageBreak(),
+        paragraph("Part 3. Transfer mapping", "Heading2"),
+        table(("Form or workpaper", "Typical software section"), _transfer_rows(order), (218, 238)),
+        PageBreak(),
+        paragraph("Part 4. Sign and file", "Heading2"),
+        *(paragraph(f"{i}. {step}") for i, step in enumerate(sign_and_file, 1)),
+    ])
     if missing_glyphs:
         story.insert(limitations_end, paragraph(
             "Some characters cannot be printed with the PDF font. Check the original workpapers for the affected text."

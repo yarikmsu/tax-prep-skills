@@ -571,7 +571,8 @@ def test_pdf_state_labels_and_nested_numbering(tmp_path):
     path = tmp_path / "package.pdf"
     FP.render_pdf(result, path, checked=receipt.VerifyReport(True, []), result_sha256="a" * 64)
     pages, _ = _package_pdf_pages(path)
-    ca_page, ny_page = pages[-2:]
+    ca_page = next(page for page in pages if page.startswith("California Form 540"))
+    ny_page = next(page for page in pages if page.startswith("New York Form IT-201"))
     assert "California Form 540 instructions for line placement" in ca_page
     assert "Line 64" not in ca_page and "Line 22" not in ca_page
     assert "Ca total tax" in ca_page and "$800.00" in ca_page
@@ -623,6 +624,58 @@ def test_pdf_shows_new_deduction_labels_and_charitable_detail(tmp_path):
     page = pages[1]
     assert page.index("Line 13a") < page.index("Line 13b") < page.index("Line 13c")
     assert "Eligible cash contributions $150.00" in page
+
+
+def test_pdf_transfer_mapping_has_one_row_per_assembly_entry(tmp_path, monkeypatch):
+    result = _result(
+        schedule_c={"line_31_net": 1200},
+        form_6251={"amt": 90},
+        california_540={"ca_total_tax": 800},
+    )
+    order = FP.assembly_order(result)
+    order.append({"key": "future_federal_form", "title": "New federal form", "sequence": "999"})
+    monkeypatch.setattr(FP, "assembly_order", lambda *args, **kwargs: order)
+    rows = FP._transfer_rows(order)
+    assert [title for title, _ in rows] == [entry["title"] for entry in order]
+    assert rows[-1] == ("New federal form", "Enter per the form's instructions.")
+    assert ("California Form 540", "California return / Resident income tax") in rows
+
+    path = tmp_path / "package.pdf"
+    FP.render_pdf(result, path, checked=receipt.VerifyReport(True, []), result_sha256="a" * 64)
+    pages, _ = _package_pdf_pages(path)
+    _, transfer, sign_and_file = pages[-3:]
+    assert transfer.startswith("Part 3. Transfer mapping")
+    assert "Typical software section" in transfer
+    assert transfer.count("Form 1040") == 1
+    assert "New federal form Enter per the form's instructions." in transfer
+    assert "California return / Resident income tax" in transfer
+    for vendor in ("TurboTax", "FreeTaxUSA", "H&R Block", "TaxAct"):
+        assert vendor.lower() not in transfer.lower()
+    assert sign_and_file.startswith("Part 4. Sign and file")
+
+
+@pytest.mark.parametrize("sections", [
+    {},
+    {"interest_detail": {"foreign_accounts_yes": True}},
+    {"fbar_fincen_114": {"accounts": [{"max": 1}]}},
+])
+def test_pdf_sign_and_file_reuses_checklist_sentences_verbatim(tmp_path, sections):
+    result = _result(california_540={"ca_total_tax": 800}, **sections)
+    checklist = FP.attachment_checklist(result)
+    separate_envelope = next(item for item in checklist if "OWN envelope" in item)
+    assert "California Form 540" in separate_envelope
+    fbar = checklist[-1]
+    assert "FBAR" in fbar
+    path = tmp_path / "package.pdf"
+    FP.render_pdf(result, path, checked=receipt.VerifyReport(True, []), result_sha256="a" * 64)
+    pages, _ = _package_pdf_pages(path)
+    last_page = " ".join(pages[-1].split())
+    for line in (checklist[0], separate_envelope, fbar):
+        assert line in last_page
+    assert "assemble the federal attachments in the sequence shown in Part 1" in last_page
+    assert "Confirm the current IRS mailing address on irs.gov" in last_page
+    assert "whether you are enclosing a payment" in last_page
+    assert "IRS Free File" in last_page and "Use Part 3" in last_page
 
 
 def test_cli_json_and_markdown(tmp_path):
