@@ -688,7 +688,7 @@ Trigger and range behavior is documented in
   the package PDF and the pairing of the two PDFs. Four steps, each one pull
   request.
   **Step 1, a reproducible summary that names its return.** In
-  `pdf_render.render`, pass `invariant=1` to `SimpleDocTemplate`; reportlab 5.1.0
+  `pdf_render.render`, pass `invariant=1` to `SimpleDocTemplate`; reportlab 5.1.2
   then writes identical bytes for identical input (probed: identical with it,
   different without). Add a `result_sha256` keyword and write
   `keywords=f"result.json sha256 {digest}; validated"`, or `draft` when
