@@ -50,6 +50,7 @@ class MeasurementError(Exception):
 class Case:
     rows: list[list[str | int | None]]
     prefix: str = ""
+    flag_cell: int | None = None
 
 
 class Observation(NamedTuple):
@@ -59,6 +60,7 @@ class Observation(NamedTuple):
     inside_amount: bool
     shape: str
     changed_cells: list[int]
+    flag_cell: int | None
 
 
 def _grouped_amount(rng: random.Random) -> str:
@@ -127,6 +129,12 @@ def _identifier_free(rng: random.Random) -> Case:
             rows.extend([["Document type", "Count", rng.choice(_FINANCE), "Copies"], [label, *values]])
     elif layout == 5:
         rows.append([rng.choice(_LABELS), str(rng.randint(100, 999)), _date(rng), ""])
+    elif layout == 6:
+        flags = " ".join(str(rng.randrange(2)) for _ in range(9))
+        rows.append(["SSN", "Note"])
+        flag_cell = sum(map(len, rows)) + 1
+        rows.append(["", flags])
+        return Case(rows, flag_cell=flag_cell)
     return Case(rows)
 
 
@@ -158,7 +166,7 @@ def _labelled(rng: random.Random) -> Case:
     label = rng.choice(_LABELS)
     start = rng.randrange(2)
     padding = [None] * start
-    match rng.randrange(5):
+    match rng.randrange(6):
         case 0:
             rows.append([*padding, label, *parts])
         case 1:
@@ -168,7 +176,7 @@ def _labelled(rng: random.Random) -> Case:
             rows.extend([[*padding, label], [*padding, *parts]])
         case 3:
             rows.append([*padding, rng.choice(_FLAGS), *parts])
-        case _:
+        case 4:
             if rng.randrange(2):
                 # A separate leading figure can share the first identifier
                 # cell. The grouped-amount spelling alone misses this case.
@@ -178,6 +186,17 @@ def _labelled(rng: random.Random) -> Case:
             else:
                 figure, space = _grouped_amount(rng), " "
             rows.append([*padding, label, f"{figure}{space}{parts[0]}", *parts[1:]])
+        case _:
+            space = rng.choice(_SPACE)
+            comb = space.join(digits)
+            if rng.randrange(2):
+                comb = " - ".join(space.join(group) for group in (digits[:3], digits[3:5], digits[5:]))
+            header = [rng.choice(("SSN", "ITIN")), rng.choice(("Date", "Note", "Amount", "Wages", "Spouse"))]
+            record = [rng.choice(("", None, "N/A", "1")), comb]
+            if rng.randrange(2):
+                header.reverse()
+                record.reverse()
+            rows.extend([header, record])
     return Case(rows, digits[:5])
 
 
@@ -225,11 +244,11 @@ def _shape(value: str) -> str:
 
 def _observe(case: Case, masked: list[list[str | int | None]]) -> Observation:
     if case.rows == masked:
-        return Observation(False, _prints(case.prefix, masked), [], False, "", [])
+        return Observation(False, _prints(case.prefix, masked), [], False, "", [], case.flag_cell)
     # Loss is a property of I. Expected identifier masks must not contribute
     # to the grouped-amount count, even if their spelling resembles a figure.
     if case.prefix:
-        return Observation(True, _prints(case.prefix, masked), [], False, "", [])
+        return Observation(True, _prints(case.prefix, masked), [], False, "", [], None)
     categories = set()
     inside_amount = False
     shape = ""
@@ -246,7 +265,7 @@ def _observe(case: Case, masked: list[list[str | int | None]]) -> Observation:
                 categories.add(_context(case.rows, index))
                 inside_amount |= isinstance(after, str) and after.startswith(grouped[1])
         offset += len(source)
-    return Observation(True, False, sorted(categories), inside_amount, shape, changed_cells)
+    return Observation(True, False, sorted(categories), inside_amount, shape, changed_cells, case.flag_cell)
 
 
 def _controls() -> None:
@@ -340,9 +359,12 @@ def _compare(name: str, previous: list[Observation], current: list[Observation])
         new_losses = sum(after.changed and not before.changed for before, after in pairs)
         recovered_losses = sum(before.changed and not after.changed for before, after in pairs)
         print(f"I comparison: {new_losses} newly changed tables, {recovered_losses} unchanged again")
-        newly_lost = sum(len(set(after.changed_cells) - set(before.changed_cells)) for before, after in pairs)
+        new_cells = [set(after.changed_cells) - set(before.changed_cells) for before, after in pairs]
+        newly_lost = sum(map(len, new_cells))
         recovered = sum(len(set(before.changed_cells) - set(after.changed_cells)) for before, after in pairs)
+        flags = sum(item.flag_cell in cells for item, cells in zip(current, new_cells, strict=True))
         print(f"I comparison: {newly_lost} newly changed cells, {recovered} recovered cells")
+        print(f"I comparison: {flags} newly changed Note flag cells, {newly_lost - flags} other newly changed cells")
 
 
 def main(argv: list[str]) -> int:
