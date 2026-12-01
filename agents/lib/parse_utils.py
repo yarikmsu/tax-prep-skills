@@ -831,11 +831,11 @@ def _printed_omb_glyphs(chars: list[dict], words: list[dict], tick) -> set[int]:
     """An explicitly captioned IRS OMB control number is form metadata.
 
     PDF streams need not contain spaces between printed words, but joining a
-    row cannot give OMB ownership of another field. An independent identifier
-    caption keeps its original positional reach before metadata is protected.
-    Only the IRS agency prefix 1545 qualifies: the W-2 prints its SSN heading
-    in the OMB caption's own phrase, and that heading's value has the same
-    four, unknown, four shape when its fifth digit is unmapped.
+    row cannot give OMB ownership of another field. Only the IRS agency prefix
+    1545 qualifies. An identifier heading sharing the OMB caption's phrase
+    defeats the exemption, as does a separately placed identifier heading that
+    owns the value. A field with its fifth digit unmapped has the same shape
+    as an OMB control number with an unmapped hyphen.
     """
     found: set[int] = set()
     for row in _overlay_rows(chars, tick):
@@ -850,14 +850,16 @@ def _printed_omb_glyphs(chars: list[dict], words: list[dict], tick) -> set[int]:
                            bisect.bisect_left(ends, match.end(group)) + 1]
 
             caption = {id(c.get("_overlay_source", c)) for c in glyphs("caption")}
-            # W-2 prints its SSN heading and OMB caption in one phrase. That
-            # shared heading is not a second field; captions elsewhere are.
             shared: set[int] = set()
+            has_identifier_heading = False
             for line in _word_rows(words):
                 for phrase in _phrases(line):
                     tick()
                     if any(id(c) in caption for w in phrase for c in w["chars"]):
                         shared.update(id(w) for w in phrase)
+                        has_identifier_heading |= bool(identifier_spans(_row_text(phrase)[0], variant_labels=True)[0])
+            if has_identifier_heading:
+                continue
             independent = [w for w in words if id(w) not in shared]
             value = glyphs("value")
             value_ids = {id(c.get("_overlay_source", c)) for c in value}
