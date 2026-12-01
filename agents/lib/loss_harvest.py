@@ -1001,11 +1001,17 @@ def _resolve_state_no_income_tax(tax_law: dict, resident_code: "str | None",
 # Baseline Schedule D figures
 # --------------------------------------------------------------------------
 
-def _baseline_capital_gains(result: dict) -> 'tuple[float, float]':
-    """Extract baseline (net_st, net_lt) from result.json.
+GainsSource = Literal["by_term", "line_16", "line_7"]
 
-    Falls back gracefully when Schedule D detail is absent: treats line 7
-    combined as net LT (matches scenario.py extract_baseline_inputs).
+
+def _baseline_capital_gains(result: dict) -> 'tuple[float, float, GainsSource]':
+    """Extract baseline (net_st, net_lt) from result.json, and where they came from.
+
+    Falls back gracefully when Schedule D detail is absent: treats line 16, or
+    else line 7, as net LT (matches scenario.py extract_baseline_inputs). The
+    source tells the carryover worksheet that the split by term is unknown, and
+    that line 7 holds a loss already capped by Schedule D line 21. A zero
+    baseline has nothing to split, so it counts as known by term.
     """
     sd = result.get("schedule_d")
     if isinstance(sd, dict):
@@ -1014,12 +1020,13 @@ def _baseline_capital_gains(result: dict) -> 'tuple[float, float]':
         net_lt = _num(((sd.get("part_ii_long_term") or {})
                        .get("line_15_net_long_term") or 0), "net_lt")
         if net_st or net_lt:
-            return net_st, net_lt
+            return net_st, net_lt, "by_term"
         # No detail — fall through to combined
         combined = _num(sd.get("line_16_combined") or 0, "line_16_combined")
-        return 0.0, combined
-    return 0.0, _num(((result.get("form_1040") or {})
-                      .get("line_7_capital_gain") or 0), "line_7")
+        return 0.0, combined, "line_16" if combined else "by_term"
+    line_7 = _num(((result.get("form_1040") or {})
+                   .get("line_7_capital_gain") or 0), "line_7")
+    return 0.0, line_7, "line_7" if line_7 else "by_term"
 
 
 # --------------------------------------------------------------------------
@@ -1027,8 +1034,9 @@ def _baseline_capital_gains(result: dict) -> 'tuple[float, float]':
 # --------------------------------------------------------------------------
 
 class CapitalLossByTerm(TypedDict):
-    short_term: float
-    long_term: float
+    short_term: float | None  # None when the split by term cannot be known
+    long_term: float | None
+    total: float
 
 
 class CarryforwardEffects(TypedDict):
@@ -1036,12 +1044,61 @@ class CarryforwardEffects(TypedDict):
     after: CapitalLossByTerm
     added: CapitalLossByTerm
     lower_bound: bool
+    floor_may_bind: bool
+    gains_source: GainsSource
 
 
 class HarvestEffects(TypedDict):
     current_year: dict[str, float]
     carryforward: CarryforwardEffects
     replacement_basis: dict[str, float]
+
+
+def _taxable_income_may_be_negative(result: dict, harvested_loss_deduction: float,
+                                    base_taxable: float, harvested_taxable: float) -> bool:
+    """Whether the worksheet's line 1 may be below zero after the harvest.
+
+    The keystone floors taxable income at 0 and omits line-10 adjustments, so
+    it alone cannot tell. The return's own line 11 less line 14, moved by the
+    keystone's change, can; an absent line reads as unknown, never as zero.
+    Harvested taxable income is never above the baseline, so one side decides.
+    """
+    if harvested_loss_deduction <= 0:
+        return False  # Worksheet line 2 is 0: line 1 changes nothing.
+    if harvested_taxable == 0:
+        return True
+    f = result.get("form_1040") or {}
+    agi, deductions = f.get("line_11_agi"), f.get("line_14_total_deductions")
+    if agi is None or deductions is None:
+        return True
+    return_taxable = _num(agi, "line_11_agi") - _num(deductions, "line_14_total_deductions")
+    return return_taxable + harvested_taxable - base_taxable < 0
+
+
+def _carryforward_effects(base: 'tuple[float, float]', after: 'tuple[float, float]',
+                          loss_cap: float, taxable: 'tuple[float, float]',
+                          floor_may_bind: bool, source: GainsSource) -> CarryforwardEffects:
+    """Baseline and post-harvest Schedule D carryovers, and the increment.
+
+    Below-zero taxable income makes the worksheet use less than the cap, and the
+    unused part comes from short-term loss first, so the totals are lower bounds
+    but the increment's split by term is not bounded either way.
+    """
+    by_term = source == "by_term"
+    base_st, base_lt = capital_loss_carryover(*base, loss_cap, taxable[0])
+    after_st, after_lt = capital_loss_carryover(*after, loss_cap, taxable[1])
+
+    def carry(st: float, lt: float, split: bool) -> CapitalLossByTerm:
+        return {"short_term": st if split else None, "long_term": lt if split else None,
+                "total": round(st + lt, 2)}
+
+    added_split = by_term and not floor_may_bind
+    capped_line_7 = source == "line_7" and sum(base) < 0
+    return {"baseline": carry(base_st, base_lt, by_term),
+            "after": carry(after_st, after_lt, by_term),
+            "added": carry(round(after_st - base_st, 2), round(after_lt - base_lt, 2), added_split),
+            "lower_bound": floor_may_bind or capped_line_7,
+            "floor_may_bind": floor_may_bind, "gains_source": source}
 
 
 @dataclass(frozen=True)
@@ -1568,7 +1625,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
     unverified_loss = round(sum(l.allowed_loss for l in enriched if l.held_back), 2)
 
     # Baseline Schedule D
-    base_st, base_lt = _baseline_capital_gains(result)
+    base_st, base_lt, gains_source = _baseline_capital_gains(result)
     base_cap_input, base_ord_short = _net_capital_gains(base_st, base_lt)
 
     # Post-harvest Schedule D
@@ -1651,12 +1708,11 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         state_savings = 0.0
 
     refuse_where_the_charity_cap_moves(result, base_out["agi"], [harvested_agi], repriced=repriced)
-    baseline_taxable = base_out["taxable_income"]
-    harvested_taxable = harv_out["taxable_income"]
-    baseline_st_carry, baseline_lt_carry = capital_loss_carryover(
-        base_st, base_lt, loss_cap, baseline_taxable)
-    after_st_carry, after_lt_carry = capital_loss_carryover(
-        new_st, new_lt, loss_cap, harvested_taxable)
+    taxable = (base_out["taxable_income"], harv_out["taxable_income"])
+    carryforward = _carryforward_effects(
+        (base_st, base_lt), (new_st, new_lt), loss_cap, taxable,
+        _taxable_income_may_be_negative(result, harvested_loss_deduction, *taxable),
+        gains_source)
     replacement_basis = {"deferred": 0.0, "permanent": 0.0, "unresolved": 0.0}
     for lot in eligible:
         for adjustment in lot.wash_sale_adjustments:
@@ -1668,15 +1724,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
     total_savings = round(fed_savings + state_savings, 2)
     effects: HarvestEffects = {
         "current_year": {"federal": fed_savings, "state": state_savings, "total": total_savings},
-        "carryforward": {
-            "baseline": {"short_term": baseline_st_carry, "long_term": baseline_lt_carry},
-            "after": {"short_term": after_st_carry, "long_term": after_lt_carry},
-            "added": {
-                "short_term": round(after_st_carry - baseline_st_carry, 2),
-                "long_term": round(after_lt_carry - baseline_lt_carry, 2),
-            },
-            "lower_bound": baseline_taxable == 0 or harvested_taxable == 0,
-        },
+        "carryforward": carryforward,
         "replacement_basis": {key: round(amount, 2) for key, amount in replacement_basis.items()},
     }
     window_closes = as_of + datetime.timedelta(days=WASH_SALE_WINDOW_DAYS)
@@ -1703,7 +1751,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         new_net_lt_gain=round(new_lt, 2),
         baseline_capital_loss_used_against_ordinary=round(baseline_loss_deduction, 2),
         capital_loss_used_against_ordinary=round(harvested_loss_deduction, 2),
-        capital_loss_carryforward=round(after_st_carry + after_lt_carry, 2),
+        capital_loss_carryforward=carryforward["after"]["total"],
         baseline_fed_tax=line24, harvested_fed_tax=harvested_anchored,
         fed_savings=fed_savings,
         baseline_niit=baseline_niit, harvested_niit=harvested_niit,
@@ -1937,15 +1985,24 @@ def render_markdown(r: HarvestReport) -> str:
               f"| **Total savings this year** | **{_money(r.total_savings)}** |",
               f"| Capital-loss carryforward to next year | "
               f"{_money(r.capital_loss_carryforward)} |",
-              f"| Short-term capital-loss carryforward added | {_money(added['short_term'])} |",
-              f"| Long-term capital-loss carryforward added | {_money(added['long_term'])} |",
-              f"| Wash-sale loss deferred into replacement basis | {_money(basis['deferred'])} |",
+              f"| Capital-loss carryforward added | {_money(added['total'])} |"]
+    if added["short_term"] is not None and added["long_term"] is not None:
+        lines += [f"| Short-term capital-loss carryforward added | {_money(added['short_term'])} |",
+                  f"| Long-term capital-loss carryforward added | {_money(added['long_term'])} |"]
+    lines += [f"| Wash-sale loss deferred into replacement basis | {_money(basis['deferred'])} |",
               f"| Wash-sale loss permanently disallowed | {_money(basis['permanent'])} |",
               f"| Wash-sale loss with unresolved replacement basis | {_money(basis['unresolved'])} |",
               ""]
-    if carryforward["lower_bound"]:
-        lines += ["The carryforward estimates are lower bounds where taxable income is floored at $0. "
-                  "The IRS worksheet allows negative taxable income.", ""]
+    if carryforward["floor_may_bind"]:
+        lines += ["Taxable income may be below $0 after the harvest, and the IRS worksheet then "
+                  "uses less of the capital-loss deduction. The carryforward figures are lower "
+                  "bounds, and the carryforward added is not split by term.", ""]
+    if carryforward["gains_source"] != "by_term":
+        lines += ["The return has no Schedule D short- and long-term detail, so the "
+                  "carryforward is not split by term.", ""]
+    if carryforward["gains_source"] == "line_7" and r.baseline_net_st_gain + r.baseline_net_lt_gain < 0:
+        lines += ["Form 1040 line 7 caps a net capital loss, so the carryforward figures "
+                  "are lower bounds.", ""]
 
     lines += ["## Schedule D after harvest", "",
               "| | Baseline | After harvest |", "|---|---:|---:|",
