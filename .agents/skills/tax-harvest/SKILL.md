@@ -35,7 +35,8 @@ of three states depending on `tax_law.state`:
 law and computed `washington_ltcg_excise` baseline with reviewed profile
 `washington_inputs`. Add `holdings.wa_harvest` with `deductions_unchanged: true`
 only after review, and `taxable_lots: {"L1": true, "L2": false}` covering exactly
-every eligible LT lot. True means allocated to WA and not exempt; false means
+every planned lot with long-term loss, a lot that takes a long-term holding period
+from an earlier planned sale included. True means allocated to WA and not exempt; false means
 exempt/nonallocated. Only allowed LT losses reduce the excise. ST losses save
 no WA tax. The scanner reprices deduction and rate crossings, including the
 combined harvest; lot ranking is a standalone estimate, not additive savings.
@@ -77,6 +78,7 @@ permissions through the same guarded writer `/tax-scenario` uses.
   "wash_sale_classifications": [
     {"ticker": "VTSAX", "other_ticker": "VTI", "classification": "identical"}
   ],
+  "planned_sales": ["L1"],
   "lots": [
     {
       "id": "L1",
@@ -126,6 +128,13 @@ permissions through the same guarded writer `/tax-scenario` uses.
   before `as_of`. A sale after `as_of` needs its own 30 days after it covered, so the
   report clears sales only up to 30 days before this date. Without it the figures hold
   only for a sale on `as_of`: an absent statement clears no sale after `as_of`.
+- **`planned_sales`** (optional): lot IDs for the full lots to sell on `as_of`.
+  List each taxable losing lot on this return at most once. An empty list models
+  keeping every lot; `null` is refused. The example above prices L1 alone: omit the
+  field to price every eligible lot. If this field is omitted, the scanner starts with all eligible
+  losing lots and reprices whenever it drops a sale. A fully blocked sale stays in
+  the plan when a later sale with an allowable loss relies on it: its basis flows
+  into that sale, or it takes replacement shares that would otherwise replace it.
 - **Date fields are TRADE dates, not settlement dates.** `acquired`, `recent_transactions[].date`,
   and `as_of` MUST all be trade dates per IRS Pub. 550 (gain/loss is recognized on trade
   date; §1091's ±30-day window is also measured from trade date). A Schwab/Fidelity CSV
@@ -165,22 +174,42 @@ permissions through the same guarded writer `/tax-scenario` uses.
   treatment. Missing quantities, ownership or classifications leave the basis
   unresolved, as do other tax-advantaged regimes. Optional `cost_basis` is the
   full purchase's actual basis, including fees, and permits matched before/after
-  basis amounts. List same-day fills in trade order. This is a hypothetical plan
-  for sales of the full losing lots, oldest acquired first, with higher loss per
-  share first on a shared acquisition date and lot ID breaking ties. A lot the plan
-  does not sell keeps the shares its own purchase bought, so the lots that purchase
-  may replace are held back. It adds no
-  current-year savings and never changes `holdings.json`; reconcile with broker
-  records after actual trades.
+  basis amounts, unless the order of same-day purchases decides which buy's shares take the loss. Sales follow acquisition date; lots acquired the same day are tied
+  under Reg. §1.1091-1(b), so every order of them is priced like the purchases below. Purchase dates determine replacement order. The
+  input has no time of day, so purchases on one date that can replace a planned
+  sale, and same-day sales that meet replacement shares, are priced in every order,
+  each only among tickers reviewed `identical` to a planned one. A sale is held when
+  it takes part of the shares one account bought the same day and those shares belong
+  to more than one holding, one of them sold later in the plan, or when it meets
+  shares bought the same day beside another owner's lot: which shares are whose is
+  not settled. The order allowing the least loss is used
+  when the sales it plans allow no more short-term and no more long-term loss in
+  any other order. Otherwise the plan is held: less in total is not always less
+  saved, since Washington taxes only long-term gain and 15% long-term gain can sit
+  beside a 12% ordinary bracket. When the order changes only which replacement takes
+  a disallowed loss, the report shows as deferred or permanent only what every order
+  agrees on, and the rest as unresolved; Washington savings are left unpriced when
+  another order puts less long-term loss on a planned lot. Whenever the order changes
+  any figure, the figures hold only for a sale on `as_of`, and the basis plan table
+  is marked as one order's assignment; the broker's trade times settle it. The shares
+  of one purchase share a date, so when a lot's shares carry different basis or
+  holding periods and go to different places, which ones go where is not settled: an
+  explicit plan is held, and a default plan keeps the earlier sales that pass basis
+  into that lot, naming the reason in the fully blocked or held table. A kept lot's
+  purchase can still replace a
+  sale. A purchase linked to a later sale carries matched basis and holding period
+  into that sale. A match to shares sold earlier in the plan is treated as deferred.
+  Reconcile the plan with broker records after the trades.
+  [Treas. Reg. §1.1091-1](https://www.govinfo.gov/content/pkg/CFR-2025-title26-vol13/xhtml/CFR-2025-title26-vol13-sec1-1091-1.html)
+  [IRS Publication 550](https://www.irs.gov/publications/p550)
 - **`recent_transactions`**: only BUYS within ±30 days of `as_of` matter for wash-sale
   detection. Include ALL accounts §1091 reaches (your IRAs, your spouse's accounts,
   controlled trusts). Future-dated buys (≤ 30 days after the sale) also poison a loss —
   include every KNOWN planned trade through `planned_purchases_through` so the scanner
   can warn. **You can (and typically
   should) leave the original acquisition buys of any open lots in this list** — the
-  matcher is lot-aware and correctly excludes a buy whose `(date, ticker, account)`
-  matches a harvest lot's `acquired` date, ticker, AND account from the replacement
-  pool. **`account` MUST be populated on every buy txn for self-exclusion to work**:
+  matcher links shares by `(date, ticker, account)`. It skips a lot's own shares
+  when matching that lot's sale. **`account` MUST be populated on every buy txn for self-exclusion to work**:
   a buy without an `account` field, or with a different account name than the lot
   it acquired, is treated as a genuine §1091 replacement (a same-day same-ticker buy
   in your spouse's account IS a wash-sale trigger per Rev. Rul. 2008-5 + spousal-account
@@ -206,13 +235,15 @@ permissions through the same guarded writer `/tax-scenario` uses.
   identical under §1091 and their purchases belong in the same replacement
   pool. Use `not_identical` when the reviewed purchase should be ignored. The
   order and case of the two tickers do not matter. Enter each pair once.
+  Neither answer is the cautious default: `identical` adds replacement shares,
+  but matched to an earlier sale they can leave a later sale clear, so it can
+  raise the harvest as well as lower it.
   The data above illustrates the field with a hypothetical decision.
-  An omitted pair with an in-window buy holds the lot's remaining loss out of
-  the savings estimate. Malformed or duplicate entries stop the scan. A lot is also
-  held when a purchase that replaces it was matched to another losing lot that the
-  plan does not sell, that is held back, or that is a different ticker: matching
-  assumes every losing lot is sold, oldest first, so those shares may replace this
-  lot instead. Each held lot names the purchase and the other lot.
+  An omitted pair with an in-window buy holds the affected sale out of the
+  savings estimate. An explicit set with a held sale needs the review resolved
+  before any of its sales can be priced. Changing the sale set changes which lot
+  first matches a replacement and can change the allowable loss. Malformed or
+  duplicate decisions stop the scan.
   [IRS Publication 550, Wash Sales](https://www.irs.gov/publications/p550)
 
 ## Steps
@@ -287,9 +318,13 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
      date the figures hold for. It is the earliest of December 31; 30 days before
      `planned_purchases_through` (`as_of` when the file does not state one); 31 days
      before the first purchase listed after the sale's 30 days that may replace it; the
-     last sale date the transaction history confirms; and the last short-term day of a
-     short-term lot.
+     last sale date the transaction history confirms; the last date a matched
+     purchase stays inside the window; and the last short-term day of a short-term
+     lot. When basis crosses between planned sales, the estimate holds for `as_of`.
    - **Bottom-line table** — eligible loss and current-year federal and state tax savings.
+     "Wash-sale exposure" is the loss §1091 disallows, deferred or lost, counted once
+     when it passes into a later planned sale; "Losses on lots kept" is the loss on
+     taxable lots outside the plan.
      The report shows how much short-term and long-term loss the plan adds to next
      year's federal carryforward and how much loss it defers to replacement basis,
      permanently disallows or leaves unresolved. The saved `effects` also records
@@ -299,11 +334,10 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
      taxable income may be below $0, or Schedule D has no short- and long-term
      detail, the report gives only the total added, not a split by term.
    - **Schedule D after harvest** — baseline vs. post-harvest net ST/LT.
-   - **Harvest plan** — ranked eligible lots with per-lot value-per-dollar (ST losses
-     rank above LT losses when there is ordinary income to offset). A lot's **Sell with**
-     cell (`sell_with` in the JSON) names the lots it is clear only alongside: lots a
-     purchase in its 30 days bought, and earlier lots that purchase's shares are matched
-     to first. Kept, those lots leave the purchase to replace this sale.
+   - **Harvest plan** — planned lots in execution order (`planned_sale_lot_ids` in
+     the JSON). A lot's **Sell with** cell names the earlier sales that absorb
+     replacement shares or pass basis into it. The ranking heuristic appears
+     alongside the allowable loss.
    - **Wash-sale blocked lots** — what's locked out, by which transaction, until when.
    - **Held back** — losses excluded from savings pending transaction history or
      review of the purchases listed for the lot. Re-run after resolving the review.
@@ -320,8 +354,9 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
      gain/loss is recognized on the **settlement** date, not the trade date. Plan to
      close short positions earlier in December so settlement still falls in this tax year.
    - **Sell on a date the report names:** from `as_of` through `sale_valid_through`
-     ("What this models"), each lot together with the lots its "Sell with" cell names. For
-     any other trade date, set `as_of` to it and re-run before trading.
+     ("What this models") and execute the lots in the order shown. Set
+     `planned_sales` and re-run to evaluate a different subset. Set `as_of` and
+     re-run to evaluate a different trade date.
    - **From today until 30 days after the actual trade date, do NOT buy** any ticker in
      `no_buy_tickers` or any substantially identical security (nor acquire one in a fully
      taxable trade, nor a contract or option to buy one), in any account the file pools
@@ -364,7 +399,11 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
   the trade date, the user must not buy a `no_buy_tickers` ticker, a substantially
   identical security, or a contract or option to buy one, in any pooled account.
 - **Different tickers require a reviewed §1091 decision.** Review the security
-  pair using the facts and circumstances of the transaction.
+  pair using the facts and circumstances of the transaction. `identical` can raise
+  the harvest as well as lower it, so it is not a safe default.
+- **A purchase can change which sale receives the basis.** In a chain with a
+  later sale of replacement shares, a new earlier buy can redirect a larger
+  loss into that later sale. Reprice the full sale plan when the purchases change.
 - **Accounts are pooled across the file.** The user controls which accounts to include.
   Omitting a spouse account or an IRA hides §1091 reach, which is why a lot is cleared
   only against a `transaction_coverage` statement that covers every account the file
