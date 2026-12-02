@@ -82,18 +82,20 @@ step 1 (#168), AA134 step 1 (#169), AA133 (#170) and AA124 steps 1-2 (#171,
 a return is AA142, not yet queued.
 
 **Shipped since:** AA122 step 2 (#174), AA134 step 2 (#175), AA121 (#177),
-AA120 steps 1-2 (#178, #186) and AA127 step 3a (#185), each fixed in review
-before merge; what their reviews left joined AA142. AA143, a line 16 the engine under-states for a filer living
+AA120 steps 1-2 (#178, #186) and AA127 steps 3a, 3b and 4 (#185, #188, #189),
+each fixed in review before merge; what their reviews left joined AA142, or
+AA127 step 5 for the harvest. AA143, a line 16 the engine under-states for a filer living
 abroad, is filed and not yet queued.
 
-**Next for implementation (owner, 2026-11-27; extended 2026-11-28):** AA127
-steps 3b and 4; AA123 step 1;
+**Next for implementation (owner, 2026-11-27; extended 2026-11-28):** AA123
+step 1;
 AA126; AA125 steps 1-2; AA117 steps 1-3; AA118 steps 1-2; AA119 steps 1-4;
 AA135 steps 1-2; AA116 steps 1-2; AA110 steps 1-3; AA111 steps 1-4 — in that
 order, each step a pull request of its own. Their entries name the code, the
 behavior, the tests and when each is done. AA123 step 2 waits on an owner
-action (blocked table); AA110, AA116 and AA127 step 4 follow the defaults of Q20-Q23 until
-the owner rules (open questions, below the rulings). Each tier-1 fix adds its
+action (blocked table); AA110 and AA116 follow the defaults of Q20-Q22 until
+the owner rules (open questions, below the rulings), and AA127 step 4 shipped
+on Q23's. Each tier-1 fix adds its
 AA115 negative case.
 
 **Engineering: the original V, W and X queue is complete.** The 2026-10-03
@@ -124,7 +126,7 @@ Trigger and range behavior is documented in
 | **2. Filing quality: as FTB and the IRS publish** | **AA83** — the TY2026 Form 540. **AA80** — the TY2026 part-year return. **AA48** — the TY2026 Form 8949 boxes. **Y8** — the 2027 §6621 quarters, the 2026 exchange rates and the TY2026 state tables. | AA83 decides whether any CA resident can file a TY2026 return here. AA48 blocks every TY2026 crypto import. AA80 serves fewer filers. Since AA58, Form 2210 leaves a quarter the cache does not hold uncomputed, so Y8 is the reminder to fetch it. The blocked table dates each check. |
 | **3. Filing quality for investors and itemizers** | — | AA122, AA134, AA133, AA124 and AA121 shipped in #168-#177. |
 | **4. Filing quality: mandatory forms with low reach** | — | AA120 shipped in #178 and #186: a reviewed Form 8962 reaches a final package. `household_employees` (Schedule H), `pfic_taxable_event` (Form 8621), `rental_income` (Schedule E) and `foreign_asset_reporting` (Form 8938) carry no `required_form`; marking one makes its filers draft-only, so each goes with a route of its own. `kiddie_tax`'s Form 8615 belongs on the child's return. |
-| **5. After-tax outcome** | **AA127** steps 3b and 4 — the effects by year, then matching in the order of sale. **AA123** step 1 — California's screened family credits; step 2, the federal EIC, waits on a replay. **AA126** — Medicare costs in the single-year ladder. **AA125** — 1099-Q intake, then the election comparison. | Q16 sets AA123's shape, and AA125's comparison reads AA123's screen. AA126 reaches filers about 63 and older. |
+| **5. After-tax outcome** | **AA127** step 5 — what the reviews of #188 and #189 left; filed, not yet queued. **AA123** step 1 — California's screened family credits; step 2, the federal EIC, waits on a replay. **AA126** — Medicare costs in the single-year ladder. **AA125** — 1099-Q intake, then the election comparison. | AA127 steps 3b and 4 shipped in #188 and #189. Step 5's gaps (a) and (b) over-state a harvest decided by December 31, which Q18 puts in tier 0 once queued. Q16 sets AA123's shape, and AA125's comparison reads AA123's screen. AA126 reaches filers about 63 and older. |
 | **6. Ease of use** | **AA118** — setup and the support table from one coverage source. **AA117** — one document inventory. **AA119** — one finalization command. **AA135** — evidence-based review. | AA117's Windows path defect blocks every Windows tie-out rather than passing a wrong return. |
 | **7. Parser maintenance and other states** | **AA116** — a committed masking fuzz harness, then only the rules it shows safe. **AA110** — residual identifier layouts. **AA111** — parse cost. **AA79** — TY2026 NY and NC payment forecasts. | AA110 and AA111 measure identifier protection, lost figures and false refusals together. No current user files in New York or North Carolina; AA79 is read the day those instructions publish, since the last 2026 estimate is due 2027-01-15. |
 | **Owner decision; excluded from the current implementation queue** | **Y1** — enable Discussions on the now-public repository, or demote the distribution goal in writing. | The TY2025 window ended 2026-10-15; the next opens in January 2027. |
@@ -1099,99 +1101,48 @@ Trigger and range behavior is documented in
   (`no_buy_tickers`), the last trade date its figures hold for
   (`sale_valid_through`, past `as_of` only with a `planned_purchases_through`
   statement) and the lots each lot must be sold with (`sell_with`). Step 3b
-  changes the report only; step 4 changes the matcher. Each is one pull
-  request in `agents/lib/loss_harvest.py` and `tests/test_loss_harvest.py`;
-  step 3b also edits `agents/lib/tax_computations/__init__.py` and
-  `tests/test_tax_computations.py`.
-  **Step 3b (tier 5), effects by year.** Reproduced on main: with a baseline
-  Schedule D line 7 of -$10,000, a $7,000 carryforward already, the fixture's
-  $6,250 harvest saves $0 this year, and the report's one carryforward row
-  reads $13,250, the baseline's included, with no character. The fixture's
-  $750 TSLA disallowance appears only as "Unresolved" in the basis table, and
-  `_report_to_dict` totals no deferred or permanent amount. Add
-  `capital_loss_carryover(net_short_term, net_long_term, loss_limit,
-  taxable_income)` beside `net_capital_gains` in
-  `agents/lib/tax_computations/__init__.py`: the Capital Loss Carryover
-  Worksheet, lines 1-13, returning the short- and long-term carryovers, with
-  taxable income allowed below zero as the worksheet's line 1 is. Add
-  `effects` to the report: `current_year` (federal, state and total savings for
-  the tax year, as today); `carryforward`, baseline and after by character from
-  the keystone's taxable income and `_capital_loss_limit`, and `added`, after
-  less baseline, with `lower_bound` true when the keystone's taxable income is
-  0, since it floors a line 1 the worksheet takes below zero; and
-  `replacement_basis` over eligible lots' adjustments only: `deferred` (sum of
-  `basis_increase`), `permanent` (sum of `permanent_loss`) and `unresolved`
-  (the `disallowed_loss` of adjustments whose `basis_increase` is None), which
-  sum to those lots' disallowed loss. `capital_loss_carryforward` becomes the
-  worksheet's total. `render_markdown` labels the total "this year", adds rows
-  for the carryforward added by character and the three basis amounts, none
-  added into it, and marks a basis-plan row for a lot outside the plan "not
-  sold by this plan". Tests: (1) in `tests/test_tax_computations.py`, line 7
-  -12,500 and line 15 -3,750 give 9,500 and 3,750; -1,000 and -5,000 give 0 and
-  3,000; 2,000 and -7,000 give 0 and 2,000; -8,000 and 0 at taxable income
-  -2,000 give 7,000 short-term, where the loss less the cap is 5,000; a 1,500
-  limit with -5,000 and 0 gives 3,500. (2) The -$10,000 baseline gives a
-  current year of $0, added short-term $2,500 and long-term $3,750, after
-  $9,500 and $3,750, and the two existing cap tests
-  (`test_build_harvest_loss_exceeds_gains_triggers_3k_cap_and_carryforward`,
-  `test_build_harvest_mfs_uses_1500_loss_cap`) keep $7,000 and $8,500 long-term.
-  (3) The holdings of
-  `test_wash_sale_basis_plan_separates_taxable_and_ira_replacements` give
-  deferred $150, permanent $100 and unresolved $0; the fixture gives
-  unresolved $750; an exact-match fully blocked lot gives all three $0 while
-  `wash_sale_blocked_loss` is positive. Done when each rule turns its test red
-  when reverted, `sh agents/lib/run.sh -m agents.lib.tax_computations` passes,
-  and the SKILL.md "Bottom-line table" bullet, `skill-catalog.md`'s "basis-shift
-  ... is documented but NOT modeled in v1" (the basis plan shipped) and the
-  harvest block of `test-invariants.md` describe the breakout.
-  **Step 4 (tier 5), match the sales the plan makes.** A matcher change, so a
-  pull request of its own: the two limits #158's review left, and one found
-  while writing this step. (a) The plan assumes every eligible lot is sold: in
-  #185's VTI lots OLD (acquired 2025-01-10, 100 shares, $2,000 loss) and NEW
-  (2026-12-01, 100 shares, $1,000 loss, its buy listed), keeping NEW makes its
-  purchase replace OLD, $2,000 deferred into NEW's basis,
-  and nothing prices a subset. (b) VTI lot A1 (100 shares bought 2026-12-01,
-  $2,000 loss) and VTSAX lot B1 (10 shares bought 2026-12-03, $100 loss),
-  reviewed `identical`, each bought by its own listed purchase, hold each
-  other: `unverified_loss` $2,100, harvest $0, though B1's 10 shares can
-  replace at most 10 of A1's. (c) The own-purchase exclusion assumes a loss
-  passed to a partner the plan sells is recognized on that sale. Add to OLD
-  and NEW a 50-share VTI buy in another account on 2026-12-05: main allows
-  $2,000, $1,000 on each; matched in the order bought (Pub. 550), OLD's 100
-  shares meet NEW's purchase first, its $2,000 moves into NEW's basis, and the
-  50 shares then disallow half of NEW's $3,000, so $1,500 is allowed. Bought
-  2026-11-25 instead, both give $2,000. The render's "Cross-lot wash sales
-  ... under-counted" caveat names (c); it over-states, AGENTS.md §4's
-  hard-error direction. (d) A loss passed to a lot the plan also sells
-  takes its holding period along (Pub. 550): #185 prices OLD and NEW sold
-  together as $2,000 long-term plus $1,000 short-term, where that reading gives
-  $3,000 long-term. How Treas. Reg. §1.1091-1 matches a replacement the same
-  plan sells needs a ruling; the pricing predates step 3a. Behavior: `holdings.json` takes optional
-  `planned_sales`, lot ids, defaulting to the eligible lots recomputed until
-  none drops out. Replace the own-acquisition budget and
-  `_hold_for_unsold_acquisitions` with matching under Treas. Reg. §1.1091-1:
-  losses in the order of sale, same-day sales in acquisition order (paragraph
-  (b)); each against the window's purchases in acquisition order (paragraphs (c)
-  and (d)), every share counted but the lot's own, each share used once
-  (paragraph (e)); a loss matched to shares of a
-  lot sold later in that order joins that lot's loss and is tested with it;
-  one matched to a kept lot, a purchase with no lot or an IRA is deferred or
-  lost as the basis plan records today. Until Q23 is ruled, a loss matched to
-  shares sold earlier in that order counts as deferred, the under-stating side. Tests: `planned_sales` ["OLD"] gives OLD fully blocked
-  and $0; A1 and B1 give A1 $1,800 allowed with $200 into B1's basis, and B1
-  fully blocked; (c) gives $1,500, and $2,000 for the 2026-11-25 purchase; and
-  a fuzz over small random files (a seed and file count in the PR) that no
-  figure depends on the order of lots or purchases in the file, that allowed,
-  deferred, permanent and unresolved amounts sum to the planned lots' losses,
-  and that adding a purchase never raises the allowed loss for a fixed plan
-  without basis transfers. For a chain of sales, keep the sale-order result
-  and test the exception where an earlier purchase redirects a larger loss
-  into a later sale (Q24). Done when each
-  rule turns its test red when reverted, and the cross-lot caveat, SKILL.md's
-  "A lot the plan does not sell keeps the shares its own purchase bought"
-  sentence and `test-invariants.md`'s `_hold_for_unsold_acquisitions` line
-  describe the new matching, and SKILL.md's holdings schema lists `planned_sales`.
-  Found by the 2026-11-18 external review and the reviews of #146 and #158.
+  shipped in #188: the report's `effects` give this year's savings, the
+  carryforward added by character from the Capital Loss Carryover Worksheet
+  (`capital_loss_carryover`), flagged a lower bound where taxable income may
+  fall below zero, and the deferred, permanent and unresolved replacement
+  basis. Step 4 shipped in #189: `planned_sales` prices an explicit set and
+  the default set reprices until none drops out; losses are matched under
+  Treas. Reg. §1.1091-1 in the order of sale, each replacement share once, and
+  basis and holding period pass into a later planned sale (Q23's default;
+  Q24). Each order the file leaves open, same-day purchases and same-day
+  sales, is priced, and a figure is used only when lowest in both terms; a
+  split of alike shares no finite set of orders covers holds the sale with its
+  reason.
+  **Step 5 (not yet queued), what the reviews of #188 and #189 left.** One
+  pull request in `agents/lib/loss_harvest.py` and `tests/test_loss_harvest.py`.
+  (a) and (b) over-state the harvest, AGENTS.md §4's hard-error direction, and
+  go first; (c) and (d) misattribute a deferred loss; (e) and (f) under-state.
+  (a) A misspelled top-level `holdings.json` key is ignored: `_planned_sales`
+  reads `planned_sales` alone. In the holdings of
+  `test_an_unsold_lots_own_purchase_replaces_an_older_lot`, `planned_sales`
+  ["OLD"] harvests $0; `planned_sale` ["OLD"] prices OLD and NEW, $1,010
+  harvested and $283.81 saved. Refuse a top-level key the scanner does not
+  read. (b) A purchase with no quantity, alone at a lot's key (ticker, date,
+  account), is taken to be exactly that lot. A 10-share VTI lot bought
+  2026-11-20 in account B with a $1,000 loss, beside a listed buy that day in
+  that account with no quantity, is clear and allows $1,000; the same buy at 20
+  shares blocks it fully. Hold such a lot in `unverified_loss` until the buy
+  states its quantity, and update the caveat and SKILL.md sentence that
+  document the assumption. (c) On a separate return a spouse's taxable
+  replacement counts in the filer's deferred basis (`_basis_adjustment`'s
+  `taxable`), though the shares and their basis are the spouse's; report it
+  apart from the filer's. (d) An owner-less purchase at a key holding both
+  spouses' lots is linked to neither, so it can replace the lots it bought,
+  and the fully blocked table calls that loss deferred; require the purchase's
+  owner at such a key. (e) A lot that takes basis from several sales and is
+  then partly replaced is held (`SLICE_GAP`) rather than priced; pricing each
+  order of its slices, as same-day orders are, could recover some. (f) When
+  step 3b's reprice holds line 12, a lower AGI still lowers the medical-expense
+  floor on the real return, so the after and added carryforwards can be
+  under-stated with no `lower_bound` flag. Tests: each case above. Done when
+  each rule turns its test red when reverted.
+  Found by the 2026-11-18 external review and the reviews of #146, #158, #188
+  and #189.
   [IRS Publication 550, TY2025](https://www.irs.gov/pub/irs-prior/p550--2025.pdf) ·
   [IRS Schedule D instructions,
   TY2025](https://www.irs.gov/pub/irs-prior/i1040sd--2025.pdf) ·
@@ -1673,7 +1624,7 @@ merge.
 | AA96 | #94 | Split runs are positional targets only, never a sign that a label's value is there. Still printing: an unlabelled split. On a tilted page the overlay pass drops a split under a label whole, as on main, so its last four is lost. A split-shaped figure a label governs by position masks as an SSN, and one after a heading wrapped onto "number" makes the heading a label, which then masks nine-digit figures down its column, the safe direction. Two governed runs sharing digits mask whole, their neighbour's digits included. |
 | AA99 | #97 | A run governed on neither the original page nor the cleaned one still prints, as on main. A figure whose digits match a run governed on the original page masks wherever it prints, the safe direction. |
 | AA98 | #96 | A value is a label's own only within `_BESIDE` heights of the label or its dot leader. One further along its row leaves the label governing the line under it, which masks an identifier-shaped figure there, the safe direction. The overlay pass still decides which copies to keep as page text reads labels. |
-| AA127 | #128, #146, #158, #185 | OPEN: no lot clears §1091 until `transaction_coverage` covers the window (#128); a purchase of another ticker needs a reviewed decision and a shared purchase holds the later lot (#146); every lot states `tax_advantaged`, a separate return each owner, and an unsold lot's own purchase holds the lots it may replace (#158); the report names the sale it assumes and the dates its figures hold for (#185). Steps 3b and 4 remain in the Open entry. |
+| AA127 | #128, #146, #158, #185 | OPEN: no lot clears §1091 until `transaction_coverage` covers the window (#128); a purchase of another ticker needs a reviewed decision and a shared purchase holds the later lot (#146); every lot states `tax_advantaged`, a separate return each owner, and an unsold lot's own purchase holds the lots it may replace (#158); the report names the sale it assumes and the dates its figures hold for (#185); the effects by year (#188); matching in the order of the plan's sales, each order the file leaves open priced or held (#189). Step 5 remains in the Open entry. |
 | AA125 | #130 | OPEN: the summed savings line is gone; comparing exclusive elections on one household baseline remains. |
 | AA118 | #131 | OPEN: the README's privacy and support claims and the persona guide's NC and WA scope are corrected; one coverage source for setup and the support table remains. |
 | AA136 | #132 | `material_evidence.json` binds each material outcome to its evidence and the receipt; deleting it together with the receipt drops items recorded only through the CLI, while required forms, W-2 boxes, sources and filing inputs are re-derived. A Marketplace filer with no advance credit is held to a draft until AA120. |

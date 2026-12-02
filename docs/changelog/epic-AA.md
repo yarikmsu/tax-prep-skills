@@ -5399,3 +5399,45 @@ and #118's backlog edits left to this record.
   a $10,000 repayment to as little as $750; each is now checked. Line 1 is
   bounded above, since a larger tax family lowers the band. A correct Part V,
   Pub. 974 or whole-dollar return, refused at first, now passes.
+
+## AA127 — harvest effects by tax year, step 3b (#188)
+
+- The report's `effects` split the harvest by year: this year's federal and
+  state savings, the carryforward before and after by character from the
+  Capital Loss Carryover Worksheet (`capital_loss_carryover`, lines 1-13), and
+  the replacement basis deferred, permanent and unresolved, which sum to the
+  sold lots' disallowed loss.
+- Review, two rounds: the worksheet's line 1 came from the keystone, which
+  floors taxable income at 0, so each carryover was a lower bound but the
+  per-term increment was not; a short-term harvest could show long-term
+  carryforward added under a banner calling the figures lower bounds. The flag
+  now fires only when the harvested side has a capital-loss deduction and
+  taxable income may be negative, `lower_bound_reasons` says why, and the
+  increment's term split is left undetermined under it. A baseline without
+  Schedule D term detail had put every loss in the long-term column; a split
+  is now read only when both terms are recorded, and a Schedule D with one of
+  them is refused.
+
+## AA127 — wash sales matched in the order of the plan's sales, step 4 (#189)
+
+- `planned_sales` prices an explicit set; the default set reprices until none
+  drops out. Losses are matched under Treas. Reg. §1.1091-1 in the order of
+  sale, each replacement share once, and basis and holding period pass into a
+  later planned sale. A match to shares sold earlier counts as deferred (Q23's
+  default), and an earlier purchase may redirect a larger loss into a later
+  sale (Q24). A reviewed `identical` can now raise the harvest as well as
+  lower it.
+- Review, ten rounds: with basis passing between sales, every order the file
+  leaves open changed the allowed loss, and the matcher had fixed each with a
+  tie-break. Renaming an IRA account moved $1,000; two same-day lots sold in
+  the other order allowed $110, not $135. Same-day purchases and same-day
+  sales are now priced in every order, up to 720, and a figure is used only
+  when lowest in both short- and long-term loss, since Washington taxes only
+  long-term gain. A split of one day's alike shares that no finite set of
+  orders covers, a lot's slices parting ways and another owner's shares at the
+  key hold the sale with a named reason; where the order moves only who takes
+  a loss, the report states what every order agrees on, for a sale on `as_of`
+  alone. Dropping a fully blocked sale from a default plan passed its shares
+  to the next sale, and three bought shares took a 15-lot plan to $0; such a
+  sale now stays when a later kept sale relies on it, and that plan harvests
+  $540.
