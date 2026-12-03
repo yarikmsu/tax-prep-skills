@@ -87,8 +87,8 @@ each fixed in review before merge; what their reviews left joined AA142, or
 AA127 step 5 for the harvest. AA143, a line 16 the engine under-states for a filer living
 abroad, is filed and not yet queued.
 
-**Next for implementation (owner, 2026-11-27; extended 2026-11-28):** AA123
-step 1;
+**Next for implementation (owner, 2026-11-27; extended 2026-11-28 and
+2026-12-02):** AA127 step 5a; AA123 step 1;
 AA126; AA125 steps 1-2; AA117 steps 1-3; AA118 steps 1-2; AA119 steps 1-4;
 AA135 steps 1-2; AA116 steps 1-2; AA110 steps 1-3; AA111 steps 1-4 — in that
 order, each step a pull request of its own. Their entries name the code, the
@@ -121,12 +121,12 @@ Trigger and range behavior is documented in
 
 | When | What | Why |
 |---|---|---|
-| **0. Before 2026-12-31: small, dated planning fixes** | **AA84** the day FTB's missing inputs publish. | Q18. TY2026 filing work cannot be used before that year's documents arrive. AA127 step 2b shipped in #158. AA84 is blocked (blocked table). |
+| **0. Before 2026-12-31: small, dated planning fixes** | **AA127** step 5a — refuse an unknown `holdings.json` key, and hold a lot whose own purchase states no quantity. **AA84** the day FTB's missing inputs publish. | Q18. Both gaps over-state a harvest decided by December 31 (owner, 2026-12-02). TY2026 filing work cannot be used before that year's documents arrive. AA127 step 2b shipped in #158. AA84 is blocked (blocked table). |
 | **1. Filing quality on every return, before TY2026 documents arrive** | **AA142** — two faults in one W-2 pair, Tier 1 withheld below the maximum and a remittance typed as both kinds, with the investor and itemizer gaps it lists. **AA115** gains one negative case per fix. | AA141 shipped in #164-#167; AA142 is what its review and those of #168-#186 left that can over-state a filed return, not yet written to the queue standard. W-2s arrive by January 31; corrected 1099s often in March. |
 | **2. Filing quality: as FTB and the IRS publish** | **AA83** — the TY2026 Form 540. **AA80** — the TY2026 part-year return. **AA48** — the TY2026 Form 8949 boxes. **Y8** — the 2027 §6621 quarters, the 2026 exchange rates and the TY2026 state tables. | AA83 decides whether any CA resident can file a TY2026 return here. AA48 blocks every TY2026 crypto import. AA80 serves fewer filers. Since AA58, Form 2210 leaves a quarter the cache does not hold uncomputed, so Y8 is the reminder to fetch it. The blocked table dates each check. |
 | **3. Filing quality for investors and itemizers** | — | AA122, AA134, AA133, AA124 and AA121 shipped in #168-#177. |
 | **4. Filing quality: mandatory forms with low reach** | — | AA120 shipped in #178 and #186: a reviewed Form 8962 reaches a final package. `household_employees` (Schedule H), `pfic_taxable_event` (Form 8621), `rental_income` (Schedule E) and `foreign_asset_reporting` (Form 8938) carry no `required_form`; marking one makes its filers draft-only, so each goes with a route of its own. `kiddie_tax`'s Form 8615 belongs on the child's return. |
-| **5. After-tax outcome** | **AA127** step 5 — what the reviews of #188 and #189 left; filed, not yet queued. **AA123** step 1 — California's screened family credits; step 2, the federal EIC, waits on a replay. **AA126** — Medicare costs in the single-year ladder. **AA125** — 1099-Q intake, then the election comparison. | AA127 steps 3b and 4 shipped in #188 and #189. Step 5's gaps (a) and (b) over-state a harvest decided by December 31, which Q18 puts in tier 0 once queued. Q16 sets AA123's shape, and AA125's comparison reads AA123's screen. AA126 reaches filers about 63 and older. |
+| **5. After-tax outcome** | **AA123** step 1 — California's screened family credits; step 2, the federal EIC, waits on a replay. **AA126** — Medicare costs in the single-year ladder. **AA125** — 1099-Q intake, then the election comparison. | AA127 steps 3b and 4 shipped in #188 and #189; step 5a is tier 0, and step 5b, the rest of what their reviews left, is filed and not yet queued. Q16 sets AA123's shape, and AA125's comparison reads AA123's screen. AA126 reaches filers about 63 and older. |
 | **6. Ease of use** | **AA118** — setup and the support table from one coverage source. **AA117** — one document inventory. **AA119** — one finalization command. **AA135** — evidence-based review. | AA117's Windows path defect blocks every Windows tie-out rather than passing a wrong return. |
 | **7. Parser maintenance and other states** | **AA116** — a committed masking fuzz harness, then only the rules it shows safe. **AA110** — residual identifier layouts. **AA111** — parse cost. **AA79** — TY2026 NY and NC payment forecasts. | AA110 and AA111 measure identifier protection, lost figures and false refusals together. No current user files in New York or North Carolina; AA79 is read the day those instructions publish, since the last 2026 estimate is due 2027-01-15. |
 | **Owner decision; excluded from the current implementation queue** | **Y1** — enable Discussions on the now-public repository, or demote the distribution goal in writing. | The TY2025 window ended 2026-10-15; the next opens in January 2027. |
@@ -1113,10 +1113,11 @@ Trigger and range behavior is documented in
   sales, is priced, and a figure is used only when lowest in both terms; a
   split of alike shares no finite set of orders covers holds the sale with its
   reason.
-  **Step 5 (not yet queued), what the reviews of #188 and #189 left.** One
-  pull request in `agents/lib/loss_harvest.py` and `tests/test_loss_harvest.py`.
-  (a) and (b) over-state the harvest, AGENTS.md §4's hard-error direction, and
-  go first; (c) and (d) misattribute a deferred loss; (e) and (f) under-state.
+  **Step 5, what the reviews of #188 and #189 left.** Two pull requests in
+  `agents/lib/loss_harvest.py` and `tests/test_loss_harvest.py`. Step 5a (tier
+  0, owner 2026-12-02) is (a) and (b), which over-state the harvest, AGENTS.md
+  §4's hard-error direction. Step 5b (not yet queued) is (c) and (d), which
+  misattribute a deferred loss, and (e) and (f), which under-state.
   (a) A misspelled top-level `holdings.json` key is ignored: `_planned_sales`
   reads `planned_sales` alone. In the holdings of
   `test_an_unsold_lots_own_purchase_replaces_an_older_lot`, `planned_sales`
@@ -1624,7 +1625,7 @@ merge.
 | AA96 | #94 | Split runs are positional targets only, never a sign that a label's value is there. Still printing: an unlabelled split. On a tilted page the overlay pass drops a split under a label whole, as on main, so its last four is lost. A split-shaped figure a label governs by position masks as an SSN, and one after a heading wrapped onto "number" makes the heading a label, which then masks nine-digit figures down its column, the safe direction. Two governed runs sharing digits mask whole, their neighbour's digits included. |
 | AA99 | #97 | A run governed on neither the original page nor the cleaned one still prints, as on main. A figure whose digits match a run governed on the original page masks wherever it prints, the safe direction. |
 | AA98 | #96 | A value is a label's own only within `_BESIDE` heights of the label or its dot leader. One further along its row leaves the label governing the line under it, which masks an identifier-shaped figure there, the safe direction. The overlay pass still decides which copies to keep as page text reads labels. |
-| AA127 | #128, #146, #158, #185 | OPEN: no lot clears §1091 until `transaction_coverage` covers the window (#128); a purchase of another ticker needs a reviewed decision and a shared purchase holds the later lot (#146); every lot states `tax_advantaged`, a separate return each owner, and an unsold lot's own purchase holds the lots it may replace (#158); the report names the sale it assumes and the dates its figures hold for (#185); the effects by year (#188); matching in the order of the plan's sales, each order the file leaves open priced or held (#189). Step 5 remains in the Open entry. |
+| AA127 | #128, #146, #158, #185, #188, #189 | OPEN: no lot clears §1091 until `transaction_coverage` covers the window (#128); a purchase of another ticker needs a reviewed decision and a shared purchase holds the later lot (#146); every lot states `tax_advantaged`, a separate return each owner, and an unsold lot's own purchase holds the lots it may replace (#158); the report names the sale it assumes and the dates its figures hold for (#185); the effects by year (#188); matching in the order of the plan's sales, each order the file leaves open priced or held (#189). Step 5 (5a queued, 5b filed) remains in the Open entry. |
 | AA125 | #130 | OPEN: the summed savings line is gone; comparing exclusive elections on one household baseline remains. |
 | AA118 | #131 | OPEN: the README's privacy and support claims and the persona guide's NC and WA scope are corrected; one coverage source for setup and the support table remains. |
 | AA136 | #132 | `material_evidence.json` binds each material outcome to its evidence and the receipt; deleting it together with the receipt drops items recorded only through the CLI, while required forms, W-2 boxes, sources and filing inputs are re-derived. A Marketplace filer with no advance credit is held to a draft until AA120. |
