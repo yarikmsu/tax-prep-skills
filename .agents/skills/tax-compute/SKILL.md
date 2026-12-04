@@ -303,6 +303,10 @@ Record these outcomes when the corresponding worksheets apply:
 - `input.form_8962` for a Form 8962: `reviewed`, with `parse_ledger.json`,
   every Form 1095-A in the ledger, a skipped one included, and the worked form as inputs (Step 9 in
   `references/tax-and-credits.md`).
+- `input.ca_family_credits` for the FTB 3514 CalEITC, Young Child and Foster
+  Youth Tax Credit review when the covered-year limits leave eligibility open.
+  Bind the worked FTB 3514 worksheets. Use `reviewed` for a claimed credit
+  or a worked zero, or `not_applicable` with the evidence of ineligibility.
 
 Use `computed`, `reviewed`, or `not_applicable` after completing the work.
 Keep an unresolved outcome `open`. Record a worked zero with the same inputs

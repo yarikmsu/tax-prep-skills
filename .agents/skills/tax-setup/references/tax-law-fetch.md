@@ -199,6 +199,11 @@ covered year; part-year deductions, tax and AMT use these annual inputs.
   indexed annually — R&TC §17077; FTB publishes them with the exemption
   credits). Unfetched → `compute_ca_itemized` skips the phase-out with a
   loud overstatement note for high-AGI itemizers.
+- For CA: Fetch the covered year's **FTB 3514 instructions**. Record the first
+  federal AGI that fails the Step 1 test as `state.caleitc.income_limit`.
+  Record the maximum investment income still eligible under Worksheet 1 as
+  `state.caleitc.investment_income_limit`. Pin the covered-year FTB 3514
+  source with `set`. These two limits also screen Form 540NR.
 - For **every CA return**, including without an ISO exercise: Search
   `"California Schedule P 540 {year} AMT exemption amount phase-out"` → populate
   `state.amt.exemption` and `state.amt.phaseout_start` (both keyed

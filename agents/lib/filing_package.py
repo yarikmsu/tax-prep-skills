@@ -540,7 +540,9 @@ def attachment_checklist(result: dict, *, tax_law: dict | None = None) -> list:
             "with nondeductible basis or a conversion files their OWN "
             "8606; individual worksheets in this package are labeled "
             "primary/spouse. Resolve any legacy joint section before filing.")
-    from agents.lib.tax_computations.state.registry import selected_ca_return, ca_section_key
+    from agents.lib.tax_computations.state.registry import (
+        CA_FAMILY_CREDIT_LINES, ca_section_key, selected_ca_return,
+    )
     ca_form = selected_ca_return(result) or "540"
     ca_key = ca_section_key(ca_form)
     if _section_present(result, ca_key):
@@ -554,6 +556,9 @@ def attachment_checklist(result: dict, *, tax_law: dict | None = None) -> list:
             "any federal schedule other than A or B was filed — for this "
             "toolkit's returns that is almost always.")
         ca = result.get(ca_key) or {}
+        if any(_field_num(ca, line, f"Form {ca_form} {line}") > 0
+               for line in CA_FAMILY_CREDIT_LINES[ca_form]):
+            lines.append("CA family credits: attach the completed FTB 3514 to the California return.")
         amt_credit = (ca.get("schedule_p") or {}).get("ftb_3510") or {}
         ptet = ca.get("ftb_3804_cr") or {}
         if _field_num(amt_credit, "line_32", "FTB3510 available credit") > 0:
