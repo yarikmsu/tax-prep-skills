@@ -5441,3 +5441,26 @@ and #118's backlog edits left to this record.
   to the next sale, and three bought shares took a 15-lot plan to $0; such a
   sale now stays when a later kept sale relies on it, and that plan harvests
   $540.
+
+## AA123 — California family credits screened before filing, step 1 (#190)
+
+- Nothing computes CalEITC, the Young Child or the Foster Youth credit, so a 0
+  left on Form 540 lines 75-77 or 540NR lines 85-87 under-stated the refund
+  with every gate green. Final export now screens each California return
+  against the covered year's FTB 3514 limits in `state.caleitc`: federal AGI at
+  `income_limit` or more, or Form 1040 lines 2a + 2b + 3b, a lower bound on
+  Worksheet 1, above `investment_income_limit`, rules the three credits out.
+  Every other return needs a reviewed `input.ca_family_credits` outcome. A
+  claim the limits rule out, or one recorded as `computed`, is refused, and a
+  claim lists FTB 3514 as an attachment. `may_qualify_for_eic` ships null, so
+  the template no longer answers the EIC question for the filer.
+- Review, one round of fixes and a clean bias round: a new loop reused the
+  name `key`, which the itemized phase-out check below it reads as the filing
+  status, so every California itemizer's package asked for a figure no cache
+  holds and was refused. A claim passed with a limit missing, since a missing
+  limit screens nobody out and only a present one was required; a claim now
+  needs both. Cents ruled out a filer FTB lets round to whole dollars, so each
+  line is rounded down first. The PR had also dropped "every check passes"
+  from the federal and New York lines, which have no gate yet; it is back for
+  them alone. Six new rules stayed green when reverted, and each now has a
+  test.
