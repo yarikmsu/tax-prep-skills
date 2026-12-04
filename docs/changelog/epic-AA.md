@@ -5464,3 +5464,32 @@ and #118's backlog edits left to this record.
   from the federal and New York lines, which have no gate yet; it is back for
   them alone. Six new rules stayed green when reverted, and each now has a
   test.
+
+## AA126 — Medicare costs in the single-year Roth ladder (#191)
+
+- The ladder read IRMAA tiers from the conversion year's own cache and tested
+  the rung's AGI, while Medicare sets the premium from income two years
+  earlier and adds tax-exempt interest. It now reads `tax_law_<year+2>.json`,
+  validated as `/tax-project` validates it, and Medicare MAGI is AGI plus line
+  2a. With `--medicare-enrollees`, `--medicare-months` and
+  `--medicare-parts-b-and-d-confirmed`, each rung shows the Part B and D
+  surcharge change from the $0 rung, kept apart from income tax. A missing or
+  empty table reads "IRMAA not modeled"; an unusable one, a missing line 2a or
+  an MFS profile without the lived-apart answer stops the ladder only when a
+  beneficiary is entered.
+- Five review rounds. The recompute models half the SE tax as its only line-10
+  adjustment and floors AGI at 0, so its AGI level sits off line 11, and the
+  PR compared that level with the IRMAA tiers, as the ladder's NIIT already
+  did: with $20,000 of IRA or HSA deductions the first tier showed at a $20,000
+  conversion costing $2,000, where the cost is $0. NIIT and Medicare MAGI now
+  start from line 11 and add each rung's change, measured before the floor.
+  A gap between the recompute and line 11 shows a banner in the ladder and is
+  refused in the plan's filing year. Living or moving abroad and territory
+  residency leave Medicare MAGI unmodeled, read as the capability gate reads
+  them; an unanswered `lives_abroad` reads as the return builder reads it. The
+  Marketplace warning follows Form 8962. Every new rule turns a test red when
+  reverted.
+- The review also found three errors on main in the recompute every planning
+  tool shares, filed as AA144 (Schedule C counted twice), AA145 (line 10
+  beyond half the SE tax) and AA146 (a loss year's Schedule A), with Q25 on
+  whether the ladder should refuse until AA145 ships.
