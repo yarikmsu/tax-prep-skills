@@ -42,7 +42,7 @@ def validate_irmaa_enrollment(filing_status: str, enrollees, months, parts_confi
     if type(enrollees) is not int or not 0 <= enrollees <= 2:
         raise ValueError("Medicare enrollee count is outside its documented integer range")
     if enrollees > 1 and status != "MFJ":
-        raise ValueError("Two beneficiaries require a joint lookback return; model separate returns in separate plans")
+        raise ValueError("Two beneficiaries require a joint lookback return; model each separate return on its own")
     if not isinstance(months, list) or len(months) != enrollees:
         raise ValueError("Record enrollment months for each Medicare beneficiary")
     if any(type(month) is not int or not 1 <= month <= 12 for month in months):

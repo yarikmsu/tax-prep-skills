@@ -600,7 +600,12 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
                 # hand it the year-end value plus the conversion.
                 ladder = roth_ladder.build_ladder(result, profile, law, year,
                     max_amount=amount, step=amount or 1, name=plan["name"], today=today or datetime.date.today(),
-                    ira_basis=basis, ira_value=round(year_end(amount) + amount, 2), ira_owner=plan["ira"]["owner"])
+                    ira_basis=basis, ira_value=round(year_end(amount) + amount, 2), ira_owner=plan["ira"]["owner"],
+                    niit_magi_addbacks=row["niit_magi_addbacks"])
+                if ladder.recompute_agi_gap is not None:
+                    # Its brackets and MAGI would start from the wrong income.
+                    raise PlanError("The filing-year recompute does not reproduce Form 1040 "
+                                    "line 11; use separate reviewed modeling")
                 rung = ladder.rungs[-1]
                 out = {"agi": rung.agi, "taxable_income": rung.taxable_income,
                        "total_federal_tax": rung.total_tax}

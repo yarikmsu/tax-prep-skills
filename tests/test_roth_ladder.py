@@ -404,7 +404,9 @@ def test_degrade_without_irmaa_tiers():
     assert not any("IRMAA" in f for x in r.rungs for f in x.flags)
     assert all(rung.medicare_premium_cost is None for rung in r.rungs)
     assert r.rungs[0].medicare_magi == 200000
-    assert "IRMAA not modeled for premium year 2028" in rl.render_markdown(r)
+    md = rl.render_markdown(r)
+    assert "IRMAA not modeled for premium year 2028" in md
+    assert "premium cost are not checked" in md and "more than this ladder shows" in md
 
 
 @pytest.mark.parametrize("months,first,later", [([12, 12], 3600, 5000), ([12, 6], 2700, 3750)])
@@ -417,11 +419,14 @@ def test_premium_year_prices_magi_with_exempt_interest_and_enrollment(months, fi
     # TY2026 baseline MAGI of $260,000 incurs $1,000 annually per beneficiary
     # under the synthetic 2028 table. First crossing adds $1,800 per full year.
     assert report.premium_year == 2028
-    assert [(c.at_amount, c.magi) for c in report.crossings if c.kind == "irmaa"] == [
-        (10000, 270000), (80000, 340000)]
+    # Each crossing adds the step from the tier already reached: $1,000 at $0.
+    assert [(c.at_amount, c.magi, c.est_annual_cost) for c in report.crossings
+            if c.kind == "irmaa"] == [(10000, 270000, 1800), (80000, 340000, 700)]
     assert [report.rungs[i].medicare_premium_cost for i in (0, 1, 8)] == [0, first, later]
     assert report.rungs[1].medicare_magi == 270000
-    assert "Medicare premium cost (premium year 2028)" in rl.render_markdown(report)
+    md = rl.render_markdown(report)
+    assert "Medicare premium cost (premium year 2028)" in md
+    assert "est. +$1,800/yr per beneficiary" in md
 
 
 def test_income_year_table_cannot_override_future_premium_year_thresholds():
@@ -445,8 +450,281 @@ def test_premium_law_requires_the_right_year_and_lookback(tax_year, lookback, ma
     premium = _load("tax_law_2028.json")
     premium["tax_year"] = tax_year
     premium["federal"]["irmaa"]["lookback_years"] = lookback
+    # Entered enrollment asks for a premium cost: an unusable cache refuses.
     with pytest.raises(rl.RothLadderError, match=match):
-        _build(premium_law=premium)
+        _build(premium_law=premium, medicare_enrollees=1, medicare_months=[12],
+               medicare_parts_b_and_d_confirmed=True)
+    # Without it the ladder still runs, IRMAA unmodeled with the reason named.
+    report = _build(premium_law=premium)
+    assert not report.irmaa_modeled and match in report.irmaa_note
+    assert not any(c.kind == "irmaa" for c in report.crossings)
+    assert "IRMAA not modeled for premium year 2028" in rl.render_markdown(report)
+
+
+def test_mfs_without_lived_apart_answer_refuses_only_when_medicare_is_priced():
+    profile = {**_load("taxpayer_profile.json"), "filing_status": "MFS"}
+    result = _load("result.json")
+    result["meta"]["filing_status"] = "MFS"
+    premium = _load("tax_law_2028.json")
+    premium["federal"]["irmaa"]["tiers"]["mfs"] = [
+        {"magi_threshold": 106000, "annual_surcharge_per_person": 3000},
+        {"magi_threshold": 394000, "annual_surcharge_per_person": 3500}]
+    law = _load("tax_law_2026.json")  # synthetic MFS rates: the single schedule
+    law["federal"]["filing_statuses"]["mfs"] = law["federal"]["filing_statuses"]["single"]
+    with pytest.raises(rl.RothLadderError, match="taxpayer_profile.json` needs `medicare_lived_apart"):
+        _build(result=result, profile=profile, tax_law=law, premium_law=premium,
+               medicare_enrollees=1, medicare_months=[12], medicare_parts_b_and_d_confirmed=True)
+    report = _build(result=result, profile=profile, tax_law=law, premium_law=premium)
+    assert not report.irmaa_modeled and "medicare_lived_apart_all_year" in report.irmaa_note
+    # Living together, the separate-return table prices end to end: tier 1 at the
+    # baseline, the inclusive top tier once MAGI reaches $394,000.
+    profile["medicare_lived_apart_all_year"] = False
+    result["form_1040"]["line_2a_tax_exempt_interest"] = 0
+    # An unpublished table asks for nothing: IRMAA is unmodeled, not refused.
+    profile_unanswered = {k: v for k, v in profile.items() if k != "medicare_lived_apart_all_year"}
+    unpublished = _load("tax_law_2028.json")
+    unpublished["federal"]["irmaa"]["tiers"] = {key: [] for key in ("single", "mfj", "mfs")}
+    report = _build(result=result, profile=profile_unanswered, tax_law=law, premium_law=unpublished,
+                    medicare_enrollees=1, medicare_months=[12], medicare_parts_b_and_d_confirmed=True)
+    assert not report.irmaa_modeled and "medicare_lived_apart" not in report.irmaa_note
+    # Living apart reads the unmarried table, so its figures alone need the answer.
+    single_only = _load("tax_law_2028.json")
+    tiers = single_only["federal"]["irmaa"]["tiers"]
+    tiers["single"], tiers["mfs"] = tiers["mfj"], []
+    with pytest.raises(rl.RothLadderError, match="needs `medicare_lived_apart_all_year`"):
+        _build(result=result, profile=profile_unanswered, tax_law=law, premium_law=single_only,
+               medicare_enrollees=1, medicare_months=[12], medicare_parts_b_and_d_confirmed=True)
+    report = _build(max_amount=200000, step=50000, result=result, profile=profile, tax_law=law,
+                    premium_law=premium, medicare_enrollees=1, medicare_months=[12],
+                    medicare_parts_b_and_d_confirmed=True)
+    assert [(c.at_amount, c.est_annual_cost) for c in report.crossings if c.kind == "irmaa"] == [
+        (200000, 500)]
+    assert [rung.medicare_premium_cost for rung in report.rungs] == [0, 0, 0, 0, 500]
+    assert "MAGI ≥ $394,000" in rl.render_markdown(report)
+
+
+def _with_adjustments(adjustments=20000):
+    """The fixture with a non-SE line-10 adjustment: line 11 falls, the keystone's
+    AGI (which models only half the SE tax) does not."""
+    result = _load("result.json")
+    form = result["form_1040"]
+    form["line_10_adjustments"] = adjustments
+    form["line_11_agi"] -= adjustments
+    form["line_2a_tax_exempt_interest"] = 0
+    return result
+
+
+def test_medicare_magi_starts_from_line_11_not_the_keystone_level():
+    report = _build(result=_with_adjustments(), medicare_enrollees=2, medicare_months=[12, 12],
+                    medicare_parts_b_and_d_confirmed=True)
+    # Line 11 $180,000 against the synthetic 2028 MFJ tiers ($212,000, $266,000):
+    # the first tier needs more than $32,000 converted, the second more than $86,000.
+    assert report.rungs[0].medicare_magi == 180000
+    assert [(c.at_amount, c.magi) for c in report.crossings if c.kind == "irmaa"] == [
+        (40000, 220000), (90000, 270000)]
+    assert [report.rungs[i].medicare_premium_cost for i in (2, 3, 4, 9)] == [0, 0, 2000, 5600]
+    # Every crossing reports its MAGI in the same frame; this return has no line 2a.
+    assert {c.kind for c in report.crossings} >= {"irmaa", "niit", "ltcg_15_20"}
+    assert all(c.magi == 180000 + c.at_amount for c in report.crossings)
+
+
+def test_niit_starts_from_line_11_not_the_keystone_level():
+    report = _build(result=_with_adjustments())
+    # MFJ threshold $250,000 from line 11 $180,000: onset at $70,000 converted, then
+    # 3.8% of the excess, capped at baseline NII ($35,000).
+    niit = [c for c in report.crossings if c.kind == "niit"]
+    assert [(c.at_amount, c.magi) for c in niit] == [(70000, 250000)]
+    assert [report.rungs[i].niit_addon for i in (6, 7, 8, 9)] == [0, 0, 380, 760]
+
+
+def test_ltcg_zero_bracket_crossing_reports_magi_from_line_11():
+    result = _with_adjustments()
+    form = result["form_1040"]
+    for key in ("line_1a_wages", "line_1z_total_wages", "line_11_agi"):
+        form[key] -= 115000  # wages $50,000, line 11 $65,000
+    report = _build(result=result)
+    ltcg = [c for c in report.crossings if c.kind == "ltcg_0_15"]
+    assert ltcg and all(c.magi == 65000 + c.at_amount for c in ltcg)
+
+
+def test_niit_baseline_reads_line_11_where_the_keystone_is_over_the_threshold():
+    law = _load("tax_law_2026.json")
+    law["federal"]["niit"]["threshold"]["mfj"] = 190000  # synthetic
+    report = _build(tax_law=law, max_amount=30000, result=_with_adjustments())
+    # Line 11 $180,000 is under the threshold although the keystone's $200,000 is
+    # over it, so the baseline owes no NIIT and the conversion owes all of it.
+    assert [(c.at_amount, c.magi) for c in report.crossings if c.kind == "niit"] == [(10000, 190000)]
+    assert [rung.niit_addon for rung in report.rungs] == [0, 0, 380, 760]
+
+
+def test_missing_line_11_refuses():
+    result = _load("result.json")
+    del result["form_1040"]["line_11_agi"]
+    with pytest.raises(rl.RothLadderError, match="line 11"):
+        _build(result=result)
+
+
+def test_unrecorded_line_2a_warns_or_refuses_when_medicare_is_priced():
+    # Crossings only: a banner says the tiers can come sooner.
+    md = rl.render_markdown(_build())
+    assert "Tax-exempt interest not recorded" in md and "higher than shown" in md
+    assert "excluded savings-bond interest (Form 8815)" in md
+    # A premium cost to price: refuse rather than price MAGI without line 2a.
+    enrolled = {"medicare_enrollees": 1, "medicare_months": [12],
+                "medicare_parts_b_and_d_confirmed": True}
+    with pytest.raises(rl.RothLadderError, match="line 2a must be recorded"):
+        _build(**enrolled)
+    result = _load("result.json")
+    result["form_1040"]["line_2a_tax_exempt_interest"] = 0
+    report = _build(result=result, **enrolled)
+    assert report.medicare_magi_warning is None
+    assert "Tax-exempt interest not recorded" not in rl.render_markdown(report)
+
+
+def test_negative_line_2a_refuses():
+    result = _load("result.json")
+    result["form_1040"]["line_2a_tax_exempt_interest"] = -1
+    with pytest.raises(rl.RothLadderError, match="line 2a tax-exempt interest must be nonnegative"):
+        _build(result=result)
+
+
+def test_template_zero_line_11_refuses():
+    result = _load("result.json")
+    result["form_1040"]["line_11_agi"] = 0
+    with pytest.raises(rl.RothLadderError, match="template's placeholder"):
+        _build(result=result)
+
+
+def test_a_recompute_off_line_11_raises_a_banner_either_way():
+    report = _build(result=_with_adjustments())
+    assert report.recompute_agi_gap == 20000
+    md = rl.render_markdown(report)
+    assert "The recompute's AGI is $20,000 more than line 11" in md
+    assert "wrong in either direction" in md
+    # A recorded line 10 equal to the recompute's adjustments raises nothing.
+    result = _load("result.json")
+    result["form_1040"]["line_10_adjustments"] = 0
+    assert _build(result=result).recompute_agi_gap is None
+    # Income read differently moves the level with line 10 in agreement:
+    # line 8 already holds Schedule C line 31, which the recompute adds again.
+    result["form_1040"].update(line_8_schedule1_other=-40000, line_11_agi=160000)
+    result["schedule_c"] = {"line_31_net": -40000}
+    report = _build(result=result)
+    assert report.recompute_agi_gap == -40000 and report.held_adjustments is None
+    md = rl.render_markdown(report)
+    assert "The recompute's AGI is $40,000 less than line 11" in md
+    assert "held fixed at every rung" not in md
+
+
+def test_held_line_10_reads_the_returns_own_record_when_schedule_se_has_one():
+    # The keystone's half-SE can exceed the return's and hide a held deduction;
+    # Schedule SE records line 10 without its own deduction.
+    result = _load("result.json")
+    result["schedule_se"] = {"inputs": {"remaining_adjustments": 700,
+                                        "adjustments_exclude_se_deduction": True}}
+    report = _build(result=result)
+    assert report.held_adjustments == 700
+    assert "Line 10 holds $700 beyond half the self-employment tax" in rl.render_markdown(report)
+    result["schedule_se"]["inputs"]["adjustments_exclude_se_deduction"] = False
+    assert _build(result=result).held_adjustments is None
+
+
+def test_held_line_10_is_named_even_when_the_level_gap_cancels():
+    # A $7,000 IRA deduction beside a $7,000 Schedule C loss read twice: no
+    # level gap, but the deduction is still held fixed at every rung.
+    result = _load("result.json")
+    result["form_1040"].update(line_8_schedule1_other=-7000, line_10_adjustments=7000,
+                               line_11_agi=186000)
+    result["schedule_c"] = {"line_31_net": -7000}
+    report = _build(result=result)
+    assert report.recompute_agi_gap is None and report.held_adjustments == 7000
+    md = rl.render_markdown(report)
+    assert "Line 10 holds $7,000 beyond half the self-employment tax" in md
+    assert "The recompute's AGI is" not in md
+
+
+def test_non_numeric_line_10_refuses():
+    result = _load("result.json")
+    result["form_1040"]["line_10_adjustments"] = "n/a"
+    with pytest.raises(rl.ProjectionError, match="line 10"):
+        _build(result=result)
+
+
+def test_line_11_of_zero_after_adjustments_is_not_a_placeholder():
+    report = _build(result=_with_adjustments(adjustments=200000))
+    assert report.recompute_agi_gap == 200000 and report.rungs[0].agi == 200000
+
+
+def test_loss_year_frame_counts_the_conversion_from_below_zero():
+    result = _load("result.json")
+    form = result["form_1040"]
+    form.update(line_8_schedule1_other=-260000, line_11_agi=-60000, line_2a_tax_exempt_interest=0)
+    report = _build(max_amount=400000, step=100000, result=result)
+    # The keystone floors AGI at 0; the first $60,000 still moves AGI.
+    assert [rung.medicare_magi for rung in report.rungs] == [-60000, 40000, 140000, 240000, 340000]
+    # A placeholder 0 in that year would lift every rung by the loss.
+    form["line_11_agi"] = 0
+    with pytest.raises(rl.RothLadderError,
+                       match="template's placeholder.*reads the income differently"):
+        _build(result=result)
+
+
+def test_confirmed_niit_addbacks_price_niit_abroad_and_move_its_onset():
+    abroad = {**_load("taxpayer_profile.json"), "flags": {"lives_abroad": True}}
+    plain = _build(profile=abroad, niit_magi_addbacks=0)
+    assert plain.niit_modeled and plain.niit_note is None
+    onset = [(c.at_amount, c.magi) for c in plain.crossings if c.kind == "niit"]
+    moved = _build(profile=abroad, niit_magi_addbacks=20000)
+    assert onset == [(50000, 250000)]
+    assert [(c.at_amount, c.magi) for c in moved.crossings if c.kind == "niit"] == [(30000, 250000)]
+    # Addbacks that put the baseline over the threshold: no onset, and the
+    # $0 rung adds nothing to line 24.
+    over = _build(profile=abroad, niit_magi_addbacks=60000)
+    assert [c for c in over.crossings if c.kind == "niit"] == []
+    assert over.rungs[0].niit_addon == 0
+    with pytest.raises(rl.RothLadderError, match="NIIT MAGI addbacks must be nonnegative"):
+        _build(niit_magi_addbacks=-1)
+
+
+@pytest.mark.parametrize("flags,address", [
+    ({"moved_abroad_this_year": True}, None),
+    ({"bona_fide_territory_resident": None}, {"state": "PR"}),
+])
+def test_excluded_income_reads_as_the_capability_gate_reads_it(flags, address):
+    profile = {**_load("taxpayer_profile.json"), "flags": {"lives_abroad": False, **flags}}
+    if address is not None:
+        profile["address"] = address
+    report = _build(profile=profile, medicare_enrollees=1, medicare_months=[12],
+                    medicare_parts_b_and_d_confirmed=True)
+    assert not report.irmaa_modeled
+    assert all(rung.medicare_magi is None for rung in report.rungs)
+
+
+def test_living_abroad_leaves_niit_unmodeled_with_its_reason():
+    report = _build(profile={**_load("taxpayer_profile.json"), "flags": {"lives_abroad": True}})
+    assert not report.niit_modeled and all(rung.niit_addon == 0 for rung in report.rungs)
+    md = rl.render_markdown(report)
+    assert "NIIT NOT MODELED" in md and "foreign earned income exclusion" in md
+    moved = _build(profile={**_load("taxpayer_profile.json"),
+                            "flags": {"moved_abroad_this_year": True}})
+    assert not moved.niit_modeled
+
+
+def test_unanswered_lives_abroad_reads_as_possibly_abroad():
+    unanswered = {**_load("taxpayer_profile.json"), "flags": {}}
+    report = _build(profile=unanswered)
+    assert not report.irmaa_modeled and not report.niit_modeled
+    assert all(rung.medicare_magi is None for rung in report.rungs)
+    assert "does not answer `lives_abroad`" in rl.render_markdown(report)
+    # With a beneficiary to price, one answer is needed instead.
+    with pytest.raises(rl.RothLadderError, match="needs `flags.lives_abroad`"):
+        _build(profile=unanswered, medicare_enrollees=1, medicare_months=[12],
+               medicare_parts_b_and_d_confirmed=True)
+
+
+def test_non_boolean_residency_flag_refuses():
+    with pytest.raises(rl.RothLadderError, match="lives_abroad must be true/false"):
+        _build(profile={**_load("taxpayer_profile.json"), "flags": {"lives_abroad": "true"}})
 
 
 @pytest.mark.parametrize("kwargs,match", [
@@ -472,7 +750,8 @@ def test_two_medicare_enrollees_require_a_joint_return():
 
 @pytest.mark.parametrize("flag", ["lives_abroad", "bona_fide_territory_resident"])
 def test_unrecorded_foreign_and_territory_addbacks_leave_medicare_unmodeled(flag):
-    report = _build(profile={**_load("taxpayer_profile.json"), "flags": {flag: True}},
+    report = _build(profile={**_load("taxpayer_profile.json"),
+                             "flags": {"lives_abroad": False, flag: True}},
                     medicare_enrollees=1, medicare_months=[12], medicare_parts_b_and_d_confirmed=True)
     assert not report.irmaa_modeled
     assert not any(c.kind == "irmaa" for c in report.crossings)
@@ -480,10 +759,17 @@ def test_unrecorded_foreign_and_territory_addbacks_leave_medicare_unmodeled(flag
     assert "excluded income" in rl.render_markdown(report)
 
 
-def test_marketplace_coverage_warns_about_unpriced_premium_tax_credit():
-    report = _build(profile={**_load("taxpayer_profile.json"), "flags": {"has_marketplace_insurance": True}})
+@pytest.mark.parametrize("flags", [
+    {"has_marketplace_insurance": True},
+    # Someone else can enroll a member of the tax family: Form 8962 still applies.
+    {"has_marketplace_insurance": False, "has_advance_premium_credit": True},
+])
+def test_marketplace_coverage_warns_about_unpriced_premium_tax_credit(flags):
+    report = _build(profile={**_load("taxpayer_profile.json"),
+                             "flags": {"lives_abroad": False, **flags}})
     md = rl.render_markdown(report)
     assert "Form 8962" in md and "credit is not repriced" in md
+    assert "Form 8962" not in rl.render_markdown(_build())
 
 
 def test_degrade_without_niit_threshold():
@@ -725,6 +1011,98 @@ def test_explicit_zero_medicare_enrollees_prices_zero_premium_cost():
     report = _build(medicare_enrollees=0)
     assert report.medicare_months == []
     assert all(rung.medicare_premium_cost == 0 for rung in report.rungs)
+    # The tier still shows; nobody enrolled pays its surcharge.
+    irmaa = [c for c in report.crossings if c.kind == "irmaa"]
+    assert irmaa and all(c.est_annual_cost is None for c in irmaa)
+    md = rl.render_markdown(report)
+    assert "IRMAA tier" in md and "/yr per beneficiary" not in md
+    assert "Tax-exempt interest not recorded" not in md
+
+
+def test_zero_medicare_enrollees_never_refuse_an_unusable_cache():
+    premium = _load("tax_law_2028.json")
+    premium["tax_year"] = 2026
+    report = _build(premium_law=premium, medicare_enrollees=0)
+    assert not report.irmaa_modeled
+    assert all(rung.medicare_premium_cost == 0 for rung in report.rungs)
+
+
+def test_2028_joint_top_tier_may_sit_on_a_half_thousand():
+    premium = _load("tax_law_2028.json")
+    premium["federal"]["irmaa"]["tiers"]["mfj"][-1]["magi_threshold"] = 750500
+    result = _load("result.json")
+    result["form_1040"]["line_2a_tax_exempt_interest"] = 0
+    report = _build(max_amount=600000, step=50000, result=result, premium_law=premium)
+    assert [c.at_amount for c in report.crossings if c.kind == "irmaa"][-1] == 600000
+    assert "MAGI ≥ $750,500" in rl.render_markdown(report)
+
+
+@pytest.mark.parametrize("status,enrollees,months,confirmed,match", [
+    ("MFJ", 3, [12, 12, 12], True, "enrollee count"),
+    ("MFJ", True, [12], True, "enrollee count"),
+    ("Single", 1, [0], True, "months are outside"),
+    ("Single", 1, [12.0], True, "months are outside"),
+    ("Single", 1, ["12"], True, "months are outside"),
+    ("Single", 1, (12,), True, "months for each"),
+    ("Single", 1, [12], "yes", "confirmed Part B and D"),
+])
+def test_enrollment_validator_refuses_out_of_range_or_mistyped_values(
+        status, enrollees, months, confirmed, match):
+    from agents.lib.tax_computations.federal.irmaa import validate_irmaa_enrollment
+
+    with pytest.raises(ValueError, match=match):
+        validate_irmaa_enrollment(status, enrollees, months, confirmed)
+
+
+@pytest.mark.parametrize("law,match", [
+    ({"tax_year": 2028.0, "federal": {"irmaa": {"lookback_years": 2}}}, "tax_year"),
+    ([], "separately fetched cache object"),
+    ({"tax_year": 2028, "federal": []}, "two-year lookback"),
+])
+def test_premium_law_validator_refuses_mistyped_caches(law, match):
+    from agents.lib.tax_computations.federal.irmaa import validate_irmaa_premium_law
+
+    with pytest.raises(ValueError, match=match):
+        validate_irmaa_premium_law(law, 2028)
+
+
+def test_cli_unreadable_premium_cache_refuses_only_with_a_beneficiary(tmp_path):
+    ws = _ws(tmp_path)
+    (ws / "tax_law_2028.json").write_text("{bad")
+    args = ["--result", "result.json", "--workspace", str(ws), "--year", "2026",
+            "--max", "10000", "--step", "10000", "--no-save", "--json"]
+    plain = _cli(args, REPO)
+    assert plain.returncode == 0, plain.stderr
+    assert "cannot be read" in json.loads(plain.stdout)["irmaa_note"]
+    enrolled = _cli([*args, "--medicare-enrollees", "1", "--medicare-months", "12",
+                     "--medicare-parts-b-and-d-confirmed"], REPO)
+    assert enrolled.returncode == 1 and "cannot be read" in enrolled.stderr
+    (ws / "tax_law_2028.json").write_bytes(b"\xff\xfe{")
+    plain = _cli(args, REPO)
+    assert plain.returncode == 0, plain.stderr
+    assert "cannot be read" in json.loads(plain.stdout)["irmaa_note"]
+
+
+@pytest.mark.parametrize("premium_law,profile_flags", [
+    (None, {"lives_abroad": False}), (_PREMIUM_FIXTURE, {"lives_abroad": True})])
+def test_zero_medicare_enrollees_cost_nothing_without_a_table(premium_law, profile_flags):
+    # $10,000 crosses nothing, so the no-crossings note renders too.
+    report = _build(max_amount=10000, premium_law=premium_law, medicare_enrollees=0,
+                    profile={**_load("taxpayer_profile.json"), "flags": profile_flags})
+    assert all(rung.medicare_premium_cost == 0 for rung in report.rungs)
+    assert not report.crossings
+    md = rl.render_markdown(report)
+    assert "No one is enrolled in Medicare in premium year 2028" in md
+    assert "IRMAA not modeled" not in md
+
+
+@pytest.mark.parametrize("months", ["1_2", "１２", "+12", "12,"])
+def test_cli_medicare_months_accepts_only_plain_digits(tmp_path, months):
+    ws = _ws(tmp_path)
+    p = _cli(["--result", "result.json", "--workspace", str(ws), "--year", "2026",
+              "--medicare-enrollees", "1", "--medicare-months", months,
+              "--medicare-parts-b-and-d-confirmed", "--no-save"], REPO)
+    assert p.returncode == 2 and "whole month count" in p.stderr
 
 
 def test_zero_medicare_enrollees_still_require_a_valid_filing_status():

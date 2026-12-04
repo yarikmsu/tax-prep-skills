@@ -64,7 +64,8 @@ map goes stale in a way the schema cannot.
   uses `mfs`, never an unexamined unmarried default. The cache year names the
   premium year. `set` and the freshness audit apply the same year- and
   status-aware validator as the planning reader, including inside block writes.
-  Projection loads its income-year-plus-two cache separately;
+  Projection and the single-year Roth ladder load the income-year-plus-two
+  cache separately;
   current law is not a verified future-year estimate.
 - `federal.salt_cap` — `{amount, mfs_amount}`
 - `state.{brackets,standard_deduction}`

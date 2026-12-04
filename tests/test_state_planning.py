@@ -235,12 +235,15 @@ def test_stacks_inverse_and_changed_state_evidence():
 
 def test_roth_partial_rung_combined_cost_and_basis():
     result, law = case()
+    result["form_1040"]["line_2a_tax_exempt_interest"] = 0
     premium_law = {"tax_year": 2027, "federal": {"irmaa": {"lookback_years": 2, "tiers": {
         "mfj": [{"magi_threshold": threshold, "annual_surcharge_per_person": surcharge}
                 for threshold, surcharge in ((60000, 1000), (80000, 2000), (100000, 3000),
                                              (150000, 4000), (200000, 5000))],
     }}}}
-    r = roth_ladder.build_ladder(result, PROFILE, law, 2025, max_amount=1500, step=1000,
+    # Medicare MAGI needs the residency answer the template defaults.
+    profile = {**PROFILE, "flags": {"lives_abroad": False}}
+    r = roth_ladder.build_ladder(result, profile, law, 2025, max_amount=1500, step=1000,
                                 name="state", today=TODAY, ira_basis=5000, ira_value=10000, ira_owner="primary",
                                 premium_law=premium_law, medicare_enrollees=1, medicare_months=[12],
                                 medicare_parts_b_and_d_confirmed=True)
