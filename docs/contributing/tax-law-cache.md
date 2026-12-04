@@ -130,7 +130,7 @@ the checked builder even when a legacy cache otherwise looks complete.
 from the covered year's FTB 3514 instructions and use the annual `state.CA`
 pin. Federal AGI at the first limit or investment income above the second
 rules out the California family credits. Missing limits leave the manual
-review open and make the CA cache incomplete.
+review open, refuse a claimed credit at export and make the CA cache incomplete.
 Only `amt_screening` remains optional scenario evidence, described in
 [state-planning.md](state-planning.md). The CA standard deduction and itemized
 phaseout retain their three-key grouping. The checked form contract is

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import stat
 import sys
@@ -227,12 +228,13 @@ def _income_rules_out_refundable_credit(form: dict, income_limit, investment_lim
         return True
     # FTB 3514 Worksheet 1 and the federal investment-income worksheet
     # add these lines in full. Unmodeled amounts can only add to the bound.
-    amounts = [form.get(line) for line in (
+    amounts = [value for value in (form.get(line) for line in (
         "line_2a_tax_exempt_interest", "line_2b_taxable_interest", "line_3b_ordinary_dividends",
-    )]
-    if any(value is not None and (not _is_number(value) or value < 0) for value in amounts):
+    )) if value is not None]
+    if not all(_is_number(value) and value >= 0 for value in amounts):
         return False
-    return round(sum(value for value in amounts if value is not None), 2) > investment_limit
+    # A filer may round each line to whole dollars, so the cents are no part of the bound.
+    return sum(math.floor(value) for value in amounts) > investment_limit
 
 
 def _ca_family_credit_status(result: dict, profile: dict, law: dict) -> tuple[bool, bool] | None:
@@ -346,11 +348,10 @@ def _required_filing_inputs(result: dict, profile: dict, law: dict | None = None
         required[CHARITABLE_SUBSTANTIATION_ITEM] = True
     if (result.get("form_1116_ftc") or {}).get("method") == "form_1116":
         required[FORM_1116_ITEM] = True
+    # A claim the limits rule out is refused by `filing_input_issues` itself.
     ca_credit = _ca_family_credit_status(result, profile, law)
-    if ca_credit is not None:
-        claimed, ruled_out = ca_credit
-        if claimed or not ruled_out:
-            required[CA_FAMILY_CREDITS_ITEM] = claimed
+    if ca_credit is not None and not ca_credit[1]:
+        required[CA_FAMILY_CREDITS_ITEM] = ca_credit[0]
     return required
 
 
@@ -469,19 +470,18 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
         law = json.loads(captured.get(law_name) or b"{}")
         mandatory = {"result.json", "taxpayer_profile.json", law_name}
         reasons = []
-        ca_credit = _ca_family_credit_status(result, profile, law)
+        # A property of the return, whatever the item list requires.
+        if _ca_family_credit_status(result, profile, law) == (True, True):
+            reasons.append(f"{_FILING_INPUT_LABELS[CA_FAMILY_CREDITS_ITEM]}: "
+                           "the covered-year limits rule out the claimed credit.")
         for item_id, positive in _required_filing_inputs(result, profile, law, ledger=ledger).items():
             item = items.get(item_id) or {}
             outcome = item.get("outcome")
             inputs = item.get("inputs") or {}
             prefix = f"Open material item: {_FILING_INPUT_LABELS[item_id]}."
-            if item_id == CA_FAMILY_CREDITS_ITEM:
-                if ca_credit == (True, True):
-                    reasons.append(f"{prefix} The covered-year limits rule out the claimed credit.")
-                    continue
-                if outcome == "computed":
-                    reasons.append(f"{prefix} Record the FTB 3514 outcome as reviewed.")
-                    continue
+            if item_id == CA_FAMILY_CREDITS_ITEM and outcome == "computed":
+                reasons.append(f"{prefix} Record the FTB 3514 outcome as reviewed.")
+                continue
             if outcome not in OUTCOMES or outcome == "open":
                 reasons.append(prefix)
                 continue

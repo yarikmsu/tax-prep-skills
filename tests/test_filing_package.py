@@ -1415,6 +1415,8 @@ _CA_CREDIT_LAW = {**_LAW_2025, "state": {"code": "CA", "type": "graduated_income
     (32901, 0, False),
     (30000, 1814, True),  # Worksheet 1 lines 1+3 exceed $4,814 only with the extra dollar.
     (30000, 1815, False),
+    # The FTB lets a filer round to whole dollars, so cents alone never rule out.
+    (30000, 1814.99, True),
 ])
 def test_ca_family_credit_screen_uses_fetched_agi_and_investment_boundaries(
     section, agi, ordinary_dividends, required,
@@ -1424,23 +1426,42 @@ def test_ca_family_credit_screen_uses_fetched_agi_and_investment_boundaries(
     profile = {"filing_status": "Single", "flags": {"may_qualify_for_eic": False}}
     inputs = _inputs(form, profile, "Single", law=_CA_CREDIT_LAW,
                      **{section: {"computed_tax_year": 2025}})
-    assert (_CA_CREDIT_ITEM in inputs) is required
     assert inputs.get(_CA_CREDIT_ITEM) is (False if required else None)
-    assert _CA_CREDIT_ITEM not in _inputs(form, profile, "Single", law=_CA_CREDIT_LAW)
 
 
+def test_a_return_without_a_california_section_needs_no_ftb_3514_outcome():
+    assert _CA_CREDIT_ITEM not in _inputs({"line_11_agi": 20000}, law=_CA_CREDIT_LAW)
+
+
+@pytest.mark.parametrize("limit", sorted(_CA_CREDIT_LIMITS))
 @pytest.mark.parametrize("bad", [None, "32901", float("nan"), float("inf"), False, 0])
-def test_an_unusable_ca_family_credit_income_limit_keeps_review_open(bad):
+def test_an_unusable_ca_family_credit_limit_keeps_review_open(limit, bad):
+    """Either usable limit would rule this return out, so only the guard keeps it."""
     law = {**_CA_CREDIT_LAW, "state": {**_CA_CREDIT_LAW["state"], "caleitc": {
-        **_CA_CREDIT_LIMITS, "income_limit": bad}}}
-    assert _inputs({"line_11_agi": 200000}, law=law, california_540={"computed_tax_year": 2025})[
-        _CA_CREDIT_ITEM] is False
+        **_CA_CREDIT_LIMITS, limit: bad}}}
+    form = {"line_11_agi": 200000, "line_2b_taxable_interest": 10000}
+    assert _inputs(form, law=law, california_540={"computed_tax_year": 2025})[_CA_CREDIT_ITEM] is False
 
 
 @pytest.mark.parametrize("bad", [None, "30000", float("nan"), float("inf"), False])
 def test_unusable_agi_cannot_rule_out_the_ca_family_credits(bad):
     form = {"line_11_agi": bad, "line_2b_taxable_interest": 10000}
     assert _inputs(form, law=_CA_CREDIT_LAW, california_540={"computed_tax_year": 2025})[
+        _CA_CREDIT_ITEM] is False
+
+
+@pytest.mark.parametrize("bad", [-1000, "1000", float("inf"), True])
+def test_an_unusable_investment_line_cannot_rule_out_the_ca_family_credits(bad):
+    """Without the guard, -1000 + 6000 or True + 6000 clears $4,814 and an infinity always does."""
+    form = {"line_11_agi": 20000, "line_2a_tax_exempt_interest": bad, "line_2b_taxable_interest": 6000}
+    assert _inputs(form, law=_CA_CREDIT_LAW, california_540={"computed_tax_year": 2025})[
+        _CA_CREDIT_ITEM] is False
+
+
+@pytest.mark.parametrize("law_year,code", [(2024, "CA"), (2025, "NY")])
+def test_limits_for_another_year_or_state_cannot_rule_out_the_ca_family_credits(law_year, code):
+    law = {**_CA_CREDIT_LAW, "tax_year": law_year, "state": {**_CA_CREDIT_LAW["state"], "code": code}}
+    assert _inputs({"line_11_agi": 200000}, law=law, california_540={"computed_tax_year": 2025})[
         _CA_CREDIT_ITEM] is False
 
 
@@ -1453,6 +1474,34 @@ def test_present_ca_family_credit_limits_need_covered_year_provenance():
     issues = filing_issues(result, {"tax_year": 2025, "filing_status": "Single"}, law)
     assert {f"state.caleitc.{key}: record covered-year live source provenance."
             for key in _CA_CREDIT_LIMITS} <= set(issues)
+
+
+@pytest.mark.parametrize("section,line", [("california_540", "line_75"), ("california_540nr", "line_86")])
+def test_a_claimed_ca_family_credit_needs_both_covered_year_limits(section, line):
+    """Missing limits cannot refuse a claim, so the claim must wait for them."""
+    from agents.lib.tax_computations.federal.applicable_law import filing_issues
+
+    result = {"meta": {"tax_year": 2025, "filing_status": "Single"},
+              "california_540": {"ca_standard_deduction": 5706}}
+    result[section] = {**result.get(section, {}), "computed_tax_year": 2025, line: 300}
+    law = {**_LAW_2025, "state": {"code": "CA", "type": "graduated_income"}}
+    missing = {f"state.caleitc.{key}: required covered-year figure is missing." for key in _CA_CREDIT_LIMITS}
+    assert missing <= set(filing_issues(result, {"tax_year": 2025, "filing_status": "Single"}, law))
+    result[section][line] = 0
+    assert not missing & set(filing_issues(result, {"tax_year": 2025, "filing_status": "Single"}, law))
+
+
+@pytest.mark.parametrize("status,key", [("Single", "single"), ("MFJ", "mfj"), ("MFS", "single"),
+                                        ("HOH", "hoh"), ("QSS", "mfj")])
+def test_a_ca_itemizer_needs_the_phaseout_for_its_own_filing_status(status, key):
+    from agents.lib.tax_computations.federal.applicable_law import filing_issues
+
+    result = {"meta": {"tax_year": 2025, "filing_status": status},
+              "california_540": {"ca_standard_deduction": 5706},
+              "schedule_ca_itemized": {"use_itemized": True}}
+    issues = filing_issues(result, {"tax_year": 2025, "filing_status": status}, _CA_CREDIT_LAW)
+    assert f"state.itemized_phaseout.{key}: required covered-year figure is missing." in issues
+    assert not [issue for issue in issues if issue.startswith("state.itemized_phaseout.") and key not in issue]
 
 
 @pytest.mark.parametrize("category", ["unrecaptured_section_1250_gain", "collectibles_gain_distributions",
@@ -1764,6 +1813,13 @@ def test_ca_family_credit_claim_lists_ftb_3514_attachment(variant, section, line
     assert any("attach the completed FTB 3514" in item for item in FP.attachment_checklist(result))
     result[section][line] = 0
     assert not any("FTB 3514" in item for item in FP.attachment_checklist(result))
+
+
+def test_the_ftb_3514_outcome_cannot_be_recorded_as_computed(tmp_path):
+    """Nothing in the engine computes these credits."""
+    with pytest.raises(material_evidence.MaterialEvidenceError, match="record the FTB 3514 outcome as reviewed"):
+        material_evidence.record(tmp_path, _CA_CREDIT_ITEM, "FTB 3514", "computed", ["result.json"])
+    assert not (tmp_path / material_evidence.FILENAME).exists()
 
 
 _GIFT_REVIEW = "input.charitable_substantiation"

@@ -5,7 +5,7 @@ import re
 
 from agents.lib import capabilities, tax_law_fetcher as cache
 from agents.lib.projection import _full_status_key, _section_computed
-from agents.lib.tax_computations.state.registry import STATE_SECTIONS
+from agents.lib.tax_computations.state.registry import CA_FAMILY_CREDIT_LINES, STATE_SECTIONS, ca_section_key
 from agents.lib.yoy_diff import _section_present
 
 
@@ -37,9 +37,12 @@ def _state_figures(result: dict, profile: dict, law: dict, year: int, status: st
         amt_key = "mfj" if status == "qss" else status
         fields.update({f"state.amt.exemption.{amt_key}", f"state.amt.phaseout_start.{amt_key}", "state.amt.tmt_rate",
                        "state.amt.phaseout_rate", "state.schedule_ca.fund_asset_minimum"})
-        for key in ("income_limit", "investment_income_limit"):
-            path = f"state.caleitc.{key}"
-            if cache._get_path(law, path) is not None:
+        # A missing limit cannot refuse a claimed family credit, so a claim needs both.
+        credit_claimed = any(_positive(cache._get_path(result, f"{ca_section_key(variant)}.{line}"))
+                             for variant, lines in CA_FAMILY_CREDIT_LINES.items() for line in lines)
+        for limit in ("income_limit", "investment_income_limit"):
+            path = f"state.caleitc.{limit}"
+            if credit_claimed or cache._get_path(law, path) is not None:
                 fields.add(path)
         if profile.get("dependents") or result.get("dependents"):
             fields.add("state.dependent_exemption.amount")

@@ -4433,7 +4433,32 @@ def test_eic_advisory_says_it_is_uncomputed_and_untieable():
     computes it, and nothing downstream will notice its absence."""
     text = _eic_advisories(_eic_report(line_27_eic=0))[0]
     assert "no source document" in text
+    assert "every check passes" in text
     assert "may_qualify_for_eic" in text
+
+
+def test_eic_advisory_names_the_ca_outcome_only_for_california_lines():
+    """California's lines are held at final export; the federal and New York
+    lines still have no gate, so their warning must not soften."""
+    assert "input.ca_family_credits" not in _eic_advisories(_eic_report(line_27_eic=0))[0]
+    result = _result(line_27_eic=0)
+    result["california_540"] = {"line_75": 0, "line_76": 0, "line_77": 0}
+    report = T.evaluate(_ledger(_record()), result, ["documents/W2_Acme.pdf"], eic_screening=True)
+    text = _eic_advisories(report)[0]
+    assert "input.ca_family_credits" in text
+    assert "every check passes" in text
+
+
+def test_eic_ca_lines_are_the_filing_gate_lines():
+    """The tie-out keeps its own copy of the lines the filing gate reads."""
+    from agents.lib.tax_computations.state.registry import CA_FAMILY_CREDIT_LINES
+
+    assert tuple(path[1] for _, path, _ in T._EIC_LINES
+                 if path[0] == "california_540") == CA_FAMILY_CREDIT_LINES["540"]
+    zero = T._eic_lines_still_zero({"meta": {"ca_return_type": "540NR"},
+                                    "california_540nr": {"computed_tax_year": 2025}})
+    assert tuple(label.split()[2] for label in zero if label.startswith("CA Form540NR")) == tuple(
+        line.replace("_", "") for line in CA_FAMILY_CREDIT_LINES["540NR"])
 
 
 def test_eic_lines_are_real_paths_in_the_result_template():

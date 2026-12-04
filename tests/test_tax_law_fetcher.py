@@ -164,6 +164,16 @@ def test_unusable_ca_family_credit_limits_make_the_cache_incomplete(tmp_path, bl
     assert any(field.startswith("state.caleitc.") for field in report["null_fields"])
 
 
+def test_a_zero_ca_family_credit_limit_is_the_unfetched_state():
+    """A state amount may be a real zero; these limits never are."""
+    from agents.lib.tax_law_fetcher import TaxLawSetError, _check_number
+
+    _check_number("state.personal_exemption.amount", 0)
+    for key in ("income_limit", "investment_income_limit"):
+        with pytest.raises(TaxLawSetError, match="unfetched state wearing a number"):
+            _check_number(f"state.caleitc.{key}", 0)
+
+
 def test_empty_underpayment_rates_not_flagged(tmp_path):
     """Self-review (PR #31): an empty federal.underpayment_rates is
     legitimate — a withholding-only taxpayer never needs the §6621 timeline,

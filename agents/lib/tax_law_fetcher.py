@@ -1730,12 +1730,6 @@ def check_freshness(year: int, workspace: str = ".") -> dict:
     # required for the refundable excess-SDI credit — /tax-compute would later
     # hard-error with no refetch prompt. Flag the missing key explicitly.
     state_block = data.get("state")
-    if isinstance(state_block, dict) and _state_pin_code(state_block) == "CA":
-        for key in ("income_limit", "investment_income_limit"):
-            path = f"state.caleitc.{key}"
-            value = _get_path(data, path)
-            if (not _is_number(value) or value <= 0) and path not in null_fields:
-                null_fields.append(path)
     if (isinstance(state_block, dict)
             and state_block.get("name") == "California"
             and isinstance(data.get("tax_year"), int)
@@ -1758,6 +1752,15 @@ def check_freshness(year: int, workspace: str = ".") -> dict:
         null_fields.append(
             "state.itemized_phaseout (key absent — the R&TC §17077 "
             "thresholds are required for the CA itemized phase-out)")
+
+    # The FTB 3514 limits screen every California return at final export, so
+    # a cache that predates them, or holds an unusable one, is not complete.
+    if isinstance(state_block, dict) and _state_pin_code(state_block) == "CA":
+        for limit in ("income_limit", "investment_income_limit"):
+            path = f"state.caleitc.{limit}"
+            value = _get_path(data, path)
+            if (not _is_number(value) or value <= 0) and path not in null_fields:
+                null_fields.append(path)
 
     # FL sales_tax block absent-key guard (Codex round-13 P2): a FL cache
     # with the WHOLE sales_tax block deleted contributes no state-specific
@@ -2308,7 +2311,8 @@ def _zero_is_a_figure(dotted: str) -> bool:
     cache stayed INCOMPLETE for ever on a figure that had been read correctly.
     The asymmetry is deliberate: every federal amount here is indexed and none
     of them is ever zero, so a federal zero is still the unfetched state
-    wearing a number.
+    wearing a number. The FTB 3514 limits under `state.caleitc` are never
+    zero either, so they take the federal rule.
     """
     return dotted.split(".", 1)[0] == "state" and not dotted.startswith("state.caleitc.")
 
