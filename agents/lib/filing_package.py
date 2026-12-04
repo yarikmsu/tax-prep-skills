@@ -41,7 +41,7 @@ from agents.lib.tax_computations.state.registry import (  # noqa: E402
 from agents.lib.tax_computations.charitable import (  # noqa: E402
     form_1098c_attached, form_8283_required)
 from agents.lib.projection import _section_computed  # noqa: E402
-from agents.lib.tie_out import qtp_student_rows  # noqa: E402
+from agents.lib.tax_computations import qtp_student_rows  # noqa: E402
 from agents.lib.yoy_diff import _section_present  # noqa: E402
 from agents.lib.secure_fs import redact  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
@@ -177,7 +177,7 @@ def _derived_schedules(result: dict, *, tax_law: dict | None = None) -> list:
     misc_income = other_computed and _field_num(other_income, "miscellaneous_other_income", "MISC other income") != 0
     gambling_income = other_computed and any(_field_num(other_income, k, "W-2G income") != 0 for k in
         ("gambling_winnings", "gambling_income", "gambling_business_gross"))
-    qtp_income = other_computed and _field_num(other_income, "qtp_taxable_earnings", "taxable QTP earnings") != 0
+    qtp_income = other_computed and _field_num(other_income, "qtp_taxable_earnings_on_return", "taxable QTP earnings") != 0
     if other_computed:
         total = _field_num(other_income, "total", "non-benefit Schedule1 total")
         target = (government.get("other_income") if government_computed else
@@ -366,6 +366,22 @@ def _form_8938(result: dict) -> dict | None:
     return screen
 
 
+def _qtp_worksheet_only(result: dict, section: dict) -> bool:
+    """A Form 8863 section kept only for its 529 worksheets claims no credit.
+
+    The tie-out recomputes the tentative credits from the students, so a
+    credit anywhere, line 29 included, keeps the form in the package.
+    """
+    try:
+        coordinated = qtp_student_rows(result)
+    except ValueError as exc:
+        raise FilingPackageError(str(exc)) from None
+    figures = [_field_num(section, field, "education credit") for field in
+               ("aotc_tentative", "llc_tentative", "refundable_aotc_line29", "nonrefundable_credit_schedule3_line3")]
+    figures.append(_field_num(result.get("form_1040"), "line_29_refundable_aotc", "line 29"))
+    return bool(coordinated) and not any(figure > 0 for figure in figures)
+
+
 def assembly_order(result: dict, *, tax_law: dict | None = None) -> list:
     """Paper-assembly order for the sections PRESENT in result.json.
 
@@ -397,10 +413,8 @@ def assembly_order(result: dict, *, tax_law: dict | None = None) -> list:
             # tax not claimed; only a Form 1116 year attaches the form.
             if key == "form_1116_ftc" and section.get("method") != "form_1116":
                 continue
-            if key == "form_8863" and qtp_student_rows(result) and not any(
-                    _field_num(section, field, "education credit") > 0 for field in
-                    ("refundable_aotc_line29", "nonrefundable_credit_schedule3_line3")):
-                continue  # Retain the QTP worksheet without requiring a credit attachment.
+            if key == "form_8863" and _qtp_worksheet_only(result, section):
+                continue
             if key == "form_2210" and section.get("payment_table") is not None and (
                     section.get("method") == "irs_calculates" or section.get("no_penalty")):
                 continue

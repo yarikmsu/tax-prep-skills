@@ -95,7 +95,10 @@ from agents.lib.tax_computations import (  # noqa: E402
     compute_pfic_1291,
     compute_pfic_excess_distribution,
     compute_ca_schedule_ca,
+    compute_education_credits,
     compute_qtp_coordination,
+    qtp_student_rows,
+    _LLC_EXPENSE_CAP,
 )
 from agents.lib.tax_computations.state.ca import CA_INVESTMENT_COMPONENTS, _ca_input  # noqa: E402
 from agents.lib.tax_computations.federal.government_benefits import (  # noqa: E402
@@ -137,6 +140,8 @@ _DOCUMENT_EXTENSIONS = {".pdf", ".xlsx", ".xls", ".csv"}
 COLLECTIBLES_GAIN = "collectibles_long_term_gain"
 QTP_GROSS = "qtp_gross_distribution"
 QTP_EARNINGS = "qtp_earnings"
+# Form 1099-QA reports ABLE accounts, a different program.
+_QTP_FORM = re.compile(r"1099Q(?!A)")
 _SIGNED_CATEGORIES = {"ss_benefits", COLLECTIBLES_GAIN, QTP_EARNINGS}
 ADVANCE_PTC = "advance_premium_tax_credit"
 
@@ -2971,17 +2976,6 @@ def _rental_checks(ledger, result: dict, profile, tax_law) -> list[str]:
         return [f"Residential rentals: {redact(exc)}"]
 
 
-def qtp_student_rows(result: dict) -> list[dict]:
-    """Find coordinated rows while allowing pre-worksheet Form 8863 results."""
-    section = result.get("form_8863")
-    if section is None:
-        return []
-    if not isinstance(section, dict) or not isinstance(section.get("students", []), list):
-        raise ValueError("form_8863.students must be a list")
-    return [row for row in section.get("students", []) if isinstance(row, dict)
-            and any(key.startswith("qtp_") for key in row)]
-
-
 def _qtp_workpapers(ledger: "list[LedgerRecord]", result: dict) -> list[dict]:
     """Recompute each student and reconcile every distribution to a source form."""
     sources = {}
@@ -2989,7 +2983,7 @@ def _qtp_workpapers(ledger: "list[LedgerRecord]", result: dict) -> list[dict]:
         if rec.skipped is not None:
             continue
         boxes = dict(rec.key_boxes)
-        is_form = "1099Q" in source_reconciliation.form_code(rec.form_type)
+        is_form = _QTP_FORM.search(source_reconciliation.form_code(rec.form_type)) is not None
         if not is_form and not ({QTP_GROSS, QTP_EARNINGS} & boxes.keys()):
             continue
         if not is_form or not {QTP_GROSS, QTP_EARNINGS} <= boxes.keys():
@@ -3008,6 +3002,7 @@ def _qtp_workpapers(ledger: "list[LedgerRecord]", result: dict) -> list[dict]:
             credit_qualified_expenses=row.get("credit_qualified_expenses"),
             tax_free_assistance=row.get("tax_free_assistance"), credit=row.get("credit"),
             credit_expenses_allocated=row.get("credit_expenses_allocated"),
+            credit_on_return=row.get("credit_on_return"),
             aotc_eligible=row.get("aotc_eligible"), qtp_distributions=row.get("qtp_distributions"))
         if any(not ca_values_agree(row.get(key), value, exact=True) for key, value in computed.items()):
             raise ValueError("Form 8863 student QTP amounts disagree with the recomputed worksheet")
@@ -3022,17 +3017,77 @@ def _qtp_workpapers(ledger: "list[LedgerRecord]", result: dict) -> list[dict]:
     return built
 
 
+def _qtp_filing_status(result: dict, profile: dict) -> str:
+    from agents.lib.tax_computations._shared import _normalize_filing_status
+
+    meta = result.get("meta")
+    statuses = {_normalize_filing_status(status) for status in
+                ((meta if isinstance(meta, dict) else {}).get("filing_status"), profile.get("filing_status"))
+                if status is not None}
+    if len(statuses) != 1:
+        raise ValueError("record one filing status in the profile and result.meta")
+    return statuses.pop()
+
+
+def _qtp_credit_check(result: dict, profile: dict, rows: "list[dict]") -> None:
+    """Tie the credit the return claims to the worksheets' allocations.
+
+    An allocation is what the credit takes into account (Pub 970 ch. 7), and
+    it raises the student's taxable earnings. So Form 8863 must be computed
+    from form_8863.students, and an allocation the claimed credit cannot use
+    is refused: none on an MFS return or past the phase-out, and no LLC
+    expenses past the $10,000 the return's credit can take.
+    """
+    section = result["form_8863"]
+    magi = section.get("magi")
+    credits = compute_education_credits(
+        0 if magi is None else magi, _qtp_filing_status(result, profile), section["students"],
+        no_refundable_aotc=section.get("no_refundable_aotc_checkbox") is True)
+    claimed = [row for row in rows if row["qualified_expenses"] > 0]
+    if claimed or credits["aotc_tentative"] or credits["llc_tentative"]:
+        # Taxable 529 earnings raise AGI, so a MAGI from before them
+        # leaves any student's credit too high, not only a 529 student's.
+        agi = _get_num(result, "form_1040.line_11_agi")
+        # A cent of slack, or line 11 rounded half up to whole dollars, as
+        # the Form 8962 MAGI floor allows; the difference is rounded, as a
+        # float cent is not exact.
+        if magi is None or agi is None or (round(agi - magi, 2) > 0.01 and magi != math.floor(agi + 0.5)):
+            raise ValueError("form_8863.magi must be recorded and at least Form 1040 line 11")
+    # The Credit Limit Worksheet can only lower the nonrefundable credit.
+    if (any(not ca_values_agree(section.get(key, 0), credits[value]) for key, value in (
+            ("aotc_tentative", "aotc_tentative"), ("llc_tentative", "llc_tentative"),
+            ("refundable_aotc_line29", "refundable_aotc")))
+            or not ca_values_agree(_get_num(result, "form_1040.line_29_refundable_aotc") or 0.0,
+                                   credits["refundable_aotc"])
+            or round(_get_num(section, "nonrefundable_credit_schedule3_line3") or 0.0, 2)
+            > credits["nonrefundable_credit"]):
+        raise ValueError("compute Form 8863 from form_8863.students, coordinated rows included, "
+                         "and carry its line 29 to Form 1040")
+    if not claimed:
+        return
+    if not credits["allowed"] or credits["phase_out_ratio"] == 0:
+        raise ValueError("this return allows no education credit; allocate no QTP expenses to one")
+    pool = round(sum(entry["expenses_used"] for entry in credits["assignment"] if entry["credit"] == "LLC"), 2)
+    if pool > _LLC_EXPENSE_CAP and any(row["credit"] == "LLC" for row in claimed):
+        raise ValueError(f"the return's LLC expenses total {pool:,.2f}, {pool - _LLC_EXPENSE_CAP:,.2f} over "
+                         "the $10,000 limit: lower the 529 students' LLC allocations by that, or to zero")
+
+
 def _qtp_checks(ledger: "list[LedgerRecord]", result: dict, profile: dict) -> list[str]:
-    from agents.lib.tax_computations import ca_540nr_plan, ny_it203_plan
-    from agents.lib.tax_computations.state.registry import selected_ca_return
+    from agents.lib.capabilities import CapabilityError, _filing_state
 
     try:
         rows = _qtp_workpapers(ledger, result)
+        if rows:
+            _qtp_credit_check(result, profile, rows)
         if any(row["qtp_over_distribution_on_return"] for row in rows):
-            state = (profile.get("address") or {}).get("state")
-            ca = (isinstance(state, str) and state.strip().upper() == "CA" and not ny_it203_plan(profile)
-                  or ca_540nr_plan(profile) or selected_ca_return(result))
-            if ca and (profile.get("flags") or {}).get("ca_has_other_taxes") is not True:
+            try:
+                state = _filing_state(profile)
+            except CapabilityError:
+                raise ValueError("unresolved filing state") from None
+            # The state test the ca_other_taxes capability rule applies.
+            flags = profile.get("flags")
+            if state == "CA" and not (isinstance(flags, dict) and flags.get("ca_has_other_taxes") is True):
                 return ["QTP over-distribution: set flags.ca_has_other_taxes for FTB 3805P review"]
     except (ValueError, TypeError, OverflowError) as exc:
         return [f"Form 1099-Q: {redact(exc)}"]
@@ -3098,7 +3153,7 @@ def derive_schedule1_other_workpaper(ledger: "list[LedgerRecord]", result: dict,
         built["total"] = round(built["total"] + business_net, 2)
     if qtp_taxable:
         built["qtp_earnings_excluded_from_remaining"] = True
-        built["qtp_taxable_earnings"] = qtp_taxable
+        built["qtp_taxable_earnings_on_return"] = qtp_taxable
         built["total"] = round(built["total"] + qtp_taxable, 2)
     if rentals:
         built["rentals_excluded_from_remaining"] = True

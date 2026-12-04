@@ -113,15 +113,28 @@ Code 1 = early distribution (10% penalty unless exception)
   sum of the signed box 2 and box 3. Resolve a blank or masked amount against
   the original statement and the program's basis records before proceeding.
   Enter boxes 1 and 2 in `key_boxes` as `qtp_gross_distribution` and
-  `qtp_earnings`, including zeros. Keep box 3 in the local summary.
-- Inspect boxes 4, 5 and 6 to identify the transfer, plan and named recipient.
-  Record the student and whether the recipient files on this return. When
-  paid to the beneficiary or directly to their school, the beneficiary is
-  the recipient. Otherwise use the account owner. Keep identifiers masked.
+  `qtp_earnings`, including zeros. Keep box 3 and box 7's distribution
+  code (or "FMV" when it holds a value) in the local summary.
+- Inspect boxes 4a-4b, 5a-5c and 6 to identify the transfer, plan and named
+  recipient. Record the student and whether the recipient files on this
+  return. For a QTP paid to the beneficiary or directly to their school,
+  the beneficiary is the recipient; otherwise use the account owner. For a
+  Coverdell ESA (box 5c) the beneficiary is always the recipient. Keep
+  identifiers masked.
 - Confirm the distribution use before applying the postsecondary worksheet.
-  Send transfers, Coverdell accounts, K–12 uses, §529(f) credentialing,
-  loan repayments and Roth IRA rollovers for separate review. Keep their
-  source forms in the ledger. Resolve their treatment before completion.
+  A trustee-to-trustee transfer to another QTP, Coverdell ESA or ABLE
+  account (box 4a checked) only moves the account: record it `skipped`
+  with that reason and no `key_boxes`. A Coverdell ESA paid for
+  postsecondary expenses uses the same worksheet. A K–12 use, §529(f)
+  credentialing, loan repayment, other rollover or Roth IRA transfer
+  (box 4b) stays in the ledger with its boxes and fails the tie-out, as
+  the worksheet takes postsecondary uses only. The worksheet also refuses
+  a box 7 code 2 or 3 (withdrawn excess Coverdell contributions, whose
+  earnings are taxable whatever the expenses), 5 (death) or 6 (prohibited
+  transaction), and a Coverdell with boxes 2 and 3 blank and an FMV in
+  box 7: never enter those boxes as zero, since the earnings need the
+  account's contribution records. Tell the user that part of the return
+  needs separate preparation; never skip it to pass the gate.
 
 [Form 1099-Q instructions](https://www.irs.gov/instructions/i1099q) ·
 [Publication 970, chapter 7](https://www.irs.gov/pub/irs-prior/p970--2025.pdf)

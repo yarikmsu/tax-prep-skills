@@ -2176,7 +2176,10 @@ def classify_document(text: str) -> str:
         "w2": ["WAGE AND TAX STATEMENT", "FORM W-2"],
         "ca-592b": ["FORM 592-B"],
         "ca-593": ["FORM 593"],
-        "1099-q": ["PAYMENTS FROM QUALIFIED EDUCATION PROGRAMS", "FORM 1099-Q"],
+        # The official form splits its title across lines, so its footer is
+        # what matches. A bare "FORM 1099-Q" would also match "FORM 1099-QA",
+        # the ABLE-account form, and any statement that only mentions one.
+        "1099-q": ["PAYMENTS FROM QUALIFIED EDUCATION PROGRAMS", "FORM 1099-Q (REV"],
         "1099-int": ["INTEREST INCOME", "FORM 1099-INT"],
         "1099-div": ["DIVIDENDS AND DISTRIBUTIONS", "FORM 1099-DIV"],
         "1099-b": ["PROCEEDS FROM BROKER", "FORM 1099-B", "COST BASIS"],

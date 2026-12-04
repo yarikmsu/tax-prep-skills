@@ -4261,9 +4261,9 @@ class TestEducationCredits:
         inputs = {
             "qtp_qualified_expenses": 8300, "credit_qualified_expenses": 8300,
             "tax_free_assistance": 3100, "credit": None, "credit_expenses_allocated": 0,
-            "aotc_eligible": True, "qtp_distributions": [{
+            "credit_on_return": False, "aotc_eligible": True, "qtp_distributions": [{
                 "doc_id": "education-1", "recipient": "beneficiary", "recipient_on_return": True,
-                "use": "postsecondary", "box_1": 5300, "box_2": 950, "box_3": 4350,
+                "use": "postsecondary", "box_1": 5300, "box_2": 950, "box_3": 4350, "box_7_code": None,
             }],
         }
         inputs.update(kwargs)
@@ -4286,7 +4286,8 @@ class TestEducationCredits:
         # on their own return, includes 950 × (5300 − 1200) ÷ 5300 = 734.91.
         forms = self._qtp()["qtp_distributions"]
         forms[0]["recipient_on_return"] = False
-        row = self._qtp(credit="AOTC", credit_expenses_allocated=4000, qtp_distributions=forms)
+        row = self._qtp(credit="AOTC", credit_expenses_allocated=4000, credit_on_return=True,
+                        qtp_distributions=forms)
         assert row["qualified_expenses"] == 4000
         assert row["qtp_adjusted_qualified_expenses"] == 1200
         assert row["qtp_taxable_earnings"] == 734.91
@@ -4295,8 +4296,18 @@ class TestEducationCredits:
         assert credit["aotc_tentative"] == 2500
         assert credit["assignment"][0]["expenses_used"] == 4000
 
+    def test_qtp_pub970_example2_on_the_students_own_return(self):
+        # The same allocation on the return that reports the earnings and
+        # does not claim the credit: the AQEE still fall by the 4000, and the
+        # credit computation takes nothing from the row.
+        row = self._qtp(credit="AOTC", credit_expenses_allocated=4000, credit_on_return=False)
+        assert row["qtp_taxable_earnings_on_return"] == 734.91
+        assert row["qualified_expenses"] == 0
+        credit = compute_education_credits(30000, "Single", [row])
+        assert credit["aotc_tentative"] == 0 and credit["assignment"] == []
+
     def test_qtp_respects_the_selected_llc_even_when_aotc_eligible(self):
-        row = self._qtp(credit="LLC", credit_expenses_allocated=4000)
+        row = self._qtp(credit="LLC", credit_expenses_allocated=4000, credit_on_return=True)
         credit = compute_education_credits(100000, "MFJ", [row])
         assert credit["aotc_tentative"] == 0
         assert credit["llc_tentative"] == 800
@@ -4309,6 +4320,17 @@ class TestEducationCredits:
         ({"tax_free_assistance": float("inf")}, "finite"),
         ({"credit_expenses_allocated": -1}, "nonnegative"),
         ({"credit": None, "credit_expenses_allocated": 1}, "selected credit's expense limit"),
+        ({"tax_free_assistance": 0, "credit": "AOTC", "credit_expenses_allocated": 4000.01},
+         "selected credit's expense limit"),
+        ({"qtp_qualified_expenses": 12000, "credit_qualified_expenses": 12000, "tax_free_assistance": 0,
+          "credit": "LLC", "credit_expenses_allocated": 10000.01}, "selected credit's expense limit"),
+        ({"credit": "HOPE"}, "select AOTC, LLC or no"),
+        ({"credit": "AOTC", "aotc_eligible": False}, "confirm AOTC eligibility"),
+        ({"aotc_eligible": None}, "confirm AOTC eligibility"),
+        ({"credit_on_return": None}, "claims the selected credit"),
+        ({"credit": None, "credit_on_return": True}, "claims the selected credit"),
+        ({"qtp_distributions": {}}, "must be a list"),
+        ({"qtp_distributions": ["education-1"]}, "must be an object"),
     ])
     def test_qtp_rejects_invalid_expenses(self, changes, message):
         with pytest.raises(ValueError, match=message):
@@ -4322,13 +4344,59 @@ class TestEducationCredits:
         ({"use": "k12"}, "postsecondary expenses only"),
         ({"use": "credentialing"}, "postsecondary expenses only"),
         ({"use": "roth_rollover"}, "postsecondary expenses only"),
+        ({"box_7_code": "2"}, "code 2 needs separate preparation"),
+        ({"box_7_code": "3"}, "code 3 needs separate preparation"),
+        ({"box_7_code": "5"}, "code 5 needs separate preparation"),
+        ({"box_7_code": "6"}, "code 6 needs separate preparation"),
+        ({"box_7_code": 1}, "box 7's distribution code"),
+        ({"box_7_code": "FMV"}, "reporting FMV in box 7"),
         ({"recipient_on_return": None}, "confirm whether they file"),
+        ({"recipient": "school"}, "identify the Form 1099-Q recipient"),
+        ({"doc_id": " "}, "unique ledger doc_id"),
     ])
     def test_qtp_rejects_invalid_distributions(self, changes, message):
         forms = self._qtp()["qtp_distributions"]
         forms[0].update(changes)
         with pytest.raises(ValueError, match=message):
             self._qtp(qtp_distributions=forms)
+
+    def test_qtp_reads_box_7(self):
+        forms = self._qtp()["qtp_distributions"]
+        for code in ("1", "4"):
+            forms[0]["box_7_code"] = code
+            assert self._qtp(qtp_distributions=forms)["qtp_taxable_earnings"] == 17.92
+        del forms[0]["box_7_code"]
+        with pytest.raises(ValueError, match="box 7's distribution code"):
+            self._qtp(qtp_distributions=forms)
+
+    def test_qtp_rejects_a_form_listed_twice(self):
+        forms = self._qtp()["qtp_distributions"]
+        with pytest.raises(ValueError, match="unique ledger doc_id"):
+            self._qtp(qtp_distributions=forms + forms)
+
+    @pytest.mark.parametrize(("earnings", "on_return", "expected"), [
+        (950, True, True), (0, True, False), (-400, True, False), (950, False, False)])
+    def test_qtp_over_distribution_needs_taxable_earnings_here(self, earnings, on_return, expected):
+        # Distributions of 9000 pass the 8300 of gross expenses. With no
+        # taxable earnings on this return, no Form 5329 or FTB 3805P
+        # additional tax can be due here.
+        forms = [{"doc_id": "education-1", "recipient": "beneficiary", "recipient_on_return": on_return,
+                  "use": "postsecondary", "box_1": 9000, "box_2": earnings, "box_3": 9000 - earnings,
+                  "box_7_code": None}]
+        assert self._qtp(qtp_distributions=forms)["qtp_over_distribution_on_return"] is expected
+
+    def test_education_credit_election_rules(self):
+        row = {"qualified_expenses": 4000, "aotc_eligible": True}
+        with pytest.raises(ValueError, match="without a credit claimed on this return"):
+            compute_education_credits(100000, "MFJ", [dict(row, credit=None)])
+        with pytest.raises(ValueError, match="without a credit claimed on this return"):
+            compute_education_credits(100000, "MFJ", [dict(row, credit="AOTC", credit_on_return=False)])
+        with pytest.raises(ValueError, match="selected education credit must be eligible"):
+            compute_education_credits(100000, "MFJ", [dict(row, credit="AOTC", aotc_eligible=False)])
+        with pytest.raises(ValueError, match="selected education credit must be eligible"):
+            compute_education_credits(100000, "MFJ", [dict(row, credit="HOPE")])
+        low = compute_education_credits(100000, "MFJ", [{"qualified_expenses": 800, "aotc_eligible": True}])
+        assert "record credit LLC or None" in " ".join(low["notes"])
 
     def test_qtp_keeps_a_final_year_loss_in_reported_earnings(self):
         rows = self._qtp()["qtp_distributions"]

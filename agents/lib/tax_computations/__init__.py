@@ -3828,14 +3828,21 @@ def compute_qtp_coordination(
     tax_free_assistance,
     credit: str | None,
     credit_expenses_allocated,
+    credit_on_return: bool,
     aotc_eligible: bool,
     qtp_distributions: list,
 ) -> dict:
     """Coordinate one student's postsecondary QTP and credit expenses (Pub 970, ch. 7).
 
     Expenses are before tax-free assistance and after refunds. Each distribution
-    carries its ledger doc_id, boxes 1–3, use, recipient role and a confirmed
-    recipient_on_return boolean. Keep one worksheet per beneficiary for the year.
+    carries its ledger doc_id, boxes 1–3, its box 7 distribution code (None when
+    blank), use, recipient role and a confirmed recipient_on_return boolean. Keep one worksheet per beneficiary for the year.
+
+    credit_expenses_allocated is what the credit takes into account, whichever
+    return claims it, so it reduces the AQEE either way. credit_on_return says
+    whether THIS return claims the credit: in Pub 970's Example 2 the parents
+    claim it and the student's own return reports the earnings, so the
+    student's row passes no expenses to compute_education_credits.
     """
     from agents.lib.tax_computations.federal.government_benefits import _money
 
@@ -3843,15 +3850,17 @@ def compute_qtp_coordination(
     credit_expenses = _money(credit_qualified_expenses, "credit qualified expenses")
     assistance = _money(tax_free_assistance, "tax-free assistance")
     allocated = _money(credit_expenses_allocated, "credit expenses allocated")
-    if credit not in ("AOTC", "LLC", None):
+    cap = {"AOTC": _AOTC_TIER1_EXPENSES + _AOTC_TIER2_EXPENSES, "LLC": _LLC_EXPENSE_CAP, None: 0.0}
+    if credit not in cap:
         raise ValueError("select AOTC, LLC or no education credit")
     if type(aotc_eligible) is not bool or (credit == "AOTC" and not aotc_eligible):
         raise ValueError("confirm AOTC eligibility before allocating AOTC expenses")
+    if type(credit_on_return) is not bool or (credit is None and credit_on_return):
+        raise ValueError("confirm whether this return claims the selected credit")
     if credit_expenses > qtp_expenses:
         raise ValueError("credit qualified expenses exceed QTP qualified expenses")
     if allocated > max(0.0, round(credit_expenses - assistance, 2)):
         raise ValueError("credit allocation exceeds adjusted credit expenses")
-    cap = {"AOTC": _AOTC_TIER1_EXPENSES + _AOTC_TIER2_EXPENSES, "LLC": _LLC_EXPENSE_CAP, None: 0.0}
     if allocated > cap[credit]:
         raise ValueError("credit allocation exceeds the selected credit's expense limit")
     if not isinstance(qtp_distributions, list):
@@ -3867,6 +3876,20 @@ def compute_qtp_coordination(
         doc_ids.add(doc_id)
         if row.get("use") != "postsecondary":
             raise ValueError("QTP coordination supports postsecondary expenses only")
+        # Required, so box 7 is read: excess Coverdell contributions carry
+        # earnings taxable whatever the expenses, and a death or prohibited
+        # transaction payout is not the student's expense. Disability (4)
+        # excuses only the additional tax.
+        code = row.get("box_7_code", "")
+        if code in ("2", "3", "5", "6"):
+            raise ValueError(f"Form 1099-Q box 7 code {code} needs separate preparation: excess "
+                             "contributions (2, 3), death (5) or a prohibited transaction (6)")
+        if code == "FMV":
+            raise ValueError("a Coverdell ESA reporting FMV in box 7 leaves boxes 2 and 3 blank: its earnings "
+                             "need the account's contribution records and separate preparation")
+        if code not in (None, "1", "4"):
+            raise ValueError("record Form 1099-Q box 7's distribution code, \"FMV\" when it holds a value, "
+                             "or None when it is blank")
         recipient = row.get("recipient")
         on_return = row.get("recipient_on_return")
         if recipient not in ("beneficiary", "account_owner") or type(on_return) is not bool:
@@ -3877,7 +3900,8 @@ def compute_qtp_coordination(
         if gross != round(earnings + basis, 2):
             raise ValueError("Form 1099-Q box 1 must equal boxes 2 plus 3")
         rows.append({"doc_id": doc_id, "use": "postsecondary", "recipient": recipient,
-                     "recipient_on_return": on_return, "box_1": gross, "box_2": earnings, "box_3": basis})
+                     "recipient_on_return": on_return, "box_1": gross, "box_2": earnings, "box_3": basis,
+                     "box_7_code": code})
     gross_total = _money(sum(row["box_1"] for row in rows), "QTP gross distributions")
     earnings_total = _money(sum(row["box_2"] for row in rows), "QTP reported earnings", signed=True)
     aqee = max(0.0, round(qtp_expenses - assistance - allocated, 2))
@@ -3885,19 +3909,34 @@ def compute_qtp_coordination(
     # A final-year loss is permitted in box 2. It contributes zero taxable
     # income and cannot offset the earnings of a separate distribution.
     positive_earnings = [max(0.0, row["box_2"]) for row in rows]
+    taxable_on_return = _money(
+        sum(earnings for earnings, row in zip(positive_earnings, rows) if row["recipient_on_return"])
+        * taxable_fraction, "taxable QTP earnings on this return")
     return {
         "qtp_qualified_expenses": qtp_expenses, "credit_qualified_expenses": credit_expenses,
         "tax_free_assistance": assistance, "credit": credit, "credit_expenses_allocated": allocated,
-        "aotc_eligible": aotc_eligible, "qualified_expenses": allocated, "qtp_distributions": rows,
+        "credit_on_return": credit_on_return, "aotc_eligible": aotc_eligible,
+        "qualified_expenses": allocated if credit_on_return else 0.0, "qtp_distributions": rows,
         "qtp_gross_distributions_total": gross_total, "qtp_earnings_total": earnings_total,
         "qtp_adjusted_qualified_expenses": aqee,
         "qtp_taxable_earnings": _money(sum(positive_earnings) * taxable_fraction, "taxable QTP earnings"),
-        "qtp_taxable_earnings_on_return": _money(
-            sum(earnings for earnings, row in zip(positive_earnings, rows) if row["recipient_on_return"])
-            * taxable_fraction, "taxable QTP earnings on this return"),
-        "qtp_over_distribution_on_return": gross_total > qtp_expenses and any(
-            row["box_1"] > 0 and row["recipient_on_return"] for row in rows),
+        "qtp_taxable_earnings_on_return": taxable_on_return,
+        # The scholarship and credit exceptions cover every taxable dollar
+        # until the distributions pass the GROSS expenses (Form 5329 line 6);
+        # with no taxable earnings here, no additional tax is due here.
+        "qtp_over_distribution_on_return": gross_total > qtp_expenses and taxable_on_return > 0,
     }
+
+
+def qtp_student_rows(result: dict) -> list[dict]:
+    """The coordinated rows of form_8863.students; a pre-worksheet section has none."""
+    section = result.get("form_8863")
+    if section is None:
+        return []
+    if not isinstance(section, dict) or not isinstance(section.get("students", []), list):
+        raise ValueError("form_8863.students must be a list")
+    return [row for row in section.get("students", []) if isinstance(row, dict)
+            and any(key.startswith("qtp_") for key in row)]
 
 
 def compute_education_credits(
@@ -3931,6 +3970,9 @@ def compute_education_credits(
                 felony drug conviction (all user-asserted facts).
             credit: optional recorded election: AOTC, LLC, or None with zero
                 expenses. With the key absent, use the default assignment.
+            credit_on_return: optional; False (a compute_qtp_coordination
+                row whose credit another return claims) skips the student,
+                with zero expenses.
             name: optional label echoed in the assignment.
         tax_liability: Credit Limit Worksheet amount (Form 1040 line 18 minus
             the nonrefundable credits claimed BEFORE education credits —
@@ -4003,9 +4045,9 @@ def compute_education_credits(
         election = st.get("credit", "AOTC" if eligible else "LLC")
         if election not in ("AOTC", "LLC", None) or (election == "AOTC" and not eligible):
             raise ValueError("selected education credit must be eligible")
-        if election is None:
+        if election is None or st.get("credit_on_return") is False:
             if exp:
-                raise ValueError("education expenses allocated without a selected credit")
+                raise ValueError("education expenses allocated without a credit claimed on this return")
             continue
         label = st.get("name") or f"student {i + 1}"
         if election == "AOTC":
@@ -4024,8 +4066,8 @@ def compute_education_credits(
                     f"{label}: AOTC claimed on {exp:,.0f} of expenses "
                     f"(under the $4,000 that earns the full $2,500) — this "
                     f"consumes one of the student's 4 lifetime AOTC years; "
-                    f"consider deferring (set aotc_eligible false) if "
-                    f"future years will have higher expenses.")
+                    f"to defer, keep aotc_eligible and record credit LLC "
+                    f"or None if future years will have higher expenses.")
             assignment.append({"name": label, "credit": "AOTC",
                                "expenses_used": round(min(exp, 4000.0), 2),
                                "tentative": round(credit, 2)})
