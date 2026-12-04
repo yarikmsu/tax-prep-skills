@@ -83,14 +83,15 @@ a return is AA142, not yet queued.
 
 **Shipped since:** AA122 step 2 (#174), AA134 step 2 (#175), AA121 (#177),
 AA120 steps 1-2 (#178, #186), AA127 steps 3a, 3b and 4 (#185, #188, #189) and
-AA123 step 1 (#190), each fixed in review before merge; what their reviews left
-joined AA142, AA127 step 5 for the harvest, or AA123's entry for the family
-credits. AA143, a line 16 the engine under-states for a filer living
-abroad, is filed and not yet queued.
+AA123 step 1 (#190) and AA126 (#191), each fixed in review before merge; what
+their reviews left joined AA142, AA127 step 5 for the harvest, or AA123's entry
+for the family credits. AA143, a line 16 the engine under-states for a filer
+living abroad, and AA144-AA146, what #191's review found in the recompute every
+planning tool shares, are filed and not yet queued.
 
 **Next for implementation (owner, 2026-11-27; extended 2026-11-28 and
 2026-12-02):** AA127 step 5a;
-AA126; AA125 steps 1-2; AA117 steps 1-3; AA118 steps 1-2; AA119 steps 1-4;
+AA125 steps 1-2; AA117 steps 1-3; AA118 steps 1-2; AA119 steps 1-4;
 AA135 steps 1-2; AA116 steps 1-2; AA110 steps 1-3; AA111 steps 1-4 — in that
 order, each step a pull request of its own. Their entries name the code, the
 behavior, the tests and when each is done. AA123 step 2 waits on an owner
@@ -127,7 +128,7 @@ Trigger and range behavior is documented in
 | **2. Filing quality: as FTB and the IRS publish** | **AA83** — the TY2026 Form 540. **AA80** — the TY2026 part-year return. **AA48** — the TY2026 Form 8949 boxes. **Y8** — the 2027 §6621 quarters, the 2026 exchange rates and the TY2026 state tables. | AA83 decides whether any CA resident can file a TY2026 return here. AA48 blocks every TY2026 crypto import. AA80 serves fewer filers. Since AA58, Form 2210 leaves a quarter the cache does not hold uncomputed, so Y8 is the reminder to fetch it. The blocked table dates each check. |
 | **3. Filing quality for investors and itemizers** | — | AA122, AA134, AA133, AA124 and AA121 shipped in #168-#177. |
 | **4. Filing quality: mandatory forms with low reach** | — | AA120 shipped in #178 and #186: a reviewed Form 8962 reaches a final package. `household_employees` (Schedule H), `pfic_taxable_event` (Form 8621), `rental_income` (Schedule E) and `foreign_asset_reporting` (Form 8938) carry no `required_form`; marking one makes its filers draft-only, so each goes with a route of its own. `kiddie_tax`'s Form 8615 belongs on the child's return. |
-| **5. After-tax outcome** | **AA123** step 2 — the federal EIC, after the owner's replay. **AA126** — Medicare costs in the single-year ladder. **AA125** — 1099-Q intake, then the election comparison. | AA123 step 1, California's screened family credits, shipped in #190. AA127 steps 3b and 4 shipped in #188 and #189; step 5a is tier 0, and step 5b, the rest of what their reviews left, is filed and not yet queued. Q16 sets AA123's shape, and AA125's comparison reads AA123's screen. AA126 reaches filers about 63 and older. |
+| **5. After-tax outcome** | **AA123** step 2 — the federal EIC, after the owner's replay. **AA125** — 1099-Q intake, then the election comparison. | AA123 step 1, California's screened family credits, shipped in #190. AA127 steps 3b and 4 shipped in #188 and #189; step 5a is tier 0, and step 5b, the rest of what their reviews left, is filed and not yet queued. Q16 sets AA123's shape, and AA125's comparison reads AA123's screen. AA126 shipped in #191. AA144-AA146, the shared recompute's errors that its review found, are filed and not yet queued; AA144 moves every planning figure for a Schedule C filer. |
 | **6. Ease of use** | **AA118** — setup and the support table from one coverage source. **AA117** — one document inventory. **AA119** — one finalization command. **AA135** — evidence-based review. | AA117's Windows path defect blocks every Windows tie-out rather than passing a wrong return. |
 | **7. Parser maintenance and other states** | **AA116** — a committed masking fuzz harness, then only the rules it shows safe. **AA110** — residual identifier layouts. **AA111** — parse cost. **AA79** — TY2026 NY and NC payment forecasts. | AA110 and AA111 measure identifier protection, lost figures and false refusals together. No current user files in New York or North Carolina; AA79 is read the day those instructions publish, since the last 2026 estimate is due 2027-01-15. |
 | **Owner decision; excluded from the current implementation queue** | **Y1** — enable Discussions on the now-public repository, or demote the distribution goal in writing. | The TY2025 window ended 2026-10-15; the next opens in January 2027. |
@@ -1000,81 +1001,6 @@ Trigger and range behavior is documented in
   2025](https://www.ftb.ca.gov/forms/2025/2025-3805p-instructions.html) · [FTB
   2025 Tax Table](https://www.ftb.ca.gov/forms/2025/2025-540-taxtable.pdf)
 
-- **AA126 (P2, M): Price the single-year Roth ladder with the right Medicare year
-  and income.** One pull request. `build_ladder` in `agents/lib/roth_ladder.py`
-  reads IRMAA tiers from the conversion year's own `tax_law_<year>.json`
-  (`_irmaa_tiers(tax_law, ...)`), whose `federal.irmaa` holds that year's
-  premiums (`tax-setup/references/tax-law-fetch.md`: "the named PREMIUM year's
-  figures"), passes `premium_year=year`, and tests the rung's AGI
-  (`scen["agi"]`). Medicare sets the premium from income two years earlier, and
-  its MAGI is AGI plus tax-exempt interest. Reproduced on main with the
-  `tests/fixtures/roth` MFJ return (AGI $200,000) swept $0-$100,000 by $10,000:
-  the IRMAA crossings are at $20,000 (MAGI $220,000 > $212,000) and $70,000
-  (> $266,000), and setting `form_1040.line_2a_tax_exempt_interest` to $60,000
-  leaves both unchanged. With Medicare MAGI ($260,000 at $0) they are at $10,000
-  and $80,000. `roth_plan.build_plan` already does this for the multi-year plan:
-  `premium_year = year + 2`, tiers from that year's law
-  (`read_irmaa_tiers(premium_law, ...)`), `magi = agi + irmaa_magi_addbacks`
-  (refused below line 2a in `_anchor_checks`), and the surcharge times
-  `sum(medicare_months_two_years_later) / 12`. `projection.exposure.project_irmaa`
-  reads the same premium-year cache, `tax_law_<year+2>.json`, and checks its
-  `tax_year` and `lookback_years == 2`.
-  **The change.** `build_ladder` takes a `premium_law` argument (dict or None);
-  `_main` reads `tax_law_<year+2>.json` from the workspace when it exists.
-  Validate it as `project_irmaa` does (move that check into
-  `tax_computations/federal/irmaa.py` and call it from both), and never read
-  tiers from the conversion year's cache. A missing file, an empty table or no
-  table for the status sets `irmaa_modeled` false with the banner "IRMAA not
-  modeled for premium year {year+2}": the output is advisory and the omission
-  under-states the cost (Q8). Each rung gains `medicare_magi` (rung AGI plus
-  line 2a); crossings, the top-tier `≥` label and `irmaa_tiers_reached` use it
-  and `premium_year=year+2`. Add CLI flags `--medicare-enrollees {0,1,2}`,
-  `--medicare-months` (one 1-12 count per enrollee, comma-separated) and
-  `--medicare-parts-b-and-d-confirmed`, validated as `roth_plan.validate_plan`
-  does (two enrollees only on MFJ, one count per enrollee, Parts B and D
-  confirmed for a positive count). With them each rung gains
-  `medicare_premium_cost`: (surcharge at the rung's MAGI minus the surcharge at
-  $0) times the summed months over 12, null without the flags or the table. Add
-  a "Medicare premium cost (premium year {year+2})" column beside the federal
-  and state columns and keep it out of `combined_cost`. The state columns stay
-  as they are: `price_state_points` already prices CA separately for reviewed
-  years (`_REVIEWED_YEARS`, CA 2025), and TY2026 is AA84's. A filer with
-  `lives_abroad` or `bona_fide_territory_resident` true gets no Medicare figure
-  and a named reason, since excluded income adds back to Medicare MAGI and the
-  return does not record it. A TY2026 ladder prices premium year 2028, which is
-  not published until late 2027, so it reads "not modeled"; the multi-year
-  plan's explicitly named hypothetical `premium_law` is the route for an
-  estimate, and the ladder accepts fetched law only.
-  **Premium tax credit.** No engine path computes Form 8962 (AA120, #186,
-  records a reviewed one), so no rung can be repriced for it. When
-  `has_marketplace_insurance` is true, print that a conversion raises household
-  income (AGI plus tax-exempt interest, untaxed Social Security and excluded
-  foreign earned income, Form 8962 instructions) and the credit is not repriced, so the cost can be higher.
-  Repricing waits on a Form 8962 computation after AA120.
-  Tests in `tests/test_roth_ladder.py`, with a synthetic `tax_law_2028` premium
-  law beside the fixture: (1) line 2a $60,000 and the fixture's MFJ tiers as
-  2028's: crossings at $10,000 (MAGI $270,000) and $80,000 ($340,000); with two
-  enrollees at 12 months, costs of $3,600 ((2,800 - 1,000) x 2) and $5,000; (2)
-  no line 2a, 2028 thresholds $12,000 higher than the fixture's: crossings at
-  $30,000 and $80,000, the same whatever the 2026 cache's `federal.irmaa` holds;
-  (3) no premium law, the fixture's populated 2026 tiers present: no IRMAA
-  crossing, every `medicare_premium_cost` null, the banner names 2028, and a
-  premium law whose `tax_year` is not 2028 is refused; (4) on test (1)'s file
-  (line 2a $60,000), enrollment [12, 6]: $2,700 at $10,000, and two enrollees on a single return, a missing months
-  count or unconfirmed Parts B and D refused; (5) a Marketplace profile prints
-  the credit warning. `test_filing_year_reuses_existing_ladder_exactly` in
-  `tests/test_roth_plan.py` stays green. Done when each new rule turns its test
-  red when reverted, and `tax-roth-convert/SKILL.md` (the IRMAA prerequisite,
-  step 1, "How to read it" and the caveat "MAGI approximated as AGI"),
-  `roth_ladder.render_markdown`'s caveats, the fetch reference's
-  "income-year-plus-two cache" sentence and `docs/contributing/skill-catalog.md`
-  ("MAGI≈AGI", the IRMAA degrade) say which year and income are used. Found by
-  the 2026-11-18 external review. [SSA POMS HI 01101.010, Medicare MAGI and
-  lookback](https://secure.ssa.gov/POMS.NSF/LNX/0601101010) · [SSA POMS HI
-  01101.020, IRMAA tables](https://secure.ssa.gov/POMS.nsf/lnx/0601101020) ·
-  [CMS, 2027 Part B premiums](https://www.cms.gov/newsroom/fact-sheets/2027-medicare-parts-b-premiums-deductibles)
-  · [IRS Form 8962 instructions, 2025](https://www.irs.gov/instructions/i8962)
-
 - **AA127 (P1, M): Require transaction coverage for harvest recommendations.**
   Step 1 shipped in #128: no lot clears §1091 until a `transaction_coverage`
   statement covers the whole file. Step 2 shipped in #146: a purchase of another
@@ -1294,6 +1220,51 @@ Trigger and range behavior is documented in
   bounded below by that stacking. Found by #177's review.
   [IRS Form 2555 instructions, TY2025](https://www.irs.gov/pub/irs-prior/i2555--2025.pdf)
 
+- **AA144 (P1, S): Count Schedule C once in the planning recompute.** Not yet
+  written to the queue standard. `scenario.extract_baseline_inputs` reads Form
+  1040 line 8 as `other_income` and `schedule_c.line_31_net` as
+  `self_employment_net`, but the return builder carries Schedule C line 31 into
+  line 8 (`RULES["line_8_schedule1_other"]` in `return_builder.py`, asserted in
+  `tests/test_return_builder.py`), so the keystone adds the business income
+  twice. On the `tests/fixtures/roth` return with Schedule C at -$40,000 (line 8
+  -$40,000, line 11 $160,000) the keystone's AGI is $120,000. Every tool priced
+  from it — `/tax-scenario`, `/tax-harvest`, `/tax-ptet`, the Roth ladder and
+  plan — reads brackets, long-term-gain rates and phase-outs from that level: a
+  profit over-states it, a loss under-states it. Since #191 the ladder shows the
+  gap (`recompute_agi_gap`) and the plan's filing year refuses it, so no
+  Schedule C filer can plan from the filing year until this ships. Read line 8
+  less line 31 when Schedule C is recorded, and test the keystone's AGI against
+  line 11 on a builder-made Schedule C return; the `tests/test_scenario.py`
+  cases that add `schedule_c` beside an unchanged line 8 encode the old reading
+  and change with it. Found by #191's review.
+
+- **AA145 (P2, M): Give the planning recompute the return's own line 10.** Not
+  yet written to the queue standard. `compute_scenario` models half the SE tax
+  as its only line-10 adjustment, and computes it with W-2 box 1 standing in
+  for Schedule SE line 8a's box 3. Its AGI therefore sits off line 11 by every
+  IRA, HSA, SEP or student-loan deduction and by the box 1/box 3 difference.
+  Its differences are right, so #191 measures NIIT and Medicare MAGI from line
+  11; the brackets, long-term-gain breakpoints and credit phase-outs still read
+  its level, so the federal cost can be wrong in either direction. The
+  single-year ladder shows a banner (Q25) and `roth_plan._anchor_checks`
+  refuses. Feed the keystone the return's
+  `schedule_se.inputs.remaining_adjustments` (or line 10 less the SE
+  deduction) and Schedule SE line 8a wages, so its baseline reproduces line 11;
+  an adjustment that phases out stays held and keeps the `held_adjustments`
+  banner. Found by #191's review.
+
+- **AA146 (P2, S): Price Schedule A from the AGI before the recompute's 0
+  floor.** Not yet written to the queue standard. The keystone floors AGI at 0,
+  and `scenario.reprice_outcomes` and the medical, SALT and charity gates carry
+  that floored AGI to line 11 through `_return_frame`, so in a loss year the
+  first dollars of a delta vanish. With line 11 at -$60,000, an itemizer whose
+  Schedule A recorded its inputs (medical $60,000, mortgage $20,000) and a
+  $200,000 conversion, Schedule A is priced at AGI $80,000 where the rung's AGI
+  is $140,000, and the federal cost reads $4,083 where it is $4,623, with no
+  caveat. #191 moved the ladder's NIIT and Medicare frame to `gross_income -
+  adjustments`; carry the same into `reprice_outcomes` and the gates, which
+  `/tax-scenario` and `/tax-harvest` share. Found by #191's review.
+
 ### Recovered design follow-ups — reviewed against the engine on 2026-10-03
 
 These are extensions, not unfinished portions of the shipped v1 deliveries.
@@ -1444,6 +1415,7 @@ above; the queue proceeds on the default shown until a ruling replaces it.
 | Q21 | AA110: may a whitespace-grouped reading cross into a non-financial named column (Spouse, Note) beside an identifier column? It changes AA109's documented rule. | No step until ruled, and then measured with AA116 step 1's harness first. | AA110 |
 | Q22 | AA116: does the layout `SSN \| 850 \| 12 500 \| 1`, which a real cut identifier also produces, stay masked for good, recovered through #134's transcription path? | Yes: step 2 frees only what the harness shows adds no leak and no lost figure. | AA116 step 2 |
 | Q23 | AA127 step 4: matched in the order of sale, a loss can meet shares the same plan sold earlier. Does it count as deferred into that lot's basis, or move with that lot's loss? | Deferred, the side that under-states the harvest. | AA127 step 4 |
+| Q25 | AA145: until the recompute reproduces line 11, should the single-year Roth ladder refuse a return it does not reproduce, as the plan's filing year does, or show its banner? Refusing blocks every filer with an IRA, HSA, SEP or student-loan deduction. | The banner: the error can run either way, the ladder is advisory, and main showed nothing before #191. | AA145 |
 
 Q13's "per-test headroom budget" is two constants, the per-test rate and the
 absolute minimum under it. Which constants re-time a cold pass when they change
@@ -1640,6 +1612,7 @@ merge.
 | AA120 | #178, #186 | The two Form 1095-A questions decide whether Form 8962 is required. A reviewed Form 8962, held to its identities, Table 5 by line 5's band, the fetched poverty lines and every Form 1095-A in the ledger, skipped ones proven void or superseded, carries line 26 to Schedule 3 line 9 and line 29 to Schedule 2 line 1a and reaches a final package. Line 24 is the reviewer's figure and a Part IV allocation stays a draft; what can over-state a return is AA142's. |
 | AA133 | #170 | Each itemized gift needs its acknowledgment, and over $5,000 per item or group of similar items its appraisal, securities excepted; Form 8283 is listed over $500 of noncash gifts and in a carryover year; a vehicle the charity sold needs its Form 1098-C; a California-only itemizer is held. Intellectual property and inventory are asked for an appraisal they do not need, the safe direction, and the securities and vehicle labels are the reviewer's; a household item not in good used condition and a vehicle the charity used are AA142's. |
 | AA124 | #171, #172 | Foreign tax paid is a ledger category; the simplified credit needs every §904(j) condition, deducting or not claiming has a path, and Form 1116 needs each category's lines, Schedule B by origin year and a reviewed outcome, carryovers following one path from compute to rollover. The election's limit compares tax paid rather than creditable tax, and a high-tax kickout can refuse a correct external line 14, both the safe direction; the loose line 18 bound and line 17 are AA142's. |
+| AA126 | #191 | NIIT and Medicare MAGI from line 11 plus each rung's change; IRMAA from the premium-year cache, a premium cost for entered enrollment, and an unusable cache refused only with a beneficiary. Form 8815 interest is not added back (a caveat); an unanswered `lives_abroad` without a beneficiary leaves NIIT out under a banner; the recompute's level is AA144-AA146's. |
 | AA123 | #190 | OPEN: a California return the covered-year FTB 3514 limits do not rule out needs a reviewed family-credit outcome at final export; a claim they rule out, or one recorded as computed, is refused, and a claim needs both limits with covered-year provenance. The federal EIC is step 2, waiting on the owner's replay; what step 1 left is in the Open entry. |
 | AA109 | #124 | A header label reaches a value one cell off its column, past a blank row or under a header wrapped over two rows, and a dependents row one cell off its header masks in CSV and Excel. Whole values bound every crossing run; only routing, account and transit columns keep nine digits, and a comb in any other named column masks. A whole date stays whole only in an owned date column or under a flag label, so a count before a date beside any other label masks both, the safe direction. An unknown PDF glyph is a possible digit at any width, and only an IRS OMB number is metadata. What it left is AA110. |
 | AA106 | #121 | Partially readable identifier fields refuse before extraction returns: overlaid on a label, crossed by letters or rows, or with some digits mapped. No glyph is decoded. An unknown glyph is a possible digit only within the widths of readable digits in its own font, so an unmapped dash or checkbox beside readable figures does not refuse the page. What it left is in AA109. |
