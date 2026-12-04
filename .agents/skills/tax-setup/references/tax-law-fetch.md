@@ -97,9 +97,10 @@ covered year; part-year deductions, tax and AMT use these annual inputs.
   and the top tier at it. From premium year 2019, fetch all five surcharge rows
   for unmarried/joint and the two separate-return rows, with the printed rounded
   thresholds (from 2028 the joint top tier may be a half-thousand). QSS/HOH use unmarried; MFS needs an explicit lived-apart answer.
-  Optional but unlocks IRMAA flags in `/tax-roth-convert`; leave as `[]` if not
-  relevant. These are the named PREMIUM year's figures. `/tax-project` needs
-  the income-year-plus-two cache separately; unpublished future law stays unmodeled.
+  Optional; leave as `[]` if not relevant. These are the named PREMIUM year's
+  figures, read for income two years earlier. `/tax-project` and the
+  single-year `/tax-roth-convert` ladder use the separate cache two years after
+  the modeled income year. Unpublished premium-year law stays unmodeled.
 - Search: `"IRS {year} AMT exemption amount phase out"` — populate `federal.amt`
   (`exemption` + `phaseout_start` by status, and `rate_28_breakpoint` — the
   26%→28% figure, published with the Rev. Proc. inflation adjustments;
