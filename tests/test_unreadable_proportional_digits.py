@@ -90,9 +90,12 @@ def test_an_unknown_digit_may_have_its_own_horizontal_scaling(tmp_path, route, s
 
 
 @pytest.mark.parametrize("route", ROUTES)
-def test_omb_metadata_keeps_its_meaning_when_its_caption_period_is_unmapped(tmp_path, route):
+@pytest.mark.parametrize("near_ssn_box", [False, True], ids=["standalone", "separate-ssn-box"])
+def test_omb_metadata_keeps_its_meaning_when_its_caption_period_is_unmapped(tmp_path, route, near_ssn_box):
     value = "-".join(("1545", "0029"))
-    items = [(36, 700, "Employee's SSN OMB No."), (280, 700, value)]
+    items = [(280, 700, "OMB No."), (330, 700, value)]
+    if near_ssn_box:
+        items.insert(0, (36, 712, "a Employee's social security number"))
     mapped = set("".join(t for _, _, t in items)) - {"-", "."}
     path = _cid_pdf(tmp_path / "metadata.pdf", mapped=mapped, items=items)
     out = _read(route, path, tmp_path)
@@ -201,17 +204,30 @@ def test_separator_hypothesis_budget_is_shared_across_page_fields(tmp_path, monk
 
 @pytest.mark.parametrize("route", ROUTES)
 @pytest.mark.parametrize("layout", ["one item", "two items"])
-def test_omb_metadata_cannot_exempt_an_identifier_under_its_shared_ssn_heading(tmp_path, route, layout):
-    # Only an IRS control number (agency 1545) is metadata. The shared SSN
-    # heading's own value has the same four/unknown/four shape.
-    value = "".join(("912", "34", "5678"))
-    caption = "Employee's SSN OMB No."
+@pytest.mark.parametrize("heading", ["Employee's SSN", "a Employee's social security number"])
+@pytest.mark.parametrize("value", ["".join(("912", "34", "5678")), "".join(("154", "59", "0000"))],
+                         ids=["non-agency-prefix", "agency-prefix"])
+def test_omb_metadata_cannot_exempt_an_identifier_under_its_shared_ssn_heading(
+        tmp_path, route, layout, heading, value):
+    # The synthetic identifiers use an invalid area or serial. Only their
+    # fifth digit is unmapped, leaving the shape of an IRS control number.
+    caption = f"{heading} OMB No."
     items = ([(36, 700, f"{caption} {value}")] if layout == "one item"
              else [(36, 700, caption), (280, 700, value)])
     path = _cid_pdf(tmp_path / "shared-heading.pdf", mapped=set(caption + value) - {value[4]}, items=items)
     with pytest.raises(ValueError, match="unmapped font") as error:
         _read(route, path, tmp_path)
     assert "(cid:" not in str(error.value) and value not in str(error.value)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_shared_ssn_heading_refuses_an_omb_value_with_an_unmapped_hyphen(tmp_path, route):
+    heading = "a Employee's social security number OMB No."
+    value = "-".join(("1545", "0029"))
+    items = [(36, 700, heading), (280, 700, value)]
+    path = _cid_pdf(tmp_path / "shared-hyphen.pdf", mapped=set(heading + value) - {"-"}, items=items)
+    with pytest.raises(ValueError, match="unmapped font"):
+        _read(route, path, tmp_path)
 
 
 @pytest.mark.parametrize("route", ROUTES)

@@ -163,7 +163,7 @@ def test_an_unreadable_variant_below_a_filled_label_still_refuses(tmp_path, rout
 
 @pytest.mark.parametrize("route", ROUTES)
 @pytest.mark.parametrize("label, value, mark, width", [
-    ("a Employee's social security number OMB No.", "-".join(("1545", "0029")), "-", 333),
+    ("OMB No.", "-".join(("1545", "0029")), "-", 333),
 ])
 def test_explicit_omb_metadata_is_not_an_identifier(tmp_path, route, label, value, mark, width):
     items = [(36, 700, label), (280, 700, value), (36, 680, "Wages"), (280, 680, "850.00")]

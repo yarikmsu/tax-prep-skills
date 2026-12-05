@@ -254,16 +254,17 @@ A group whose kind set and size limit were already enumerated on the page
 reuses those subsets without a new charge, so a statement repeating the same
 unmapped currency, thousands and decimal marks on every row stays readable.
 Protected readable identifiers and metadata need no hypotheses.
-An explicit IRS OMB control number (agency prefix 1545) is form metadata,
-including an unmapped period after "No." and hyphen
-between its groups. Any other four, unknown, four value after "OMB No." is
-probed like any field: the W-2 prints its SSN heading in the OMB caption's own
-phrase, and that heading's value has the same shape when its fifth digit is
-unmapped. Its exemption is field-local: an independent identifier
-caption keeps its original positional ownership before metadata is protected.
-The SSN heading sharing the OMB caption's own printed phrase is not an
-independent field; an SSN caption above a different column is. Joining a row
-across a column gap cannot transfer that field to OMB metadata.
+An explicit IRS OMB control number (agency prefix 1545) can be form metadata
+even when the period after "No." and the hyphen between its groups are unmapped.
+An identifier heading sharing the OMB caption's phrase removes that exemption.
+An SSN beginning with 1545 has the same shape when its fifth digit is unmapped,
+so a value under a shared heading can require re-export or local OCR, including
+when the unknown is the OMB number's hyphen. A separately placed identifier
+caption retains positional ownership of its field. A gap between columns
+cannot transfer that field to OMB metadata.
+The blank TY2025 W-2 prints the SSN heading and the OMB caption in separate
+boxes. Its punctuation-mode replay retains the employee instructions refusal
+on page 5. The shared-heading regression draws both captions in one phrase.
 A wide unknown before a date under a TIN label is ambiguous:
 it could be the first identifier digit, so it refuses. Width cannot certify a
 dash there. No glyph number is interpreted as a character value.
