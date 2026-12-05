@@ -21,10 +21,10 @@ and re-enabling it is a button nobody is prompted to press. A season in which
 nothing is committed is exactly when a stale advisory matters most, so treat a
 silent schedule as a finding rather than as quiet.
 
-A concurrency group cancels a superseded PR run and NEVER one on main: the
-push-run is the only thing that scans the commit that actually landed, and a
-second merge arriving while it runs would cancel it, leaving that commit
-unscanned under a green tick from the run that replaced it.
+Runs of the same pull request share a concurrency group so a new run cancels
+the superseded one. Each other run uses its own run ID. This preserves the
+push check for each squash commit, even when several merges arrive while
+GitHub is still scheduling their checks.
 
 Verify an actual event run before treating its checks as coverage. GitHub can
 delay or drop scheduled runs under load; it promises no fifteen-minute maximum
@@ -260,10 +260,12 @@ is invisible from POSIX.
 
 ## Why the Windows job is scoped the way it is
 
-It runs `test_secure_fs.py` and `test_host_guard.py`. Thirty tests in the first
-carry an explicit `posix_only` skip: they read back a `0o600`/`0o700` NTFS does
-not have, create a symlink Windows needs a privilege for, or need a
-case-sensitive path.
+It runs `test_secure_fs.py`, `test_host_guard.py` and `test_source_inventory.py`.
+The source inventory smoke test sends a top-level and a nested document through
+scanning, ledger creation, tie-out and receipt hashing. The fixture exercises
+native Windows paths and uses ordinary files. The inventory's symlink case
+runs on POSIX, where it needs no Windows symlink privilege. The ACL tests
+mark cases that require POSIX modes or case-sensitive paths.
 
 That is not narrowing the job until it passes, and the distinction matters.
 Every Windows assertion that module previously held either stubbed

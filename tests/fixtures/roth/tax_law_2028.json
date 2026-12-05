@@ -1,0 +1,20 @@
+{
+  "_meta": {"notes": "Synthetic premium-year table for Roth ladder tests"},
+  "tax_year": 2028,
+  "federal": {
+    "irmaa": {
+      "lookback_years": 2,
+      "tiers": {
+        "single": [],
+        "mfj": [
+          {"magi_threshold": 212000, "annual_surcharge_per_person": 1000},
+          {"magi_threshold": 266000, "annual_surcharge_per_person": 2800},
+          {"magi_threshold": 334000, "annual_surcharge_per_person": 3500},
+          {"magi_threshold": 400000, "annual_surcharge_per_person": 4000},
+          {"magi_threshold": 750000, "annual_surcharge_per_person": 5000}
+        ],
+        "mfs": []
+      }
+    }
+  }
+}

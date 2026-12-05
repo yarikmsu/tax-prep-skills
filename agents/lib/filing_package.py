@@ -1,13 +1,5 @@
 #!/usr/bin/env python3
-"""Filing-package assembly order + attachment checklist for /tax-generate
---filing-package (F1).
-
-Pure compute: reads result.json, returns the paper-assembly order (Form 1040
-first, then every present form by its official IRS Attachment Sequence
-Number) and the attachment checklist. Read-only — the PDF itself is built by
-the workspace's generate_tax_pdf.py per the skill instructions; this module
-supplies the ORDER and the CHECKLIST so they're computed and testable, not
-hand-enumerated prose.
+"""Paper-filing workpaper, assembly order and checklist for /tax-generate.
 
 NOT an e-file artifact: no MeF XML, no Form 8879 — the skill says so on
 page 1 of the package.
@@ -22,6 +14,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -29,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from agents.lib.rollover import (  # noqa: E402
     RolloverError,
 )
-from agents.lib import receipt  # noqa: E402
+from agents.lib import pdf_render, receipt  # noqa: E402
 from agents.lib.tax_computations._shared import _normalize_filing_status  # noqa: E402
 from agents.lib.tax_computations.federal.international import (  # noqa: E402
     check_form_8938_required,
@@ -37,12 +30,14 @@ from agents.lib.tax_computations.federal.international import (  # noqa: E402
 from agents.lib.tax_computations.federal.payments import reviewed_balance_due  # noqa: E402
 from agents.lib.tax_computations.state.registry import (  # noqa: E402
     STATE_SECTIONS,
+    reviewed_form_years,
 )
 from agents.lib.tax_computations.charitable import (  # noqa: E402
     form_1098c_attached, form_8283_required)
 from agents.lib.projection import _section_computed  # noqa: E402
+from agents.lib.tax_computations import qtp_student_rows  # noqa: E402
 from agents.lib.yoy_diff import _section_present  # noqa: E402
-from agents.lib.secure_fs import redact  # noqa: E402
+from agents.lib.secure_fs import first_non_finite, redact  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
     WorkspaceError,
     add_workspace_argument,
@@ -53,6 +48,9 @@ from agents.lib.workspace import (  # noqa: E402
 
 class FilingPackageError(Exception):
     """Raised when the filing package cannot safely be assembled."""
+
+
+_SCHEDULE_1 = "Schedule 1 (Additional Income and Adjustments)"
 
 
 # result.json section key → (display title, IRS Attachment Sequence No.).
@@ -97,9 +95,10 @@ def _refuse_uncomputed_states(result: dict) -> None:
         selected_ny_return(result)
         ca_form = selected_ca_return(result)
         if ca_form == "540NR":
-            nr = result.get(ca_section_key(ca_form))
+            section = ca_section_key(ca_form)
+            nr = result.get(section)
             if (not isinstance(nr, dict) or type(nr.get("computed_tax_year")) is not int
-                    or nr["computed_tax_year"] != 2025
+                    or nr["computed_tax_year"] not in reviewed_form_years(section)
                     or nr["computed_tax_year"] != (result.get("meta") or {}).get("tax_year")
                     or nr.get("allocation_review_current") is not True):
                 raise ValueError("selected Form540NR needs its computed return and current allocation review before packaging")
@@ -176,6 +175,7 @@ def _derived_schedules(result: dict, *, tax_law: dict | None = None) -> list:
     misc_income = other_computed and _field_num(other_income, "miscellaneous_other_income", "MISC other income") != 0
     gambling_income = other_computed and any(_field_num(other_income, k, "W-2G income") != 0 for k in
         ("gambling_winnings", "gambling_income", "gambling_business_gross"))
+    qtp_income = other_computed and _field_num(other_income, "qtp_taxable_earnings_on_return", "taxable QTP earnings") != 0
     if other_computed:
         total = _field_num(other_income, "total", "non-benefit Schedule1 total")
         target = (government.get("other_income") if government_computed else
@@ -202,8 +202,9 @@ def _derived_schedules(result: dict, *, tax_law: dict | None = None) -> list:
         raise FilingPackageError("Rental workpapers need their computed tax-year witness")
     if (_field_num(f1040, "line_8_schedule1_other", "line_8") != 0
             or _field_num(f1040, "line_10_adjustments", "line_10") != 0
-            or _section_present(result, "schedule_c") or government_income or misc_income or gambling_income or rental_active):
-        out.append(("Schedule 1 (Additional Income and Adjustments)", "01",
+            or _section_present(result, "schedule_c") or government_income or misc_income or gambling_income
+            or qtp_income or rental_active):
+        out.append((_SCHEDULE_1, "01",
                     "schedule_1_government_benefits" if government_computed else
                     "schedule_1_other_income" if other_computed else None))
         if government_computed and other_computed:
@@ -303,7 +304,8 @@ def _derived_schedules(result: dict, *, tax_law: dict | None = None) -> list:
                 out.append((f"Schedule SE (Self-Employment Tax) — {owner}", "17", f"schedule_se.by_owner.{owner}"))
     elif _field_num(sch_c, "se_tax", "schedule_c.se_tax") > 0:
         out.append(("Schedule SE (Self-Employment Tax)", "17", None))
-    if _field_num(f1040, "line_19_ctc", "line_19_ctc") > 0:
+    if (_field_num(f1040, "line_19_ctc", "line_19_ctc") > 0
+            or _field_num(f1040, "line_28_refundable_actc", "line_28_refundable_actc") > 0):
         out.append(("Schedule 8812 (Credits for Qualifying Children)", "47",
                     None))
     if form_8283_required(result, tax_law or {}):
@@ -363,6 +365,22 @@ def _form_8938(result: dict) -> dict | None:
     return screen
 
 
+def _qtp_worksheet_only(result: dict, section: dict) -> bool:
+    """A Form 8863 section kept only for its 529 worksheets claims no credit.
+
+    The tie-out recomputes the tentative credits from the students, so a
+    credit anywhere, line 29 included, keeps the form in the package.
+    """
+    try:
+        coordinated = qtp_student_rows(result)
+    except ValueError as exc:
+        raise FilingPackageError(str(exc)) from None
+    figures = [_field_num(section, field, "education credit") for field in
+               ("aotc_tentative", "llc_tentative", "refundable_aotc_line29", "nonrefundable_credit_schedule3_line3")]
+    figures.append(_field_num(result.get("form_1040"), "line_29_refundable_aotc", "line 29"))
+    return bool(coordinated) and not any(figure > 0 for figure in figures)
+
+
 def assembly_order(result: dict, *, tax_law: dict | None = None) -> list:
     """Paper-assembly order for the sections PRESENT in result.json.
 
@@ -393,6 +411,8 @@ def assembly_order(result: dict, *, tax_law: dict | None = None) -> list:
             # The workpaper also records a simplified election, a deduction or
             # tax not claimed; only a Form 1116 year attaches the form.
             if key == "form_1116_ftc" and section.get("method") != "form_1116":
+                continue
+            if key == "form_8863" and _qtp_worksheet_only(result, section):
                 continue
             if key == "form_2210" and section.get("payment_table") is not None and (
                     section.get("method") == "irs_calculates" or section.get("no_penalty")):
@@ -453,12 +473,24 @@ def assembly_order(result: dict, *, tax_law: dict | None = None) -> list:
     return order
 
 
-def attachment_checklist(result: dict, *, tax_law: dict | None = None) -> list:
-    """Human checklist lines for what physically attaches to a paper filing."""
+def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[list[str], list[str]]:
+    """Build the attachment checklist and its signing and submission instructions."""
     _refuse_uncomputed_states(result)
-    lines = [
+    lines: list[str] = []
+    sign_and_file: list[str] = []
+
+    def filing_steps(*items: str) -> None:
+        lines.extend(items)
+        sign_and_file.extend(items)
+
+    filing_steps(
         "Sign and date Form 1040 (both spouses on a joint return) — an "
         "unsigned return is not filed.",
+        "Put Form 1040 first and assemble the federal attachments in the sequence shown in Part 1.",
+        "Confirm the current IRS mailing address on irs.gov for where you live and whether "
+        "you are enclosing a payment.",
+    )
+    lines += [
         "Attach each W-2, Copy B, to the front of Form 1040.",
         "Attach a 1099 ONLY when it shows federal income tax withheld "
         "(e.g. 1099-R with withholding).",
@@ -518,7 +550,7 @@ def attachment_checklist(result: dict, *, tax_law: dict | None = None) -> list:
             remaining_balance = round(balance_due - already_paid, 2)
             lines.append(f"Federal balance after reviewed early payments: ${remaining_balance:,.2f} of Form 1040 line 37 remains to be paid.")
     if remaining_balance > 0:
-        lines.append(
+        filing_steps(
             "Federal balance due: include Form 1040-V — payee 'United "
             "States Treasury', memo with SSN, tax year, and 'Form 1040'; "
             "do NOT staple the payment to the return (or pay via IRS "
@@ -540,20 +572,24 @@ def attachment_checklist(result: dict, *, tax_law: dict | None = None) -> list:
             "with nondeductible basis or a conversion files their OWN "
             "8606; individual worksheets in this package are labeled "
             "primary/spouse. Resolve any legacy joint section before filing.")
-    from agents.lib.tax_computations.state.registry import selected_ca_return, ca_section_key
+    from agents.lib.tax_computations.state.registry import (
+        CA_FAMILY_CREDIT_LINES, ca_section_key, selected_ca_return,
+    )
     ca_form = selected_ca_return(result) or "540"
     ca_key = ca_section_key(ca_form)
     if _section_present(result, ca_key):
-        lines.append(
-            f"California Form {ca_form} mails in its OWN envelope to the FTB — "
-            "the payment and refund addresses are DIFFERENT PO boxes; "
-            "confirm the current addresses on ftb.ca.gov.")
-        lines.append(
+        filing_steps(
+            f"California Form {ca_form} mails in its OWN envelope to the FTB. "
+            "Confirm the current mailing address for returns with or without payment on ftb.ca.gov.",
             f"CA {ca_form} attachments: W-2s (Copy 2) and W-2G/1099/592-B/593 forms showing CA withholding, Schedule CA ({ca_form}) when "
             "present, and a COMPLETE copy of the federal return whenever "
             "any federal schedule other than A or B was filed — for this "
-            "toolkit's returns that is almost always.")
+            "toolkit's returns that is almost always.",
+        )
         ca = result.get(ca_key) or {}
+        if any(_field_num(ca, line, f"Form {ca_form} {line}") > 0
+               for line in CA_FAMILY_CREDIT_LINES[ca_form]):
+            lines.append("CA family credits: attach the completed FTB 3514 to the California return.")
         amt_credit = (ca.get("schedule_p") or {}).get("ftb_3510") or {}
         ptet = ca.get("ftb_3804_cr") or {}
         if _field_num(amt_credit, "line_32", "FTB3510 available credit") > 0:
@@ -578,16 +614,15 @@ def attachment_checklist(result: dict, *, tax_law: dict | None = None) -> list:
                        + _field_num(ca, "ca_withholding_592b_593", "ca_other_wh")
                        + _field_num(ca, "ca_excess_sdi_credit", "ca_sdi"))
             if ca.get("computed_tax_year") is not None:
-                from agents.lib.tax_computations.state.ca import _CA_540_REVIEWED_YEARS
                 if (type(ca["computed_tax_year"]) is not int
-                        or ca["computed_tax_year"] not in _CA_540_REVIEWED_YEARS
+                        or ca["computed_tax_year"] not in reviewed_form_years(ca_key)
                         or ca.get("ca_amount_owed") is None):
                     raise FilingPackageError("checked Form 540 needs its reviewed year and final amount owed")
                 ca_due = _field_num(ca, "ca_amount_owed", "CA checked balance")
             else:
                 ca_due = max(0, ca_tax - ca_paid)
             if ca_due > 0:
-                lines.append(
+                filing_steps(
                     "CA balance due: check payable to 'Franchise Tax "
                     f"Board' with SSN and the covered year and Form {ca_form} in the "
                     f"memo, or pay via FTB Web Pay (mandatory e-pay may "
@@ -597,7 +632,7 @@ def attachment_checklist(result: dict, *, tax_law: dict | None = None) -> list:
     if _section_present(result, "new_york_it201"):
         # The TY2025 IT-201 instructions: Step 11 ("Finish your return"),
         # line 56, line 72's withholding forms and line 80's payment.
-        lines.append(
+        filing_steps(
             "New York Form IT-201 mails to the NYS Tax Department, not the "
             "IRS — a return enclosing a payment and one "
             "without go to DIFFERENT PO boxes; confirm the current addresses "
@@ -623,15 +658,17 @@ def attachment_checklist(result: dict, *, tax_law: dict | None = None) -> list:
                 "Income Tax' — last four SSN digits and '{tax year} Income "
                 "Tax' on it — with Form IT-201-V, at the payment address.")
     if _section_present(result, "new_york_it203"):
-        lines += ["IT-203 files separately from the federal paper return. Attach IT-2/IT-1099-R, IT-203-B allocation schedules, IT-225, IT-196, IT-203-ATT and supporting credit forms when used; IT-360.1 for part-year NYC. Do not attach federal W-2; use IT-2. Confirm current mailing address at tax.ny.gov. Pay NY balance online or with IT-201-V; extension requires separate IT-370."]
+        filing_steps("IT-203 files separately from the federal paper return. Attach IT-2/IT-1099-R, IT-203-B allocation schedules, IT-225, IT-196, IT-203-ATT and supporting credit forms when used; IT-360.1 for part-year NYC. Do not attach federal W-2; use IT-2. Confirm current mailing address at tax.ny.gov. Pay NY balance online or with IT-201-V; extension requires separate IT-370.")
     if _section_present(result, "washington_ltcg_excise"):
-        lines.append("WA excise files separately through My DOR with the federal return copy. Filing is required after a WA extension request or payment even if tax is zero. Final federal changes affecting WA gains or tax require a WA amendment within 90 days. No quarterly vouchers.")
+        filing_steps("WA excise files separately through My DOR with the federal return copy. Filing is required after a WA extension request or payment even if tax is zero. Final federal changes affecting WA gains or tax require a WA amendment within 90 days. No quarterly vouchers.")
     if _section_present(result, "north_carolina_d400"):
-        lines += [
+        filing_steps(
             "North Carolina Form D-400 files separately from the federal "
             "paper return. Refund returns use PO Box R; returns without a "
             "refund use PO Box 25000. Confirm the current address in the "
             "covered year's D-401 instructions on ncdor.gov.",
+        )
+        lines += [
             "D-400 attachments: W-2s and 1099s showing NC withholding; "
             "Schedule S, Schedule A and D-400TC when used; a copy of each "
             "other-state or country return supporting the Part 1 credit; "
@@ -655,6 +692,10 @@ def attachment_checklist(result: dict, *, tax_law: dict | None = None) -> list:
         if omitted:
             line += f" Not on this return: {', '.join(f'#{n}' for n in omitted)}, the spouse's own."
         lines.append(line)
+    filing_steps(
+        "To file electronically, check whether you qualify for IRS Free File at irs.gov/freefile "
+        "or use tax software. Use Part 3 to find the relevant areas of the software.",
+    )
     # FBAR: never a categorical all-clear — absence of the section only
     # means /tax-fbar hasn't run (review P1: gating on the wrong signal
     # printed 'nothing files outside this package' for a foreign-account
@@ -664,20 +705,26 @@ def attachment_checklist(result: dict, *, tax_law: dict | None = None) -> list:
                        or interest.get("fbar_required") is True
                        or _section_present(result, "form_8938_fatca"))
     if _section_present(result, "fbar_fincen_114"):
-        lines.append(
+        filing_steps(
             "FBAR (FinCEN 114) is NOT part of this package — it files "
             "separately on the BSA e-filing system (see /tax-fbar).")
     elif foreign_signals:
-        lines.append(
+        filing_steps(
             "FOREIGN-ACCOUNT SIGNALS present but no FBAR section — the "
             "FBAR determination is PENDING: run /tax-fbar before filing "
             "(it files separately on the BSA system; nonfiling penalties "
             "start around $10K per violation).")
     else:
-        lines.append(
+        filing_steps(
             "No foreign-account signals in this return. If you DO have "
             "foreign accounts, run /tax-fbar — the FBAR files separately "
             "(BSA e-filing), never with this package.")
+    return lines, sign_and_file
+
+
+def attachment_checklist(result: dict, *, tax_law: dict | None = None) -> list[str]:
+    """Human checklist for attaching and submitting the return."""
+    lines, _ = _paper_checklists(result, tax_law=tax_law)
     return lines
 
 
@@ -701,7 +748,7 @@ def render_markdown(result: dict, *, disclosures=(), tax_law: dict | None = None
     return "\n".join(lines) + "\n"
 
 
-def _draft_banner(checked) -> str:
+def _draft_banner(checked, *, draft: bool = False) -> str:
     """The header a package carries: NOT VALIDATED for a draft, NOT FULLY
     VERIFIED for a validated one a gate had no verdict to give about, or "".
 
@@ -717,7 +764,7 @@ def _draft_banner(checked) -> str:
     return, and saying nothing would ship the unverified arithmetic silently,
     which AGENTS.md §4 forbids in those words.
     """
-    if checked.valid:
+    if checked.valid and not draft:
         if not checked.notes:
             return ""
         lines = ["# NOT FULLY VERIFIED", "",
@@ -726,6 +773,10 @@ def _draft_banner(checked) -> str:
         lines += [f"- {note}" for note in checked.notes]
         lines += ["", "---", ""]
         return "\n".join(lines)
+    if checked.valid:
+        lines = ["# NOT VALIDATED — DRAFT ONLY", "", "This package was assembled with `--draft`.", ""]
+        lines += [f"- {note}" for note in checked.notes]
+        return "\n".join(lines + [""])
     lines = ["# NOT VALIDATED — DRAFT ONLY", "",
              "This package was assembled with `--draft`. The following items "
              "prevent final filing:", ""]
@@ -735,16 +786,309 @@ def _draft_banner(checked) -> str:
     return "\n".join(lines)
 
 
+_LINE_KEY = re.compile(r"line_(\d+)([a-z]?)(?:_|$)")
+_NUMBERED_BLOCKS = {
+    "schedule_d": ("part_i_short_term", "part_ii_long_term"),
+    "new_york_it201": ("nyc", "yonkers", "mctmt", "refundable_credits_and_payments"),
+}
+_PACKAGE_LINE_LABELS = {
+    **pdf_render._NOT_THE_OFFICIAL_LINE,
+    ("schedule_d", "line_1c_1099b_box_c"):
+        "1099-B Box C (internal name — place per the Schedule D instructions)",
+}
+
+_SOFTWARE_SECTIONS = {
+    "form_1040": "Federal return / Personal information, income, deductions and payments",
+    "01": "Federal income and adjustments",
+    "1A": "Federal deductions / Additional deductions",
+    "02": "Federal taxes / AMT and other taxes",
+    "03": "Federal credits and payments",
+    "06": "Federal payments / Underpayment penalty",
+    "07": "Federal deductions / Itemized deductions",
+    "08": "Federal income / Interest, dividends and foreign accounts",
+    "09": "Federal income / Self-employment",
+    "12": "Federal income / Capital gains and losses",
+    "12A": "Federal income / Investment sales",
+    "13": "Federal income / Rental properties",
+    "17": "Federal taxes / Self-employment tax",
+    "19": "Federal credits / Foreign tax credit",
+    "32": "Federal taxes / Alternative minimum tax",
+    "36": "Federal deductions / Noncash charitable gifts",
+    "47": "Federal credits / Child and dependent credits",
+    "48": "Federal income / IRA distributions, basis and conversions",
+    "50": "Federal credits / Education",
+    "52": "Federal deductions and taxes / Health savings accounts",
+    "55": "Federal deductions / Qualified business income",
+    "71": "Federal taxes / Additional Medicare Tax",
+    "73": "Federal credits / Marketplace health coverage",
+    "175": "Federal disclosures / Foreign financial assets",
+    "179": "Federal income / Rental property depreciation",
+    "858": "Federal income / Rental passive losses",
+    "other_forms_withholding": "Federal payments / Other withholding",
+    "schedule_ca_itemized": "California return / Deductions and adjustments",
+    "california_540nr.schedule_ca": "California return / Allocation of income and deductions",
+    "california_540nr.schedule_p": "California return / Alternative minimum tax",
+    "california_540nr.schedule_p.ftb_3510": "California return / Prior alternative minimum tax credit",
+    "california_540nr.ftb_3804_cr": "California return / Pass-through entity tax credit",
+    "schedule_e_rentals.california": "California return / Rental passive losses",
+    "ftb_3885a": "California return / Rental property depreciation",
+    **{row.section: row.software_section for row in STATE_SECTIONS if row.software_section is not None},
+}
+
+
+def _transfer_rows(order: list[dict]) -> list[tuple[str, str]]:
+    rows = []
+    for entry in order:
+        key = entry["key"] or ""
+        software_section = (_SOFTWARE_SECTIONS.get(key)
+                            or _SOFTWARE_SECTIONS.get(key.rsplit(".", 1)[-1])
+                            or _SOFTWARE_SECTIONS.get(entry["sequence"])
+                            or "Enter per the form's instructions.")
+        rows.append((entry["title"], software_section))
+    return rows
+
+
+def _section_data(result: dict, dotted_key: str) -> dict:
+    """Resolve assembly entries that name a workpaper within a dict or list."""
+    node = result
+    for part in dotted_key.split("."):
+        if isinstance(node, dict):
+            node = node.get(part)
+        elif isinstance(node, list) and part.isdecimal() and int(part) < len(node):
+            node = node[int(part)]
+        else:
+            return {}
+    return node if isinstance(node, dict) else {}
+
+
+def _derived_page_values(entry: dict, result: dict, year: int | None) -> dict:
+    """Use recorded totals and components for schedules without a full section."""
+    form = result.get("form_1040") or {}
+    sequence = entry["sequence"]
+    if entry["title"] == _SCHEDULE_1:
+        return {
+            "line_3_schedule_c_profit_or_loss": _section_data(result, "schedule_c").get("line_31_net"),
+            "line_10_additional_income_to_form_1040_line_8": form.get("line_8_schedule1_other"),
+            "line_26_adjustments_to_form_1040_line_10": form.get("line_10_adjustments"),
+        }
+    if sequence == "02":
+        # TY2024 moved AMT to line 2. Form 1040 line 17 also includes any
+        # Form 8962 repayment, so it cannot supply the AMT component.
+        amt_key = "alternative_minimum_tax"
+        part_i = "part_i_total_to_form_1040_line_17"
+        part_ii = "part_ii_total_to_form_1040_line_23"
+        if year is not None and year >= 2024:
+            amt_key = f"line_2_{amt_key}"
+            part_i = f"line_3_{part_i}"
+            part_ii = f"line_21_{part_ii}"
+        elif year is not None and year >= 2019:
+            amt_key = f"line_1_{amt_key}"
+        return {
+            amt_key: _section_data(result, "form_6251").get("amt"),
+            part_i: form.get("line_17_schedule2_part1"),
+            part_ii: form.get("line_23_other_taxes"),
+        }
+    if sequence == "03":
+        return {
+            "line_1_foreign_tax_credit": form.get("schedule_3_line_1_foreign_tax_credit"),
+            "line_3_education_credits": _section_data(result, "form_8863").get("nonrefundable_credit_schedule3_line3"),
+            "line_8_nonrefundable_credits_to_form_1040_line_20": form.get("line_20_schedule3_line8"),
+            "line_9_net_premium_tax_credit": _section_data(result, "form_8962").get("line_26_net_ptc"),
+            "line_10_extension_payment": form.get("schedule_3_line_10_extension_payment"),
+            "line_11_excess_social_security_withholding": form.get("schedule_3_line_11_excess_ss"),
+            "line_15_other_payments_and_credits_to_form_1040_line_31": form.get("line_31_schedule3_part2"),
+        }
+    if sequence == "08":
+        interest = _section_data(result, "interest_detail")
+        dividends = _section_data(result, "dividend_detail")
+        return {
+            "line_1_part_i_interest_by_payer": interest.get("items"),
+            "line_4_taxable_interest_to_form_1040_line_2b": form.get("line_2b_taxable_interest"),
+            "line_5_part_ii_ordinary_dividends_by_payer": dividends.get("items"),
+            "line_6_ordinary_dividends_to_form_1040_line_3b": form.get("line_3b_ordinary_dividends"),
+            "part_iii_foreign_accounts": interest.get("foreign_accounts_yes"),
+            "fbar_required": interest.get("fbar_required"),
+        }
+    if sequence == "17" and entry["key"] is None:
+        return {"line_12_self_employment_tax": _section_data(result, "schedule_c").get("se_tax")}
+    if sequence == "47":
+        return {
+            "line_14_nonrefundable_credit_to_form_1040_line_19": form.get("line_19_ctc"),
+            "line_27_additional_child_tax_credit_to_form_1040_line_28": form.get("line_28_refundable_actc"),
+        }
+    return {}
+
+
+def _form_rows(values: dict, section: str, year: int | None) -> tuple[list, list]:
+    """Sort official lines numerically and collect the remaining workpaper fields."""
+    if section == "california_540":
+        return [], pdf_render._rows(values, section=section, number_lines=False)
+    fields = dict(values)
+    for block in _NUMBERED_BLOCKS.get(section, ()):
+        nested = fields.get(block)
+        if isinstance(nested, dict):
+            fields.update({key: value for key, value in nested.items() if _LINE_KEY.match(key)})
+            fields[block] = {key: value for key, value in nested.items() if not _LINE_KEY.match(key)}
+    if section == "form_1040":
+        for key in ("line_13b_schedule_1a_deductions", "line_13c_charitable_non_itemizer"):
+            if fields.get(key) == 0:
+                fields.pop(key)
+        qbi = "line_13a_qbi_deduction"
+        if year is not None and year < 2025 and qbi in fields:
+            fields.setdefault("line_13_qbi_deduction", fields.pop(qbi))
+
+    numbered: list[tuple[tuple[int, str], list]] = []
+    supporting = {}
+    detail = []
+    for key, value in fields.items():
+        line = _LINE_KEY.match(key)
+        if not line:
+            supporting[key] = value
+            continue
+        override = _PACKAGE_LINE_LABELS.get((section, key))
+        rows = pdf_render._rows({key: value}, section=section)
+        if not rows:
+            continue
+        if override:
+            detail.extend([(override, rows[0][1]), *rows[1:]])
+        else:
+            numbered.append(((int(line[1]), line[2]), rows))
+    numbered.sort(key=lambda item: item[0])
+    detail.extend(pdf_render._rows(supporting, section=section))
+    return [row for _, rows in numbered for row in rows], detail
+
+
+def render_pdf(result: dict, out_path: Path, *, checked: receipt.VerifyReport,
+               result_sha256: str, draft: bool = False) -> Path:
+    """Write the assembly instructions and form workpapers as a private PDF."""
+    bad = first_non_finite(result)
+    if bad is not None:
+        raise FilingPackageError(f"{bad} is not a finite number. Correct result.json before packaging.")
+    if not isinstance(result, dict) or not isinstance(result.get("meta"), dict):
+        raise FilingPackageError("result.json needs its computed return metadata")
+    if not isinstance(result.get("form_1040"), dict):
+        raise FilingPackageError("result.json needs its computed Form 1040 object")
+    if not checked.valid and not draft:
+        raise FilingPackageError("A final PDF requires a valid filing receipt")
+    try:
+        from reportlab.lib import colors
+        from reportlab.lib.styles import getSampleStyleSheet
+        from reportlab.platypus import LongTable, PageBreak, Paragraph, TableStyle
+    except ImportError as e:  # pragma: no cover - the lock pins reportlab
+        raise FilingPackageError("ReportLab is required to render a filing package") from e
+
+    styles = getSampleStyleSheet()
+    pdf_render._register_fonts()
+    for name in ("Title", "Heading2", "Heading3", "BodyText"):
+        styles[name].fontName = pdf_render._FONT
+
+    missing_glyphs: set[str] = set()
+
+    def paragraph(value, style="BodyText"):
+        text = redact(value)
+        missing_glyphs.update(pdf_render._unrenderable(text))
+        indent = len(text) - len(text.lstrip(" "))
+        return Paragraph("&nbsp;" * indent + pdf_render._escape(text[indent:]), styles[style])
+
+    def table(headers, rows, widths):
+        cells = [[paragraph(value) for value in row] for row in (headers, *rows)]
+        return LongTable(cells, colWidths=widths, repeatRows=1, hAlign="LEFT", style=TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e6edfa")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LINEBELOW", (0, 0), (-1, 0), 1, colors.HexColor("#50678c")),
+            ("LINEBELOW", (0, 1), (-1, -1), 0.3, colors.HexColor("#d7dfe9")),
+        ]))
+
+    order = assembly_order(result, tax_law=checked.filing_law)
+    checklist, sign_and_file = _paper_checklists(result, tax_law=checked.filing_law)
+    year = result["meta"].get("tax_year")
+    year = year if type(year) is int else None
+    title = f"Tax Return Filing Package {year}" if year else "Tax Return Filing Package"
+    story = [paragraph(title, "Title")]
+    for line in _draft_banner(checked, draft=draft).splitlines():
+        if line.startswith("# "):
+            story.append(paragraph(line[2:], "Heading2"))
+        elif line not in ("", "---"):
+            story.append(paragraph(line.replace("`--draft`", "--draft")))
+    story.extend([
+        paragraph("NOT an e-file artifact", "Heading2"),
+        paragraph("Transcribe these workpapers onto the official forms. Confirm each line and attachment "
+                  "sequence against the instructions for the filing year. This package supplies no MeF "
+                  "submission or Form 8879."),
+        paragraph("Scope & Limitations", "Heading3"),
+        *(paragraph(entry) for entry in pdf_render._limitations(result)),
+    ])
+    limitations_end = len(story)
+    story.extend([
+        paragraph("Part 1. Assembly order and attachment checklist", "Heading2"),
+        table(("Order", "Form or workpaper", "Attachment Seq."),
+              [(str(i), entry["title"], entry["sequence"] or "—") for i, entry in enumerate(order, 1)],
+              (48, 315, 93)),
+        paragraph("Attachment checklist", "Heading3"),
+        *(paragraph(f"• {item}") for item in checklist),
+    ])
+    if checked.disclosures:
+        story.append(paragraph("Source form reconciliation", "Heading3"))
+        story.extend(paragraph(item) for item in checked.disclosures)
+    story.extend([PageBreak(), paragraph("Part 2. Form workpapers", "Heading2")])
+    for i, entry in enumerate(order):
+        if i:
+            story.append(PageBreak())
+        story.append(paragraph(entry["title"], "Heading2"))
+        key = entry["key"] or ""
+        derived = _derived_page_values(entry, result, year)
+        section = _section_data(result, key)
+        if key == "form_1040" and section.get("line_13c_charitable_non_itemizer"):
+            detail = _section_data(result, "charitable_non_itemizer")
+            if detail:
+                section = {**section, "charitable_non_itemizer": detail}
+        if entry["sequence"] == "02":
+            # Its workpaper uses Schedule SE lines, which are supporting
+            # detail here even though that owner's Schedule SE is also attached.
+            section = {"self_employment_workpaper": section} if section else {}
+        if key == "california_540":
+            story.append(paragraph("Use the California Form 540 instructions for line placement."))
+        numbered, supporting = _form_rows({**derived, **section}, key, year)
+        if numbered:
+            story.append(table(("Line", "Value"), numbered, (300, 156)))
+        if supporting:
+            story.append(paragraph("Supporting detail", "Heading3"))
+            story.append(table(("Field", "Value"), supporting, (230, 226)))
+        if not numbered and not supporting:
+            story.append(paragraph("Complete this form using the attachment checklist and the filing-year instructions."))
+    story.extend([
+        PageBreak(),
+        paragraph("Part 3. Transfer mapping", "Heading2"),
+        table(("Form or workpaper", "Typical software section"), _transfer_rows(order), (218, 238)),
+        PageBreak(),
+        paragraph("Part 4. Sign and file", "Heading2"),
+        *(paragraph(f"{i}. {step}") for i, step in enumerate(sign_and_file, 1)),
+    ])
+    if missing_glyphs:
+        story.insert(limitations_end, paragraph(
+            "Some characters cannot be printed with the PDF font. Check the original workpapers for the affected text."
+        ))
+    return pdf_render._write_pdf(
+        story, out_path, title=title, subject="Paper-filing workpapers",
+        result_sha256=result_sha256, draft=draft,
+    )
+
+
 def _main(argv: list) -> int:
     import argparse
     parser = argparse.ArgumentParser(prog="agents.lib.filing_package")
     parser.add_argument("--result", required=True)
     add_workspace_argument(parser)
-    parser.add_argument("--json", action="store_true")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true")
+    output.add_argument("--pdf", action="store_true", help="write the filing package PDF to the workspace")
+    parser.add_argument("--out", help="PDF path inside the workspace (requires --pdf)")
     parser.add_argument("--draft", action="store_true",
                         help="assemble anyway when the validation receipt is "
                              "stale, marked NOT VALIDATED on page 1")
     args = parser.parse_args(argv)
+    if args.out is not None and not args.pdf:
+        parser.error("--out requires --pdf")
     try:
         workspace = resolve_workspace(args.workspace).resolve()
         result_path = resolve_under_workspace(args.result, workspace)
@@ -779,7 +1123,15 @@ def _main(argv: list) -> int:
                   "--draft for a NOT VALIDATED copy.",
                   file=sys.stderr)
             return 2
-        if args.json:
+        if args.pdf:
+            year = _section_data(result, "meta").get("tax_year") if isinstance(result, dict) else None
+            year = year if type(year) is int else None
+            out = resolve_under_workspace(args.out or f"Tax_Return_{year}_Filing_Package.pdf", workspace)
+            if out.suffix.lower() != ".pdf" or out == result_path:
+                raise FilingPackageError("--out must name a PDF separate from the source result")
+            render_pdf(result, out, checked=checked, result_sha256=receipt._sha256(raw), draft=args.draft)
+            print(f"wrote {redact(out)}")
+        elif args.json:
             print(json.dumps({
                 "assembly_order": assembly_order(result, tax_law=checked.filing_law),
                 "attachment_checklist": attachment_checklist(result, tax_law=checked.filing_law),
@@ -789,7 +1141,7 @@ def _main(argv: list) -> int:
         else:
             print(_draft_banner(checked) + render_markdown(
                 result, disclosures=checked.disclosures, tax_law=checked.filing_law))
-    except (WorkspaceError, FilingPackageError, RolloverError, receipt.ReceiptError, OSError,
+    except (WorkspaceError, FilingPackageError, pdf_render.PdfRenderError, RolloverError, receipt.ReceiptError, OSError,
             json.JSONDecodeError) as e:
         print(f"ERROR: {redact(e)}", file=sys.stderr)
         return 1

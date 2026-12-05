@@ -287,7 +287,8 @@ def _display(value, key: str = "") -> "str | None":
     return str(value)
 
 
-def _rows(node, prefix: str = "", section: str = "", *, path: tuple = ()) -> "list[tuple[str, str]]":
+def _rows(node, prefix: str = "", section: str = "", *, path: tuple = (),
+          number_lines: bool = True) -> "list[tuple[str, str]]":
     """(label, value) for every figure under `node`, nested keys indented.
 
     A list of objects becomes one indented block per entry, which is what a
@@ -298,7 +299,7 @@ def _rows(node, prefix: str = "", section: str = "", *, path: tuple = ()) -> "li
     if isinstance(node, list):
         # A section can BE a list — `dependents` is one — and a walker that only
         # descended into dicts dropped the whole section without a word.
-        return _rows({"": node}, prefix, section, path=path)[1:] if node else []
+        return _rows({"": node}, prefix, section, path=path, number_lines=number_lines)[1:] if node else []
     if isinstance(node, dict):
         items = list(node.items())
         if section == ca_section_key("540NR") and not path:
@@ -310,9 +311,10 @@ def _rows(node, prefix: str = "", section: str = "", *, path: tuple = ()) -> "li
         for key, value in items:
             if _is_commentary(key) or key in _MACHINE_KEYS:
                 continue
-            label = f"{prefix}{_label(key, section)}"
+            label_key = key.replace("line_", "field_", 1) if not number_lines and key.startswith("line_") else key
+            label = f"{prefix}{_label(label_key, section)}"
             if isinstance(value, dict):
-                nested = _rows(value, prefix + "    ", section, path=(*path, key))
+                nested = _rows(value, prefix + "    ", section, path=(*path, key), number_lines=number_lines)
                 if nested:
                     out.append((label, ""))
                     out.extend(nested)
@@ -323,10 +325,10 @@ def _rows(node, prefix: str = "", section: str = "", *, path: tuple = ()) -> "li
                 out.append((label, ""))
                 for i, entry in enumerate(entries, 1):
                     if isinstance(entry, dict):
-                        nested = _rows(entry, prefix + "    ", section, path=(*path, key))
+                        nested = _rows(entry, prefix + "        ", section, path=(*path, key), number_lines=number_lines)
                         if nested:
                             out.append((f"{prefix}    #{i}", ""))
-                            out.extend(_rows(entry, prefix + "        ", section, path=(*path, key)))
+                            out.extend(nested)
                     else:
                         shown = _display(entry, key)
                         if shown is not None:
@@ -527,7 +529,6 @@ def build_story(result: dict, styles, *,
     if not isinstance(meta, dict):
         meta = {}
     year = meta.get("tax_year")
-    draft_reasons = list(draft_reasons or ())
     notes = list(notes or ())
     missing_glyphs: set = set()
     story = [Paragraph(_escape(f"Tax Return Summary — {year}") if year else
@@ -594,7 +595,7 @@ def build_story(result: dict, styles, *,
     # draft banner sits in the same box, because a reader who reads one box
     # reads this one.
     boxed = []
-    if draft_reasons:
+    if draft_reasons is not None:
         boxed.append(["NOT VALIDATED — DRAFT ONLY"])
         boxed.extend([[f"- {reason}"] for reason in draft_reasons])
     # A gate that RAN and had no verdict to give — Step 12.6 on a return whose
@@ -652,10 +653,14 @@ def build_story(result: dict, styles, *,
 
 
 def render(result: dict, out_path: Path, *,
+           result_sha256: "str | None" = None,
            draft_reasons: "list[str] | None" = None,
            notes: "list[str] | None" = None,
            yoy: "str | None" = None) -> Path:
     """Write the summary PDF, owner-only. Returns the path.
+
+    The caller can supply the SHA-256 of its exact result bytes as metadata.
+    Providing draft_reasons marks the PDF as a draft, including an empty list.
 
     Refuses a result carrying a non-finite number. `json.loads` admits the NaN
     and Infinity literals, both pass `isinstance(x, (int, float))`, and this
@@ -664,14 +669,15 @@ def render(result: dict, out_path: Path, *,
     and not arithmetic. AGENTS.md §8's rule for every parse boundary applies to
     the boundary where a figure is PRINTED too.
     """
-    from agents.lib.tax_computations.state.registry import selected_ny_return, selected_ca_return, ca_section_key
+    from agents.lib.tax_computations.state.registry import reviewed_form_years, selected_ny_return, selected_ca_return, ca_section_key
     try:
         selected_ny_return(result)
         ca_form = selected_ca_return(result)
         if ca_form == "540NR":
-            nr = result.get(ca_section_key(ca_form))
+            section = ca_section_key(ca_form)
+            nr = result.get(section)
             if (not isinstance(nr, dict) or type(nr.get("computed_tax_year")) is not int
-                    or nr["computed_tax_year"] != 2025
+                    or nr["computed_tax_year"] not in reviewed_form_years(section)
                     or nr["computed_tax_year"] != (result.get("meta") or {}).get("tax_year")):
                 raise ValueError("selected Form540NR needs its reviewed-year computed return section")
     except ValueError as exc:
@@ -683,18 +689,30 @@ def render(result: dict, out_path: Path, *,
             "a summary carrying $nan or $inf reads as a computed figure. Fix "
             "the value in result.json and re-run /tax-compute.")
     try:
-        from reportlab.lib.pagesizes import letter
         from reportlab.lib.styles import getSampleStyleSheet
-        from reportlab.platypus import SimpleDocTemplate
     except ImportError as e:   # pragma: no cover - the lock pins reportlab
         raise PdfRenderError(
             f"reportlab is not installed: {redact(e)} — install the pinned tree "
             "with sh agents/lib/run.sh -m pip install -r requirements.txt") from e
     styles = getSampleStyleSheet()
-    story = build_story(result, styles, draft_reasons=list(draft_reasons or ()),
+    story = build_story(result, styles, draft_reasons=draft_reasons,
                         notes=list(notes or ()), yoy=yoy)
     meta = result.get("meta")
     year = meta.get("tax_year") if isinstance(meta, dict) else None
+    return _write_pdf(
+        story, out_path, title=f"Tax Return Summary {year}" if year else "Tax Return Summary",
+        subject="Computed tax return summary", result_sha256=result_sha256, draft=draft_reasons is not None,
+    )
+
+
+def _write_pdf(story: list, out_path: Path, *, title: str, subject: str,
+               result_sha256: str | None, draft: bool) -> Path:
+    """Publish deterministic PDF bytes with the return provenance and toolkit metadata."""
+    from reportlab.lib.pagesizes import letter
+    from reportlab.platypus import SimpleDocTemplate
+
+    status = "draft" if draft else "validated"
+    keywords = f"result.json sha256 {result_sha256}; {status}" if result_sha256 is not None else ""
     # Built into a SECURED temp file beside the target and renamed
     # (`secure_fs.atomic_path`, V10). reportlab creates the file and then writes
     # it, so a failure part way through — an exhausted quota is the ordinary one
@@ -703,12 +721,9 @@ def render(result: dict, out_path: Path, *,
     try:
         with atomic_path(out_path) as tmp:
             SimpleDocTemplate(
-                str(tmp), pagesize=letter,
-                title=f"Tax Return Summary {year}" if year else "Tax Return Summary",
-                # The metadata every generated return inherits. Never an
-                # assistant and never a vendor — see PRODUCER.
+                str(tmp), pagesize=letter, title=title, subject=subject,
                 author=PRODUCER, creator=PRODUCER,
-                subject="Computed tax return summary",
+                invariant=1, keywords=keywords,
             ).build(story)
     except Exception as e:
         if isinstance(e, PdfRenderError):
@@ -728,8 +743,7 @@ def _main(argv: list) -> int:
                         help="output path (default Tax_Return_<year>_Summary.pdf "
                              "in the workspace)")
     parser.add_argument("--draft", action="store_true",
-                        help="render anyway when the validation receipt is "
-                             "stale, stamped NOT VALIDATED on page 1")
+                        help="render a NOT VALIDATED draft, including when the receipt is stale")
     args = parser.parse_args(argv)
     try:
         workspace = resolve_workspace(args.workspace).resolve()
@@ -766,7 +780,7 @@ def _main(argv: list) -> int:
         # A saved year-over-year report rides along when it still describes
         # this return; one that does not is named on page 1 instead (AA46).
         yoy, stale = saved_yoy_report(workspace, result)
-        render(result, out, draft_reasons=reasons if args.draft else None,
+        render(result, out, result_sha256=receipt._sha256(raw), draft_reasons=reasons if args.draft else None,
                notes=checked.notes + checked.disclosures + ([stale] if stale else []), yoy=yoy)
         print(f"wrote {redact(out)}")
         return 0
