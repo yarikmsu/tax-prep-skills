@@ -1406,6 +1406,16 @@ def _table_other_field(caption) -> bool:
                 and not re.search(r"(?i)\bname\b|\brelationship\b|^\s*other\s*$", text))
 
 
+def _whole_comb_spans(cell: str) -> list[tuple[int, int]]:
+    """Whole-cell combs, retaining recognition offsets into the original."""
+    if len(cell) < 17:  # nine digits and at least eight separators
+        return []
+    view = identifier_text(cell)
+    return [(a, b) for a, b in _in_either_reading(view, _ROW_COMBS)
+            if not view.text[:view.canonical(a)].strip()
+            and not view.text[view.canonical(b):].strip()]
+
+
 def _table_header_cell(upper, lower):
     """Join wrapped captions while retaining typed values for occupancy."""
     if lower is None or (isinstance(lower, str) and not lower.strip()):
@@ -1458,6 +1468,7 @@ def mask_table(rows, runs=None, *, tick=lambda: None):
     previous: list = []
     dates: set = set()
     finance: set = set()
+    named_comb_columns: set[int] = set()
     shift_dates = False
     can_shift = False
     dependent_columns: set = set()
@@ -1524,6 +1535,13 @@ def mask_table(rows, runs=None, *, tick=lambda: None):
                                                below=neighbours, dates=row_dates, separate=separate,
                                                aligned=below if can_shift else (), finance=finance,
                                                kept=kept)
+        # An independently named neighbour's whole comb is evidence on its
+        # own. Feed it into the cell pass so existing row masks stay in force.
+        for column in named_comb_columns:
+            if column < len(row) and isinstance(row[column], str):
+                whole = _whole_comb_spans(row[column])
+                if whole:
+                    reached.setdefault(column, []).extend(whole)
         out = [mask_ssn(cell, runs, _original=original if isinstance(original, str) else None,
                         _governed=column in cell_governed, _variant_governed=column in variant_columns,
                         _reached=reached.get(column, ()), tick=tick)
@@ -1574,9 +1592,21 @@ def mask_table(rows, runs=None, *, tick=lambda: None):
                           and _TABLE_FIELD_CAPTION.fullmatch(identifier_text(cell).text.strip())}
         # Financial columns also occur in registers without an identifier
         # heading. A row containing values cannot establish this ownership.
-        if new_header or (header_finance and all(cell is None or isinstance(cell, str) and
-                (c in header_finance or not any(ch.isdecimal() for ch in cell)) for c, cell in enumerate(header))):
+        financial_header = bool(header_finance) and all(
+            cell is None or isinstance(cell, str)
+            and (c in header_finance or not any(ch.isdecimal() for ch in cell))
+            for c, cell in enumerate(header)
+        )
+        if new_header or financial_header:
             finance = header_finance
+        if new_header:
+            named_comb_columns = {
+                c for column in labels for c in (column - 1, column + 1)
+                if 0 <= c < len(header) and _table_other_field(header[c])
+                and not _NINE_DIGIT_FIELD.search(identifier_text(header[c]).text)
+            }
+        elif financial_header:
+            named_comb_columns.clear()
         variant_columns.update(column for column, cell in enumerate(row) if isinstance(cell, str)
                                and _in_either_reading(identifier_text(cell), (_ID_LABEL_RE,)))
         variant_columns.update(labels)

@@ -178,7 +178,9 @@ run took from the first is still masked. A whole comb in a column named for
 routing, account or transit numbers is that column's value and is never masked.
 Under any other named heading, such as Spouse, Note, Wages, Amount or Date, a
 comb that a candidate reaches is masked as a comb of its own, and it still bounds
-the run, so it cannot borrow the next amount's digits.
+the run, so it cannot borrow the next amount's digits. A whole comb beside an
+identifier column also masks on every row governed by the header, even when
+no crossing candidate reaches it.
 Printed dash, dot or slash group separators can cross cells, including a split
 inside a group. A whitespace-grouped value can continue from a cell holding its
 label, or cross from a separate labelled cell when a group has printed spacing
@@ -435,3 +437,12 @@ masking rule stands. The initial L corpus missed the leading-figure layout.
 A 900-case supplemental run found 546 new detections for that rule and
 prompted the corpus expansion. The new focused regressions fail with each
 proposed rule and pass with the published masker.
+
+
+For AA110 step 1, corpus L adds whole spaced and marked combs beside identifier
+cells containing blanks, missing values or counts. Corpus I adds a Note cell
+containing nine individual flags beside an identifier column. With seed 116
+and the same corpus sizes, the candidate had 2,273 fewer detections in L
+(5,746 versus 8,019) and zero new detections in L or S. S had 2,376 on both
+sides. The candidate changed 464 Note flag cells in I and added no other cell
+changes. There were 950 grouped-amount losses on each side.

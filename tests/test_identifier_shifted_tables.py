@@ -94,7 +94,10 @@ def test_financial_captions_do_not_withdraw_independent_identifier_evidence(evid
 @pytest.mark.parametrize("lower", [["", "number", ""], ["", "number"]])
 @pytest.mark.parametrize("space", [" ", "\u00a0"])
 def test_wrapped_identifier_headers_retain_companion_column_ownership(heading, own, lower, space):
-    rows = [["Name", "Social security", heading], lower, ["Person", own, space.join(ROUTING)]]
+    # A Wages field retains its grouped figure. Whole adjacent combs use
+    # the same nine-digit-field exemptions as the other header layouts.
+    groups = ("125", "00", "6789") if heading == "Wages" else ROUTING
+    rows = [["Name", "Social security", heading], lower, ["Person", own, space.join(groups)]]
     assert mask_table(rows) == rows
 
 
@@ -645,6 +648,60 @@ def test_a_comb_beside_the_identifier_column_is_masked_unless_named_a_nine_digit
     out = mask_table(rows)[1]
     assert not _prints(_SECOND[:5], out[1])
     assert not _prints(_ssn("")[:5], " ".join(out))
+
+
+@pytest.mark.parametrize("heading", ["Date", "Note", "Amount", "Wages", "Spouse"])
+@pytest.mark.parametrize("own", ["", None, "N/A", "None", "1"])
+@pytest.mark.parametrize("marked", [False, True])
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_named_neighbour_masks_a_whole_comb_without_a_reaching_run(heading, own, marked, side):
+    raw = _comb() if marked else " ".join(_ssn(""))
+    header, data = ["SSN", heading], [own, raw]
+    at = 1
+    if side == "left":
+        header.reverse()
+        data.reverse()
+        at = 0
+    # Blank rows and preceding data rows cannot withdraw header ownership.
+    out = mask_table([header, [None, None], ["N/A", "N/A"], data])[-1]
+    assert out[at] == MASKED
+    assert out[1 - at] == own
+
+
+def test_a_named_neighbour_masks_a_comb_in_a_longer_row():
+    rows = [["Name", "SSN", "Date"], ["Example", "", _comb(), "x"]]
+    assert mask_table(rows)[-1] == ["Example", "", MASKED, "x"]
+
+
+@pytest.mark.parametrize("route", ["extract_csv", "extract_excel"])
+@pytest.mark.parametrize("marked", [False, True])
+def test_a_named_neighbour_masks_a_whole_comb_during_extraction(tmp_path, route, marked):
+    rows = [["SSN", "Date"], ["N/A", _comb() if marked else " ".join(_ssn(""))]]
+    if route == "extract_csv":
+        path = tmp_path / "neighbour.csv"
+        with path.open("w", newline="") as stream:
+            csv.writer(stream).writerows(rows)
+    else:
+        path = _workbook(tmp_path / "neighbour.xlsx", rows)
+    out = _read(route, path, tmp_path)
+    assert MASKED in out
+    assert not _prints(_ssn("")[:5], out)
+
+
+@pytest.mark.parametrize("heading", ["Routing number", "Account number", "Transit number"])
+def test_an_explicit_nine_digit_field_keeps_its_comb_without_a_reaching_run(heading):
+    routing = " ".join(ROUTING)
+    rows = [["SSN", heading], ["N/A", routing], ["", routing]]
+    assert mask_table(rows) == rows
+
+
+def test_a_new_header_can_end_named_neighbour_comb_ownership():
+    raw = " ".join(_ssn(""))
+    # A subsequent table names neither column as an identifier field.
+    rows = [["SSN", "Note"], ["", raw], ["Wages", "Note"], ["12.00", raw]]
+    result = mask_table(rows)
+    assert result[1][1] == MASKED
+    assert result[-1] == rows[-1]
 
 
 @pytest.mark.parametrize("heading", ["Dependent", "Spouse", "Wages", "Note"])
