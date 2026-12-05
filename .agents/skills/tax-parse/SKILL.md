@@ -66,6 +66,11 @@ Run the document scanner:
 sh agents/lib/run.sh agents/lib/parse_utils.py scan documents/
 ```
 
+The scan finds nested PDF, XLSX, XLS and CSV files and counts ignored dot-prefixed entries.
+Resolve refusals by copying links, renaming identifier-bearing paths, and
+converting other formats to PDF or moving them out of `documents/`.
+Transcribe legacy XLS locally and use the digest in step 6.5.
+
 If no documents found, ask the user where their documents are located — UNLESS
 `answers.md` affirmatively states the intake is empty. An empty `documents/` is
 two different situations and only the taxpayer can tell them apart: documents
@@ -335,20 +340,18 @@ Then derive and validate in one step:
 sh agents/lib/run.sh -m agents.lib.parse_records --build-ledger
 ```
 
-- **Exit 0** — the ledger is written and secured. **Exit 2 — STOP**: it names the
-  document that has no record, or the record naming a document nobody supplied,
-  or the two records for one file. Every one of those fails the tie-out gate too,
-  at step 12.7, after the arithmetic — this is the same check, arriving while you
-  still have the document open. **Exit 1** — it could not run, which blocks
-  exactly as a missing engine does.
+- **Exit 0** means the ledger is written and secured. **Exit 2 — STOP** when a
+  record is missing, phantom or duplicated, or a source is refused. Step 12.7
+  checks the same inventory. **Exit 1** means the command could not run and blocks.
 - A record is checked against the GATE'S OWN rules when it is written, so an
   unknown category or a skip carrying amounts is refused there rather than an
   hour later.
 
 Rules:
-- **Every file in `documents/` gets exactly one record** — parsed with
+- **Every inventoried source document gets exactly one record** — parsed with
   `key_boxes`, or `"skipped": "<reason>"` (duplicate scan, non-tax document,
-  informational-only). No file may be silently absent; the builder refuses it.
+  informational-only). Copy the scanner's canonical `file`, including subdirectories.
+  The builder ignores dot-prefixed entries and blocks refusals even with a skip record.
 - Resolve federal wages and withholding on each W-2 using the
   [W-2 amount and blank rules](references/form-extraction.md#w-2-extraction). Preserve reported Tier 1 railroad withholding in `rrta_tier1_tax_withheld`.
   An unread box stays open and prevents final export, even when all amounts
@@ -397,6 +400,8 @@ Rules:
   | 1099-NEC box 1 (TY2025) / box 1a (TY2026, already includes 1b/1d) / reviewed 1099-MISC business box 3 and boxes 5/6 / 1099-K box 1a (business/gig) | `self_employment_gross` (AT-LEAST tie: Schedule C gross receipts may exceed it via cash income, but never fall below; EXACT to the receipt-level books when both a 1099-NEC and a business 1099-K are present, see [source reconciliation](references/source-reconciliation.md)) |
   | Form 1099-K box 1a and personal receipts | Record the original gross in `form_1099k_box_1a` and the reviewed personal portion in `personal_1099k`. For a business return, follow the [personal-routing evidence](references/source-reconciliation.md#business-forms-1099-nec-and-1099-k). |
   | 1099-SA box 1 | `hsa_distributions` |
+  | 1099-Q box 1 | `qtp_gross_distribution` → reconcile to each student's Form 8863 QTP workpaper |
+  | 1099-Q box 2 | `qtp_earnings` → reconcile to the same workpaper, including a signed final-year loss |
   | W-2 box 12 code W | `hsa_contributions` (payroll: employer + cafeteria-plan employee) |
   | 5498-SA box 2 | `hsa_contributions` — **ONLY the portion NOT already on a W-2 box 12-W** (direct personal contributions). A 5498-SA that merely restates payroll contributions is `"skipped": "duplicates W-2 box 12-W"` — recording both double-counts the same dollars and false-fails the tie-out |
   | 1099-MISC nonbusiness box 3 / box 8 substitute payments | `miscellaneous_other_income` → checked non-benefit Schedule1 workpaper, then actual Form1040 line8 |

@@ -2,6 +2,7 @@
 import dataclasses
 import datetime
 import json
+import random
 import shutil
 import subprocess
 import sys
@@ -733,7 +734,7 @@ def test_proration_fifo_match_across_two_losing_lots():
         ],
         txns=[{"ticker": "ABC", "date": "2026-12-10", "kind": "buy", "quantity": 50}],
     )
-    r = _build(holdings=h)
+    r = _build(holdings={**h, "planned_sales": ["A", "B"]})
     ids = {l.id: l for l in r.lots}
     assert ids["A"].wash_sale_status == "fully_blocked"
     assert ids["A"].disallowed_loss == 900
@@ -758,6 +759,7 @@ def test_proration_no_double_counting_with_multiple_lots_same_ticker():
         ],
         txns=[{"ticker": "TSLA", "date": "2026-12-01", "kind": "buy", "quantity": 5}],
     )
+    h["planned_sales"] = ["old", "new"]
     r = _build(holdings=h)
     ids = {l.id: l for l in r.lots}
     # FIFO: 3 shares match against `old` first (fully blocks it), 2 left over
@@ -844,8 +846,37 @@ def test_wash_sale_basis_plan_separates_taxable_and_ira_replacements():
     assert ira["basis_increase"] == 0 and ira["permanent_loss"] == 100
     assert all(a["complete"] for a in lot.wash_sale_adjustments)
     assert h == before
-    assert "replacement basis plan" in lh.render_markdown(r)
+    md = lh.render_markdown(r)
+    assert "replacement basis plan" in md
+    assert "| Wash-sale loss deferred into replacement basis | $150 |" in md
+    assert "| Wash-sale loss permanently disallowed | $100 |" in md
+    assert r.effects["replacement_basis"] == {
+        "deferred": 150, "permanent": 100, "unresolved": 0,
+    }
     assert lh._report_to_dict(r)["lots"][0]["wash_sale_adjustments"]
+
+
+def test_replacement_effects_only_count_scheduled_sales():
+    report = _build()
+    assert report.effects["replacement_basis"] == {
+        "deferred": 0, "permanent": 0, "unresolved": 750,
+    }
+    assert "| Wash-sale loss with unresolved replacement basis | $750 |" in (
+        lh.render_markdown(report))
+
+    holdings = _holdings_with(
+        lots=[{"id": "blocked", "ticker": "ABC", "account": "Broker",
+               "acquired": "2024-01-01", "quantity": 10,
+               "cost_basis": 1000, "current_value": 500, "tax_advantaged": False}],
+        txns=[{"ticker": "ABC", "date": "2026-12-01", "quantity": 10,
+               "account": "Broker", "account_type": "taxable", "cost_basis": 600}])
+    blocked = _build(holdings=holdings)
+    assert blocked.wash_sale_blocked_loss == 500
+    assert blocked.eligible_lot_ids == []
+    assert blocked.effects["replacement_basis"] == {
+        "deferred": 0, "permanent": 0, "unresolved": 0,
+    }
+    assert "blocked (not sold by this plan)" in lh.render_markdown(blocked)
 
 
 def test_basis_plan_consumes_replacement_shares_once_across_lots():
@@ -858,6 +889,7 @@ def test_basis_plan_consumes_replacement_shares_once_across_lots():
                "cost_basis": 2000, "current_value": 1000, "tax_advantaged": False}],
         txns=[{"ticker": "ABC", "date": "2026-12-01", "quantity": 15,
                "account_type": "taxable", "cost_basis": 1200}])
+    h["planned_sales"] = ["first", "second"]
     r = _build(holdings=h)
     plans = {l.id: l.wash_sale_adjustments[0] for l in r.lots}
     # First 10 shares defer $500; next 5 defer $500. The $1,200 purchase
@@ -1271,11 +1303,9 @@ def test_same_date_inf_beside_a_known_buy_is_an_unknown_replacement():
     assert {l.id: l for l in _build(holdings=h).lots}["A"].wash_sale_status == "clear"
 
 
-def test_multi_lot_same_group_shared_budget():
-    # Two harvest lots share the same (date, account) — budget = A.qty + B.qty.
-    # Single 20-share buy: contribution = 20 - 15 = 5 → pool 5 distributed FIFO
-    # across A (oldest order, here same date so by lot.id semantics; A=10 →
-    # consumes 5, B=5 → consumes 0). A 50% blocked, B clear.
+def test_one_purchase_can_link_shares_to_two_sold_lots():
+    # A's ten shares match B's five and the five unmatched shares in this buy.
+    # When B sells, its own five shares are excluded and A's match the sale.
     h = _holdings_with(
         lots=[
             {"id": "A", "ticker": "ABC", "account": "Schwab",
@@ -1288,13 +1318,15 @@ def test_multi_lot_same_group_shared_budget():
         txns=[{"ticker": "ABC", "account": "Schwab", "date": "2026-12-01",
                "kind": "buy", "quantity": 20}],  # 15 self + 5 replacement
     )
-    r = _build(holdings=h)
+    r = _build(holdings={**h, "planned_sales": ["B", "A"]})
     ids = {l.id: l for l in r.lots}
-    # Budget=15 consumed by 20-share buy → contribution=5; FIFO distributes
-    # 5 against A first (qty 10) → A 50% blocked; B clear.
-    assert ids["A"].wash_sale_status == "partial"
-    assert ids["A"].disallowed_loss == 150  # 50% of $300
-    assert ids["B"].wash_sale_status == "clear"
+    assert r.planned_sale_lot_ids == ["A", "B"]
+    assert ids["A"].disallowed_loss == 300
+    assert ids["B"].basis_received == 150 and ids["B"].disallowed_loss == 300
+    # A and B were acquired the same day, so either may be sold first, and the
+    # order decides which loss is deferred into a known basis: none is certain.
+    assert r.effects["replacement_basis"] == {"deferred": 0, "permanent": 0, "unresolved": 450}
+    assert r.total_loss_harvested == 0
 
 
 def test_account_match_case_insensitive():
@@ -1312,7 +1344,7 @@ def test_account_match_case_insensitive():
     assert lot.wash_sale_status == "clear"
 
 
-def test_a_fully_blocked_lot_holds_back_a_later_lot_its_purchase_could_replace():
+def test_a_fully_blocked_lot_leaves_replacement_shares_for_a_later_lots_sale():
     h = _holdings_with(
         lots=[
             {"id": "first",  "ticker": "ZZZ", "account": "A",
@@ -1327,15 +1359,12 @@ def test_a_fully_blocked_lot_holds_back_a_later_lot_its_purchase_could_replace()
     )
     r = _build(holdings=h)
     ids = {l.id: l for l in r.lots}
+    # The first sale takes all ten shares and stays in the plan for that, so
+    # the second is clear; dropped, it would leave them to block the second.
     assert ids["first"].wash_sale_status == "fully_blocked"
-    assert ids["second"].wash_sale_status == "clear"
-    assert ids["second"].disallowed_loss == 0
-    # The plan does not sell the blocked lot, so the ten shares it absorbed
-    # would replace the second lot's shares instead. Selling only the second
-    # lot, as the plan says, would lose its loss: hold it, never harvest it.
-    assert r.eligible_lot_ids == []
-    assert r.unverified_loss == 500 and r.total_savings == 0
-    assert "also matched lot first" in ids["second"].classification_gaps[0]
+    assert ids["second"].wash_sale_status == "clear" and ids["second"].sell_with == ["first"]
+    assert r.planned_sale_lot_ids == ["first", "second"] and r.eligible_lot_ids == ["second"]
+    assert r.total_loss_harvested == 500 and r.unverified_loss == 0
 
 
 def test_build_harvest_excludes_gains_from_eligible_set():
@@ -1377,6 +1406,8 @@ def test_build_harvest_loss_exceeds_gains_triggers_3k_cap_and_carryforward():
     # Net loss 10000: $3000 used against ordinary, $7000 carries forward
     assert r.capital_loss_used_against_ordinary == 3000
     assert r.capital_loss_carryforward == 7000
+    assert r.effects["carryforward"]["after"] == {
+        "short_term": 0, "long_term": 7000, "total": 7000}
 
 
 def test_build_harvest_mfs_uses_1500_loss_cap():
@@ -1398,6 +1429,145 @@ def test_build_harvest_mfs_uses_1500_loss_cap():
     r = lh.build_harvest(res, profile, law, h, 2026, name="mfs-cap", today=TODAY)
     assert r.capital_loss_used_against_ordinary == 1500
     assert r.capital_loss_carryforward == 8500
+    assert r.effects["carryforward"]["after"] == {
+        "short_term": 0, "long_term": 8500, "total": 8500}
+
+
+def _carryover_build(schedule_d, line_7, *, agi=255000, deductions=30000, standard=30000):
+    res = _load("result.json")
+    res["form_1040"]["line_7_capital_gain"] = line_7
+    res["form_1040"]["line_11_agi"] = agi
+    res["form_1040"]["line_12_standard_deduction"] = standard
+    if deductions is not None:
+        res["form_1040"]["line_14_total_deductions"] = deductions
+    if schedule_d is None:
+        del res["schedule_d"]
+    else:
+        res["schedule_d"] = schedule_d
+    return lh.build_harvest(
+        res, _load("taxpayer_profile.json"), _load("tax_law_2026.json"),
+        _load("holdings.json"), 2026, name="carryforward", today=TODAY)
+
+
+def _by_term(short_term, long_term):
+    return {"part_i_short_term": {"line_7_net_short_term": short_term},
+            "part_ii_long_term": {"line_15_net_long_term": long_term},
+            "line_16_combined": short_term + long_term}
+
+
+def test_harvest_separates_existing_carryover_from_this_years_effects():
+    report = _carryover_build(_by_term(-10000, 0), -3000)
+    effects = lh._report_to_dict(report)["effects"]
+    assert effects["current_year"] == {"federal": 0, "state": 0, "total": 0}
+    assert effects["carryforward"] == {
+        "baseline": {"short_term": 7000, "long_term": 0, "total": 7000},
+        "after": {"short_term": 9500, "long_term": 3750, "total": 13250},
+        "added": {"short_term": 2500, "long_term": 3750, "total": 6250},
+        "lower_bound": False, "lower_bound_reasons": [], "gains_source": "by_term",
+    }
+    assert report.capital_loss_carryforward == 13250
+    md = lh.render_markdown(report)
+    assert "| **Total savings this year** | **$0** |" in md
+    assert "| Capital-loss deduction (Schedule D line 21) | $3,000 | $3,000 |" in md
+    assert "| Capital-loss carryforward added | $6,250 |" in md
+    assert "| Short-term capital-loss carryforward added | $2,500 |" in md
+    assert "| Long-term capital-loss carryforward added | $3,750 |" in md
+    assert "lower bounds" not in md
+
+
+def test_carryforward_flags_taxable_income_floored_only_after_harvest():
+    # The keystone's taxable income is 2,000 before the harvest and floors at 0
+    # after it (true -1,000), so the worksheet uses less than the 3,000 cap.
+    report = _carryover_build(_by_term(2000, 0), 2000, agi=260000,
+                              deductions=258000, standard=258000)
+    carryforward = report.effects["carryforward"]
+    assert carryforward["lower_bound"] is True
+    assert carryforward["after"] == {"short_term": 0, "long_term": 1250, "total": 1250}
+    # The floor can move the deduction between terms, so only the total is a bound.
+    assert carryforward["added"] == {"short_term": None, "long_term": None, "total": 1250}
+    md = lh.render_markdown(report)
+    assert "carryforward figures are lower bounds" in md
+    assert "| Capital-loss carryforward added | $1,250 |" in md
+    assert "Short-term capital-loss carryforward added" not in md
+
+
+def test_carryforward_flags_a_negative_return_taxable_income():
+    # The keystone omits line-10 adjustments, so its taxable income stays
+    # positive while the return's line 11 less line 14 is below zero.
+    report = _carryover_build(_by_term(-10000, 0), -3000, deductions=258000)
+    carryforward = report.effects["carryforward"]
+    assert carryforward["lower_bound"] is True
+    assert carryforward["added"] == {"short_term": None, "long_term": None, "total": 6250}
+    assert "carryforward figures are lower bounds" in lh.render_markdown(report)
+
+
+@pytest.mark.parametrize("deductions", [None, 0])  # Absent, or the template's underived 0.
+def test_carryforward_flags_a_return_without_line_14(deductions):
+    report = _carryover_build(_by_term(-10000, 0), -3000, deductions=deductions)
+    assert report.effects["carryforward"]["lower_bound_reasons"] == ["taxable_income"]
+
+
+def test_carryforward_has_no_bound_without_a_capital_loss():
+    report = _carryover_build(_by_term(20000, 0), 20000, agi=278000,
+                              deductions=None, standard=300000)
+    carryforward = report.effects["carryforward"]
+    assert carryforward["lower_bound"] is False
+    assert carryforward["after"] == {"short_term": 0, "long_term": 0, "total": 0}
+    assert "lower bounds" not in lh.render_markdown(report)
+
+
+def test_carryforward_has_no_term_split_without_schedule_d_detail():
+    report = _carryover_build({"line_16_combined": -20000}, -3000)
+    carryforward = report.effects["carryforward"]
+    assert carryforward == {
+        "baseline": {"short_term": None, "long_term": None, "total": 17000},
+        "after": {"short_term": None, "long_term": None, "total": 23250},
+        "added": {"short_term": None, "long_term": None, "total": 6250},
+        "lower_bound": False, "lower_bound_reasons": [], "gains_source": "line_16",
+    }
+    md = lh.render_markdown(report)
+    assert "not split by term" in md
+    assert "Short-term capital-loss carryforward added" not in md
+
+
+def test_carryforward_from_a_capped_line_7_is_a_lower_bound():
+    report = _carryover_build(None, -3000)
+    carryforward = report.effects["carryforward"]
+    assert carryforward["lower_bound"] is True
+    assert carryforward["after"] == {"short_term": None, "long_term": None, "total": 6250}
+    assert carryforward["lower_bound_reasons"] == ["line_7_capped"]
+    assert "Form 1040 line 7 caps" in lh.render_markdown(report)
+
+
+def test_an_uncapped_line_7_loss_is_not_a_lower_bound():
+    report = _carryover_build(None, -2000)
+    carryforward = report.effects["carryforward"]
+    assert carryforward["lower_bound"] is False
+    assert carryforward["after"] == {"short_term": None, "long_term": None, "total": 5250}
+    assert "lower bounds" not in lh.render_markdown(report)
+
+
+def test_no_term_note_without_a_carryforward():
+    report = _carryover_build(None, 20000, agi=278000)
+    assert report.effects["carryforward"]["after"]["total"] == 0
+    assert "not split by term" not in lh.render_markdown(report)
+
+
+@pytest.mark.parametrize("schedule_d, line_7", [({"line_16_combined": 0}, 0), (None, 0)])
+def test_a_zero_combined_baseline_is_not_split_by_term(schedule_d, line_7):
+    # ST +10,000 and LT -10,000 also net to zero, so the split stays unknown.
+    report = _carryover_build(schedule_d, line_7)
+    carryforward = report.effects["carryforward"]
+    assert carryforward["added"] == {"short_term": None, "long_term": None, "total": 3250}
+    assert "not split by term" in lh.render_markdown(report)
+
+
+@pytest.mark.parametrize("part", ["part_i_short_term", "part_ii_long_term"])
+def test_schedule_d_with_one_term_is_refused(part):
+    schedule_d = _by_term(-10000, 0)
+    del schedule_d[part]
+    with pytest.raises(lh.LossHarvestError, match="line 7 and line 15"):
+        _carryover_build(schedule_d, -3000)
 
 
 # --------------------------------------------------------------------------
@@ -2470,10 +2640,9 @@ def test_reviewed_purchase_shares_are_only_allocated_once_across_tickers():
     holdings["wash_sale_classifications"] = [_review_pair("VTSAX", "VTI", "identical")]
     report = _build(holdings=holdings)
     assert report.wash_sale_blocked_loss == 500
-    # The VTSAX lot used 25 VTI shares. Unless it is sold first, those shares
-    # replace the VTI lot instead, so the VTI loss is held, not harvested.
-    assert report.total_loss_harvested == 1500
-    assert report.unverified_loss == 2000
+    assert report.total_loss_harvested == 3500
+    assert report.unverified_loss == 0
+    assert {lot.id: lot.sell_with for lot in report.lots} == {"fund": [], "etf": ["fund"]}
 
 
 def test_reviewed_buy_matched_to_a_blocked_other_ticker_cannot_clear_a_sale():
@@ -2482,9 +2651,10 @@ def test_reviewed_buy_matched_to_a_blocked_other_ticker_cannot_clear_a_sale():
                               "acquired": "2020-01-01", "quantity": 25})
     holdings["wash_sale_classifications"] = [_review_pair("VTSAX", "VTI", "identical")]
     report = _build(holdings=holdings)
+    # The VTI purchase replaces the older VTI sale, which stays in the plan.
     assert report.wash_sale_blocked_loss == 2000
-    assert report.unverified_loss == 2000
-    assert report.eligible_lot_ids == []
+    assert report.unverified_loss == 0
+    assert report.planned_sale_lot_ids == ["etf", "fund"] and report.eligible_lot_ids == ["fund"]
 
 
 def _losing_lot(lot_id, ticker, acquired, quantity, account="Brokerage"):
@@ -2546,6 +2716,11 @@ def test_mfs_does_not_use_an_ambiguous_or_spouse_purchase_as_own(owner):
     buy = dict(_in_window_buy("VTI", 50, account="Brokerage"), owner_is_taxpayer=owner)
     report = _scan_mfs(lots, [buy])
     assert next(lot for lot in report.lots if lot.id == "T1").disallowed_loss == 1000
+    # Under MFS the purchase is not linked to the spouse's lot, so the basis
+    # plan leaves the disallowed loss unresolved rather than in S1's basis.
+    t1 = next(lot for lot in report.lots if lot.id == "T1")
+    assert [a["replacement_lot_id"] for a in t1.wash_sale_adjustments] == [None]
+    assert t1.wash_sale_adjustments[0]["basis_increase"] is None
 
 
 @pytest.mark.parametrize("quantity", [None, 100])
@@ -2558,36 +2733,36 @@ def test_buy_matching_a_losing_and_a_gaining_lot_blocks_the_old_loss(quantity):
     assert report.total_loss_harvested == 0
 
 
-def test_same_day_lots_match_the_highest_loss_per_share_first_in_both_file_orders():
+def test_same_day_lots_are_priced_at_the_lowest_order_in_both_file_orders():
     a = dict(_losing_lot("A", "VTI", "2024-01-01", 10), cost_basis=1010)
     b = dict(_losing_lot("B", "VTI", "2024-01-01", 10, "Other"), cost_basis=2000)
     for lots in ([a, b], [b, a]):
         report, by_id = _scan(lots, [_in_window_buy("VTI", 5)])
         assert by_id["B"].disallowed_loss == 500
         assert report.total_loss_harvested == 510
-        assert "highest loss per share first" in lh.render_markdown(report)
+        assert "can be sold in any order" in lh.render_markdown(report)
 
 
-def test_an_identical_purchase_absorbed_by_another_ticker_holds_the_later_lot():
-    # The VTI buy fully blocks the older VTSAX lot only because the pair was
-    # reviewed identical. Without the hold, the newer VTSAX lot would clear.
+def test_a_fully_blocked_earlier_sale_stays_to_keep_a_reviewed_purchase_off_the_later():
     report, lots = _scan([_losing_lot("A", "VTSAX", "2023-01-01", 10),
                           _losing_lot("B", "VTSAX", "2024-01-01", 100)],
                          [_in_window_buy("VTI", 10)], [("VTSAX", "VTI", "identical")])
     assert lots["A"].wash_sale_status == "fully_blocked"
-    assert lots["B"].held_back and report.eligible_lot_ids == []
+    assert lots["B"].disallowed_loss == 0
+    assert report.planned_sale_lot_ids == ["A", "B"] and report.total_loss_harvested == 2000
 
 
-def test_a_purchase_matched_across_tickers_holds_its_own_tickers_later_lot():
+def test_a_purchase_matched_across_tickers_stays_on_the_earlier_sale_it_replaces():
     report, lots = _scan([_losing_lot("A", "VTSAX", "2023-01-01", 10),
                           _losing_lot("B", "VTI", "2024-01-01", 100)],
                          [_in_window_buy("VTI", 10)], [("VTSAX", "VTI", "identical")])
-    assert lots["B"].held_back and report.eligible_lot_ids == []
+    assert lots["B"].disallowed_loss == 0
+    assert report.planned_sale_lot_ids == ["A", "B"] and report.total_loss_harvested == 2000
 
 
-def test_an_identical_decision_never_raises_the_harvest():
-    # Reviewing a pair as identical only adds replacements, so it can never
-    # leave more loss to harvest than not_identical does.
+def test_reviewed_identity_changes_which_lot_matches_the_purchase_first():
+    # The same 100 replacement shares match A instead of B when the tickers
+    # are substantially identical and both sales are executed in order.
     lots = [{"id": "A", "ticker": "VTSAX", "account": "Brokerage", "acquired": "2020-01-01",
              "quantity": 200, "cost_basis": 2200, "current_value": 2000, "tax_advantaged": False},
             {"id": "B", "ticker": "VTI", "account": "Brokerage", "acquired": "2024-01-01",
@@ -2595,7 +2770,7 @@ def test_an_identical_decision_never_raises_the_harvest():
     harvested = {decision: _scan(lots, [_in_window_buy("VTI", 100)],
                                  [("VTSAX", "VTI", decision)])[0].total_loss_harvested
                  for decision in ("not_identical", "identical")}
-    assert harvested == {"not_identical": 200, "identical": 100}
+    assert harvested == {"not_identical": 200, "identical": 5100}
 
 
 def test_the_order_of_purchases_in_the_file_does_not_change_the_harvest():
@@ -2607,31 +2782,31 @@ def test_the_order_of_purchases_in_the_file_does_not_change_the_harvest():
         report, _ = _scan(lots, txns, [("VTSAX", "VTI", "identical")])
         results.append((report.eligible_lot_ids, report.total_loss_harvested,
                         report.unverified_loss))
-    # 15 of the newer lot's 100 shares are replaced; the rest is held because
-    # the older, fully blocked lot is not in the plan.
-    assert results[0] == results[1] == ([], 0, 1700)
+    # The older sale takes 10 of the 25 shares and stays in the plan; the
+    # other 15 replace the newer lot.
+    assert results[0] == results[1] == (["new"], 1700, 0)
 
 
-def test_a_held_lot_holds_back_a_later_lot_sharing_its_purchase():
+def test_a_held_lot_frees_its_purchase_for_a_later_lot():
     # Lot A is held for its unreviewed ABC purchase and is not sold, so the ten
     # VTSAX shares it absorbed may replace the VTI lot instead.
     report, lots = _scan([_losing_lot("A", "VTSAX", "2023-01-01", 100),
                           _losing_lot("B", "VTI", "2024-01-01", 100)],
                          [_in_window_buy("VTSAX", 10), _in_window_buy("ABC", 5)],
                          [("VTSAX", "VTI", "identical"), ("VTI", "ABC", "not_identical")])
-    assert lots["A"].held_back and lots["B"].held_back
-    assert report.eligible_lot_ids == []
+    assert lots["A"].held_back
+    assert lots["B"].disallowed_loss == 200
+    assert report.eligible_lot_ids == ["B"]
 
 
-def test_an_identical_purchase_that_bought_another_losing_lot_holds_the_loss():
-    # The VTI buy acquired the VTI lot; those shares are substantially
-    # identical to VTSAX and may replace it even though the VTI lot is sold.
-    _, lots = _scan([_losing_lot("fund", "VTSAX", "2024-01-01", 100),
+def test_an_identical_purchase_passes_basis_to_the_later_sale():
+    report, lots = _scan([_losing_lot("fund", "VTSAX", "2024-01-01", 100),
                      _losing_lot("etf", "VTI", "2026-12-01", 25)],
                     [_in_window_buy("VTI", 30, account="Brokerage")],
                     [("VTSAX", "VTI", "identical")])
-    assert lots["fund"].held_back
-    assert "also bought another losing lot" in lots["fund"].classification_gaps[0]
+    assert lots["fund"].disallowed_loss == 600
+    assert lots["etf"].basis_received == 500 and lots["etf"].sell_with == ["fund"]
+    assert report.effects["replacement_basis"] == {"deferred": 0, "permanent": 0, "unresolved": 100}
 
 
 @pytest.mark.parametrize("field,value", [
@@ -2711,7 +2886,7 @@ def test_the_basis_plan_names_the_replacement_ticker():
     holdings = _cross_ticker_holdings()
     holdings["wash_sale_classifications"] = [_review_pair("VTSAX", "VTI", "identical")]
     md = lh.render_markdown(_build(holdings=holdings))
-    assert "| Sold lot | Replacement ticker |" in md
+    assert "| Losing lot | Replacement ticker |" in md
     assert any(line.startswith("| fund | VTI | 2026-12-01 |") for line in md.splitlines())
 
 
@@ -2778,20 +2953,20 @@ def test_a_spouses_tax_advantaged_lot_is_not_listed_as_the_filers():
 
 
 @pytest.mark.parametrize("order", [("A2", "B"), ("B", "A2")])
-def test_lot_id_breaks_a_tie_in_loss_per_share(order):
+def test_a_tie_in_acquisition_date_does_not_depend_on_file_order(order):
     lots = {"A2": _losing_lot("A2", "VTI", "2024-01-01", 10),
             "B": _losing_lot("B", "VTI", "2024-01-01", 20)}
     report, by_id = _scan([lots[lot_id] for lot_id in order], [_in_window_buy("VTI", 10)])
-    assert by_id["A2"].wash_sale_status == "fully_blocked"
-    assert report.total_loss_harvested == 0 and report.unverified_loss == 400
+    # Either lot may be sold first; the ten shares replace ten of the thirty.
+    assert report.total_loss_harvested == 400 and report.unverified_loss == 0
 
 
-def test_the_sale_order_is_stated_when_no_lot_is_eligible():
+def test_the_sale_order_and_no_lot_message_are_stated_together():
     lots = [_losing_lot("A", "VTI", "2024-01-01", 10),
             dict(_losing_lot("B", "VTI", "2024-01-01", 10, "Other"), cost_basis=11000, current_value=1000)]
-    md = lh.render_markdown(_scan(lots, [_in_window_buy("VTI", 10)])[0])
-    assert "No lot is cleared to harvest" in md
-    assert "the one with the highest loss per share first" in md
+    md = lh.render_markdown(_scan(lots, [_in_window_buy("VTI", 20)])[0])
+    assert "No eligible losing lots" in md
+    assert "Lots acquired on the same date can be sold in any order" in md
 
 
 def test_the_caveats_state_when_a_quantity_less_buy_is_the_lots_own():
@@ -2801,17 +2976,17 @@ def test_the_caveats_state_when_a_quantity_less_buy_is_the_lots_own():
 
 
 def test_an_unsold_lots_own_purchase_replaces_an_older_lot():
-    """NEW is held back, so the plan keeps it: the purchase that created it
-    replaces OLD's sale, which was shown clear."""
+    """A sale of OLD alone defers its loss into the kept NEW lot."""
     old = dict(_losing_lot("OLD", "VTI", "2020-01-01", 10, "B"), cost_basis=2000, current_value=1000)
     new = dict(_losing_lot("NEW", "VTI", "2026-12-05", 10, "A"), cost_basis=1010, current_value=1000)
-    txns = [_in_window_buy("VTI", 10, account="A", date="2026-12-05"),
-            _in_window_buy("VOO", 3, account="C", date="2026-12-05")]
-    report, by_id = _scan([old, new], txns, [("VTI", "VOO", "identical")])
-    assert report.eligible_lot_ids == []
-    assert by_id["OLD"].held_back
-    assert any("bought lot NEW, which this plan does not sell" in gap
-               for gap in by_id["OLD"].classification_gaps)
+    txns = [_in_window_buy("VTI", 10, account="A", date="2026-12-05")]
+    holdings = _holdings_with([old, new], txns)
+    holdings["wash_sale_classifications"] = [_review_pair("VTI", "VOO", "identical")]
+    report = _build(holdings={**holdings, "planned_sales": ["OLD"]})
+    assert report.planned_sale_lot_ids == ["OLD"]
+    assert report.eligible_lot_ids == [] and report.total_savings == 0
+    assert report.unplanned_loss == 10
+    assert report.effects["replacement_basis"] == {"deferred": 1000, "permanent": 0, "unresolved": 0}
 
 
 def test_a_lot_bought_in_the_same_purchase_is_replaced_by_its_unsold_sibling():
@@ -2821,7 +2996,7 @@ def test_a_lot_bought_in_the_same_purchase_is_replaced_by_its_unsold_sibling():
             _in_window_buy("VOO", 3, account="C")]
     report, by_id = _scan([first, second], txns, [("VTI", "VOO", "identical")])
     assert report.eligible_lot_ids == []
-    assert by_id["L0"].held_back and by_id["L1"].held_back
+    assert {lot.wash_sale_status for lot in by_id.values()} == {"fully_blocked"}
 
 
 def test_history_must_list_every_share_bought_in_the_window():
@@ -3017,31 +3192,50 @@ def test_a_sale_outside_the_tax_year_is_refused(as_of, lots, today, source):
         _build(holdings=h, today=today)
 
 
-def _old_and_new(new_value, fills=(100,)):
+def _old_and_new(new_value, fills=(100,), additional_buys=()):
     # NEW's own listed purchase falls inside OLD's 30 days.
     old = dict(_losing_lot("OLD", "VTI", "2025-01-10", 100), cost_basis=12000, current_value=10000)
     new = dict(_losing_lot("NEW", "VTI", "2026-12-01", 100), cost_basis=11000,
                current_value=new_value)
-    return _scan([old, new], [_in_window_buy("VTI", fill, account="Brokerage") for fill in fills])
+    buys = [_in_window_buy("VTI", fill, account="Brokerage") for fill in fills]
+    return _scan([old, new], [*buys, *additional_buys])
 
 
 @pytest.mark.parametrize("fills", [(100,), (60, 40)])   # one order, or split fills
-def test_a_lot_cleared_by_another_lots_own_purchase_is_sold_with_it(fills):
+def test_a_fully_matched_sale_can_transfer_its_basis_to_a_later_planned_sale(fills):
     report, by_id = _old_and_new(10000, fills)
-    assert by_id["OLD"].sell_with == ["NEW"]
-    assert by_id["NEW"].sell_with == []
-    # The figures are main's: both clear, the whole 3,000 harvested.
-    assert set(report.eligible_lot_ids) == {"OLD", "NEW"}
-    assert (by_id["OLD"].allowed_loss, by_id["NEW"].allowed_loss) == (2000, 1000)
+    assert by_id["OLD"].sell_with == []
+    assert by_id["NEW"].sell_with == ["OLD"]
+    assert report.planned_sale_lot_ids == ["OLD", "NEW"]
+    assert report.eligible_lot_ids == ["NEW"]
+    assert (by_id["OLD"].allowed_loss, by_id["NEW"].allowed_loss) == (0, 3000)
+    assert (report.st_loss_harvested, report.lt_loss_harvested) == (0, 3000)
     assert report.wash_sale_blocked_loss == 0
-    assert report.total_savings == 895.0
+    assert report.total_savings == 843
     rows = lh.render_markdown(report).splitlines()
     assert any(row.startswith("| Lot |") and row.endswith("| Sell with |") for row in rows)
-    assert any(row.startswith("| OLD |") and row.endswith("| NEW |") for row in rows)
-    assert any(row.startswith("| NEW |") and row.endswith("| — |") for row in rows)
+    assert any(row.startswith("| OLD |") and row.endswith("| — |") for row in rows)
+    assert any(row.startswith("| NEW |") and row.endswith("| OLD |") for row in rows)
     assert any(row.startswith("_**Sell with:**") for row in rows)
     assert {lot["id"]: lot["sell_with"] for lot in lh._report_to_dict(report)["lots"]} == {
-        "OLD": ["NEW"], "NEW": []}
+        "OLD": [], "NEW": ["OLD"]}
+
+
+@pytest.mark.parametrize("buy_date,st_loss,lt_loss", [
+    ("2026-12-05", 0, 1500),
+    ("2026-11-25", 500, 1500),
+])
+def test_external_purchase_matches_in_order_with_a_later_sale_receiving_basis(buy_date, st_loss, lt_loss):
+    additional_buys = [dict(_in_window_buy("VTI", 50, account="Other", date=buy_date),
+                           account_type="taxable")]
+    report, lots = _old_and_new(10000, additional_buys=additional_buys)
+    assert report.planned_sale_lot_ids == ["OLD", "NEW"]
+    assert lots["NEW"].short_term_loss == st_loss
+    assert lots["NEW"].long_term_loss == lt_loss
+    assert report.total_loss_harvested == st_loss + lt_loss
+    assert report.effects["replacement_basis"] == {
+        "deferred": 3000 - st_loss - lt_loss, "permanent": 0, "unresolved": 0,
+    }
 
 
 def test_a_purchase_whose_lot_is_not_sold_blocks_the_older_lot_as_on_main():
@@ -3055,15 +3249,505 @@ def test_a_purchase_whose_lot_is_not_sold_blocks_the_older_lot_as_on_main():
     assert "_**Sell with:**" not in md
 
 
-def test_a_cross_ticker_purchase_that_bought_a_lot_holds_the_loss_rather_than_pairing():
-    # Same-ticker only: VTI shares that bought the etf lot are held against
-    # the VTSAX lot as before, not listed as a lot to sell with it.
-    _, lots = _scan([_losing_lot("fund", "VTSAX", "2024-01-01", 100),
-                     _losing_lot("etf", "VTI", "2026-12-01", 25)],
-                    [_in_window_buy("VTI", 30, account="Brokerage")],
-                    [("VTSAX", "VTI", "identical")])
-    assert lots["fund"].held_back
-    assert lots["fund"].sell_with == []
+@pytest.mark.parametrize("value", [None, "L1", {"L1": True}, [False], [" "],
+                                  ["L1", " L1 "], ["missing"], ["L3"]])
+def test_planned_sales_refuses_missing_duplicate_or_ineligible_lots(value):
+    with pytest.raises(lh.LossHarvestError, match="planned_sales"):
+        _build(holdings={**_load("holdings.json"), "planned_sales": value})
+
+
+def test_an_empty_planned_sales_list_prices_keeping_every_lot():
+    report = _build(holdings={**_load("holdings.json"), "planned_sales": []})
+    assert report.planned_sale_lot_ids == report.eligible_lot_ids == []
+    assert report.total_savings == 0
+    assert report.unplanned_loss == 7000
+
+
+def test_an_explicit_plan_is_held_when_one_sale_needs_classification():
+    lots = [_losing_lot("A", "VTSAX", "2023-01-01", 100),
+            _losing_lot("B", "VTI", "2024-01-01", 100)]
+    holdings = _holdings_with(lots, [_in_window_buy("VTI", 10)])
+    report = _build(holdings={**holdings, "planned_sales": ["A", "B"]})
+    assert report.planned_sale_lot_ids == []
+    assert report.unverified_loss == 3800
+    assert any("entire planned_sales set" in note
+               for lot in report.lots for note in lot.classification_gaps)
+
+
+def test_a_replacement_sold_earlier_stays_deferred():
+    lots = [_losing_lot("A", "VTI", "2026-12-01", 10, "First"),
+            _losing_lot("B", "VTI", "2026-12-03", 10, "Later")]
+    buys = [_in_window_buy("VTI", 10, "First", "2026-12-01"),
+            _in_window_buy("VTI", 10, "Later", "2026-12-03")]
+    report = _build(holdings={**_holdings_with(lots, buys), "planned_sales": ["A", "B"]})
+    earlier, later = report.lots
+    assert earlier.wash_sale_adjustments[0]["applied_to_later_sale"] is True
+    assert later.wash_sale_adjustments[0]["replacement_lot_id"] == "A"
+    assert later.wash_sale_adjustments[0]["applied_to_later_sale"] is False
+    assert report.total_loss_harvested == 0
+    assert report.effects["replacement_basis"] == {"deferred": 400, "permanent": 0, "unresolved": 0}
+
+
+@pytest.mark.parametrize("ira_account", ["IRA", "Vanguard IRA"])
+def test_same_day_purchases_take_the_order_that_allows_the_least_loss(ira_account):
+    # Both buys are dated 2026-12-01 and the file has no time of day. If M's
+    # own purchase came first, A's $1,000 moves into M, and the IRA shares then
+    # disallow all $2,000 of M. If the IRA buy came first, A's $1,000 is lost
+    # and M is clear. Sorting by account name used to pick the second order
+    # for "IRA" and the first for "Vanguard IRA".
+    lots = [_losing_lot("A", "VTI", "2024-01-02", 50), _losing_lot("M", "VTI", "2026-12-01", 50, "Schwab")]
+    buys = [dict(_in_window_buy("VTI", 50, "Schwab"), account_type="taxable"),
+            dict(_in_window_buy("VTI", 50, ira_account), account_type="ira", owner_is_taxpayer=True)]
+    report = _build(holdings={**_holdings_with(lots, buys), "planned_sales": ["A", "M"]})
+    assert report.total_loss_harvested == 0
+    # Lost $2,000 in one order, $1,000 in the other: only $1,000 is certain.
+    assert report.effects["replacement_basis"] == {"deferred": 0, "permanent": 1000, "unresolved": 1000}
+    assert report.replacement_basis_by_order
+    assert "decides which replacement takes the disallowed loss" in lh.render_markdown(report)
+
+
+def test_too_many_same_day_purchase_orders_hold_every_sale():
+    lots = [_losing_lot("A", "VTI", "2024-01-02", 50)]
+    buys = [dict(_in_window_buy("VTI", 1, f"Account {index}"), account_type="taxable")
+            for index in range(7)]
+    report, by_id = _scan(lots, buys)
+    assert report.total_loss_harvested == 0 and report.unverified_loss == 860
+    assert lh.SAME_DAY_ORDER_LIMIT_GAP in by_id["A"].classification_gaps
+
+
+def test_purchase_orders_times_sale_orders_past_the_limit_hold_every_sale():
+    # Five purchase classes (120 orders) times the four same-day sales the
+    # purchases reach (24 orders) is 2,880, past the limit, though each alone
+    # is under it.
+    lots = [_losing_lot("A", "VTI", "2024-01-02", 50),
+            *(_losing_lot(f"N{index}", "VTI", "2026-12-01", 5) for index in range(4))]
+    buys = [_in_window_buy("VTI", 20, "Brokerage"),
+            *(dict(_in_window_buy("VTI", 1, f"Account {index}"), account_type="taxable")
+              for index in range(4))]
+    report, by_id = _scan(lots, buys)
+    assert report.total_loss_harvested == 0
+    assert lh.SAME_DAY_ORDER_LIMIT_GAP in by_id["A"].classification_gaps
+
+
+def test_same_day_dividend_lots_that_meet_no_replacement_are_not_reordered():
+    # Five quarters of dividends reinvested the same day in three accounts:
+    # 6**5 orders of sale. The window's purchases reach only the oldest
+    # quarter's shares, so only that quarter's order is priced, not held.
+    lots = [dict(_losing_lot(f"Q{quarter}A{account}", "VTI",
+                             (datetime.date(2024, 1, 2) + datetime.timedelta(days=91 * quarter)).isoformat(),
+                             2, f"Acct{account}"), cost_basis=240)
+            for quarter in range(5) for account in range(3)]
+    buys = [dict(_in_window_buy("VTI", 1, f"Acct{account}"), account_type="taxable")
+            for account in range(3)]
+    report, _ = _scan(lots, buys)
+    assert len(report.planned_sale_lot_ids) == 15 and report.unverified_loss == 0
+    assert report.total_loss_harvested == 15 * 40 - 3 * 20
+
+
+def test_seven_lots_acquired_the_same_day_are_past_the_order_limit():
+    # The 34 shares bought reach all seven lots, so their 5,040 orders of
+    # sale all matter: too many to price, so every sale is held.
+    lots = [_losing_lot(f"S{index}", "VTI", "2024-01-02", 5, f"Account {index}")
+            for index in range(7)]
+    report, by_id = _scan(lots, [_in_window_buy("VTI", 34, "Ext")])
+    assert report.total_loss_harvested == 0
+    assert lh.SAME_DAY_ORDER_LIMIT_GAP in by_id["S0"].classification_gaps
+
+
+def test_unplanned_same_day_lots_do_not_count_toward_the_order_limit():
+    # Seven lots bought the same day, but the plan sells one: only its place
+    # can vary, so it is priced rather than held at 5,040 orders.
+    lots = [_losing_lot(f"S{index}", "VTI", "2024-01-02", 5, f"Account {index}")
+            for index in range(7)]
+    report = _build(holdings={**_holdings_with(lots, [_in_window_buy("VTI", 34, "Ext")]),
+                              "planned_sales": ["S0"]})
+    assert report.planned_sale_lot_ids == ["S0"] and report.unverified_loss == 0
+
+
+def test_same_day_buys_at_different_costs_state_no_matched_basis():
+    # A 5-share sale meets the $200-a-share buy or the $50 one depending on
+    # which came first, so neither basis before and after is stated.
+    lots = [dict(_losing_lot("L", "VTI", "2024-01-01", 5), cost_basis=550, current_value=500)]
+    buys = [dict(_in_window_buy("VTI", 5, "Brokerage"), account_type="taxable", cost_basis=1000),
+            dict(_in_window_buy("VTI", 10, "Brokerage"), account_type="taxable", cost_basis=500)]
+    report = _build(holdings={**_holdings_with(lots, buys), "planned_sales": ["L"]})
+    adjustments = next(lot for lot in report.lots if lot.id == "L").wash_sale_adjustments
+    assert report.purchase_order_matters
+    assert {(a["matched_basis_before"], a["matched_basis_after"]) for a in adjustments} == {(None, None)}
+
+
+@pytest.mark.parametrize("buys", [[20], [10, 10]])
+def test_a_sale_taking_part_of_shares_a_later_sale_partly_owns_is_held(buys):
+    # The 20 shares bought on 11-20 are A's ten and ten no listed lot holds.
+    # S1 takes ten of them: A's ($450 allowed in all) or the others ($60),
+    # or a mix, so which is not settled and S1 is held, not priced at $450.
+    lots = [dict(_losing_lot("S1", "VTI", "2025-01-10", 10), cost_basis=1400, current_value=1000),
+            dict(_losing_lot("S2", "VTI", "2025-06-02", 10), cost_basis=1010, current_value=1000),
+            dict(_losing_lot("A", "VTI", "2026-11-20", 10), cost_basis=1050, current_value=1000)]
+    report, by_id = _scan(lots, [_in_window_buy("VTI", quantity, "Brokerage", "2026-11-20")
+                                 for quantity in buys])
+    assert lh.KEY_SHARES_GAP in by_id["S1"].classification_gaps
+    assert report.total_loss_harvested <= 60
+
+
+def test_same_day_buys_of_tickers_not_identical_are_not_reordered():
+    # A robo account buys seven funds the same day. Reviewed not identical,
+    # none can replace another's sale: one order, not 5,040.
+    funds = ["VTI", "VXUS", "BND", "VEA", "VWO", "VNQ", "SCHD"]
+    lots = [dict(_losing_lot(fund, fund, "2026-03-02", 10, "Robo"), cost_basis=1100, current_value=1000)
+            for fund in funds]
+    buys = [_in_window_buy(fund, 1, "Robo", "2026-11-16") for fund in funds]
+    pairs = [(fund, other, "not_identical") for index, fund in enumerate(funds)
+             for other in funds[index + 1:]]
+    report, _ = _scan(lots, buys, pairs)
+    assert len(report.planned_sale_lot_ids) == 7 and report.total_loss_harvested == 630
+
+
+def test_only_the_planned_sales_decide_which_purchase_orders_matter():
+    # Seven same-day VTI buys in seven accounts have 5,040 orders, but the
+    # plan sells only the XYZ lot, which none of them can replace.
+    lots = [_losing_lot("X", "XYZ", "2024-01-02", 10),
+            *(_losing_lot(f"V{index}", "VTI", "2024-01-02", 1, f"Account {index}")
+              for index in range(7))]
+    buys = [dict(_in_window_buy("VTI", 1, f"Account {index}"), account_type="taxable")
+            for index in range(7)]
+    holdings = {**_holdings_with(lots, buys), "planned_sales": ["X"],
+                "wash_sale_classifications": [_review_pair("XYZ", "VTI", "not_identical")]}
+    report = _build(holdings=holdings)
+    assert report.planned_sale_lot_ids == ["X"] and report.total_loss_harvested == 200
+
+
+def test_a_hold_for_order_states_its_reason_and_the_limit_hold_its_own():
+    lots = [_losing_lot("A", "VTI", "2024-01-02", 50)]
+    buys = [dict(_in_window_buy("VTI", 1, f"Account {index}"), account_type="taxable")
+            for index in range(7)]
+    md = lh.render_markdown(_scan(lots, buys)[0])
+    assert lh.SAME_DAY_ORDER_LIMIT_GAP in md and "more such orders than the scanner prices" in md
+
+
+def test_a_same_day_lot_that_takes_nothing_is_still_tried_first():
+    # A is sold first by loss per share and takes the 10 shares, $400
+    # deferred. U sold first takes them instead, $100 deferred: only $100 is
+    # certain to be deferred, and the figures hold for the modeled day.
+    lots = [dict(_losing_lot("A", "VTI", "2024-01-10", 10), cost_basis=1400, current_value=1000),
+            dict(_losing_lot("U", "VTI", "2024-01-10", 10, "Other"), cost_basis=1100, current_value=1000)]
+    buys = [dict(_in_window_buy("VTI", 10, "Ext"), account_type="taxable")]
+    report = _build(holdings={**_holdings_with(lots, buys), "planned_sales": ["A", "U"]})
+    assert report.effects["replacement_basis"]["deferred"] == 100
+    assert report.purchase_order_matters
+
+
+def test_shares_bought_beside_another_owners_lot_hold_the_sale_that_meets_them():
+    # Joint account, same day: the spouse's lot and a purchase with no owner.
+    # Which shares the older sale meets is not settled, so it is held.
+    lots = [dict(_losing_lot("T1", "VTI", "2024-01-02", 10), owner="taxpayer"),
+            dict(_losing_lot("S1", "VTI", "2026-12-01", 5, "Joint"), owner="spouse"),
+            dict(_losing_lot("T2", "VTI", "2026-12-01", 5, "Joint"), owner="taxpayer")]
+    buys = [_in_window_buy("VTI", 15, "Joint")]
+    report, by_id = _scan(lots, buys)
+    assert lh.OWNER_KEY_GAP in by_id["T1"].classification_gaps
+    assert "T1" not in report.planned_sale_lot_ids
+
+
+def test_unrelated_same_day_purchases_do_not_count_toward_the_order_limit():
+    lots = [_losing_lot("A", "VTI", "2024-01-02", 50)]
+    buys = [dict(_in_window_buy("AAPL", 1, f"Account {index}"), account_type="taxable")
+            for index in range(7)]
+    report, _ = _scan(lots, buys, [("VTI", "AAPL", "not_identical")])
+    assert report.total_loss_harvested == 1000 and report.unverified_loss == 0
+
+
+def _same_day_lots(*lots):
+    return [dict(_losing_lot(lot_id, "VTI", acquired, quantity, lot_id), cost_basis=basis)
+            for lot_id, acquired, quantity, basis in lots]
+
+
+def test_an_order_lower_in_total_but_higher_long_term_holds_the_plan():
+    # Lot 2's purchase first: $300 allowed, all long-term. The Taxable buy
+    # first: $320, $150 short-term and $170 long-term. Less in total is not
+    # less saved: Washington taxes only long-term gain, and 15% long-term
+    # gain can sit beside a 12% ordinary bracket.
+    lots = [dict(_losing_lot("0", "VTI", "2025-03-01", 2, "0"), cost_basis=240),
+            dict(_losing_lot("1", "VTI", "2025-01-15", 2, "1"), cost_basis=500),
+            dict(_losing_lot("2", "VTI", "2026-12-01", 2, "2"), cost_basis=500)]
+    buys = [_in_window_buy("VTI", 2, "2"),
+            dict(_in_window_buy("VTI", 3, "Taxable"), account_type="taxable", owner_is_taxpayer=True)]
+    report = _build(holdings={**_holdings_with(lots, buys), "planned_sales": ["0", "1", "2"]})
+    assert report.total_loss_harvested == 0 and report.planned_sale_lot_ids == []
+    assert all(lh.SAME_DAY_ORDER_GAP in lot.classification_gaps for lot in report.lots)
+
+
+@pytest.mark.parametrize("taxable,ira", [("Fidelity", "Fidelity IRA"), ("Vanguard", "Alpha IRA")])
+def test_the_deferred_and_permanent_split_does_not_follow_account_names(taxable, ira):
+    # The 15 shares meet 20 bought the same day: 10 go to whichever purchase
+    # came first and 5 to the other, so $1,000 / $500 either way round.
+    lots = [dict(_losing_lot("L", "VTI", "2024-01-01", 15), cost_basis=3000, current_value=1500)]
+    buys = [dict(_in_window_buy("VTI", 10, taxable), account_type="taxable"),
+            dict(_in_window_buy("VTI", 10, ira), account_type="ira", owner_is_taxpayer=True)]
+    report = _build(holdings={**_holdings_with(lots, buys), "planned_sales": ["L"]})
+    assert report.effects["replacement_basis"] == {"deferred": 500, "permanent": 500, "unresolved": 500}
+
+
+def test_a_default_plan_is_compared_across_orders_as_the_set_it_sells():
+    # Lot 0 sold first meets lot 1's purchase in one order and the Taxable
+    # buy in the other, and the two orders' own plans differ. The plan sells
+    # lot 1 alone, which allows $162 in either order, so it is priced.
+    lots = [dict(_losing_lot("0", "VTI", "2024-01-15", 3, "0"), cost_basis=359),
+            dict(_losing_lot("1", "VTI", "2026-11-24", 4, "1"), cost_basis=616)]
+    buys = [_in_window_buy("VTI", 4, "1", "2026-11-24"),
+            dict(_in_window_buy("VTI", 1, "Taxable", "2026-11-24"), account_type="taxable",
+                 owner_is_taxpayer=True)]
+    report, _ = _scan(lots, buys)
+    assert report.planned_sale_lot_ids == ["1"]
+    assert (report.total_loss_harvested, report.st_loss_harvested) == (162, 162)
+
+
+def test_an_order_dependent_plan_holds_only_for_the_modeled_sale_date():
+    # Which same-day purchase takes the loss is unknown; on a later date
+    # another order's tacked holding period can cross a year, so the figures
+    # hold for as_of alone, and the share-by-share table says it is one order.
+    lots = [dict(_losing_lot("L", "VTI", "2024-01-01", 15), cost_basis=3000, current_value=1500)]
+    buys = [dict(_in_window_buy("VTI", 10, "Fidelity"), account_type="taxable"),
+            dict(_in_window_buy("VTI", 10, "Fidelity IRA"), account_type="ira", owner_is_taxpayer=True)]
+    holdings = _planned({**_holdings_with(lots, buys), "planned_sales": ["L"]})
+    holdings["transaction_coverage"]["through"] = "2027-01-30"
+    report = _build(holdings=holdings)
+    assert report.purchase_order_matters and report.sale_valid_through == "2026-12-15"
+    assert "**⚠ Same-day purchase order:**" in lh.render_markdown(report)
+
+
+def test_the_rounding_allowance_counts_only_the_lots_sold():
+    # Five cents between the two orders is a real difference even in a file
+    # with ten other lots; the allowance is a cent a sold lot, not a lot held.
+    lots = [dict(_losing_lot("L", "VTI", "2024-01-01", 15), cost_basis=1500.15, current_value=1500),
+            *(dict(_losing_lot(f"G{index}", "AAPL", "2024-01-01", 1), cost_basis=50)
+              for index in range(10))]
+    buys = [dict(_in_window_buy("VTI", 10, "Fidelity"), account_type="taxable"),
+            dict(_in_window_buy("VTI", 10, "Fidelity IRA"), account_type="ira", owner_is_taxpayer=True)]
+    report = _build(holdings={**_holdings_with(lots, buys), "planned_sales": ["L"]})
+    assert report.effects["replacement_basis"] == {"deferred": 0.05, "permanent": 0.05, "unresolved": 0.05}
+
+
+def test_lots_bought_the_same_day_in_one_account_hold_a_sale_taking_part_of_them():
+    # The two 12-01 fills bought L1 and L2. B's sale takes ten of the twenty
+    # shares: L1's ($400 allowed) or L2's ($150), or a mix, so the plan is held.
+    lots = [dict(_losing_lot("B", "VTI", "2024-06-01", 10), cost_basis=800, current_value=500),
+            dict(_losing_lot("A", "VTI", "2025-06-01", 10), cost_basis=550, current_value=500),
+            dict(_losing_lot("L1", "VTI", "2026-12-01", 10), cost_basis=600, current_value=500),
+            dict(_losing_lot("L2", "VTI", "2026-12-01", 10), cost_basis=450, current_value=500)]
+    buys = [dict(_in_window_buy("VTI", 10, "Brokerage"), cost_basis=600),
+            dict(_in_window_buy("VTI", 10, "Brokerage"), cost_basis=450)]
+    report = _build(holdings={**_holdings_with(lots, buys), "planned_sales": ["B", "A", "L1"]})
+    by_id = {lot.id: lot for lot in report.lots}
+    assert report.planned_sale_lot_ids == [] and lh.KEY_SHARES_GAP in by_id["B"].classification_gaps
+
+
+def test_lots_acquired_the_same_day_are_sold_in_the_order_that_allows_less():
+    # Regulation §1.1091-1(b) matches loss shares by acquisition date, so the
+    # two lots bought on 12-01 are tied. Lot 1 sold first loses its loss to
+    # the IRA's 11-24 shares and leaves $49 of lot 0 allowed; lot 0 sold
+    # first meets the IRA shares and then lot 1's, and nothing is allowed.
+    lots = [dict(_losing_lot("0", "VTI", "2026-12-01", 3, "0"), cost_basis=447),
+            dict(_losing_lot("1", "VTI", "2026-12-01", 2, "1"), cost_basis=481)]
+    buys = [_in_window_buy("VTI", 3, "0"), _in_window_buy("VTI", 2, "1"),
+            dict(_in_window_buy("VTI", 2, "IRA", "2026-11-24"), account_type="ira",
+                 owner_is_taxpayer=True)]
+    report = _build(holdings={**_holdings_with(lots, buys), "planned_sales": ["0", "1"]})
+    assert report.total_loss_harvested == 0
+
+
+def test_a_same_day_sale_order_that_moves_less_loss_into_a_later_sale_is_used():
+    # A and B were acquired the same day. A first: A's $100 passes into Y
+    # through P1 and B's half on P2 is deferred: $135 allowed. B first: B's
+    # $50 passes into Y and A's half on P2 is deferred: $110 allowed.
+    lots = [dict(_losing_lot("A", "VTI", "2024-01-10", 10, "Brk1"), cost_basis=1100, current_value=1000),
+            dict(_losing_lot("B", "VTI", "2024-01-10", 10, "Brk2"), cost_basis=1050, current_value=1000),
+            dict(_losing_lot("Y", "VTI", "2026-11-20", 10, "Brk3"), cost_basis=1010, current_value=1000),
+            dict(_losing_lot("Z", "VTI", "2026-11-25", 5, "Brk4"), cost_basis=400, current_value=500)]
+    buys = [_in_window_buy("VTI", 10, "Brk3", "2026-11-20"), _in_window_buy("VTI", 5, "Brk4", "2026-11-25")]
+    report = _build(holdings={**_holdings_with(lots, buys), "planned_sales": ["A", "B", "Y"]})
+    assert report.total_loss_harvested == 110
+
+
+def test_a_cent_of_rounding_between_orders_is_not_a_different_split():
+    # Lot 0's $197 splits into thirds that round to $65.67 or $65.66 by
+    # position; the orders agree, so nothing is left unresolved.
+    lots = [dict(_losing_lot("0", "VTI", "2024-01-15", 3, "0"), cost_basis=497),
+            dict(_losing_lot("1", "VTI", "2026-12-01", 1, "1"), cost_basis=296)]
+    buys = [_in_window_buy("VTI", 1, "1"),
+            dict(_in_window_buy("VTI", 1, "IRA"), account_type="ira", owner_is_taxpayer=True)]
+    report = _build(holdings={**_holdings_with(lots, buys), "planned_sales": ["0", "1"]})
+    assert report.effects["replacement_basis"] == {"deferred": 0, "permanent": 65.67, "unresolved": 0}
+    assert not report.replacement_basis_by_order
+
+
+def test_same_day_orders_that_conflict_hold_every_sale():
+    # One order allows $560, all long-term; the other $380, $200 of it
+    # short-term. Either could save less, so neither is priced.
+    lots = _same_day_lots(("0", "2026-12-01", 1, 300), ("1", "2025-01-15", 2, 400),
+                          ("2", "2026-12-01", 2, 360))
+    buys = [_in_window_buy("VTI", 1, "0"), _in_window_buy("VTI", 2, "2")]
+    report = _build(holdings={**_holdings_with(lots, buys), "planned_sales": ["0", "1", "2"]})
+    assert report.total_loss_harvested == 0 and report.planned_sale_lot_ids == []
+    assert all(lh.SAME_DAY_ORDER_GAP in lot.classification_gaps for lot in report.lots)
+
+
+def test_a_lot_whose_slices_part_ways_holds_an_explicit_plan():
+    # N2 holds 50 shares carrying OLD1's basis ($30 a share) and 30 carrying
+    # N1's ($40). The later buy replaces 30 of them, but the shares of one
+    # purchase share a date, so which 30 is not settled: $300 or $400.
+    lots = [_losing_lot("OLD1", "VTI", "2024-01-01", 100),
+            dict(_losing_lot("N1", "VTI", "2026-12-01", 50, "A"), cost_basis=5500),
+            dict(_losing_lot("N2", "VTI", "2026-12-05", 80, "B"), cost_basis=8800)]
+    buys = [_in_window_buy("VTI", 50, "A"), _in_window_buy("VTI", 80, "B", "2026-12-05"),
+            dict(_in_window_buy("VTI", 30, "Ext", "2026-12-20"), account_type="taxable")]
+    report = _build(holdings={**_holdings_with(lots, buys), "planned_sales": ["OLD1", "N1", "N2"]})
+    by_id = {lot.id: lot for lot in report.lots}
+    assert report.planned_sale_lot_ids == [] and report.total_loss_harvested == 0
+    assert lh.SLICE_GAP in by_id["N2"].classification_gaps
+
+
+def test_a_default_plan_drops_the_sales_that_leave_a_lot_unsettled():
+    # Sold with L1, L2's shares carrying L1's basis ($45, long-term) and its
+    # own ($40, short-term) part ways at the IRA buy: which 10 it takes is
+    # not settled. Sold alone, L2 loses 10 of its own shares to the IRA.
+    lots = [dict(_losing_lot("L1", "VTI", "2024-06-03", 10), cost_basis=1050, current_value=1000),
+            dict(_losing_lot("L2", "VTI", "2026-12-08", 100, "B"), cost_basis=14000, current_value=10000)]
+    buys = [_in_window_buy("VTI", 100, "B", "2026-12-08"),
+            dict(_in_window_buy("VTI", 10, "IRA", "2026-12-10"), account_type="ira", owner_is_taxpayer=True)]
+    report, _ = _scan(lots, buys)
+    assert report.planned_sale_lot_ids == ["L2"]
+    assert (report.st_loss_harvested, report.lt_loss_harvested) == (3600, 0)
+    # L1 is kept out with its reason, not silently.
+    l1 = next(lot for lot in report.lots if lot.id == "L1")
+    assert l1.classification_gaps[0].startswith("Sold with lot L2")
+    assert "Sold with lot L2, this sale passes basis" in lh.render_markdown(report)
+    explicit = _build(holdings={**_holdings_with(lots, buys), "planned_sales": ["L1", "L2"]})
+    by_id = {lot.id: lot for lot in explicit.lots}
+    assert explicit.planned_sale_lot_ids == [] and lh.SLICE_GAP in by_id["L2"].classification_gaps
+    assert "entire planned_sales set" in by_id["L1"].classification_gaps[0]
+
+
+def test_two_sales_passing_basis_into_one_lot_fill_its_shares_in_turn():
+    lots = [_losing_lot("S1", "VTI", "2024-01-01", 5),
+            dict(_losing_lot("S2", "VTI", "2026-02-01", 5), cost_basis=1000, current_value=500),
+            _losing_lot("T", "VTI", "2026-12-01", 10, "T")]
+    buys = [_in_window_buy("VTI", 10, "T"),
+            dict(_in_window_buy("VTI", 10, "Ext", "2026-12-20"), account_type="taxable")]
+    report = _build(holdings={**_holdings_with(lots, buys), "planned_sales": ["S1", "S2", "T"]})
+    by_id = {lot.id: lot for lot in report.lots}
+    assert by_id["T"].basis_received == 600 and by_id["T"].allowed_loss == 0
+    assert report.total_loss_harvested == 0
+
+
+@pytest.mark.parametrize("acquired,term", [("2025-12-25", "short"), ("2025-12-24", "long")])
+def test_a_tacked_holding_period_is_long_term_only_past_365_days(acquired, term):
+    # 355 or 356 days held, plus the 10 days the replacement lot has been held.
+    lots = [_losing_lot("S", "VTI", acquired, 10), _losing_lot("T", "VTI", "2026-12-05", 10, "T")]
+    report, by_id = _scan(lots, [_in_window_buy("VTI", 10, "T", "2026-12-05")])
+    assert report.planned_sale_lot_ids == ["S", "T"]
+    expected = {"short": (400, 0), "long": (0, 400)}[term]
+    assert (by_id["T"].short_term_loss, by_id["T"].long_term_loss) == expected
+
+
+def test_a_matched_purchase_ends_the_dates_the_figures_hold_for():
+    # The 11-20 purchase stops replacing a sale after 12-20.
+    holdings = _planned(_holdings_with([_losing_lot("A", "VTI", "2024-01-01", 10)],
+                                       [_in_window_buy("VTI", 2, "Ext", "2026-11-20")]))
+    holdings["transaction_coverage"]["through"] = "2027-01-30"
+    report = _build(holdings=holdings)
+    assert report.total_loss_harvested == 160 and report.sale_valid_through == "2026-12-20"
+
+
+def test_a_basis_transfer_holds_the_figures_to_the_modeled_sale_date():
+    holdings = _planned(_holdings_with(
+        [_losing_lot("S", "VTI", "2024-01-01", 10), _losing_lot("T", "VTI", "2026-12-05", 10, "T")],
+        [_in_window_buy("VTI", 10, "T", "2026-12-05")]))
+    holdings["transaction_coverage"]["through"] = "2027-01-30"
+    report = _build(holdings=holdings)
+    assert report.planned_sale_lot_ids == ["S", "T"] and report.sale_valid_through == "2026-12-15"
+
+
+def test_an_earlier_purchase_can_redirect_basis_into_the_later_sale():
+    # Without the early buy, A's $5 goes into D and B's $500 stays in the
+    # external replacement. With it, A's $5 goes to the early purchase,
+    # B's $500 goes into D, and the later buy replaces $50 of C instead.
+    lots = [
+        dict(_losing_lot("A", "VTI", "2021-01-01", 5, "A"), cost_basis=505),
+        dict(_losing_lot("B", "VTI", "2022-01-01", 5, "B"), cost_basis=1000),
+        dict(_losing_lot("C", "VTI", "2023-01-01", 10, "C"), cost_basis=1100),
+        dict(_losing_lot("D", "VTI", "2026-12-01", 5, "D"), cost_basis=550),
+    ]
+    buys = [_in_window_buy("VTI", 5, "D", "2026-12-01"),
+            _in_window_buy("VTI", 5, "External", "2026-12-02")]
+    early = _in_window_buy("VTI", 5, "External", "2026-11-25")
+    reports = [
+        _build(holdings={**_holdings_with(lots, transactions), "planned_sales": list("ABCD")})
+        for transactions in (buys, [*buys, early])
+    ]
+    assert [report.total_loss_harvested for report in reports] == [155, 600]
+
+
+def test_small_plans_reconcile_and_ignore_file_order():
+    rng = random.Random(12704)
+    dates = ("2024-01-15", "2025-01-15", "2026-11-24", "2026-12-01")
+    buy_kinds = (("Taxable", "taxable"), ("IRA", "ira"), ("Unreviewed", None))
+    for _ in range(250):
+        lots, purchases = [], []
+        for index in range(rng.randint(1, 4)):
+            date, quantity = rng.choice(dates), rng.randint(1, 20) / 4
+            lot = _losing_lot(str(index), "VTI", date, quantity, str(index))
+            lot["cost_basis"] = lot["current_value"] + rng.randint(1, 500) / 100
+            lots.append(lot)
+            if date.startswith("2026"):
+                purchases.append(_in_window_buy("VTI", quantity, str(index), date))
+        for _ in range(rng.randrange(4)):
+            account, account_type = rng.choice(buy_kinds)
+            purchases.append(dict(
+                _in_window_buy("VTI", rng.randint(1, 20) / 4, account, rng.choice(dates[2:])),
+                account_type=account_type, owner_is_taxpayer=True))
+        holdings = _holdings_with(lots, purchases)
+        if rng.choice((True, False)):
+            holdings["planned_sales"] = [lot["id"] for lot in lots if rng.choice((True, False))]
+        report = _build(holdings=holdings)
+        reorder = _build(holdings={
+            **holdings, "lots": lots[::-1], "recent_transactions": purchases[::-1],
+        })
+        assert report.planned_sale_lot_ids == reorder.planned_sale_lot_ids
+        assert report.effects == reorder.effects
+        effects = report.effects["replacement_basis"]
+        assert round(sum(effects.values()) + report.total_loss_harvested, 2) == round(
+            sum(lot.unrealized_loss for lot in report.lots if lot.id in report.planned_sale_lot_ids), 2)
+        assert round(sum(lot.unrealized_loss for lot in report.lots), 2) == round(
+            report.total_loss_harvested + report.wash_sale_blocked_loss + report.unplanned_loss
+            + report.unverified_loss, 2)
+
+
+def test_an_added_purchase_can_only_reduce_losses_without_basis_transfers():
+    rng = random.Random(1091)
+    for _ in range(250):
+        lots = [_losing_lot(str(i), "VTI", f"202{i}-01-01", rng.randint(1, 10))
+                for i in range(rng.randint(1, 4))]
+        sales = [lot["id"] for lot in lots]
+        buys = [_in_window_buy("VTI", rng.randint(1, 20), "External")]
+        extra = _in_window_buy("VTI", rng.randint(1, 20), "External", "2026-12-02")
+        before, after = (
+            _build(holdings={**_holdings_with(lots, history), "planned_sales": sales})
+            for history in (buys, [*buys, extra])
+        )
+        assert after.total_loss_harvested <= before.total_loss_harvested
+
+
+def test_reviewed_identical_lots_only_replace_the_number_of_shares_bought():
+    lots = [_losing_lot("A1", "VTI", "2026-12-01", 100, "A"),
+            dict(_losing_lot("B1", "VTSAX", "2026-12-03", 10, "B"), cost_basis=1100)]
+    buys = [_in_window_buy("VTI", 100, "A", "2026-12-01"),
+            _in_window_buy("VTSAX", 10, "B", "2026-12-03")]
+    report, by_id = _scan(lots, buys, [("VTI", "VTSAX", "identical")])
+    assert by_id["A1"].allowed_loss == 1800
+    assert by_id["B1"].wash_sale_status == "fully_blocked"
+    assert report.planned_sale_lot_ids == ["A1"]
+    assert report.effects["replacement_basis"] == {"deferred": 200, "permanent": 0, "unresolved": 0}
 
 
 # Review round 1: what the entry left out.
@@ -3148,19 +3832,20 @@ def test_history_that_does_not_confirm_the_sale_clears_no_later_one():
     assert r.sale_valid_through == "2026-12-15"
 
 
-def test_lots_bought_in_one_purchase_are_sold_together():
-    # One 100-share purchase bought A and B; kept, either one's shares
-    # replace the other's sale.
+def test_lots_bought_in_one_purchase_each_receive_only_their_share_of_basis():
     a = _losing_lot("A", "VTI", "2026-12-01", 50)
     b = dict(_losing_lot("B", "VTI", "2026-12-01", 50), cost_basis=5500, current_value=5000)
     buy = [_in_window_buy("VTI", 100, account="Brokerage")]
     report, by_id = _scan([a, b], buy)
-    assert {lot_id: lot.sell_with for lot_id, lot in by_id.items()} == {"A": ["B"], "B": ["A"]}
-    assert report.total_savings == 499.5        # main's figures
+    assert report.planned_sale_lot_ids == []
+    assert all(lot.wash_sale_blocked for lot in by_id.values())
     _, kept = _scan([a, dict(b, cost_basis=4500)], buy)     # B kept, at a gain
     assert kept["A"].wash_sale_status == "fully_blocked"
     old = _losing_lot("OLD", "VTI", "2025-01-10", 100)
-    assert _scan([old, a, b], buy)[1]["OLD"].sell_with == ["A", "B"]
+    report, by_id = _scan([old, a, b], buy)
+    assert report.planned_sale_lot_ids == ["OLD", "A", "B"]
+    assert by_id["A"].basis_received == by_id["B"].basis_received == 1000
+    assert report.lt_loss_harvested == 3500
 
 
 def test_a_lot_cleared_because_an_earlier_lot_took_the_purchase_is_sold_with_it():

@@ -30,10 +30,12 @@ from agents.lib.tax_computations.federal.international import (  # noqa: E402
 from agents.lib.tax_computations.federal.payments import reviewed_balance_due  # noqa: E402
 from agents.lib.tax_computations.state.registry import (  # noqa: E402
     STATE_SECTIONS,
+    reviewed_form_years,
 )
 from agents.lib.tax_computations.charitable import (  # noqa: E402
     form_1098c_attached, form_8283_required)
 from agents.lib.projection import _section_computed  # noqa: E402
+from agents.lib.tax_computations import qtp_student_rows  # noqa: E402
 from agents.lib.yoy_diff import _section_present  # noqa: E402
 from agents.lib.secure_fs import first_non_finite, redact  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
@@ -93,9 +95,10 @@ def _refuse_uncomputed_states(result: dict) -> None:
         selected_ny_return(result)
         ca_form = selected_ca_return(result)
         if ca_form == "540NR":
-            nr = result.get(ca_section_key(ca_form))
+            section = ca_section_key(ca_form)
+            nr = result.get(section)
             if (not isinstance(nr, dict) or type(nr.get("computed_tax_year")) is not int
-                    or nr["computed_tax_year"] != 2025
+                    or nr["computed_tax_year"] not in reviewed_form_years(section)
                     or nr["computed_tax_year"] != (result.get("meta") or {}).get("tax_year")
                     or nr.get("allocation_review_current") is not True):
                 raise ValueError("selected Form540NR needs its computed return and current allocation review before packaging")
@@ -172,6 +175,7 @@ def _derived_schedules(result: dict, *, tax_law: dict | None = None) -> list:
     misc_income = other_computed and _field_num(other_income, "miscellaneous_other_income", "MISC other income") != 0
     gambling_income = other_computed and any(_field_num(other_income, k, "W-2G income") != 0 for k in
         ("gambling_winnings", "gambling_income", "gambling_business_gross"))
+    qtp_income = other_computed and _field_num(other_income, "qtp_taxable_earnings_on_return", "taxable QTP earnings") != 0
     if other_computed:
         total = _field_num(other_income, "total", "non-benefit Schedule1 total")
         target = (government.get("other_income") if government_computed else
@@ -198,7 +202,8 @@ def _derived_schedules(result: dict, *, tax_law: dict | None = None) -> list:
         raise FilingPackageError("Rental workpapers need their computed tax-year witness")
     if (_field_num(f1040, "line_8_schedule1_other", "line_8") != 0
             or _field_num(f1040, "line_10_adjustments", "line_10") != 0
-            or _section_present(result, "schedule_c") or government_income or misc_income or gambling_income or rental_active):
+            or _section_present(result, "schedule_c") or government_income or misc_income or gambling_income
+            or qtp_income or rental_active):
         out.append((_SCHEDULE_1, "01",
                     "schedule_1_government_benefits" if government_computed else
                     "schedule_1_other_income" if other_computed else None))
@@ -360,6 +365,22 @@ def _form_8938(result: dict) -> dict | None:
     return screen
 
 
+def _qtp_worksheet_only(result: dict, section: dict) -> bool:
+    """A Form 8863 section kept only for its 529 worksheets claims no credit.
+
+    The tie-out recomputes the tentative credits from the students, so a
+    credit anywhere, line 29 included, keeps the form in the package.
+    """
+    try:
+        coordinated = qtp_student_rows(result)
+    except ValueError as exc:
+        raise FilingPackageError(str(exc)) from None
+    figures = [_field_num(section, field, "education credit") for field in
+               ("aotc_tentative", "llc_tentative", "refundable_aotc_line29", "nonrefundable_credit_schedule3_line3")]
+    figures.append(_field_num(result.get("form_1040"), "line_29_refundable_aotc", "line 29"))
+    return bool(coordinated) and not any(figure > 0 for figure in figures)
+
+
 def assembly_order(result: dict, *, tax_law: dict | None = None) -> list:
     """Paper-assembly order for the sections PRESENT in result.json.
 
@@ -390,6 +411,8 @@ def assembly_order(result: dict, *, tax_law: dict | None = None) -> list:
             # The workpaper also records a simplified election, a deduction or
             # tax not claimed; only a Form 1116 year attaches the form.
             if key == "form_1116_ftc" and section.get("method") != "form_1116":
+                continue
+            if key == "form_8863" and _qtp_worksheet_only(result, section):
                 continue
             if key == "form_2210" and section.get("payment_table") is not None and (
                     section.get("method") == "irs_calculates" or section.get("no_penalty")):
@@ -549,7 +572,9 @@ def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[lis
             "with nondeductible basis or a conversion files their OWN "
             "8606; individual worksheets in this package are labeled "
             "primary/spouse. Resolve any legacy joint section before filing.")
-    from agents.lib.tax_computations.state.registry import selected_ca_return, ca_section_key
+    from agents.lib.tax_computations.state.registry import (
+        CA_FAMILY_CREDIT_LINES, ca_section_key, selected_ca_return,
+    )
     ca_form = selected_ca_return(result) or "540"
     ca_key = ca_section_key(ca_form)
     if _section_present(result, ca_key):
@@ -562,6 +587,9 @@ def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[lis
             "toolkit's returns that is almost always.",
         )
         ca = result.get(ca_key) or {}
+        if any(_field_num(ca, line, f"Form {ca_form} {line}") > 0
+               for line in CA_FAMILY_CREDIT_LINES[ca_form]):
+            lines.append("CA family credits: attach the completed FTB 3514 to the California return.")
         amt_credit = (ca.get("schedule_p") or {}).get("ftb_3510") or {}
         ptet = ca.get("ftb_3804_cr") or {}
         if _field_num(amt_credit, "line_32", "FTB3510 available credit") > 0:
@@ -586,9 +614,8 @@ def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[lis
                        + _field_num(ca, "ca_withholding_592b_593", "ca_other_wh")
                        + _field_num(ca, "ca_excess_sdi_credit", "ca_sdi"))
             if ca.get("computed_tax_year") is not None:
-                from agents.lib.tax_computations.state.ca import _CA_540_REVIEWED_YEARS
                 if (type(ca["computed_tax_year"]) is not int
-                        or ca["computed_tax_year"] not in _CA_540_REVIEWED_YEARS
+                        or ca["computed_tax_year"] not in reviewed_form_years(ca_key)
                         or ca.get("ca_amount_owed") is None):
                     raise FilingPackageError("checked Form 540 needs its reviewed year and final amount owed")
                 ca_due = _field_num(ca, "ca_amount_owed", "CA checked balance")

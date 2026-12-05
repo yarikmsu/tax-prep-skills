@@ -34,15 +34,18 @@ import atexit
 import datetime
 import json
 import os
+import stat
 import sys
 from contextlib import contextmanager
-from pathlib import Path
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Literal
 
 _ROOT = str(Path(__file__).resolve().parent.parent.parent)
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 from agents.lib.rollover import RolloverError, _validate_subpath  # noqa: E402
-from agents.lib.secure_fs import redact, secure_path  # noqa: E402
+from agents.lib.secure_fs import is_reparse_point, names_an_identifier, redact, secure_path  # noqa: E402
 
 # The name, spelled once. Every message that tells a user how to move their
 # return out of the checkout reads it from here.
@@ -52,6 +55,89 @@ ENV_VAR = "TAX_WORKSPACE"
 # no flag, and a command means the directory it was run from — which is what
 # every skill's `--workspace .` said before this module existed.
 FALLBACK = "."
+
+SOURCE_DOCUMENT_EXTENSIONS = frozenset({".pdf", ".xlsx", ".xls", ".csv"})
+
+
+def canonical_source_path(path: str, *, directory: str = "documents") -> str:
+    """A relative source path in POSIX spelling, independent of host flavor."""
+    parsed = PureWindowsPath(path)
+    if parsed.anchor or len(parsed.parts) < 2 or parsed.parts[0] != directory or ".." in parsed.parts:
+        raise ValueError("source path must name a file under the source directory without a drive or parent traversal")
+    return PurePosixPath(*parsed.parts).as_posix()
+
+
+def source_display_name(path: str) -> str:
+    """Leave identifier-bearing paths out of diagnostics."""
+    if any(names_an_identifier(part) for part in PureWindowsPath(path).parts):
+        return "[REDACTED]"
+    return redact(path)
+
+
+@dataclass(frozen=True)
+class SourceEntry:
+    file: str
+    disposition: Literal["document", "ignored", "refused"]
+    reason: str = ""
+
+    def diagnostic(self) -> str:
+        return f"{source_display_name(self.file)}: {self.reason}"
+
+
+@dataclass(frozen=True)
+class SourceInventory:
+    entries: tuple[SourceEntry, ...]
+
+    @property
+    def documents(self) -> list[str]:
+        return [entry.file for entry in self.entries if entry.disposition == "document"]
+
+    @property
+    def refused(self) -> tuple[SourceEntry, ...]:
+        return tuple(entry for entry in self.entries if entry.disposition == "refused")
+
+
+def source_inventory(workspace: Path, *, directory: str = "documents") -> SourceInventory:
+    """List source files and refused entries without descending into links or dot-directories."""
+    if not directory or directory == ".." or PureWindowsPath(directory).name != directory:
+        raise ValueError("source directory must be one directory name under the workspace")
+    workspace = Path(workspace)
+    root = workspace / directory
+    entries: list[SourceEntry] = []
+
+    def visit(path: Path) -> None:
+        relative = path.relative_to(workspace).as_posix()
+        if path != root and path.name.startswith("."):
+            entries.append(SourceEntry(relative, "ignored"))
+            return
+        if names_an_identifier(path.name):
+            entries.append(SourceEntry(relative, "refused", "Rename the file or directory to retain only the last four digits"))
+            return
+        if is_reparse_point(path):
+            entries.append(SourceEntry(relative, "refused", "Symlink or junction. Copy the source into the workspace"))
+            return
+        if "\\" in path.name:
+            entries.append(SourceEntry(relative, "refused", "Rename the source to remove the ambiguous path separator"))
+            return
+        mode = path.stat(follow_symlinks=False).st_mode
+        if stat.S_ISDIR(mode):
+            for child in sorted(path.iterdir()):
+                visit(child)
+        elif path == root:
+            entries.append(SourceEntry(relative, "refused", "Expected a source directory"))
+        elif not stat.S_ISREG(mode) or path.suffix.lower() not in SOURCE_DOCUMENT_EXTENSIONS:
+            entries.append(SourceEntry(relative, "refused", "Unsupported format. Convert it to PDF or move it out of documents/"))
+        else:
+            entries.append(SourceEntry(canonical_source_path(relative, directory=directory), "document"))
+
+    try:
+        visit(root)
+    except FileNotFoundError as exc:
+        if exc.filename != os.fspath(root):
+            raise OSError("A source entry disappeared during inventory. Scan again") from None
+    except OSError as exc:
+        raise OSError(f"Could not inspect the source inventory: {exc.strerror or 'filesystem error'}") from None
+    return SourceInventory(tuple(entries))
 
 
 class WorkspaceError(Exception):
@@ -216,7 +302,9 @@ LOCKED_CLIS = (
     "rollover",
     "prior_return",  # publishes a two-file archive seed plus its review audit
     "parse_records",
+    "paystub",  # updates projection inputs and paystub evidence together
     "material_evidence",
+    "review_findings",  # only its record command modifies the findings store
     "return_builder",
     "tie_out",
     "receipt",

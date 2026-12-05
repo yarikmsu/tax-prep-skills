@@ -1382,6 +1382,17 @@ def test_an_archived_ledger_todays_rules_refuse_still_rolls_over(tmp_path):
     assert any(change.json_path == "expected_sources.interest_payers" for change in changes)
 
 
+def test_rollover_reads_legacy_ledger_path_separators_and_flags_unsafe_paths(tmp_path):
+    records = [_interest_record(1, file=r"documents\interest-1.pdf", person="primary")]
+    prior, _ = _expected_interest(_archive_with_ledger(tmp_path / "legacy", records))
+    assert not prior.ledger_unreadable
+    assert prior.ledger[0].file == "documents/interest-1.pdf"
+
+    records[0]["file"] = "documents/../result.json"
+    prior, _ = _expected_interest(_archive_with_ledger(tmp_path / "unsafe", records))
+    assert prior.ledger_unreadable and prior.ledger == []
+
+
 def test_a_lone_form_carries_no_owner_or_account_to_match_exactly(tmp_path):
     from agents.lib.tie_out import load_ledger, missing_expected_forms
 

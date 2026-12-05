@@ -25,6 +25,7 @@ from agents.lib.tax_computations.state.ny import (
     compute_nyc_taxable_income,
     compute_yonkers_resident_surcharge,
 )
+from agents.lib.tax_computations.state.registry import BY_CODE, reviewed_form_years
 
 
 class StatePlanningError(ValueError):
@@ -33,7 +34,7 @@ class StatePlanningError(ValueError):
 
 # Form structure reviewed for these years. A newly fetched rate does not
 # establish that the form's deduction, credit and local contracts are unchanged.
-_REVIEWED_YEARS = {"CA": {2025}, "NY": {2025}, "NC": {2025}}
+_REVIEWED_YEARS = {code: reviewed_form_years(BY_CODE[code].section) for code in ("CA", "NY", "NC")}
 _SECTIONS = {"CA": ("california_540", "ca_total_tax"),
              "NY": ("new_york_it201", "line_60_total_taxes"),
              "NC": ("north_carolina_d400", "line_17")}
@@ -347,7 +348,7 @@ def price_state_points(result: dict, tax_law: dict, year: int, status: str | Non
         _finite_tree(plan)
         _finite_tree(cfg)
         code = plan.get("state")
-        if code not in _REVIEWED_YEARS:
+        if code is None or code not in _REVIEWED_YEARS:
             raise StatePlanningError("State allocation/excise or this state regime is not supported by the planner")
         if (isinstance(year, bool) or not isinstance(year, int)
                 or year not in _REVIEWED_YEARS[code]):

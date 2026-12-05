@@ -768,7 +768,7 @@ def _ca_applied_payment_changes(prior: PriorReturn, current: CurrentState, entry
 
 def _ca_source_path(result: dict, path: str) -> str:
     """Resolve archived CA carry sources through the selected form variant."""
-    from agents.lib.tax_computations.state.registry import selected_ca_return, ca_section_key
+    from agents.lib.tax_computations.state.registry import reviewed_form_years, selected_ca_return, ca_section_key
     try:
         form = selected_ca_return(result)
     except ValueError as exc:
@@ -777,7 +777,7 @@ def _ca_source_path(result: dict, path: str) -> str:
         section = ca_section_key(form)
         nr = result.get(section)
         if (not isinstance(nr, dict) or type(nr.get("computed_tax_year")) is not int
-                or nr["computed_tax_year"] != 2025
+                or nr["computed_tax_year"] not in reviewed_form_years(section)
                 or nr["computed_tax_year"] != (result.get("meta") or {}).get("tax_year")
                 or nr.get("allocation_review_current") is not True):
             raise RolloverError("selected prior Form540NR is missing its computed return")

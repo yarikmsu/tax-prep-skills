@@ -238,7 +238,9 @@ def project_irmaa(raw, federal: FederalProjection, fs: str, year: int,
     Read that year's independently fetched cache. An income-year table is
     never substituted for unpublished future premiums, even as a zero cost.
     """
-    from agents.lib.tax_computations.federal.irmaa import irmaa_surcharge, irmaa_status_key, read_irmaa_tiers
+    from agents.lib.tax_computations.federal.irmaa import (
+        irmaa_surcharge, irmaa_status_key, read_irmaa_tiers, validate_irmaa_premium_law,
+    )
 
     premium_year = year + 2
     out: dict = {"income_year": year, "premium_year": premium_year, "lookback_years": 2,
@@ -283,14 +285,8 @@ def project_irmaa(raw, federal: FederalProjection, fs: str, year: int,
         raise ProjectionError(str(exc)) from None
     if premium_law is None:
         return {**out, "note": f"IRMAA not modeled: TY{year} MAGI generally affects {premium_year} premiums. That premium year's law is unavailable; no current-year table is reused as a verified future figure."}
-    if not isinstance(premium_law, dict):
-        raise ProjectionError("IRMAA premium law must be the separately fetched cache object")
-    _year(premium_law.get("tax_year"), premium_year, "IRMAA premium law tax_year")
-    fed = premium_law.get("federal")
-    block = fed.get("irmaa") if isinstance(fed, dict) else None
-    if not isinstance(block, dict) or type(block.get("lookback_years")) is not int or block["lookback_years"] != 2:
-        raise ProjectionError("Confirm the premium-year IRMAA cache and two-year lookback")
     try:
+        validate_irmaa_premium_law(premium_law, premium_year)
         tiers = read_irmaa_tiers(premium_law, fs, lived_apart=lived_apart)
         if not tiers:
             return {**out, "note": f"IRMAA not modeled: fetch the complete {premium_year} Medicare table for this filing status; an empty table is not zero surcharge."}

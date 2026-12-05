@@ -336,6 +336,29 @@ def test_thousands_grouping_cannot_join_separate_financial_cells(space, groups, 
     assert mask_table(rows) == rows
 
 
+@pytest.mark.parametrize("flag", ["Has SSN", "Has ITIN", "SSN verified", "ITIN verified"])
+@pytest.mark.parametrize("space", [" ", "\u00a0", "\u202f"])
+def test_a_flag_label_keeps_a_cut_identifier_masked(flag, space):
+    digits = _ssn("")
+    fragments = [digits[:3], space.join((digits[3:5], digits[5:8])), digits[8:]]
+    row = mask_table([[flag, *fragments]])[0]
+    assert not _prints(digits[:5], " ".join(row))
+
+
+@pytest.mark.parametrize("label", ["SSN", "ITIN"])
+@pytest.mark.parametrize("space", [" ", "\u00a0", "\u202f"])
+def test_a_cut_identifier_still_masks_after_a_leading_figure_in_its_first_cell(label, space):
+    digits = _ssn("")
+    fragments = [space.join(("12", digits[:3])), space.join((digits[3:5], digits[5:8])), digits[8:]]
+    row = mask_table([[label, *fragments]])[0]
+    assert not _prints(digits[:5], " ".join(row))
+
+
+def test_a_definite_identifier_label_keeps_the_ambiguous_amount_layout_masked():
+    rows = [["SSN", "850", "12 500", "1"]]
+    assert mask_table(rows) != rows
+
+
 def test_unowned_three_cell_reading_still_masks_an_identifier():
     digits = _ssn("")
     fragments = [digits[:3], f"{digits[3:5]} {digits[5:8]}", digits[8:]]
