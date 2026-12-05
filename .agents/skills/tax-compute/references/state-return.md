@@ -351,7 +351,11 @@ Read taxpayer's state from `taxpayer_profile.json`. Compute state return:
 12. CA refund/owed. Claim each separately worked CA credit once in the proper
     place: nonrefundable credits reduce regular tax under their Schedule P
     limitations, while CalEITC / young-child / foster-youth credits on lines
-    75-77 add to payments. Never copy a federal credit onto a California line.
+    75-77 add to payments. Use FTB 3514 for each of these credits, including
+    the zero-earned-income route for the Young Child Tax Credit when applicable.
+    In Step 12.65 record `input.ca_family_credits` with the reviewed worksheet
+    when the covered-year screen leaves the credits possible. Never copy a
+    federal credit onto a California line.
 13. **Checked Form 540 build:** record the elected deduction in `ca_deduction`
     and `ca_deduction_method` (`standard`, `itemized`, or `dependent_worksheet`),
     the Schedule CA totals, confirmed exemption eligibility in the profile,

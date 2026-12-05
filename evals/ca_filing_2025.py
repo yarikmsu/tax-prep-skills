@@ -86,6 +86,8 @@ def seed_law(workspace: Path) -> None:
                                     (.01, .02, .04, .06, .08, .093, .103, .113, .123)), SCHEDULE_X),
         ("state.personal_exemption.amount", 153, "https://www.ftb.ca.gov/forms/2025/2025-540.pdf"),
         ("state.dependent_exemption.amount", 475, "https://www.ftb.ca.gov/forms/2025/2025-540.pdf"),
+        ("state.caleitc", {"income_limit": 32901, "investment_income_limit": 4814},
+         "https://www.ftb.ca.gov/forms/2025/2025-3514-booklet.html"),
         ("state.exemption_phaseout", {
             "threshold": dict(zip(STATUSES, (252203, 504411, 252203, 378310, 504411), strict=True)),
             "band": dict.fromkeys(STATUSES, 2500) | {"mfs": 1250}, "reduction_per_step": 6,

@@ -243,74 +243,30 @@ Report:
 
 ### 4.5. Filing package mode (`--filing-package`, F1)
 
-When invoked with `--filing-package`, ALSO produce
-`Tax_Return_{year}_Filing_Package.pdf`. **This is NOT an e-file artifact** —
-no MeF submission, no Form 8879; say so on page 1 of
-the package in the same banner style as the Scope & Limitations box. The
-package has four parts:
+When invoked with `--filing-package`, run:
 
-1. **Assembly order + attachment checklist** — computed, never
-   hand-enumerated:
-   ```bash
-   sh agents/lib/run.sh -m agents.lib.filing_package --result result.json
-   ```
-   **This command REFUSES (exit 2) when the validation receipt is stale** — when
-   /tax-compute's Step 0.7, Step 12.6 and Step 12.7 gates did not run, did not
-   pass, or passed against inputs that have since changed (a document that
-   arrived after the tie-out, a derived line edited after the check, a re-fetched
-   cache). It names each one. Re-run
-   `/tax-compute` to refresh the receipt after resolving the listed items.
-   Open or stale material outcomes also prevent final export.
-   `--draft` assembles anyway and marks the package **NOT VALIDATED** at the top;
-   carry that banner onto page 1 of the PDF beside the Scope & Limitations box,
-   and never file from a draft.
-   Render its table (Form 1040 first, then every present form by its
-   official Attachment Sequence No., state forms last) and its checklist
-   (signature, W-2 Copy B, withholding-only 1099 rule, Form 8949/1040-V/
-   CA 540/NY IT-201/FBAR conditionals) verbatim into the PDF. Spot-check the
-   sequence numbers against the filing year's official forms (they are
-   printed in each form's top-right corner and can change).
-   Carry its source form reconciliation disclosures into the package when present.
-2. **Line-numbered form pages** — for each section in the assembly order,
-   print the section's fields labeled with the OFFICIAL line numbers (the
-   result.json field names encode them: `line_9_total_income` → "Line 9").
-   Order lines numerically per form. Fields with no `line_` prefix print
-   under a "supporting detail" subheading after the numbered lines.
-   Schedules 1/2/3/B/SE/8812 appear in the assembly order as DERIVED rows
-   (the module infers them from computed fields) — print their lines from
-   the source fields with a note naming the schedule and line (Schedule 2
-   line 1 AMT, Schedule 3 line 3 education credits, Schedule 3 line 11
-   excess SS, Schedule B Parts I/II from interest_detail/dividend_detail,
-   Schedule SE from schedule_c.se_tax, Schedule 8812 from line_19_ctc/
-   line 28).
-   **Field-name ≠ official-line caveats (print ON the affected page — a
-   filer transcribing by our labels would put figures on the wrong
-   official lines):**
-   - New York IT-201: the nested `nyc`, `yonkers`, `mctmt` and
-     `refundable_credits_and_payments` blocks carry OFFICIAL line numbers
-     (`line_56_yonkers_nonresident_earnings_tax`, `line_72_…`) — number
-     them inline on the IT-201 page, never under "supporting detail".
-   - Schedule D: `line_1c_1099b_box_c` is NOT official line 1c (Box C
-     rows go on line 3); `line_11_1099b`/`line_12_not_reported` do NOT
-     match official lines 11/12 (those are 4797/K-1 lines) — label these
-     rows "internal name — place per the Schedule D instructions".
-   - Form 8889: `line_14c_qualified_medical` and
-     `line_15_taxable_distributions` don't match official 14c/15
-     (official 15 = unreimbursed qualified medical; taxable = 16).
-   - Form 1040 (2025+): QBI `line_13a_qbi_deduction` prints as **line 13a**
-     and `line_13b_schedule_1a_deductions` (OBBBA Schedule 1-A total —
-     tips/overtime/car-loan/senior) as **line 13b** — the 2025 form splits
-     line 13 into 13a/13b (pre-2025 returns had a single "Line 13" for QBI;
-     label per the return year). When 13b is $0, print QBI as 13a and omit the
-     13b row. The `schedule_1a` section carries the per-provision detail.
-     For TY2026+, `line_13c_charitable_non_itemizer` (OBBBA §170(p) below-AGI
-     charitable deduction for standard-deduction filers) prints as **line 13c**
-     when nonzero (omit the row when $0); the `charitable_non_itemizer` section
-     carries the detail.
-     Line 14 = line 12 + line 13a + line 13b + line 13c — spot-check the sum.
-   - California 540: the section has NO `line_` prefixes — render it as a
-     values table WITHOUT line labels and point to the 540 instructions
-     for line placement.
+```bash
+sh agents/lib/run.sh -m agents.lib.filing_package --result result.json --pdf
+```
+
+The engine writes `Tax_Return_{year}_Filing_Package.pdf` in the workspace with
+owner-only permissions. It renders parts 1 and 2 from the same result bytes
+the receipt checked. Page 1 carries the Scope & Limitations and e-file notice.
+
+1. **Assembly order and attachment checklist.** The engine supplies the
+   computed order, checklist and source form reconciliation. Spot-check
+   attachment sequence numbers against the filing year's official forms.
+2. **Form workpapers.** The engine prints numbered lines in numeric order,
+   separates supporting detail, and flags internal field names that need the
+   filing-year instructions for placement.
+
+The command refuses with exit 2 when the validation receipt is stale or
+material outcomes are open. Resolve the listed items and re-run
+`/tax-compute` to refresh all three gates. For a draft, add `--draft`.
+The PDF marks it **NOT VALIDATED** on page 1. Never file from a draft.
+
+Use the following transfer and paper-filing guidance in the filing handoff.
+
 3. **Transfer mapping** — one table: each package form → where it is
    entered in tax software (generic area names: "Income → Wages (W-2)",
    "Deductions & Credits → Education", "Other Tax Situations → AMT"...).
@@ -327,14 +283,7 @@ package has four parts:
    words it (three-way: files-separately / determination-PENDING /
    no-signals — never a categorical all-clear).
 
-The summary PDF from step 3 is unchanged — the package is an ADDITIONAL
-artifact.
-
-Immediately after writing the filing package, restrict it to the current OS
-identity:
-```bash
-sh agents/lib/run.sh -m agents.lib.secure_fs Tax_Return_{year}_Filing_Package.pdf
-```
+The summary PDF and filing package are separate artifacts.
 
 ### 5. Summary
 
