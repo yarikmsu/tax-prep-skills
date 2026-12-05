@@ -169,7 +169,15 @@ def _labelled(rng: random.Random) -> Case:
         case 3:
             rows.append([*padding, rng.choice(_FLAGS), *parts])
         case _:
-            rows.append([*padding, label, f"{_grouped_amount(rng)} {parts[0]}", *parts[1:]])
+            if rng.randrange(2):
+                # A separate leading figure can share the first identifier
+                # cell. The grouped-amount spelling alone misses this case.
+                space = rng.choice(_SPACE)
+                figure = str(rng.randint(1, 999))
+                parts = [digits[:3], space.join((digits[3:5], digits[5:8])), digits[8:]]
+            else:
+                figure, space = _grouped_amount(rng), " "
+            rows.append([*padding, label, f"{figure}{space}{parts[0]}", *parts[1:]])
     return Case(rows, digits[:5])
 
 
