@@ -94,6 +94,15 @@ Form1040 line8 (or as the UI/PFL workpaper's other-income input) before Social
 Security and AGI/MAGI worksheets. The builder repeats the derivation and checks
 actual line8. Keep its W-2G manual-source disclosure in `meta.limitations`.
 
+**Form 1099-Q:** run the student QTP coordination in step 1 under
+[Education credits](tax-and-credits.md) before this income step. Publish the
+student worksheets in `form_8863.students`. For taxable earnings whose
+recipient files here, confirm that `schedule_1_other_income.remaining_income`
+excludes those earnings and set `qtp_earnings_excluded_from_remaining: true`.
+Run `agents.lib.tie_out.derive_schedule1_other_workpaper(ledger, result, profile)`
+to reconcile the 1099-Qs and include their taxable earnings in Schedule 1
+line 8z. Use the workpaper total before taxable Social Security and AGI.
+
 **Form 1099-MISC:** record **[misc_income_sources]** and
 **[schedule1_remaining_income]** in `answers.md`. Follow the parse skill's
 `references/misc-income.md`. For nonbusiness MISC income, set

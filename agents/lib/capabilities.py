@@ -330,9 +330,9 @@ RULES: "tuple[Rule, ...]" = (
          "(compute_education_credits, D5) — but from USER-ASSERTED "
          "eligibility facts (half-time, first-4-years, <4 prior AOTC claims, "
          "no felony drug conviction) and expenses YOU net of tax-free "
-         "scholarships/employer assistance/529 earnings per Pub 970 — "
-         "verify those inputs; the scholarship-election optimization is "
-         "not modeled."),
+         "scholarships/employer assistance per Pub 970, or, with a 1099-Q, "
+         "the reviewed inputs to compute_qtp_coordination — verify those "
+         "inputs; the scholarship-election optimization is not modeled."),
     Rule("dependent_care", "has_dependent_care", MANUAL,
          "Dependent care expenses", "Form 2441",
          "The §21 credit IS computed by /tax-compute (compute_form_2441 — the "

@@ -1541,6 +1541,56 @@ def test_niit_and_additional_medicare_ask_for_the_other_tax_review(form, require
         assert items["input.other_taxes"] is True  # not_applicable is refused
 
 
+def test_taxable_qtp_earnings_require_form_5329_review_even_at_zero_line23():
+    from tests.test_tie_out import _qtp_case
+
+    # 5000 is within the 5200 of AQEE, so nothing is taxable; 9000 to a
+    # recipient who files separately is taxable on their return, not here.
+    for gross, on_return in [(5000, True), (9000, False)]:
+        _, result = _qtp_case(gross=gross, on_return=on_return)
+        assert "input.other_taxes" not in _inputs({}, form_8863=result["form_8863"])
+    form = {"line_23_other_taxes": 0}
+    # Pub 970 Example 1: 17.92 is taxable only because of the scholarship,
+    # so the additional tax is 0, but Form 5329 Part II is still filed.
+    _, excepted = _qtp_case()
+    assert _inputs(form, form_8863=excepted["form_8863"])["input.other_taxes"] is True
+    _, over = _qtp_case(gross=9000)
+    assert _inputs(form, form_8863=over["form_8863"])["input.other_taxes"] is True
+    items = {**_deduction(), "input.other_taxes": {
+        "label": "Form 5329 Part II", "outcome": "not_applicable", "names": list(_ALL)}}
+    captured = _captured(form, items, sections={"form_8863": over["form_8863"]})
+    assert any("other-tax worksheets" in issue and "applicable amount" in issue
+               for issue in material_evidence.filing_input_issues(captured))
+
+
+def test_qtp_earnings_keep_schedule1_and_a_creditless_8863_leaves_the_package():
+    from tests.test_tie_out import _qtp_case
+
+    ledger, qtp = _qtp_case()
+    result = _result(form_8863=qtp["form_8863"])
+    result["meta"]["tax_year"] = 2025
+    result["form_1040"]["line_8_schedule1_other"] = 0
+    result["schedule_1_other_income"] = {"remaining_income": -17.92, "remaining_income_confirmed": True,
+                                         "qtp_earnings_excluded_from_remaining": True}
+    result["schedule_1_other_income"] = tie_out.derive_schedule1_other_workpaper(ledger, result, {})
+    keys = {item["key"] for item in FP.assembly_order(result)}
+    assert "schedule_1_other_income" in keys
+    assert "form_8863" not in keys
+    result["form_8863"]["refundable_aotc_line29"] = 1000
+    assert "form_8863" in {item["key"] for item in FP.assembly_order(result)}
+    # Any sign of a claimed credit keeps the form: the verified tentative
+    # amounts, or Form 1040 line 29 even when the section omits its copy.
+    result["form_8863"]["refundable_aotc_line29"] = 0
+    result["form_8863"]["llc_tentative"] = 800
+    assert "form_8863" in {item["key"] for item in FP.assembly_order(result)}
+    result["form_8863"]["llc_tentative"] = 0
+    result["form_1040"]["line_29_refundable_aotc"] = 1000
+    assert "form_8863" in {item["key"] for item in FP.assembly_order(result)}
+    result["form_8863"].update(students=None, magi=100000)
+    with pytest.raises(FP.FilingPackageError, match="form_8863.students must be a list"):
+        FP.assembly_order(result)
+
+
 def test_box_5_wage_evidence_reaches_the_material_and_law_checks():
     from agents.lib.tax_computations.federal.applicable_law import filing_issues
 

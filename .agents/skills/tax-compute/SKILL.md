@@ -294,7 +294,9 @@ Record these outcomes when the corresponding worksheets apply:
 - `input.amt` for the Form 6251 review.
 - `input.other_taxes` for remaining Schedule 2 Part II taxes, and whenever AGI
   with investment income exceeds the NIIT threshold or wages and business
-  income exceed the Additional Medicare threshold.
+  income exceed the Additional Medicare threshold. Include the reviewed
+  Form 5329 Part II worksheet whenever taxable QTP earnings are on this
+  return, even when an exception leaves no additional tax.
 - `input.payments` for Schedule 3 payments, excess Social Security withholding
   included, and manual Form 2210 work.
 - `input.schedule_d_tax_worksheet` for special-rate gains: `computed` when the
