@@ -1,6 +1,6 @@
 ---
 name: tax-review
-description: EA + IRS officer review of tax return for audit risk, missed deductions, and optimization. Use when the user asks for a review, a second opinion, an audit-risk assessment, or missed deductions, after tax-compute and ideally after tax-verify.
+description: Review a computed tax return for evidence-backed discrepancies, missed deductions, and planning opportunities. Use when the user asks for a review, a second opinion, help substantiating a return line, or missed deductions, after tax-compute and ideally after tax-verify.
 license: Apache-2.0
 ---
 
@@ -73,6 +73,11 @@ Read all available data:
 - `tax_law_{year}.json` — current rates/thresholds
 - All `summaries/*.md` — source document details
 
+Capture `result_sha256` from
+`sh agents/lib/run.sh -m agents.lib.review_findings status --json` before
+starting the review. If the command fails, surface the error and resolve it
+before recording findings.
+
 ### 1.5. Review Context Questions
 
 Gather context that affects review quality. **First check `answers.md` "Confirmed Assumptions" — skip any question already answered there.** For remaining unknowns, ask the user, one topic at a time:
@@ -99,31 +104,32 @@ write or rewrite of that file, immediately run:
 sh agents/lib/run.sh -m agents.lib.secure_fs answers.md
 ```
 
-### 2. IRS Officer Review (DIF Score & Audit Risk)
+### 2. IRS Officer Review
 
-Simulate an IRS officer reviewing this return. Check:
+Review the return against the applicable rules and source records. An answer
+to an unusual-figure prompt becomes a finding only if the amount is material
+or the position remains unsupported.
 
-**DIF Score Red Flags:**
-- Schedule C loss with W-2 income: Is there hobby-loss risk (3-of-5-year rule)?
-- Schedule C expense ratio: Are expenses > 50% of gross income?
-- Home office deduction: Is it reasonable relative to home size?
-- Charitable deductions: Are they > 3% of AGI?
-- Business use of vehicle: Is it 100%? (red flag)
-- Medical expenses: Are they > 7.5% of AGI threshold?
-- **Round-number detection (H3):** scan the deduction and expense entries in
-  `result.json` (Schedule C expense lines, charitable contributions, misc
-  Schedule A items) for suspiciously round values — whole hundreds or
-  thousands ($500, $1,200, $3,000...). One is coincidence; a PATTERN of
-  whole-hundred entries reads as estimation rather than records, a classic
-  DIF signal. For each cluster found, ask whether receipts/records support
-  the exact figures and note the answer in the review workpaper. (Statutory
-  caps that legitimately land on round numbers — the $3,000 capital-loss
-  cap, the year's SALT cap — are NOT flags; check provenance before flagging.)
-- **HoH substantiation (H2 tie-in):** if filing status is HoH, confirm
-  `answers.md` carries the "HoH qualifying tests" block from `/tax-setup`
-  (qualifying person + cost-of-keeping-up-home + considered-unmarried).
-  Missing block → have the taxpayer answer the tests now and record them;
-  HoH without substantiation is a top correspondence-audit trigger.
+**Unusual-figure prompts**
+
+- When Schedule C shows a loss alongside wages, what records show that the
+  business operated for profit?
+- When Schedule C expenses are large relative to receipts, which records
+  substantiate the amounts and their business purpose?
+- Can measurements and records of use substantiate the claimed home office?
+- Which receipts, acknowledgments, or appraisals support the claimed charitable
+  deduction?
+- When a vehicle is claimed as entirely business use, does the mileage log
+  account for total and business miles?
+- Which records establish the unreimbursed medical expenses and the deductible
+  amount under the applicable rule?
+- When several deductions or expenses are rounded to hundreds or thousands,
+  do source records support the exact amounts or show that a statutory cap
+  set the amount?
+- If the return uses HoH status, does the "HoH qualifying tests" block in
+  `answers.md` substantiate the qualifying person, cost of keeping up the
+  home, and marital-status test? If it is missing, collect and record the
+  answers before treating the filing status as substantiated.
 
 **Information Return Matching:**
 - Does every 1099 have a corresponding line on the return?
@@ -162,16 +168,14 @@ Simulate an IRS officer reviewing this return. Check:
   This return-side flow does NOT model it; if the taxpayer vested/purchased and
   sold the same ticker at a loss inside a 30-day window, point them at
   `/tax-harvest` (which models the §1091 mechanics against `holdings.json`).
-- **EITC due diligence (H3):** if the return claims (or the income level
-  suggests eligibility for) the Earned Income Tax Credit, run the Form
-  8867-style checks — EITC has the highest audit rate of any credit:
+- **EIC eligibility checks.** When the return claims the Earned Income Credit
+  or income suggests possible eligibility, review the following criteria.
   - Qualifying child: relationship, age (<19, <24 if a FULL-TIME student,
     any age if permanently disabled — and the child must be YOUNGER than
     the taxpayer/spouse unless disabled), and residency (lived with
-    taxpayer in the US > half the year) — residency is the #1 EITC audit
-    issue; what records exist (school/medical/lease showing the child's
-    address)? With NO qualifying child, the taxpayer (or on MFJ, AT LEAST
-    ONE spouse) must be 25-64 at year end.
+    taxpayer in the US > half the year). Which school, medical, or lease
+    records establish the child's residence? With no qualifying child, the
+    taxpayer (or at least one spouse on a joint return) must be 25-64 at year end.
   - Investment income under the year's cap (INDEXED; take it from the covered
   year's Form 1040 instructions, not from here —
     verify from the fetched tax law)?
@@ -188,11 +192,8 @@ Simulate an IRS officer reviewing this return. Check:
     and 70 still record 0. If your checks suggest eligibility and the flag is
     false, the screening question was answered wrong — say so.
 
-**Audit Trigger Assessment:**
-Searching the web, check current year IRS audit statistics:
-- Search: `"IRS audit rate {year} by income level"`
-- What is the audit rate for this income level?
-- Are there specific areas of IRS focus this year?
+  Form 8867 is for paid tax return preparers. This review checks the taxpayer's
+  EIC eligibility. [IRS instructions for Form 8867](https://www.irs.gov/instructions/i8867)
 
 **International Compliance:**
 - FBAR filed or flagged for filing?
@@ -397,10 +398,41 @@ here. Each of its failures is itself a review FINDING.
 
 ### 4. Generate Review Report
 
-Format the review using the templates in
-[references/report-templates.md](references/report-templates.md) — the IRS
-Officer and EA perspectives plus the YoY, PTET and no-income-tax-state blocks.
-Read it now.
+Before recording findings, rerun the Step 1 status command. If the result
+digest changed, reload the return and recheck affected inputs first.
+
+Record each material or unsupported position against an existing dotted line
+in `result.json`. Pass a stable descriptive `--id`, the dotted `--line`,
+an HTTPS primary-source URL for `--rule`, and one `--evidence` per reviewed
+workspace-relative file. Use concise discrepancy text without personal
+identifiers. Keep evidence references in the owner-only findings record.
+
+- Use `--outcome open` with a `--discrepancy` explaining what is unresolved.
+- Use `--outcome cleared` only when the reviewed evidence supports the recorded
+  position. Pass the evidence paths with the finding.
+- For a documented difference that can be modeled as ordinary income, run
+  the scenario with the signed correction to the return.
+
+  ```bash
+  sh agents/lib/run.sh -m agents.lib.scenario --result result.json --year {year} \
+    --no-save other_income={difference}
+  ```
+
+  Use the reported federal tax change for `--dollar-effect` when the scenario
+  supports that correction. Omit `--dollar-effect` in other cases, including
+  when the scenario fails or cannot price the difference.
+
+Run `sh agents/lib/run.sh -m agents.lib.review_findings record` with those
+arguments for each finding. An existing finding can be cleared again after
+rechecking the return line and its evidence. Keep an unresolved review item
+with no corresponding return line in the applicable checklist.
+
+Run `sh agents/lib/run.sh -m agents.lib.review_findings status --json` and use
+its findings and `result_sha256` in
+[references/report-templates.md](references/report-templates.md).
+If the result digest differs from Step 1, reload the return and review the
+changed inputs before publishing. If the status command fails, surface the
+error and withhold the report until status is available.
 
 ### 4.5. Persist the Review (workpaper)
 
@@ -429,9 +461,9 @@ sh agents/lib/run.sh -m agents.lib.secure_fs reviews/{year}-review.md
 
 ### 5. Summary
 
-Print:
-- Overall audit risk level
-- Number of flags identified
+Summarize the review for the taxpayer.
+
+- Counts of open and reopened findings from `review_findings status`
 - Optimization opportunities found (with estimated dollar impact)
 - Top 3 recommendations for next tax year
 - Path of the persisted review (`reviews/{year}-review.md`)
