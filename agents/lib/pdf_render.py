@@ -287,7 +287,8 @@ def _display(value, key: str = "") -> "str | None":
     return str(value)
 
 
-def _rows(node, prefix: str = "", section: str = "", *, path: tuple = ()) -> "list[tuple[str, str]]":
+def _rows(node, prefix: str = "", section: str = "", *, path: tuple = (),
+          number_lines: bool = True) -> "list[tuple[str, str]]":
     """(label, value) for every figure under `node`, nested keys indented.
 
     A list of objects becomes one indented block per entry, which is what a
@@ -298,7 +299,7 @@ def _rows(node, prefix: str = "", section: str = "", *, path: tuple = ()) -> "li
     if isinstance(node, list):
         # A section can BE a list — `dependents` is one — and a walker that only
         # descended into dicts dropped the whole section without a word.
-        return _rows({"": node}, prefix, section, path=path)[1:] if node else []
+        return _rows({"": node}, prefix, section, path=path, number_lines=number_lines)[1:] if node else []
     if isinstance(node, dict):
         items = list(node.items())
         if section == ca_section_key("540NR") and not path:
@@ -310,9 +311,10 @@ def _rows(node, prefix: str = "", section: str = "", *, path: tuple = ()) -> "li
         for key, value in items:
             if _is_commentary(key) or key in _MACHINE_KEYS:
                 continue
-            label = f"{prefix}{_label(key, section)}"
+            label_key = key.replace("line_", "field_", 1) if not number_lines and key.startswith("line_") else key
+            label = f"{prefix}{_label(label_key, section)}"
             if isinstance(value, dict):
-                nested = _rows(value, prefix + "    ", section, path=(*path, key))
+                nested = _rows(value, prefix + "    ", section, path=(*path, key), number_lines=number_lines)
                 if nested:
                     out.append((label, ""))
                     out.extend(nested)
@@ -323,10 +325,10 @@ def _rows(node, prefix: str = "", section: str = "", *, path: tuple = ()) -> "li
                 out.append((label, ""))
                 for i, entry in enumerate(entries, 1):
                     if isinstance(entry, dict):
-                        nested = _rows(entry, prefix + "    ", section, path=(*path, key))
+                        nested = _rows(entry, prefix + "        ", section, path=(*path, key), number_lines=number_lines)
                         if nested:
                             out.append((f"{prefix}    #{i}", ""))
-                            out.extend(_rows(entry, prefix + "        ", section, path=(*path, key)))
+                            out.extend(nested)
                     else:
                         shown = _display(entry, key)
                         if shown is not None:
@@ -687,9 +689,7 @@ def render(result: dict, out_path: Path, *,
             "a summary carrying $nan or $inf reads as a computed figure. Fix "
             "the value in result.json and re-run /tax-compute.")
     try:
-        from reportlab.lib.pagesizes import letter
         from reportlab.lib.styles import getSampleStyleSheet
-        from reportlab.platypus import SimpleDocTemplate
     except ImportError as e:   # pragma: no cover - the lock pins reportlab
         raise PdfRenderError(
             f"reportlab is not installed: {redact(e)} — install the pinned tree "
@@ -699,7 +699,19 @@ def render(result: dict, out_path: Path, *,
                         notes=list(notes or ()), yoy=yoy)
     meta = result.get("meta")
     year = meta.get("tax_year") if isinstance(meta, dict) else None
-    status = "draft" if draft_reasons is not None else "validated"
+    return _write_pdf(
+        story, out_path, title=f"Tax Return Summary {year}" if year else "Tax Return Summary",
+        subject="Computed tax return summary", result_sha256=result_sha256, draft=draft_reasons is not None,
+    )
+
+
+def _write_pdf(story: list, out_path: Path, *, title: str, subject: str,
+               result_sha256: str | None, draft: bool) -> Path:
+    """Publish deterministic PDF bytes with the return provenance and toolkit metadata."""
+    from reportlab.lib.pagesizes import letter
+    from reportlab.platypus import SimpleDocTemplate
+
+    status = "draft" if draft else "validated"
     keywords = f"result.json sha256 {result_sha256}; {status}" if result_sha256 is not None else ""
     # Built into a SECURED temp file beside the target and renamed
     # (`secure_fs.atomic_path`, V10). reportlab creates the file and then writes
@@ -709,12 +721,8 @@ def render(result: dict, out_path: Path, *,
     try:
         with atomic_path(out_path) as tmp:
             SimpleDocTemplate(
-                str(tmp), pagesize=letter,
-                title=f"Tax Return Summary {year}" if year else "Tax Return Summary",
-                # The metadata every generated return inherits. Never an
-                # assistant and never a vendor — see PRODUCER.
+                str(tmp), pagesize=letter, title=title, subject=subject,
                 author=PRODUCER, creator=PRODUCER,
-                subject="Computed tax return summary",
                 invariant=1, keywords=keywords,
             ).build(story)
     except Exception as e:
