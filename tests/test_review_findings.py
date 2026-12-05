@@ -12,6 +12,7 @@ import pytest
 
 from agents.lib import review_findings
 from agents.lib.secure_fs import redact, secure_path, write_secure
+from agents.lib.workspace import workspace_lock
 
 _CHARITY = "schedule_a.charitable_deductible"
 _EXPENSES = "schedule_c.line_27a_other_expenses"
@@ -64,6 +65,23 @@ def _report(workspace, capsys):
     output = capsys.readouterr()
     assert not output.err
     return json.loads(output.out)
+
+
+def test_record_refuses_a_concurrent_workspace_writer_and_can_be_retried(workspace):
+    second_writer = [
+        sys.executable, "-m", "agents.lib.review_findings", "--workspace", str(workspace),
+        "record", "--id", "vehicle", "--line", _EXPENSES, "--rule", _RULE,
+        "--outcome", "open", "--discrepancy", "no mileage log",
+    ]
+    with workspace_lock(workspace, "review_findings"):
+        refused = subprocess.run(second_writer, capture_output=True, text=True, check=False)
+        assert refused.returncode == 1
+        assert "another run holds this workspace" in refused.stderr.lower()
+        assert not _store(workspace).exists()
+        assert _record(workspace) == 0
+
+    subprocess.run(second_writer, capture_output=True, check=True)
+    assert set(json.loads(_store(workspace).read_bytes())["findings"]) == {"charity", "vehicle"}
 
 
 def test_substantiated_unusual_deduction_clears_and_missing_support_stays_open(workspace, capsys):

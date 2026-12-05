@@ -16,6 +16,10 @@ from agents.lib.tax_computations.state.ny import (
     compute_ny_tax,
     compute_mctmt,
 )
+from agents.lib.tax_computations.state.registry import reviewed_form_years
+
+
+_NY_IT203_REVIEWED_YEARS = reviewed_form_years("new_york_it203")
 
 
 def _num(value, name, *, signed=False):
@@ -91,7 +95,7 @@ def ny_it203_plan(profile):
     year = profile.get("tax_year")
     if (
         type(year) is not int
-        or year != 2025
+        or year not in _NY_IT203_REVIEWED_YEARS
         or type(plan.get("tax_year")) is not int
         or plan["tax_year"] != year
     ):
@@ -260,7 +264,7 @@ def compute_nyc_part_year(
     accumulation and UBT credits and IT230 amounts are separate worksheets.
     """
     status = _normalize_filing_status(filing_status).lower()
-    if type(tax_year) is not int or tax_year != 2025 or status == "mfs":
+    if type(tax_year) is not int or tax_year not in _NY_IT203_REVIEWED_YEARS or status == "mfs":
         raise ValueError(
             "IT360.1 variant covers TY2025 with matching spouse residence only; MFS refuses"
         )
@@ -360,7 +364,7 @@ def compute_ny_it203(
     amounts, not eligibility inferred by this function.
     """
     status = _normalize_filing_status(filing_status)
-    if type(tax_year) is not int or tax_year != 2025 or status == "MFS":
+    if type(tax_year) is not int or tax_year not in _NY_IT203_REVIEWED_YEARS or status == "MFS":
         raise ValueError("IT203 variant covers TY2025; MFS requires separate spouse worksheets")
     if (
         not isinstance(tax_law, dict)

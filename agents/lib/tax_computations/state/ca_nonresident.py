@@ -12,6 +12,10 @@ import math
 import re
 
 from agents.lib.tax_computations._shared import _normalize_filing_status
+from agents.lib.tax_computations.state.registry import reviewed_form_years
+
+
+_CA_540NR_REVIEWED_YEARS = reviewed_form_years("california_540nr")
 
 
 CA_NR_INCOME_LINES = (
@@ -91,7 +95,7 @@ def _status(value):
 
 
 def _year(value):
-    if type(value) is not int or value != 2025:
+    if type(value) is not int or value not in _CA_540NR_REVIEWED_YEARS:
         raise ValueError("Form540NR has only been reviewed for TY2025")
     return value
 

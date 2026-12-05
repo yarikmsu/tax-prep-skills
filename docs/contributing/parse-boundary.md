@@ -191,6 +191,10 @@ beside an identifier heading, including when its row shifts by one cell. An
 explicit financial column in a register also keeps its values separate when
 "SSN" is the document type in a data row. Established comb and marked masks
 and independent positional identifier evidence still apply.
+A flag label alone can introduce a cut identifier. An identifier can also
+start after a separate leading figure inside its first cell. A layout that
+could also hold a grouped amount stays masked. Recover required figures
+through local transcription.
 A soft hyphen at a boundary adds its invisible reading without
 withdrawing its separator reading. Both readings must retain 3/2/4 grouping
 or printed single-digit comb separators; an incidental soft hyphen cannot
@@ -383,3 +387,51 @@ reproduce the marked-comb spelling. The regression suite therefore draws that
 spelling explicitly, including a position-only layout, and removes a real PDF
 glyph's Unicode mapping to exercise pdfminer's `(cid:N)` fallback. It keeps no
 filled forms in the repository.
+
+#### AA116 seeded masking measurement
+
+Run the standalone harness from the checkout root. It checks the leak and
+loss detectors before measuring each side. It prints counts and digit shapes.
+All inputs are generated in memory from the seed.
+
+```sh
+sh agents/lib/run.sh -m scripts.fuzz_mask_table
+sh agents/lib/run.sh -m scripts.fuzz_mask_table --baseline /path/to/unpacked-archive
+```
+
+For a comparison, extract `git archive <ref> agents` into a temporary
+directory and pass that directory as the baseline. The harness prints the two
+imported `secure_fs.py` paths and refuses to compare one source file to itself.
+
+The step 1 harness measured main at `ad4ab7e1` with seed 116 and the default corpus sizes.
+
+| Corpus | Tables | Changed | First five digits detected |
+|--------|-------:|--------:|---------------------------:|
+| I, identifier-free | 20,000 | 997 | — |
+| L, labelled identifiers | 20,000 | 13,536 | 6,502 |
+| S, stale header state | 5,000 | 3,148 | 2,407 |
+
+In corpus I, 918 changed tables held a changed thousands-grouped amount.
+Of these, 296 had a changed row with only an identifier flag, 457 had an
+identifier label in the changed row, and 167 had a heading or label above it.
+A table can count in more than one context. In 181 tables, a changed grouped amount retained its
+leading group. The differential also counts changed cells in tables that both
+versions changed. The generated cases include deliberate ambiguous layouts.
+Re-use the same seed and corpus sizes when evaluating a masking rule.
+
+For step 2, corpus L also generates a single leading figure in the first cell
+of a cut identifier. The same seed and corpus sizes were used on each side.
+Each proposed rule was measured independently against archived main.
+
+| Rule | Changed I tables | I grouped-amount losses | I cells recovered | L detections | New L detections | S detections | New S detections |
+|------|-----------------:|------------------------:|------------------:|-------------:|-----------------:|-------------:|-----------------:|
+| Main | 997 | 918 | — | 7,019 | — | 2,401 | — |
+| Skip new grouping on a flag-only row | 703 | 622 | 592 | 7,491 | 472 | 2,401 | 0 |
+| Skip new grouping after a leading digit group | 820 | 741 | 362 | 7,710 | 691 | 2,401 | 0 |
+
+Both candidates kept all unchanged I tables and added zero changed I cells.
+Both failed the identifier-preservation criterion in L, so the existing
+masking rule stands. The initial L corpus missed the leading-figure layout.
+A 900-case supplemental run found 546 new detections for that rule and
+prompted the corpus expansion. The new focused regressions fail with each
+proposed rule and pass with the published masker.
