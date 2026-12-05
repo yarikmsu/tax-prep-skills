@@ -299,7 +299,9 @@ LOCKED_CLIS = (
     "rollover",
     "prior_return",  # publishes a two-file archive seed plus its review audit
     "parse_records",
+    "paystub",  # updates projection inputs and paystub evidence together
     "material_evidence",
+    "review_findings",  # only its record command modifies the findings store
     "return_builder",
     "tie_out",
     "receipt",
