@@ -83,7 +83,8 @@ Finally, each year contains exactly one of:
 Filing-year income, deduction, children, status and Social Security facts must
 match the recorded return. Its federal/state point uses the existing ladder
 unchanged. Non-SE adjustments or NIIT addbacks that its anchor cannot represent
-require separate reviewed modeling. Do not edit the return to make a plan fit.
+require separate reviewed modeling, and so does a return whose recomputed AGI
+differs from line 11. Do not edit the return to make a plan fit.
 
 ## Covered-year law and named forecasts
 

@@ -72,6 +72,31 @@ def build(p=None, r=None, prof=None, laws=None):
     return P.build_plan(p or plan(), r or result(), prof or profile(), laws or {2025: law()}, today=TODAY)
 
 
+@pytest.mark.parametrize("flags", [{"lives_abroad": True}, {"moved_abroad_this_year": True}])
+def test_filing_year_prices_niit_abroad_from_its_confirmed_addbacks(flags):
+    def cost(profile_flags):
+        p = plan()
+        p["years"] = p["years"][:1]
+        p["years"][0].update(wages=190000, other_ordinary_income=20000,
+                             net_investment_income=20000, conversion=10000)
+        r = result()
+        r["form_1040"].update(line_1z_total_wages=190000, line_2b_taxable_interest=20000,
+                              line_11_agi=210000, line_24_total_tax=50000)
+        prof = profile()
+        prof["flags"] = profile_flags
+        return build(p, r, prof)["years"][0]["federal_cost"]
+
+    # The plan confirmed no excluded income to add back, so NIIT is priced.
+    assert cost(flags) == cost({})
+
+
+def test_filing_year_refuses_a_recompute_off_line_11():
+    r = result()
+    r["form_1040"]["line_11_agi"] += 5000  # what the recompute reads differently
+    with pytest.raises(P.PlanError, match="does not reproduce Form 1040 line 11"):
+        build(r=r)
+
+
 def test_two_year_basis_and_balance_worksheet():
     p = plan()
     p["ira"]["growth_rate"] = .1

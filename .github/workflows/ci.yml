@@ -26,12 +26,10 @@ on:
     - cron: "17 6 * * 1"
   workflow_dispatch:
 
-# Cancel a superseded PR run; NEVER cancel one on main. A squash merge's
-# push-run is the only thing that scans the commit that actually landed, and a
-# second merge arriving while it runs would cancel it — leaving that commit
-# unscanned with a green tick from the run that replaced it.
+# Cancel superseded runs of the same PR. Give each other run its own group
+# so a new push cannot displace a pending scan of an earlier squash commit.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

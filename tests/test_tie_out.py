@@ -144,6 +144,265 @@ def test_negative_amount_rejected_for_unsigned_category():
         _ledger(_record(key_boxes={"wages": -5.0}))
 
 
+_QTP_PROFILE = {"filing_status": "mfj"}
+
+
+def _qtp_row(gross=5300, earnings=950, *, on_return=True, doc_id="qtp", **changes):
+    inputs = {"qtp_qualified_expenses": 8300, "credit_qualified_expenses": 8300, "tax_free_assistance": 3100,
+              "credit": None, "credit_expenses_allocated": 0, "credit_on_return": False, "aotc_eligible": True,
+              "qtp_distributions": [{"doc_id": doc_id, "use": "postsecondary", "box_1": gross, "box_2": earnings,
+                                     "box_3": round(gross - earnings, 2), "box_7_code": None,
+                                     "recipient": "beneficiary", "recipient_on_return": on_return}]}
+    inputs.update(changes)
+    return T.compute_qtp_coordination(**inputs)
+
+
+def _qtp_record(gross=5300, earnings=950, doc_id="qtp", form_type="1099-Q"):
+    return _record(doc_id=doc_id, file=f"documents/{doc_id}.pdf", form_type=form_type,
+                   key_boxes={"qtp_gross_distribution": gross, "qtp_earnings": earnings})
+
+
+def _qtp_case(gross=5300, earnings=950, *, on_return=True):
+    ledger = _ledger(_qtp_record(gross, earnings))
+    row = _qtp_row(gross, earnings, on_return=on_return)
+    return ledger, {"meta": {"tax_year": 2025},
+                    "form_8863": {"students": [dict(row, student_id="student-1")], "magi": 0,
+                                  "aotc_tentative": 0, "llc_tentative": 0},
+                    "form_1040": {"line_8_schedule1_other": 0, "line_11_agi": 0}}
+
+
+def _qtp_problems(ledger, result, profile=None):
+    report = T.evaluate(ledger, result, [rec.file for rec in ledger], profile=profile or _QTP_PROFILE)
+    return [problem for problem in report.missing_result_targets if problem.startswith("Form 1099-Q: ")]
+
+
+def test_qtp_ledger_evidence_requires_the_student_workpaper():
+    ledger, result = _qtp_case(on_return=False)
+    assert not T.evaluate(ledger, result, [ledger[0].file], profile=_QTP_PROFILE).failed
+    result.pop("form_8863")
+    assert _qtp_problems(ledger, result) == ["Form 1099-Q: each Form 1099-Q needs a coordinated Form 8863 student row"]
+
+
+@pytest.mark.parametrize(("gross", "earnings"), [(5300, 950.01), (5300.01, 950)])
+def test_qtp_rejects_an_amount_that_differs_from_the_ledger_by_a_cent(gross, earnings):
+    ledger, result = _qtp_case(on_return=False)
+    _, changed_result = _qtp_case(gross=gross, earnings=earnings, on_return=False)
+    result["form_8863"] = changed_result["form_8863"]
+    assert any("boxes 1 and 2" in problem for problem in _qtp_problems(ledger, result))
+
+
+def test_qtp_student_rows_must_be_unique_and_match_their_recomputation():
+    ledger, result = _qtp_case(on_return=False)
+    students = result["form_8863"]["students"]
+    students.append(dict(students[0]))
+    assert any("unique student_id" in problem for problem in _qtp_problems(ledger, result))
+    students.pop()
+    students[0]["qtp_taxable_earnings"] = 0
+    assert any("disagree with the recomputed worksheet" in problem for problem in _qtp_problems(ledger, result))
+
+
+def test_qtp_form_records_both_categories_and_1099qa_is_not_a_1099q():
+    _, result = _qtp_case(on_return=False)
+    one_box = _ledger(_record(doc_id="qtp", file="documents/qtp.pdf", form_type="1099-Q",
+                              key_boxes={"qtp_gross_distribution": 5300}))
+    assert any("record both Form 1099-Q ledger categories" in problem for problem in _qtp_problems(one_box, result))
+    misfiled = _ledger(_qtp_record(form_type="1099-R"))
+    assert any("record both Form 1099-Q ledger categories" in problem for problem in _qtp_problems(misfiled, result))
+    able = _ledger(_record(doc_id="able", file="documents/able.pdf", form_type="Form 1099-QA",
+                           key_boxes={"wages": 1.0}))
+    assert _qtp_problems(able, {"meta": {"tax_year": 2025}, "form_1040": {"line_8_schedule1_other": 0}}) == []
+
+
+def test_qtp_skipped_transfer_is_outside_the_gate():
+    transfer = _ledger(_record(doc_id="qtp", file="documents/qtp.pdf", form_type="1099-Q", key_boxes={},
+                               skipped="trustee-to-trustee transfer, box 4 checked"))
+    assert _qtp_problems(transfer, {"meta": {"tax_year": 2025}, "form_1040": {"line_8_schedule1_other": 0}}) == []
+
+
+def test_qtp_earnings_reach_schedule1_once():
+    ledger, result = _qtp_case()
+    with pytest.raises(ValueError, match="confirm remaining Schedule1 income"):
+        T.derive_schedule1_other_workpaper(ledger, result, {})
+    result["schedule_1_other_income"] = {"remaining_income": 10, "remaining_income_confirmed": True}
+    with pytest.raises(ValueError, match="excluding taxable QTP earnings"):
+        T.derive_schedule1_other_workpaper(ledger, result, {})
+    result["schedule_1_other_income"]["qtp_earnings_excluded_from_remaining"] = True
+    workpaper = T.derive_schedule1_other_workpaper(ledger, result, {})
+    assert workpaper["qtp_taxable_earnings_on_return"] == 17.92
+    assert workpaper["total"] == 27.92
+    result["schedule_1_other_income"] = workpaper
+    result["form_1040"]["line_8_schedule1_other"] = 27.92
+    assert not T.evaluate(ledger, result, [ledger[0].file], profile=_QTP_PROFILE).failed
+    result["form_1040"]["line_8_schedule1_other"] = 10
+    assert T.evaluate(ledger, result, [ledger[0].file], profile=_QTP_PROFILE).failed
+
+
+def test_qtp_final_year_loss_ties_as_a_signed_ledger_amount():
+    ledger, result = _qtp_case(earnings=-50)
+    assert not T.evaluate(ledger, result, [ledger[0].file], profile=_QTP_PROFILE).failed
+
+
+def _claimed_case(*rows, magi=100000, agi=100000, status="mfj"):
+    """Coordinated rows with Form 8863 computed from them, as the skill does."""
+    students = [dict(row, student_id=f"student-{i}") for i, row in enumerate(rows)]
+    ledger = _ledger(*(_qtp_record(dist["box_1"], dist["box_2"], dist["doc_id"])
+                       for row in rows for dist in row["qtp_distributions"]))
+    credits = T.compute_education_credits(magi, status, students)
+    result = {"meta": {"tax_year": 2025},
+              "form_1040": {"line_8_schedule1_other": 0, "line_11_agi": agi,
+                            "line_29_refundable_aotc": credits["refundable_aotc"]},
+              "form_8863": {"students": students, "magi": magi, "aotc_tentative": credits["aotc_tentative"],
+                            "llc_tentative": credits["llc_tentative"],
+                            "refundable_aotc_line29": credits["refundable_aotc"],
+                            "nonrefundable_credit_schedule3_line3": credits["nonrefundable_credit"]}}
+    return ledger, result, {"filing_status": status}
+
+
+def test_qtp_parents_claim_the_credit_the_worksheet_allocated():
+    # Pub 970 Example 2 from the parents' side: the student receives the
+    # 1099-Q, and the parents' return claims the AOTC on 4000.
+    row = _qtp_row(on_return=False, credit="AOTC", credit_expenses_allocated=4000, credit_on_return=True)
+    ledger, result, profile = _claimed_case(row)
+    assert result["form_8863"]["aotc_tentative"] == 2500
+    assert _qtp_problems(ledger, result, profile) == []
+    for section, key, value in [("form_8863", "aotc_tentative", 0), ("form_8863", "refundable_aotc_line29", 1001),
+                                ("form_1040", "line_29_refundable_aotc", 1001),
+                                ("form_8863", "nonrefundable_credit_schedule3_line3", 1500.01)]:
+        changed = {**result, section: {**result[section], key: value}}
+        assert any("compute Form 8863 from form_8863.students" in problem
+                   for problem in _qtp_problems(ledger, changed, profile)), key
+    # The Credit Limit Worksheet may lower the nonrefundable part.
+    limited = {**result, "form_8863": {**result["form_8863"], "nonrefundable_credit_schedule3_line3": 900}}
+    assert _qtp_problems(ledger, limited, profile) == []
+    disagreeing = {**result, "meta": {"tax_year": 2025, "filing_status": "MFS"}}
+    assert any("one filing status" in problem for problem in _qtp_problems(ledger, disagreeing, profile))
+    # Form 8863 line 7: the under-24 rules move the refundable 40% back.
+    checked = {**result, "form_1040": {**result["form_1040"], "line_29_refundable_aotc": 0},
+               "form_8863": {**result["form_8863"], "no_refundable_aotc_checkbox": True,
+                             "refundable_aotc_line29": 0, "nonrefundable_credit_schedule3_line3": 2500}}
+    assert _qtp_problems(ledger, checked, profile) == []
+    unrecorded = {**result, "form_1040": {key: value for key, value in result["form_1040"].items()
+                                          if key != "line_11_agi"}}
+    assert any("at least Form 1040 line 11" in problem for problem in _qtp_problems(ledger, unrecorded, profile))
+
+
+def test_qtp_return_without_a_credit_needs_no_magi():
+    ledger, result = _qtp_case(on_return=False)
+    del result["form_8863"]["magi"]
+    assert _qtp_problems(ledger, result) == []
+    result["form_8863"]["students"].append({"qualified_expenses": 4000, "aotc_eligible": True})
+    result["form_8863"]["aotc_tentative"] = 2500
+    assert any("form_8863.magi must be recorded" in problem for problem in _qtp_problems(ledger, result))
+
+
+def test_qtp_students_own_return_carries_the_parents_allocation():
+    # Pub 970 Example 2 on the student's return: the parents' AOTC
+    # allocation lowers the AQEE here too, and this return claims no credit,
+    # so its own MAGI and phase-out do not limit the allocation.
+    row = _qtp_row(credit="AOTC", credit_expenses_allocated=4000, credit_on_return=False)
+    ledger, result, profile = _claimed_case(row, magi=0, agi=30000, status="mfs")
+    assert row["qtp_taxable_earnings_on_return"] == 734.91
+    assert _qtp_problems(ledger, result, profile) == []
+
+
+def test_qtp_plain_student_rows_join_the_tentative_credits():
+    row = _qtp_row(on_return=False, credit="LLC", credit_expenses_allocated=4000, credit_on_return=True)
+    ledger, result, profile = _claimed_case(row)
+    students = result["form_8863"]["students"] + [{"qualified_expenses": 4000, "aotc_eligible": True}]
+    credits = T.compute_education_credits(100000, "mfj", students)
+    result["form_8863"].update(students=students, aotc_tentative=2500, refundable_aotc_line29=1000,
+                               nonrefundable_credit_schedule3_line3=credits["nonrefundable_credit"])
+    result["form_1040"]["line_29_refundable_aotc"] = 1000
+    assert _qtp_problems(ledger, result, profile) == []
+
+
+@pytest.mark.parametrize(("status", "magi"), [("mfs", 100000), ("mfj", 180000)])
+def test_qtp_refuses_an_allocation_the_claimed_credit_cannot_use(status, magi):
+    # No credit is figured on an MFS return or past the phase-out, so no
+    # expenses were taken into account: allocating them would tax 734.91
+    # of earnings instead of 17.92 for nothing.
+    row = _qtp_row(on_return=False, credit="AOTC", credit_expenses_allocated=4000, credit_on_return=True)
+    ledger, result, profile = _claimed_case(row, magi=magi, agi=magi, status=status)
+    assert any("allows no education credit" in problem for problem in _qtp_problems(ledger, result, profile))
+
+
+def test_qtp_claimed_credit_needs_magi_at_least_line_11():
+    row = _qtp_row(on_return=False, credit="AOTC", credit_expenses_allocated=4000, credit_on_return=True)
+    ledger, result, profile = _claimed_case(row, magi=90000, agi=100000)
+    assert any("at least Form 1040 line 11" in problem for problem in _qtp_problems(ledger, result, profile))
+    # A cent below passes, and so do whole dollars rounded half up, as on
+    # Form 8962; rounded down, or half to even, they do not.
+    for magi, agi, passes in [(85000.49, 85000.50, True), (85000.48, 85000.49, True),
+                              (100000.01, 100000.02, True), (85000, 85000.40, True),
+                              (85000, 85000.50, False), (85000, 85000.60, False)]:
+        ledger, result, profile = _claimed_case(row, magi=magi, agi=agi)
+        assert (_qtp_problems(ledger, result, profile) == []) is passes, (magi, agi)
+    # A sibling's plain credit, figured at a MAGI from before this return's
+    # taxable 529 earnings, is held to the same floor.
+    row = _qtp_row(9000, 950, on_return=True)
+    ledger, result, profile = _claimed_case(row, magi=165000, agi=165000)
+    students = result["form_8863"]["students"] + [{"qualified_expenses": 4000, "aotc_eligible": True}]
+    credits = T.compute_education_credits(165000, "mfj", students)
+    result["form_8863"].update(students=students, aotc_tentative=2500,
+                               refundable_aotc_line29=credits["refundable_aotc"],
+                               nonrefundable_credit_schedule3_line3=credits["nonrefundable_credit"])
+    result["form_1040"]["line_29_refundable_aotc"] = credits["refundable_aotc"]
+    assert _qtp_problems(ledger, result, profile) == []
+    result["form_1040"]["line_11_agi"] = 165000 + row["qtp_taxable_earnings_on_return"]
+    assert any("at least Form 1040 line 11" in problem for problem in _qtp_problems(ledger, result, profile))
+
+
+def test_qtp_llc_allocations_share_the_returns_10000_limit():
+    # Two LLC students at 6000 each: the credit takes 10000 in all, so
+    # allocating 12000 would over-state both students' taxable earnings.
+    rows = [_qtp_row(8000, 2000, on_return=False, doc_id=f"qtp-{i}", tax_free_assistance=0, credit="LLC",
+                     credit_expenses_allocated=amount, credit_on_return=True)
+            for i, amount in enumerate((6000, 6000))]
+    ledger, result, profile = _claimed_case(*rows)
+    assert result["form_8863"]["llc_tentative"] == 2000
+    assert any("12,000.00, 2,000.00 over the $10,000 limit" in problem
+               for problem in _qtp_problems(ledger, result, profile))
+    rows = [_qtp_row(8000, 2000, on_return=False, doc_id=f"qtp-{i}", tax_free_assistance=0, credit="LLC",
+                     credit_expenses_allocated=5000, credit_on_return=True) for i in range(2)]
+    ledger, result, profile = _claimed_case(*rows)
+    assert _qtp_problems(ledger, result, profile) == []
+    result["form_8863"]["llc_tentative"] = 1000
+    assert any("compute Form 8863 from" in problem for problem in _qtp_problems(ledger, result, profile))
+    # Exactly 10000.00 in cents, which a float sum puts a hair above.
+    row = _qtp_row(8000, 2000, on_return=False, tax_free_assistance=0, credit="LLC",
+                   credit_expenses_allocated=44.05, credit_on_return=True)
+    ledger, result, profile = _claimed_case(row)
+    result["form_8863"]["students"] += [{"qualified_expenses": amount, "aotc_eligible": False}
+                                        for amount in (1565.41, 8390.54)]
+    result["form_8863"]["llc_tentative"] = 2000
+    result["form_8863"]["nonrefundable_credit_schedule3_line3"] = 2000
+    assert _qtp_problems(ledger, result, profile) == []
+
+
+def test_ca_qtp_over_distribution_requires_the_3805p_capability_flag(monkeypatch):
+    from agents.lib import capabilities
+
+    ledger, result = _qtp_case(gross=9000)
+    profile = {"filing_status": "mfj", "address": {"state": "CA"}, "flags": {"ca_has_other_taxes": False}}
+    report = T.evaluate(ledger, result, [ledger[0].file], profile=profile)
+    assert any("FTB 3805P review" in problem for problem in report.missing_result_targets)
+    profile["flags"]["ca_has_other_taxes"] = True
+    assert not T._qtp_checks(ledger, result, profile)
+    # The state is the one the ca_other_taxes rule reads, not the address:
+    # a 540NR plan elsewhere needs the flag, and an IT-203 plan does not.
+    profile = {"filing_status": "mfj", "address": {"state": "TX"}}
+    assert not T._qtp_checks(ledger, result, profile)
+    monkeypatch.setattr(capabilities, "_filing_state", lambda _profile: "CA")
+    assert T._qtp_checks(ledger, result, profile)
+    monkeypatch.setattr(capabilities, "_filing_state", lambda _profile: "NY")
+    assert not T._qtp_checks(ledger, result, {**profile, "address": {"state": "CA"}})
+
+
+def test_qtp_no_taxable_earnings_here_needs_no_3805p_flag():
+    ledger, result = _qtp_case(gross=9000, earnings=0)
+    assert not T._qtp_checks(ledger, result, {"filing_status": "mfj", "address": {"state": "CA"}})
+
+
 def test_nan_amount_rejected():
     with pytest.raises(T.TieOutError, match="finite"):
         _ledger(_record(key_boxes={"wages": float("nan")}))
@@ -4460,7 +4719,32 @@ def test_eic_advisory_says_it_is_uncomputed_and_untieable():
     computes it, and nothing downstream will notice its absence."""
     text = _eic_advisories(_eic_report(line_27_eic=0))[0]
     assert "no source document" in text
+    assert "every check passes" in text
     assert "may_qualify_for_eic" in text
+
+
+def test_eic_advisory_names_the_ca_outcome_only_for_california_lines():
+    """California's lines are held at final export; the federal and New York
+    lines still have no gate, so their warning must not soften."""
+    assert "input.ca_family_credits" not in _eic_advisories(_eic_report(line_27_eic=0))[0]
+    result = _result(line_27_eic=0)
+    result["california_540"] = {"line_75": 0, "line_76": 0, "line_77": 0}
+    report = T.evaluate(_ledger(_record()), result, ["documents/W2_Acme.pdf"], eic_screening=True)
+    text = _eic_advisories(report)[0]
+    assert "input.ca_family_credits" in text
+    assert "every check passes" in text
+
+
+def test_eic_ca_lines_are_the_filing_gate_lines():
+    """The tie-out keeps its own copy of the lines the filing gate reads."""
+    from agents.lib.tax_computations.state.registry import CA_FAMILY_CREDIT_LINES
+
+    assert tuple(path[1] for _, path, _ in T._EIC_LINES
+                 if path[0] == "california_540") == CA_FAMILY_CREDIT_LINES["540"]
+    zero = T._eic_lines_still_zero({"meta": {"ca_return_type": "540NR"},
+                                    "california_540nr": {"computed_tax_year": 2025}})
+    assert tuple(label.split()[2] for label in zero if label.startswith("CA Form540NR")) == tuple(
+        line.replace("_", "") for line in CA_FAMILY_CREDIT_LINES["540NR"])
 
 
 def test_eic_lines_are_real_paths_in_the_result_template():
@@ -4541,6 +4825,11 @@ def test_eic_cli_reads_the_screening_flag_from_the_profile(tmp_path):
 
     # A profile that predates the question is UNANSWERED, not a no.
     profile.write_text(json.dumps({"flags": {}}))
+    out = run()
+    assert out.returncode == 0 and "UNANSWERED" in out.stdout
+
+    template = json.loads((REPO / "agents/templates/taxpayer_profile_template.json").read_text())
+    profile.write_text(json.dumps({"flags": template["flags"]}))
     out = run()
     assert out.returncode == 0 and "UNANSWERED" in out.stdout
 

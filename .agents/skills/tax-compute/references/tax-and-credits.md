@@ -386,7 +386,9 @@ and covered-year tax-law file to `input.form_1116_review` as `reviewed`.
 · [Schedule B instructions](https://www.irs.gov/instructions/i1116sb)
 
 **Education credits (Form 8863 → Schedule 3 line 3 + 1040 line 29):**
-When `flags.has_education_expenses` is true, use `compute_education_credits()`:
+When `flags.has_education_expenses` is true or the ledger has Form 1099-Q,
+review the students' expenses and distributions. Use `compute_education_credits()`
+for any credits claimed on this return.
 0. **WHO may claim (the biggest Pub 970 trap — check FIRST):** qualified
    expenses count only for the taxpayer, spouse, or a dependent the taxpayer
    CLAIMS on this return (§25A(f)(1)(A)). A student who is claimed as a
@@ -395,38 +397,78 @@ When `flags.has_education_expenses` is true, use `compute_education_credits()`:
    tuition paid for someone who is NOT a claimed dependent (e.g. a
    grandchild not claimed) earns $0. Confirm each 1098-T student's
    dependency status on THIS return before counting their expenses.
-1. Gather PER-STUDENT inputs (from 1098-T summaries + the interview): adjusted
-   qualified expenses — tuition + required fees (+ course materials for AOTC),
-   **NET of tax-free scholarships/grants (1098-T box 5), employer
-   assistance, and the FULL expenses used to keep any 529/Coverdell
-   distribution tax-free** — no double benefit: the same dollar of expenses
-   cannot both make a 1099-Q distribution tax-free AND support a credit, so
-   reserve the ENTIRE distribution amount allocated to expenses (not just
-   its earnings portion). Alternative election: treat part of the 529
-   earnings as taxable to free up $4,000 of expenses for the AOTC — often
-   favorable (a 100% credit vs tax on a slice of earnings); surface the
-   trade-off and let the user choose. The Pub 970 coordination is YOUR
-   worksheet — the function takes the already-netted figure. Ask whether a
-   scholarship can be elected taxable only if the user raises it (not
-   auto-optimized). **If a student ends up LLC-only, STRIP
-   course materials not paid to the institution as a condition of
-   enrollment** — they count for the AOTC regardless of vendor (§25A(i)(3))
-   but for the LLC only when institution-billed (Pub 970).
+1. Settle step 2's AOTC facts first. Then, for each student with a
+   1099-Q, call `agents.lib.tax_computations.compute_qtp_coordination`
+   before computing Schedule 1 or AGI. Other students keep a plain row
+   whose `qualified_expenses` you net of tax-free assistance yourself.
+   Provide `qtp_qualified_expenses` and `credit_qualified_expenses` after
+   refunds, `tax_free_assistance`, the `credit` that takes the expenses
+   (`"AOTC"`, `"LLC"` or `None`),
+   `credit_expenses_allocated` (what that credit takes into account),
+   `credit_on_return` (whether THIS return claims it) and `aotc_eligible`
+   from step 2. When the parents
+   claim the credit and the student's own return reports the 1099-Q
+   (Pub 970 Example 2), the student's row keeps the parents' credit and
+   allocation with `credit_on_return: false`. Use the chosen credit's
+   expense rules: the LLC includes course materials only when paid to the
+   institution as a condition of enrollment. Allocate nothing a credit on
+   this return cannot use: no credit on an MFS return or past the
+   phase-out, and at most $10,000 of LLC expenses across the return. The
+   tie-out refuses each, since an unused allocation taxes earnings for no
+   credit. The allocation raises MAGI, so after step 3, if MAGI is past
+   the phase-out, run this step again with no allocation.
+
+   Give every 1099-Q as one entry in `qtp_distributions` with its ledger
+   `doc_id`, `box_1`, `box_2`, `box_3`, `box_7_code` (the distribution code
+   as a string, `"FMV"` when a Coverdell reports a value there, or `None`
+   when blank; codes 2, 3, 5 and 6 and `"FMV"` are refused),
+   `use: "postsecondary"`,
+   `recipient` (`"beneficiary"` or `"account_owner"`) and explicit
+   `recipient_on_return`. Keep all forms for a beneficiary in one row;
+   nothing checks this. Record the whole output in `form_8863.students`
+   with a unique local `student_id`, and pass that list unchanged to the
+   credit computation below: a student with a 1099-Q has only that row,
+   which nothing checks either. The tie-out recomputes the tentative
+   credits and line 29 from it. Preserve the worksheet for recipients
+   filing separately and tell them which earnings their own return must
+   account for.
+
+   A Coverdell ESA paid for postsecondary expenses, with boxes 2 and 3
+   filled, joins the same row:
+   Pub 970 Example 3 splits the AQEE between the two in proportion to
+   the distributions, which the one fraction over all forms does. The
+   worksheet takes postsecondary uses only. A K–12, §529(f) credentialing,
+   loan repayment, rollover or Roth rollover 1099-Q fails the tie-out (the
+   parse skill's 1099-Q section names the one skip it permits; the
+   tie-out does not read skip reasons); for California, those uses also
+   need the Schedule CA line 8z adjustment and FTB 3805P. Form 5329 Part II is due whenever taxable earnings are
+   on this return, even when the scholarship or credit exception leaves
+   no additional tax: record `input.other_taxes` with the worksheet and
+   apply its Schedule 2 amount. When the student's distributions also
+   exceed the gross QTP expenses, a California return sets
+   `flags.ca_has_other_taxes` for the FTB 3805P gate.
+
+   [Publication 970, chapter 7](https://www.irs.gov/pub/irs-prior/p970--2025.pdf) ·
+   [2025 Schedule CA instructions](https://www.ftb.ca.gov/forms/2025/2025-540-ca-instructions.html) ·
+   [2025 FTB 3805P instructions](https://www.ftb.ca.gov/forms/2025/2025-3805p-instructions.html)
 2. Per student, assert the AOTC facts explicitly with the user: degree
    program, at least half-time for one academic period, within the first 4
    years, AOTC/Hope claimed fewer than 4 prior years, no felony drug
    conviction, student TIN issued by the return due date (§25A(i)(6)), the
    institution's EIN available (Form 8863 line 22), and no prior AOTC
-   disallowance requiring Form 8862 → `aotc_eligible`. When false the
-   expenses pool into the LLC — EXCEPT the TIN case: **a student with NO
+   disallowance requiring Form 8862 → `aotc_eligible`. When false, review
+   eligibility for the LLC. **A student with NO
    TIN gets NEITHER credit (§25A(g)(1)) — OMIT them from the students list
-   entirely**, don't pool them into the LLC; only the issued-AFTER-the-due-
+   entirely**, except that a student with a 1099-Q keeps the coordinated
+   row with `credit: None`, since the tie-out matches every 1099-Q; don't
+   pool them into the LLC; only the issued-AFTER-the-due-
    date timing rule is AOTC-specific (such a student, with a TIN by filing,
    may still take the LLC). **Lifetime-budget caveat:** §25A allows only
    4 AOTC years per student and the credit is ELECTIVE — in a low-expense
    year (e.g. freshman fall with $800 of tuition) claiming AOTC burns a
-   lifetime year for a small credit; surface the trade-off and let the user
-   choose (set `aotc_eligible` false to defer).
+   lifetime year for a small credit. If the user defers, keep the confirmed
+   eligibility and set the row's `credit` to `"LLC"`, or to `None` with
+   zero `qualified_expenses`.
 3. `magi` = AGI plus Form 2555 lines 45 and 50 (the foreign earned income and
    housing exclusions, and the foreign housing deduction), Form 4563 line 15
    and any excluded Puerto Rico income — Pub 970 Worksheets 2-1 and 3-1. The
@@ -452,8 +494,12 @@ When `flags.has_education_expenses` is true, use `compute_education_credits()`:
    plus, in every branch, at least one living parent and not filing MFJ.
    A self-supporting 22-year-old student KEEPS the refundable 40%;
    checking the box on "student under 24" alone denies up to $1,000.
-6. Write the `form_8863` section to result.json and remember to subtract
-   Schedule 3 line 3 from the CTC's Credit Limit Worksheet amount above.
+6. Write the `form_8863` section to result.json, retaining the students'
+   coordinated worksheets. Record step 3's `magi` and set
+   `no_refundable_aotc_checkbox` to step 5's answer: with a 1099-Q, the
+   tie-out recomputes the credit from them and refuses a `magi` below
+   Form 1040 line 11 whenever a credit shows. Subtract Schedule 3 line 3
+   from the CTC's Credit Limit Worksheet amount above.
 
 **Dependent-care credit (Form 2441, `has_dependent_care`):** run
 `compute_form_2441()` from `agents/lib/tax_computations/` (Schedule 3 line 6f

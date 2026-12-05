@@ -5399,3 +5399,97 @@ and #118's backlog edits left to this record.
   a $10,000 repayment to as little as $750; each is now checked. Line 1 is
   bounded above, since a larger tax family lowers the band. A correct Part V,
   Pub. 974 or whole-dollar return, refused at first, now passes.
+
+## AA127 — harvest effects by tax year, step 3b (#188)
+
+- The report's `effects` split the harvest by year: this year's federal and
+  state savings, the carryforward before and after by character from the
+  Capital Loss Carryover Worksheet (`capital_loss_carryover`, lines 1-13), and
+  the replacement basis deferred, permanent and unresolved, which sum to the
+  sold lots' disallowed loss.
+- Review, two rounds: the worksheet's line 1 came from the keystone, which
+  floors taxable income at 0, so each carryover was a lower bound but the
+  per-term increment was not; a short-term harvest could show long-term
+  carryforward added under a banner calling the figures lower bounds. The flag
+  now fires only when the harvested side has a capital-loss deduction and
+  taxable income may be negative, `lower_bound_reasons` says why, and the
+  increment's term split is left undetermined under it. A baseline without
+  Schedule D term detail had put every loss in the long-term column; a split
+  is now read only when both terms are recorded, and a Schedule D with one of
+  them is refused.
+
+## AA127 — wash sales matched in the order of the plan's sales, step 4 (#189)
+
+- `planned_sales` prices an explicit set; the default set reprices until none
+  drops out. Losses are matched under Treas. Reg. §1.1091-1 in the order of
+  sale, each replacement share once, and basis and holding period pass into a
+  later planned sale. A match to shares sold earlier counts as deferred (Q23's
+  default), and an earlier purchase may redirect a larger loss into a later
+  sale (Q24). A reviewed `identical` can now raise the harvest as well as
+  lower it.
+- Review, ten rounds: with basis passing between sales, every order the file
+  leaves open changed the allowed loss, and the matcher had fixed each with a
+  tie-break. Renaming an IRA account moved $1,000; two same-day lots sold in
+  the other order allowed $110, not $135. Same-day purchases and same-day
+  sales are now priced in every order, up to 720, and a figure is used only
+  when lowest in both short- and long-term loss, since Washington taxes only
+  long-term gain. A split of one day's alike shares that no finite set of
+  orders covers, a lot's slices parting ways and another owner's shares at the
+  key hold the sale with a named reason; where the order moves only who takes
+  a loss, the report states what every order agrees on, for a sale on `as_of`
+  alone. Dropping a fully blocked sale from a default plan passed its shares
+  to the next sale, and three bought shares took a 15-lot plan to $0; such a
+  sale now stays when a later kept sale relies on it, and that plan harvests
+  $540.
+
+## AA123 — California family credits screened before filing, step 1 (#190)
+
+- Nothing computes CalEITC, the Young Child or the Foster Youth credit, so a 0
+  left on Form 540 lines 75-77 or 540NR lines 85-87 under-stated the refund
+  with every gate green. Final export now screens each California return
+  against the covered year's FTB 3514 limits in `state.caleitc`: federal AGI at
+  `income_limit` or more, or Form 1040 lines 2a + 2b + 3b, a lower bound on
+  Worksheet 1, above `investment_income_limit`, rules the three credits out.
+  Every other return needs a reviewed `input.ca_family_credits` outcome. A
+  claim the limits rule out, or one recorded as `computed`, is refused, and a
+  claim lists FTB 3514 as an attachment. `may_qualify_for_eic` ships null, so
+  the template no longer answers the EIC question for the filer.
+- Review, one round of fixes and a clean bias round: a new loop reused the
+  name `key`, which the itemized phase-out check below it reads as the filing
+  status, so every California itemizer's package asked for a figure no cache
+  holds and was refused. A claim passed with a limit missing, since a missing
+  limit screens nobody out and only a present one was required; a claim now
+  needs both. Cents ruled out a filer FTB lets round to whole dollars, so each
+  line is rounded down first. The PR had also dropped "every check passes"
+  from the federal and New York lines, which have no gate yet; it is back for
+  them alone. Six new rules stayed green when reverted, and each now has a
+  test.
+
+## AA126 — Medicare costs in the single-year Roth ladder (#191)
+
+- The ladder read IRMAA tiers from the conversion year's own cache and tested
+  the rung's AGI, while Medicare sets the premium from income two years
+  earlier and adds tax-exempt interest. It now reads `tax_law_<year+2>.json`,
+  validated as `/tax-project` validates it, and Medicare MAGI is AGI plus line
+  2a. With `--medicare-enrollees`, `--medicare-months` and
+  `--medicare-parts-b-and-d-confirmed`, each rung shows the Part B and D
+  surcharge change from the $0 rung, kept apart from income tax. A missing or
+  empty table reads "IRMAA not modeled"; an unusable one, a missing line 2a or
+  an MFS profile without the lived-apart answer stops the ladder only when a
+  beneficiary is entered.
+- Five review rounds. The recompute models half the SE tax as its only line-10
+  adjustment and floors AGI at 0, so its AGI level sits off line 11, and the
+  PR compared that level with the IRMAA tiers, as the ladder's NIIT already
+  did: with $20,000 of IRA or HSA deductions the first tier showed at a $20,000
+  conversion costing $2,000, where the cost is $0. NIIT and Medicare MAGI now
+  start from line 11 and add each rung's change, measured before the floor.
+  A gap between the recompute and line 11 shows a banner in the ladder and is
+  refused in the plan's filing year. Living or moving abroad and territory
+  residency leave Medicare MAGI unmodeled, read as the capability gate reads
+  them; an unanswered `lives_abroad` reads as the return builder reads it. The
+  Marketplace warning follows Form 8962. Every new rule turns a test red when
+  reverted.
+- The review also found three errors on main in the recompute every planning
+  tool shares, filed as AA144 (Schedule C counted twice), AA145 (line 10
+  beyond half the SE tax) and AA146 (a loss year's Schedule A), with Q25 on
+  whether the ladder should refuse until AA145 ships.
