@@ -50,7 +50,7 @@ Ordinary projections disclose the separate tax is unpriced.
 
 Harvest reuses confirmed `washington_inputs` and fetched annual parameters.
 A holdings `wa_harvest` object confirms unchanged deductions and includes
-a boolean `taxable_lots` entry for every eligible LT lot. The computed WA
+a boolean `taxable_lots` entry for every planned lot with long-term loss. The computed WA
 baseline must agree with a fresh worksheet calculation. Only allowed taxable
 LT losses reduce the base; ST losses do not. Credits require scenario-specific
 allocation worksheets and otherwise make savings visibly unpriced. Missing

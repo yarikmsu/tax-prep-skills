@@ -276,6 +276,8 @@ def tax_law() -> dict:
         # STOPS — at which point the eval is measuring the gate and not the
         # agent, which is the one thing this fixture must never do.
         "itemized_phaseout": {"single": 250000, "mfj": 500000, "hoh": 375000},
+        # Synthetic limits for the cache-shape fixture.
+        "caleitc": {"income_limit": 33000, "investment_income_limit": 5000},
         "exemption_phaseout": {
             "threshold": {"single": 250000, "mfj": 500000, "mfs": 250000,
                           "hoh": 375000, "qss": 500000},
