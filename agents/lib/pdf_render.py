@@ -527,7 +527,6 @@ def build_story(result: dict, styles, *,
     if not isinstance(meta, dict):
         meta = {}
     year = meta.get("tax_year")
-    draft_reasons = list(draft_reasons or ())
     notes = list(notes or ())
     missing_glyphs: set = set()
     story = [Paragraph(_escape(f"Tax Return Summary — {year}") if year else
@@ -594,7 +593,7 @@ def build_story(result: dict, styles, *,
     # draft banner sits in the same box, because a reader who reads one box
     # reads this one.
     boxed = []
-    if draft_reasons:
+    if draft_reasons is not None:
         boxed.append(["NOT VALIDATED — DRAFT ONLY"])
         boxed.extend([[f"- {reason}"] for reason in draft_reasons])
     # A gate that RAN and had no verdict to give — Step 12.6 on a return whose
@@ -652,10 +651,14 @@ def build_story(result: dict, styles, *,
 
 
 def render(result: dict, out_path: Path, *,
+           result_sha256: "str | None" = None,
            draft_reasons: "list[str] | None" = None,
            notes: "list[str] | None" = None,
            yoy: "str | None" = None) -> Path:
     """Write the summary PDF, owner-only. Returns the path.
+
+    The caller can supply the SHA-256 of its exact result bytes as metadata.
+    Providing draft_reasons marks the PDF as a draft, including an empty list.
 
     Refuses a result carrying a non-finite number. `json.loads` admits the NaN
     and Infinity literals, both pass `isinstance(x, (int, float))`, and this
@@ -691,10 +694,12 @@ def render(result: dict, out_path: Path, *,
             f"reportlab is not installed: {redact(e)} — install the pinned tree "
             "with sh agents/lib/run.sh -m pip install -r requirements.txt") from e
     styles = getSampleStyleSheet()
-    story = build_story(result, styles, draft_reasons=list(draft_reasons or ()),
+    story = build_story(result, styles, draft_reasons=draft_reasons,
                         notes=list(notes or ()), yoy=yoy)
     meta = result.get("meta")
     year = meta.get("tax_year") if isinstance(meta, dict) else None
+    status = "draft" if draft_reasons is not None else "validated"
+    keywords = f"result.json sha256 {result_sha256}; {status}" if result_sha256 is not None else ""
     # Built into a SECURED temp file beside the target and renamed
     # (`secure_fs.atomic_path`, V10). reportlab creates the file and then writes
     # it, so a failure part way through — an exhausted quota is the ordinary one
@@ -709,6 +714,7 @@ def render(result: dict, out_path: Path, *,
                 # assistant and never a vendor — see PRODUCER.
                 author=PRODUCER, creator=PRODUCER,
                 subject="Computed tax return summary",
+                invariant=1, keywords=keywords,
             ).build(story)
     except Exception as e:
         if isinstance(e, PdfRenderError):
@@ -728,8 +734,7 @@ def _main(argv: list) -> int:
                         help="output path (default Tax_Return_<year>_Summary.pdf "
                              "in the workspace)")
     parser.add_argument("--draft", action="store_true",
-                        help="render anyway when the validation receipt is "
-                             "stale, stamped NOT VALIDATED on page 1")
+                        help="render a NOT VALIDATED draft, including when the receipt is stale")
     args = parser.parse_args(argv)
     try:
         workspace = resolve_workspace(args.workspace).resolve()
@@ -766,7 +771,7 @@ def _main(argv: list) -> int:
         # A saved year-over-year report rides along when it still describes
         # this return; one that does not is named on page 1 instead (AA46).
         yoy, stale = saved_yoy_report(workspace, result)
-        render(result, out, draft_reasons=reasons if args.draft else None,
+        render(result, out, result_sha256=receipt._sha256(raw), draft_reasons=reasons if args.draft else None,
                notes=checked.notes + checked.disclosures + ([stale] if stale else []), yoy=yoy)
         print(f"wrote {redact(out)}")
         return 0
