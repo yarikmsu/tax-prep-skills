@@ -383,3 +383,34 @@ reproduce the marked-comb spelling. The regression suite therefore draws that
 spelling explicitly, including a position-only layout, and removes a real PDF
 glyph's Unicode mapping to exercise pdfminer's `(cid:N)` fallback. It keeps no
 filled forms in the repository.
+
+#### AA116 seeded masking measurement
+
+Run the standalone harness from the checkout root. It checks the leak and
+loss detectors before measuring each side. It prints counts and digit shapes.
+All inputs are generated in memory from the seed.
+
+```sh
+sh agents/lib/run.sh -m scripts.fuzz_mask_table
+sh agents/lib/run.sh -m scripts.fuzz_mask_table --baseline /path/to/unpacked-archive
+```
+
+For a comparison, extract `git archive <ref> agents` into a temporary
+directory and pass that directory as the baseline. The harness prints the two
+imported `secure_fs.py` paths and refuses to compare one source file to itself.
+
+Main at `ad4ab7e1` with seed 116 and the default corpus sizes measured as follows.
+
+| Corpus | Tables | Changed | First five digits detected |
+|--------|-------:|--------:|---------------------------:|
+| I, identifier-free | 20,000 | 997 | — |
+| L, labelled identifiers | 20,000 | 13,536 | 6,502 |
+| S, stale header state | 5,000 | 3,148 | 2,407 |
+
+In corpus I, 918 changed tables held a changed thousands-grouped amount.
+Of these, 296 had a changed row with only an identifier flag, 457 had an
+identifier label in the changed row, and 167 had a heading or label above it.
+A table can count in more than one context. In 181 tables, a changed grouped amount retained its
+leading group. The differential also counts changed cells in tables that both
+versions changed. The generated cases include deliberate ambiguous layouts.
+Re-use the same seed and corpus sizes when evaluating a masking rule.
