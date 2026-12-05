@@ -15,10 +15,12 @@ from agents.lib import material_evidence, receipt
 from agents.lib.secure_fs import is_reparse_point, redact, secure_path, write_secure
 from agents.lib.tax_law_fetcher import _source_host_authoritative
 from agents.lib.workspace import (
+    WorkspaceBusy,
     WorkspaceError,
     add_workspace_argument,
     resolve_under_workspace,
     resolve_workspace,
+    workspace_lock,
 )
 
 _OUTCOMES = ("open", "cleared")
@@ -241,7 +243,8 @@ def _main(argv: list[str]) -> int:
     try:
         workspace = resolve_workspace(args.workspace).resolve()
         if args.command == "record":
-            _record(workspace, args)
+            with workspace_lock(workspace, "review_findings"):
+                _record(workspace, args)
         else:
             report = _status(workspace)
             if args.json:
@@ -250,6 +253,9 @@ def _main(argv: list[str]) -> int:
                 _print_status(report)
     except ReviewFindingError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    except WorkspaceBusy:
+        print("ERROR: Another run holds this workspace. Wait for it to finish and retry.", file=sys.stderr)
         return 1
     except (ValueError, KeyError, OSError, WorkspaceError,
             material_evidence.MaterialEvidenceError, receipt.ReceiptError):
