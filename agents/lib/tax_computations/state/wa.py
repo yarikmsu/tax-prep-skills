@@ -8,6 +8,10 @@ import copy
 import math
 
 from agents.lib.tax_computations._shared import _normalize_filing_status, _round_half_up as _decimal_round
+from agents.lib.tax_computations.state.registry import reviewed_form_years
+
+
+_WA_REVIEWED_YEARS = reviewed_form_years("washington_ltcg_excise")
 
 
 def _round_half_up(value):
@@ -50,7 +54,7 @@ def compute_wa_capital_gains(
     not simply gain × top marginal rate. Same-asset eligibility and absence
     of overlap with B&O must be confirmed via `credits_verified`.
     """
-    if type(tax_year) is not int or tax_year != 2025:
+    if type(tax_year) is not int or tax_year not in _WA_REVIEWED_YEARS:
         raise ValueError("WA module covers source-verified TY2025 only")
     status = _normalize_filing_status(filing_status)
     if status not in {"SINGLE", "MFJ", "MFS", "HOH", "QSS"}:

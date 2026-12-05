@@ -21,6 +21,7 @@ file), so any engine module can read it without a cycle.
 
 from dataclasses import dataclass
 from types import MappingProxyType
+from typing import Literal
 
 import agents.lib  # noqa: F401 — the host-interpreter guard
 
@@ -39,9 +40,15 @@ class StateSection:
     `package_forms` are the (result section, title) pairs `/tax-generate`'s
     filing package assembles after the federal forms, in order; empty for a
     state that files no return.
+
+    `reviewed_years` marks reviewed form versions and is None for a statement.
+    `residency` describes the filing path and `depth` the level of computation.
     """
     code: str
     section: str
+    reviewed_years: frozenset[int] | None
+    residency: Literal["full_year", "part_year_nonresident"]
+    depth: Literal["computed", "computed_with_worksheets", "statement"]
     evidence_fields: "tuple[str, ...]" = ()
     mover_fields: "tuple[tuple[str, str], ...]" = ()
     informational_key: "str | None" = None
@@ -55,6 +62,8 @@ class StateSection:
 STATE_SECTIONS: "tuple[StateSection, ...]" = (
     StateSection(
         code="CA", section="california_540",
+        reviewed_years=frozenset({2025}), residency="full_year",
+        depth="computed_with_worksheets",
         package_forms=(
             ("california_540", "California Form 540"),
             ("schedule_ca_itemized", "California Schedule CA (540)"),
@@ -71,6 +80,7 @@ STATE_SECTIONS: "tuple[StateSection, ...]" = (
     ),
     StateSection(
         code="FL", section="florida_state", regime="none",
+        reviewed_years=None, residency="full_year", depth="statement",
         # Florida's section is a no-income-tax STATEMENT plus zero/bool
         # scaffold, so the generic non-empty scan would read a populated one
         # as absent; this string is what proves it was written.
@@ -78,6 +88,7 @@ STATE_SECTIONS: "tuple[StateSection, ...]" = (
     ),
     StateSection(
         code="NY", section="new_york_it201",
+        reviewed_years=frozenset({2025}), residency="full_year", depth="computed",
         package_forms=(("new_york_it201", "New York Form IT-201"),),
         # Line 72's box 17 withholding lands before IT-201 is computed, so it
         # proves nothing; line 34's standard deduction has a floor for every
@@ -98,6 +109,7 @@ STATE_SECTIONS: "tuple[StateSection, ...]" = (
     ),
     StateSection(
         code="NC", section="north_carolina_d400",
+        reviewed_years=frozenset({2025}), residency="full_year", depth="computed",
         package_forms=(("north_carolina_d400", "North Carolina Form D-400"),),
         evidence_fields=("line_15_nc_tax", "line_14_nc_taxable_income",
                          "line_12b", "line_11_deduction"),
@@ -111,6 +123,8 @@ STATE_SECTIONS: "tuple[StateSection, ...]" = (
 
 STATE_SECTIONS += (StateSection(
     code="WA", section="washington_ltcg_excise", regime="capital_gains_excise",
+    reviewed_years=frozenset({2025}), residency="full_year",
+    depth="computed_with_worksheets",
     evidence_fields=("computed_tax_year",),
     mover_fields=(("State excise taxable gain", "washington_ltcg_excise.taxable_wa_gain"),
                   ("State excise total tax", "washington_ltcg_excise.total_tax")),
@@ -119,6 +133,8 @@ STATE_SECTIONS += (StateSection(
 
 STATE_SECTIONS += (StateSection(
     code="NY", section="new_york_it203", variant="IT203",
+    reviewed_years=frozenset({2025}), residency="part_year_nonresident",
+    depth="computed_with_worksheets",
     evidence_fields=("computed_tax_year", "line_33_deduction"),
     mover_fields=(("State taxable income", "new_york_it203.line_37_taxable_income"),
                   ("State allocated tax", "new_york_it203.line_50_state_tax"),
@@ -129,6 +145,8 @@ STATE_SECTIONS += (StateSection(
 
 STATE_SECTIONS += (StateSection(
     code="CA", section="california_540nr", variant="540NR",
+    reviewed_years=frozenset({2025}), residency="part_year_nonresident",
+    depth="computed_with_worksheets",
     evidence_fields=("computed_tax_year",),
     mover_fields=(("State taxable income", "california_540nr.line_35"),
                   ("State total tax", "california_540nr.line_74"),
@@ -145,6 +163,14 @@ CA_FAMILY_CREDIT_LINES = {
     "540": ("line_75", "line_76", "line_77"),
     "540NR": ("line_85", "line_86", "line_87"),
 }
+
+
+def reviewed_form_years(section: str) -> frozenset[int]:
+    """Return the registry's set for a section that produces a filing form."""
+    years = BY_SECTION[section].reviewed_years
+    if years is None:
+        raise ValueError("A statement-only state section has no reviewed form years")
+    return years
 
 
 def selected_ca_return(result: dict) -> str | None:
