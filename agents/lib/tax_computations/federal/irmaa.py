@@ -22,6 +22,35 @@ def irmaa_status_key(filing_status: str, lived_apart: bool | None = None) -> str
     return "mfj" if fs == "MFJ" else "single"
 
 
+def validate_irmaa_premium_law(premium_law: dict, premium_year: int) -> None:
+    """Validate the independently fetched cache for the requested premium year."""
+    if not isinstance(premium_law, dict):
+        raise ValueError("IRMAA premium law must be the separately fetched cache object")
+    year = premium_law.get("tax_year")
+    if type(year) is not int or year != premium_year:
+        raise ValueError(f"IRMAA premium law tax_year must name the covered year {premium_year}")
+    federal = premium_law.get("federal")
+    block = federal.get("irmaa") if isinstance(federal, dict) else None
+    lookback = block.get("lookback_years") if isinstance(block, dict) else None
+    if type(lookback) is not int or lookback != 2:
+        raise ValueError("Confirm the premium-year IRMAA cache and two-year lookback")
+
+
+def validate_irmaa_enrollment(filing_status: str, enrollees, months, parts_confirmed) -> None:
+    """Validate month counts for the combined Part B and Part D surcharge."""
+    status = _normalize_filing_status(filing_status)
+    if type(enrollees) is not int or not 0 <= enrollees <= 2:
+        raise ValueError("Medicare enrollee count is outside its documented integer range")
+    if enrollees > 1 and status != "MFJ":
+        raise ValueError("Two beneficiaries require a joint lookback return; model each separate return on its own")
+    if not isinstance(months, list) or len(months) != enrollees:
+        raise ValueError("Record enrollment months for each Medicare beneficiary")
+    if any(type(month) is not int or not 1 <= month <= 12 for month in months):
+        raise ValueError("Medicare enrollment months are outside the documented integer range")
+    if type(parts_confirmed) is not bool or (enrollees and parts_confirmed is not True):
+        raise ValueError("The combined surcharge needs confirmed Part B and D enrollment")
+
+
 def validate_irmaa_tiers(raw, premium_year, *, separate=False) -> list[dict]:
     if raw is None or raw == []:
         return []

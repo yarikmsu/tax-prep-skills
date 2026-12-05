@@ -92,7 +92,7 @@ scenario file into the fixture directory. Expected output includes:
 
 ```
 | Total unrealized losses (all lots) | $8,500 |
-| Wash-sale disallowed (§1091) | $750 |
+| Wash-sale exposure (§1091) | $750 |
 | Tax-advantaged accounts (not deductible) | $1,500 |
 | **Eligible to harvest this year** | **$6,250** |
 | **Federal tax savings (total)** | **$1,305** |

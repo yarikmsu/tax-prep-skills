@@ -469,6 +469,8 @@ def create_state_template(state: str, tax_year: "int | None" = None) -> dict:
             "brackets": [],  # [{"rate": 0.01, "min": 0, "max": 10412}, ...]
             "personal_exemption": {"amount": None},
             "dependent_exemption": {"amount": None},
+            # FTB 3514 Step 1 and Investment Income Worksheet 1.
+            "caleitc": {"income_limit": None, "investment_income_limit": None},
             # Required Form 540 table inputs, fetched for the covered year.
             # Published rows avoid assuming that the tax table is a schedule
             # evaluated at an inferred midpoint. Each row: min/max, tax by
@@ -1751,6 +1753,15 @@ def check_freshness(year: int, workspace: str = ".") -> dict:
             "state.itemized_phaseout (key absent — the R&TC §17077 "
             "thresholds are required for the CA itemized phase-out)")
 
+    # The FTB 3514 limits screen every California return at final export, so
+    # a cache that predates them, or holds an unusable one, is not complete.
+    if isinstance(state_block, dict) and _state_pin_code(state_block) == "CA":
+        for limit in ("income_limit", "investment_income_limit"):
+            path = f"state.caleitc.{limit}"
+            value = _get_path(data, path)
+            if (not _is_number(value) or value <= 0) and path not in null_fields:
+                null_fields.append(path)
+
     # FL sales_tax block absent-key guard (Codex round-13 P2): a FL cache
     # with the WHOLE sales_tax block deleted contributes no state-specific
     # null_fields at all — the recursive walker only examines PRESENT keys,
@@ -2300,9 +2311,10 @@ def _zero_is_a_figure(dotted: str) -> bool:
     cache stayed INCOMPLETE for ever on a figure that had been read correctly.
     The asymmetry is deliberate: every federal amount here is indexed and none
     of them is ever zero, so a federal zero is still the unfetched state
-    wearing a number.
+    wearing a number. The FTB 3514 limits under `state.caleitc` are never
+    zero either, so they take the federal rule.
     """
-    return dotted.split(".", 1)[0] == "state"
+    return dotted.split(".", 1)[0] == "state" and not dotted.startswith("state.caleitc.")
 
 
 def _check_number(dotted: str, value, *, is_rate: "bool | None" = None,
