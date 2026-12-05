@@ -62,6 +62,10 @@ registry, and this is the map. AGENTS.md keeps the rules — the gate blocks wit
 named form unless acknowledged, an unknown id hard-errors, and every rule's flag must
 exist in `taxpayer_profile_template.json` AND be asked by the `tax-setup` interview.
 
+An unreviewed year for a registered form produces `state_form_year_unreviewed`
+at setup and at the capability gate. This registry finding requires a
+reviewed form year to clear.
+
 **Blocking** (exit 2, clearable only by an explicit `acknowledged_limitations` entry
 with the decision recorded in `answers.md`): rental Schedule E outside the
 reviewed residential path (`rental_income`; TY2025 direct U.S. long-term

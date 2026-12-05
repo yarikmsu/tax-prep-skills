@@ -173,6 +173,22 @@ def reviewed_form_years(section: str) -> frozenset[int]:
     return years
 
 
+def format_form_years(years: frozenset[int] | tuple[int, ...] | None) -> str:
+    return ", ".join(f"TY{year}" for year in sorted(years)) if years else "—"
+
+
+def coverage_markdown() -> str:
+    """Render the filing coverage table from the registered sections."""
+    lines = ["| State | Form | Form years | Residency | Depth |",
+             "|---|---|---|---|---|"]
+    for row in sorted(STATE_SECTIONS, key=lambda section: (section.code, section.residency != "full_year")):
+        form = row.package_forms[0][1] if row.package_forms else "—"
+        residency = {"full_year": "Full year", "part_year_nonresident": "Part year / nonresident"}[row.residency]
+        depth = row.depth.replace("_", " ").capitalize()
+        lines.append(f"| {row.code} | {form} | {format_form_years(row.reviewed_years)} | {residency} | {depth} |")
+    return "\n".join(lines)
+
+
 def selected_ca_return(result: dict) -> str | None:
     """Select a single CA variant without treating withholding as computation."""
     import math
