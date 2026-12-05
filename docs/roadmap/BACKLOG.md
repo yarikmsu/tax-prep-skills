@@ -83,15 +83,17 @@ a return is AA142, not yet queued.
 
 **Shipped since:** AA122 step 2 (#174), AA134 step 2 (#175), AA121 (#177),
 AA120 steps 1-2 (#178, #186), AA127 steps 3a, 3b and 4 (#185, #188, #189) and
-AA123 step 1 (#190) and AA126 (#191), each fixed in review before merge; what
+AA123 step 1 (#190), AA126 (#191) and AA125 step 1 (#192), each fixed in
+review before merge; what
 their reviews left joined AA142, AA127 step 5 for the harvest, or AA123's entry
 for the family credits. AA143, a line 16 the engine under-states for a filer
 living abroad, and AA144-AA146, what #191's review found in the recompute every
-planning tool shares, are filed and not yet queued.
+planning tool shares, and AA147-AA151, what #192's review left in 1099-Q
+intake and the education credits, are filed and not yet queued.
 
 **Next for implementation (owner, 2026-11-27; extended 2026-11-28 and
 2026-12-02):** AA127 step 5a;
-AA125 steps 1-2; AA117 steps 1-3; AA118 steps 1-2; AA119 steps 1-4;
+AA125 step 2; AA117 steps 1-3; AA118 steps 1-2; AA119 steps 1-4;
 AA135 steps 1-2; AA116 steps 1-2; AA110 steps 1-3; AA111 steps 1-4 — in that
 order, each step a pull request of its own. Their entries name the code, the
 behavior, the tests and when each is done. AA123 step 2 waits on an owner
@@ -128,7 +130,7 @@ Trigger and range behavior is documented in
 | **2. Filing quality: as FTB and the IRS publish** | **AA83** — the TY2026 Form 540. **AA80** — the TY2026 part-year return. **AA48** — the TY2026 Form 8949 boxes. **Y8** — the 2027 §6621 quarters, the 2026 exchange rates and the TY2026 state tables. | AA83 decides whether any CA resident can file a TY2026 return here. AA48 blocks every TY2026 crypto import. AA80 serves fewer filers. Since AA58, Form 2210 leaves a quarter the cache does not hold uncomputed, so Y8 is the reminder to fetch it. The blocked table dates each check. |
 | **3. Filing quality for investors and itemizers** | — | AA122, AA134, AA133, AA124 and AA121 shipped in #168-#177. |
 | **4. Filing quality: mandatory forms with low reach** | — | AA120 shipped in #178 and #186: a reviewed Form 8962 reaches a final package. `household_employees` (Schedule H), `pfic_taxable_event` (Form 8621), `rental_income` (Schedule E) and `foreign_asset_reporting` (Form 8938) carry no `required_form`; marking one makes its filers draft-only, so each goes with a route of its own. `kiddie_tax`'s Form 8615 belongs on the child's return. |
-| **5. After-tax outcome** | **AA123** step 2 — the federal EIC, after the owner's replay. **AA125** — 1099-Q intake, then the election comparison. | AA123 step 1, California's screened family credits, shipped in #190. AA127 steps 3b and 4 shipped in #188 and #189; step 5a is tier 0, and step 5b, the rest of what their reviews left, is filed and not yet queued. Q16 sets AA123's shape, and AA125's comparison reads AA123's screen. AA126 shipped in #191. AA144-AA146, the shared recompute's errors that its review found, are filed and not yet queued; AA144 moves every planning figure for a Schedule C filer. |
+| **5. After-tax outcome** | **AA123** step 2 — the federal EIC, after the owner's replay. **AA125** step 2 — the election comparison. | AA123 step 1, California's screened family credits, shipped in #190. AA127 steps 3b and 4 shipped in #188 and #189; step 5a is tier 0, and step 5b, the rest of what their reviews left, is filed and not yet queued. Q16 sets AA123's shape, and AA125's comparison reads AA123's screen. AA126 shipped in #191. AA144-AA146, the shared recompute's errors that its review found, are filed and not yet queued; AA144 moves every planning figure for a Schedule C filer. AA125 step 1, 1099-Q intake, shipped in #192; AA147-AA151 are what its review left. |
 | **6. Ease of use** | **AA118** — setup and the support table from one coverage source. **AA117** — one document inventory. **AA119** — one finalization command. **AA135** — evidence-based review. | AA117's Windows path defect blocks every Windows tie-out rather than passing a wrong return. |
 | **7. Parser maintenance and other states** | **AA116** — a committed masking fuzz harness, then only the rules it shows safe. **AA110** — residual identifier layouts. **AA111** — parse cost. **AA79** — TY2026 NY and NC payment forecasts. | AA110 and AA111 measure identifier protection, lost figures and false refusals together. No current user files in New York or North Carolina; AA79 is read the day those instructions publish, since the last 2026 estimate is due 2027-01-15. |
 | **Owner decision; excluded from the current implementation queue** | **Y1** — enable Discussions on the now-public repository, or demote the distribution goal in writing. | The TY2025 window ended 2026-10-15; the next opens in January 2027. |
@@ -877,16 +879,11 @@ Trigger and range behavior is documented in
   "Total potential savings" line left the tax-compute optimization report in
   #130; federal standard versus itemized is chosen jointly in
   `compute_schedule_a`, and California's election is Q7's. What remains is the
-  education allocation, and nothing in the engine can price it. Reproduced on
-  main (327af4e): `compute_scenario` takes no credit but the CTC,
-  `scenario.parse_deltas(["aotc_expenses=4000"])` refuses the key, no file in
-  `agents/lib` names a 1099-Q or a qualified tuition program, and
-  `tie_out._ALL_CATEGORIES` has no category for one. The Pub 970 coordination
-  is prose in `tax-compute/references/tax-and-credits.md` step 1 ("surface the
-  trade-off and let the user choose"), so a return's taxable 529 earnings and
-  its credit are two hand figures nothing checks against each other. Priced one
-  at a time, the pieces over-state: two LLC-only students at $6,000 each give
-  $2,400 summed and $2,000 together (the $10,000 per-return cap), and an AOTC on
+  education allocation. Step 1 (#192) put Pub 970 chapter 7's worksheet in the
+  engine and ties the credit a return claims to it, but nothing prices one
+  allocation against another: `compute_scenario` still takes no credit but the
+  CTC. Priced one at a time, the pieces over-state: two LLC-only students at
+  $6,000 each give $2,400 summed and $2,000 together (the $10,000 per-return cap), and an AOTC on
   $4,000 at joint MAGI $165,000 is $1,875 at the baseline MAGI but $1,625 once
   the $2,000 of 529 earnings that allocation makes taxable is in MAGI.
   California has no education credit: the one education entry in the 2025
@@ -895,50 +892,15 @@ Trigger and range behavior is documented in
   scholarship included to free expenses reach CA AGI through federal AGI, and
   through its non-conformity for some 529 uses. Two steps, each one pull
   request.
-  **Step 1 (M), one worksheet for the expenses.** Add
-  `compute_qtp_coordination` beside `compute_education_credits` in
-  `agents/lib/tax_computations/__init__.py`. Each student records, from the
-  Pub 970 worksheets: QTP qualified expenses, credit qualified expenses,
-  tax-free assistance, the credit (`AOTC`, `LLC` or none) and the expenses
-  allocated to it, and each 1099-Q's box 1 gross, box 2 earnings and box 3
-  basis with its recipient (the beneficiary when paid to them or the school,
-  otherwise the account owner, Pub 970 chapter 7). It returns the netted
-  `qualified_expenses` for `compute_education_credits` and the taxable
-  earnings, earnings × (1 − AQEE ÷ distributions) floored at zero (none taxable
-  when the AQEE reach the distributions), the AQEE reduced by the expenses the
-  credit used, to the cent. Refuse expenses allocated to a credit
-  above that credit's adjusted expenses, credit expenses above the QTP
-  expenses, box 1 other than box 2 plus box 3, a non-finite amount, a negative amount
-  other than box 2 (a final-year loss the Form 1099-Q instructions allow),
-  and any use but postsecondary expenses: for K-12 expenses, §529(f)
-  credentials and a Roth IRA rollover California does not conform (Schedule CA
-  line 8z column C, and FTB 3805P's 2½%). Record the rows in
-  `form_8863.students` (`result_template.json`) with
-  `qtp_gross_distributions_total` and `qtp_earnings_total`. Add ledger
-  categories `qtp_gross_distribution` and `qtp_earnings` (1099-Q boxes 1 and 2)
-  to `tie_out._INFORMATIONAL`, rows in the `tax-parse` SKILL.md category table
-  and a 1099-Q section in `references/form-extraction.md`, and reconcile them
-  in a check appended to `missing_targets` beside `_schedule1_other_checks`,
-  since the totals are per student in `form_8863.students`. Taxable
-  earnings whose recipient is on this return join
-  `derive_schedule1_other_workpaper` as a component, confirmed out of
-  `remaining_income` as `rentals_excluded_from_remaining` is. A distribution
-  above the student's gross QTP expenses carries the Form 5329 Part II
-  additional tax, which nothing computes: `_required_filing_inputs` then
-  requires `input.other_taxes` with `not_applicable` refused, and on a CA
-  return the tie-out check fails unless `ca_has_other_taxes` is true, so the
-  `ca_other_taxes` rule (FTB 3805P) blocks. Tests (`TestEducationCredits` in
-  `tests/test_tax_computations.py`, `tests/test_tie_out.py`,
-  `tests/test_filing_package.py`): Pub 970 chapter 7 Example 1 ($8,300 of
-  expenses, a $3,100 tax-free scholarship, a $5,300 distribution with $950 of
-  earnings) gives $17.92 taxable, the publication's $18 rounding each line;
-  Example 2 ($4,000 to the AOTC) gives $734.91 and passes $4,000 to
-  `compute_education_credits`; $6,000 allocated against $5,200 of adjusted
-  expenses is refused; a 1099-Q ledger record with no `form_8863` row fails the
-  tie-out; and a $9,000 distribution against $8,300 of expenses requires
-  `input.other_taxes`. Done when each rule turns its test red when reverted,
-  and `tax-and-credits.md` step 1 calls the function instead of describing the
-  netting.
+  **Step 1 shipped in #192.** `compute_qtp_coordination` works each student's
+  worksheet from Form 1099-Q boxes 1, 2, 3 and 7, and `credit_on_return` says
+  whether this return claims the credit the allocation serves. The tie-out
+  matches each distribution to one 1099-Q ledger record by `doc_id`, recomputes
+  Form 8863's tentative credits and line 29 from `form_8863.students`, and
+  refuses an allocation the credit cannot use (a separate return, past the
+  phase-out, the LLC's $10,000 across the return). Form 5329's review follows
+  taxable earnings on this return; California's FTB 3805P flag, distributions
+  above the gross expenses with earnings here. What it left is AA147-AA151.
   **Step 2 (M), the household comparison.** A new
   `agents/lib/education_plan.py`, listed in `preflight.SKILL_MODULES`; its file
   adds a case to `tests/test_secure_fs.py`'s `engine_files()` parametrization,
@@ -962,8 +924,9 @@ Trigger and range behavior is documented in
   `scenario.save_scenario` and never edits `result.json`; the chosen candidate
   is recorded through Step 1 and the return recomputed. It prints candidates
   unranked, naming the reason, when a cost it cannot price differs between
-  them: a 1099-Q or scholarship whose recipient files another return, since
-  that return's tax is left out (Pub 970 chapter 7 Example 2); a state effect
+  them: a 1099-Q or scholarship whose recipient files another return, or a
+  row whose `credit_on_return` is false, since that return's tax is left out
+  (Pub 970 chapter 7 Example 2); a state effect
   `price_state_points` does not model, unless the cache declares `state.type`
   `none`; an EIC or California EITC the return claims, or where
   `may_qualify_for_eic` is not false (null included) (chapter 2 Example 5 moves the EIC; AA123 replaces the flag); a child
@@ -1264,6 +1227,50 @@ Trigger and range behavior is documented in
   caveat. #191 moved the ladder's NIIT and Medicare frame to `gross_income -
   adjustments`; carry the same into `reprice_outcomes` and the gates, which
   `/tax-scenario` and `/tax-harvest` share. Found by #191's review.
+
+- **AA147 (P2, M): Tie every education credit to Form 8863's students.** Not
+  yet written to the queue standard. The tie-out recomputes Form 8863 only on a
+  return with a coordinated 529 row, so a return claiming the AOTC or LLC
+  without a 529 carries hand figures nothing checks; and even with one, the bound on `form_8863.nonrefundable_credit_schedule3_line3` stops
+  there, Schedule 3 line 3 and Form 1040 line 20 untied. Rows carry no
+  beneficiary key: `student_id` is unique among coordinated rows only, so a
+  plain row for a coordinated student, which can claim a second credit for one
+  person, passes. Recompute Form 8863 whenever `form_8863` claims a credit,
+  carry its nonrefundable credit through Schedule 3 to line 20, and refuse two
+  rows for one student. Found by #192's review.
+
+- **AA148 (P3, S): Name Form 5329 and FTB 3805P in the attachment checklist.**
+  Not yet written to the queue standard. Since #192 the federal review requires
+  Form 5329's outcome for taxable 529 earnings on the return, and a California
+  over-distribution requires the FTB 3805P flag, but the filing package's
+  checklist names neither form, so its list of what to attach falls short. List
+  each when its trigger holds. Found by #192's review.
+
+- **AA149 (P3, S): Exempt a disability distribution from the FTB 3805P flag.**
+  Not yet written to the queue standard. A box 7 code 4 (disability) 1099-Q
+  above the student's gross expenses still asks California filers for
+  `ca_has_other_taxes`, which the `ca_other_taxes` rule then blocks until it is
+  acknowledged, although FTB 3805P exempts disability. Blocking is the safe
+  side and the case is rare; leave code 4 out of the California test, and
+  record the exception on Form 5329's federal review. Found by #192's review.
+  [FTB 3805P instructions, 2025](https://www.ftb.ca.gov/forms/2025/2025-3805p-instructions.html)
+
+- **AA150 (P2, S): Ask for New York's 529 add-back.** Not yet written to the
+  queue standard. A non-qualified withdrawal from a New York 529 plan is added
+  back on IT-201 line 22, and the engine reads it as
+  `additions.college_savings_withdrawals`, but neither the interview nor the
+  tie-out asks for it. A New York filer whose 1099-Q passes the distributions
+  past the student's expenses therefore files with line 22 at 0, which
+  under-states New York income. Ask whether a 1099-Q is from a New York plan,
+  and refuse a New York return that has one without the line 22 answer.
+  Pre-existing; found by #192's review.
+
+- **AA151 (P3, M): Give unsupported 1099-Q uses an acknowledged path.** Not
+  yet written to the queue standard. K-12 tuition, credentialing, loan
+  repayment, rollovers and Roth IRA transfers fail the tie-out with no way to
+  finish the return. Blocking is the safe side; a capability rule with a
+  profile flag and an interview question, as AGENTS.md §4 requires, would let
+  the filer acknowledge the limit and file a draft. Found by #192's review.
 
 ### Recovered design follow-ups — reviewed against the engine on 2026-10-03
 
@@ -1589,7 +1596,7 @@ merge.
 | AA99 | #97 | A run governed on neither the original page nor the cleaned one still prints, as on main. A figure whose digits match a run governed on the original page masks wherever it prints, the safe direction. |
 | AA98 | #96 | A value is a label's own only within `_BESIDE` heights of the label or its dot leader. One further along its row leaves the label governing the line under it, which masks an identifier-shaped figure there, the safe direction. The overlay pass still decides which copies to keep as page text reads labels. |
 | AA127 | #128, #146, #158, #185, #188, #189 | OPEN: no lot clears §1091 until `transaction_coverage` covers the window (#128); a purchase of another ticker needs a reviewed decision and a shared purchase holds the later lot (#146); every lot states `tax_advantaged`, a separate return each owner, and an unsold lot's own purchase holds the lots it may replace (#158); the report names the sale it assumes and the dates its figures hold for (#185); the effects by year (#188); matching in the order of the plan's sales, each order the file leaves open priced or held (#189). Step 5 (5a queued, 5b filed) remains in the Open entry. |
-| AA125 | #130 | OPEN: the summed savings line is gone; comparing exclusive elections on one household baseline remains. |
+| AA125 | #130, #192 | OPEN: the summed savings line is gone (#130); each 1099-Q is reconciled to its student's worksheet and the credit it serves, and Form 8863 recomputed where one exists (#192). Comparing exclusive elections on one household baseline is step 2; what step 1 left is AA147-AA151. |
 | AA118 | #131 | OPEN: the README's privacy and support claims and the persona guide's NC and WA scope are corrected; one coverage source for setup and the support table remains. |
 | AA136 | #132 | `material_evidence.json` binds each material outcome to its evidence and the receipt; deleting it together with the receipt drops items recorded only through the CLI, while required forms, W-2 boxes, sources and filing inputs are re-derived. A Marketplace filer with no advance credit is held to a draft until AA120. |
 | AA128 | #133 | W-2 boxes 1 and 2 by word-boundary form match; a declared blank beside other W-2 amounts stays open. |
