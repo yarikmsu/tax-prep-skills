@@ -7,6 +7,10 @@ PTET inputs are reported owner credits, never entity income or payments.
 import re
 
 from agents.lib.tax_computations._shared import _amount
+from agents.lib.tax_computations.state.registry import reviewed_form_years
+
+
+_CA_CREDIT_REVIEWED_YEARS = reviewed_form_years("california_540")
 
 
 # TY2025 Schedule P credit-table structure, not dollar limits or tax rates.
@@ -160,7 +164,7 @@ def compute_ca_credit_order(
     ptet_carryforward_years: int | None, ptet_first_tax_year: int | None,
 ) -> dict:
     """TY2025 Schedule P A1→A2/188→B1/B2→B3→B4/242 ordering."""
-    if tax_year != 2025 or type(tax_year) is not int:
+    if type(tax_year) is not int or tax_year not in _CA_CREDIT_REVIEWED_YEARS:
         raise ValueError("CA credit line map has only been reviewed for TY2025")
     if not isinstance(other_credits, list):
         raise ValueError("ca_credits.other_credits must list the separately allowed credits")

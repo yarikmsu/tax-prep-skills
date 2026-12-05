@@ -31,7 +31,8 @@ covered-year inputs, retirement ownership/basis and named limitations.
 These prerequisites describe the single-year sweep. The multi-year branch below
 defines its own explicit annual income and law requirements.
 
-- `result.json` with a computed `form_1040.line_24_total_tax` and
+- `result.json` with a computed `form_1040.line_24_total_tax`, `line_11_agi`
+  (NIIT and Medicare MAGI are measured from it) and
   `line_12_standard_deduction` — the deduction the return took, standard or
   itemized, which the engine prices from and refuses without (else: run `/tax-compute`).
 - `tax_law_{year}.json` (federal brackets, `niit`), with populated `federal.capital_gains_rates` (both `zero_pct_limit`
@@ -39,14 +40,33 @@ defines its own explicit annual income and law requirements.
   dividends or a net long-term gain: the engine REFUSES to price that income at ordinary
   rates and names `/tax-setup` as the fix. A wages-only return runs without them.
 - `taxpayer_profile.json` (for CTC-eligible dependent count).
-- **For IRMAA flags:** `tax_law_{year}.json` must have `federal.irmaa.tiers.{single|mfj|mfs}`
-  populated (MAGI thresholds + per-beneficiary annual surcharge). If empty, the ladder
-  still runs but reports "IRMAA not modeled" — re-run `/tax-setup` to fetch the tiers.
+- **For IRMAA flags:** the separate premium-year cache `tax_law_{year+2}.json`
+  must have `federal.irmaa.lookback_years: 2` and the relevant
+  `federal.irmaa.tiers.{single|mfj|mfs}` populated. If the file is missing or
+  its table is empty, the ladder shows "IRMAA not modeled". If the file is there
+  but cannot be used (unreadable, wrong year, no two-year lookback, an
+  incomplete or invalid table, or an MFS profile without the lived-apart
+  answer), the ladder stops when you enter a beneficiary. Without a
+  beneficiary, it shows "IRMAA not modeled" and the reason. When the profile
+  reports living abroad or territory residency, neither stop applies (see
+  step 1).
+  CMS publishes each table in the fall before its premium year, so the table
+  for a conversion year comes out only in the fall of the next year. Until
+  then the ladder shows "IRMAA not modeled". To fetch the table once it is out,
+  follow the IRMAA steps of the `/tax-project` skill.
   Populated tables must be complete (five unmarried/joint rows, two cohabiting MFS
   rows from 2019), finite and increasing, with printed rounded boundaries;
   earlier years use their historical row counts and frozen boundaries.
   For MFS, ask and store the explicit boolean
   `taxpayer_profile.json.medicare_lived_apart_all_year`; no single-table default.
+- **For Medicare premium cost:** give `--medicare-enrollees` and
+  `--medicare-months` with one count from 1 to 12 per enrollee in the premium
+  year. Confirm both parts with `--medicare-parts-b-and-d-confirmed` when an
+  enrollee is present. Two enrollees require a joint lookback return. With
+  zero enrollees, omit the month list; the premium cost is then $0. With a
+  beneficiary entered and the table available, `result.json` must record line
+  2a (0 when there is none). Without any `--medicare-*` option, the premium
+  cost column shows "—" and a banner asks for the enrollment.
 - **For Form 8606 basis pro-rata (optional):** pass `--ira-value` (total beginning-of-year
   traditional/SEP/SIMPLE IRA balance) to dilute each rung's taxable conversion by the basis
   ratio. On a joint return pass `--ira-owner primary|spouse`; the value and basis are only that person's traditional/SEP/SIMPLE pool. `--ira-basis` defaults to the selected owner in `prior_year.ira_basis_by_taxpayer` (legacy scalars follow the confirmed-owner migration rule). Without
@@ -81,9 +101,16 @@ against the premium year two years later. Never substitute a hypothetical for
 missing fetched law without the user's explicit plan selection.
 
 1. **Validate prerequisites.** Confirm `result.json`, `taxpayer_profile.json`, and
-   `tax_law_{year}.json` exist. If `result.json` lacks a computed line 24 or line 12,
-   stop and tell the user to run `/tax-compute`. If `federal.irmaa.tiers` is empty, note IRMAA will be
-   skipped and offer to fetch it via `/tax-setup`.
+   `tax_law_{year}.json` exist. If `result.json` lacks a computed line 11, 12 or 24,
+   stop and tell the user to run `/tax-compute`. Check that `tax_law_{year+2}.json`
+   exists; if not, tell the user IRMAA will not be modeled. The ladder still shows
+   Medicare MAGI, except when the profile reports living or moving abroad this
+   year, leaves `lives_abroad` unanswered, or reports territory residency (by
+   flag, address or domicile). In those cases
+   Medicare MAGI must add back excluded income that the return does not record,
+   so the Medicare MAGI column is blank. Living or moving abroad, or no
+   `lives_abroad` answer, also turns NIIT off. With a beneficiary entered, a
+   missing `lives_abroad` answer stops the ladder: ask the user for it.
 
 2. **Pick the sweep.** Default `--max 100000 --step 5000`. Use a finer `--step` near a
    bracket the user cares about, or a larger `--max` for big conversions. The sweep is
@@ -96,6 +123,8 @@ missing fetched law without the user's explicit plan selection.
    ```
    Add `--ira-value` (and optionally `--ira-basis`) to apply the Form 8606 pro-rata rule so
    each rung's *taxable* conversion is diluted by the after-tax basis fraction.
+   For two beneficiaries with 12 and 6 months of coverage, append
+   `--medicare-enrollees 2 --medicare-months 12,6 --medicare-parts-b-and-d-confirmed`.
    This writes `scenarios/{name}.json` with owner-only permissions through
    `agents.lib.secure_fs` (default name `roth-ladder`) and emits the JSON report.
 
@@ -119,9 +148,10 @@ missing fetched law without the user's explicit plan selection.
   with no flag usually means an ordinary-bracket step.
 - **NIIT add** column is the incremental 3.8% surtax the conversion creates (baseline NIIT
   is already inside line 24); it caps once exposed investment income equals total NII.
-- **IRMAA** is a Medicare *premium* surcharge, NOT income tax — it is shown as a flagged
-  side cost and is never folded into the tax total. The surcharge is per beneficiary;
-  double it if both spouses are on Medicare.
+- **Medicare premium cost** shows the change in the Part B and D surcharge
+  from the zero-conversion rung for the entered enrollment months. The
+  threshold section shows the annual change per beneficiary. The federal and
+  combined income-tax columns exclude the premium cost.
 
 ## Caveats (v1)
 - State/local liability requires reviewed `result.state_planning_inputs` and
@@ -135,7 +165,30 @@ missing fetched law without the user's explicit plan selection.
 - Non-deductible IRA **basis** (Form 8606 pro-rata) is applied when `--ira-value` (and
   `--ira-basis`/profile basis) are supplied; otherwise the full conversion is taxable. Basis
   aggregates all traditional/SEP/SIMPLE IRAs (per IRS rules) and is per-individual.
-- MAGI approximated as AGI (no tax-exempt-interest / foreign-EI add-backs).
+- NIIT and Medicare MAGI start from Form 1040 line 11 and add each rung's change
+  in AGI. The recomputed AGI leaves out every line-10 adjustment except half the
+  SE tax (for example IRA, HSA, SEP or student-loan deductions), so only its
+  change is used. Medicare MAGI also adds line 2a tax-exempt interest. When
+  line 2a is not recorded, the ladder stops if a beneficiary is entered and the
+  table is available; otherwise it warns that a tier can come sooner and the
+  cost can be higher. Medicare MAGI does not add back excluded savings-bond
+  interest (Form 8815), so for a Form 8815 filer it can read low.
+  [SSA Medicare MAGI and lookback](https://secure.ssa.gov/POMS.NSF/LNX/0601101010)
+- When the recomputed AGI differs from line 11, a banner says so. The usual
+  cause is a line-10 adjustment other than half the SE tax; income the
+  recompute reads differently is another. Its brackets, long-term-gain rates
+  and credit phase-outs then start from the wrong income, so the federal cost
+  and the long-term-gain crossings can be wrong in either direction.
+- When line 10 holds adjustments beyond half the SE tax, a second banner says
+  they are held fixed. One that phases out as income rises (an IRA deduction,
+  student-loan interest) makes the federal cost, MAGI and the Medicare cost
+  higher than shown.
+- A return with Marketplace coverage, or one that needs Form 8962 (advance
+  credit or a credit claim for anyone in the tax family), needs a separate
+  review. A taxable
+  conversion can raise household income and reduce the premium tax credit. The
+  ladder reports when the conversion could cost more for this reason.
+  [IRS Form 8962 instructions](https://www.irs.gov/instructions/i8962)
 - Social Security taxability is recomputed at each rung from confirmed
   `social_security_worksheet` inputs, required when benefits exist. Follow
   `docs/contributing/social-security-planning.md`; missing evidence is an

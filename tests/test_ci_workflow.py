@@ -62,7 +62,7 @@ TEST_IN = REPO / "requirements-test.in"
 TEST_LOCK = REPO / "requirements-test.txt"
 
 
-WINDOWS_MODULES = ["tests/test_secure_fs.py", "tests/test_host_guard.py"]
+WINDOWS_MODULES = ["tests/test_secure_fs.py", "tests/test_host_guard.py", "tests/test_source_inventory.py"]
 
 
 PYTHON_VERSION = REPO / ".python-version"
@@ -843,6 +843,14 @@ class TestTheEvalsStayOutOfCI:
             "a secret in this workflow is readable by every job it ever gains")
 
 
+def test_only_pull_requests_share_a_workflow_concurrency_group():
+    concurrency = yaml.safe_load(_ci())["concurrency"]
+    assert concurrency["group"] == (
+        "${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}"
+    )
+    assert concurrency["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+
+
 def test_the_range_script_is_executable_and_runs_under_sh():
     """It is invoked as `bash scripts/...` in CI, but a contributor will run it
     directly. A script that is not executable fails in a way that reads like a
@@ -936,14 +944,9 @@ class TestTextIOSaysWhichEncoding:
             "these read or write text without naming an encoding, so they use "
             f"cp1252 on Windows and raise on this repo's own content: {offenders}")
 
-    @pytest.mark.parametrize("module", ["tests/test_secure_fs.py",
-                                        "tests/test_host_guard.py"])
+    @pytest.mark.parametrize("module", WINDOWS_MODULES)
     def test_the_modules_the_windows_job_runs_are_clean_too(self, module):
-        """Scoped to the two the windows job actually runs. The rest of the
-        suite has the same call sites and is NOT swept here: it never runs on
-        Windows, and a sweep of 869 call sites for a platform nothing tests them
-        on is churn dressed as rigour. If the windows job ever widens, this
-        parametrize list widens with it."""
+        """Check encoding for each test module that runs on Windows."""
         assert not _unencoded_text_io(REPO / module)
 
 
