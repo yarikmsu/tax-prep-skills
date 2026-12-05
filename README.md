@@ -229,7 +229,10 @@ Gather these documents before starting `tax-parse`:
 - Foreign bank/brokerage statements (for FBAR)
 - Tax software return PDF (for `tax-verify`)
 
-**Supported formats:** PDF, XLSX, CSV. Place files in the `documents/` directory.
+**Supported formats:** PDF, XLSX, CSV and legacy XLS (local transcription).
+Place sources in `documents/` or its subdirectories. The inventory ignores
+dot-prefixed entries and refuses links, identifier-bearing paths and unsupported
+formats. Convert unsupported files to PDF or move them out of `documents/`.
 
 ## Security & Privacy
 

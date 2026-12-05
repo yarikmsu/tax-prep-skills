@@ -66,6 +66,11 @@ Run the document scanner:
 sh agents/lib/run.sh agents/lib/parse_utils.py scan documents/
 ```
 
+The scan finds nested PDF, XLSX, XLS and CSV files and counts ignored dot-prefixed entries.
+Resolve refusals by copying links, renaming identifier-bearing paths, and
+converting other formats to PDF or moving them out of `documents/`.
+Transcribe legacy XLS locally and use the digest in step 6.5.
+
 If no documents found, ask the user where their documents are located — UNLESS
 `answers.md` affirmatively states the intake is empty. An empty `documents/` is
 two different situations and only the taxpayer can tell them apart: documents
@@ -335,20 +340,18 @@ Then derive and validate in one step:
 sh agents/lib/run.sh -m agents.lib.parse_records --build-ledger
 ```
 
-- **Exit 0** — the ledger is written and secured. **Exit 2 — STOP**: it names the
-  document that has no record, or the record naming a document nobody supplied,
-  or the two records for one file. Every one of those fails the tie-out gate too,
-  at step 12.7, after the arithmetic — this is the same check, arriving while you
-  still have the document open. **Exit 1** — it could not run, which blocks
-  exactly as a missing engine does.
+- **Exit 0** means the ledger is written and secured. **Exit 2 — STOP** when a
+  record is missing, phantom or duplicated, or a source is refused. Step 12.7
+  checks the same inventory. **Exit 1** means the command could not run and blocks.
 - A record is checked against the GATE'S OWN rules when it is written, so an
   unknown category or a skip carrying amounts is refused there rather than an
   hour later.
 
 Rules:
-- **Every file in `documents/` gets exactly one record** — parsed with
+- **Every inventoried source document gets exactly one record** — parsed with
   `key_boxes`, or `"skipped": "<reason>"` (duplicate scan, non-tax document,
-  informational-only). No file may be silently absent; the builder refuses it.
+  informational-only). Copy the scanner's canonical `file`, including subdirectories.
+  The builder ignores dot-prefixed entries and blocks refusals even with a skip record.
 - Resolve federal wages and withholding on each W-2 using the
   [W-2 amount and blank rules](references/form-extraction.md#w-2-extraction). Preserve reported Tier 1 railroad withholding in `rrta_tier1_tax_withheld`.
   An unread box stays open and prevents final export, even when all amounts
