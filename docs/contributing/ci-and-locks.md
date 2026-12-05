@@ -21,10 +21,10 @@ and re-enabling it is a button nobody is prompted to press. A season in which
 nothing is committed is exactly when a stale advisory matters most, so treat a
 silent schedule as a finding rather than as quiet.
 
-A concurrency group cancels a superseded PR run and NEVER one on main: the
-push-run is the only thing that scans the commit that actually landed, and a
-second merge arriving while it runs would cancel it, leaving that commit
-unscanned under a green tick from the run that replaced it.
+Runs of the same pull request share a concurrency group so a new run cancels
+the superseded one. Each other run uses its own run ID. This preserves the
+push check for each squash commit, even when several merges arrive while
+GitHub is still scheduling their checks.
 
 Verify an actual event run before treating its checks as coverage. GitHub can
 delay or drop scheduled runs under load; it promises no fifteen-minute maximum

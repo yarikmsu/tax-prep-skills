@@ -843,6 +843,14 @@ class TestTheEvalsStayOutOfCI:
             "a secret in this workflow is readable by every job it ever gains")
 
 
+def test_only_pull_requests_share_a_workflow_concurrency_group():
+    concurrency = yaml.safe_load(_ci())["concurrency"]
+    assert concurrency["group"] == (
+        "${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}"
+    )
+    assert concurrency["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+
+
 def test_the_range_script_is_executable_and_runs_under_sh():
     """It is invoked as `bash scripts/...` in CI, but a contributor will run it
     directly. A script that is not executable fails in a way that reads like a
