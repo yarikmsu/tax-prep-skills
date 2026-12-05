@@ -33,9 +33,10 @@ from agents.lib.tax_computations._shared import (
     _split_remainder_last,
     _validated_withholding_list,
 )
+from agents.lib.tax_computations.state.registry import reviewed_form_years
 
 
-_CA_540_REVIEWED_YEARS = {2025}
+_CA_540_REVIEWED_YEARS = reviewed_form_years("california_540")
 CA_INVESTMENT_COMPONENTS = (
     "us_obligation_interest", "municipal_interest", "exempt_interest_dividends",
     "fund_ordinary_dividends",

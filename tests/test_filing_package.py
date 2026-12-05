@@ -466,6 +466,218 @@ def _package(tmp_path, *flags):
         capture_output=True, text=True, cwd=FIX_REPO)
 
 
+def _package_pdf_pages(path):
+    import pdfplumber
+
+    with pdfplumber.open(path) as pdf:
+        return [page.extract_text() or "" for page in pdf.pages], pdf.metadata
+
+
+def _pdf_workspace(tmp_path):
+    (tmp_path / "parse_ledger.json").write_text('{"records": []}')
+    (tmp_path / "result.json").write_text(json.dumps(_result(
+        meta={"tax_year": 2025, "filing_status": "MFJ", "limitations": ["Synthetic limitation."]},
+        form_1040={"line_11_agi": 100000, "line_9_total_income": 100000,
+                   "line_13b_schedule_1a_deductions": 0, "note": "Synthetic supporting detail."},
+        schedule_d={"part_i_short_term": {"line_1c_1099b_box_c": 250}},
+    ), indent=2))
+    _prepare_export(tmp_path)
+    for gate in receipt.REQUIRED_GATES:
+        receipt.record(tmp_path, gate, receipt.PASS)
+    return tmp_path / "Tax_Return_2025_Filing_Package.pdf"
+
+
+def test_pdf_writes_the_checked_return_and_orders_form_1040_lines(tmp_path):
+    path = _pdf_workspace(tmp_path)
+    out = _package(tmp_path, "--pdf")
+    assert out.returncode == 0, out.stderr
+    if sys.platform != "win32":
+        assert path.stat().st_mode & 0o777 == 0o600
+    pages, metadata = _package_pdf_pages(path)
+    digest = sha256((tmp_path / "result.json").read_bytes()).hexdigest()
+    assert metadata["Keywords"] == f"result.json sha256 {digest}; validated"
+    assert metadata["Author"] == metadata["Creator"] == "tax-prep-skills"
+    assert "NOT an e-file artifact" in pages[0]
+    assert "Synthetic limitation." in pages[0]
+    assert "Attachment checklist" in pages[0] and "Sign and date Form 1040" in pages[0]
+    assert pages[1].startswith("Part 2. Form workpapers\nForm 1040")
+    assert pages[1].index("Line 9") < pages[1].index("Line 11") < pages[1].index("Supporting detail")
+    assert "Line 13b" not in pages[1]
+    schedule_d_labels = " ".join(pages[2].replace("$250.00", "").split())
+    assert "internal name — place per the Schedule D instructions" in schedule_d_labels
+    assert "Line 1c" not in pages[2]
+
+
+def test_pdf_can_write_to_a_custom_workspace_path_and_repeat_identically(tmp_path):
+    default_path = _pdf_workspace(tmp_path)
+    custom_path = tmp_path / "custom.pdf"
+    first = _package(tmp_path, "--pdf", "--out", custom_path.name)
+    assert first.returncode == 0, first.stderr
+    second = _package(tmp_path, "--pdf")
+    assert second.returncode == 0, second.stderr
+    assert default_path.read_bytes() == custom_path.read_bytes()
+
+
+@pytest.mark.parametrize("output", ["../outside.pdf", "result.json"])
+def test_pdf_rejects_unsafe_output_paths(tmp_path, output):
+    _pdf_workspace(tmp_path)
+    result = (tmp_path / "result.json").read_bytes()
+    out = _package(tmp_path, "--pdf", "--out", output)
+    assert out.returncode == 1
+    assert (tmp_path / "result.json").read_bytes() == result
+    assert not list(tmp_path.glob("*.pdf"))
+    assert not (tmp_path.parent / "outside.pdf").exists()
+
+
+@pytest.mark.parametrize("stale", [True, False])
+def test_pdf_refuses_stale_receipt_and_marks_explicit_drafts(tmp_path, stale):
+    path = _pdf_workspace(tmp_path)
+    if stale:
+        p = tmp_path / "result.json"
+        result = json.loads(p.read_bytes())
+        result["form_1040"]["line_9_total_income"] += 0.01
+        p.write_text(json.dumps(result))
+        final = _package(tmp_path, "--pdf")
+        assert final.returncode == 2 and "REFUSED" in final.stderr
+        assert not path.exists()
+    draft = _package(tmp_path, "--pdf", "--draft")
+    assert draft.returncode == 0, draft.stderr
+    pages, metadata = _package_pdf_pages(path)
+    assert "NOT VALIDATED" in pages[0]
+    digest = sha256((tmp_path / "result.json").read_bytes()).hexdigest()
+    assert metadata["Keywords"] == f"result.json sha256 {digest}; draft"
+
+
+def test_pdf_refuses_nonfinite_supporting_figures_in_a_draft(tmp_path):
+    path = _pdf_workspace(tmp_path)
+    result = json.loads((tmp_path / "result.json").read_bytes())
+    result["form_1040"]["unrelated_workpaper_amount"] = float("nan")
+    (tmp_path / "result.json").write_text(json.dumps(result))
+    out = _package(tmp_path, "--pdf", "--draft")
+    assert out.returncode == 1 and "not a finite number" in out.stderr
+    assert not path.exists()
+
+
+def test_pdf_state_labels_and_nested_numbering(tmp_path):
+    result = _result(
+        california_540={"ca_total_tax": 800, "line_64": 800, "schedule_p": {"line_22": 0}},
+        new_york_it201={
+            "line_46_total_state_tax": 4200,
+            "line_58_total_city_and_yonkers": 160,
+            "yonkers": {"line_56_yonkers_nonresident_earnings_tax": 160, "note": "City note."},
+            "refundable_credits_and_payments": {"line_72_state_withholding": 120},
+        },
+    )
+    path = tmp_path / "package.pdf"
+    FP.render_pdf(result, path, checked=receipt.VerifyReport(True, []), result_sha256="a" * 64)
+    pages, _ = _package_pdf_pages(path)
+    ca_page = next(page for page in pages if page.startswith("California Form 540"))
+    ny_page = next(page for page in pages if page.startswith("New York Form IT-201"))
+    assert "California Form 540 instructions for line placement" in ca_page
+    assert "Line 64" not in ca_page and "Line 22" not in ca_page
+    assert "Ca total tax" in ca_page and "$800.00" in ca_page
+    assert ny_page.index("Line 56") < ny_page.index("Line 58") < ny_page.index("Line 72")
+    assert ny_page.index("Line 72") < ny_page.index("Supporting detail") < ny_page.index("City note")
+
+
+def test_pdf_derived_schedule_rows_and_year_caveats(tmp_path):
+    form = {"line_9_total_income": 50000, "line_13a_qbi_deduction": 600,
+            "line_8_schedule1_other": 3000, "line_10_adjustments": 215,
+            "line_17_schedule2_part1": 400, "line_23_other_taxes": 430, "line_20_schedule3_line8": 100,
+            "schedule_3_line_11_excess_ss": 250, "line_31_schedule3_part2": 250,
+            "line_2b_taxable_interest": 2000, "line_3b_ordinary_dividends": 500, "line_28_refundable_actc": 135}
+    result = _result(
+        meta={"tax_year": 2024, "limitations": ["Synthetic limitation."]},
+        form_1040=form, schedule_c={"line_31_net": 3000, "se_tax": 430},
+        form_6251={"amt": 400}, form_8863={"nonrefundable_credit_schedule3_line3": 100},
+        interest_detail={"items": [{"payer": "Example Bank", "amount": 2000}]},
+        dividend_detail={"items": [{"payer": "Example Fund", "ordinary_dividends": 500}]},
+    )
+    path = tmp_path / "package.pdf"
+    FP.render_pdf(result, path, checked=receipt.VerifyReport(True, []), result_sha256="a" * 64)
+    pages, _ = _package_pdf_pages(path)
+    forms = {page.splitlines()[0]: page for page in pages}
+    assert "Line 13 — qbi deduction" in pages[1] and "Line 13a" not in pages[1]
+    assert "Line 3 — schedule c profit or loss" in forms[FP._SCHEDULE_1]
+    assert "Line 2 — alternative minimum tax $400.00" in forms["Schedule 2 (Additional Taxes)"]
+    assert "Line 3 — education credits $100.00" in forms["Schedule 3 (Additional Credits and Payments)"]
+    assert "Line 11 — excess social security withholding $250.00" in forms["Schedule 3 (Additional Credits and Payments)"]
+    schedule_b = next(page for title, page in forms.items() if title.startswith("Schedule B "))
+    assert "Example Bank" in schedule_b and "Example Fund" in schedule_b
+    assert "Line 12 — self employment tax $430.00" in forms["Schedule SE (Self-Employment Tax)"]
+    assert "Line 27 — additional child tax credit" in forms["Schedule 8812 (Credits for Qualifying Children)"]
+
+
+def test_pdf_shows_new_deduction_labels_and_charitable_detail(tmp_path):
+    result = _result(
+        meta={"tax_year": 2026, "limitations": ["Synthetic limitation."]},
+        form_1040={
+            "line_9_total_income": 50000, "line_13c_charitable_non_itemizer": 150,
+            "line_13b_schedule_1a_deductions": 200, "line_13a_qbi_deduction": 350,
+        },
+        charitable_non_itemizer={"eligible_cash_contributions": 150},
+        schedule_1a={"overtime": {"allowed": 200}},
+    )
+    path = tmp_path / "package.pdf"
+    FP.render_pdf(result, path, checked=receipt.VerifyReport(True, []), result_sha256="a" * 64)
+    pages, _ = _package_pdf_pages(path)
+    page = pages[1]
+    assert page.index("Line 13a") < page.index("Line 13b") < page.index("Line 13c")
+    assert "Eligible cash contributions $150.00" in page
+
+
+def test_pdf_transfer_mapping_has_one_row_per_assembly_entry(tmp_path, monkeypatch):
+    result = _result(
+        schedule_c={"line_31_net": 1200},
+        form_6251={"amt": 90},
+        california_540={"ca_total_tax": 800},
+    )
+    order = FP.assembly_order(result)
+    order.append({"key": "future_federal_form", "title": "New federal form", "sequence": "999"})
+    monkeypatch.setattr(FP, "assembly_order", lambda *args, **kwargs: order)
+    rows = FP._transfer_rows(order)
+    assert [title for title, _ in rows] == [entry["title"] for entry in order]
+    assert rows[-1] == ("New federal form", "Enter per the form's instructions.")
+    assert ("California Form 540", "California return / Resident income tax") in rows
+
+    path = tmp_path / "package.pdf"
+    FP.render_pdf(result, path, checked=receipt.VerifyReport(True, []), result_sha256="a" * 64)
+    pages, _ = _package_pdf_pages(path)
+    _, transfer, sign_and_file = pages[-3:]
+    assert transfer.startswith("Part 3. Transfer mapping")
+    assert "Typical software section" in transfer
+    assert transfer.count("Form 1040") == 1
+    assert "New federal form Enter per the form's instructions." in transfer
+    assert "California return / Resident income tax" in transfer
+    for vendor in ("TurboTax", "FreeTaxUSA", "H&R Block", "TaxAct"):
+        assert vendor.lower() not in transfer.lower()
+    assert sign_and_file.startswith("Part 4. Sign and file")
+
+
+@pytest.mark.parametrize("sections", [
+    {},
+    {"interest_detail": {"foreign_accounts_yes": True}},
+    {"fbar_fincen_114": {"accounts": [{"max": 1}]}},
+])
+def test_pdf_sign_and_file_reuses_checklist_sentences_verbatim(tmp_path, sections):
+    result = _result(california_540={"ca_total_tax": 800}, **sections)
+    checklist = FP.attachment_checklist(result)
+    separate_envelope = next(item for item in checklist if "OWN envelope" in item)
+    assert "California Form 540" in separate_envelope
+    fbar = checklist[-1]
+    assert "FBAR" in fbar
+    path = tmp_path / "package.pdf"
+    FP.render_pdf(result, path, checked=receipt.VerifyReport(True, []), result_sha256="a" * 64)
+    pages, _ = _package_pdf_pages(path)
+    last_page = " ".join(pages[-1].split())
+    for line in (checklist[0], separate_envelope, fbar):
+        assert line in last_page
+    assert "assemble the federal attachments in the sequence shown in Part 1" in last_page
+    assert "Confirm the current IRS mailing address on irs.gov" in last_page
+    assert "whether you are enclosing a payment" in last_page
+    assert "IRS Free File" in last_page and "Use Part 3" in last_page
+
+
 def test_cli_json_and_markdown(tmp_path):
     """`--draft`, because V8 refuses an unvalidated package: this workspace has
     no receipt, so the shape assertions run on the draft the escape hatch
@@ -1203,6 +1415,10 @@ def test_validated_package_shows_reviewed_source_dispositions(tmp_path):
     assert package.returncode == 0, package.stderr
     assert "Document #1 was an exact copy of retained document #2." in package.stdout
     assert "NOT FULLY VERIFIED" not in package.stdout
+    pdf = _package(tmp_path, "--pdf", "--out", "package.pdf")
+    assert pdf.returncode == 0, pdf.stderr
+    pages, _ = _package_pdf_pages(tmp_path / "package.pdf")
+    assert "Document #1 was an exact copy of retained document #2." in "\n".join(pages)
 
 
 def test_a_package_needs_the_derived_lines_gate_too(tmp_path):
@@ -1240,6 +1456,11 @@ def test_a_gate_with_no_verdict_stamps_the_package_but_does_not_refuse_it(tmp_pa
     assert "return_builder" in out.stdout
     # ...and NOT the draft banner: the package does describe this workspace.
     assert "NOT VALIDATED" not in out.stdout
+    pdf = _package(tmp_path, "--pdf", "--out", "package.pdf")
+    assert pdf.returncode == 0, pdf.stderr
+    pages, _ = _package_pdf_pages(tmp_path / "package.pdf")
+    assert "NOT FULLY VERIFIED" in pages[0] and "return_builder" in pages[0]
+    assert "NOT VALIDATED" not in pages[0]
 
 
 def test_a_document_that_arrives_after_the_tie_out_refuses_the_package(tmp_path):
@@ -1397,9 +1618,111 @@ _LAW_2025 = {"tax_year": 2025, "federal": {
     "additional_medicare_tax": {"rate": 0.009, "threshold": {"single": 200000, "mfj": 250000, "mfs": 125000}}}}
 
 
-def _inputs(form, profile=None, status="MFJ", **sections):
+def _inputs(form, profile=None, status="MFJ", *, law=_LAW_2025, **sections):
     result = {"meta": {"tax_year": 2025, "filing_status": status}, "form_1040": form, **sections}
-    return material_evidence._required_filing_inputs(result, profile or {"filing_status": status}, _LAW_2025)
+    return material_evidence._required_filing_inputs(result, profile or {"filing_status": status}, law)
+
+
+_CA_CREDIT_ITEM = "input.ca_family_credits"
+_FTB_3514 = "https://www.ftb.ca.gov/forms/2025/2025-3514-booklet.html"
+_CA_CREDIT_LIMITS = {"income_limit": 32901, "investment_income_limit": 4814}
+_CA_CREDIT_LAW = {**_LAW_2025, "state": {"code": "CA", "type": "graduated_income",
+                                       "caleitc": _CA_CREDIT_LIMITS}}
+
+
+@pytest.mark.parametrize("section", ["california_540", "california_540nr"])
+@pytest.mark.parametrize("agi,ordinary_dividends,required", [
+    (32900, 0, True),   # FTB 3514 TY2025 Step 1 requires AGI less than $32,901.
+    (32901, 0, False),
+    (30000, 1814, True),  # Worksheet 1 lines 1+3 exceed $4,814 only with the extra dollar.
+    (30000, 1815, False),
+    # The FTB lets a filer round to whole dollars, so cents alone never rule out.
+    (30000, 1814.99, True),
+])
+def test_ca_family_credit_screen_uses_fetched_agi_and_investment_boundaries(
+    section, agi, ordinary_dividends, required,
+):
+    form = {"line_11_agi": agi, "line_2a_tax_exempt_interest": 1000,
+            "line_2b_taxable_interest": 2000, "line_3b_ordinary_dividends": ordinary_dividends}
+    profile = {"filing_status": "Single", "flags": {"may_qualify_for_eic": False}}
+    inputs = _inputs(form, profile, "Single", law=_CA_CREDIT_LAW,
+                     **{section: {"computed_tax_year": 2025}})
+    assert inputs.get(_CA_CREDIT_ITEM) is (False if required else None)
+
+
+def test_a_return_without_a_california_section_needs_no_ftb_3514_outcome():
+    assert _CA_CREDIT_ITEM not in _inputs({"line_11_agi": 20000}, law=_CA_CREDIT_LAW)
+
+
+@pytest.mark.parametrize("limit", sorted(_CA_CREDIT_LIMITS))
+@pytest.mark.parametrize("bad", [None, "32901", float("nan"), float("inf"), False, 0])
+def test_an_unusable_ca_family_credit_limit_keeps_review_open(limit, bad):
+    """Either usable limit would rule this return out, so only the guard keeps it."""
+    law = {**_CA_CREDIT_LAW, "state": {**_CA_CREDIT_LAW["state"], "caleitc": {
+        **_CA_CREDIT_LIMITS, limit: bad}}}
+    form = {"line_11_agi": 200000, "line_2b_taxable_interest": 10000}
+    assert _inputs(form, law=law, california_540={"computed_tax_year": 2025})[_CA_CREDIT_ITEM] is False
+
+
+@pytest.mark.parametrize("bad", [None, "30000", float("nan"), float("inf"), False])
+def test_unusable_agi_cannot_rule_out_the_ca_family_credits(bad):
+    form = {"line_11_agi": bad, "line_2b_taxable_interest": 10000}
+    assert _inputs(form, law=_CA_CREDIT_LAW, california_540={"computed_tax_year": 2025})[
+        _CA_CREDIT_ITEM] is False
+
+
+@pytest.mark.parametrize("bad", [-1000, "1000", float("inf"), True])
+def test_an_unusable_investment_line_cannot_rule_out_the_ca_family_credits(bad):
+    """Without the guard, -1000 + 6000 or True + 6000 clears $4,814 and an infinity always does."""
+    form = {"line_11_agi": 20000, "line_2a_tax_exempt_interest": bad, "line_2b_taxable_interest": 6000}
+    assert _inputs(form, law=_CA_CREDIT_LAW, california_540={"computed_tax_year": 2025})[
+        _CA_CREDIT_ITEM] is False
+
+
+@pytest.mark.parametrize("law_year,code", [(2024, "CA"), (2025, "NY")])
+def test_limits_for_another_year_or_state_cannot_rule_out_the_ca_family_credits(law_year, code):
+    law = {**_CA_CREDIT_LAW, "tax_year": law_year, "state": {**_CA_CREDIT_LAW["state"], "code": code}}
+    assert _inputs({"line_11_agi": 200000}, law=law, california_540={"computed_tax_year": 2025})[
+        _CA_CREDIT_ITEM] is False
+
+
+def test_present_ca_family_credit_limits_need_covered_year_provenance():
+    from agents.lib.tax_computations.federal.applicable_law import filing_issues
+
+    result = {"meta": {"tax_year": 2025, "filing_status": "Single"},
+              "california_540": {"ca_standard_deduction": 5706}}
+    law = {**_CA_CREDIT_LAW, "_sources": {"state.CA": _FTB_3514}}
+    issues = filing_issues(result, {"tax_year": 2025, "filing_status": "Single"}, law)
+    assert {f"state.caleitc.{key}: record covered-year live source provenance."
+            for key in _CA_CREDIT_LIMITS} <= set(issues)
+
+
+@pytest.mark.parametrize("section,line", [("california_540", "line_75"), ("california_540nr", "line_86")])
+def test_a_claimed_ca_family_credit_needs_both_covered_year_limits(section, line):
+    """Missing limits cannot refuse a claim, so the claim must wait for them."""
+    from agents.lib.tax_computations.federal.applicable_law import filing_issues
+
+    result = {"meta": {"tax_year": 2025, "filing_status": "Single"},
+              "california_540": {"ca_standard_deduction": 5706}}
+    result[section] = {**result.get(section, {}), "computed_tax_year": 2025, line: 300}
+    law = {**_LAW_2025, "state": {"code": "CA", "type": "graduated_income"}}
+    missing = {f"state.caleitc.{key}: required covered-year figure is missing." for key in _CA_CREDIT_LIMITS}
+    assert missing <= set(filing_issues(result, {"tax_year": 2025, "filing_status": "Single"}, law))
+    result[section][line] = 0
+    assert not missing & set(filing_issues(result, {"tax_year": 2025, "filing_status": "Single"}, law))
+
+
+@pytest.mark.parametrize("status,key", [("Single", "single"), ("MFJ", "mfj"), ("MFS", "single"),
+                                        ("HOH", "hoh"), ("QSS", "mfj")])
+def test_a_ca_itemizer_needs_the_phaseout_for_its_own_filing_status(status, key):
+    from agents.lib.tax_computations.federal.applicable_law import filing_issues
+
+    result = {"meta": {"tax_year": 2025, "filing_status": status},
+              "california_540": {"ca_standard_deduction": 5706},
+              "schedule_ca_itemized": {"use_itemized": True}}
+    issues = filing_issues(result, {"tax_year": 2025, "filing_status": status}, _CA_CREDIT_LAW)
+    assert f"state.itemized_phaseout.{key}: required covered-year figure is missing." in issues
+    assert not [issue for issue in issues if issue.startswith("state.itemized_phaseout.") and key not in issue]
 
 
 @pytest.mark.parametrize("category", ["unrecaptured_section_1250_gain", "collectibles_gain_distributions",
@@ -1437,6 +1760,56 @@ def test_niit_and_additional_medicare_ask_for_the_other_tax_review(form, require
     assert ("input.other_taxes" in items) is required
     if required:
         assert items["input.other_taxes"] is True  # not_applicable is refused
+
+
+def test_taxable_qtp_earnings_require_form_5329_review_even_at_zero_line23():
+    from tests.test_tie_out import _qtp_case
+
+    # 5000 is within the 5200 of AQEE, so nothing is taxable; 9000 to a
+    # recipient who files separately is taxable on their return, not here.
+    for gross, on_return in [(5000, True), (9000, False)]:
+        _, result = _qtp_case(gross=gross, on_return=on_return)
+        assert "input.other_taxes" not in _inputs({}, form_8863=result["form_8863"])
+    form = {"line_23_other_taxes": 0}
+    # Pub 970 Example 1: 17.92 is taxable only because of the scholarship,
+    # so the additional tax is 0, but Form 5329 Part II is still filed.
+    _, excepted = _qtp_case()
+    assert _inputs(form, form_8863=excepted["form_8863"])["input.other_taxes"] is True
+    _, over = _qtp_case(gross=9000)
+    assert _inputs(form, form_8863=over["form_8863"])["input.other_taxes"] is True
+    items = {**_deduction(), "input.other_taxes": {
+        "label": "Form 5329 Part II", "outcome": "not_applicable", "names": list(_ALL)}}
+    captured = _captured(form, items, sections={"form_8863": over["form_8863"]})
+    assert any("other-tax worksheets" in issue and "applicable amount" in issue
+               for issue in material_evidence.filing_input_issues(captured))
+
+
+def test_qtp_earnings_keep_schedule1_and_a_creditless_8863_leaves_the_package():
+    from tests.test_tie_out import _qtp_case
+
+    ledger, qtp = _qtp_case()
+    result = _result(form_8863=qtp["form_8863"])
+    result["meta"]["tax_year"] = 2025
+    result["form_1040"]["line_8_schedule1_other"] = 0
+    result["schedule_1_other_income"] = {"remaining_income": -17.92, "remaining_income_confirmed": True,
+                                         "qtp_earnings_excluded_from_remaining": True}
+    result["schedule_1_other_income"] = tie_out.derive_schedule1_other_workpaper(ledger, result, {})
+    keys = {item["key"] for item in FP.assembly_order(result)}
+    assert "schedule_1_other_income" in keys
+    assert "form_8863" not in keys
+    result["form_8863"]["refundable_aotc_line29"] = 1000
+    assert "form_8863" in {item["key"] for item in FP.assembly_order(result)}
+    # Any sign of a claimed credit keeps the form: the verified tentative
+    # amounts, or Form 1040 line 29 even when the section omits its copy.
+    result["form_8863"]["refundable_aotc_line29"] = 0
+    result["form_8863"]["llc_tentative"] = 800
+    assert "form_8863" in {item["key"] for item in FP.assembly_order(result)}
+    result["form_8863"]["llc_tentative"] = 0
+    result["form_1040"]["line_29_refundable_aotc"] = 1000
+    assert "form_8863" in {item["key"] for item in FP.assembly_order(result)}
+    result["form_8863"].update(students=None, magi=100000)
+    with pytest.raises(FP.FilingPackageError, match="form_8863.students must be a list"):
+        FP.assembly_order(result)
 
 
 def test_box_5_wage_evidence_reaches_the_material_and_law_checks():
@@ -1673,6 +2046,51 @@ _ALL = ["result.json", "taxpayer_profile.json", "tax_law_2025.json"]
 def _deduction(**extra):
     return {"input.deduction_election": {"label": "Form 1040 line 12 deduction election", "outcome": "reviewed",
                                          "deduction_method": "standard", "names": list(_ALL), **extra}}
+
+
+@pytest.mark.parametrize("section,line", [("california_540", "line_75"),
+                                         ("california_540nr", "line_87")])
+@pytest.mark.parametrize("agi,amount,outcome,message", [
+    (32900, 0, None, "Open material item: FTB 3514"),
+    (32901, 0, None, None),
+    (40000, 300, "reviewed", "covered-year limits rule out"),
+    (30000, 300, "computed", "Record the FTB 3514 outcome as reviewed"),
+    (30000, 300, "not_applicable", "still reports an applicable amount"),
+    (30000, 0, "reviewed", None),
+    (30000, 300, "reviewed", None),
+])
+def test_ca_family_credit_outcome_controls_filing(section, line, agi, amount, outcome, message):
+    items = _deduction()
+    if outcome is not None:
+        items[_CA_CREDIT_ITEM] = {"label": "FTB 3514", "outcome": outcome,
+                                  "names": [*_ALL, "reviews/worksheet.json"]}
+    captured = _captured({"line_11_agi": agi, "line_12_standard_deduction": 30000}, items,
+                         sections={section: {"computed_tax_year": 2025, line: amount}},
+                         law_data=_CA_CREDIT_LAW)
+    issues = [issue for issue in material_evidence.filing_input_issues(captured) if "FTB 3514" in issue]
+    if message is None:
+        assert not issues
+    else:
+        assert any(message in issue for issue in issues)
+
+
+@pytest.mark.parametrize("variant,section,line", [("540", "california_540", "line_76"),
+                                                ("540NR", "california_540nr", "line_86")])
+def test_ca_family_credit_claim_lists_ftb_3514_attachment(variant, section, line):
+    computed = {"ca_standard_deduction": 5706} if variant == "540" else {
+        "allocation_review_current": True}
+    result = {"meta": {"tax_year": 2025, "ca_return_type": variant},
+              section: {"computed_tax_year": 2025, "ca_amount_owed": 0, line: 300, **computed}}
+    assert any("attach the completed FTB 3514" in item for item in FP.attachment_checklist(result))
+    result[section][line] = 0
+    assert not any("FTB 3514" in item for item in FP.attachment_checklist(result))
+
+
+def test_the_ftb_3514_outcome_cannot_be_recorded_as_computed(tmp_path):
+    """Nothing in the engine computes these credits."""
+    with pytest.raises(material_evidence.MaterialEvidenceError, match="record the FTB 3514 outcome as reviewed"):
+        material_evidence.record(tmp_path, _CA_CREDIT_ITEM, "FTB 3514", "computed", ["result.json"])
+    assert not (tmp_path / material_evidence.FILENAME).exists()
 
 
 _GIFT_REVIEW = "input.charitable_substantiation"

@@ -40,12 +40,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from agents.lib.rollover import RolloverError, _validate_subpath  # noqa: E402
 from agents.lib.secure_fs import atomic_write, is_reparse_point, redact  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
+    SourceInventory,
     WorkspaceError,
     abandoned_run,
     add_workspace_argument,
     clear_abandoned_run,
     hold_workspace,
     resolve_workspace,
+    source_display_name,
+    source_inventory,
 )
 
 
@@ -191,12 +194,8 @@ def _tax_year(workspace: Path) -> "int | None":
     return _read("result.json", "meta") or _read("taxpayer_profile.json", "root")
 
 
-def _documents(workspace: Path) -> "list[str]":
-    """Every source document, by the same rule the tie-out gate's coverage check
-    uses — so the two agree on what a document is, and a file that gate counts
-    cannot be one this receipt ignores. Names as that gate lists them."""
-    from agents.lib.tie_out import list_document_files
-    return list(list_document_files(workspace))
+def _documents(workspace: Path, inventory: SourceInventory | None = None) -> "list[str]":
+    return (inventory if inventory is not None else source_inventory(workspace)).documents
 
 
 def _entry_key(relname: str) -> str:
@@ -246,7 +245,8 @@ _INPUTS = {
 
 
 def gate_inputs(workspace: Path, gate: str, *,
-                contents: "dict[str, bytes | None] | None" = None) -> dict:
+                contents: "dict[str, bytes | None] | None" = None,
+                inventory: SourceInventory | None = None) -> dict:
     """{key: {name, digest}} for every file `gate` reads.
 
     A file that is absent is simply not in the map, and `verify` re-derives the
@@ -272,9 +272,17 @@ def gate_inputs(workspace: Path, gate: str, *,
         year = _tax_year(workspace)
         if year is not None:
             names.append(f"tax_law_{year}.json")
-    if reads.documents:
-        names.extend(_documents(workspace))
     found = {}
+    if reads.documents:
+        snapshot = inventory if inventory is not None else source_inventory(workspace)
+        names.extend(_documents(workspace, snapshot))
+        # Invalidate an earlier pass when a refused entry appears without
+        # opening the entry or recording an identifier in its name.
+        for entry in snapshot.refused:
+            found[_entry_key(f":refused:{entry.file}")] = {
+                "name": f"Refused source entry {source_display_name(entry.file)}",
+                "digest": _sha256(entry.reason.encode()),
+            }
     for name in names:
         if name in contents:
             raw = contents[name]

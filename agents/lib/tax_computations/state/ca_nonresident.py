@@ -12,6 +12,10 @@ import math
 import re
 
 from agents.lib.tax_computations._shared import _normalize_filing_status
+from agents.lib.tax_computations.state.registry import format_form_years, reviewed_form_years
+
+
+_CA_540NR_REVIEWED_YEARS = reviewed_form_years("california_540nr")
 
 
 CA_NR_INCOME_LINES = (
@@ -41,7 +45,7 @@ _SCOPE_FACTS = (
 CA_NR_COMPONENT_LINES = (12, 41, 50, 51, 52, 53, 61, 73, 81, 82, 83, 84, 85, 86, 87,
                          91, 102, 120, 122, 123)
 CA_NR_NOTE = (
-    "Form540NR: reviewed TY2025 part-year return using actual source allocations, "
+    f"Form540NR: reviewed {format_form_years(_CA_540NR_REVIEWED_YEARS)} part-year return using actual source allocations, "
     "separate worldwide/California tax and AMT worksheets, and input-bound review. "
     "Residency, stock/business/capital-loss sourcing, conformity, deductions and credit "
     "eligibility require reviewed worksheets. Other-state returns, mixed joint periods, "
@@ -91,7 +95,7 @@ def _status(value):
 
 
 def _year(value):
-    if type(value) is not int or value != 2025:
+    if type(value) is not int or value not in _CA_540NR_REVIEWED_YEARS:
         raise ValueError("Form540NR has only been reviewed for TY2025")
     return value
 

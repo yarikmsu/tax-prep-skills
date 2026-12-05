@@ -277,6 +277,53 @@ def test_wa_harvest_missing_or_unverified_inputs_visibly_degrade(problem):
     assert report.state_excise_note in lh.render_markdown(report)
 
 
+def test_wa_harvest_refuses_a_holding_period_carried_between_planned_sales():
+    from agents.lib import loss_harvest as lh
+    build, _, _, _, h = harvest_case()
+    # LT's sale meets the shares bought for NEW, so its loss and holding
+    # period move into NEW, which WA would then price as long-term.
+    h['lots'].append(dict(h['lots'][0], id='NEW', acquired='2025-12-01', cost_basis=1100))
+    h['recent_transactions'] = [dict(ticker='ABC', account='Taxable', date='2025-12-01',
+                                     kind='buy', quantity=100)]
+    h['wa_harvest']['taxable_lots'] = dict(NEW=True)
+    report = build()
+    assert next(lot for lot in report.lots if lot.id == 'NEW').basis_received == 10000
+    assert report.state_savings == 0 and report.state_excise_unpriced
+    assert 'holding periods carried between planned sales' in report.state_excise_note
+    assert report.state_excise_note in lh.render_markdown(report)
+
+
+def test_wa_harvest_refuses_when_another_order_moves_long_term_loss_off_a_lot():
+    from agents.lib import loss_harvest as lh
+    build, _, _, _, h = harvest_case()
+    # W is sold first. Matched to Y's CCC shares, its loss moves into Y and the
+    # IRA buy then blocks Y, leaving X's $900 long-term. Matched to the IRA
+    # buy instead, it is lost there and X's loss moves into Y, so X carries
+    # none: WA would price $900 on X that the other order does not.
+    def lot(lot_id, ticker, acquired, loss, account):
+        return dict(id=lot_id, ticker=ticker, account=account, acquired=acquired, quantity=5,
+                    cost_basis=500 + loss, current_value=500, tax_advantaged=False)
+    h['lots'] = [lot('W', 'AAA', '2023-01-01', 1000, 'Taxable'),
+                 lot('X', 'BBB', '2023-01-01', 900, 'Taxable'),
+                 lot('Y', 'CCC', '2025-12-13', 100, 'Other')]
+    h['recent_transactions'] = [
+        dict(ticker='CCC', account='Other', date='2025-12-13', kind='buy', quantity=5),
+        dict(ticker='AAA', account='IRA', date='2025-12-13', kind='buy', quantity=5,
+             account_type='ira', owner_is_taxpayer=True)]
+    h['transaction_coverage']['accounts'] = ['Taxable', 'Other', 'IRA']
+    h['wash_sale_classifications'] = [
+        dict(ticker='AAA', other_ticker='CCC', classification='identical'),
+        dict(ticker='BBB', other_ticker='CCC', classification='identical'),
+        dict(ticker='AAA', other_ticker='BBB', classification='not_identical')]
+    h['planned_sales'] = ['W', 'X', 'Y']
+    h['wa_harvest']['taxable_lots'] = dict(X=True)
+    report = build()
+    assert report.lt_loss_harvested == 900
+    assert report.state_savings == 0 and report.state_excise_unpriced
+    assert 'another order the file leaves open' in report.state_excise_note
+    assert report.state_excise_note in lh.render_markdown(report)
+
+
 def test_crypto_wa_domicile_workpaper_includes_signed_lt_only():
     from agents.lib import crypto_importer as ci
     # LT capital gain and loss already federally included; ST and staking excluded.

@@ -95,7 +95,10 @@ SENSITIVE_SKILL_SECURITY_CALLS = {
     ),
     "tax-generate": (
         "-m agents.lib.secure_fs Tax_Return_*_Summary.pdf",
-        "-m agents.lib.secure_fs Tax_Return_{year}_Filing_Package.pdf",
+        # The renderer publishes the package through secure_fs.atomic_path.
+        # test_pdf_writes_the_checked_return_and_orders_form_1040_lines
+        # checks the owner-only mode on the published PDF.
+        "-m agents.lib.filing_package --result result.json --pdf",
     ),
     "tax-review": (
         "-m agents.lib.secure_fs answers.md",
@@ -248,34 +251,16 @@ class _FakeCompletedProcess:
     SENSITIVE_SKILL_SECURITY_CALLS.items(),
 )
 def test_sensitive_skill_writes_use_cross_platform_security(skill_name, required_calls):
-    """A documented direct write must not regress to a POSIX-only chmod that
-    leaves an inherited Windows DACL readable by other local identities."""
+    """A documented write must reach the secure helper or an engine-owned
+    writer through the workspace interpreter."""
     skill_dir = Path(REPO_ROOT, ".agents", "skills", skill_name)
     text = "\n".join(d.read_text(encoding="utf-8") for d in _skill_documents(skill_dir))
     launcher = "sh agents/lib/run.sh"
     for required_call in required_calls:
-        if required_call.startswith("-m agents.lib.secure_fs"):
-            assert f"{launcher} {required_call}" in text, (
-                f"{skill_name} does not route {required_call} through the "
-                f"launcher — a bare interpreter there runs the HOST python on "
-                f"a Windows venv and leaves the path world-listable")
-            continue
-        # Every pin is checked to route through the LAUNCHER, not merely to
-        # name the module. Narrowing them to `-m agents.lib.secure_fs` alone
-        # made this module — which exists to pin the Windows-safe securing path
-        # — unable to tell `sh agents/lib/run.sh -m …` from a bare
-        # `python3 -m …`, which is the regression it is here to catch. The
-        # interpreter half is also covered by
-        # test_preflight.py::test_no_skill_names_an_interpreter_itself; this is
-        # the per-call half, and neither alone is the invariant.
-        #
-        # The pins themselves start at `-m agents.lib.secure_fs`, deliberately
-        # excluding whatever precedes it: the skills name `sh agents/lib/run.sh`
-        # and the launcher resolves the interpreter one layer down, as
-        # `${TAXPY:-python3}`, so a Windows venv's `python.exe` is reached.
-        # Pinning a literal interpreter here made every invocation-form change
-        # break twenty assertions about permissions, which are not what changed.
-        assert required_call in text, f"{skill_name} does not secure {required_call}"
+        # The launcher selects the workspace interpreter on Windows too.
+        # Pins that start with mkdir or xargs already include the launcher.
+        command = f"{launcher} {required_call}" if required_call.startswith("-m ") else required_call
+        assert command in text, f"{skill_name} does not secure its output through {command}"
 
 
 def test_every_tax_skill_is_classified_as_writing_or_not_writing_pii():

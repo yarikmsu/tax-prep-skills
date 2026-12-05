@@ -163,6 +163,7 @@ SKILL_MODULES = (
     ("agents.lib.receipt", "the validation receipt /tax-generate refuses a "
                            "stale filing package on", "verify"),
     ("agents.lib.retirement_dashboard", "/tax-retirement's contribution dashboard", "compute_401k_employee_limit"),
+    ("agents.lib.review_findings", "/tax-review's line-bound findings", "_main"),
     ("agents.lib.rollover", "/tax-rollover's carryforward pull", "_main"),
     ("agents.lib.roth_ladder", "/tax-roth-convert's conversion ladder", "_main"),
     ("agents.lib.roth_plan", "/tax-roth-convert's reviewed multi-year forecasts", "_main"),
