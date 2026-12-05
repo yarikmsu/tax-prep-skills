@@ -94,11 +94,8 @@ SENSITIVE_SKILL_SECURITY_CALLS = {
         "-m agents.lib.secure_fs answers.md || exit 1",
     ),
     "tax-generate": (
-        "-m agents.lib.secure_fs Tax_Return_*_Summary.pdf",
-        # The renderer publishes the package through secure_fs.atomic_path.
-        # test_pdf_writes_the_checked_return_and_orders_form_1040_lines
-        # checks the owner-only mode on the published PDF.
-        "-m agents.lib.filing_package --result result.json --pdf",
+        # The engine secures and publishes both PDFs in one transaction.
+        "-m agents.lib.finalize",
     ),
     "tax-review": (
         "-m agents.lib.secure_fs answers.md",

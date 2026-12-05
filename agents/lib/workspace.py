@@ -287,6 +287,9 @@ ABANDONED_NAME = ".tax-workspace.abandoned"
 # digests of its inputs. Locking them would refuse a person printing last
 # week's summary while a compute ran, which is a gate firing on an operation
 # that cannot go wrong.
+# `finalize` reruns the three gates and publishes the pair of PDFs from one
+# snapshot. It holds the lock across gate writes, rendering, and publication
+# so another pipeline run cannot change what the receipt verifies mid-export.
 #
 # The PLANNING skills are not here for the same reason from the other side:
 # `scenario`, `projection`, `withholding`, `loss_harvest`, `roth_ladder`,
@@ -313,6 +316,7 @@ LOCKED_CLIS = (
     # safe (a workspace reads as LESS validated than it is) and the
     # declaration was still wrong, which is worse than narrow.
     "capabilities",
+    "finalize",
     "archive",
 )
 
@@ -510,10 +514,9 @@ def hold_workspace(workspace, command: str) -> Path:
     anything else; that case is what the STALE reclaim in `workspace_lock`
     exists for, and why the reclaim prints rather than passing silently.
 
-    Called TWICE in one process, the second call refuses against the first —
-    correctly, since the first is still held. Every CLI here runs as its own
-    process; a test driving two `_main`s in one interpreter should use
-    `workspace_lock` directly.
+    The same process can hold the same workspace lock again. The inner hold
+    leaves the lock record untouched, and the outer hold releases it. This
+    lets `finalize` call the three gates in-process under one workspace lock.
     """
     manager = workspace_lock(workspace, command)
     path = manager.__enter__()

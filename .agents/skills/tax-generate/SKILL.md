@@ -10,8 +10,8 @@ Generate a formatted PDF summary of the computed tax return.
 
 ## Usage
 ```
-/tax-generate                   # summary PDF
-/tax-generate --filing-package  # + the F1 filing package (see below)
+/tax-generate                   # publish the summary and filing package
+/tax-generate --filing-package  # also walk through the filing package
 ```
 
 ## Prerequisites
@@ -178,45 +178,36 @@ Before generating the PDF, verify result.json internal consistency:
 
 If any of checks 1-5 fails: print warnings and ask "Proceed with PDF generation anyway, or fix first?" (**Check 6, and THREE checks that open check 4, are hard stops and are never bypassed this way** (Codex round-16 P2 — a later summary line can't quietly override what the detailed bullets above already declared non-bypassable): the cache-vs-taxpayer cross-check, the cache-year cross-check (round 13), and the regime-vs-code validation (round 10) — all three fire BEFORE any state branch is selected and all three are individually marked "excluded from the 'proceed anyway?' prompt" in their own bullets above. Only the rest of check 4's state-CONTENT warnings (missing state return section, etc.) — the parts that run AFTER those three checks pass — follow the "proceed anyway?" prompt.)
 
-### 2. Render the summary PDF
-
-The renderer is TRACKED, tested and shared — `agents/lib/pdf_render.py` (V9).
-There is nothing to write and nothing to check by hand:
+### 2. Publish the validated PDF pair
 
 ```bash
-sh agents/lib/run.sh -m agents.lib.pdf_render --result result.json
+sh agents/lib/run.sh -m agents.lib.finalize
 ```
 
-It reads every value of the return from `result.json`, so the taxpayer's name
-reaches the page as data and never as source. Its one other input is a saved
-year-over-year report, `reviews/yoy_diff_{prior}_to_{year}.md` (`yoy_diff
---save`, AA46): appended as the last section while its title years and every
-current-year dollar headline still match `result.json`, and otherwise named on
-page 1 as left out, so re-run `yoy_diff --save` after the return changes. It renders the
-`meta.limitations` manifest as the page-1 **Scope & Limitations** box before any
-dollar figure, treats a null as ABSENT rather than as a value, skips an optional
-section nobody filled in, keeps the official line numbers in its labels, names
-the toolkit (never an assistant or a vendor) in the PDF metadata, and secures the
-output owner-only.
+Finalization holds the workspace lock while it reruns the capabilities
+(Step 0.7), derived-lines (Step 12.6) and tie-out (Step 12.7) gates from
+`/tax-compute`. It writes the summary with `pdf_render.py` and writes the
+filing package from the same checked `result.json`. Both PDFs record its
+SHA-256 and are secured before publication.
 
-**It marks a page-1 note NOT FULLY VERIFIED** when a gate ran and had no
-verdict to give — Step 12.6 on a return whose Form 1040 lines 1-38 the builder
-does not govern. That return is validated and the package is not a draft; one
-thing on it was checked by nothing, and that sentence belongs beside the
-limitations manifest rather than in a banner that would call a correct return a
-draft. Read it to the user before they file.
+The summary opens with **Scope & Limitations**. It includes a saved
+year-over-year report when its title years and current-year totals match.
+When a saved report is stale, the summary names the omission on page 1.
+Re-run `yoy_diff --save` after the return changes.
 
-**It REFUSES (exit 2) when the validation receipt is stale** — when
-/tax-compute's Step 0.7, Step 12.6 and Step 12.7 gates did not run, did not
-pass, or passed against inputs that have since changed. Re-run `/tax-compute` rather than working
-around it. Open or stale material outcomes also prevent final export. `--draft`
-renders anyway and stamps **NOT VALIDATED** in the page-1 box with each reason,
-including the name of every open item. Never file from a draft.
-Final export also checks the applicable tax-law figures, their primary sources,
-and their covered-year provenance against the same cache used by the gates.
-Resolve any law findings through `/tax-setup` and recompute before final export.
-If the receipt reports a missing intake digest or a changed source, re-parse
-the document before re-running computation.
+**NOT FULLY VERIFIED** means a gate ran without a verdict on this return.
+Read the note to the user and verify the affected figures before filing.
+
+Exit 0 means the pair was published. Exit 2 means validation refused
+publication and existing PDFs were preserved. Review the gate findings
+and any material evidence or tax-law issues. Resolve applicable-law
+findings through `/tax-setup`. Re-parse source documents whose intake
+digest is missing or whose bytes changed, then recompute.
+
+Add `--draft` to publish a pair marked **NOT VALIDATED**. All three gates
+still have to run successfully. The summary includes any remaining filing
+findings on page 1. Never file from a draft. Exit 1 reports an execution
+or write error.
 
 **A workspace that has run an older version of this skill still has a
 `generate_tax_pdf.py` at its root.** It is no longer used. Leave it alone or
@@ -226,13 +217,8 @@ PII gate still blocks it by name.
 
 ### 3. Verify the output
 
-```bash
-ls -la Tax_Return_*_Summary.pdf
-sh agents/lib/run.sh -m agents.lib.secure_fs Tax_Return_*_Summary.pdf
-```
-
-The renderer already secured the file it wrote; the call above is idempotent and
-covers a workspace where the PDF arrived some other way.
+Check both PDF paths reported by the command. Verify page 1 for the
+limitations and validation notices. The engine has already secured both files.
 
 ### 4. Report
 
@@ -243,15 +229,15 @@ Report:
 
 ### 4.5. Filing package mode (`--filing-package`, F1)
 
-When invoked with `--filing-package`, run:
+Use the package already published in Step 2. If the pair has not been
+published in this run, generate it with the same finalization command.
 
 ```bash
-sh agents/lib/run.sh -m agents.lib.filing_package --result result.json --pdf
+sh agents/lib/run.sh -m agents.lib.finalize
 ```
 
-The engine writes `Tax_Return_{year}_Filing_Package.pdf` in the workspace with
-owner-only permissions. It renders all four parts from the result bytes the
-receipt checked. Page 1 carries the Scope & Limitations and e-file notice.
+The engine writes `Tax_Return_{year}_Filing_Package.pdf` alongside the
+summary. Page 1 carries Scope & Limitations and the e-file notice.
 
 1. **Assembly order and attachment checklist.** The engine supplies the
    computed order, checklist and source form reconciliation. Spot-check
@@ -266,18 +252,10 @@ receipt checked. Page 1 carries the Scope & Limitations and e-file notice.
    mailing and applicable state instructions and its FBAR reminder. Confirm
    current mailing addresses before mailing the official forms.
 
-The command refuses with exit 2 when the validation receipt is stale or
-material outcomes are open. Resolve the listed items and re-run
-`/tax-compute` to refresh all three gates. For a draft, add `--draft`.
-The PDF marks it **NOT VALIDATED** on page 1. Never file from a draft.
-
-The summary PDF and filing package are separate artifacts.
-
 ### 5. Summary
 
 Print:
-- PDF generated successfully at {path} (+ the filing package path when
-  `--filing-package` was used)
+- Both published PDF paths
 - {N} pages
 - Sections included: {list of forms/sections in the PDF}
 - Suggested next step: `/tax-verify <software-return.pdf>` to cross-check against tax software

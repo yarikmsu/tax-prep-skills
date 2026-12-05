@@ -2756,7 +2756,7 @@ class TestEngineCheck:
         was real: the check reported OK on a copy missing thirteen of twenty-one.
         """
         checked = {e[0] for e in P.ENGINE_MODULES}
-        for leaf in ("agents.lib.projection", "agents.lib.filing_package",
+        for leaf in ("agents.lib.projection", "agents.lib.filing_package", "agents.lib.finalize",
                      "agents.lib.crypto_importer"):
             assert leaf in checked
 
