@@ -5493,3 +5493,33 @@ and #118's backlog edits left to this record.
   tool shares, filed as AA144 (Schedule C counted twice), AA145 (line 10
   beyond half the SE tax) and AA146 (a loss year's Schedule A), with Q25 on
   whether the ladder should refuse until AA145 ships.
+
+## AA125 — Form 1099-Q coordinated with the education credits, step 1 (#192)
+
+- A return's taxable 529 earnings and its education credit were two hand
+  figures nothing checked against each other. `compute_qtp_coordination` now
+  works each student's Pub 970 chapter 7 worksheet from Form 1099-Q boxes 1, 2,
+  3 and 7, the expenses allocated to the AOTC or LLC lowering the 529's
+  adjusted expenses. The tie-out matches every distribution to one 1099-Q
+  ledger record, carries the taxable earnings on this return into Schedule 1,
+  and recomputes Form 8863's tentative credits and line 29 from
+  `form_8863.students`. Form 5329's review follows taxable earnings on this
+  return; California's FTB 3805P flag, distributions above the gross expenses
+  with earnings here.
+- Seven review rounds and one fix commit. Nothing tied the allocation to the
+  credit claimed, so Pub 970 Example 2's row on the student's own return also
+  gave the student the parents' $2,500 AOTC; `credit_on_return` now says which
+  return claims it. An allocation on a separate return, past the phase-out or
+  above the LLC's $10,000 across the return taxed earnings for no credit, and
+  is refused. Taxable earnings raise AGI, so a Form 8863 MAGI below line 11 is
+  refused whenever any credit shows. Box 7 was never read: a withdrawn excess
+  Coverdell contribution went through at $0 taxable, so the code is required
+  and codes 2, 3, 5 and 6 are refused by name. Form 5329 had followed the
+  over-distribution, which forced the California flag for a tax nobody owed.
+  The classifier never matched the official form, whose title spans three
+  lines, and read Form 1099-QA as a 1099-Q. 92 single-rule mutations each
+  turned a test red.
+- What review left is filed as AA147 (Form 8863 recomputed only beside a 529,
+  and no student identity), AA148 (the attachment checklist), AA149 (a
+  disability distribution on a California return), AA150 (New York's IT-201
+  line 22) and AA151 (no acknowledged path for unsupported uses).
