@@ -68,6 +68,26 @@ derives AGI, taxable income, tax, credit floors, every settlement line and
 stable aliases. Line 72 is derived from the profile's reviewed payment records
 and opening applied overpayment; line 98 is the confirmed forward election.
 
+## Family-credit filing screen
+
+The covered year's FTB 3514 instructions supply `state.caleitc.income_limit`
+and `state.caleitc.investment_income_limit`. The first is the federal AGI at
+which the family credits are ruled out. The second is the investment-income
+amount the filer can reach before the worksheet rules them out. Form 1040
+lines 2a, 2b and 3b, each rounded down to the dollar because the filer may
+round, supply a lower bound on investment income. Use the
+covered-year limits for both Form 540 and Form 540NR. [TY2025 FTB 3514 instructions](https://www.ftb.ca.gov/forms/2025/2025-3514-booklet.html)
+
+When the screen leaves any credit possible, final export requires the
+`input.ca_family_credits` outcome and the reviewed FTB 3514 workpaper.
+The worksheet must consider all three credits, including the Young Child
+Tax Credit's zero-earned-income route. Record a worked zero or an ineligible
+outcome with the evidence. A claimed credit must have a reviewed outcome.
+The filing gate refuses a positive amount on the California credit lines
+when the fetched limits rule it out, and needs both limits, with covered-year
+provenance, before it accepts one. The existing form builders still use
+the separately worked credit amounts for the settlement.
+
 ## State payments and the forward election
 
 `estimated_payments.state` is the one dated state-payment list. Each record

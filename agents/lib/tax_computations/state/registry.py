@@ -159,6 +159,12 @@ BY_CODE: "dict[str, StateSection]" = {s.code: s for s in STATE_SECTIONS if s.var
 BY_SECTION: dict[str, StateSection] = {s.section: s for s in STATE_SECTIONS}
 
 
+CA_FAMILY_CREDIT_LINES = {
+    "540": ("line_75", "line_76", "line_77"),
+    "540NR": ("line_85", "line_86", "line_87"),
+}
+
+
 def reviewed_form_years(section: str) -> frozenset[int]:
     """Return the registry's set for a section that produces a filing form."""
     years = BY_SECTION[section].reviewed_years

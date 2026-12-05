@@ -158,6 +158,21 @@ def test_classify_existing_types_unchanged():
     assert classify_document(None) == "unknown"
 
 
+def test_classify_1099q_before_broker_cost_basis():
+    # A plan's substitute statement prints the title on one line.
+    assert classify_document("2025 1099-Q Payments From Qualified Education Programs\nCOST BASIS") == "1099-q"
+    # The official form splits its title across lines ("Payments From",
+    # "1099-Q Qualified", "Education"), so the footer is what matches.
+    official = ("Payments From\n1099-Q Qualified\nEducation\nPrograms\nCOST BASIS\n"
+                "Form 1099-Q (Rev. 4-2025) Cat. No. 32223J www.irs.gov/Form1099Q")
+    assert classify_document(official) == "1099-q"
+    # Form 1099-QA (ABLE accounts) begins with the same characters, and a
+    # composite statement may only mention the form.
+    assert classify_document("Form 1099-QA (Rev. 4-2025) Distributions From ABLE Accounts") != "1099-q"
+    assert classify_document("Form 1099-INT Interest Income\nYour Form 1099-Q, if any, is mailed "
+                             "separately.") == "1099-int"
+
+
 def test_classify_3921_beats_cost_basis_shadow():
     """Review round: broker-issued 3921 packets mention 'cost basis' in
     cover text — the generic 1099-b keyword must not shadow the specific
