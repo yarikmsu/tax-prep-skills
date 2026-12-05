@@ -117,10 +117,10 @@ def validate(record: dict, *, where: str = "record") -> dict:
             raise ParseRecordError(f"{where}.{field} must be an object, a string or a list")
     view = _ledger_view(record)
     try:
-        load_ledger({"records": [view]})
+        loaded, = load_ledger({"records": [view]})
     except TieOutError as e:
         raise ParseRecordError(f"{where}: {redact(e)}") from None
-    return view
+    return {**view, "file": loaded.file}
 
 
 def write_record(workspace: Path, record: dict) -> Path:
@@ -129,14 +129,15 @@ def write_record(workspace: Path, record: dict) -> Path:
     Validated BEFORE it lands, so a malformed record never sits on disk waiting
     to fail the gate an hour later.
     """
-    validate(record, where=f"record for {redact(record.get('doc_id'))}")
+    view = validate(record, where=f"record for {redact(record.get('doc_id'))}")
     workspace = Path(workspace)
     summaries = workspace / "summaries"
     summaries.mkdir(parents=True, exist_ok=True)
     secure_path(summaries)
     path = record_path(workspace, record["doc_id"])
     with atomic_path(path) as temp:
-        Path(temp).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+        payload = {**record, "file": view["file"]}
+        Path(temp).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return path
 
 
@@ -150,8 +151,8 @@ def read_records(workspace: Path) -> "list[tuple[Path, dict]]":
         except (OSError, ValueError) as e:
             raise ParseRecordError(
                 f"{redact(path.name)} could not be read: {redact(e)}") from None
-        validate(data, where=redact(path.name))
-        out.append((path, data))
+        view = validate(data, where=redact(path.name))
+        out.append((path, {**data, "file": view["file"]}))
     return out
 
 

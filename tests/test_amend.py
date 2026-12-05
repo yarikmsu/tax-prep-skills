@@ -118,29 +118,43 @@ def test_paid_with_original_validation():
 
 def test_ledger_changes_added_removed_changed():
     before = {"records": [
-        {"file": "w2.pdf", "payer": "Acme",
+        {"file": "documents/w2.pdf", "payer": "Acme",
          "key_boxes": {"wages": 100000, "federal_withholding_w2": 9000}},
-        {"file": "old.pdf", "payer": "Gone Bank",
+        {"file": "documents/old.pdf", "payer": "Gone Bank",
          "key_boxes": {"taxable_interest": 50}},
     ]}
     after = {"records": [
-        {"file": "w2.pdf", "payer": "Acme",
+        {"file": "documents/w2.pdf", "payer": "Acme",
          "key_boxes": {"wages": 100000, "federal_withholding_w2": 9500}},
-        {"file": "div_corrected.pdf", "payer": "Broker X",
+        {"file": "documents/div_corrected.pdf", "payer": "Broker X",
          "key_boxes": {"ordinary_dividends": 2000}},
     ]}
     bullets = AM.ledger_changes(before, after)
     joined = "\n".join(bullets)
-    assert "ADDED document div_corrected.pdf (Broker X)" in joined
-    assert "REMOVED document old.pdf (Gone Bank)" in joined
-    assert "CHANGED w2.pdf (Acme) federal_withholding_w2: 9000 → 9500" in joined
+    assert "ADDED document documents/div_corrected.pdf (Broker X)" in joined
+    assert "REMOVED document documents/old.pdf (Gone Bank)" in joined
+    assert "CHANGED documents/w2.pdf (Acme) federal_withholding_w2: 9000 → 9500" in joined
     assert "wages" not in joined.replace("wages: 100000", "")  # unchanged
 
 
 def test_ledger_no_changes_points_to_answers():
-    l = {"records": [{"file": "a.pdf", "key_boxes": {"wages": 1}}]}
+    l = {"records": [{"file": "documents/a.pdf", "key_boxes": {"wages": 1}}]}
     bullets = AM.ledger_changes(l, l)
     assert any("answers.md" in b for b in bullets)
+
+
+def test_a_legacy_path_spelling_is_not_an_amendment():
+    original = {"file": r"documents\W2.pdf", "key_boxes": {"wages": 123}}
+    current = {**original, "file": "documents/W2.pdf"}
+    bullets = AM.ledger_changes({"records": [original]}, {"records": [current]})
+    assert len(bullets) == 1 and bullets[0].startswith("No parse-ledger differences")
+
+
+def test_source_aliases_are_refused_in_an_amendment_ledger():
+    original = {"file": r"documents\W2.pdf", "key_boxes": {"wages": 123}}
+    current = {**original, "file": "documents/W2.pdf"}
+    with pytest.raises(AM.AmendError, match="as-filed ledger has a duplicate file"):
+        AM.ledger_changes({"records": [original, current]}, {"records": [current]})
 
 
 def test_render_markdown_shape():

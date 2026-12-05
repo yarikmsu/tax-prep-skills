@@ -914,10 +914,14 @@ def load_ledger(raw: dict) -> "list[LedgerRecord]":
                 f"duplicate doc_id {redact(repr(doc_id))} — records "
                 f"must be unique")
         seen_ids.add(doc_id)
-        file = _require_str(rec.get("file"), f"{where}.file")
+        raw_file = _require_str(rec.get("file"), f"{where}.file")
+        try:
+            file = canonical_source_path(raw_file)
+        except ValueError as exc:
+            raise TieOutError(f"{where}.file: {exc}") from None
         if file in seen_files:
             raise TieOutError(
-                f"duplicate file {redact(repr(file))} — one physical document must have "
+                f"duplicate file {source_display_name(file)} — one physical document must have "
                 "exactly ONE record; two records would double-count its "
                 "amounts while still passing coverage."
             )
@@ -4585,10 +4589,7 @@ def _source_outcomes(ledger: list[LedgerRecord], gate_inputs: dict) -> tuple[dic
     items = {}
     changed = []
     for number, record in enumerate(ledger, 1):
-        try:
-            key = receipt._entry_key(canonical_source_path(record.file))
-        except ValueError:
-            continue  # Coverage reports an ineligible path.
+        key = receipt._entry_key(record.file)
         current = gate_inputs.get(key, {}).get("digest")
         if current is None:
             continue  # Coverage reports a missing or ineligible file.
