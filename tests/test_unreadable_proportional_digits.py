@@ -238,3 +238,16 @@ def test_repeated_amount_rows_with_unmapped_punctuation_stay_readable(tmp_path, 
     items = [item for i in range(40) for item in ((36, 760 - i * 15, "Interest"), (120, 760 - i * 15, amounts))]
     path = _cid_pdf(tmp_path / "statement.pdf", mapped=set("Interest" + amounts) - set("$,."), items=items)
     assert "Interest" in _read(route, path, tmp_path)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_multiple_markings_still_probe_an_unreadable_overlay(tmp_path, route):
+    value = "-".join(("912", "34", "5678"))
+    items = [(36, 700, "Your social security number"), (42, 700, value),
+             (120, 640, "$1,234.56 $7,890.12 $3,456.78")]
+    # The amount produces several markings. The identifier's overlapping
+    # glyphs still need a probe when its separator and one digit are missing.
+    mapped = set("".join(t for _, _, t in items)) - set("4-$,.")
+    path = _cid_pdf(tmp_path / "overlaid.pdf", mapped=mapped, items=items)
+    with pytest.raises(ValueError, match="unmapped font"):
+        _read(route, path, tmp_path)
