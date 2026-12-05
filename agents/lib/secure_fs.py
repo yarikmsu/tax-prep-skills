@@ -1397,13 +1397,24 @@ def _table_row_shift(row, header) -> bool:
 _NINE_DIGIT_FIELD = re.compile(r"(?i)\b(?:routing|account|transit)\b")
 
 
-def _table_other_field(caption) -> bool:
-    """A named nonidentifier column, rather than space for shifted identity."""
-    if not isinstance(caption, str) or _is_id_label_cell(caption):
-        return False
-    text = identifier_text(caption).text
-    return bool(_LETTER.search(text)
-                and not re.search(r"(?i)\bname\b|\brelationship\b|^\s*other\s*$", text))
+class _TableHeaderFields(NamedTuple):
+    separate: set[int]
+    kept: set[int]
+
+
+def _table_header_fields(header, identifier_labels: set[int]) -> _TableHeaderFields:
+    """Named columns keep their own field, including nine-digit account fields."""
+    separate: set[int] = set()
+    kept: set[int] = set()
+    for column, caption in enumerate(header):
+        if column in identifier_labels or not isinstance(caption, str):
+            continue
+        text = identifier_text(caption).text
+        if _LETTER.search(text) and not re.search(r"(?i)\bname\b|\brelationship\b|^\s*other\s*$", text):
+            separate.add(column)
+            if _NINE_DIGIT_FIELD.search(text):
+                kept.add(column)
+    return _TableHeaderFields(separate, kept)
 
 
 def _whole_comb_spans(cell: str) -> list[tuple[int, int]]:
@@ -1428,7 +1439,7 @@ def _table_header_cell(upper, lower):
 _TABLE_MISSING = re.compile(r"(?:n/?a|null|none|not (?:available|applicable)|[-\u2013\u2014]+)?", re.I)
 
 
-def _table_identifier_neighbours(row, header, columns: set) -> set:
+def _table_identifier_neighbours(row, named_columns: set[int], columns: set) -> set:
     """An occupied identifier column does not lend its label to its neighbours.
 
     A populated trailing note can change row width without moving any field.
@@ -1442,12 +1453,8 @@ def _table_identifier_neighbours(row, header, columns: set) -> set:
                     or _in_either_reading(view, (_ID_SPELLED,))):
                 continue
         for neighbour in (column - 1, column + 1):
-            if neighbour < 0:
-                continue
-            caption = header[neighbour] if neighbour < len(header) else None
-            if _table_other_field(caption):
-                continue  # an independently named column keeps its ownership
-            neighbours.add(neighbour)
+            if neighbour >= 0 and neighbour not in named_columns:
+                neighbours.add(neighbour)
     return neighbours
 
 
@@ -1466,6 +1473,9 @@ def mask_table(rows, runs=None, *, tick=lambda: None):
     below: set = set()
     variant_columns: set = set()
     previous: list = []
+    previous_labels: set[int] = set()
+    empty_fields = _TableHeaderFields(set(), set())
+    previous_fields = dependent_fields = empty_fields
     dates: set = set()
     finance: set = set()
     named_comb_columns: set[int] = set()
@@ -1479,17 +1489,19 @@ def mask_table(rows, runs=None, *, tick=lambda: None):
             masked.append(mask_ssn(row, runs, tick=tick))
             below = set()
             previous = []
+            previous_labels = set()
+            previous_fields = empty_fields
             continue
-        labels = [column for column, cell in enumerate(row) if _is_id_label_cell(cell)]
+        row_labels = {column for column, cell in enumerate(row) if _is_id_label_cell(cell)}
+        header_labels = row_labels
         header = list(row)
         wrapped = False
         # A header may wrap across two physical rows. Combine only the same
         # column, and only cells without digits; the source cells stay intact.
-        for above, cell in zip(previous, row):
+        for column, (above, cell) in enumerate(zip(previous, row)):
             if (isinstance(above, str) and isinstance(cell, str) and above.strip() and cell.strip()
-                    and not _is_id_label_cell(above)
-                    and not _is_id_label_cell(cell)
                     and not any(c.isdecimal() for c in above + cell)
+                    and column not in previous_labels and column not in row_labels
                     and _is_id_label_cell(above + " " + cell)):
                 wrapped = True
                 break
@@ -1497,20 +1509,23 @@ def mask_table(rows, runs=None, *, tick=lambda: None):
             # A companion heading can also wrap, for example DOB followed
             # by a format hint. The merged header is for ownership only.
             header = [_table_header_cell(above, cell) for above, cell in zip_longest(previous, row)]
-            labels = sorted(set(labels) | {column for column, cell in enumerate(header) if _is_id_label_cell(cell)})
-        neighbours = (_table_identifier_neighbours(row, previous, below)
+            header_labels = {column for column, cell in enumerate(header) if _is_id_label_cell(cell)}
+        # The lower row's standalone labels can govern fields even when the
+        # combined caption reads differently. Cache the combined reading only.
+        labels = sorted(row_labels | header_labels)
+        neighbours = (_table_identifier_neighbours(row, previous_fields.separate, below)
                       if can_shift else below)
         # Lost/extra table cells move a dependents field. For complete bare
         # values widen only on a ragged row; shaped combs can also shift in a
         # rectangular table. Both reaches expire at the first nonblank row.
         displaced = neighbours if can_shift and _table_row_shift(row, previous) else below
         if dependent_columns and _table_row_shift(row, dependent_header):
-            displaced = displaced | _table_identifier_neighbours(row, dependent_header, dependent_columns)
+            displaced = displaced | _table_identifier_neighbours(row, dependent_fields.separate, dependent_columns)
         # Empty credit boxes can hide a real dependents shift from populated
         # width. Keep the previous mask in adjacent name/relationship fields,
         # which cannot legitimately hold a nine-digit financial value.
         if dependent_columns and any(abs(change) == 1 for change in _table_cell_changes(row, dependent_header)):
-            displaced |= {c for c in _table_identifier_neighbours(row, dependent_header, dependent_columns)
+            displaced |= {c for c in _table_identifier_neighbours(row, dependent_fields.separate, dependent_columns)
                           if 0 <= c < len(dependent_header)
                           and isinstance(dependent_header[c], str)
                           and re.search(r"(?i)\bname\b|\brelationship\b", dependent_header[c])}
@@ -1528,13 +1543,11 @@ def mask_table(rows, runs=None, *, tick=lambda: None):
                     row_dates.update(c + direction for c in dates)
         if flag_columns:
             row_dates.update(range(len(row)))
-        headings = previous if can_shift else dependent_header
-        separate = {c for c, heading in enumerate(headings) if _table_other_field(heading)}
-        kept = {c for c in separate if _NINE_DIGIT_FIELD.search(identifier_text(headings[c]).text)}
+        fields = previous_fields if can_shift else dependent_fields
         positioned, reached = _mask_row_combs(row, runs, cell_governed, tick,
-                                               below=neighbours, dates=row_dates, separate=separate,
+                                               below=neighbours, dates=row_dates, separate=fields.separate,
                                                aligned=below if can_shift else (), finance=finance,
-                                               kept=kept)
+                                               kept=fields.kept)
         # An independently named neighbour's whole comb is evidence on its
         # own. Feed it into the cell pass so existing row masks stay in force.
         for column in named_comb_columns:
@@ -1560,11 +1573,14 @@ def mask_table(rows, runs=None, *, tick=lambda: None):
         if not blank:
             below = set(labels)
             previous = header
+            previous_labels = header_labels
             can_shift = bool(labels) and not any(c.isdecimal() for cell in header
                 if isinstance(cell, (str, int, float)) for c in re.sub(r"^\s*\([0-9]+\)\s*", "", str(cell)))
+            previous_fields = _table_header_fields(header, header_labels) if can_shift else empty_fields
         if labels:
             if can_shift and any(isinstance(cell, str) and "relationship" in cell.lower() for cell in header):
                 dependent_columns, dependent_header = set(labels), header
+                dependent_fields = previous_fields
             elif not set(labels) <= dependent_columns:
                 # "No SSN" or "ITIN pending" in the identifier column is that
                 # dependent's value, not a new header ending the table.
@@ -1602,8 +1618,7 @@ def mask_table(rows, runs=None, *, tick=lambda: None):
         if new_header:
             named_comb_columns = {
                 c for column in labels for c in (column - 1, column + 1)
-                if 0 <= c < len(header) and _table_other_field(header[c])
-                and not _NINE_DIGIT_FIELD.search(identifier_text(header[c]).text)
+                if c in previous_fields.separate and c not in previous_fields.kept
             }
         elif financial_header:
             named_comb_columns.clear()
