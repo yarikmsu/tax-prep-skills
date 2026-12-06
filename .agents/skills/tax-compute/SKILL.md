@@ -299,6 +299,9 @@ Record these outcomes when the corresponding worksheets apply:
   return, even when an exception leaves no additional tax.
 - `input.payments` for Schedule 3 payments, excess Social Security withholding
   included, and manual Form 2210 work.
+- `input.excess_ss_employers` when tie-out asks for the employer review behind
+  an excess Social Security credit: `reviewed`, with `parse_ledger.json` and
+  each W-2 it names (Step 9 in `references/tax-and-credits.md`).
 - `input.schedule_d_tax_worksheet` for special-rate gains: `computed` when the
   builder priced the worksheet, `reviewed` otherwise (Step 6 in
   `references/tax-and-credits.md`).

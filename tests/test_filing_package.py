@@ -1935,24 +1935,27 @@ def test_two_social_security_w2s_for_one_employee_require_the_wage_base():
 
 def test_railroad_tax_source_requires_the_manual_combined_payment_review():
     record = tie_out.LedgerRecord("rrta", "documents/rrta-w2.pdf", "W-2", "Railroad", "primary",
-                                  (("rrta_tier1_tax_withheld", 2000),), None,
+                                  (("rrta_tier1_tax_withheld", 2000),), None, source_sha256="1" * 64,
                                   source_form={"employer_ein": "12-0000001"})
     result = {"meta": {"filing_status": "Single"}, "form_1040": {}}
     inputs = material_evidence._required_filing_inputs(result, {}, _LAW_2025, ledger=[record])
     assert inputs["input.payments"] is False   # A reviewed inapplicable credit is legitimate.
     law = {"federal": {"social_security": {"wage_base": 176100, "employee_rate": 0.062}}}
 
-    def checked(records, claimed):
+    def checked(records, claimed, reviewed=True):
+        sources = {record.file: record.source_sha256 for record in records} if reviewed else None
         return tie_out._excess_ss_checks(
-            records, {"form_1040": {"schedule_3_line_11_excess_ss": claimed}}, {}, law)
+            records, {"form_1040": {"schedule_3_line_11_excess_ss": claimed}}, {}, law,
+            employer_sources=sources)
     # Tier 1 tax shares the Social Security base and rate: $2,000 withheld
     # leaves no combined excess, so a claimed $400 is refused.
     assert checked([record], 400)
     # A second railroad employer: $12,000 withheld less the $10,918.20 maximum.
     second = tie_out.LedgerRecord("rrta-2", "documents/rrta-w2-2.pdf", "W-2", "Short Line", "primary",
-                                  (("rrta_tier1_tax_withheld", 10000),), None,
+                                  (("rrta_tier1_tax_withheld", 10000),), None, source_sha256="2" * 64,
                                   source_form={"employer_ein": "12-0000002"})
     assert not checked([record, second], 1081.80)
+    assert any("input.excess_ss_employers" in issue for issue in checked([record, second], 1081.80, False))
     assert checked([record, second], 1081.81)
 
 
@@ -1962,13 +1965,15 @@ _SS_LAW = {"federal": {"social_security": {"wage_base": 176100, "employee_rate":
 def _ss_w2(doc_id, payer, person, wages, withheld, *, employer_ein):
     return tie_out.LedgerRecord(doc_id, f"documents/{doc_id}.pdf", "W-2", payer, person,
                                 (("ss_wages", wages), ("ss_tax_withheld", withheld)), None,
+                                source_sha256=sha256(doc_id.encode()).hexdigest(),
                                 source_form={"employer_ein": employer_ein})
 
 
-def _line_11(records, claimed, status="MFJ", profile=None):
+def _line_11(records, claimed, status="MFJ", profile=None, *, employer_sources=None):
     return tie_out._excess_ss_checks(
         records, {"meta": {"filing_status": status},
-                  "form_1040": {"schedule_3_line_11_excess_ss": claimed}}, profile or {}, _SS_LAW)
+                  "form_1040": {"schedule_3_line_11_excess_ss": claimed}}, profile or {}, _SS_LAW,
+        employer_sources=employer_sources)
 
 
 def test_a_spouses_railroad_tax_leaves_the_other_spouses_credit_checked():
@@ -1978,9 +1983,11 @@ def test_a_spouses_railroad_tax_leaves_the_other_spouses_credit_checked():
     railroad = tie_out.LedgerRecord("rr", "documents/rr.pdf", "W-2", "Railroad", "spouse",
                                     (("rrta_tier1_tax_withheld", 2000),), None,
                                     source_form={"employer_ein": "12-0000003"})
-    assert not _line_11([*primary, railroad], 1481.80)
+    reviewed = {record.file: record.source_sha256 for record in primary}
+    assert not _line_11([*primary, railroad], 1481.80, employer_sources=reviewed)
     # With the EIN recorded, the bound (one employer, none) refuses it.
-    assert any("upper bound" in issue for issue in _line_11([*primary, railroad], 5000))
+    assert any("upper bound" in issue
+               for issue in _line_11([*primary, railroad], 5000, employer_sources=reviewed))
 
 
 @pytest.mark.parametrize("person,status", [("joint", "MFJ"), ("spouse", "Single")])
@@ -2316,10 +2323,11 @@ def test_railroad_tax_counts_only_on_an_active_w2():
                _ss_w2("b", "Beta", "primary", 100000, 6200, employer_ein="12-0000002")]
     stray = tie_out.LedgerRecord("int", "documents/int.pdf", "1099-INT", "Bank", "primary",
                                  (("taxable_interest", 10), ("rrta_tier1_tax_withheld", 0.01)), None)
+    reviewed = {record.file: record.source_sha256 for record in primary}
     # Checked exactly, not only bounded: the stray amount is no railroad W-2.
-    assert _line_11([*primary, stray], 1000)
-    assert _line_11([*primary, stray], 5000)
-    assert not _line_11([*primary, stray], 1481.80)
+    assert all(any("disagrees" in issue for issue in _line_11([*primary, stray], claimed, employer_sources=reviewed))
+               for claimed in (1000, 5000))
+    assert not _line_11([*primary, stray], 1481.80, employer_sources=reviewed)
 
 
 # AA122 step 2: the Schedule D Tax Worksheet closes as `computed` where the

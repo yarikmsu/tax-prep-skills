@@ -777,3 +777,51 @@ def test_related_w2_employers_with_distinct_eins_require_review_before_release(w
     (workspace / review_note).write_text("Box b re-read: one employer\n")
     stale = release.run(workspace, "tie_out", "--json", expected=2)
     assert "input.excess_ss_employers" in stale
+
+
+def test_misread_w2_employer_name_and_ein_cannot_support_filing(workspace):
+    release.add_second_w2_and_estimate(workspace)
+    release.compute(workspace)
+    ledger_path = workspace / "parse_ledger.json"
+    ledger = release.read_json(ledger_path)
+    first, second = (record for record in ledger["records"] if record["form_type"] == "W-2")
+    # Simulate the parsed Social Security boxes and conflicting OCR identities.
+    first["payer"] = "Northwind USA"
+    second["payer"] = "N0rthw1nd United States"
+    for index, record in enumerate((first, second), 1):
+        record["source_form"].update(employer_ein=f"12-{index:07d}", series_id=f"statement-{index}")
+        record["key_boxes"].update(ss_wages=100000, ss_tax_withheld=6200)
+    release.write_json(ledger_path, ledger)
+
+    result_path = workspace / "result.json"
+    result = release.read_json(result_path)
+    # A second employer would create $12,400 - $10,918.20 of excess.
+    result["form_1040"].update(schedule_3_line_11_excess_ss=1481.80, line_31_schedule3_part2=1481.80)
+    release.write_json(result_path, result)
+    release.run(workspace, "return_builder")
+    output = release.run(workspace, "tie_out", "--json", expected=2)
+    assert "input.excess_ss_employers" in output
+    _assert_refused(workspace, "the tie_out gate recorded")
+
+    release.run(workspace, "material_evidence", "--id", "input.excess_ss_employers",
+                "--label", "Employer review", "--outcome", "reviewed", "--input", ledger_path.name,
+                "--input", first["file"])
+    partial = release.run(workspace, "tie_out", "--json", expected=2)
+    assert "input.excess_ss_employers" in partial
+
+    # Simulate a source review correcting both OCR fields to one employer.
+    # Take that employer's excess out of the return before releasing it.
+    second["payer"] = first["payer"]
+    second["source_form"]["employer_ein"] = first["source_form"]["employer_ein"]
+    release.write_json(ledger_path, ledger)
+    result["form_1040"].update(schedule_3_line_11_excess_ss=0, line_31_schedule3_part2=0)
+    release.write_json(result_path, result)
+    release.run(workspace, "return_builder")
+    release.record_deduction(workspace)
+    release.validate(workspace)
+    _assert_refused(workspace, "Open material item: Schedule 3 line 11 employer identity")
+    release.run(workspace, "material_evidence", "--id", "input.excess_ss_employers",
+                "--label", "Employer review", "--outcome", "not_applicable", "--input", ledger_path.name,
+                "--input", first["file"], "--input", second["file"])
+    release.validate(workspace)
+    _assert_ready(workspace)
