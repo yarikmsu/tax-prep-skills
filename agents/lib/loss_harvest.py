@@ -19,18 +19,15 @@ under the v1 assumption that the state taxes capital gains as ordinary income
 (true for CA, NJ; near-true for most non-conforming states). Degrades to
 "state not modeled" when tax_law.state.brackets is empty.
 
-Wash-sale (§1091) detection — share-level proration (v1.5):
-  Per IRC §1091, a replacement buy disallows the loss ONLY on the matched share
-  count, not the entire sold lot: `disallowed = (matched_qty/lot_qty) × loss`.
-  A purchase can match losing lots of the same ticker or a ticker reviewed as
-  substantially identical. All accounts in the file are pooled and each
-  replacement share can be matched once. Unreviewed in-window purchases of
-  other tickers hold the remaining loss back. An omitted share count on a
-  replacement purchase can block the full loss.
+Wash-sale (§1091) detection — share-level matching:
+  The matcher uses the planned sale order and assigns substantially identical
+  purchases in acquisition order. Each replacement share matches at most once.
+  Basis and holding period follow the matched shares into any later sale in the
+  plan. Unreviewed in-window purchases hold the affected sale back.
 
-  The disallowed loss is added to the basis of the replacement shares per §1091,
-  which is OUT OF SCOPE for this skill (it affects FUTURE years' Schedule D when
-  those replacement shares are sold). Documented in caveats; not modeled in v1.
+  The report tracks deferred replacement basis, permanently disallowed loss and
+  unresolved adjustments for the sales in the plan. These amounts have no
+  current-year tax value in the report.
 
   A lot is cleared only against confirmed history (AA127). `transaction_coverage`
   states which accounts and dates `recent_transactions` covers; until it covers
@@ -43,13 +40,15 @@ markdown renderer + guarded writer + CLI.
 """
 
 import datetime
+import itertools
 import json
 import math
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
+from fractions import Fraction
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from agents.lib.capabilities import CapabilityError, in_community_property_state  # noqa: E402
@@ -88,6 +87,7 @@ from agents.lib.scenario import (  # noqa: E402
 from agents.lib.tax_computations import (  # noqa: E402
     qdcg_worksheet_applies,
     _coerce_numeric,
+    capital_loss_carryover,
     compute_niit,
     compute_scenario,
     state_brackets_for_status,
@@ -285,7 +285,7 @@ class HoldingLot:
     # For tax-advantaged lots, the matcher skips proration entirely — there is no
     # deductible loss for §1091 to disallow, so status stays "clear" regardless
     # of replacement-pool signal:
-    disallowed_loss: float    # IRC §1091 prorated portion of unrealized_loss
+    disallowed_loss: float    # IRC §1091 matched loss, including any incoming basis
     allowed_loss: float       # loss remaining after proration, zero for an excluded spouse's lot
     wash_sale_status: 'Literal["clear", "partial", "fully_blocked"]'
     wash_sale_blocked: bool   # back-compat alias: (status == "fully_blocked")
@@ -293,15 +293,15 @@ class HoldingLot:
 
     est_value_per_dollar: float  # heuristic for ranking (set later, after rates)
     wash_sale_adjustments: list[dict] = field(default_factory=list)
+    short_term_loss: float = 0.0
+    long_term_loss: float = 0.0
+    basis_received: float = 0.0
     # Why this taxable losing lot is held back from the harvest plan: the
     # file's one coverage gap (AA127, `_coverage_gap`). None when the history is
     # confirmed, and for lots with nothing to harvest.
     history_gap: 'str | None' = None
     classification_gaps: list[str] = field(default_factory=list)
-    # Other lots this lot is clear only alongside (AA127 step 3a): those a
-    # purchase inside its window bought, whose shares the matcher set aside as
-    # theirs, and earlier lots that took that purchase's shares first. Kept,
-    # those shares replace this lot's sale instead.
+    # Other sales whose execution is required for the priced loss.
     sell_with: list[str] = field(default_factory=list)
 
     @property
@@ -344,7 +344,7 @@ def parse_holdings(data: dict, *, today: datetime.date, owner_required: bool = F
     Per-lot work: parses acquired date, derives holding period, computes unrealized
     loss (>= 0). Wash-sale state is set to optimistic defaults (clear / no
     disallowance) here; `_apply_wash_sale_prorate` (called by build_harvest)
-    matches reviewed replacement purchases across losing lots, oldest first.
+    matches reviewed replacement purchases to the planned sales in sale order.
     Sets `est_value_per_dollar` to 0 here — caller fills it after rate kwargs.
     """
     if not isinstance(data, dict):
@@ -372,6 +372,8 @@ def parse_holdings(data: dict, *, today: datetime.date, owner_required: bool = F
         if not isinstance(txn, dict):
             raise LossHarvestError(
                 f"recent_transactions[{idx}] must be a JSON object, got {txn!r}")
+        if txn.get("account") is not None and not isinstance(txn["account"], str):
+            raise LossHarvestError(f"recent_transactions[{idx}] account must be a string or null")
 
     lots: 'list[HoldingLot]' = []
     seen_ids: set = set()
@@ -514,46 +516,109 @@ def _coverage_gap(coverage: 'dict | None', lots: 'list[HoldingLot]',
     return None
 
 
-def _apply_history_coverage(lots: 'list[HoldingLot]', gap: 'str | None'
-                            ) -> 'list[HoldingLot]':
-    """Hold back the allowed loss of every taxable losing lot while `gap` stands.
+@dataclass(frozen=True)
+class ReplacementPurchase:
+    index: int
+    ticker: str
+    date: datetime.date
+    quantity: Fraction | None
+    reason: str
+    account: str
+    account_type: str | None
+    cost_basis: float | None
+    owner_is_taxpayer: bool | None
+    account_key: str
 
-    Buys the file does list still disallow what they match; only the loss left
-    allowed is held back, so a lot can be partly disallowed and held back too.
-    """
-    return [HoldingLot(**{**lot.__dict__, "history_gap":
-                          gap if lot.allowed_loss > 0 and not lot.tax_advantaged else None})
-            for lot in lots]
+    @property
+    def description(self) -> str:
+        return f"{self.reason} in {self.account}"
 
 
-def _apply_wash_sale_prorate(
+@dataclass(frozen=True)
+class ReplacementShares:
+    purchase: ReplacementPurchase
+    quantity: Fraction | None
+    lot: HoldingLot | None = None
+    lot_offset: Fraction = Fraction(0)
+    # Bought the same day as other owners' lots at this key, so which of the
+    # key's shares these are is not settled; a sale meeting them is held.
+    unsettled: bool = False
+
+
+@dataclass(frozen=True)
+class LossSlice:
+    quantity: Fraction
+    cents: int
+    holding_days: int
+
+
+@dataclass(frozen=True)
+class BasisTransfer:
+    offset: Fraction
+    quantity: Fraction
+    cents: int
+    holding_days: int
+    sold_lot_id: str
+
+
+@dataclass
+class LotMatch:
+    lot: HoldingLot
+    original_disallowed: float
+    basis_sources: set[str]
+
+
+def _sale_key(lot: HoldingLot) -> tuple:
+    return lot.acquired, -lot.unrealized_loss / lot.quantity, lot.id
+
+
+def _planned_sales(holdings: dict, candidates: list[HoldingLot]) -> set[str] | None:
+    if "planned_sales" not in holdings:
+        return None
+    supplied = holdings["planned_sales"]
+    if not isinstance(supplied, list) or any(
+        not isinstance(lot_id, str) or not lot_id.strip() for lot_id in supplied
+    ):
+        raise LossHarvestError("planned_sales must be a list of losing taxable lot IDs")
+    ids = {lot_id.strip() for lot_id in supplied}
+    if len(ids) != len(supplied):
+        raise LossHarvestError("planned_sales must list each lot ID once")
+    if ids - {lot.id for lot in candidates}:
+        raise LossHarvestError("planned_sales must name only taxable losing lots on this return")
+    return ids
+
+
+def _buy_matches_owner(buy: ReplacementPurchase, lot: HoldingLot, shared_owners: bool,
+                       spouse_excluded: bool) -> bool:
+    if spouse_excluded and lot.owner == "spouse":
+        return False
+    if buy.owner_is_taxpayer is None:
+        return not shared_owners
+    return (lot.owner == "spouse") == (buy.owner_is_taxpayer is False)
+
+
+def _replacement_purchases(
     lots: list[HoldingLot], recent_txns: list[dict], as_of: datetime.date,
-    classifications: dict[tuple[str, str], str], *, spouse_excluded: bool = False,
-) -> list[HoldingLot]:
-    """Match replacement purchases in trade order across eligible losing lots.
-
-    Each purchase has one share budget across accounts and tickers. The
-    same-ticker acquisition exclusion is tracked separately so it cannot
-    silently clear another security's loss.
-    """
-    in_window_buys: dict[str, list[dict]] = defaultdict(list)
-    for txn_index, txn, tk, tdate, qty, reason in _window_buys(recent_txns, as_of):
-        # Account is part of the self-acquisition match key. Normalize to
-        # strip+lower for forgiving comparison across "Schwab Brokerage" vs
-        # "schwab brokerage" etc. Empty string = "not specified".
-        buy_account = _account_key(txn.get("account"))
+) -> list[ReplacementPurchase]:
+    """Parse the window's purchases, checking each account type against its lots."""
+    account_regimes: dict[str, set[bool]] = defaultdict(set)
+    for lot in lots:
+        account_regimes[_account_key(lot.account)].add(lot.tax_advantaged)
+    buys = []
+    for index, txn, ticker, date, quantity, reason in _window_buys(recent_txns, as_of):
+        account_key = _account_key(txn.get("account"))
         account_type = txn.get("account_type")
         if account_type not in (None, "taxable", "ira", "roth_ira", "other_tax_advantaged"):
             raise LossHarvestError("replacement account_type must be taxable, ira, "
                                    "roth_ira, other_tax_advantaged, or null")
-        owner_is_taxpayer = txn.get("owner_is_taxpayer")
-        if owner_is_taxpayer is not None and not isinstance(owner_is_taxpayer, bool):
+        owner = txn.get("owner_is_taxpayer")
+        if owner is not None and not isinstance(owner, bool):
             raise LossHarvestError("replacement owner_is_taxpayer must be a boolean or null")
-        if buy_account and account_type is not None:
-            states = {lot.tax_advantaged for lot in lots
-                      if _account_key(lot.account) == buy_account}
-            if len(states) > 1 or (states and (account_type != "taxable") not in states):
-                raise LossHarvestError("replacement account_type conflicts with its listed account lots")
+        regimes = account_regimes[account_key]
+        if account_key and account_type is not None and (
+            len(regimes) > 1 or (regimes and (account_type != "taxable") not in regimes)
+        ):
+            raise LossHarvestError("replacement account_type conflicts with its listed account lots")
         basis = txn.get("cost_basis")
         if basis is not None:
             try:
@@ -562,185 +627,631 @@ def _apply_wash_sale_prorate(
                 raise LossHarvestError("replacement cost_basis must be numeric") from None
             if basis is None or not math.isfinite(basis) or basis < 0:
                 raise LossHarvestError("replacement cost_basis must be finite and non-negative")
-        in_window_buys[tk].append({
-            "date": tdate, "quantity": qty, "reason": reason, "account": buy_account,
-            "ticker": tk, "account_label": txn.get("account") or "account unspecified",
-            "index": txn_index, "account_type": account_type, "cost_basis": basis,
-            "owner_is_taxpayer": owner_is_taxpayer})
-
-    # Per ticker: the own-acquisition budget, consumed
-    # across same-key buys. Group buys by (date, account); each group has ONE
-    # self-acquisition budget (sum of harvest lot quantities matching that
-    # date+account), consumed greedily across buys in the group. Without this,
-    # multiple same-day same-account buys (split fills, separate orders)
-    # each re-subtract the full lot quantity → cross-buy replacements vanish
-    # → fed_savings inflated (Codex P2#10).
-    #
-    # Match-key gates: account must match (case-insensitive, whitespace-trimmed);
-    # only TAXABLE, LOSING lots earn the exclusion (held-at-gain and tax-
-    # advantaged lots are replacements when they share the buy's date+account).
-    #
-    # A quantity-less buy can use the remaining budget only when exactly one
-    # lot and no other buy share its acquisition key. Sort known quantities
-    # first so a buy with missing quantity cannot consume their budget.
-    replacements = []
-    for ticker, buys in in_window_buys.items():
-        # Group buys by (date, account) within this ticker. defaultdict's
-        # insertion order is preserved (Python 3.7+), so the iteration order
-        # tracks input order for stable output.
-        by_group: 'dict[tuple[datetime.date, str], list[dict]]' = (
-            defaultdict(list))
-        for buy in buys:
-            by_group[(buy["date"], buy["account"])].append(buy)
-
-        for (buy_date, buy_account), group_buys in by_group.items():
-            same_key_lots = [lot for lot in lots if lot.ticker == ticker and lot.acquired == buy_date
-                             and _account_key(lot.account) == buy_account]
-            budget_lots = [lot for lot in same_key_lots if lot.allowed_loss > 0 and not lot.tax_advantaged]
-            budget = sum(lot.quantity for lot in budget_lots)
-            spouse_at_key = spouse_excluded and any(lot.owner == "spouse" for lot in same_key_lots)
-            # qty-known buys first (deterministic for mixed groups). Stable sort
-            # preserves input order within each category.
-            group_buys.sort(key=lambda b: math.isinf(b["quantity"]))
-            for buy in group_buys:
-                buy_qty = buy["quantity"]
-                owner = buy["owner_is_taxpayer"]
-                if spouse_excluded and (owner is False or (spouse_at_key and owner is None)):
-                    # A spouse's purchase remains available to replace the taxpayer's sale.
-                    contribution = buy_qty
-                elif math.isinf(buy_qty):
-                    # Beside another buy at the key, the quantity-less one may
-                    # be the lot while the other's shares replace an older lot.
-                    if budget > 0 and len(same_key_lots) == 1 and len(group_buys) == 1:
-                        contribution = 0.0
-                        budget = 0.0
-                    else:
-                        contribution = math.inf
-                else:
-                    matched = min(buy_qty, budget)
-                    contribution = buy_qty - matched
-                    budget -= matched
-                replacements.append({**buy, "remaining": contribution,
-                                     "owns_harvest_shares": contribution < buy_qty,
-                                     "own_lots": [lot.id for lot in budget_lots] if contribution < buy_qty else [],
-                                     "excluded_lots": [], "matched_lots": []})
-
-    replacements.sort(key=lambda buy: (buy["date"], buy["index"]))
-    # Assume oldest lots are sold first. For a shared acquisition date,
-    # match the highest loss per share first to avoid overstating the harvest.
-    losing_lots = sorted(
-        (lot for lot in lots if lot.allowed_loss > 0 and not lot.tax_advantaged),
-        key=lambda lot: (lot.acquired, -lot.unrealized_loss / lot.quantity, lot.id),
-    )
-    prorated_by_id = {}
-    for lot in losing_lots:
-        reasons, gaps, matches, sell_with = [], [], [], []
-        shares_left = lot.quantity
-        for buy in replacements:
-            ticker = buy["ticker"]
-            decision = _decision(lot.ticker, ticker, classifications)
-            description = f"{buy['reason']} in {buy['account_label']}"
-            if decision is None:
-                gaps.append(f"Record a wash_sale_classifications decision for {description} "
-                            f"against {lot.ticker}")
-                continue
-            if decision == "not_identical":
-                continue
-            if ticker != lot.ticker and buy["owns_harvest_shares"]:
-                gaps.append(f"{description} also bought another losing lot, so it may replace "
-                            "this one")
-            # Matching assumes every losing lot is sold, oldest first. A lot
-            # the plan does not sell, or one a different ticker matched, may
-            # leave these shares to replace this lot instead.
-            gaps.extend(f"{description} also matched lot {other}; unless lot {other} is sold "
-                        "first, it may replace this one" for other in buy["excluded_lots"])
-            # Shares set aside as other lots' own, or already matched to an
-            # earlier lot, stay off this lot only while those lots are sold.
-            together = [*(buy["own_lots"] if ticker == lot.ticker else []), *buy["matched_lots"]]
-            sell_with.extend(other for other in together
-                             if other != lot.id and other not in sell_with)
-            take = min(shares_left, buy["remaining"])
-            if take > 0:
-                buy["matched_lots"].append(lot.id)
-                matches.append((buy, take))
-                reasons.append(buy["reason"])
-                buy["remaining"] -= take
-                shares_left -= take
-
-        matched = sum(take for _, take in matches)
-        disallowed = round(matched / lot.quantity * lot.unrealized_loss, 2)
-        allowed = round(lot.unrealized_loss - disallowed, 2)
-        adjustments = []
-        allocated_shares, allocated_loss = 0.0, 0.0
-        for buy, take in matches:
-            if not allowed or gaps or buy["ticker"] != lot.ticker:
-                buy["excluded_lots"].append(lot.id)
-            allocated_shares += take
-            cumulative = round(disallowed * allocated_shares / matched, 2)
-            part_loss = round(cumulative - allocated_loss, 2)
-            allocated_loss = cumulative
-            known = math.isfinite(buy["quantity"])
-            kind = buy["account_type"]
-            taxable = known and kind == "taxable"
-            # Rev. Rul. 2008-5 covers the seller's OWN IRA. Do not infer
-            # that treatment for a spouse's IRA or another retirement regime.
-            ira = known and kind in ("ira", "roth_ira") and buy["owner_is_taxpayer"] is True
-            before = (round(buy["cost_basis"] * take / buy["quantity"], 2)
-                      if taxable and buy["cost_basis"] is not None else None)
-            adjustments.append({
-                "replacement_purchase_index": buy["index"],
-                "replacement_acquired": buy["date"].isoformat(),
-                "replacement_ticker": buy["ticker"],
-                "replacement_account": buy["account"], "account_type": kind,
-                "owner_is_taxpayer": buy["owner_is_taxpayer"],
-                "matched_quantity": take, "disallowed_loss": part_loss,
-                "basis_increase": part_loss if taxable else 0.0 if ira else None,
-                "permanent_loss": part_loss if ira else 0.0 if taxable else None,
-                "matched_basis_before": before,
-                "matched_basis_after": None if before is None else round(before + part_loss, 2),
-                "holding_period_days_added": (as_of - lot.acquired).days if taxable else None,
-                "complete": taxable or ira})
-        if shares_left <= 0:
-            status = "fully_blocked"
-        else:
-            status = "partial" if matches else "clear"
-        prorated_by_id[lot.id] = replace(
-            lot, disallowed_loss=disallowed, allowed_loss=allowed,
-            wash_sale_status=status, wash_sale_blocked=status == "fully_blocked",
-            wash_sale_reason="; ".join(reasons) or None,
-            wash_sale_adjustments=adjustments, classification_gaps=gaps, sell_with=sell_with,
-        )
-
-    _hold_for_unsold_acquisitions(prorated_by_id, replacements, classifications)
-    return [prorated_by_id.get(lot.id, lot) for lot in lots]
+        buys.append(ReplacementPurchase(
+            index, ticker, date, None if math.isinf(quantity) else Fraction(str(quantity)),
+            reason, txn.get("account") or "account unspecified", account_type, basis, owner,
+            account_key))
+    return buys
 
 
-def _hold_for_unsold_acquisitions(lots_by_id: dict[str, HoldingLot], replacements: list[dict],
-                                  classifications: dict[tuple[str, str], str]) -> None:
-    """Hold the lots a purchase may replace when the lot it bought stays unsold.
+# More same-day orders than this are not priced: every planned sale is held.
+SAME_DAY_ORDER_LIMIT = 720
+SAME_DAY_ORDER_GAP = ("The file leaves open the order of same-day purchases or of sales of "
+                      "lots acquired the same day, and here the order changes the result; list "
+                      "fewer sales in planned_sales")
+OWNER_KEY_GAP = ("A purchase bought shares the same day as lots of a different owner in "
+                 "its account, and which of those shares this sale meets is not settled")
+KEY_SHARES_GAP = ("Shares bought the same day in one account belong to more than one holding, "
+                  "one of them sold later in this plan, and which of them this sale meets is "
+                  "not settled")
+SAME_DAY_ORDER_LIMIT_GAP = ("Same-day purchases and sales here can be ordered in more ways than "
+                            "the scanner prices; list fewer sales in planned_sales")
 
-    A buy that created a losing lot is set aside as that lot's own acquisition
-    because the plan assumes the lot is sold. A lot with no allowed loss, or one
-    held back, is not in the plan, so its shares stay owned and the purchase
-    replaces an older lot's sale instead: the older lot was shown clear. Each
-    hold can leave another lot unsold, so this repeats until nothing changes.
+
+def _ticker_groups(tickers: set[str], buys: list[ReplacementPurchase],
+                   classifications: dict[tuple[str, str], str]) -> dict[str, str]:
+    """Each ticker's group: tickers joined through a planned ticker they are identical to.
+
+    Purchases or sales in different groups never meet the same sale, so the
+    order between them cannot change a result.
     """
-    changed = True
-    while changed:
-        changed = False
-        for buy in replacements:
-            unsold = [own for own in buy["own_lots"]
-                      if lots_by_id[own].allowed_loss <= 0 or lots_by_id[own].classification_gaps]
-            for own in unsold:
-                note = (f"{buy['reason']} in {buy['account_label']} bought lot {own}, which this plan "
-                        "does not sell; unless lot " + own + " is sold, it may replace this one")
-                for lot_id, lot in lots_by_id.items():
-                    # A lot bought in the same purchase is replaced by the unsold one too.
-                    if (lot_id == own or lot.allowed_loss <= 0 or note in lot.classification_gaps
-                            or _decision(lot.ticker, buy["ticker"], classifications) != "identical"):
-                        continue
-                    lots_by_id[lot_id] = replace(lot, classification_gaps=[*lot.classification_gaps, note])
-                    changed = True
+    parent = {ticker: ticker for ticker in {*tickers, *(buy.ticker for buy in buys)}}
+
+    def root(ticker: str) -> str:
+        while parent[ticker] != ticker:
+            ticker = parent[ticker]
+        return ticker
+
+    for ticker in sorted(tickers):
+        for other in sorted(parent):
+            if _decision(ticker, other, classifications) == "identical":
+                parent[root(other)] = root(ticker)
+    return {ticker: root(ticker) for ticker in parent}
+
+
+def _purchase_orders(
+    buys: list[ReplacementPurchase], tickers: set[str],
+    classifications: dict[tuple[str, str], str],
+) -> tuple[list[list[ReplacementPurchase]], int]:
+    """Every order of same-day purchases that can change the match, and how many there are.
+
+    The file has no time of day, so the order of two purchases on one date is
+    unknown. Purchases that differ only in amount are interchangeable, so only
+    the order between classes is varied, within a group of tickers that can
+    replace the same planned sale; past `SAME_DAY_ORDER_LIMIT`, one order.
+    """
+    group = _ticker_groups(tickers, buys, classifications)
+
+    def relevant(buy: ReplacementPurchase) -> bool:
+        return any(_decision(ticker, buy.ticker, classifications) == "identical"
+                   for ticker in tickers)
+
+    by_date: dict[datetime.date, dict[tuple, list[ReplacementPurchase]]] = defaultdict(
+        lambda: defaultdict(list))
+    for buy in buys:
+        # A different cost per share changes the matched basis a buy reports.
+        unit_cost = (-1 if buy.cost_basis is None or not buy.quantity
+                     else Fraction(str(buy.cost_basis)) / buy.quantity)
+        by_date[buy.date][(not relevant(buy), group[buy.ticker], buy.ticker, buy.account_key,
+                           buy.account_type or "", buy.owner_is_taxpayer is None,
+                           buy.owner_is_taxpayer is True, buy.quantity is None,
+                           unit_cost)].append(buy)
+    per_date = []
+    count = 1
+    for date in sorted(by_date):
+        classes = by_date[date]
+        for members in classes.values():
+            members.sort(key=lambda buy: (
+                buy.quantity or 0, buy.cost_basis if buy.cost_basis is not None else -1,
+                buy.account))
+        keys = sorted(classes)
+        groups: dict[str, list[tuple]] = defaultdict(list)
+        for key in keys:
+            if not key[0]:
+                groups[key[1]].append(key)
+        count *= math.prod(math.factorial(len(members)) for members in groups.values())
+        fixed = [buy for key in keys if key[0] for buy in classes[key]]
+        choices = ([[members] for members in groups.values()] if count > SAME_DAY_ORDER_LIMIT
+                   else [[list(order) for order in itertools.permutations(members)]
+                         for members in groups.values()])
+        per_date.append([[buy for order in combo for key in order for buy in classes[key]] + fixed
+                         for combo in itertools.product(*choices)])
+    return [[buy for day in combo for buy in day]
+            for combo in itertools.product(*per_date)], count
+
+
+def _lots_at_key(lots: list[HoldingLot]) -> dict[tuple, list[HoldingLot]]:
+    at_key: dict[tuple, list[HoldingLot]] = defaultdict(list)
+    for lot in sorted(lots, key=_sale_key):
+        at_key[(lot.ticker, lot.acquired, _account_key(lot.account))].append(lot)
+    return at_key
+
+
+def _sale_orders(candidates: list[HoldingLot], touched: set[str], group: dict[str, str],
+                 planned: set[str] | None = None) -> tuple[list[list[HoldingLot]], int]:
+    """Every order of the sales the file leaves open, and how many there are.
+
+    Reg. §1.1091-1(b) disallows the loss shares in the order they were
+    acquired, so lots acquired the same day are tied. A same-day class of
+    one ticker group is reordered once one of its lots is `touched` (meets or
+    receives shares in some order): a class none of whose lots takes anything
+    changes nothing wherever its lots stand. Past `SAME_DAY_ORDER_LIMIT`, the
+    `_sale_key` order alone.
+    """
+    ties: dict[tuple, list[int]] = defaultdict(list)
+    for position, lot in enumerate(candidates):
+        if planned is None or lot.id in planned:   # a lot left unsold has no place to vary
+            ties[(lot.acquired, group.get(lot.ticker, lot.ticker))].append(position)
+    # A lot that takes nothing where it stands could take shares from a
+    # touched lot ahead of it, so a touched class is reordered whole.
+    tied = [positions for positions in ties.values()
+            if len(positions) > 1 and any(candidates[index].id in touched for index in positions)]
+    count = math.prod(math.factorial(len(positions)) for positions in tied)
+    if count > SAME_DAY_ORDER_LIMIT:
+        return [candidates], count
+    orders = []
+    for combo in itertools.product(*(itertools.permutations(positions) for positions in tied)):
+        order = list(candidates)
+        for positions, arranged in zip(tied, combo):
+            for position, source in zip(positions, arranged):
+                order[position] = candidates[source]
+        orders.append(order)
+    return orders, count
+
+
+def _replacement_shares(
+    lots: list[HoldingLot], buys: list[ReplacementPurchase], *, spouse_excluded: bool,
+) -> list[ReplacementShares]:
+    """Link each acquisition share, in the order given, to at most one lot at its key.
+
+    Which of a key's alike shares are whose is not settled; `_match_sales`
+    holds a sale whose result depends on it (KEY_SHARES_GAP).
+    """
+    arranged = _lots_at_key(lots)
+    buys_at_key = Counter((buy.ticker, buy.date, buy.account_key) for buy in buys)
+    key_buys: dict[tuple, list[ReplacementPurchase]] = defaultdict(list)
+    for buy in buys:
+        if buy.quantity is not None:
+            key_buys[(buy.ticker, buy.date, buy.account_key)].append(buy)
+    # Each known-quantity buy's shares, in the order the key's arrangement
+    # lays them: the key's shares are one stream in buy order, and each lot,
+    # or None for the shares no listed lot holds, takes the next run of it.
+    runs: dict[int, list[ReplacementShares]] = {}
+    for key, in_key in key_buys.items():
+        order = [*arranged[key], None]
+        key_lots = [lot for lot in order if lot is not None]
+        shared_owners = (any(lot.owner == "spouse" for lot in key_lots)
+                         and any(lot.owner != "spouse" for lot in key_lots))
+        total = sum((buy.quantity or Fraction(0) for buy in in_key), Fraction(0))
+        held = sum((Fraction(str(lot.quantity)) for lot in key_lots), Fraction(0))
+        if all(_buy_matches_owner(buy, lot, shared_owners, spouse_excluded)
+               for buy in in_key for lot in key_lots):
+            stream = [[buy, buy.quantity] for buy in in_key]
+            position = 0
+            for holder in order:
+                size = Fraction(str(holder.quantity)) if holder else max(Fraction(0), total - held)
+                offset = Fraction(0)
+                while size > 0 and position < len(stream):
+                    buy, left = stream[position]
+                    take = min(size, left)
+                    runs.setdefault(id(buy), []).append(
+                        ReplacementShares(buy, take, holder, offset) if holder
+                        else ReplacementShares(buy, take))
+                    offset += take
+                    size -= take
+                    stream[position][1] = left - take
+                    if stream[position][1] == 0:
+                        position += 1
+            continue
+        # Owners differ: link each buy to the lots its owner may hold, and
+        # hold any sale that meets these shares, since which are which is
+        # not settled when the key has more than one place for them.
+        unsettled = len(key_lots) + (total > held) > 1
+        next_offset = {lot.id: Fraction(0) for lot in key_lots}
+        for buy in in_key:
+            remaining = buy.quantity or Fraction(0)
+            pieces = []
+            for lot in key_lots:
+                if remaining == 0:
+                    break
+                if not _buy_matches_owner(buy, lot, shared_owners, spouse_excluded):
+                    continue
+                linked = min(remaining, Fraction(str(lot.quantity)) - next_offset[lot.id])
+                if linked <= 0:
+                    continue
+                pieces.append(ReplacementShares(buy, linked, lot, next_offset[lot.id], unsettled))
+                next_offset[lot.id] += linked
+                remaining -= linked
+            if remaining:
+                pieces.append(ReplacementShares(buy, remaining, unsettled=unsettled))
+            runs[id(buy)] = pieces
+    fragments = []
+    for buy in buys:
+        key = (buy.ticker, buy.date, buy.account_key)
+        if buy.quantity is not None:
+            fragments.extend(runs.get(id(buy), []))
+            continue
+        same_key_lots = [lot for lot in arranged[key] if lot is not None]
+        shared_owners = (any(lot.owner == "spouse" for lot in same_key_lots)
+                         and any(lot.owner != "spouse" for lot in same_key_lots))
+        lone = same_key_lots[0] if len(same_key_lots) == buys_at_key[key] == 1 else None
+        linked = (lone if lone and _buy_matches_owner(
+            buy, lone, shared_owners, spouse_excluded) else None)
+        fragments.append(ReplacementShares(buy, None, linked))
+    return fragments
+
+
+def _loss_slices(lot: HoldingLot, transfers: list[BasisTransfer],
+                 as_of: datetime.date) -> list[LossSlice]:
+    """Split a sold lot at the share boundaries where its basis and term change."""
+    lot_quantity = Fraction(str(lot.quantity))
+    lot_cents = round(lot.unrealized_loss * 100)
+    own_days = (as_of - lot.acquired).days
+    offset = Fraction(0)
+    allocated = 0
+    slices = []
+    for transfer in sorted(transfers, key=lambda entry: entry.offset):
+        if offset < transfer.offset:
+            cumulative = round(lot_cents * transfer.offset / lot_quantity)
+            slices.append(LossSlice(transfer.offset - offset, cumulative - allocated, own_days))
+            allocated = cumulative
+        offset = transfer.offset + transfer.quantity
+        cumulative = round(lot_cents * offset / lot_quantity)
+        slices.append(LossSlice(
+            transfer.quantity, cumulative - allocated + transfer.cents,
+            own_days + transfer.holding_days))
+        allocated = cumulative
+    if offset < lot_quantity:
+        slices.append(LossSlice(lot_quantity - offset, lot_cents - allocated, own_days))
+    return slices
+
+
+def _basis_adjustment(
+    fragment: ReplacementShares, sold_days: int, quantity: Fraction, cents: int, *,
+    applies_to_later_sale: bool,
+) -> dict:
+    buy = fragment.purchase
+    lot = fragment.lot
+    taxable = buy.quantity is not None and (
+        buy.account_type == "taxable" or (lot is not None and not lot.tax_advantaged))
+    # Rev. Rul. 2008-5 covers only the seller's own IRA.
+    ira = (buy.quantity is not None and buy.account_type in ("ira", "roth_ira")
+           and buy.owner_is_taxpayer is True)
+    before = (round(buy.cost_basis * float(quantity / buy.quantity), 2)
+              if taxable and buy.cost_basis is not None and buy.quantity else None)
+    loss = cents / 100
+    return {
+        "replacement_purchase_index": buy.index,
+        "replacement_acquired": buy.date.isoformat(),
+        "replacement_ticker": buy.ticker,
+        "replacement_account": buy.account,
+        "replacement_lot_id": lot.id if lot else None,
+        "applied_to_later_sale": applies_to_later_sale,
+        "account_type": buy.account_type,
+        "owner_is_taxpayer": buy.owner_is_taxpayer,
+        "matched_quantity": float(quantity),
+        "disallowed_loss": loss,
+        "basis_increase": loss if taxable else 0.0 if ira else None,
+        "permanent_loss": loss if ira else 0.0 if taxable else None,
+        "matched_basis_before": before,
+        "matched_basis_after": None if before is None else round(before + loss, 2),
+        "holding_period_days_added": sold_days if taxable else None,
+        "complete": taxable or ira,
+    }
+
+
+def _slice_kind(part: LossSlice) -> tuple:
+    return part.holding_days, Fraction(part.cents) / part.quantity
+
+
+SLICE_GAP = ("Shares of this lot carry different basis or holding periods, and they meet "
+             "replacements or stay allowed in different parts; the shares of one purchase "
+             "share a date, so Reg. §1.1091-1 does not settle which part is which")
+
+
+def _match_sales(
+    sales: list[HoldingLot], replacements: list[ReplacementShares], as_of: datetime.date,
+    classifications: dict[tuple[str, str], str],
+) -> dict[str, LotMatch]:
+    """Match the selected sales, using every acquisition share at most once."""
+    positions = {lot.id: index for index, lot in enumerate(sales)}
+    # Who holds each purchase key's shares: its lots, and None for shares no
+    # listed lot holds. The shares of one day's purchase are alike, so which
+    # holder's shares a sale meets is not settled.
+    def key_of(fragment: ReplacementShares) -> tuple:
+        return fragment.purchase.ticker, fragment.purchase.date, fragment.purchase.account_key
+
+    holders: dict[tuple, set[str | None]] = defaultdict(set)
+    for fragment in replacements:
+        buy = fragment.purchase
+        holders[(buy.ticker, buy.date, buy.account_key)].add(
+            fragment.lot.id if fragment.lot is not None else None)
+    used = [Fraction(0) for _ in replacements]
+    consumers: list[set[str]] = [set() for _ in replacements]
+    pending: dict[str, list[BasisTransfer]] = defaultdict(list)
+    matched = {}
+    for position, lot in enumerate(sales):
+        reasons, gaps = [], []
+        incoming = pending[lot.id]
+        basis_sources = {transfer.sold_lot_id for transfer in incoming}
+        sell_with = set(basis_sources)
+        slices = _loss_slices(lot, incoming, as_of)
+        available = []
+        for index, fragment in enumerate(replacements):
+            if fragment.lot is not None and fragment.lot.id == lot.id:
+                continue
+            buy = fragment.purchase
+            decision = _decision(lot.ticker, buy.ticker, classifications)
+            if decision is None:
+                gaps.append(f"Record a wash_sale_classifications decision for {buy.description} "
+                            f"against {lot.ticker}")
+            elif decision == "identical":
+                sell_with.update(consumers[index])
+                if fragment.quantity is None or used[index] < fragment.quantity:
+                    available.append(index)
+                    if fragment.unsettled:
+                        gaps.append(OWNER_KEY_GAP)
+
+        # What each purchase key has left for this sale, before it takes any.
+        left_at_key: dict[tuple, Fraction | None] = {}
+        for index in available:
+            fragment = replacements[index]
+            key = key_of(fragment)
+            left = (None if fragment.quantity is None or left_at_key.get(key, 0) is None
+                    else (left_at_key.get(key) or 0) + fragment.quantity - used[index])
+            left_at_key[key] = left
+        taken_at_key: dict[tuple, Fraction] = defaultdict(Fraction)
+        adjustments = []
+        # Every slice continues where the previous slice stopped in the same pool.
+        replacement_cursor = 0
+        matched_quantity = Fraction(0)
+        short_cents = long_cents = disallowed_cents = 0
+        # Where each kind of slice went: a replacement, or allowed.
+        destinations: set = set()
+        for loss_slice in sorted(slices, key=lambda part: tuple(-key for key in _slice_kind(part))):
+            used_shares = Fraction(0)
+            used_cents = 0
+            while used_shares < loss_slice.quantity and replacement_cursor < len(available):
+                index = available[replacement_cursor]
+                fragment = replacements[index]
+                remaining = loss_slice.quantity - used_shares
+                taken = remaining if fragment.quantity is None else min(
+                    remaining, fragment.quantity - used[index])
+                used_shares += taken
+                cumulative = round(loss_slice.cents * used_shares / loss_slice.quantity)
+                cents = cumulative - used_cents
+                used_cents = cumulative
+                target = fragment.lot
+                applies = (fragment.quantity is not None and target is not None
+                           and positions.get(target.id, -1) > position)
+                if applies and target is not None:
+                    pending[target.id].append(BasisTransfer(
+                        fragment.lot_offset + used[index], taken, cents,
+                        loss_slice.holding_days, lot.id))
+                adjustments.append(_basis_adjustment(
+                    fragment, loss_slice.holding_days, taken, cents,
+                    applies_to_later_sale=applies))
+                reasons.append(fragment.purchase.reason)
+                taken_at_key[key_of(fragment)] += taken
+                consumers[index].add(lot.id)
+                destinations.add(index)
+                used[index] += taken
+                if used[index] == fragment.quantity:
+                    replacement_cursor += 1
+            matched_quantity += used_shares
+            disallowed_cents += used_cents
+            allowed = loss_slice.cents - used_cents
+            if used_shares < loss_slice.quantity:
+                destinations.add("allowed")
+            if loss_slice.holding_days > LT_THRESHOLD_DAYS:
+                long_cents += allowed
+            else:
+                short_cents += allowed
+
+        for key, taken in taken_at_key.items():
+            others = holders[key] - {lot.id}
+            if (taken and (left_at_key[key] is None or taken < left_at_key[key])
+                    and len(others) > 1
+                    and any(positions.get(other or "", -1) > position for other in others)):
+                # It takes part of shares more than one holding owns, one of
+                # them sold later, so whether its loss passes into that sale
+                # depends on which shares are whose, and that is not settled.
+                gaps.append(KEY_SHARES_GAP)
+        if len(destinations) > 1 and len({_slice_kind(part) for part in slices}) > 1:
+            # Which slice meets which replacement is not settled, and here it
+            # changes where the loss goes, so the sale is held.
+            gaps.append(SLICE_GAP)
+        lot_quantity = Fraction(str(lot.quantity))
+        status: Literal["clear", "partial", "fully_blocked"] = "clear"
+        if matched_quantity == lot_quantity:
+            status = "fully_blocked"
+        elif matched_quantity:
+            status = "partial"
+        priced = replace(
+            lot, allowed_loss=(short_cents + long_cents) / 100,
+            disallowed_loss=disallowed_cents / 100, short_term_loss=short_cents / 100,
+            long_term_loss=long_cents / 100, wash_sale_status=status,
+            wash_sale_blocked=status == "fully_blocked",
+            wash_sale_reason="; ".join(dict.fromkeys(reasons)) or None,
+            wash_sale_adjustments=adjustments, classification_gaps=list(dict.fromkeys(gaps)),
+            sell_with=sorted(sell_with - {lot.id}, key=positions.__getitem__),
+            basis_received=sum(entry.cents for entry in incoming) / 100,
+        )
+        original_disallowed = round(
+            round(lot.unrealized_loss * 100) * matched_quantity / lot_quantity) / 100
+        matched[lot.id] = LotMatch(priced, original_disallowed, basis_sources)
+    return matched
+
+
+def _omitted_gaps(lot: HoldingLot, *, held: bool, explicit: bool, history_gap: str | None,
+                  order_gap: str | None) -> list[str]:
+    """The reasons a sale left out of the plan was held back."""
+    if not held or history_gap:
+        return lot.classification_gaps
+    gaps = [*lot.classification_gaps, *([order_gap] if order_gap else [])]
+    if explicit and not gaps:
+        gaps = ["Another sale is held, and the entire planned_sales set is priced only as a whole"]
+    return gaps
+
+
+def _price_plan(
+    lots: list[HoldingLot], candidates: list[HoldingLot], declared: set[str] | None,
+    replacements: list[ReplacementShares], as_of: datetime.date,
+    classifications: dict[tuple[str, str], str], history_gap: str | None,
+    order_gap: str | None = None,
+) -> tuple[list[HoldingLot], list[str]]:
+    """Price the planned sales, dropping from a default plan any sale that drops out.
+
+    A held sale (history or classification gap, or `order_gap`) leaves the plan;
+    an explicit plan with one held sale is held whole. A default-plan sale with
+    no allowed loss stays only when a later kept sale takes its basis.
+    """
+    selected = {lot.id for lot in candidates} if declared is None else declared.copy()
+    omitted: dict[str, HoldingLot] = {}
+    kept_out: dict[str, str] = {}   # default-plan sales dropped for an unsettled lot, and why
+    while True:
+        sales = [lot for lot in candidates if lot.id in selected]
+        matched = _match_sales(sales, replacements, as_of, classifications)
+        held = {lot_id for lot_id, result in matched.items()
+                if history_gap or order_gap or result.lot.classification_gaps}
+        if declared is not None:
+            # The price of an explicit set cannot silently turn into a subset price.
+            held = set(selected) if held else set()
+            required = selected - held
+        else:
+            # A lot unsettled only by the basis earlier sales pass into it is
+            # kept, and those sales leave the plan instead.
+            unsettled = {lot_id for lot_id in held
+                         if matched[lot_id].lot.classification_gaps == [SLICE_GAP]
+                         and not (history_gap or order_gap)}
+            held -= unsettled
+            sources = {source for lot_id in unsettled for source in matched[lot_id].basis_sources}
+            for lot_id in sorted(unsettled):
+                for source in matched[lot_id].basis_sources:
+                    kept_out.setdefault(source, (
+                        f"Sold with lot {lot_id}, this sale passes basis into shares of that lot "
+                        "whose match Reg. §1.1091-1 does not settle, so the plan keeps it"))
+            required = set()
+            for lot in reversed(sales):
+                result = matched[lot.id]
+                if lot.id not in held and (result.lot.allowed_loss > 0 or lot.id in required
+                                           or lot.id in unsettled):
+                    required.add(lot.id)
+                    # The earlier sales it relies on stay: those passing basis
+                    # into it, and those taking replacement shares that would
+                    # otherwise replace it (`sell_with`). Dropping one moves the
+                    # shares onto this sale and can cascade down the plan.
+                    required.update(set(result.lot.sell_with) - (
+                        result.basis_sources if lot.id in unsettled else set()))
+            required -= sources
+        dropped = (selected - required) | held
+        if not dropped:
+            break
+        for lot_id in dropped:
+            result = matched[lot_id]
+            lot = result.lot
+            omitted[lot_id] = replace(
+                lot, allowed_loss=round(lot.unrealized_loss - result.original_disallowed, 2),
+                disallowed_loss=result.original_disallowed, short_term_loss=0, long_term_loss=0,
+                basis_received=0, sell_with=[], history_gap=history_gap,
+                classification_gaps=(
+                    [kept_out[lot_id]] if lot_id in kept_out and lot_id not in held
+                    else _omitted_gaps(lot, held=lot_id in held, explicit=declared is not None,
+                                       history_gap=history_gap, order_gap=order_gap)),
+                wash_sale_adjustments=(
+                    [] if lot.basis_received or any(a["applied_to_later_sale"]
+                                                   for a in lot.wash_sale_adjustments)
+                    else lot.wash_sale_adjustments),
+            )
+        selected -= dropped
+    return [
+        matched[lot.id].lot if lot.id in matched else omitted.get(lot.id, lot)
+        for lot in lots
+    ], [lot.id for lot in sales]
+
+
+def _replacement_basis(sold: list[HoldingLot]) -> dict[str, float]:
+    """Deferred, permanent and unresolved loss of the sold lots, a transfer counted once."""
+    basis = {"deferred": 0.0, "permanent": 0.0, "unresolved": 0.0}
+    for lot in sold:
+        for adjustment in lot.wash_sale_adjustments:
+            if adjustment["applied_to_later_sale"]:
+                continue
+            if adjustment["basis_increase"] is None:
+                basis["unresolved"] += adjustment["disallowed_loss"]
+            else:
+                basis["deferred"] += adjustment["basis_increase"]
+                basis["permanent"] += adjustment["permanent_loss"]
+    return basis
+
+
+@dataclass
+class PricedPlan:
+    lots: list[HoldingLot]
+    sales: list[str]                      # execution order
+    long_term_not_lowest: bool = False    # another order puts less LT loss on a planned lot
+    basis_floor: dict[str, float] | None = None   # deferred / permanent every order agrees on
+    order_matters: bool = False           # some figure or attribution differs by order
+
+
+def _apply_wash_sale_prorate(
+    lots: list[HoldingLot], recent_txns: list[dict], as_of: datetime.date,
+    classifications: dict[tuple[str, str], str], holdings: dict,
+    history_gap: str | None, *, spouse_excluded: bool = False,
+) -> PricedPlan:
+    """Choose the planned sales and price them under §1091 matching.
+
+    The file has no time of day, so each order of same-day purchases that can
+    change the match is priced. The order allowing the least loss is used only
+    when its sale set, re-priced in every order, is lowest in both short- and
+    long-term loss: every saving (federal, state) and each carryforward term
+    only grows with either term's loss, so no other order can come in below it.
+    Otherwise, or when there are too many orders to price, every planned sale
+    is held: another order could save less.
+
+    Also reports whether another order puts less long-term loss on some
+    planned lot (Washington prices each lot's own, which the totals do not
+    bound); when the deferred / permanent split differs by order, the amounts
+    every order agrees on; and whether any figure or attribution differs by
+    order, which limits the figures to a sale on `as_of`: a later date can
+    move another order's tacked holding period past a year.
+    """
+    candidates = sorted((lot for lot in lots if lot.allowed_loss > 0 and not lot.tax_advantaged),
+                        key=_sale_key)
+    declared = _planned_sales(holdings, candidates)
+    buys = _replacement_purchases(lots, recent_txns, as_of)
+    # Only the planned sales' tickers decide which orders can matter.
+    tickers = {lot.ticker for lot in candidates if declared is None or lot.id in declared}
+    group = _ticker_groups(tickers, buys, classifications)
+    buy_orders, purchase_count = _purchase_orders(buys, tickers, classifications)
+
+    def price(order: tuple, plan: set[str] | None,
+              order_gap: str | None = None) -> tuple[list[HoldingLot], list[str]]:
+        buy_order, sale_order = order
+        replacements = _replacement_shares(lots, buy_order, spouse_excluded=spouse_excluded)
+        return _price_plan(lots, sale_order, plan, replacements, as_of, classifications,
+                           history_gap, order_gap)
+
+    def sold(plan: tuple[list[HoldingLot], list[str]]) -> list[HoldingLot]:
+        sales = set(plan[1])
+        return [lot for lot in plan[0] if lot.id in sales]
+
+    def terms(plan: tuple[list[HoldingLot], list[str]]) -> tuple[int, int]:
+        return (sum(round(lot.short_term_loss * 100) for lot in sold(plan)),
+                sum(round(lot.long_term_loss * 100) for lot in sold(plan)))
+
+    def long_term_not_lowest(plans: list[tuple[list[HoldingLot], list[str]]], chosen: int) -> bool:
+        """Whether another order puts less long-term loss on some lot than `chosen` does."""
+        by_lot = [{lot.id: round(lot.long_term_loss * 100) for lot in sold(plan)} for plan in plans]
+        return any(cents > other.get(lot_id, 0) + 1
+                   for lot_id, cents in by_lot[chosen].items() for other in by_lot)
+
+    # A sale that meets no replacement share and receives no basis changes
+    # nothing for the others wherever it stands, so tied sales are reordered
+    # only once they are touched in some order, until no new one is.
+    touched: set[str] = set()
+    while True:
+        sale_orders, sequenced = _sale_orders(candidates, touched, group, declared)
+        complete = purchase_count * sequenced <= SAME_DAY_ORDER_LIMIT
+        # An order is a purchase order and an order of the sales of lots
+        # acquired the same day.
+        orders = ([(buy_order, sale_order) for buy_order in buy_orders
+                   for sale_order in sale_orders]
+                  if complete else [(buy_orders[0], sale_orders[0])])
+        plans = [price(order, declared) for order in orders]
+        best = min(range(len(plans)), key=lambda index: (sum(terms(plans[index])),
+                                                          terms(plans[index])))
+        repriced = plans
+        if declared is None and len({tuple(plan[1]) for plan in plans}) > 1:
+            # A default plan is the set the user sells; price that set in every order.
+            chosen = set(plans[best][1])
+            repriced = [price(order, chosen) for order in orders]
+        grow = {lot.id for plan in (*plans, *repriced) for lot in sold(plan)
+                if lot.wash_sale_adjustments or lot.basis_received} - touched
+        if not complete or not grow:
+            break
+        touched |= grow
+    totals = [terms(plan) for plan in repriced]
+    # Splitting a sold lot's loss across shares rounds each part to the cent,
+    # so orders that agree can differ by a cent a sold lot.
+    slack = max(len(plan[1]) for plan in repriced)
+    if complete and all(all(mine <= theirs + slack for mine, theirs in zip(totals[best], other))
+                        for other in totals):
+        splits = [_replacement_basis(sold(plan)) for plan in repriced]
+        floor = None
+        if any(abs(split[key] - splits[0][key]) * 100 > slack
+               for split in splits for key in ("deferred", "permanent")):
+            floor = {key: min(split[key] for split in splits) for key in ("deferred", "permanent")}
+        signatures = {tuple(sorted(
+            (lot.id, lot.short_term_loss, lot.long_term_loss,
+             tuple((a["replacement_purchase_index"], a["matched_quantity"], a["disallowed_loss"],
+                    a["matched_basis_after"]) for a in lot.wash_sale_adjustments))
+            for lot in sold(plan)))
+            for plan in repriced}
+        return PricedPlan(*plans[best], long_term_not_lowest(repriced, best), floor,
+                          len(signatures) > 1)
+    return PricedPlan(*price(orders[best], declared,
+                             SAME_DAY_ORDER_GAP if complete else SAME_DAY_ORDER_LIMIT_GAP))
 
 
 # --------------------------------------------------------------------------
@@ -1000,30 +1511,113 @@ def _resolve_state_no_income_tax(tax_law: dict, resident_code: "str | None",
 # Baseline Schedule D figures
 # --------------------------------------------------------------------------
 
-def _baseline_capital_gains(result: dict) -> 'tuple[float, float]':
-    """Extract baseline (net_st, net_lt) from result.json.
+GainsSource = Literal["by_term", "line_16", "line_7"]
 
-    Falls back gracefully when Schedule D detail is absent: treats line 7
-    combined as net LT (matches scenario.py extract_baseline_inputs).
+
+def _baseline_capital_gains(result: dict) -> 'tuple[float, float, GainsSource]':
+    """Extract baseline (net_st, net_lt) from result.json, and where they came from.
+
+    Falls back gracefully when Schedule D detail is absent: treats line 16, or
+    else line 7, as net LT (matches scenario.py extract_baseline_inputs). The
+    source tells the carryover worksheet that the split by term is unknown, and
+    that line 7 may hold a loss already capped by Schedule D line 21. A zero
+    line 16 or line 7 is no split either: offsetting terms also net to zero.
     """
     sd = result.get("schedule_d")
     if isinstance(sd, dict):
-        net_st = _num(((sd.get("part_i_short_term") or {})
-                       .get("line_7_net_short_term") or 0), "net_st")
-        net_lt = _num(((sd.get("part_ii_long_term") or {})
-                       .get("line_15_net_long_term") or 0), "net_lt")
-        if net_st or net_lt:
-            return net_st, net_lt
-        # No detail — fall through to combined
+        raw_st = (sd.get("part_i_short_term") or {}).get("line_7_net_short_term")
+        raw_lt = (sd.get("part_ii_long_term") or {}).get("line_15_net_long_term")
+        if (raw_st is None) != (raw_lt is None):
+            # One term read as 0 would move the other's loss into the carryover.
+            raise LossHarvestError("Schedule D records only one of line 7 and line 15; "
+                                   "record both terms, or neither")
+        net_st = _num(raw_st or 0, "net_st")
+        net_lt = _num(raw_lt or 0, "net_lt")
         combined = _num(sd.get("line_16_combined") or 0, "line_16_combined")
-        return 0.0, combined
+        if net_st or net_lt or (raw_st is not None and not combined):
+            return net_st, net_lt, "by_term"
+        # No detail — fall through to combined
+        return 0.0, combined, "line_16"
     return 0.0, _num(((result.get("form_1040") or {})
-                      .get("line_7_capital_gain") or 0), "line_7")
+                      .get("line_7_capital_gain") or 0), "line_7"), "line_7"
 
 
 # --------------------------------------------------------------------------
-# Report dataclasses
+# Report types
 # --------------------------------------------------------------------------
+
+class CapitalLossByTerm(TypedDict):
+    short_term: float | None  # None when the split by term cannot be known
+    long_term: float | None
+    total: float
+
+
+class CarryforwardEffects(TypedDict):
+    baseline: CapitalLossByTerm
+    after: CapitalLossByTerm
+    added: CapitalLossByTerm
+    lower_bound: bool
+    lower_bound_reasons: list[str]  # "taxable_income", "line_7_capped"
+    gains_source: GainsSource
+
+
+class HarvestEffects(TypedDict):
+    current_year: dict[str, float]
+    carryforward: CarryforwardEffects
+    replacement_basis: dict[str, float]
+
+
+def _taxable_income_may_be_negative(result: dict, harvested_loss_deduction: float,
+                                    base_taxable: float, harvested_taxable: float) -> bool:
+    """Whether the worksheet's line 1 may be below zero after the harvest.
+
+    The keystone floors taxable income at 0 and omits line-10 adjustments, so
+    it alone cannot tell. The return's own line 11 less line 14, moved by the
+    keystone's change, can; an absent line reads as unknown, never as zero.
+    Harvested taxable income is never above the baseline, so one side decides.
+    """
+    if harvested_loss_deduction <= 0:
+        return False  # Worksheet line 2 is 0: line 1 changes nothing.
+    if harvested_taxable == 0:
+        return True
+    f = result.get("form_1040") or {}
+    agi, deductions = f.get("line_11_agi"), f.get("line_14_total_deductions")
+    if agi is None or deductions is None:
+        return True
+    deductions = _num(deductions, "line_14_total_deductions")
+    if deductions < _num(f.get("line_12_standard_deduction") or 0, "line_12"):
+        return True  # Line 14 includes line 12: the template's 0 was never derived.
+    return_taxable = _num(agi, "line_11_agi") - deductions
+    return return_taxable + harvested_taxable - base_taxable < 0
+
+
+def _carryforward_effects(base: 'tuple[float, float]', after: 'tuple[float, float]',
+                          loss_cap: float, taxable: 'tuple[float, float]',
+                          floor_may_bind: bool, source: GainsSource) -> CarryforwardEffects:
+    """Baseline and post-harvest Schedule D carryovers, and the increment.
+
+    Below-zero taxable income makes the worksheet use less than the cap, and the
+    unused part comes from short-term loss first, so the totals are lower bounds
+    but the increment's split by term is not bounded either way.
+    """
+    by_term = source == "by_term"
+    base_st, base_lt = capital_loss_carryover(*base, loss_cap, taxable[0])
+    after_st, after_lt = capital_loss_carryover(*after, loss_cap, taxable[1])
+
+    def carry(st: float, lt: float, split: bool) -> CapitalLossByTerm:
+        return {"short_term": st if split else None, "long_term": lt if split else None,
+                "total": round(st + lt, 2)}
+
+    reasons = ["taxable_income"] if floor_may_bind else []
+    if source == "line_7" and sum(base) <= -loss_cap:
+        reasons.append("line_7_capped")  # The real Schedule D loss may be larger.
+    return {"baseline": carry(base_st, base_lt, by_term),
+            "after": carry(after_st, after_lt, by_term),
+            "added": carry(round(after_st - base_st, 2), round(after_lt - base_lt, 2),
+                           by_term and not floor_may_bind),
+            "lower_bound": bool(reasons), "lower_bound_reasons": reasons,
+            "gains_source": source}
+
 
 @dataclass(frozen=True)
 class HarvestReport:
@@ -1051,6 +1645,7 @@ class HarvestReport:
     # Lot inventory (every lot, ranked by est value × loss desc within eligible)
     lots: 'list[HoldingLot]'
     eligible_lot_ids: 'list[str]'
+    planned_sale_lot_ids: list[str]            # execution order, including basis-transfer sales
 
     # Aggregates
     st_loss_harvested: float
@@ -1065,14 +1660,16 @@ class HarvestReport:
     tax_advantaged_loss: float
     spouse_loss: float
     spouse_excluded: bool
+    unplanned_loss: float
 
     # Schedule D netting outcome (signed; gains positive, losses negative)
     baseline_net_st_gain: float
     baseline_net_lt_gain: float
     new_net_st_gain: float
     new_net_lt_gain: float
+    baseline_capital_loss_used_against_ordinary: float
     capital_loss_used_against_ordinary: float  # the $3K/$1.5K-MFS portion (>= 0)
-    capital_loss_carryforward: float           # excess (>= 0)
+    capital_loss_carryforward: float           # Schedule D worksheet total after harvest
 
     # Federal anchored savings (regular tax + NIIT layered on top)
     baseline_fed_tax: float
@@ -1096,6 +1693,7 @@ class HarvestReport:
     state_savings: float
 
     total_savings: float
+    effects: HarvestEffects
 
     # Rates surfaced for transparency in the markdown
     fed_ordinary_mtr: float
@@ -1140,6 +1738,12 @@ class HarvestReport:
     medical_floor_may_move: bool = True  # gates medical_floor_caveat
     # AA23: Schedule A re-priced at the harvested AGI, and what that still held.
     schedule_a_repriced: bool = False
+    # Same-day purchase order changes which replacement takes the loss; the
+    # deferred and permanent totals are what every order agrees on.
+    replacement_basis_by_order: bool = False
+    # Some figure or the share-by-share basis plan differs by the unknown
+    # order of same-day purchases; the table shows one order's assignment.
+    purchase_order_matters: bool = False
     schedule_a_held: "list[str]" = field(default_factory=list)
     # AA127: allowed loss held out of the plan and the savings while the
     # transaction history is unconfirmed, and the coverage statement the plan
@@ -1193,8 +1797,7 @@ def _wa_harvest_pricer(result, profile, tax_law, holdings, year, lots, as_of):
     if not isinstance(args, dict) or not isinstance(stored, dict):
         return None, "Run /tax-compute with the reviewed washington_inputs worksheet first."
     taxable = review.get("taxable_lots")
-    lt_lots = [l for l in lots if l.allowed_loss > 0 and not l.tax_advantaged
-               and l.holding_period == "long"]
+    lt_lots = [lot for lot in lots if lot.long_term_loss > 0]
     if (not isinstance(taxable, dict) or set(taxable) != {l.id for l in lt_lots}
             or any(type(v) is not bool for v in taxable.values())):
         return None, "Classify every eligible LT lot with a boolean in wa_harvest.taxable_lots."
@@ -1202,6 +1805,8 @@ def _wa_harvest_pricer(result, profile, tax_law, holdings, year, lots, as_of):
     # The legacy federal planner uses 365 days; WA savings must not call a
     # leap-year anniversary sale long-term. Exact anniversaries are still ST.
     for lot in lt_lots:
+        if lot.basis_received and taxable[lot.id]:
+            return None, "Confirm WA treatment of holding periods carried between planned sales."
         try:
             anniversary = lot.acquired.replace(year=lot.acquired.year + 1)
         except ValueError:  # Feb 29 acquisition, next year is not leap.
@@ -1224,8 +1829,7 @@ def _wa_harvest_pricer(result, profile, tax_law, holdings, year, lots, as_of):
             if type(stored.get(key)) not in (int, float) or stored[key] != baseline[key]:
                 return None, "WA baseline differs from the current worksheet/cache; rerun /tax-compute."
         def price(selected):
-            loss = sum(l.allowed_loss for l in selected
-                       if l.holding_period == "long" and taxable.get(l.id) is True)
+            loss = sum(lot.long_term_loss for lot in selected if taxable.get(lot.id) is True)
             after = compute_wa_capital_gains(year, profile.get("filing_status"), net_lt - loss,
                                             tax_law["state"], **args)
             return round(max(0.0, baseline["total_tax"] - after["total_tax"]), 2)
@@ -1237,13 +1841,13 @@ def _wa_harvest_pricer(result, profile, tax_law, holdings, year, lots, as_of):
     return price, "WA excise repriced from allowed, classified LT losses; ST losses save no WA tax. Deductions held unchanged; no credits."
 
 
-def _no_buy_tickers(eligible: 'list[HoldingLot]',
+def _no_buy_tickers(sold: 'list[HoldingLot]',
                     classifications: dict[tuple[str, str], str]) -> 'list[str]':
     """Each sold lot's ticker and every ticker reviewed `identical` to one, sorted."""
-    sold = {lot.ticker for lot in eligible}
-    tickers = set(sold)
+    sold_tickers = {lot.ticker for lot in sold}
+    tickers = set(sold_tickers)
     for pair, decision in classifications.items():
-        if decision == "identical" and sold & set(pair):
+        if decision == "identical" and sold_tickers & set(pair):
             tickers |= set(pair)
     return sorted(tickers)
 
@@ -1266,7 +1870,7 @@ def _planned_purchases_through(holdings: dict, as_of: datetime.date) -> 'datetim
     return through
 
 
-def _first_later_purchase(eligible: 'list[HoldingLot]', txns: 'list[dict]',
+def _first_later_purchase(sold: 'list[HoldingLot]', txns: 'list[dict]',
                           window_closes: datetime.date,
                           classifications: dict[tuple[str, str], str]) -> 'datetime.date | None':
     """The first purchase listed after the window that may replace a sold lot.
@@ -1274,7 +1878,7 @@ def _first_later_purchase(eligible: 'list[HoldingLot]', txns: 'list[dict]',
     It may unless it is reviewed `not_identical` to that lot; an unreviewed
     one may.
     """
-    sold = {lot.ticker for lot in eligible}
+    sold_tickers = {lot.ticker for lot in sold}
     later = []
     for index, txn in enumerate(txns):
         where = f"recent_transactions[{index}]"
@@ -1284,7 +1888,7 @@ def _first_later_purchase(eligible: 'list[HoldingLot]', txns: 'list[dict]',
         bought = bought.strip().upper() if isinstance(bought, str) else ""
         tdate = _parse_txn_date(txn.get("date"), label=where)
         if tdate > window_closes and any(
-                _decision(ticker, bought, classifications) != "not_identical" for ticker in sold):
+                _decision(ticker, bought, classifications) != "not_identical" for ticker in sold_tickers):
             later.append(tdate)
     return min(later, default=None)
 
@@ -1307,10 +1911,11 @@ def _latest_covered_sale(coverage: 'dict | None', gap: 'str | None', as_of: date
     return coverage["through"] - datetime.timedelta(days=WASH_SALE_WINDOW_DAYS)
 
 
-def _sale_valid_through(as_of: datetime.date, year: int, eligible: 'list[HoldingLot]', *,
+def _sale_valid_through(as_of: datetime.date, year: int, sold: 'list[HoldingLot]', *,
                         planned_through: 'datetime.date | None',
                         later_purchase: 'datetime.date | None',
-                        covered_through: 'datetime.date | None') -> datetime.date:
+                        covered_through: 'datetime.date | None',
+                        order_matters: bool = False) -> datetime.date:
     """The last trade date for which the plan's figures still hold (AA127 step 3a).
 
     The earliest of: December 31 of the tax year, since a later sale is the
@@ -1318,8 +1923,9 @@ def _sale_valid_through(as_of: datetime.date, year: int, eligible: 'list[Holding
     days must have their planned purchases listed (`as_of` when the file does
     not say); 31 days before `later_purchase`, which a later sale brings
     inside the 30 days; the last sale date the transaction history confirms;
-    and each short-term lot's last short-term day, counted as
-    `derive_holding_period` counts.
+    the last day any matched purchase stays in the window; and each short-term
+    lot's last short-term day. Basis transfers restrict the figures to the
+    modeled sale date because the holding periods can change by share.
     """
     window = datetime.timedelta(days=WASH_SALE_WINDOW_DAYS)
     limits = [datetime.date(year, 12, 31),
@@ -1329,7 +1935,13 @@ def _sale_valid_through(as_of: datetime.date, year: int, eligible: 'list[Holding
     if covered_through is not None:
         limits.append(covered_through)
     limits += [lot.acquired + datetime.timedelta(days=LT_THRESHOLD_DAYS)
-               for lot in eligible if lot.holding_period == "short"]
+               for lot in sold if lot.holding_period == "short"]
+    if order_matters or any(lot.basis_received for lot in sold):
+        # The holding periods of transferred slices can change separately, in
+        # the plan or in another order of same-day purchases.
+        limits.append(as_of)
+    limits.extend(datetime.date.fromisoformat(adjustment["replacement_acquired"]) + window
+                  for lot in sold for adjustment in lot.wash_sale_adjustments)
     return min(limits)
 
 
@@ -1444,11 +2056,20 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
     planned_through = _planned_purchases_through(holdings, as_of)
     coverage = parse_transaction_coverage(holdings)
     classifications = _wash_sale_classifications(holdings)
-    lots = _apply_wash_sale_prorate(lots, txns, as_of, classifications,
-                                   spouse_excluded=spouse_excluded)
     listed = holdings.get("recent_transactions") is not None
     history_gap = _coverage_gap(coverage, lots, txns, listed, as_of, today)
-    lots = _apply_history_coverage(lots, history_gap)
+    priced = _apply_wash_sale_prorate(
+        lots, txns, as_of, classifications, holdings, history_gap,
+        spouse_excluded=spouse_excluded)
+    lots, planned_sales = priced.lots, priced.sales
+    if priced.order_matters:
+        # Which purchase's shares took which loss is one order's assignment,
+        # so no share's basis before and after is stated.
+        lots = [replace(lot, wash_sale_adjustments=[
+            {**adjustment, "matched_basis_before": None, "matched_basis_after": None}
+            for adjustment in lot.wash_sale_adjustments]) for lot in lots]
+    long_term_by_order, basis_floor = priced.long_term_not_lowest, priced.basis_floor
+    planned_ids = set(planned_sales)
 
     # Rates needed for est_value_per_dollar (ranking) — based on baseline state
     base_out = compute_scenario(base_inputs, {}, **rate_kwargs)
@@ -1489,6 +2110,10 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
     if resident_code == "WA" and cache_mismatch is None:
         wa_price, excise_note = _wa_harvest_pricer(
             result, profile, tax_law, holdings, year, lots, as_of)
+        if wa_price is not None and long_term_by_order:
+            wa_price, excise_note = None, (
+                "Confirm WA treatment: another order the file leaves open (same-day purchases "
+                "or sales) puts less long-term loss on a planned lot.")
         state_modeled = wa_price is not None
         state_mtr = None
     state_rate_for_ranking = state_mtr or 0.0
@@ -1502,52 +2127,45 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         if lot.allowed_loss <= 0:
             value_per_dollar = 0.0
         else:
-            fed_rate = ord_mtr if lot.holding_period == "short" else ltcg_mtr
+            fed_rate = ((lot.short_term_loss * ord_mtr + lot.long_term_loss * ltcg_mtr)
+                        / lot.allowed_loss)
             wa_rate = (wa_price([lot]) / lot.allowed_loss
                        if wa_price is not None and not lot.tax_advantaged else 0.0)
             value_per_dollar = round(fed_rate + state_rate_for_ranking + wa_rate, 4)
-        enriched.append(HoldingLot(
-            **{**lot.__dict__, "est_value_per_dollar": value_per_dollar}))
+        enriched.append(replace(lot, est_value_per_dollar=value_per_dollar))
 
-    # Eligible = TAXABLE lots with ANY harvestable loss left after wash-sale
-    # proration. Tax-advantaged lots (IRA/401(k)/HSA/Roth) are EXCLUDED even
-    # when allowed_loss > 0: a loss inside those accounts is not deductible
-    # under §165 and so does not flow to Schedule D, so recommending the sell
-    # would be a phantom-savings recommendation. They're routed to
-    # `tax_advantaged_loss` for visibility instead. A lot whose transaction
-    # history or whose purchase classifications need review is excluded and
-    # lands in `unverified_loss`
-    # (AA127). Sort: value_per_dollar × allowed_loss desc — partial lots rank
-    # by their allowable portion only.
-    eligible = [l for l in enriched
-                if l.allowed_loss > 0 and not l.tax_advantaged and not l.held_back]
-    eligible.sort(key=lambda l: l.est_value_per_dollar * l.allowed_loss, reverse=True)
-    others = [l for l in enriched if l not in eligible]
+    # A sale can be required even when all of its loss flows into a later lot.
+    # Retain the eligible-lot ranking for callers that use it separately.
+    sold = [lot for lot in enriched if lot.id in planned_ids]
+    eligible = [lot for lot in sold if lot.allowed_loss > 0]
+    eligible.sort(key=lambda lot: (-lot.est_value_per_dollar * lot.allowed_loss, lot.id))
+    eligible_ids = {lot.id for lot in eligible}
+    others = sorted((lot for lot in enriched if lot.id not in eligible_ids), key=_sale_key)
     sorted_lots = eligible + others
 
-    st_loss = round(sum(l.allowed_loss for l in eligible
-                        if l.holding_period == "short"), 2)
-    lt_loss = round(sum(l.allowed_loss for l in eligible
-                        if l.holding_period == "long"), 2)
+    st_loss = round(sum(lot.short_term_loss for lot in sold), 2)
+    lt_loss = round(sum(lot.long_term_loss for lot in sold), 2)
     total_loss = round(st_loss + lt_loss, 2)
-    # `wash_sale_blocked_loss` is the DISALLOWED portion across taxable lots
-    # (partial lots contribute their disallowed slice; fully-blocked lots
-    # contribute the whole unrealized loss). Tax-advantaged lots NEVER appear
-    # here even with a replacement buy in the window — their wash-sale status
-    # is left "clear" because their loss isn't deductible to begin with.
-    blocked_loss = round(sum(l.disallowed_loss for l in enriched), 2)
+    # Inventory reconciliation counts each loss once. The basis-transfer amount
+    # is either allowed or disallowed when the target is sold later in the plan.
+    transferred_loss = sum(a["disallowed_loss"] for lot in sold for a in lot.wash_sale_adjustments
+                           if a["applied_to_later_sale"])
+    blocked_loss = round(sum(lot.disallowed_loss for lot in enriched) - transferred_loss, 2)
     # Total unrealized loss locked in tax-advantaged accounts (not deductible).
     # Reconciliation invariant the renderer relies on:
-    #   total_loss + blocked_loss + tax_advantaged_loss + spouse_loss + unverified_loss
+    #   total_loss + blocked_loss + tax_advantaged_loss + spouse_loss + unverified_loss + unplanned_loss
     #     == Σ unrealized_loss over all lots
     spouse_lots = {lot.id for lot in enriched if spouse_excluded and lot.owner == "spouse"}
     tax_advantaged_loss = round(sum(l.unrealized_loss for l in enriched
                                     if l.tax_advantaged and l.id not in spouse_lots), 2)
     spouse_loss = round(sum(l.unrealized_loss for l in enriched if l.id in spouse_lots), 2)
     unverified_loss = round(sum(l.allowed_loss for l in enriched if l.held_back), 2)
+    unplanned_loss = round(sum(lot.allowed_loss for lot in enriched
+                               if lot.id not in planned_ids and not lot.tax_advantaged
+                               and not lot.held_back), 2)
 
     # Baseline Schedule D
-    base_st, base_lt = _baseline_capital_gains(result)
+    base_st, base_lt, gains_source = _baseline_capital_gains(result)
     base_cap_input, base_ord_short = _net_capital_gains(base_st, base_lt)
 
     # Post-harvest Schedule D
@@ -1557,14 +2175,9 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
 
     # Loss-cap accounting (signals to the user, separate from the keystone math
     # which applies the cap internally via capital_loss_limit):
-    combined = new_st + new_lt
     loss_cap = _capital_loss_limit(filing_status, "harvest")
-    if combined < 0:
-        used_against_ordinary = min(float(loss_cap), -combined)
-        carryforward = round(-combined - used_against_ordinary, 2)
-    else:
-        used_against_ordinary = 0.0
-        carryforward = 0.0
+    baseline_loss_deduction = min(loss_cap, max(0.0, -(base_st + base_lt)))
+    harvested_loss_deduction = min(loss_cap, max(0.0, -(new_st + new_lt)))
 
     # Federal anchored recompute via the keystone, expressed as a verbatim delta.
     delta = {
@@ -1589,6 +2202,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         harvested_niit = baseline_niit
         harvested_agi = base_out["agi"]
         harv_held = base_out
+        harv_out = base_out
         repriced, held_notes = False, []
     else:
         harv_held = compute_scenario(base_inputs, delta, **rate_kwargs)
@@ -1623,7 +2237,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
     # priced at the state ordinary marginal rate. Falls back to the keystone's
     # full taxable-income delta when available (cleaner second-order treatment).
     if wa_price is not None:
-        state_savings = wa_price(eligible)
+        state_savings = wa_price(sold)
     elif state_modeled:
         if delta["capital_gains"] == 0 and delta["other_income"] == 0:
             ti_reduction = 0.0
@@ -1634,6 +2248,24 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         state_savings = 0.0
 
     refuse_where_the_charity_cap_moves(result, base_out["agi"], [harvested_agi], repriced=repriced)
+    taxable = (base_out["taxable_income"], harv_out["taxable_income"])
+    carryforward = _carryforward_effects(
+        (base_st, base_lt), (new_st, new_lt), loss_cap, taxable,
+        _taxable_income_may_be_negative(result, harvested_loss_deduction, *taxable),
+        gains_source)
+    replacement_basis = _replacement_basis(sold)
+    if basis_floor is not None:
+        # The order of same-day purchases decides which replacement takes the
+        # loss: report what every order agrees on, the rest as unresolved.
+        total_basis = sum(replacement_basis.values())
+        replacement_basis = {**basis_floor,
+                             "unresolved": total_basis - sum(basis_floor.values())}
+    total_savings = round(fed_savings + state_savings, 2)
+    effects: HarvestEffects = {
+        "current_year": {"federal": fed_savings, "state": state_savings, "total": total_savings},
+        "carryforward": carryforward,
+        "replacement_basis": {key: round(amount, 2) for key, amount in replacement_basis.items()},
+    }
     window_closes = as_of + datetime.timedelta(days=WASH_SALE_WINDOW_DAYS)
     return HarvestReport(
         schema=SCHEMA, name=name, tax_year=year, created=today.isoformat(),
@@ -1641,23 +2273,27 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         planned_purchases_through=None if planned_through is None else planned_through.isoformat(),
         window_closes=window_closes.isoformat(),
         sale_valid_through=_sale_valid_through(
-            as_of, year, eligible, planned_through=planned_through,
-            later_purchase=_first_later_purchase(eligible, txns, window_closes, classifications),
+            as_of, year, sold, planned_through=planned_through,
+            later_purchase=_first_later_purchase(sold, txns, window_closes, classifications),
             covered_through=_latest_covered_sale(coverage, history_gap, as_of, today),
+            order_matters=priced.order_matters,
         ).isoformat(),
-        no_buy_tickers=_no_buy_tickers(eligible, classifications),
+        no_buy_tickers=_no_buy_tickers(sold, classifications),
         filing_status=filing_status, anchor=anchor,
         lots=sorted_lots, eligible_lot_ids=[l.id for l in eligible],
+        planned_sale_lot_ids=planned_sales,
         st_loss_harvested=st_loss, lt_loss_harvested=lt_loss,
         total_loss_harvested=total_loss, wash_sale_blocked_loss=blocked_loss,
         tax_advantaged_loss=tax_advantaged_loss, spouse_loss=spouse_loss,
         spouse_excluded=spouse_excluded,
+        unplanned_loss=unplanned_loss,
         baseline_net_st_gain=round(base_st, 2),
         baseline_net_lt_gain=round(base_lt, 2),
         new_net_st_gain=round(new_st, 2),
         new_net_lt_gain=round(new_lt, 2),
-        capital_loss_used_against_ordinary=round(used_against_ordinary, 2),
-        capital_loss_carryforward=round(carryforward, 2),
+        baseline_capital_loss_used_against_ordinary=round(baseline_loss_deduction, 2),
+        capital_loss_used_against_ordinary=round(harvested_loss_deduction, 2),
+        capital_loss_carryforward=carryforward["after"]["total"],
         baseline_fed_tax=line24, harvested_fed_tax=harvested_anchored,
         fed_savings=fed_savings,
         baseline_niit=baseline_niit, harvested_niit=harvested_niit,
@@ -1667,7 +2303,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         state_rate_floor_note=state_rate_floor_note,
         state_excise_unpriced=((tax_law.get("state") or {}).get("code") == "WA" and wa_price is None),
         state_excise_note=excise_note,
-        total_savings=round(fed_savings + state_savings, 2),
+        total_savings=total_savings, effects=effects,
         fed_ordinary_mtr=ord_mtr, fed_ltcg_mtr=ltcg_mtr,
         state_no_income_tax=no_income_tax,
         state_cache_mismatch=cache_mismatch,
@@ -1680,6 +2316,8 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         medical_floor_may_move=(not repriced and medical_floor_may_move(
             result, base_out["agi"], [harvested_agi])),
         schedule_a_repriced=repriced, schedule_a_held=held_notes,
+        replacement_basis_by_order=basis_floor is not None,
+        purchase_order_matters=priced.order_matters,
         unverified_loss=unverified_loss,
         transaction_coverage=(None if coverage is None else {
             "accounts": coverage["accounts"], "from": coverage["from"].isoformat(),
@@ -1707,16 +2345,19 @@ def _report_to_dict(r: HarvestReport) -> dict:
         "anchor": r.anchor,
         "lots": [_lot_to_dict(l) for l in r.lots],
         "eligible_lot_ids": r.eligible_lot_ids,
+        "planned_sale_lot_ids": r.planned_sale_lot_ids,
         "st_loss_harvested": r.st_loss_harvested,
         "lt_loss_harvested": r.lt_loss_harvested,
         "total_loss_harvested": r.total_loss_harvested,
         "wash_sale_blocked_loss": r.wash_sale_blocked_loss,
         "tax_advantaged_loss": r.tax_advantaged_loss,
         "spouse_loss": r.spouse_loss,
+        "unplanned_loss": r.unplanned_loss,
         "baseline_net_st_gain": r.baseline_net_st_gain,
         "baseline_net_lt_gain": r.baseline_net_lt_gain,
         "new_net_st_gain": r.new_net_st_gain,
         "new_net_lt_gain": r.new_net_lt_gain,
+        "baseline_capital_loss_used_against_ordinary": r.baseline_capital_loss_used_against_ordinary,
         "capital_loss_used_against_ordinary": r.capital_loss_used_against_ordinary,
         "capital_loss_carryforward": r.capital_loss_carryforward,
         "baseline_fed_tax": r.baseline_fed_tax,
@@ -1726,6 +2367,7 @@ def _report_to_dict(r: HarvestReport) -> dict:
         "niit_relief": r.niit_relief, "niit_modeled": r.niit_modeled,
         "state_modeled": r.state_modeled, "state_mtr": r.state_mtr,
         "state_savings": r.state_savings, "total_savings": r.total_savings,
+        "effects": r.effects,
         "state_rate_floor_note": r.state_rate_floor_note,
         "state_excise_unpriced": r.state_excise_unpriced,
         "state_excise_note": r.state_excise_note,
@@ -1736,6 +2378,8 @@ def _report_to_dict(r: HarvestReport) -> dict:
         "salt_cap_may_move": r.salt_cap_may_move,
         "medical_floor_may_move": r.medical_floor_may_move,
         "schedule_a_repriced": r.schedule_a_repriced,
+        "replacement_basis_by_order": r.replacement_basis_by_order,
+        "purchase_order_matters": r.purchase_order_matters,
         "schedule_a_held": r.schedule_a_held,
         "unverified_loss": r.unverified_loss,
         "transaction_coverage": r.transaction_coverage,
@@ -1762,8 +2406,10 @@ def render_markdown(r: HarvestReport) -> str:
               "December 31; 30 days before the date planned purchases are listed through "
               "(the sale date, when none is stated); 31 days before the first purchase listed "
               "after the sale's 30 days that may replace it; the last sale date the transaction "
-              "history confirms; and the last short-term day of a short-term lot. A sale on any "
-              "other date needs a re-run with `as_of` set to its trade date.",
+              "history confirms; the last day a matched purchase stays in the window; and the "
+              "last short-term day of a short-term lot. A basis transfer between planned sales, "
+              "or a figure that changes with an order the file leaves open (same-day purchases "
+              "or sales), restricts pricing to the modeled date. For another date, set `as_of` to its trade date and re-run.",
               f"- Filing status: {r.filing_status or 'unknown'}",
               f"- Federal ordinary marginal rate: **{_pct(r.fed_ordinary_mtr)}**; "
               f"LTCG rate at current income: **{_pct(r.fed_ltcg_mtr)}**",
@@ -1790,11 +2436,16 @@ def render_markdown(r: HarvestReport) -> str:
         lines += [f"> **⚠ Wash-sale review incomplete — "
                   f"{_money(sum(l.allowed_loss for l in review_held))} of losses held "
                   "back.** Each lot under "
-                  f"\"{held_title}\" names the purchases that hold it back. A purchase of "
-                  "another ticker needs a reviewed decision in `wash_sale_classifications`. "
-                  "A purchase also matched to another lot holds this loss until that lot is "
-                  "sold first, or until the purchase falls outside the 30 days around the "
-                  "sale. These losses are not in the plan or the savings.", ""]
+                  f"\"{held_title}\" names its reason: a purchase of another ticker that "
+                  "needs a reviewed decision in `wash_sale_classifications`; an order the file "
+                  "leaves open (same-day purchases, sales of lots acquired the same day) that "
+                  "changes the result, or more such orders than the scanner prices; shares of "
+                  "one lot with different basis that go to different places; part of the "
+                  "shares one account bought the same day when they belong to more than one "
+                  "holding, one sold later; shares bought the same day beside another "
+                  "owner's lot; "
+                  "or another sale held in the same `planned_sales` set. "
+                  "These losses are not in the plan or the savings.", ""]
     if r.nonresident_income_warning:
         lines += [f"> **⚠ Nonresident income exposure:** "
                   f"{r.nonresident_income_warning}", ""]
@@ -1839,23 +2490,23 @@ def render_markdown(r: HarvestReport) -> str:
                   "is missing up to 3.8% × harvested loss of additional relief. Run "
                   "`/tax-setup` to fetch the threshold.", ""]
 
-    # Every loss lands in exactly one bucket (the invariant is stated in
-    # build_harvest). The "Total unrealized losses" row makes it visible, so
-    # the user can trace every dollar from holdings to a category.
-    total_unrealized = round(r.total_loss_harvested + r.wash_sale_blocked_loss
-                             + r.tax_advantaged_loss + r.spouse_loss + r.unverified_loss, 2)
+    # The inventory includes kept lots. The replacement-basis amounts below
+    # are limited to the trades in this plan.
+    total_unrealized = round(sum(lot.unrealized_loss for lot in r.lots), 2)
     held_row = [f"| {held_title} | {_money(r.unverified_loss)} |"] if held else []
     spouse_row = ([f"| Spouse's lots excluded from this return | {_money(r.spouse_loss)} |"]
                   if r.spouse_loss else [])
+    kept_row = [f"| Losses on lots kept | {_money(r.unplanned_loss)} |"] if r.unplanned_loss else []
     lines += ["## Bottom line", "",
               "| Item | Amount |", "|---|---:|",
               f"| Total unrealized losses (all lots) | "
               f"{_money(total_unrealized)} |",
-              f"| Wash-sale disallowed (§1091) | {_money(r.wash_sale_blocked_loss)} |",
+              f"| Wash-sale exposure (§1091) | {_money(r.wash_sale_blocked_loss)} |",
               *held_row,
               f"| Tax-advantaged accounts (not deductible) | "
               f"{_money(r.tax_advantaged_loss)} |",
               *spouse_row,
+              *kept_row,
               f"| **Eligible to harvest this year** | "
               f"**{_money(r.total_loss_harvested)}** |",
               f"|   of which short-term | {_money(r.st_loss_harvested)} |",
@@ -1880,12 +2531,38 @@ def render_markdown(r: HarvestReport) -> str:
         state_savings_suffix = " (no state income tax)"
     else:
         state_savings_suffix = " (not modeled)"
+    carryforward = r.effects["carryforward"]
+    added = carryforward["added"]
+    basis = r.effects["replacement_basis"]
     lines += [f"| State tax savings (est.) | "
               f"{_money(r.state_savings)}"
               f"{state_savings_suffix} |",
-              f"| **Total savings** | **{_money(r.total_savings)}** |",
+              f"| **Total savings this year** | **{_money(r.total_savings)}** |",
               f"| Capital-loss carryforward to next year | "
-              f"{_money(r.capital_loss_carryforward)} |", ""]
+              f"{_money(r.capital_loss_carryforward)} |",
+              f"| Capital-loss carryforward added | {_money(added['total'])} |"]
+    if added["short_term"] is not None and added["long_term"] is not None:
+        lines += [f"| Short-term capital-loss carryforward added | {_money(added['short_term'])} |",
+                  f"| Long-term capital-loss carryforward added | {_money(added['long_term'])} |"]
+    lines += [f"| Wash-sale loss deferred into replacement basis | {_money(basis['deferred'])} |",
+              f"| Wash-sale loss permanently disallowed | {_money(basis['permanent'])} |",
+              f"| Wash-sale loss with unresolved replacement basis | {_money(basis['unresolved'])} |",
+              ""]
+    if r.replacement_basis_by_order:
+        lines += ["The order of same-day purchases decides which replacement takes the "
+                  "disallowed loss. The deferred and permanent rows show what every order "
+                  "agrees on; the rest is unresolved.", ""]
+    reasons = carryforward["lower_bound_reasons"]
+    if "taxable_income" in reasons:
+        lines += ["Taxable income may be below $0 after the harvest, and the IRS worksheet then "
+                  "uses less of the capital-loss deduction. The carryforward figures are lower "
+                  "bounds, and the carryforward added is not split by term.", ""]
+    if carryforward["gains_source"] != "by_term" and carryforward["after"]["total"] > 0:
+        lines += ["The return has no Schedule D short- and long-term detail, so the "
+                  "carryforward is not split by term.", ""]
+    if "line_7_capped" in reasons:
+        lines += ["Form 1040 line 7 caps a net capital loss, so the carryforward figures "
+                  "are lower bounds.", ""]
 
     lines += ["## Schedule D after harvest", "",
               "| | Baseline | After harvest |", "|---|---:|---:|",
@@ -1893,47 +2570,40 @@ def render_markdown(r: HarvestReport) -> str:
               f"{_money(r.baseline_net_st_gain)} | {_money(r.new_net_st_gain)} |",
               f"| Net long-term gain/(loss) | "
               f"{_money(r.baseline_net_lt_gain)} | {_money(r.new_net_lt_gain)} |",
-              f"| Used against ordinary income (capped) | $0 | "
+              f"| Capital-loss deduction (Schedule D line 21) | "
+              f"{_money(r.baseline_capital_loss_used_against_ordinary)} | "
               f"{_money(r.capital_loss_used_against_ordinary)} |", ""]
 
-    # Eligible lots — the harvest plan, ranked. Partial-block lots appear here
-    # (with their allowed/disallowed split) because their allowed portion IS
-    # harvestable; only fully-blocked lots go to the wash-sale section.
-    lines += ["## Harvest plan (eligible lots, ranked)", ""]
-    eligible = [l for l in r.lots if l.id in r.eligible_lot_ids]
-    # The order decides the blocked and held figures as well as the eligible
-    # ones, so it is stated whenever a purchase matched any lot.
-    if any(l.wash_sale_adjustments or l.held_back for l in r.lots):
-        lines += ["The figures assume the oldest lots are sold first and, among lots acquired on "
-                  "the same date, the one with the highest loss per share first (lot ID breaks "
-                  "ties). Among lots acquired on the same date that share a replacement purchase, "
-                  "this order disallows the most. §1091 applies in the order the lots are "
-                  "actually sold.", ""]
-    if not eligible:
+    lots_by_id = {lot.id: lot for lot in r.lots}
+    sold = [lots_by_id[lot_id] for lot_id in r.planned_sale_lot_ids]
+    sold_ids = set(r.planned_sale_lot_ids)
+    lines += ["## Harvest plan (sale order)", "",
+              "Sell the oldest acquisitions first. Lots acquired on the same date can be sold "
+              "in any order: the figures are the lowest any order allows.", ""]
+    if not sold:
         lines.append(f"- No lot is cleared to harvest. See \"{held_title}\" below." if held
                      else "- No eligible losing lots — nothing to harvest.")
     else:
         lines += ["| Lot | Ticker | Account | Held | Allowed loss | "
                   "Disallowed (§1091) | Est. $ saved/$ | Sell with |",
                   "|---|---|---|---|---:|---:|---:|---|"]
-        for l in eligible:
+        for l in sold:
             disallowed_cell = (_money(l.disallowed_loss)
                                if l.disallowed_loss > 0
                                else "—")
+            term = ("SHORT / LONG" if l.short_term_loss and l.long_term_loss else
+                    "LONG" if l.long_term_loss else "SHORT" if l.short_term_loss else "—")
             lines.append(
                 f"| {l.id} | {l.ticker} | {l.account} | "
-                f"{l.holding_period.upper()} | {_money(l.allowed_loss)} | "
+                f"{term} | {_money(l.allowed_loss)} | "
                 f"{disallowed_cell} | {_pct(l.est_value_per_dollar)} | "
                 f"{', '.join(l.sell_with) or '—'} |")
-        if any(l.sell_with for l in eligible):
+        if any(l.sell_with for l in sold):
             lines += ["",
-                      "_**Sell with:** this lot is clear only if the lots named in its row are "
-                      "sold too. A purchase in the 30 days around its sale bought those lots, "
-                      "or the figures match its shares to their sale first. Kept, those lots "
-                      "leave that purchase to replace this sale, which can disallow its loss "
-                      "(§1091)._"]
+                      "_**Sell with:** the priced loss relies on the named earlier sales. "
+                      "Those sales use replacement shares or transfer basis into this lot._"]
         # Partial-block footnote — only render when there's anything partial to footnote.
-        partials = [l for l in eligible if l.wash_sale_status == "partial"]
+        partials = [l for l in sold if l.wash_sale_status == "partial"]
         if partials:
             lines += ["",
                       "_**Partial wash-sale blocks** (lots with `Disallowed` populated): "
@@ -1959,16 +2629,24 @@ def render_markdown(r: HarvestReport) -> str:
     adjustments = [(lot, a) for lot in r.lots for a in lot.wash_sale_adjustments]
     if adjustments:
         lines += ["## Wash-sale replacement basis plan", "",
-                  "If the full losing lots are sold as priced, these adjustments apply "
-                  "to matched replacement shares. They add no current-year savings. "
-                  "The source holdings remain unchanged; reconcile the plan with "
-                  "broker records after the actual trades.", "",
-                  "| Sold lot | Replacement ticker | Replacement date | Account | Shares | Basis increase | Permanent loss |",
+                  "These adjustments show how replacement shares match each losing lot. "
+                  "Replacement-basis totals cover amounts still deferred after the planned "
+                  "sales and losses permanently disallowed or unresolved. Reconcile the plan "
+                  "with broker records after the trades.", "",
+                  *(["> **⚠ Same-day purchase order:** the file gives no time of day, and the "
+                     "order of same-day purchases changes which replacement takes which loss. "
+                     "This table shows one order; the totals above show only what every order "
+                     "agrees on. Use the broker's trade times.", ""]
+                    if r.purchase_order_matters else []),
+                  "| Losing lot | Replacement ticker | Replacement date | Account | Shares | Basis increase | Permanent loss |",
                   "|---|---|---|---|---:|---:|---:|"]
         for lot, a in adjustments:
             increase = "Unresolved" if a["basis_increase"] is None else _money(a["basis_increase"])
+            if a["applied_to_later_sale"]:
+                increase += f" (applied to sale of {a['replacement_lot_id']})"
             permanent = "Unresolved" if a["permanent_loss"] is None else _money(a["permanent_loss"])
-            lines.append(f"| {lot.id} | {a['replacement_ticker']} | {a['replacement_acquired']} | {a['replacement_account']} | "
+            lot_label = lot.id if lot.id in sold_ids else f"{lot.id} (not sold by this plan)"
+            lines.append(f"| {lot_label} | {a['replacement_ticker']} | {a['replacement_acquired']} | {a['replacement_account']} | "
                          f"{a['matched_quantity']:g} | {increase} | {permanent} |")
         if any(not a["complete"] for _, a in adjustments):
             lines += ["", "> **⚠ Replacement basis is unresolved:** supply actual purchase quantities "
@@ -1976,15 +2654,12 @@ def render_markdown(r: HarvestReport) -> str:
                       "Other tax-advantaged accounts require manual treatment."]
         lines.append("")
 
-    # Wash-sale blocked lots — ONLY fully blocked (status == "fully_blocked").
-    # Partial-block lots are in the eligible table above with a disallowance row.
-    blocked = [l for l in r.lots if l.wash_sale_status == "fully_blocked"]
+    blocked = [l for l in r.lots if l.wash_sale_status == "fully_blocked" and l.id not in sold_ids]
     if blocked:
         lines += ["## Fully wash-sale blocked lots", "",
                   "_These lots have replacement purchases matching at least the lot's "
-                  "share count in the ±30-day §1091 window — 100% of the loss is "
-                  "disallowed this year. Wait 31 days past the last/next buy, or harvest "
-                  "other lots instead._", "",
+                  "share count in the ±30-day §1091 window. Selling one calls for "
+                  "repricing the plan with its lot ID included._", "",
                   "_**For taxable replacements, the disallowed loss is DEFERRED, not lost** (§1091(d)): it is added "
                   "to the cost basis of the replacement shares, and the original holding "
                   "period tacks on (§1223), so the tax benefit is recovered when those "
@@ -1996,9 +2671,12 @@ def render_markdown(r: HarvestReport) -> str:
                   "| Lot | Ticker | Account | Loss | Blocked by |",
                   "|---|---|---|---:|---|"]
         for l in blocked:
+            # A sale a default plan keeps out says why (`_price_plan`'s kept_out).
+            why = "<br>".join(part.replace("|", r"\|") for part in
+                              [l.wash_sale_reason or "", *l.classification_gaps] if part)
             lines.append(
                 f"| {l.id} | {l.ticker} | {l.account} | "
-                f"{_money(l.unrealized_loss)} | {l.wash_sale_reason or '—'} |")
+                f"{_money(l.unrealized_loss)} | {why or '—'} |")
         lines.append("")
 
     # Tax-advantaged account losses — listed separately so the user sees them
@@ -2046,52 +2724,30 @@ def render_markdown(r: HarvestReport) -> str:
                "IRAs, your spouse's accounts and a corporation you control included."]
               if r.no_buy_tickers else [])
     lines += ["## Caveats",
-              "- **Wash sale §1091 is bilateral and SHARE-PRORATED.** A buy of N "
-              "replacement shares in the ±30-day window disallows the loss on only "
-              "those N matched shares (not the entire lot). Losing lots that match "
-              "the same purchases share one replacement pool, matched FIFO by acquired "
-              "date (matches Schwab/Fidelity default lot accounting).",
-              "- **A lot's own acquisition is NOT a replacement for itself** — match key "
-              "is `(date, ticker, account)`. When a buy transaction's date AND ticker AND "
-              "account match a harvest lot's `acquired` date, ticker, and account, the "
-              "lot's quantity is subtracted from that buy's contribution to the pool. "
-              "Only the EXCESS (if any) counts as genuine §1091 replacement. A "
-              "same-ticker, same-day buy in a DIFFERENT account (spouse, IRA, controlled "
-              "trust) is a genuine cross-account replacement per Rev. Rul. 2008-5 + "
-              "spousal-account rules and correctly blocks the lot. Account comparison is "
-              "case-insensitive and whitespace-trimmed (\"Schwab Brokerage\" matches "
-              "\"  schwab brokerage  \"). Buy txns WITHOUT an `account` field cannot earn "
-              "self-exclusion (the lot's account is always populated per schema), so the "
-              "buy is treated as a genuine replacement — populate `account` on every buy "
-              "txn (brokerage CSVs always have it) for the textbook simple-case "
-              "self-exclusion. A quantity-less buy matching `(date, ticker, account)` is "
-              "assumed to BE that lot's acquisition (contribution 0) only when that lot and that "
-              "buy are the only ones at the key; beside another lot or buy there (one at a gain, "
-              "or the spouse's), or matching no harvest lot, it stays a full block (conservative — add share "
-              "counts for precise proration).",
-              "- **Same-key buys share a SINGLE self-acquisition budget** that's consumed "
-              "across them collectively. Split fills, separate same-day orders, and "
-              "execution chunks that all share `(date, ticker, account)` collectively "
-              "match the matching lot quantity ONCE — not once per buy row. Excess "
-              "across the entire group is the genuine §1091 replacement. Within a mixed "
-              "group of qty-known and qty-less buys, qty-known buys consume the budget "
-              "first; a qty-less buy is then a genuine unknown-qty replacement (full block), "
-              "because the known buy may be the lot and the qty-less one a replacement. Within a group the result does not "
-              "depend on row order (qty-known buys sort first).",
-              "- **A purchase matched to more than one losing lot holds the later lots "
-              "back** when an earlier lot is not in the plan, is held back, or is a "
-              "different ticker. Matching assumes every losing lot is sold, oldest first; "
-              "if that lot is not sold first, the same shares may replace the later one.",
-              "- **Cross-lot wash sales between multiple harvested same-ticker lots** "
-              "acquired at DIFFERENT in-window dates are not fully captured in v1 — "
-              "each buy is consumed by its own matching lot, so IRS's "
-              "each-lot-is-the-other's-replacement effect is under-counted. Rare; "
-              "documented v1 simplification.",
-              "- **Replacement basis is a plan, not a current-year deduction.** Known "
-              "taxable replacements receive the disallowed loss and the sold lot's "
-              "holding period; the seller's own IRA/Roth-IRA permanently loses that loss. "
-              "Unknown quantities or account types remain unresolved. Future-year "
-              "Schedule D tax and chained wash sales are not priced here.",
+              "- **Wash-sale matching uses the plan's sale order.** Each sale matches "
+              "substantially identical acquisitions within 30 days before or after it, "
+              "earliest acquisition first. Each replacement share counts once. A lot's "
+              "own shares are excluded from its sale's match. Accounts are matched by "
+              "trimmed, case-insensitive labels. When a quantity is missing, shares "
+              "are linked for self-exclusion only when that lot and that buy are the "
+              "only ones at the key. Other sales treat the purchase as a replacement "
+              "of unknown size. The file has no time of day, so purchases on one date and "
+              "sales of lots acquired the same day are priced in every order that can "
+              "change the result. A sale taking part of the shares one account bought the "
+              "same day, when more than one holding owns them and one is sold later, is "
+              "held, since which shares are whose is not settled. The order allowing "
+              "the least loss is used when it is lowest in both short- and long-term "
+              "loss; otherwise the plan is held. When the shares of one lot carry "
+              "different basis or holding periods and go to different places (allowed, or "
+              "different replacements), which shares go where is not settled: an explicit "
+              "plan is held, and a default plan keeps the earlier sales that pass basis into "
+              "that lot.",
+              "- **Basis can follow a later sale in the plan.** Matched loss and holding "
+              "period carry into the corresponding shares of a linked taxable lot sold "
+              "later. A replacement sold earlier in the plan is treated as deferred. "
+              "Known taxable shares outside the plan carry basis into their eventual "
+              "sale. The seller's own IRA or Roth IRA permanently loses the matched "
+              "loss. Missing purchase facts can leave replacement basis unresolved.",
               *no_buy,
               "- **Tax-advantaged-account lots are excluded from harvest** (`tax_advantaged: "
               "true` per lot in `holdings.json`). §165 does not allow Schedule D capital "

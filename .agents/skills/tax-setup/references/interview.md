@@ -1044,3 +1044,6 @@ Return to `../SKILL.md` and continue at **Step 9.5**, which auto-invokes
 Estimated taxes**, which lives there rather than here on purpose: the rollover
 pre-fills the prior-year overpayment Group 10 asks about, so asking it first
 would have the taxpayer recall from memory a figure the next step supplies.
+
+After saving the profile, run the filing coverage check in Step 3.1 of
+`../SKILL.md` before proceeding to intake.

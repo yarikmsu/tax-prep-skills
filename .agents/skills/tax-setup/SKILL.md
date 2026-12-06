@@ -172,6 +172,16 @@ attribute and leaves the file readable by every other local account.
 sh agents/lib/run.sh -m agents.lib.secure_fs taxpayer_profile.json
 ```
 
+#### 3.1 Check filing coverage
+
+```bash
+sh agents/lib/run.sh -m agents.lib.capabilities --coverage
+```
+
+Show the coverage row to the user. Exit 2 means the selected form year is
+unreviewed. Stop before `/tax-parse`. Exit 1 means setup needs a corrected
+profile or a working engine. An `estimate_only` row permits planning.
+
 ### 4. Fetch Current Tax Law
 
 For a validated `state_filings.CA` Form540NR plan, select the existing complete
@@ -282,6 +292,7 @@ mid-year foreign-account opening).
 
 Print a summary of what was created:
 - Taxpayer profile saved
+- State filing coverage from step 3.1
 - Tax law data fetched for {year}
 - result.json initialized with {N} applicable sections
 - answers.md initialized

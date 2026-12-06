@@ -1261,8 +1261,8 @@ def test_an_absent_residency_block_does_not_read_as_a_negative_answer():
     """It cannot BLOCK on absence — a profile with no second state is the
     ordinary case and blocking it is cry-wolf — so what has to hold is that
     nothing concludes from the silence either."""
-    assert C.evaluate(_profile_with(None)).blocking == ()
-    assert C.evaluate(_profile_with({})).blocking == ()
+    assert _blocking_ids(C.evaluate(_profile_with(None))) == ["state_form_year_unreviewed"]
+    assert _blocking_ids(C.evaluate(_profile_with({}))) == ["state_form_year_unreviewed"]
 
 
 def test_the_counts_decide_new_yorks_test_not_the_taxpayers_arithmetic():
@@ -1285,10 +1285,8 @@ def test_the_counts_decide_new_yorks_test_not_the_taxpayers_arithmetic():
                   "abode_months_by_state": {"NY": 12}},
                  {"days_present_by_state": {"NY": 200},
                   "abode_months_by_state": {"NY": 10}}):
-        assert C.evaluate(_profile_with(half)).blocking == (), (
-            f"{half} is not New York's test and it blocked anyway — a gate "
-            "that fires on correct data teaches the taxpayer to reason past "
-            "the next one")
+        assert _blocking_ids(C.evaluate(_profile_with(half))) == ["state_form_year_unreviewed"], (
+            f"{half} must not add a statutory residency blocker")
 
 
 def test_the_pre_2022_abode_period_is_the_longer_one():
@@ -1296,10 +1294,10 @@ def test_the_pre_2022_abode_period_is_the_longer_one():
     was eleven months before tax year 2022."""
     counts = {"days_present_by_state": {"NY": 200},
               "abode_months_by_state": {"NY": 10.5}}
-    assert C.evaluate(_profile_with(counts, tax_year=2026)).blocking, (
+    assert "statutory_residency_second_state" in _blocking_ids(C.evaluate(_profile_with(counts, tax_year=2026))), (
         "10.5 months in 2026 is more than the ten-month Audit policy and did "
         "not block")
-    assert C.evaluate(_profile_with(counts, tax_year=2021)).blocking == (), (
+    assert _blocking_ids(C.evaluate(_profile_with(counts, tax_year=2021))) == ["state_form_year_unreviewed"], (
         "10.5 months in 2021 is less than the eleven-month policy that applied "
         "then, and it blocked anyway")
 
@@ -1311,7 +1309,7 @@ def test_a_new_york_filer_is_not_blocked_by_their_own_state():
               "abode_months_by_state": {"NY": 12}}
     profile = _profile_with(counts)
     profile["address"] = {"state": "NY"}
-    assert C.evaluate(profile).blocking == ()
+    assert _blocking_ids(C.evaluate(profile)) == ["state_form_year_unreviewed"]
 
 
 def test_the_statutory_residency_rule_is_distinct_from_its_neighbours():

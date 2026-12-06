@@ -33,7 +33,9 @@ from agents.lib.secure_fs import redact  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
     WorkspaceError,
     add_workspace_argument,
+    canonical_source_path,
     resolve_workspace,
+    source_display_name,
 )
 
 
@@ -179,19 +181,25 @@ def ledger_changes(as_filed_ledger: dict, current_ledger: dict) -> list:
     says A1 enables — the skill turns these into the 1040-X Part II
     'Explanation of changes' narrative.
     """
-    def _records(ledger):
+    def _records(ledger, label):
         if not isinstance(ledger, dict) or not isinstance(
                 ledger.get("records"), list):
-            raise AmendError("ledger must carry a records list")
+            raise AmendError(f"{label} ledger must carry a records list")
         out = {}
-        for r in ledger["records"]:
+        for i, r in enumerate(ledger["records"]):
             if not isinstance(r, dict) or not isinstance(r.get("file"), str):
-                raise AmendError("every ledger record needs a file string")
-            out[r["file"]] = r
+                raise AmendError(f"{label} ledger records[{i}] needs a file string")
+            try:
+                file = canonical_source_path(r["file"])
+            except ValueError as exc:
+                raise AmendError(f"{label} ledger records[{i}].file: {exc}") from None
+            if file in out:
+                raise AmendError(f"{label} ledger has a duplicate file {source_display_name(file)}")
+            out[file] = r
         return out
 
-    before = _records(as_filed_ledger)
-    after = _records(current_ledger)
+    before = _records(as_filed_ledger, "as-filed")
+    after = _records(current_ledger, "current")
     bullets = []
     for f in sorted(set(after) - set(before)):
         payer = after[f].get("payer") or "unknown payer"

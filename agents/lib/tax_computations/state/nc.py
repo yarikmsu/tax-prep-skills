@@ -29,14 +29,15 @@ from agents.lib.tax_computations._shared import (
     _normalize_filing_status,
     _round_half_up,
 )
+from agents.lib.tax_computations.state.registry import reviewed_form_years
 
 
 # The D-401 instruction years whose LINE NUMBERING and line arithmetic this file
 # was written against. Structural, not a tax figure: Schedule S line numbers and
 # the conformity date move by year, and "Schedule S is exhaustive" holds per
 # year only (maintained contract). A year not listed is refused rather than mapped by last
-# year's lines — read that year's D-401, then add it here with its tests.
-_NC_D401_YEARS_READ = frozenset({2025})
+# year's lines. Add reviewed years to the registry with their tests.
+_NC_D401_YEARS_READ = reviewed_form_years("north_carolina_d400")
 
 # The three child-deduction tables G.S. 105-153.5(a1) has — THREE, not five.
 # Reading `qss` or `mfs` from the cache directly finds nothing (the keying trap

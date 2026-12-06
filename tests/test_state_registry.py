@@ -10,6 +10,7 @@ like, and how the next drift would start.
 
 import ast
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -63,6 +64,74 @@ def test_every_derived_table_is_the_registry_projection():
             s.mover_fields), s.code
 
 
+def test_reviewed_form_years_and_filing_depth_are_declared():
+    for row in STATE_SECTIONS:
+        assert row.residency == ("full_year" if row.variant is None else "part_year_nonresident")
+        if row.code == "FL":
+            assert row.reviewed_years is None and row.depth == "statement"
+        else:
+            assert isinstance(row.reviewed_years, frozenset)
+            assert 2025 in row.reviewed_years
+            assert row.depth in {"computed", "computed_with_worksheets"}
+    assert registry.BY_CODE["CA"].depth == "computed_with_worksheets"
+    assert registry.BY_CODE["NC"].depth == "computed"
+
+
+def test_engines_retain_the_registry_year_sets_by_identity():
+    from agents.lib.tax_computations.state import ca, ca_credits, ca_nonresident, nc, ny_nonresident, planning, wa
+
+    for section, years in [
+        ("california_540", ca._CA_540_REVIEWED_YEARS),
+        ("california_540", ca_credits._CA_CREDIT_REVIEWED_YEARS),
+        ("california_540nr", ca_nonresident._CA_540NR_REVIEWED_YEARS),
+        ("north_carolina_d400", nc._NC_D401_YEARS_READ),
+        ("new_york_it203", ny_nonresident._NY_IT203_REVIEWED_YEARS),
+        ("washington_ltcg_excise", wa._WA_REVIEWED_YEARS),
+    ]:
+        assert years is registry.BY_SECTION[section].reviewed_years
+    assert set(planning._REVIEWED_YEARS) == {"CA", "NY", "NC"}
+    for code, years in planning._REVIEWED_YEARS.items():
+        assert years is registry.BY_CODE[code].reviewed_years
+
+
+def test_unreviewed_2026_wa_and_ca_forms_are_still_refused():
+    from agents.lib.tax_computations.state.ca import compute_ca_540
+    from agents.lib.tax_computations.state.wa import compute_wa_capital_gains
+    from tests.test_ca_540_builder import inputs as ca_inputs
+    from tests.test_wa_state import config as wa_config, inputs as wa_inputs
+
+    with pytest.raises(ValueError, match="source-verified TY2025 only"):
+        compute_wa_capital_gains(2026, "Single", 0, wa_config(), **wa_inputs())
+    if 2026 not in registry.reviewed_form_years("california_540"):
+        with pytest.raises(ValueError, match="Form 540 line map has not been reviewed"):
+            compute_ca_540(**ca_inputs(tax_year=2026))
+
+
+def test_form540nr_consumers_use_the_reviewed_variant(monkeypatch, tmp_path):
+    from agents.lib import filing_package, pdf_render, rollover
+
+    row = registry.BY_SECTION["california_540nr"]
+    years = registry.reviewed_form_years(row.section)
+    year = max(years) + 1
+    result = {"meta": {"tax_year": year, "ca_return_type": "540NR"},
+              row.section: {"computed_tax_year": year, "allocation_review_current": True}}
+    output = tmp_path / "summary.pdf"
+    with pytest.raises(filing_package.FilingPackageError, match="needs its computed return"):
+        filing_package._refuse_uncomputed_states(result)
+    with pytest.raises(rollover.RolloverError, match="missing its computed return"):
+        rollover._ca_source_path(result, "california_540.line_98")
+    with pytest.raises(pdf_render.PdfRenderError, match="reviewed-year computed return"):
+        pdf_render.render(result, output)
+    # Change only the registry in this guard test. No unreviewed computation
+    # or rendering runs.
+    monkeypatch.setitem(registry.BY_SECTION, row.section, replace(row, reviewed_years=years | {year}))
+    filing_package._refuse_uncomputed_states(result)
+    assert rollover._ca_source_path(result, "california_540.line_98") == "california_540nr.line_102"
+    monkeypatch.setattr(pdf_render, "first_non_finite", lambda _result: "numeric checks reached")
+    with pytest.raises(pdf_render.PdfRenderError, match="numeric checks reached"):
+        pdf_render.render(result, output)
+
+
 def test_every_registered_field_is_real_in_the_result_template():
     """A row naming a field the template does not carry is evidence nothing
     can produce, or a mover that always reads zero."""
@@ -95,6 +164,52 @@ def _literal_copies(source: str) -> "list[tuple[int, list[str]]]":
         if len(named) >= 2:
             found.append((node.lineno, named))
     return found
+
+
+def _form_year_copies(source: str, *, federal_rentals: bool = False) -> list[int]:
+    years = {year for row in STATE_SECTIONS for year in (row.reviewed_years or ())}
+    hits = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Set):
+            elements = node.elts
+        elif isinstance(node, ast.Compare) and any(isinstance(op, (ast.Eq, ast.NotEq)) for op in node.ops):
+            if federal_rentals and ast.unparse(node) == "rental['computed_tax_year'] != 2025":
+                continue
+            elements = [node.left, *node.comparators]
+        else:
+            continue
+        if any(isinstance(value, ast.Constant) and type(value.value) is int and value.value in years
+               for value in elements):
+            hits.append(node.lineno)
+    return sorted(hits)
+
+
+def test_no_state_form_year_gate_restates_the_registry():
+    modules = (
+        "tax_computations/state/ca.py", "tax_computations/state/nc.py",
+        "tax_computations/state/planning.py", "tax_computations/state/ca_credits.py",
+        "tax_computations/state/ca_nonresident.py", "tax_computations/state/ny_nonresident.py",
+        "tax_computations/state/wa.py", "filing_package.py", "pdf_render.py", "rollover.py",
+    )
+    copies = {}
+    for name in modules:
+        source = (REPO / "agents" / "lib" / name).read_text(encoding="utf-8")
+        hits = _form_year_copies(source, federal_rentals=name == "filing_package.py")
+        if hits:
+            copies[name] = hits
+    assert not copies, f"state form year literals outside the registry: {copies}"
+
+
+def test_form_year_copy_finder_finds_sets_and_guards():
+    source = (
+        "YEARS = {2025}\n"
+        "FROZEN = frozenset({2025})\n"
+        "if tax_year != 2025: pass\n"
+        "if 2025 == reviewed_year: pass\n"
+        'if rental["computed_tax_year"] != 2025: pass\n'
+    )
+    assert _form_year_copies(source) == [1, 2, 3, 4, 5]
+    assert _form_year_copies(source, federal_rentals=True) == [1, 2, 3, 4]
 
 
 def test_no_engine_module_keeps_a_local_copy_of_the_registry():

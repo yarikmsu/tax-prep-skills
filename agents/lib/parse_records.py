@@ -37,10 +37,13 @@ if _ROOT not in sys.path:
 from agents.lib.secure_fs import atomic_path, redact, secure_path  # noqa: E402
 from agents.lib.tie_out import TieOutError, load_ledger  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
+    SourceInventory,
     WorkspaceError,
     add_workspace_argument,
     hold_workspace,
     resolve_workspace,
+    source_display_name,
+    source_inventory,
 )
 
 SUFFIX = ".record.json"
@@ -114,10 +117,10 @@ def validate(record: dict, *, where: str = "record") -> dict:
             raise ParseRecordError(f"{where}.{field} must be an object, a string or a list")
     view = _ledger_view(record)
     try:
-        load_ledger({"records": [view]})
+        loaded, = load_ledger({"records": [view]})
     except TieOutError as e:
         raise ParseRecordError(f"{where}: {redact(e)}") from None
-    return view
+    return {**view, "file": loaded.file}
 
 
 def write_record(workspace: Path, record: dict) -> Path:
@@ -126,14 +129,15 @@ def write_record(workspace: Path, record: dict) -> Path:
     Validated BEFORE it lands, so a malformed record never sits on disk waiting
     to fail the gate an hour later.
     """
-    validate(record, where=f"record for {redact(record.get('doc_id'))}")
+    view = validate(record, where=f"record for {redact(record.get('doc_id'))}")
     workspace = Path(workspace)
     summaries = workspace / "summaries"
     summaries.mkdir(parents=True, exist_ok=True)
     secure_path(summaries)
     path = record_path(workspace, record["doc_id"])
     with atomic_path(path) as temp:
-        Path(temp).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+        payload = {**record, "file": view["file"]}
+        Path(temp).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return path
 
 
@@ -147,18 +151,13 @@ def read_records(workspace: Path) -> "list[tuple[Path, dict]]":
         except (OSError, ValueError) as e:
             raise ParseRecordError(
                 f"{redact(path.name)} could not be read: {redact(e)}") from None
-        validate(data, where=redact(path.name))
-        out.append((path, data))
+        view = validate(data, where=redact(path.name))
+        out.append((path, {**data, "file": view["file"]}))
     return out
 
 
-def _documents(workspace: Path) -> "set[str]":
-    """Every source file, as the workspace-relative paths a record names."""
-    base = Path(workspace) / "documents"
-    if not base.is_dir():
-        return set()
-    return {f"documents/{p.name}" for p in base.iterdir()
-            if p.is_file() and not p.name.startswith(".")}
+def _documents(workspace: Path, inventory: SourceInventory | None = None) -> "set[str]":
+    return set((inventory if inventory is not None else source_inventory(workspace)).documents)
 
 
 def build_ledger(workspace: Path) -> dict:
@@ -171,9 +170,12 @@ def build_ledger(workspace: Path) -> dict:
     point of deriving rather than assembling.
     """
     workspace = Path(workspace)
+    inventory = source_inventory(workspace)
+    if inventory.refused:
+        raise ParseRecordError("Refused source entries: " + "; ".join(entry.diagnostic() for entry in inventory.refused))
     records = read_records(workspace)
     covered = {data["file"] for _, data in records}
-    documents = _documents(workspace)
+    documents = _documents(workspace, inventory)
 
     missing = sorted(documents - covered)
     if missing:
@@ -186,7 +188,7 @@ def build_ledger(workspace: Path) -> dict:
     if phantom:
         raise ParseRecordError(
             f"{len(phantom)} record(s) name a file that is not in documents/: "
-            f"{', '.join(redact(p) for p in phantom)}. A record for a document "
+            f"{', '.join(source_display_name(p) for p in phantom)}. A record for a document "
             "nobody supplied earns coverage credit for amounts with no source.")
 
     ledger = {"records": [_ledger_view(data) for _, data in records]}

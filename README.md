@@ -22,6 +22,16 @@ Runs on **OpenAI Codex, Cursor, Kimi Code, GitHub Copilot and [Claude Code](http
 
 Coverage depends on the form year, filing status, residency, and facts of the return. Check the form-specific scope before adding source documents. [Who this fits](docs/WHO-IT-FITS.md) measures how often a named limitation stops a return in the places this toolkit is built for.
 
+| State | Form | Form years | Residency | Depth |
+|---|---|---|---|---|
+| CA | California Form 540 | TY2025 | Full year | Computed with worksheets |
+| CA | California Form 540NR | TY2025 | Part year / nonresident | Computed with worksheets |
+| FL | — | — | Full year | Statement |
+| NC | North Carolina Form D-400 | TY2025 | Full year | Computed |
+| NY | New York Form IT-201 | TY2025 | Full year | Computed |
+| NY | New York Form IT-203 | TY2025 | Part year / nonresident | Computed with worksheets |
+| WA | Washington capital-gains excise (My DOR) | TY2025 | Full year | Computed with worksheets |
+
 - **California.** The TY2025 Form 540 combines computation and manual worksheets for supported full-year residents. The separately declared TY2025 Form 540NR path covers supported part-year residents with reviewed source allocations and worksheets. Part-year projections and withholding forecasts require separate work. [Form 540](docs/contributing/state-module-ca.md) · [Form 540NR](docs/contributing/state-module-ca-part-year.md).
 - **New York.** Form IT-201 covers supported full-year residents, including certain NYC, Yonkers, and MCTMT calculations. TY2025 Form IT-203 covers supported part-year and nonresident returns and NYC Form IT-360.1 with reviewed source allocations and a declared filing plan. The supported IT-203 path requires any other resident or source state to be a covered no-income-tax state with no return due. IT-203 withholding forecasts and ordinary NY projections remain manual. [New York coverage and limits](docs/contributing/state-module-ny.md).
 - **North Carolina.** The TY2025 Form D-400 is computed for supported full-year residents. Scope limits apply to some deductions, credits, and payment worksheets. [North Carolina coverage and limits](docs/contributing/state-module-nc.md).
@@ -229,7 +239,10 @@ Gather these documents before starting `tax-parse`:
 - Foreign bank/brokerage statements (for FBAR)
 - Tax software return PDF (for `tax-verify`)
 
-**Supported formats:** PDF, XLSX, CSV. Place files in the `documents/` directory.
+**Supported formats:** PDF, XLSX, CSV and legacy XLS (local transcription).
+Place sources in `documents/` or its subdirectories. The inventory ignores
+dot-prefixed entries and refuses links, identifier-bearing paths and unsupported
+formats. Convert unsupported files to PDF or move them out of `documents/`.
 
 ## Security & Privacy
 

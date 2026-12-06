@@ -4,7 +4,7 @@
 What these pin is not tax math, which the rest of the suite covers. It is that
 the KNOWN ANSWER is still known: that the golden is re-derivable from the
 fixture's own inputs (so it cannot be hand-edited into drift), that the fixture
-is a workspace the pipeline would actually accept, and that the comparator
+uses the normal workspace format and form-year checks, and that the comparator
 reports the three ways a run can differ rather than only the loud one.
 """
 
@@ -21,6 +21,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 from agents.lib.secure_fs import redact  # noqa: E402
 from agents.lib.tax_computations import compute_bracket_tax, compute_qdcg_tax  # noqa: E402
+from agents.lib.tax_computations.state.registry import reviewed_form_years  # noqa: E402
 from agents.lib.tax_law_fetcher import check_freshness  # noqa: E402
 from evals import compare as C  # noqa: E402
 from evals import cases as CASES  # noqa: E402
@@ -29,6 +30,7 @@ from evals import fixture as F  # noqa: E402
 REPO = Path(__file__).resolve().parent.parent
 GOLDENS = REPO / "evals" / "goldens"
 GOLDEN = json.loads((GOLDENS / F.CASE / "golden_result.json").read_text())
+FIXTURE_BLOCKERS = () if F.YEAR in reviewed_form_years("california_540") else ("state_form_year_unreviewed",)
 # Read once. Both templates are immutable here and three tests wanted the result
 # one; nothing below mutates either.
 RESULT_TEMPLATE = json.loads(
@@ -615,7 +617,7 @@ class TestTheZeroIncomeGoldenIsAKnownAnswerToo:
         profile = F.taxpayer_profile()
         profile["flags"]["has_capital_gains"] = False
         report = capabilities.evaluate(profile)
-        assert report.blocking == (), [f.rule_id for f in report.blocking]
+        assert tuple(f.rule_id for f in report.blocking) == FIXTURE_BLOCKERS
         assert ZERO_GOLDEN["meta"]["limitations"] == list(report.limitations)
         assert ZERO_GOLDEN["meta"]["limitations"] == GOLDEN["meta"]["limitations"]
 
@@ -726,7 +728,7 @@ class TestTheZeroCaseNeedsMoreThanAMatch:
         assert "zero_income" in r.stderr and "Traceback" not in r.stderr
 
 
-class TestTheFixtureIsAWorkspaceThePipelineWouldAccept:
+class TestTheFixtureUsesTheNormalWorkspaceFormat:
 
     def test_it_builds_every_document_and_the_two_json_inputs(self, workspace):
         ws = workspace
@@ -755,12 +757,11 @@ class TestTheFixtureIsAWorkspaceThePipelineWouldAccept:
         assert report["null_fields"] == [], report["null_fields"]
         assert report["status"] == "FRESH", report
 
-    def test_the_capability_gate_does_not_block_the_fixture(self, tmp_path):
-        """The gate BLOCKS a profile that predates it — absence is not treated
-        as "no" — so an empty flags block stops the run at Step 0.7."""
+    def test_the_capability_gate_applies_the_form_year_check_to_the_fixture(self):
+        """The fixtures answer the gate questions and use the same year check."""
         from agents.lib import capabilities
         report = capabilities.evaluate(F.taxpayer_profile())
-        assert report.blocking == (), [f.rule_id for f in report.blocking]
+        assert tuple(f.rule_id for f in report.blocking) == FIXTURE_BLOCKERS
 
     def test_the_golden_carries_the_gates_own_limitations_manifest(self):
         """AGENTS.md: the manifest is copied VERBATIM into result.json and is

@@ -24,8 +24,8 @@ from agents.lib import preflight  # noqa: E402
 from agents.lib.secure_fs import (  # noqa: E402
     _source_identifier_spans, _view_run_spans,
     identifier_spans, identifier_text, is_reparse_point, mask_row_runs, mask_runs, mask_ssn, mask_table,
-    names_an_identifier, prepare_runs, redact, split_spans)
-from agents.lib.workspace import WorkspaceError, resolve_workspace  # noqa: E402
+    prepare_runs, redact, split_spans)
+from agents.lib.workspace import SOURCE_DOCUMENT_EXTENSIONS, WorkspaceError, resolve_workspace, source_inventory  # noqa: E402
 
 # Activate defusedxml to protect openpyxl against XXE attacks in crafted .xlsx files.
 # Must be called before any XML parsing (including openpyxl imports).
@@ -387,7 +387,7 @@ def _validate_file_path(
 # Every document type the tie-out hashes (tie_out._DOCUMENT_EXTENSIONS, which a
 # test holds equal). `digest` binds a document no extractor reads, such as a
 # legacy .xls or a page transcribed by hand, so its record is not open forever.
-DIGEST_EXTENSIONS = frozenset({".pdf", ".xlsx", ".xls", ".csv"})
+DIGEST_EXTENSIONS = SOURCE_DOCUMENT_EXTENSIONS
 
 
 def read_source_snapshot(path: str, suffixes: set[str], workspace: str | None = None) -> bytes:
@@ -2251,7 +2251,7 @@ def classify_document(text: str) -> str:
               If None or empty, returns "unknown".
 
     Returns one of: w2, 1099-int, 1099-div, 1099-b, 1099-r, 1099-sa,
-    1099-nec, 1099-misc, 1099-k, ca-592b, ca-593, 3921, 3922, brokerage_statement, foreign_bank,
+    1099-nec, 1099-misc, 1099-k, 1099-q, ca-592b, ca-593, 3921, 3922, brokerage_statement, foreign_bank,
     tax_return, unknown.
     """
     if not text:
@@ -2283,6 +2283,10 @@ def classify_document(text: str) -> str:
         "w2": ["WAGE AND TAX STATEMENT", "FORM W-2"],
         "ca-592b": ["FORM 592-B"],
         "ca-593": ["FORM 593"],
+        # The official form splits its title across lines, so its footer is
+        # what matches. A bare "FORM 1099-Q" would also match "FORM 1099-QA",
+        # the ABLE-account form, and any statement that only mentions one.
+        "1099-q": ["PAYMENTS FROM QUALIFIED EDUCATION PROGRAMS", "FORM 1099-Q (REV"],
         "1099-int": ["INTEREST INCOME", "FORM 1099-INT"],
         "1099-div": ["DIVIDENDS AND DISTRIBUTIONS", "FORM 1099-DIV"],
         "1099-b": ["PROCEEDS FROM BROKER", "FORM 1099-B", "COST BASIS"],
@@ -2312,61 +2316,28 @@ def classify_document(text: str) -> str:
 
 
 def scan_workspace(workspace_dir: str) -> list[dict]:
-    """Scan workspace for parseable documents (non-recursive).
-
-    Scans the top-level directory only. For nested documents, point to the
-    specific subdirectory.
-
-    Returns list of dicts with: path, filename, extension, size_kb, doc_type (if PDF).
+    """Scan source documents recursively and report each refused entry.
 
     Raises:
         NotADirectoryError: If workspace_dir is not a valid directory.
         RuntimeError: If the workspace holds a PDF and the installed parsing
             stack is not the locked one.
     """
-    workspace = Path(workspace_dir)
-    if not workspace.is_dir():
+    workspace = Path(workspace_dir).absolute()
+    if not is_reparse_point(workspace) and not workspace.is_dir():
         raise NotADirectoryError(f"Not a directory: {redact(workspace_dir)}")
 
-    extensions = {".pdf", ".xlsx", ".csv"}
-    # Skip known output files
-    skip_patterns = {"Tax_Return_", "Summary"}
-
+    inventory = source_inventory(workspace.parent, directory=workspace.name)
+    for entry in inventory.refused:
+        print(f"WARNING: {entry.diagnostic()}", file=sys.stderr)
+    ignored = sum(entry.disposition == "ignored" for entry in inventory.entries)
+    if ignored:
+        print(f"Ignored {ignored} dot-prefixed entries or subdirectories.", file=sys.stderr)
     documents = []
-    for f in sorted(workspace.iterdir()):
-        # is_reparse_point(), not is_symlink(): a junction is invisible to the
-        # latter, and an lstat failure there reads as "not a link" rather than
-        # propagating. It fails closed, so an uninspectable entry raises instead
-        # of being silently dropped from the document list — a dropped document
-        # understates income, which overstates the refund the user acts on.
-        if is_reparse_point(f):
-            print(f"WARNING: Skipping symlink {redact(f.name)} — copy the "
-                  f"file into the workspace instead.",
-                  file=sys.stderr)
-            continue
-        if not f.is_file() or f.suffix.lower() not in extensions:
-            continue
-        if any(p in f.name for p in skip_patterns):
-            continue
-
-        # A file named after an SSN discloses it — `scan` prints this list
-        # verbatim — so the name never reaches the transcript. It used to be
-        # MASKED, which kept the digits out and handed the worker a `path`
-        # that opens nothing: `scan` is the routing table /tax-parse dispatches
-        # from, so the next step was a FileNotFoundError on a document that is
-        # sitting right there, and two files can mask to one path. The name is
-        # the thing that has to change, so this refuses by name the way the
-        # symlink arm above does and says so. Ignoring the warning does not
-        # quietly drop the document: tie_out's coverage check reads
-        # documents/ itself and fails on a file with no ledger record.
-        if names_an_identifier(f.name):
-            print(f"WARNING: Skipping {redact(f.name)} — its FILENAME carries "
-                  f"an identifier, which this list would disclose. Rename the "
-                  f"file (the last four digits are all a name may keep) and "
-                  f"scan again.", file=sys.stderr)
-            continue
-
+    for file in inventory.documents:
+        f = workspace.parent / file
         doc = {
+            "file": file,
             "path": str(f),
             "filename": f.name,
             "extension": f.suffix.lower(),
@@ -2413,8 +2384,8 @@ def scan_workspace(workspace_dir: str) -> list[dict]:
                 print(f"WARNING: Failed to classify {redact(f.name)}: "
                       f"{type(e).__name__}: {redact(err_msg)}",
                       file=sys.stderr)
-        elif f.suffix.lower() == ".xlsx":
-            doc["doc_type"] = "excel"
+        elif f.suffix.lower() in (".xlsx", ".xls"):
+            doc["doc_type"] = "excel" if f.suffix.lower() == ".xlsx" else "legacy_excel"
         elif f.suffix.lower() == ".csv":
             doc["doc_type"] = "csv"
 
@@ -2545,7 +2516,8 @@ if __name__ == "__main__":
         """
         if is_reparse_point(Path(candidate)):
             _assert_within(candidate, base, subject="Symlink", verb="points")
-        return str(_assert_within(candidate, base, subject="Path", verb="is"))
+        _assert_within(candidate, base, subject="Path", verb="is")
+        return str(Path(candidate).absolute())
 
     def _print_json(obj):
         # `ensure_ascii=False` because the worker reads this: a Cyrillic

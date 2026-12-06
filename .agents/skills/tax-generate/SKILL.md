@@ -10,8 +10,8 @@ Generate a formatted PDF summary of the computed tax return.
 
 ## Usage
 ```
-/tax-generate                   # summary PDF
-/tax-generate --filing-package  # + the F1 filing package (see below)
+/tax-generate                   # publish the summary and filing package
+/tax-generate --filing-package  # also walk through the filing package
 ```
 
 ## Prerequisites
@@ -178,45 +178,36 @@ Before generating the PDF, verify result.json internal consistency:
 
 If any of checks 1-5 fails: print warnings and ask "Proceed with PDF generation anyway, or fix first?" (**Check 6, and THREE checks that open check 4, are hard stops and are never bypassed this way** (Codex round-16 P2 — a later summary line can't quietly override what the detailed bullets above already declared non-bypassable): the cache-vs-taxpayer cross-check, the cache-year cross-check (round 13), and the regime-vs-code validation (round 10) — all three fire BEFORE any state branch is selected and all three are individually marked "excluded from the 'proceed anyway?' prompt" in their own bullets above. Only the rest of check 4's state-CONTENT warnings (missing state return section, etc.) — the parts that run AFTER those three checks pass — follow the "proceed anyway?" prompt.)
 
-### 2. Render the summary PDF
-
-The renderer is TRACKED, tested and shared — `agents/lib/pdf_render.py` (V9).
-There is nothing to write and nothing to check by hand:
+### 2. Publish the validated PDF pair
 
 ```bash
-sh agents/lib/run.sh -m agents.lib.pdf_render --result result.json
+sh agents/lib/run.sh -m agents.lib.finalize
 ```
 
-It reads every value of the return from `result.json`, so the taxpayer's name
-reaches the page as data and never as source. Its one other input is a saved
-year-over-year report, `reviews/yoy_diff_{prior}_to_{year}.md` (`yoy_diff
---save`, AA46): appended as the last section while its title years and every
-current-year dollar headline still match `result.json`, and otherwise named on
-page 1 as left out, so re-run `yoy_diff --save` after the return changes. It renders the
-`meta.limitations` manifest as the page-1 **Scope & Limitations** box before any
-dollar figure, treats a null as ABSENT rather than as a value, skips an optional
-section nobody filled in, keeps the official line numbers in its labels, names
-the toolkit (never an assistant or a vendor) in the PDF metadata, and secures the
-output owner-only.
+Finalization holds the workspace lock while it reruns the capabilities
+(Step 0.7), derived-lines (Step 12.6) and tie-out (Step 12.7) gates from
+`/tax-compute`. It writes the summary with `pdf_render.py` and writes the
+filing package from the same checked `result.json`. Both PDFs record its
+SHA-256 and are secured before publication.
 
-**It marks a page-1 note NOT FULLY VERIFIED** when a gate ran and had no
-verdict to give — Step 12.6 on a return whose Form 1040 lines 1-38 the builder
-does not govern. That return is validated and the package is not a draft; one
-thing on it was checked by nothing, and that sentence belongs beside the
-limitations manifest rather than in a banner that would call a correct return a
-draft. Read it to the user before they file.
+The summary opens with **Scope & Limitations**. It includes a saved
+year-over-year report when its title years and current-year totals match.
+When a saved report is stale, the summary names the omission on page 1.
+Re-run `yoy_diff --save` after the return changes.
 
-**It REFUSES (exit 2) when the validation receipt is stale** — when
-/tax-compute's Step 0.7, Step 12.6 and Step 12.7 gates did not run, did not
-pass, or passed against inputs that have since changed. Re-run `/tax-compute` rather than working
-around it. Open or stale material outcomes also prevent final export. `--draft`
-renders anyway and stamps **NOT VALIDATED** in the page-1 box with each reason,
-including the name of every open item. Never file from a draft.
-Final export also checks the applicable tax-law figures, their primary sources,
-and their covered-year provenance against the same cache used by the gates.
-Resolve any law findings through `/tax-setup` and recompute before final export.
-If the receipt reports a missing intake digest or a changed source, re-parse
-the document before re-running computation.
+**NOT FULLY VERIFIED** means a gate ran without a verdict on this return.
+Read the note to the user and verify the affected figures before filing.
+
+Exit 0 means the pair was published. Exit 2 means validation refused
+publication and existing PDFs were preserved. Review the gate findings
+and any material evidence or tax-law issues. Resolve applicable-law
+findings through `/tax-setup`. Re-parse source documents whose intake
+digest is missing or whose bytes changed, then recompute.
+
+Add `--draft` to publish a pair marked **NOT VALIDATED**. All three gates
+still have to run successfully. The summary includes any remaining filing
+findings on page 1. Never file from a draft. Exit 1 reports an execution
+or write error.
 
 **A workspace that has run an older version of this skill still has a
 `generate_tax_pdf.py` at its root.** It is no longer used. Leave it alone or
@@ -226,13 +217,8 @@ PII gate still blocks it by name.
 
 ### 3. Verify the output
 
-```bash
-ls -la Tax_Return_*_Summary.pdf
-sh agents/lib/run.sh -m agents.lib.secure_fs Tax_Return_*_Summary.pdf
-```
-
-The renderer already secured the file it wrote; the call above is idempotent and
-covers a workspace where the PDF arrived some other way.
+Check both PDF paths reported by the command. Verify page 1 for the
+limitations and validation notices. The engine has already secured both files.
 
 ### 4. Report
 
@@ -243,104 +229,33 @@ Report:
 
 ### 4.5. Filing package mode (`--filing-package`, F1)
 
-When invoked with `--filing-package`, ALSO produce
-`Tax_Return_{year}_Filing_Package.pdf`. **This is NOT an e-file artifact** —
-no MeF submission, no Form 8879; say so on page 1 of
-the package in the same banner style as the Scope & Limitations box. The
-package has four parts:
+Use the package already published in Step 2. If the pair has not been
+published in this run, generate it with the same finalization command.
 
-1. **Assembly order + attachment checklist** — computed, never
-   hand-enumerated:
-   ```bash
-   sh agents/lib/run.sh -m agents.lib.filing_package --result result.json
-   ```
-   **This command REFUSES (exit 2) when the validation receipt is stale** — when
-   /tax-compute's Step 0.7, Step 12.6 and Step 12.7 gates did not run, did not
-   pass, or passed against inputs that have since changed (a document that
-   arrived after the tie-out, a derived line edited after the check, a re-fetched
-   cache). It names each one. Re-run
-   `/tax-compute` to refresh the receipt after resolving the listed items.
-   Open or stale material outcomes also prevent final export.
-   `--draft` assembles anyway and marks the package **NOT VALIDATED** at the top;
-   carry that banner onto page 1 of the PDF beside the Scope & Limitations box,
-   and never file from a draft.
-   Render its table (Form 1040 first, then every present form by its
-   official Attachment Sequence No., state forms last) and its checklist
-   (signature, W-2 Copy B, withholding-only 1099 rule, Form 8949/1040-V/
-   CA 540/NY IT-201/FBAR conditionals) verbatim into the PDF. Spot-check the
-   sequence numbers against the filing year's official forms (they are
-   printed in each form's top-right corner and can change).
-   Carry its source form reconciliation disclosures into the package when present.
-2. **Line-numbered form pages** — for each section in the assembly order,
-   print the section's fields labeled with the OFFICIAL line numbers (the
-   result.json field names encode them: `line_9_total_income` → "Line 9").
-   Order lines numerically per form. Fields with no `line_` prefix print
-   under a "supporting detail" subheading after the numbered lines.
-   Schedules 1/2/3/B/SE/8812 appear in the assembly order as DERIVED rows
-   (the module infers them from computed fields) — print their lines from
-   the source fields with a note naming the schedule and line (Schedule 2
-   line 1 AMT, Schedule 3 line 3 education credits, Schedule 3 line 11
-   excess SS, Schedule B Parts I/II from interest_detail/dividend_detail,
-   Schedule SE from schedule_c.se_tax, Schedule 8812 from line_19_ctc/
-   line 28).
-   **Field-name ≠ official-line caveats (print ON the affected page — a
-   filer transcribing by our labels would put figures on the wrong
-   official lines):**
-   - New York IT-201: the nested `nyc`, `yonkers`, `mctmt` and
-     `refundable_credits_and_payments` blocks carry OFFICIAL line numbers
-     (`line_56_yonkers_nonresident_earnings_tax`, `line_72_…`) — number
-     them inline on the IT-201 page, never under "supporting detail".
-   - Schedule D: `line_1c_1099b_box_c` is NOT official line 1c (Box C
-     rows go on line 3); `line_11_1099b`/`line_12_not_reported` do NOT
-     match official lines 11/12 (those are 4797/K-1 lines) — label these
-     rows "internal name — place per the Schedule D instructions".
-   - Form 8889: `line_14c_qualified_medical` and
-     `line_15_taxable_distributions` don't match official 14c/15
-     (official 15 = unreimbursed qualified medical; taxable = 16).
-   - Form 1040 (2025+): QBI `line_13a_qbi_deduction` prints as **line 13a**
-     and `line_13b_schedule_1a_deductions` (OBBBA Schedule 1-A total —
-     tips/overtime/car-loan/senior) as **line 13b** — the 2025 form splits
-     line 13 into 13a/13b (pre-2025 returns had a single "Line 13" for QBI;
-     label per the return year). When 13b is $0, print QBI as 13a and omit the
-     13b row. The `schedule_1a` section carries the per-provision detail.
-     For TY2026+, `line_13c_charitable_non_itemizer` (OBBBA §170(p) below-AGI
-     charitable deduction for standard-deduction filers) prints as **line 13c**
-     when nonzero (omit the row when $0); the `charitable_non_itemizer` section
-     carries the detail.
-     Line 14 = line 12 + line 13a + line 13b + line 13c — spot-check the sum.
-   - California 540: the section has NO `line_` prefixes — render it as a
-     values table WITHOUT line labels and point to the 540 instructions
-     for line placement.
-3. **Transfer mapping** — one table: each package form → where it is
-   entered in tax software (generic area names: "Income → Wages (W-2)",
-   "Deductions & Credits → Education", "Other Tax Situations → AMT"...).
-   Do NOT name a specific vendor's menu paths as authoritative — label the
-   column "typical software section".
-4. **Sign-and-file page** — paper-filing steps (sign/date both spouses,
-   assemble in sequence order, mail to the address for the taxpayer's
-   state + payment/no-payment variant — instruct the user to CONFIRM the
-   current IRS mailing address on irs.gov, addresses change). **The CA
-   return is a SEPARATE envelope to the FTB** (payment vs refund PO boxes
-   differ — confirm on ftb.ca.gov), with the checklist's federal-copy and
-   payment mechanics. E-file alternative (Free File / software using the
-   transfer mapping), and the FBAR reminder exactly as the checklist
-   words it (three-way: files-separately / determination-PENDING /
-   no-signals — never a categorical all-clear).
-
-The summary PDF from step 3 is unchanged — the package is an ADDITIONAL
-artifact.
-
-Immediately after writing the filing package, restrict it to the current OS
-identity:
 ```bash
-sh agents/lib/run.sh -m agents.lib.secure_fs Tax_Return_{year}_Filing_Package.pdf
+sh agents/lib/run.sh -m agents.lib.finalize
 ```
+
+The engine writes `Tax_Return_{year}_Filing_Package.pdf` alongside the
+summary. Page 1 carries Scope & Limitations and the e-file notice.
+
+1. **Assembly order and attachment checklist.** The engine supplies the
+   computed order, checklist and source form reconciliation. Spot-check
+   attachment sequence numbers against the filing year's official forms.
+2. **Form workpapers.** The engine prints numbered lines in numeric order,
+   separates supporting detail, and flags internal field names that need the
+   filing-year instructions for placement.
+3. **Transfer mapping.** The engine gives each form or workpaper a typical
+   software section. Use the filing-year form instructions for any unmapped
+   entry.
+4. **Sign and file.** The engine repeats the checklist's signature, assembly,
+   mailing and applicable state instructions and its FBAR reminder. Confirm
+   current mailing addresses before mailing the official forms.
 
 ### 5. Summary
 
 Print:
-- PDF generated successfully at {path} (+ the filing package path when
-  `--filing-package` was used)
+- Both published PDF paths
 - {N} pages
 - Sections included: {list of forms/sections in the PDF}
 - Suggested next step: `/tax-verify <software-return.pdf>` to cross-check against tax software
