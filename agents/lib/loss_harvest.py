@@ -349,6 +349,12 @@ def parse_holdings(data: dict, *, today: datetime.date, owner_required: bool = F
     """
     if not isinstance(data, dict):
         raise LossHarvestError("holdings.json must be a JSON object.")
+    unknown = data.keys() - {
+        "as_of", "lots", "planned_purchases_through", "planned_sales", "recent_transactions",
+        "transaction_coverage", "wa_harvest", "wash_sale_classifications",
+    }
+    if unknown:
+        raise LossHarvestError("holdings.json has unknown top-level keys. Use the tax-harvest schema.")
     lots_raw = data.get("lots")
     if not isinstance(lots_raw, list) or len(lots_raw) == 0:
         raise LossHarvestError("holdings.json must contain at least one lot under 'lots'.")
@@ -939,6 +945,8 @@ def _match_sales(
         available = []
         for index, fragment in enumerate(replacements):
             if fragment.lot is not None and fragment.lot.id == lot.id:
+                if fragment.quantity is None:
+                    gaps.append("Record the quantity of the lot's acquisition in recent_transactions")
                 continue
             buy = fragment.purchase
             decision = _decision(lot.ticker, buy.ticker, classifications)
@@ -2443,7 +2451,7 @@ def render_markdown(r: HarvestReport) -> str:
                   "one lot with different basis that go to different places; part of the "
                   "shares one account bought the same day when they belong to more than one "
                   "holding, one sold later; shares bought the same day beside another "
-                  "owner's lot; "
+                  "owner's lot; a missing acquisition quantity; "
                   "or another sale held in the same `planned_sales` set. "
                   "These losses are not in the plan or the savings.", ""]
     if r.nonresident_income_warning:
@@ -2728,9 +2736,9 @@ def render_markdown(r: HarvestReport) -> str:
               "substantially identical acquisitions within 30 days before or after it, "
               "earliest acquisition first. Each replacement share counts once. A lot's "
               "own shares are excluded from its sale's match. Accounts are matched by "
-              "trimmed, case-insensitive labels. When a quantity is missing, shares "
-              "are linked for self-exclusion only when that lot and that buy are the "
-              "only ones at the key. Other sales treat the purchase as a replacement "
+              "trimmed, case-insensitive labels. A lot is held until its matching purchase "
+              "states a quantity when both are alone at the same ticker, date and account. "
+              "Other sales treat the purchase as a replacement "
               "of unknown size. The file has no time of day, so purchases on one date and "
               "sales of lots acquired the same day are priced in every order that can "
               "change the result. A sale taking part of the shares one account bought the "

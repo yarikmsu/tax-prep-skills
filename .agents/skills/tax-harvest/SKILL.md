@@ -116,6 +116,8 @@ permissions through the same guarded writer `/tax-scenario` uses.
 }
 ```
 
+The scanner refuses unknown top-level keys in `holdings.json`.
+
 - **`as_of`** (optional): the trade date of the planned sale, used for holding-period and
   wash-sale window calculations. Defaults to today. It must fall in the tax year: a sale's
   loss belongs to the return for the year of its trade date, so the scanner refuses an
@@ -214,10 +216,9 @@ permissions through the same guarded writer `/tax-scenario` uses.
   it acquired, is treated as a genuine §1091 replacement (a same-day same-ticker buy
   in your spouse's account IS a wash-sale trigger per Rev. Rul. 2008-5 + spousal-account
   rules — and the scanner correctly catches it). Account comparison is case-insensitive
-  and whitespace-trimmed. If a purchase lacks quantity and another lot or buy shares
-  its date, ticker and account, it remains a replacement of unknown quantity. Brokerage
-  CSVs always include account info; paste the full
-  transaction list and the scanner does the right thing.
+  and whitespace-trimmed. If a purchase and its lot are alone at their date, ticker
+  and account, the scanner holds the lot's sale until the purchase states its quantity.
+  A purchase without quantity can still replace shares in other sales.
 - **`transaction_coverage`**: the user's statement that `recent_transactions` is the
   whole history. `accounts` names every account `recent_transactions` must include
   (above), by the labels the lots and buys use, and must include every account the

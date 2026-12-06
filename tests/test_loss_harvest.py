@@ -2475,10 +2475,9 @@ def test_history_that_omits_an_account_the_file_names_holds_every_lot_back():
 
 
 def test_a_statement_without_a_transaction_list_holds_lots_back():
-    # A misspelled or missing list beside a coverage statement is not "no
-    # purchases": the spouse's TSLA buy would silently vanish.
+    # A missing list beside a coverage statement is not "no purchases".
     h = _load("holdings.json")
-    h["transactions"] = h.pop("recent_transactions")
+    del h["recent_transactions"]
     r = _build(holdings=h)
     assert r.eligible_lot_ids == []
     assert "recent_transactions" in next(l for l in r.lots if l.id == "L1").history_gap
@@ -2969,10 +2968,9 @@ def test_the_sale_order_and_no_lot_message_are_stated_together():
     assert "Lots acquired on the same date can be sold in any order" in md
 
 
-def test_the_caveats_state_when_a_quantity_less_buy_is_the_lots_own():
+def test_the_caveats_explain_the_own_purchase_quantity_hold():
     md = lh.render_markdown(_scan([_losing_lot("A", "VTI", "2024-01-01", 10)], [])[0])
-    assert "only when that lot and that buy are the only ones at the key" in md
-    assert "are assumed to BE that lot's acquisition" not in md
+    assert "held until its matching purchase states a quantity" in md
 
 
 def test_an_unsold_lots_own_purchase_replaces_an_older_lot():
@@ -2987,6 +2985,31 @@ def test_an_unsold_lots_own_purchase_replaces_an_older_lot():
     assert report.eligible_lot_ids == [] and report.total_savings == 0
     assert report.unplanned_loss == 10
     assert report.effects["replacement_basis"] == {"deferred": 1000, "permanent": 0, "unresolved": 0}
+    with pytest.raises(lh.LossHarvestError, match="unknown top-level") as error:
+        _build(holdings={**holdings, "planned_sale": ["OLD"]})
+    assert "planned_sale" not in str(error.value)
+
+
+@pytest.mark.parametrize("sale_plan", [{}, {"planned_sales": ["NEW"]}])
+def test_a_lone_own_purchase_needs_its_quantity_before_the_lot_can_sell(sale_plan):
+    lot = dict(_losing_lot("NEW", "VTI", "2026-11-20", 10, "B"),
+               cost_basis=2000, current_value=1000)
+    buy = _in_window_buy("VTI", None, account="B", date="2026-11-20")
+    holdings = {**_holdings_with([lot], [buy]), **sale_plan}
+
+    report = _build(holdings=holdings)
+    assert report.unverified_loss == 1000
+    assert report.eligible_lot_ids == [] and report.total_savings == 0
+    assert "quantity" in " ".join(report.lots[0].classification_gaps)
+    assert "a missing acquisition quantity" in lh.render_markdown(report)
+
+    buy["quantity"] = 10
+    report = _build(holdings=holdings)
+    assert report.unverified_loss == 0 and report.total_loss_harvested == 1000
+
+    buy["quantity"] = 20
+    report = _build(holdings=holdings)
+    assert report.unverified_loss == 0 and report.wash_sale_blocked_loss == 1000
 
 
 def test_a_lot_bought_in_the_same_purchase_is_replaced_by_its_unsold_sibling():
