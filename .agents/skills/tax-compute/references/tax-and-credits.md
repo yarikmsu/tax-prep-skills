@@ -852,6 +852,23 @@ estimates. A legacy line 26 amount or an undated list needs source review.
 With a documented zero estimate total, record count and total zero. A carry-in
 requires review even for a taxpayer who made no estimates.
 
+When a balance-due payment is recorded alongside an estimate dated after the
+third installment's due date, add a `remittances` object to `federal_review`.
+Key it by `payment_id` and include every balance-due row and every such estimate.
+For each entry, independently verify its `kind` and credited `tax_year` against
+the IRS posting, then record the reviewed effective `date`, `person`, and
+`amount` attributable to this return. Assign a unique opaque local `source_ref`
+to each posted transaction in private workpapers. Use only ASCII letters,
+digits, hyphens, or underscores. Use the same reference for all copies of a
+transaction, keeping IRS confirmation and account numbers out of the profile.
+The check treats upper- and lowercase references as equivalent.
+If IRS history shows a remittance belongs to the next tax year's estimated
+payments, remove its rows from this return's payment list and remove their
+entries from `remittances`. Remove the `remittances` object if balance-due rows
+and late estimates no longer coexist. Reconcile `estimate_count`,
+`estimate_total`, and `flags.has_estimated_payments` to the corrected list
+for this return year.
+
 Save the reviewed Form 2210 inputs in `estimated_payments.federal_2210` and rerun
 `sh agents/lib/run.sh -m agents.lib.return_builder`. Include `method` as
 `regular` when the toolkit's regular, even-withholding method applies, or

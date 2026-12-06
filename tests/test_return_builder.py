@@ -2079,6 +2079,10 @@ def _federal_row(payment_id, amount, *, kind="estimate", date="2026-04-15", pers
             "date": date, "person": person}
 
 
+def _reviewed_remittance(row, source_ref):
+    return {"source_ref": source_ref, **{key: row[key] for key in ("kind", "tax_year", "date", "amount", "person")}}
+
+
 def _set_federal_payments(ws, rows, count, total, *, carry=None, config=None, status="MFJ"):
     path = ws / "taxpayer_profile.json"
     profile = json.loads(path.read_text(encoding="utf-8"))
@@ -2201,11 +2205,49 @@ def test_balance_due_matching_estimate_requires_separate_remittances(tmp_path, c
     profile = _set_federal_payments(ws, [balance, estimate], 1, 500)
     result = {"meta": {"tax_year": 2026, "filing_status": "MFJ"}}
     if confirmation is True:
+        with pytest.raises(ValueError, match="federal_review.remittances"):
+            reviewed_payments(result, profile)
+        profile["estimated_payments"]["federal_review"]["remittances"] = {
+            "balance-payment": _reviewed_remittance(balance, "posted-balance-source"),
+            "posted-estimate": _reviewed_remittance(estimate, "posted-estimate-source"),
+        }
         reviewed = reviewed_payments(result, profile)
         assert reviewed.line_26 == 500 and len(reviewed.rows) == 2
     else:
         with pytest.raises(ValueError, match="distinct_payment_confirmed"):
             reviewed_payments(result, profile)
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("source_ref", "POSTED-JOINT-BALANCE"),  # The same source under a second row ID and role.
+    ("source_ref", "posted-joint-balance\u200b"),
+    ("source_ref", " "),
+    ("kind", "balance_due"),
+    ("tax_year", 2027),  # A next-year installment does not belong on this return.
+    ("date", "2027-04-14"),
+    ("amount", 500),  # The posted amount exceeds this separate return's reviewed share.
+    ("amount", True),
+    ("person", "primary"),
+])
+def test_mixed_payments_require_distinct_sources_matching_the_reviewed_share(tmp_path, field, value):
+    from agents.lib.tax_computations.federal.payments import reviewed_payments
+
+    ws = _workspace(tmp_path)
+    estimate = dict(_federal_row("estimate", 250, date="2027-04-15", person="joint"),
+                    late_credit_confirmed=True, allocation_confirmed=True, distinct_payment_confirmed=True)
+    balance = dict(_federal_row("balance", 250, date="2027-04-15", kind="balance_due", person="joint"),
+                   allocation_confirmed=True, distinct_payment_confirmed=True)
+    profile = _set_federal_payments(ws, [estimate, balance], 1, 250, status="MFS")
+    review = profile["estimated_payments"]["federal_review"]
+    review["remittances"] = {"estimate": _reviewed_remittance(estimate, "posted-joint-estimate"),
+                             "balance": _reviewed_remittance(balance, "posted-joint-balance")}
+    result = {"meta": {"tax_year": 2026, "filing_status": "MFS"}}
+    assert reviewed_payments(result, profile).line_26 == 250
+
+    review["remittances"]["estimate"][field] = value
+    with pytest.raises(ValueError, match="federal_review.remittances") as raised:
+        reviewed_payments(result, profile)
+    assert "posted-joint-" not in str(raised.value).lower()
 
 
 def test_an_estimate_matching_the_extension_payment_needs_separate_remittances(tmp_path):
@@ -2259,6 +2301,11 @@ def test_estimates_near_balance_due_payments_require_separate_remittances(tmp_pa
             reviewed_payments(result, profile)
     near_match["distinct_payment_confirmed"] = True
     later["distinct_payment_confirmed"] = True
+    if needs_confirmation:
+        profile["estimated_payments"]["federal_review"]["remittances"] = {
+            row["payment_id"]: _reviewed_remittance(row, f"posted-source-{index}")
+            for index, row in enumerate((near_match, estimate, later), 1)
+        }
     reviewed = reviewed_payments(result, profile)
     assert reviewed.line_26 == 500 and len(reviewed.rows) == 3
 
@@ -2283,6 +2330,10 @@ def test_a_late_estimate_beside_one_balance_due_payment_requires_separate_remitt
         with pytest.raises(ValueError, match=r"third installment.*distinct_payment_confirmed.*federal\[2\]"):
             reviewed_payments(result, profile)
         near_match["distinct_payment_confirmed"] = True
+        profile["estimated_payments"]["federal_review"]["remittances"] = {
+            "posted-estimate": _reviewed_remittance(estimate, "posted-estimate-source"),
+            "early-payment": _reviewed_remittance(near_match, "posted-balance-source"),
+        }
     reviewed = reviewed_payments(result, profile)
     assert reviewed.line_26 == 500 and len(reviewed.rows) == 2
 
