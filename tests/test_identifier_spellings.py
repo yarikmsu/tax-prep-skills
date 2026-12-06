@@ -278,7 +278,7 @@ def _cid_pdf(path, *, mapped, shared_name=False, isolated_marks=False, symbols=(
     if shared_name:
         objects[2] = objects[2].replace(b"/F1 4 0 R", b"/F1 4 0 R /F2 9 0 R")
         objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Test /Encoding /WinAnsiEncoding /FontDescriptor 8 0 R >>")
-    if alternate_items:
+    if alternate_items and not in_forms:
         objects[2] = objects[2].replace(b"/F1 4 0 R", f"/F1 4 0 R /F3 {len(objects) + 1} 0 R".encode())
         objects.append(objects[3])
     if in_forms:
