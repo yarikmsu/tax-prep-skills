@@ -339,8 +339,9 @@ def _required_filing_inputs(result: dict, profile: dict, law: dict | None = None
         required["input.other_taxes"] = applies
 
     # Excess Social Security withholding is part of line 31. The tie-out
-    # checks it against W-2 boxes 3, 4 and 7, but a railroad employee's
-    # combined Tier 1 worksheet only the payment review can check.
+    # checks it against W-2 boxes 3, 4 and 7 and bounds a railroad employee's
+    # share using reported RRTA compensation. The payment review checks the
+    # combined worksheet.
     other_payment = form.get("line_31_schedule3_part2", 0)
     has_other_payment = _positive(other_payment)
     dated_payments = (result.get("form_2210") or {}).get("payment_table") is not None

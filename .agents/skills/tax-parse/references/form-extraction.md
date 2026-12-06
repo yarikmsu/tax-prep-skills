@@ -60,9 +60,16 @@ If the corrected return has no Schedule 3 line 11 credit and tie-out clears
 the employer check, replace any stale `input.excess_ss_employers` outcome with
 `--outcome not_applicable`, binding the corrected ledger and the W-2s reviewed
 for the correction. Rerun tie-out to capture the updated outcome.
-Record Tier 1 railroad retirement tax withheld as
-`key_boxes.rrta_tier1_tax_withheld` when present in the covered-year W-2's
-railroad reporting box. The amount triggers a manual Schedule 3 line 11 review.
+
+For railroad employees, transcribe the specifically labeled RRTA compensation
+and Tier 1 tax amounts into `key_boxes.rrta_compensation` and
+`key_boxes.rrta_tier1_tax_withheld`. Use the covered-year W-2's railroad
+reporting box (Box 14 for 2025, Box 14a for 2026). Each category takes the
+amount printed under its own label. A printed zero is numeric `0`. Leave an
+unread or absent amount out and re-read the original before claiming an
+excess. If a W-2c changes either amount, record the effective amounts once
+after reconciling it to the original.
+[2025 IRS W-2 and W-3 instructions](https://www.irs.gov/pub/irs-prior/iw2w3--2025.pdf).
 
 For local manual recovery, inspect the original Box 1 or 2 and confirm its
 owner against the record's `person`. Transcribe only the verified amount or

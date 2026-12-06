@@ -1935,7 +1935,8 @@ def test_two_social_security_w2s_for_one_employee_require_the_wage_base():
 
 def test_railroad_tax_source_requires_the_manual_combined_payment_review():
     record = tie_out.LedgerRecord("rrta", "documents/rrta-w2.pdf", "W-2", "Railroad", "primary",
-                                  (("rrta_tier1_tax_withheld", 2000),), None, source_sha256="1" * 64,
+                                  (("rrta_tier1_tax_withheld", 2000), ("rrta_compensation", 33000)), None,
+                                  source_sha256="a" * 64,
                                   source_form={"employer_ein": "12-0000001"})
     result = {"meta": {"filing_status": "Single"}, "form_1040": {}}
     inputs = material_evidence._required_filing_inputs(result, {}, _LAW_2025, ledger=[record])
@@ -1952,7 +1953,8 @@ def test_railroad_tax_source_requires_the_manual_combined_payment_review():
     assert checked([record], 400)
     # A second railroad employer: $12,000 withheld less the $10,918.20 maximum.
     second = tie_out.LedgerRecord("rrta-2", "documents/rrta-w2-2.pdf", "W-2", "Short Line", "primary",
-                                  (("rrta_tier1_tax_withheld", 10000),), None, source_sha256="2" * 64,
+                                  (("rrta_tier1_tax_withheld", 10000), ("rrta_compensation", 162000)), None,
+                                  source_sha256="b" * 64,
                                   source_form={"employer_ein": "12-0000002"})
     assert not checked([record, second], 1081.80)
     assert any("input.excess_ss_employers" in issue for issue in checked([record, second], 1081.80, False))

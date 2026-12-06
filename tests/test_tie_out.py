@@ -1966,6 +1966,18 @@ def test_related_employer_names_below_wage_base_need_no_review():
     assert not _ss_return(first, second).failed
 
 
+def test_a_positive_railroad_bound_names_every_supporting_w2():
+    first = _ss_w2(1, 50000, 3100, payer="Acme")
+    first["key_boxes"].update(rrta_tier1_tax_withheld=1, rrta_compensation=100)
+    second = _ss_w2(2, 50000, 3100, payer="Acme Inc")
+    unrelated = _ss_w2(3, 100000, 6200, payer="Other Company")
+    evidence = _review_ss_employers(first, second)
+    report = _ss_return(first, second, unrelated, claimed=1482.80, evidence=evidence)
+    assert any("Review original W-2 documents #3" in item for item in report.missing_result_targets)
+    evidence = _review_ss_employers(first, second, unrelated)
+    assert not _ss_return(first, second, unrelated, claimed=1482.80, evidence=evidence).failed
+
+
 def test_multiple_related_employers_can_need_review_even_if_each_pair_does_not():
     records = [_ss_w2(index, 60000, 3720, payer=payer) for index, payer in
                enumerate(("Acme", "Acme Inc", "Acme West"), 1)]
@@ -1981,7 +1993,7 @@ def test_a_misread_railroad_employer_needs_every_w2_reviewed():
     # bound $6,200 + $6,201 - $10,918.20 = $1,482.80; as one employer the
     # $12,400 counts up to one maximum, $10,918.20, and the bound is zero.
     first = _ss_w2(1, 100000, 6200, payer="Northwind USA")
-    first["key_boxes"]["rrta_tier1_tax_withheld"] = 1
+    first["key_boxes"].update(rrta_tier1_tax_withheld=1, rrta_compensation=100)
     second = _ss_w2(2, 100000, 6200, payer="N0rthw1nd United States")
     report = _ss_return(first, second, claimed=1482.80)
     assert any(_SS_EMPLOYER_REVIEW in item and "Review original W-2 documents #1, #2" in item
@@ -1996,8 +2008,9 @@ def test_a_misread_railroad_employer_needs_every_w2_reviewed():
 
 
 def test_a_claim_above_the_railroad_bound_is_refused_before_any_review():
-    # Two railroad employers bound $2,000 + $10,000 - $10,918.20 = $1,081.80.
-    # A review cannot raise that, so $5,000 is refused without asking for one.
+    # Two railroad employers bound $2,000 + $10,000 - $10,918.20 = $1,081.80
+    # with Tier 1 uncapped. The RRTA compensation can only lower that, and a
+    # review cannot raise it, so $5,000 is refused without asking for either.
     records = []
     for index, tier_1 in ((1, 2000), (2, 10000)):
         record = _ss_w2(index, 100000, 0)
@@ -2005,7 +2018,16 @@ def test_a_claim_above_the_railroad_bound_is_refused_before_any_review():
         records.append(record)
     report = _ss_return(*records, claimed=5000)
     assert any("upper bound" in item for item in report.missing_result_targets), report.missing_result_targets
+    assert not any(_SS_EMPLOYER_REVIEW in item or "RRTA compensation" in item
+                   for item in report.missing_result_targets)
+    # Within the uncapped bound, the compensation comes first, then the review.
+    report = _ss_return(*records, claimed=1081.80)
+    assert any("Review original W-2 documents #1, #2 for the RRTA compensation" in item
+               for item in report.missing_result_targets), report.missing_result_targets
     assert not any(_SS_EMPLOYER_REVIEW in item for item in report.missing_result_targets)
+    for record in records:
+        # $176,100 caps Tier 1 at $10,918.20, above either amount withheld.
+        record["key_boxes"]["rrta_compensation"] = 176100
     assert any(_SS_EMPLOYER_REVIEW in item for item in _ss_return(*records, claimed=1081.80).missing_result_targets)
 
 
@@ -2180,12 +2202,12 @@ def test_the_ein_review_names_the_employee_with_two_w2s():
 def test_railroad_credit_requires_an_ein_on_each_w2():
     ss = _ss_w2(1, 100000, 6200)
     railroad = _ss_w2(2, 100000, 0)
-    railroad["key_boxes"]["ss_wages"] = 0
-    railroad["key_boxes"]["rrta_tier1_tax_withheld"] = 6200
+    railroad["key_boxes"].update(ss_wages=0, rrta_compensation=100000, rrta_tier1_tax_withheld=6200)
+    evidence = _review_ss_employers(ss, railroad)
     for record in (ss, railroad):
         del record["source_form"]["employer_ein"]
     for index, record in enumerate((ss, railroad), 1):
-        report = _ss_return(ss, railroad, claimed=1481.80)
+        report = _ss_return(ss, railroad, claimed=1481.80, evidence=evidence)
         assert any("W-2 Box b" in item for item in report.missing_result_targets)
         record["source_form"]["employer_ein"] = f"12-{index:07d}"
     evidence = _review_ss_employers(ss, railroad)
@@ -2222,6 +2244,94 @@ def test_a_social_security_employers_own_overwithholding_stays_out_of_the_railro
     assert _ss_return(railroad, ss, claimed=claimed).failed is refused
 
 
+def test_railroad_employers_own_overwithholding_below_the_annual_maximum_stays_out_of_the_credit():
+    railroad = _ss_w2(1, 100000, 0)
+    railroad["key_boxes"].update(ss_wages=0, rrta_compensation=95000, rrta_tier1_tax_withheld=6200)
+    social = _ss_w2(2, 100000, 6200)
+    evidence = _review_ss_employers(railroad, social)
+    # The railroad could withhold only $5,890. Add $6,200 from the other
+    # employer and subtract the $10,918.20 maximum for a $1,171.80 credit.
+    assert not _ss_return(railroad, social, claimed=1171.80, evidence=evidence).failed
+    for claimed in (1171.81, 1481.80):
+        report = _ss_return(railroad, social, claimed=claimed, evidence=evidence)
+        assert any("employer-capped upper bound" in item for item in report.missing_result_targets)
+
+
+def test_railroad_compensation_from_another_w2_with_the_same_ein_applies_to_the_employers_cap():
+    railroad = _ss_w2(1, 100000, 0)
+    railroad["key_boxes"].update(ss_wages=0, rrta_compensation=50000, rrta_tier1_tax_withheld=6200)
+    other = _ss_w2(2, 100000, 0)
+    other["key_boxes"].update(ss_wages=0, rrta_compensation=50000, rrta_tier1_tax_withheld=0)
+    other["source_form"]["employer_ein"] = railroad["source_form"]["employer_ein"]
+    social = _ss_w2(3, 100000, 6200)
+    evidence = _review_ss_employers(railroad, other, social)
+    # The railroad could withhold $6,200 on $100,000 across its two forms.
+    assert not _ss_return(railroad, other, social, claimed=1481.80, evidence=evidence).failed
+    employer_ein = other["source_form"].pop("employer_ein")
+    report = _ss_return(railroad, other, social, claimed=1481.80, evidence=evidence)
+    assert any("Review W-2 Box b" in item for item in report.missing_result_targets)
+    other["source_form"]["employer_ein"] = employer_ein
+    del evidence[_SS_EMPLOYER_REVIEW]["inputs"][other["file"]]
+    report = _ss_return(railroad, other, social, claimed=1481.80, evidence=evidence)
+    assert any(_SS_EMPLOYER_REVIEW in item and "W-2 documents #2" in item
+               for item in report.missing_result_targets), report.missing_result_targets
+
+
+def test_positive_railroad_credit_needs_explicit_compensation_for_its_withholding():
+    railroad = _ss_w2(1, 100000, 0)
+    railroad["key_boxes"].update(ss_wages=0, rrta_tier1_tax_withheld=6200)
+    social = _ss_w2(2, 100000, 6200)
+    evidence = _review_ss_employers(railroad, social)
+    assert not _ss_return(railroad, social).failed
+    report = _ss_return(railroad, social, claimed=1481.80, evidence=evidence)
+    assert any("RRTA compensation" in item for item in report.missing_result_targets)
+    # A reviewed zero is a real amount. None of the railroad tax contributes.
+    railroad["key_boxes"]["rrta_compensation"] = 0
+    report = _ss_return(railroad, social, claimed=0.01, evidence=evidence)
+    assert any("employer-capped upper bound" in item for item in report.missing_result_targets)
+
+
+def test_tier_1_withholding_does_not_bypass_employer_review_when_both_identity_boxes_are_misread():
+    first = _ss_w2(1, 100000, 6200, payer="Northwind USA")
+    second = _ss_w2(2, 100000, 6200, payer="N0rthw1nd United States")
+    railroad = _ss_w2(3, 1000, 0, payer="Synthetic Railroad")
+    railroad["key_boxes"].update(ss_wages=0, rrta_compensation=1000, rrta_tier1_tax_withheld=0.01)
+    evidence = _review_ss_employers(railroad)
+    report = _ss_return(first, second, railroad, claimed=1481.80, evidence=evidence)
+    assert any(_SS_EMPLOYER_REVIEW in item and "W-2 documents #1, #2" in item and "keeping documents #3" in item
+               for item in report.missing_result_targets), report.missing_result_targets
+    second["source_form"]["employer_ein"] = first["source_form"]["employer_ein"]
+    evidence = _review_ss_employers(first, second, railroad)
+    report = _ss_return(first, second, railroad, claimed=1481.80, evidence=evidence)
+    assert any("employer-capped upper bound" in item for item in report.missing_result_targets)
+
+
+def test_rrta_tags_on_a_non_w2_do_not_change_the_social_security_credit_check():
+    first = _ss_w2(1, 100000, 6200)
+    second = _ss_w2(2, 100000, 6200)
+    # A zero wage category must not make a non-W-2's RRTA stray tags count.
+    stray = _record(doc_id="misc", file="documents/misc.pdf", form_type="1099-INT",
+                    payer="Synthetic Bank", person="primary", key_boxes={
+                        "wages": 0, "rrta_tier1_tax_withheld": 0.01, "rrta_compensation": 100000})
+    evidence = _review_ss_employers(first, second)
+    report = _ss_return(first, second, stray, claimed=1000, evidence=evidence)
+    assert any("Schedule 3 line 11 disagrees" in item for item in report.missing_result_targets)
+    assert not _ss_return(first, second, stray, claimed=1481.80, evidence=evidence).failed
+
+
+def test_a_w2_identified_by_ordinary_boxes_keeps_its_social_security_share_only():
+    railroad = _ss_w2(1, 100000, 0)
+    railroad["key_boxes"].update(ss_wages=0, rrta_compensation=100000, rrta_tier1_tax_withheld=6200)
+    social = _ss_w2(2, 100000, 6200)
+    social["form_type"] = "Employer wage statement"
+    social["key_boxes"].update(rrta_compensation=50000, rrta_tier1_tax_withheld=1000)
+    evidence = _review_ss_employers(railroad, social)
+    # The wage statement's ordinary boxes count, but RRTA requires a W-2.
+    assert not _ss_return(railroad, social, claimed=1481.80, evidence=evidence).failed
+    report = _ss_return(railroad, social, claimed=1481.81, evidence=evidence)
+    assert any("employer-capped upper bound" in item for item in report.missing_result_targets)
+
+
 def test_railroad_social_security_withholding_needs_its_wages():
     railroad = _ss_w2(1, 100000, 6200)
     railroad["key_boxes"].update(ss_wages=0, rrta_tier1_tax_withheld=6200)
@@ -2246,7 +2356,7 @@ def test_a_mistyped_railroad_ein_needs_the_employer_review():
     records = []
     for index, payer in enumerate(("Union Pacific", "Union Pacific Railroad"), 1):
         record = _ss_w2(index, 100000, 0, payer=payer)
-        record["key_boxes"].update(ss_wages=0, rrta_tier1_tax_withheld=6000)
+        record["key_boxes"].update(ss_wages=0, rrta_compensation=100000, rrta_tier1_tax_withheld=6000)
         records.append(record)
     report = _ss_return(*records, claimed=1081.80)
     assert any(_SS_EMPLOYER_REVIEW in item and "Review original W-2 documents #1, #2" in item
@@ -2261,7 +2371,7 @@ def test_social_security_and_railroad_w2s_are_named_in_one_refusal():
     records = [_ss_w2(1, 100000, 6200, payer="Acme"), _ss_w2(2, 100000, 6200, payer="Acme Inc")]
     for index, payer in ((3, "Union Pacific"), (4, "Union Pacific Railroad")):
         record = _ss_w2(index, 100000, 0, payer=payer, person="spouse")
-        record["key_boxes"].update(ss_wages=0, rrta_tier1_tax_withheld=6000)
+        record["key_boxes"].update(ss_wages=0, rrta_compensation=100000, rrta_tier1_tax_withheld=6000)
         records.append(record)
     report = _ss_return(*records, claimed=2563.60)
     assert any("Review original W-2 documents #1, #2, #3, #4" in item
@@ -2272,7 +2382,7 @@ def test_social_security_and_railroad_w2s_are_named_in_one_refusal():
 
 def test_a_railroad_employees_w2_without_either_tax_needs_no_ein():
     railroad = _ss_w2(1, 100000, 0)
-    railroad["key_boxes"].update(ss_wages=0, rrta_tier1_tax_withheld=6200)
+    railroad["key_boxes"].update(ss_wages=0, rrta_compensation=100000, rrta_tier1_tax_withheld=6200)
     ss = _ss_w2(2, 100000, 6200)
     bare = _ss_w2(3, 20000, 0)
     bare["key_boxes"].update(ss_wages=0)
