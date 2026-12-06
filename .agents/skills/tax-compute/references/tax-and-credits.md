@@ -753,23 +753,28 @@ employees (Tier 1 RRTA, W-2 box 14):** the helper models SS tax only — when
 any employer withheld Tier 1 RRTA, compute Schedule 3 line 11 by hand per
 Topic 608 (excess tier 1 RRTA, and combined SS + tier 1 over the base, are
 also creditable) and tell the user the helper's figure would understate it.
-The tie-out compares Boxes 3, 4 and 7 by employee and employer EIN. A W-2
-without an EIN can join one related payer name for a zero-credit check.
-For each employee with a positive Social Security credit, re-read the EIN in
-Box b and employer name in Box c on every original W-2 reporting that
-employee's Social Security wages, tips or withholding. Correct any errors in
-the source records, rebuild the ledger and recompute. When the original forms
-support distinct employers, record `input.excess_ss_employers` as `reviewed`
-with the current `parse_ledger.json` and each supporting W-2. Include every
-W-2 the refusal says to keep. When an employee's W-2 records
-Tier 1 RRTA withholding, attach the combined worksheet to the payments review.
-To claim a railroad employee's credit, verify the employer EIN on each of that
-employee's W-2s that reports Social Security wages or either tax. The tie-out counts each employer's
-Social Security tax only up to the rate on that employer's own Box 3 and 7
-wages, adds its Tier 1 tax, caps the two at the annual maximum, then subtracts
-one annual maximum from their sum to bound the employee's share. Related
-employer names with different EINs need `input.excess_ss_employers` here too. The total claim must also cover
-any exact credit supported by the other spouse's W-2s.
+The tie-out compares Boxes 3, 4 and 7 by employee and employer EIN. A
+positive credit needs the EIN recorded on each of that employee's Social
+Security W-2s; a W-2 without one can join one related payer name only for a
+zero-credit check. When an employee's W-2s record Tier 1 RRTA withholding,
+attach the combined worksheet to the payments review, and record the EIN on
+each of that employee's W-2s that reports Social Security wages or either tax.
+For a railroad employee the tie-out counts each employer's Social Security
+tax only up to the rate on that employer's own Box 3 and 7 wages, adds its
+Tier 1 tax, caps the two at the annual maximum, then subtracts one annual
+maximum from their sum to bound the employee's share. The total claim must
+also cover any exact credit supported by the other spouse's W-2s.
+A scanned W-2 can misread both Box b and Box c, so one employer reads as two.
+For each employee with a positive Social Security credit or railroad bound,
+re-read the EIN in Box b and the employer name in Box c on every original W-2
+the tie-out names. Correct any errors in the source records, rebuild the
+ledger and recompute. When the original forms support distinct employers,
+record `input.excess_ss_employers` as `reviewed` with the current
+`parse_ledger.json` and each named W-2, and include every W-2 the refusal says
+to keep. A W-2 the refusal says to re-parse has no source bytes for the
+outcome to bind. If the corrected return has no Schedule 3 line 11 credit and
+the tie-out clears the employer check, replace a stale outcome with
+`not_applicable`, binding the corrected ledger and the W-2s reviewed.
 [IRS Topic 608](https://www.irs.gov/taxtopics/tc608)
 
 ### Step 9.5: Estimated-Tax Penalty (Form 2210 → line 38)

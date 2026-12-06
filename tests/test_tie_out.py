@@ -1966,14 +1966,6 @@ def test_related_employer_names_below_wage_base_need_no_review():
     assert not _ss_return(first, second).failed
 
 
-def test_related_railroad_employer_names_need_no_review_if_merging_does_not_change_credit():
-    first = _ss_w2(1, 50000, 3100, payer="Acme")
-    first["key_boxes"]["rrta_tier1_tax_withheld"] = 1
-    second = _ss_w2(2, 50000, 3100, payer="Acme Inc")
-    unrelated = _ss_w2(3, 100000, 6200, payer="Other Company")
-    assert not _ss_return(first, second, unrelated, claimed=1482.80).failed
-
-
 def test_multiple_related_employers_can_need_review_even_if_each_pair_does_not():
     records = [_ss_w2(index, 60000, 3720, payer=payer) for index, payer in
                enumerate(("Acme", "Acme Inc", "Acme West"), 1)]
@@ -1984,84 +1976,61 @@ def test_multiple_related_employers_can_need_review_even_if_each_pair_does_not()
     assert not _ss_return(*records, claimed=241.80, evidence=evidence).failed
 
 
-def test_other_employer_merges_cannot_offset_a_reduction_from_a_related_railroad_employer_pair():
-    first = _ss_w2(1, 100000, 6200, payer="Acme")
+def test_a_misread_railroad_employer_needs_every_w2_reviewed():
+    # One employer read as two, with $1 of Tier 1 tax on one W-2. Two groups
+    # bound $6,200 + $6,201 - $10,918.20 = $1,482.80; as one employer the
+    # $12,400 counts up to one maximum, $10,918.20, and the bound is zero.
+    first = _ss_w2(1, 100000, 6200, payer="Northwind USA")
     first["key_boxes"]["rrta_tier1_tax_withheld"] = 1
-    second = _ss_w2(2, 100000, 6200, payer="Acme Inc")
-    third = _ss_w2(3, 100000, 8000, payer="Other")
-    fourth = _ss_w2(4, 50000, 0, payer="Other Inc")
-    # Merging Acme lowers the accepted amount by $1,482.80. Merging Other
-    # would raise it by $1,800, so a single comparison could hide Acme's drop.
-    records = (first, second, third, fourth)
-    report = _ss_return(*records, claimed=7682.80)
-    assert any(_SS_EMPLOYER_REVIEW in item and "Documents #1 and #2 are W-2s" in item
-               for item in report.missing_result_targets)
-    evidence = _review_ss_employers(first, second)
-    assert not _ss_return(*records, claimed=7682.80, evidence=evidence).failed
-
-
-@pytest.mark.parametrize("first_name,second_name", [
-    ("Acme Corp", "Acme Corporation"), ("Acme Inc", "Acme Corp"), ("Acme LLC", "Acme L.L.C."),
-    ("The Acme Company", "Acme Co"), ("Acme Ltd", "Acme Limited"), ("AcmeCorp", "Acme Corp"),
-    ("AcmeCorp", "Acme Corporation"), ("Acme Intl Inc", "Acme International Inc"),
-    ("Acme Svcs LLC", "Acme Services LLC"), ("Acme Mfg Co", "Acme Manufacturing Company"),
-    ("Acme Hldgs Inc", "Acme Holdings Inc"), ("Acme Grp Inc", "Acme Group Inc"),
-    ("St Marys Hospital", "Saint Marys Hospital"), ("Acme Technologies Internatio", "Acme Technologies International"),
-    ("AcmeCorp West", "Acme Corp West"), ("J Smith Co", "John Smith Co"),
-    ("IBM Corp", "International Business Machines Corp"),
-    # Equal word counts: only one direction matched, so ledger order decided.
-    ("Acme International Zeta", "Acme Intl Int"),
-])
-def test_company_form_spellings_of_one_railroad_employer_need_the_review(first_name, second_name):
-    # A word set nesting in the other's missed each pair, so one employer's
-    # mistyped Box b supported the credit. A false match costs one review.
-    first = _ss_w2(1, 100000, 6200, payer=first_name)
-    first["key_boxes"]["rrta_tier1_tax_withheld"] = 1
-    second = _ss_w2(2, 100000, 6200, payer=second_name)
-    assert _ss_return(first, second, claimed=1482.80).failed
-    evidence = _review_ss_employers(first, second)
-    assert not _ss_return(first, second, claimed=1482.80, evidence=evidence).failed
-
-
-@pytest.mark.parametrize("first_name,second_name", [
-    ("Acme", "Beta Corp"), ("Acme", "Corp"), ("Acme", "The Company"), ("Acme 1 Inc", "Acme 2 Inc"),
-    # Letters in order but a different first letter, or one letter: not an abbreviation.
-    ("Ace", "Grace Corp"), ("A Plus", "Beta Plus"),
-])
-def test_unrelated_or_form_only_railroad_employer_names_need_no_review(first_name, second_name):
-    first = _ss_w2(1, 100000, 6200, payer=first_name)
-    first["key_boxes"]["rrta_tier1_tax_withheld"] = 1
-    second = _ss_w2(2, 100000, 6200, payer=second_name)
-    assert not _ss_return(first, second, claimed=1482.80).failed
-
-
-def test_a_subset_of_related_railroad_pairs_cannot_be_hidden_by_a_merge_that_raises_the_credit():
-    # By EIN: three Acme W-2s at $3,720 creditable each, Other capped at
-    # $3,100 of its $8,000 and Other Inc at $0. Including $1 in RRTA,
-    # $14,261 less $10,918.20 is $3,342.80. Acme merged alone: $10,918.20
-    # + $3,100, a credit of $3,100.
-    # Every pair merged: $10,918.20 + $6,200, so the all-pairs comparison
-    # ($6,200 > $3,341.80) hid the drop.
-    records = [_ss_w2(index, 60000, 3720, payer=payer) for index, payer in
-               enumerate(("Acme", "Acme Inc", "Acme West"), 1)]
-    records[0]["key_boxes"]["rrta_tier1_tax_withheld"] = 1
-    records += [_ss_w2(4, 50000, 8000, payer="Other"), _ss_w2(5, 50000, 0, payer="Other Inc")]
-    report = _ss_return(*records, claimed=3342.80)
-    assert any("Documents #1 and #2, #1 and #3, #2 and #3 are W-2s" in item
+    second = _ss_w2(2, 100000, 6200, payer="N0rthw1nd United States")
+    report = _ss_return(first, second, claimed=1482.80)
+    assert any(_SS_EMPLOYER_REVIEW in item and "Review original W-2 documents #1, #2" in item
                for item in report.missing_result_targets), report.missing_result_targets
-    evidence = _review_ss_employers(*records[:3])
-    assert not _ss_return(*records, claimed=3342.80, evidence=evidence).failed
+    reviewed = _review_ss_employers(first, second)
+    item = reviewed[_SS_EMPLOYER_REVIEW]
+    for file in (first["file"], second["file"]):
+        partial = {k: v for k, v in item["inputs"].items() if k != file}
+        assert _ss_return(first, second, claimed=1482.80,
+                          evidence={_SS_EMPLOYER_REVIEW: {**item, "inputs": partial}}).failed
+    assert not _ss_return(first, second, claimed=1482.80, evidence=reviewed).failed
 
 
-def test_a_railroad_pair_whose_merge_changes_nothing_is_not_named():
-    # Beta and Beta Inc earn under the wage base together: merging them is
-    # neutral, so only the Acme pair, whose merge lowers the credit, is named.
-    records = [_ss_w2(1, 100000, 6200, payer="Acme"), _ss_w2(2, 100000, 6200, payer="Acme Inc"),
-               _ss_w2(3, 40000, 2480, payer="Beta"), _ss_w2(4, 40000, 2480, payer="Beta Inc")]
-    records[0]["key_boxes"]["rrta_tier1_tax_withheld"] = 1
-    report = _ss_return(*records, claimed=6442.80)
-    assert any("Documents #1 and #2 are W-2s" in item for item in report.missing_result_targets), \
+def test_a_zero_railroad_bound_needs_no_employer_review():
+    # $100,000 of wages in all: a zero bound cannot be over-stated, so the
+    # claim is refused by the bound, not sent to a review.
+    first = _ss_w2(1, 50000, 3100, payer="Acme")
+    first["key_boxes"]["rrta_tier1_tax_withheld"] = 1
+    second = _ss_w2(2, 50000, 3100, payer="Acme Inc")
+    report = _ss_return(first, second, claimed=0.01)
+    assert any("upper bound" in item for item in report.missing_result_targets), report.missing_result_targets
+    assert not any(_SS_EMPLOYER_REVIEW in item for item in report.missing_result_targets)
+
+
+def test_a_w2_without_box_4_still_needs_the_employer_review():
+    # Under the second employer's EIN, the untaxed W-2's wages lift that
+    # employer's cap from $3,100 to $9,300, so all $6,200 counts: $12,400
+    # less $10,918.20 is $1,481.80. Were its Box b misread, the second
+    # employer over-withheld $3,100 of its own and the credit is zero.
+    first = _ss_w2(1, 100000, 6200)
+    second = _ss_w2(2, 50000, 6200)
+    untaxed = _ss_w2(3, 100000, 0)
+    untaxed["source_form"]["employer_ein"] = second["source_form"]["employer_ein"]
+    reviewed = _review_ss_employers(first, second)
+    report = _ss_return(first, second, untaxed, claimed=1481.80, evidence=reviewed)
+    assert any("Review original W-2 documents #3" in item for item in report.missing_result_targets), \
         report.missing_result_targets
+    assert not _ss_return(first, second, untaxed, claimed=1481.80,
+                          evidence=_review_ss_employers(first, second, untaxed)).failed
+
+
+def test_an_employer_review_asks_to_reparse_a_w2_without_source_bytes():
+    first = _ss_w2(1, 100000, 6200)
+    second = _ss_w2(2, 100000, 6200)
+    evidence = _review_ss_employers(first, second)
+    del second["source_sha256"]
+    report = _ss_return(first, second, claimed=1481.80, evidence=evidence)
+    assert any("Review original W-2 documents #2" in item and "Re-parse documents #2" in item
+               for item in report.missing_result_targets), report.missing_result_targets
 
 
 def test_a_refusal_keeps_the_forms_the_current_outcome_binds():
@@ -2205,8 +2174,9 @@ def test_railroad_credit_requires_an_ein_on_each_w2():
         report = _ss_return(ss, railroad, claimed=1481.80)
         assert any("W-2 Box b" in item for item in report.missing_result_targets)
         record["source_form"]["employer_ein"] = f"12-{index:07d}"
-    assert not _ss_return(ss, railroad, claimed=1481.80).failed
-    assert _ss_return(ss, railroad, claimed=1481.81).failed
+    evidence = _review_ss_employers(ss, railroad)
+    assert not _ss_return(ss, railroad, claimed=1481.80, evidence=evidence).failed
+    assert _ss_return(ss, railroad, claimed=1481.81, evidence=evidence).failed
 
 
 def test_single_railroad_employer_overwithholding_cannot_support_credit():
@@ -2256,7 +2226,7 @@ def test_a_social_security_w2_beside_a_railroad_w2_needs_its_box_4():
     assert any("Review W-2 Box 4" in item for item in report.missing_result_targets)
 
 
-def test_a_mistyped_railroad_ein_needs_the_related_employer_review():
+def test_a_mistyped_railroad_ein_needs_the_employer_review():
     # One railroad under two EINs: its own $12,000 is the employer's to
     # refund, but two groups bound $1,081.80.
     records = []
@@ -2265,13 +2235,13 @@ def test_a_mistyped_railroad_ein_needs_the_related_employer_review():
         record["key_boxes"].update(ss_wages=0, rrta_tier1_tax_withheld=6000)
         records.append(record)
     report = _ss_return(*records, claimed=1081.80)
-    assert any(_SS_EMPLOYER_REVIEW in item and "Documents #1 and #2 are W-2s" in item
+    assert any(_SS_EMPLOYER_REVIEW in item and "Review original W-2 documents #1, #2" in item
                for item in report.missing_result_targets), report.missing_result_targets
     evidence = _review_ss_employers(*records)
     assert not _ss_return(*records, claimed=1081.80, evidence=evidence).failed
 
 
-def test_social_security_and_railroad_pairs_are_named_in_one_refusal():
+def test_social_security_and_railroad_w2s_are_named_in_one_refusal():
     # One outcome replaces the last one's inputs, so a refusal naming one path
     # at a time sent the review round in a circle.
     records = [_ss_w2(1, 100000, 6200, payer="Acme"), _ss_w2(2, 100000, 6200, payer="Acme Inc")]
@@ -2280,7 +2250,7 @@ def test_social_security_and_railroad_pairs_are_named_in_one_refusal():
         record["key_boxes"].update(ss_wages=0, rrta_tier1_tax_withheld=6000)
         records.append(record)
     report = _ss_return(*records, claimed=2563.60)
-    assert any("Review original W-2 documents #1, #2" in item and "Documents #3 and #4 are W-2s" in item
+    assert any("Review original W-2 documents #1, #2, #3, #4" in item
                for item in report.missing_result_targets), report.missing_result_targets
     evidence = _review_ss_employers(*records)
     assert not _ss_return(*records, claimed=2563.60, evidence=evidence).failed
@@ -2293,7 +2263,9 @@ def test_a_railroad_employees_w2_without_either_tax_needs_no_ein():
     bare = _ss_w2(3, 20000, 0)
     bare["key_boxes"].update(ss_wages=0)
     del bare["source_form"]["employer_ein"]
-    assert not _ss_return(railroad, ss, bare, claimed=1481.80).failed
+    # Nor a review: the outcome binds only the two W-2s behind the bound.
+    evidence = _review_ss_employers(railroad, ss)
+    assert not _ss_return(railroad, ss, bare, claimed=1481.80, evidence=evidence).failed
 
 
 @pytest.mark.parametrize("claimed", [0, 1000])

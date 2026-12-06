@@ -53,7 +53,9 @@ rebuild the ledger, and recompute. If the forms support distinct employers, reco
 `input.excess_ss_employers` with `material_evidence --outcome reviewed`, binding
 `parse_ledger.json`, each flagged W-2 and every W-2 the refusal says to keep as
 `--input` files. Use document numbers in the review message and keep EINs in
-the local source records. Rerun tie-out after recording the review.
+the local source records. A W-2 the refusal says to re-parse has no source
+bytes in the ledger; re-parse it before recording the outcome. Rerun tie-out
+after recording the review.
 If the corrected return has no Schedule 3 line 11 credit and tie-out clears
 the employer check, replace any stale `input.excess_ss_employers` outcome with
 `--outcome not_applicable`, binding the corrected ledger and the W-2s reviewed

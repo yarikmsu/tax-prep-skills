@@ -68,7 +68,6 @@ import math
 import re
 import sys
 from dataclasses import dataclass, replace
-from collections.abc import Callable
 from itertools import combinations
 from pathlib import Path
 
@@ -2416,8 +2415,7 @@ def _related_payer_tokens(first: frozenset, second: frozenset) -> bool:
     return bool(first and second) and (first <= second or second <= first)
 
 
-def _employer_groups(forms: list[tuple[LedgerRecord, dict]], *,
-                     assumed_matches: tuple[tuple[int, int], ...] = ()) -> list[list[dict]]:
+def _employer_groups(forms: list[tuple[LedgerRecord, dict]]) -> list[list[dict]]:
     """One employer per verified EIN (W-2 Box b).
 
     Names alone split "Acme Corp" from "Acme Corporation", so one employer's
@@ -2428,7 +2426,9 @@ def _employer_groups(forms: list[tuple[LedgerRecord, dict]], *,
     as zero and a claim of zero was accepted. A related name shared with two
     EINs leaves the W-2 alone, whatever the file's order, so the credit stays
     positive and the EIN review fires. A positive credit with an EIN missing
-    is refused, so a name join settles only a zero-credit check.
+    is refused, so a name join settles only a zero-credit check. A misread
+    Box b can still split one employer in two, so a positive credit also
+    needs every supporting W-2 reviewed (`_excess_ss_checks`).
     """
     tokens = [_payer_tokens(record.payer) for record, _ in forms]
     eins = [_employer_ein(record) for record, _ in forms]
@@ -2452,8 +2452,6 @@ def _employer_groups(forms: list[tuple[LedgerRecord, dict]], *,
     for unknown, found in matches.items():
         if len(found) == 1:
             groups[root(unknown)] = root(next(iter(found.values())))
-    for i, j in assumed_matches:
-        groups[root(j)] = root(i)
     members: dict[int, list[dict]] = {}
     for index, (_, boxes) in enumerate(forms):
         members.setdefault(root(index), []).append(boxes)
@@ -2467,96 +2465,24 @@ def _employer_excess(employers: list[list[dict]], wages: list[float], base: floa
     return compute_excess_ss_withholding(withheld, wages, base, rate)["excess_credit"]
 
 
-# Company-form words a misread or retyped employer name gains or loses.
-_COMPANY_FORM_WORDS = frozenset({
-    "the", "and", "co", "company", "corp", "corporation", "inc", "incorporated", "llc", "llp", "lp",
-    "ltd", "limited", "pc", "plc", "pllc",
-})
-# Past this many related pairs for one employee every subset is too many to try.
-_MAX_RELATED_PAIRS = 12
-
-
-def _review_name(name: str) -> tuple[str, ...]:
-    """A looser employer name for the EIN review alone, where a false match
-    costs one review: its words in order without company-form words, so
-    "Acme Corp" and "Acme Corporation", "Acme LLC" and "Acme L.L.C." read as
-    one name."""
-    words = "".join(ch if ch.isalnum() else " " for ch in name.casefold()).split()
-    return tuple(word for word in words if word not in _COMPANY_FORM_WORDS)
-
-
-def _abbreviates(first: str, second: str) -> bool:
-    """One word, or a payroll vendor's shortening of it: "Intl" and
-    "International", "St" and "Saint", "J" and "John", "Acme" and "AcmeCorp"
-    share a first letter, the shorter one's letters in order in the longer."""
-    short, long = sorted((first, second), key=len)
-    letters = iter(long)
-    return short == long or short[0] == long[0] and all(ch in letters for ch in short)
-
-
-def _covers(name: tuple[str, ...], other: tuple[str, ...]) -> bool:
-    """Every word of `name` abbreviates a word of `other`, or is the initials
-    of a run of its words ("IBM", "International Business Machines")."""
-    runs = {"".join(word[0] for word in other[start:end])
-            for start in range(len(other)) for end in range(start + 2, len(other) + 1)}
-    return all(word in runs or any(_abbreviates(word, candidate) for candidate in other) for word in name)
-
-
-def _review_related(first: tuple[str, ...], second: tuple[str, ...]) -> bool:
-    # Either way round: ledger order must not decide whether the review asks.
-    return bool(first and second) and (_covers(first, second) or _covers(second, first))
-
-
 def _employer_source_reviewed(record: LedgerRecord, sources: dict[str, str]) -> bool:
     return bool(record.source_sha256 and sources.get(record.file) == record.source_sha256)
 
 
-def _related_ein_pairs(forms: list[tuple[LedgerRecord, dict]], sources: dict[str, str],
-                       lowers: "Callable[[tuple[tuple[int, int], ...]], bool]") -> list[tuple[int, int]]:
-    """W-2 pairs with related employer names and different EINs that a
-    reviewed outcome does not bind, whose merge lowers the credit.
-
-    Every subset is tried: merging one pair can RAISE the credit (an
-    employer that withheld too little beside one that withheld too much)
-    and so hide another pair whose merge lowers it.
-    """
-    records = [record for record, _ in forms]
-    names = [_review_name(record.payer) for record in records]
-    eins = [_employer_ein(record) for record in records]
-    reviewed = [_employer_source_reviewed(record, sources) for record in records]
-    pairs = tuple((i, j) for i, j in combinations(range(len(forms)), 2)
-                  if eins[i] != eins[j] and _review_related(names[i], names[j])
-                  and not (reviewed[i] and reviewed[j]))
-    if len(pairs) > _MAX_RELATED_PAIRS:
-        return list(pairs)
-    # Only minimal lowering subsets: a pair whose merge changes nothing would
-    # otherwise ride along in any superset of a pair that does.
-    minimal: list[set[tuple[int, int]]] = []
-    for size in range(1, len(pairs) + 1):
-        for subset in combinations(pairs, size):
-            chosen = set(subset)
-            if not any(found <= chosen for found in minimal) and lowers(subset):
-                minimal.append(chosen)
-    return sorted(set().union(*minimal))
-
-
-def _employer_review_message(unverified: list[LedgerRecord], related: list[tuple[LedgerRecord, LedgerRecord]],
-                             numbers: dict[str, int], kept: list[int]) -> str:
-    message = ""
-    if unverified:
-        documents = ", ".join(f"#{numbers[record.file]}" for record in unverified)
-        message = (f"Review original W-2 documents {documents} for the employer EIN in Box b and name in Box c. "
-                   "Correct any transcription error, rebuild the parse ledger, and recompute. ")
-    if related:
-        pairs = ", ".join(f"#{numbers[first.file]} and #{numbers[second.file]}" for first, second in related)
-        message += (f"Documents {pairs} are W-2s with related employer names and different EINs. "
-                    "Re-read Box b on each. ")
+def _employer_review_message(unverified: list[LedgerRecord], numbers: dict[str, int], kept: list[int]) -> str:
+    documents = ", ".join(f"#{numbers[record.file]}" for record in unverified)
+    message = (f"Review original W-2 documents {documents} for the employer EIN in Box b and name in Box c. "
+               "Correct any transcription error, rebuild the parse ledger, and recompute. ")
+    # An outcome binds source bytes; a record without them can never match.
+    unbound = [f"#{numbers[record.file]}" for record in unverified if not record.source_sha256]
+    if unbound:
+        message += f"Re-parse documents {', '.join(unbound)} to record their source bytes first. "
     message += (f"If the forms support distinct employers, record {material_evidence.EXCESS_SS_EMPLOYERS_ITEM} "
                 "bound to the forms and parse ledger")
     # Recording the outcome replaces its inputs: a form it binds now and drops
     # would be named again by the next run, and the review would go in circles.
     if kept:
-        message += ", keeping documents " + ", ".join(f"#{number}" for number in kept) + " it already binds"
+        message += f", keeping documents {', '.join(f'#{number}' for number in kept)} it already binds"
     return message + "."
 
 
@@ -2580,9 +2506,8 @@ def _person_excess(person: str, forms: list[tuple[LedgerRecord, dict]], base: fl
     return credit
 
 
-def _rrta_bound(ledger: list[LedgerRecord], person: str, base: float, rate: float,
-                employer_sources: dict[str, str],
-                related: list[tuple[LedgerRecord, LedgerRecord]]) -> float:
+def _rrta_bound(ledger: list[LedgerRecord], person: str,
+                base: float, rate: float) -> tuple[float, list[LedgerRecord]]:
     """The most Topic 608 credits a railroad employee.
 
     Each employer's Social Security tax counts up to its rate on that
@@ -2590,8 +2515,8 @@ def _rrta_bound(ledger: list[LedgerRecord], person: str, base: float, rate: floa
     counts it; its Tier 1 tax is added and the two are capped together at one
     year's maximum (Topic 608: an employer's own over-withholding is that
     employer's to refund). The bound is their sum less one maximum. The ledger
-    has no RRTA compensation, so Tier 1 is taken as withheld. W-2 pairs a
-    mistyped Box b may have split from one employer go to `related`.
+    has no RRTA compensation, so Tier 1 is taken as withheld. Returns the
+    bound and the W-2s it rests on, which a positive bound needs reviewed.
     """
     forms = []
     for record in ledger:
@@ -2618,14 +2543,7 @@ def _rrta_bound(ledger: list[LedgerRecord], person: str, base: float, rate: floa
             capped += min(maximum, social + sum(boxes.get("rrta_tier1_tax_withheld", 0) for boxes in group))
         return max(0.0, round(capped - maximum, 2))
 
-    found = bound(_employer_groups(forms))
-    if found:
-        def lowers(matches: tuple[tuple[int, int], ...]) -> bool:
-            return bound(_employer_groups(forms, assumed_matches=matches)) < found
-
-        records = [record for record, _ in forms]
-        related.extend((records[i], records[j]) for i, j in _related_ein_pairs(forms, employer_sources, lowers))
-    return found
+    return bound(_employer_groups(forms)), [record for record, _ in forms]
 
 
 def _wage_base_and_rate(tax_law: dict) -> tuple[float, float]:
@@ -2706,25 +2624,30 @@ def _excess_ss_checks(ledger: list[LedgerRecord], result: dict, profile: dict,
                 raise ValueError(_review_employer_ein(unverified[0]))
             return ["Schedule 3 line 11 disagrees with the excess Social Security withholding "
                     "supported by each employee's W-2s."]
-        # OCR can misread both Box b and Box c. Review every W-2 that supplies
-        # wages or tax for an employee's positive credit. Even a W-2 with zero
-        # Box 4 can change the wage cap for another W-2 from its employer.
-        sources = employer_sources or {}
-        unverified_ss = [record for person, amount in by_employee.items() if amount > 0
-                         for record, _ in employees[person] if not _employer_source_reviewed(record, sources)]
-        related: list[tuple[LedgerRecord, LedgerRecord]] = []
+        # OCR can misread both Box b and Box c, splitting one employer in two.
+        # Review every W-2 that supplies wages or tax for an employee's
+        # positive credit or railroad bound. Even a W-2 with zero Box 4 can
+        # change the wage cap for another W-2 from its employer. A zero
+        # cannot be over-stated, so it needs no review.
+        supporting = [record for person, amount in by_employee.items() if amount > 0
+                      for record, _ in employees[person]]
+        bound = None
         # Only a claim that includes railroad credit needs its EINs and upper
         # bound. The payments review still checks the worksheet.
-        bound = (round(credit + sum(_rrta_bound(ledger, person, base, rate, sources, related)
-                                    for person in sorted(railroad)), 2)
-                 if railroad and claimed > credit else None)
-        if unverified_ss or related:
-            # One outcome binds both paths; show all missing evidence at once.
+        if railroad and claimed > credit:
+            bounds = [_rrta_bound(ledger, person, base, rate) for person in sorted(railroad)]
+            bound = round(credit + sum(found for found, _ in bounds), 2)
+            supporting += [record for found, records in bounds if found for record in records]
+        sources = employer_sources or {}
+        unverified = [record for record in supporting if not _employer_source_reviewed(record, sources)]
+        if unverified:
+            # One outcome binds both paths, so both paths' forms are named
+            # together. A railroad W-2 that cannot be bounded refuses first.
             numbers = {record.file: number for number, record in enumerate(ledger, 1)}
-            named = {record.file for record in unverified_ss} | {record.file for pair in related for record in pair}
+            named = {record.file for record in unverified}
             kept = [number for number, record in enumerate(ledger, 1) if record.file not in named
                     and _employer_source_reviewed(record, sources)]
-            raise ValueError(_employer_review_message(unverified_ss, related, numbers, kept))
+            raise ValueError(_employer_review_message(unverified, numbers, kept))
         if bound is not None and claimed > bound:
             return ["Schedule 3 line 11 exceeds the employer-capped upper bound for Social Security "
                     "and Tier 1 railroad tax."]
