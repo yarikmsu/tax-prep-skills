@@ -336,8 +336,9 @@ def _required_num(d: dict, key: str, label: str, *, allow_negative: bool = False
 
 
 # Every key the scanner reads. An unknown key is refused, not ignored: a
-# misspelled `planned_sales` or lot `owner` read as absent prices a plan the
-# filer did not ask for, and a spouse's loss can enter the savings.
+# misspelled `planned_sales`, lot `owner` or buy `owner_is_taxpayer` read as
+# absent prices a plan the filer did not ask for, and a spouse's loss can
+# enter the savings or a spouse's buy pass as a lot's own acquisition.
 HOLDINGS_KEYS = frozenset({
     "as_of", "lots", "planned_purchases_through", "planned_sales", "recent_transactions",
     "transaction_coverage", "wa_harvest", "wash_sale_classifications",
@@ -345,6 +346,12 @@ HOLDINGS_KEYS = frozenset({
 LOT_KEYS = frozenset({
     "id", "ticker", "account", "acquired", "quantity", "cost_basis", "current_value",
     "tax_advantaged", "owner",
+})
+# `amount` is the trade's cash total. The scanner prices from `cost_basis`
+# and does not read it, but the documented example carries it.
+TXN_KEYS = frozenset({
+    "ticker", "account", "date", "kind", "quantity", "account_type", "cost_basis",
+    "owner_is_taxpayer", "amount",
 })
 
 
@@ -394,6 +401,7 @@ def parse_holdings(data: dict, *, today: datetime.date, owner_required: bool = F
         if not isinstance(txn, dict):
             raise LossHarvestError(
                 f"recent_transactions[{idx}] must be a JSON object, got {txn!r}")
+        _refuse_unknown_keys(txn, TXN_KEYS, f"recent_transactions[{idx}]")
         if txn.get("account") is not None and not isinstance(txn["account"], str):
             raise LossHarvestError(f"recent_transactions[{idx}] account must be a string or null")
 

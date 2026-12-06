@@ -3,6 +3,7 @@ import dataclasses
 import datetime
 import json
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -3011,17 +3012,33 @@ def test_a_misspelled_lot_owner_is_refused():
     assert report.total_loss_harvested == 0 and report.spouse_loss == 1000
 
 
+def test_a_misspelled_transaction_key_is_refused():
+    """`owner_is_tax_payer: false` read as no owner, so the spouse's same-day buy
+    passed as the taxpayer lot's own acquisition and the lot cleared."""
+    lot = _owned("T1", "taxpayer", acquired="2026-11-20", account="Joint", quantity=10)
+    buy = dict(_in_window_buy("VTI", 10, account="Joint", date="2026-11-20"),
+               owner_is_tax_payer=False)
+    with pytest.raises(lh.LossHarvestError, match=r"recent_transactions\[0\] has keys"):
+        _scan_as("MFJ", [lot], [buy])
+    buy["owner_is_taxpayer"] = buy.pop("owner_is_tax_payer")
+    report = _scan_as("MFJ", [lot], [buy])
+    assert report.lots[0].wash_sale_status == "fully_blocked" and report.total_loss_harvested == 0
+
+
 def test_the_key_sets_match_the_documented_schema():
     """An allowed key nothing reads would let its misspelling pass again."""
     source = Path(lh.__file__).read_text()
-    for key in lh.HOLDINGS_KEYS | lh.LOT_KEYS:
+    for key in lh.HOLDINGS_KEYS | lh.LOT_KEYS | lh.TXN_KEYS - {"amount"}:
         assert source.count(f'"{key}"') >= 2, key   # the set, and a reader
     skill = (Path(__file__).parents[1] / ".agents/skills/tax-harvest/SKILL.md").read_text()
     example = json.loads(skill.split("```json\n", 1)[1].split("```", 1)[0])
     lot_keys = {key for lot in example["lots"] for key in lot}
+    txn_keys = {key for txn in example["recent_transactions"] for key in txn}
     assert example.keys() <= lh.HOLDINGS_KEYS and lot_keys <= lh.LOT_KEYS
-    for key in (lh.HOLDINGS_KEYS | lh.LOT_KEYS) - example.keys() - lot_keys:
-        assert f"`{key}`" in skill or f"holdings.{key}" in skill, key
+    assert txn_keys <= lh.TXN_KEYS
+    documented = example.keys() | lot_keys | txn_keys
+    for key in (lh.HOLDINGS_KEYS | lh.LOT_KEYS | lh.TXN_KEYS) - documented:
+        assert re.search(rf"`(holdings\.)?{key}\b", skill), key
 
 
 @pytest.mark.parametrize("sale_plan", [{}, {"planned_sales": ["NEW"]}])

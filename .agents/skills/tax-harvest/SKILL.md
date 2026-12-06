@@ -116,7 +116,7 @@ permissions through the same guarded writer `/tax-scenario` uses.
 }
 ```
 
-The scanner refuses unknown keys at the top level of `holdings.json` and in each lot.
+The scanner refuses unknown keys at the top level of `holdings.json`, in each lot and in each transaction.
 
 - **`as_of`** (optional): the trade date of the planned sale, used for holding-period and
   wash-sale window calculations. Defaults to today. It must fall in the tax year: a sale's
