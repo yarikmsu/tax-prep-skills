@@ -984,12 +984,14 @@ sh agents/lib/run.sh -m agents.lib.education_plan --result result.json --year <Y
 ```
 
 Show each household allocation's federal tax, refundable AOTC, state tax
-and settlements separately. The table lists the 15 best candidates and the
-recorded election; the saved scenario holds every candidate. Student numbers follow the order in
+and settlements separately. The table lists the 15 lowest combined
+settlements, ranked or not, and the recorded election; the saved scenario
+holds every candidate. Student numbers follow the order in
 `form_8863.students`. Each credit is tried at its expense tiers ($2,000 and
 $4,000 for the AOTC, the $10,000 LLC pool), at the expenses a 529 does not
 pay, and at the scholarship inclusion that reaches each tier. Show the
-report's notes with the table: an amount between two tiers can cost less, the
+report's notes with the table: an amount between two tiers can cost less
+where a bracket boundary or the credit's phase-out falls between them, the
 Tax Table can reorder close settlements, and an AOTC uses one of the
 student's four years. Where a named limitation leaves the candidates unranked,
 review the affected worksheets before comparing settlements. If the user

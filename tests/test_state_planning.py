@@ -440,3 +440,14 @@ def test_ca_above_box_c_ceiling_refuses_without_a_safe_standard_deduction_bound(
     effect = report(result, law).state_effect
     assert not effect["modeled"]
     assert "Schedule P" in effect["limitations"][0]
+
+
+def test_ca_qss_above_box_c_ceiling_uses_the_joint_amt_amounts():
+    result, law = case("CA", status="QSS")
+    law["state"]["amt_screening"]["qss"] = 59000
+    # The fetched block has no qss column: Schedule P gives QSS the joint amounts.
+    law["state"]["amt"] = {"exemption": {"mfj": 1000, "single": 1000, "mfs": 500, "hoh": 1000},
+                           "phaseout_start": {"mfj": 100000, "single": 100000, "mfs": 50000, "hoh": 100000},
+                           "phaseout_rate": 0.25, "tmt_rate": 0.02}
+    effect = report(result, law).state_effect
+    assert effect["modeled"], effect["limitations"]

@@ -665,3 +665,34 @@ def test_markdown_lists_the_best_candidates_and_the_recorded_election():
     recorded = next(candidate for candidate in plan["candidates"] if candidate["baseline"])
     assert len(table) == 16 and recorded["rank"] > 15 and "(recorded)" in table[-1]
     assert f"{len(plan['candidates']) - 16} more candidates are in scenarios/school.json." in text
+
+
+def test_pooled_llc_includes_only_the_scholarship_its_allocation_uses():
+    # The first student takes 7,000 of the 10,000 LLC pool; the second
+    # needs only 3,000 of their 5,000 flexible scholarship to use the rest.
+    # Each 1,000 included costs 120 at 12% and adds 200 of credit.
+    first = _student("a", expenses=7000, assistance=0, aotc=False)
+    second = _student("b", expenses=5000, assistance=5000, aotc=False, scholarship={
+        "flexible_total": 5000, "included": 0, "recipient_on_return": True})
+    plan = _compare(*_case([first, second], regular=_federal_tax(39250)))
+    assert plan["ranked"], plan["limitations"]
+    best = plan["candidates"][0]
+    assert [(s["credit"], s["credit_expenses_allocated"], s["scholarship_included"]) for s in best["students"]] == [
+        ("LLC", 7000, 0), ("LLC", 3000, 3000)]
+    unpooled = next(c for c in plan["candidates"] if [s["credit"] for s in c["students"]] == ["LLC", None])
+    assert round(unpooled["federal_settlement"] - best["federal_settlement"], 2) == 240
+    assert not any(s["scholarship_included"] > s["credit_expenses_allocated"]
+                   for c in plan["candidates"] for s in c["students"] if s["credit"] == "LLC")
+
+
+def test_unranked_table_lists_the_lowest_estimated_settlements():
+    rows = [_student(name, expenses=12000, assistance=3000, distribution=(6000, 1500), scholarship={
+        "flexible_total": 2500, "included": 0, "recipient_on_return": True}) for name in "abc"]
+    result, profile, law = _case(rows, wages=60000, status="MFJ", regular=2943)
+    profile["flags"]["may_qualify_for_eic"] = None
+    plan = _compare(result, profile, law)
+    assert not plan["ranked"]
+    lowest = min(c["combined_settlement"] for c in plan["candidates"])
+    table = [line for line in education_plan.render_markdown(plan).splitlines()
+             if line.startswith("| ") and "---" not in line][1:]
+    assert table[0].endswith(f"| ${lowest:,.2f} |")

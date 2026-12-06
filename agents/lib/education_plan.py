@@ -51,8 +51,8 @@ _TAX_LIMITED_CREDIT_FLAGS = ("has_energy_credits", "has_ev_purchase", "has_adopt
 # candidate's tax is within about $6 federal and $5 state of exact brackets,
 # and two candidates within $22 of each other. $25 covers both.
 _TAX_TABLE_TIE = 25
-# The markdown table shows the best candidates and the recorded election; the
-# saved scenario keeps every candidate.
+# The markdown table shows the lowest settlements and the recorded election;
+# the saved scenario keeps every candidate.
 _TABLE_ROWS = 15
 
 
@@ -522,6 +522,15 @@ def _price_candidate(ret: _Return, screen: dict, combination: tuple, allocated: 
     }
 
 
+def _pooled(student: dict, choice: Election, amount: float) -> Election:
+    """Include only the scholarship the pooled allocation still uses: an
+    inclusion sized to the student's own cap is wasted where the household
+    LLC pool gives them less."""
+    assistance = student["tax_free_assistance"] + student["scholarship_included"]
+    needed = max(0.0, round(amount + assistance - choice.expenses, 2))
+    return choice._replace(scholarship_included=min(choice.scholarship_included, needed))
+
+
 def _combinations(ret: _Return):
     """The recorded election first, then each distinct household product."""
     original = tuple(Election(row["credit"], row["credit_qualified_expenses"],
@@ -535,8 +544,8 @@ def _combinations(ret: _Return):
         else:
             allocated = _llc_allocations(ret.students, combination)
             combination = tuple(
-                choice if amount else Election(None, choice.expenses, 0.0, 0.0, False)
-                for choice, amount in zip(combination, allocated)
+                _pooled(student, choice, amount) if amount else Election(None, choice.expenses, 0.0, 0.0, False)
+                for student, choice, amount in zip(ret.students, combination, allocated)
             )
         signature = tuple((choice.credit, amount, choice.scholarship_included, choice.credit_on_return)
                           for choice, amount in zip(combination, allocated))
@@ -555,7 +564,7 @@ def _notes(ret: _Return, candidates: list) -> list[str]:
     if any(student["scholarship_flexible"] or student["qtp_gross_distributions_total"] for student in ret.students):
         notes.append("Candidates allocate expenses and include scholarship at each credit tier and at the expenses "
                      "a 529 does not pay. An amount between two of them can cost less where a tax bracket "
-                     "boundary falls between them.")
+                     "boundary or the credit's MAGI phase-out falls between them.")
     if any(row["credit"] == "AOTC" and row["credit_on_return"]
            and row["credit_expenses_allocated"] < _AOTC_EXPENSE_CAP
            for candidate in candidates for row in candidate["students"]):
@@ -606,8 +615,11 @@ def render_markdown(report: dict) -> str:
     lines.extend(["", "| Rank | Election by student | Federal tax | Refundable AOTC | Federal settlement | State tax | State settlement | Combined settlement |",
                   "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |"])
     columns = ("federal_tax", "refundable_aotc", "federal_settlement", "state_tax", "state_settlement", "combined_settlement")
-    shown = report["candidates"][:_TABLE_ROWS]
-    shown += [candidate for candidate in report["candidates"][_TABLE_ROWS:] if candidate["baseline"]]
+    # Unranked candidates are listed by their estimated settlement too.
+    ordered = sorted(report["candidates"], key=lambda candidate: (
+        candidate["combined_settlement"] is None, candidate["combined_settlement"] or 0.0))
+    shown = ordered[:_TABLE_ROWS]
+    shown += [candidate for candidate in ordered[_TABLE_ROWS:] if candidate["baseline"]]
     for candidate in shown:
         elections = ", ".join(
             f"Student {row['student_number']}: {row['credit'] or 'No credit'}"

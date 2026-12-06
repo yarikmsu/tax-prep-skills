@@ -182,10 +182,12 @@ def _ca(fagi: float, taxable_ss: float, plan: dict, cfg: dict, status: str, year
         # line 31 figure, so it also holds if Part III limits that credit to
         # tentative minimum tax; it can only refuse more, never price less.
         amt = _obj(cfg.get("amt"), "CA Schedule P state.amt")
+        amt_key = "mfj" if status == "qss" else status  # Schedule P gives QSS the joint amounts.
         if deduction["use_itemized"] or compute_ca_schedule_p(
             agi, regular, status,
-            _number(_obj(amt.get("exemption"), "state.amt.exemption").get(status), "CA AMT exemption", positive=True),
-            _number(_obj(amt.get("phaseout_start"), "state.amt.phaseout_start").get(status), "CA AMT phaseout", positive=True),
+            _number(_obj(amt.get("exemption"), "state.amt.exemption").get(amt_key), "CA AMT exemption", positive=True),
+            _number(_obj(amt.get("phaseout_start"), "state.amt.phaseout_start").get(amt_key), "CA AMT phaseout",
+                    positive=True),
             tmt_rate=amt.get("tmt_rate"), phaseout_rate=amt.get("phaseout_rate"),
         )["ca_amt"]:
             raise StatePlanningError("CA Schedule P general AMT/credit limitations need a separate worksheet")
