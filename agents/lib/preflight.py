@@ -151,6 +151,7 @@ SKILL_MODULES = (
     ("agents.lib.return_builder", "the derived Form 1040 lines 1-24", "DERIVATIONS"),
     ("agents.lib.archive", "/tax-archive's year-end cutover", "archive_year"),
     ("agents.lib.crypto_importer", "/tax-parse-crypto's Form 8949 lot engine", "CryptoTransaction"),
+    ("agents.lib.education_plan", "/tax-compute's household education election comparison", "_main"),
     ("agents.lib.filing_package", "/tax-generate's filing-package assembly", "assembly_order"),
     ("agents.lib.finalize", "/tax-generate's validated PDF pair publication", "_main"),
     ("agents.lib.irs_dates", "the §7503 next-business-day deadline arithmetic", "next_business_day"),

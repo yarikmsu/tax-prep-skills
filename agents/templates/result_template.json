@@ -972,6 +972,8 @@
     "_note": "Form 8863 education credits use compute_education_credits. For each coordinated student, store the full compute_qtp_coordination output with a unique local student_id. Each distribution's boxes 1 and 2 match its Form 1099-Q ledger record by doc_id, including when the recipient files separately. qualified_expenses is the amount allocated to the selected credit when credit_on_return is true, else 0. students is the list compute_education_credits receives; when a student has a 1099-Q, the tie-out recomputes aotc_tentative, llc_tentative and refundable_aotc_line29 from it. nonrefundable_credit_schedule3_line3 reduces the CTC Credit Limit Worksheet amount. refundable_aotc_line29 flows to Form 1040 line 29.",
     "students": [],
     "magi": 0,
+    "credit_limit_worksheet": null,
+    "credit_limit_prior_credits": null,
     "phase_out_ratio": 0,
     "aotc_tentative": 0,
     "llc_tentative": 0,

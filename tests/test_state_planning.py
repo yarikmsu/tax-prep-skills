@@ -418,3 +418,36 @@ def test_optional_ca_planning_law_has_no_defaults_and_is_settable():
     assert state["tax_table"]["max_taxable_income"] is None
     _, law = case("CA")
     _check_against("state.tax_table", state["tax_table"], law["state"]["tax_table"])
+
+
+@pytest.mark.parametrize("unsupported", ["unconfirmed preferences", "itemized", "tentative minimum tax"])
+def test_ca_above_box_c_ceiling_refuses_without_a_safe_standard_deduction_bound(unsupported):
+    result, law = case("CA")
+    ca = result["state_planning_inputs"]["ca"]
+    # Synthetic amounts isolate the screen: with the standard deduction and no
+    # preferences, 2% of AGI above a 1,000 exemption is below the 4,600 regular tax.
+    law["state"]["amt_screening"]["mfj"] = 59000
+    law["state"]["amt"] = {
+        "exemption": {"mfj": 1000}, "phaseout_start": {"mfj": 100000},
+        "phaseout_rate": 0.25, "tmt_rate": 0.02,
+    }
+    if unsupported == "unconfirmed preferences":
+        ca["no_amt_preferences_confirmed"] = False
+    elif unsupported == "itemized":
+        ca["itemized"] = {"real_estate_taxes": 15000}
+    else:
+        law["state"]["amt"]["tmt_rate"] = 0.20
+    effect = report(result, law).state_effect
+    assert not effect["modeled"]
+    assert "Schedule P" in effect["limitations"][0]
+
+
+def test_ca_qss_above_box_c_ceiling_uses_the_joint_amt_amounts():
+    result, law = case("CA", status="QSS")
+    law["state"]["amt_screening"]["qss"] = 59000
+    # The fetched block has no qss column: Schedule P gives QSS the joint amounts.
+    law["state"]["amt"] = {"exemption": {"mfj": 1000, "single": 1000, "mfs": 500, "hoh": 1000},
+                           "phaseout_start": {"mfj": 100000, "single": 100000, "mfs": 50000, "hoh": 100000},
+                           "phaseout_rate": 0.25, "tmt_rate": 0.02}
+    effect = report(result, law).state_effect
+    assert effect["modeled"], effect["limitations"]
