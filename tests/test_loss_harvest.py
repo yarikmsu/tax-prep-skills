@@ -2970,7 +2970,7 @@ def test_the_sale_order_and_no_lot_message_are_stated_together():
 
 def test_the_caveats_explain_the_own_purchase_quantity_hold():
     md = lh.render_markdown(_scan([_losing_lot("A", "VTI", "2024-01-01", 10)], [])[0])
-    assert "held until its matching purchase states a quantity" in md
+    assert "holds the sale of each lot there its owner may hold" in md
 
 
 def test_an_unsold_lots_own_purchase_replaces_an_older_lot():
@@ -2985,9 +2985,43 @@ def test_an_unsold_lots_own_purchase_replaces_an_older_lot():
     assert report.eligible_lot_ids == [] and report.total_savings == 0
     assert report.unplanned_loss == 10
     assert report.effects["replacement_basis"] == {"deferred": 1000, "permanent": 0, "unresolved": 0}
-    with pytest.raises(lh.LossHarvestError, match="unknown top-level") as error:
-        _build(holdings={**holdings, "planned_sale": ["OLD"]})
-    assert "planned_sale" not in str(error.value)
+
+
+@pytest.mark.parametrize("key", ["planned_sale", "transactions", "asof", "transaction_coverag"])
+def test_a_misspelled_top_level_key_is_refused(key):
+    """Read as absent, a misspelled sale set priced every lot and a misspelled
+    transaction list held every lot back as if no history were given."""
+    holdings = {**_holdings_with([_losing_lot("L1", "VTI", "2025-03-01", 10)]), key: []}
+    with pytest.raises(lh.LossHarvestError) as error:
+        _build(holdings=holdings)
+    # The allowed names only: the file's own key is never echoed.
+    assert str(error.value) == ("holdings.json top level has keys the tax-harvest schema does "
+                                f"not define; allowed: {', '.join(sorted(lh.HOLDINGS_KEYS))}")
+
+
+def test_a_misspelled_lot_owner_is_refused():
+    """On a head-of-household return `"Owner": "spouse"` read as no owner, so the
+    spouse's loss entered the harvest and the savings."""
+    lot = dict(_losing_lot("S1", "VTI", "2025-03-01", 50, "Spouse"), Owner="spouse")
+    with pytest.raises(lh.LossHarvestError, match=r"lot #0 has keys.*owner"):
+        _scan_as("HOH", [lot])
+    del lot["Owner"]
+    lot["owner"] = "spouse"
+    report = _scan_as("HOH", [lot])
+    assert report.total_loss_harvested == 0 and report.spouse_loss == 1000
+
+
+def test_the_key_sets_match_the_documented_schema():
+    """An allowed key nothing reads would let its misspelling pass again."""
+    source = Path(lh.__file__).read_text()
+    for key in lh.HOLDINGS_KEYS | lh.LOT_KEYS:
+        assert source.count(f'"{key}"') >= 2, key   # the set, and a reader
+    skill = (Path(__file__).parents[1] / ".agents/skills/tax-harvest/SKILL.md").read_text()
+    example = json.loads(skill.split("```json\n", 1)[1].split("```", 1)[0])
+    lot_keys = {key for lot in example["lots"] for key in lot}
+    assert example.keys() <= lh.HOLDINGS_KEYS and lot_keys <= lh.LOT_KEYS
+    for key in (lh.HOLDINGS_KEYS | lh.LOT_KEYS) - example.keys() - lot_keys:
+        assert f"`{key}`" in skill or f"holdings.{key}" in skill, key
 
 
 @pytest.mark.parametrize("sale_plan", [{}, {"planned_sales": ["NEW"]}])
@@ -3010,6 +3044,32 @@ def test_a_lone_own_purchase_needs_its_quantity_before_the_lot_can_sell(sale_pla
     buy["quantity"] = 20
     report = _build(holdings=holdings)
     assert report.unverified_loss == 0 and report.wash_sale_blocked_loss == 1000
+
+
+def test_a_shared_own_purchase_needs_its_quantity_before_its_lots_can_sell():
+    """Beside a second same-day lot the purchase with no quantity fully blocked
+    both lots, its own included, instead of asking for the quantity."""
+    lots = [dict(_losing_lot("NEW", "VTI", "2026-11-20", 10, "B"), cost_basis=2000, current_value=1000),
+            dict(_losing_lot("NEW2", "VTI", "2026-11-20", 5, "B"), cost_basis=1000, current_value=500)]
+    buy = _in_window_buy("VTI", None, account="B", date="2026-11-20")
+    report = _build(holdings=_holdings_with(lots, [buy]))
+    assert report.wash_sale_blocked_loss == 0 and report.unverified_loss == 1500
+    assert all("Record the quantity" in " ".join(lot.classification_gaps) for lot in report.lots)
+
+    buy["quantity"] = 15
+    report = _build(holdings=_holdings_with(lots, [buy]))
+    assert report.unverified_loss == 0
+    assert not any("Record the quantity" in " ".join(lot.classification_gaps) for lot in report.lots)
+
+
+def test_a_purchase_another_owner_made_is_no_lots_acquisition():
+    """The spouse's buy with no quantity cannot have acquired the taxpayer's lot,
+    so it replaces the lot's shares rather than holding the sale."""
+    lot = dict(_owned("T1", "taxpayer", acquired="2026-11-20", account="Joint", quantity=10))
+    buy = dict(_in_window_buy("VTI", None, account="Joint", date="2026-11-20"),
+               owner_is_taxpayer=False)
+    report = _scan_as("MFJ", [lot], [buy])
+    assert report.lots[0].wash_sale_status == "fully_blocked" and report.unverified_loss == 0
 
 
 def test_a_lot_bought_in_the_same_purchase_is_replaced_by_its_unsold_sibling():

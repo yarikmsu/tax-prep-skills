@@ -335,6 +335,27 @@ def _required_num(d: dict, key: str, label: str, *, allow_negative: bool = False
     return float(v)
 
 
+# Every key the scanner reads. An unknown key is refused, not ignored: a
+# misspelled `planned_sales` or lot `owner` read as absent prices a plan the
+# filer did not ask for, and a spouse's loss can enter the savings.
+HOLDINGS_KEYS = frozenset({
+    "as_of", "lots", "planned_purchases_through", "planned_sales", "recent_transactions",
+    "transaction_coverage", "wa_harvest", "wash_sale_classifications",
+})
+LOT_KEYS = frozenset({
+    "id", "ticker", "account", "acquired", "quantity", "cost_basis", "current_value",
+    "tax_advantaged", "owner",
+})
+
+
+def _refuse_unknown_keys(data: dict, allowed: frozenset, where: str) -> None:
+    # The message names the allowed keys and never echoes the file's own: a
+    # key in a converted brokerage file can carry account data.
+    if data.keys() - allowed:
+        raise LossHarvestError(f"{where} has keys the tax-harvest schema does not define; "
+                               f"allowed: {', '.join(sorted(allowed))}")
+
+
 def parse_holdings(data: dict, *, today: datetime.date, owner_required: bool = False,
                    spouse_excluded: bool = False
                    ) -> 'tuple[list[HoldingLot], list[dict], datetime.date]':
@@ -349,12 +370,7 @@ def parse_holdings(data: dict, *, today: datetime.date, owner_required: bool = F
     """
     if not isinstance(data, dict):
         raise LossHarvestError("holdings.json must be a JSON object.")
-    unknown = data.keys() - {
-        "as_of", "lots", "planned_purchases_through", "planned_sales", "recent_transactions",
-        "transaction_coverage", "wa_harvest", "wash_sale_classifications",
-    }
-    if unknown:
-        raise LossHarvestError("holdings.json has unknown top-level keys. Use the tax-harvest schema.")
+    _refuse_unknown_keys(data, HOLDINGS_KEYS, "holdings.json top level")
     lots_raw = data.get("lots")
     if not isinstance(lots_raw, list) or len(lots_raw) == 0:
         raise LossHarvestError("holdings.json must contain at least one lot under 'lots'.")
@@ -386,6 +402,7 @@ def parse_holdings(data: dict, *, today: datetime.date, owner_required: bool = F
     for idx, raw in enumerate(lots_raw):
         if not isinstance(raw, dict):
             raise LossHarvestError(f"lot #{idx} must be a JSON object")
+        _refuse_unknown_keys(raw, LOT_KEYS, f"lot #{idx}")
         lot_id = _required_str(raw, "id", f"lot #{idx}")
         if lot_id in seen_ids:
             raise LossHarvestError(f"lot id {lot_id!r} must be unique across holdings")
@@ -549,6 +566,10 @@ class ReplacementShares:
     # Bought the same day as other owners' lots at this key, so which of the
     # key's shares these are is not settled; a sale meeting them is held.
     unsettled: bool = False
+    # A purchase with no quantity, the only buy at its key: the lots there it
+    # may have acquired. Their sales are held until it states one, since any
+    # shares past theirs replace them (`_match_sales`).
+    may_hold: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -840,10 +861,14 @@ def _replacement_shares(
         same_key_lots = [lot for lot in arranged[key] if lot is not None]
         shared_owners = (any(lot.owner == "spouse" for lot in same_key_lots)
                          and any(lot.owner != "spouse" for lot in same_key_lots))
+        # Alone at its key, it may have acquired any lot there its owner may
+        # hold. Beside another buy it stays a replacement of unknown size.
+        owned = [lot for lot in same_key_lots if buys_at_key[key] == 1
+                 and _buy_matches_owner(buy, lot, shared_owners, spouse_excluded)]
         lone = same_key_lots[0] if len(same_key_lots) == buys_at_key[key] == 1 else None
-        linked = (lone if lone and _buy_matches_owner(
-            buy, lone, shared_owners, spouse_excluded) else None)
-        fragments.append(ReplacementShares(buy, None, linked))
+        linked = lone if lone in owned else None
+        fragments.append(ReplacementShares(
+            buy, None, linked, may_hold=frozenset(lot.id for lot in owned)))
     return fragments
 
 
@@ -944,9 +969,11 @@ def _match_sales(
         slices = _loss_slices(lot, incoming, as_of)
         available = []
         for index, fragment in enumerate(replacements):
+            if lot.id in fragment.may_hold:
+                gaps.append(f"Record the quantity of {fragment.purchase.description}, bought with "
+                            "this lot, in recent_transactions")
+                continue
             if fragment.lot is not None and fragment.lot.id == lot.id:
-                if fragment.quantity is None:
-                    gaps.append("Record the quantity of the lot's acquisition in recent_transactions")
                 continue
             buy = fragment.purchase
             decision = _decision(lot.ticker, buy.ticker, classifications)
@@ -2736,12 +2763,12 @@ def render_markdown(r: HarvestReport) -> str:
               "substantially identical acquisitions within 30 days before or after it, "
               "earliest acquisition first. Each replacement share counts once. A lot's "
               "own shares are excluded from its sale's match. Accounts are matched by "
-              "trimmed, case-insensitive labels. A lot is held until its matching purchase "
-              "states a quantity when both are alone at the same ticker, date and account. "
-              "Other sales treat the purchase as a replacement "
-              "of unknown size. The file has no time of day, so purchases on one date and "
-              "sales of lots acquired the same day are priced in every order that can "
-              "change the result. A sale taking part of the shares one account bought the "
+              "trimmed, case-insensitive labels. A purchase without a quantity, the only "
+              "buy at its ticker, date and account, holds the sale of each lot there its "
+              "owner may hold until it states one. Beside another buy, and for other "
+              "sales, it is a replacement of unknown size. The file has no time of day, "
+              "so purchases on one date and sales of lots acquired the same day are "
+              "priced in every order that can change the result. A sale taking part of the shares one account bought the "
               "same day, when more than one holding owns them and one is sold later, is "
               "held, since which shares are whose is not settled. The order allowing "
               "the least loss is used when it is lowest in both short- and long-term "
