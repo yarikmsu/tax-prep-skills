@@ -46,11 +46,18 @@ Record the verified employer EIN from Box b as `source_form.employer_ein` on
 each W-2, using the printed `NN-NNNNNNN` format. Leave the field absent when
 Box b is unreadable and review the original before claiming an excess Social
 Security credit. Keep the reviewed employer name in `payer`.
-If tie-out flags related employer names with different EINs, re-read Box b on
-both original W-2s. Correct any transcription error and rebuild the ledger.
-If the EINs are genuinely different, record `input.excess_ss_employers` with
-`material_evidence --outcome reviewed`, binding `parse_ledger.json`, each
-flagged W-2 and every W-2 the refusal says to keep as `--input` files. Rerun tie-out after recording the review.
+When tie-out requires an employer review for Schedule 3 line 11, re-read Box b
+for the EIN and Box c for the employer name on every original W-2 it names.
+Confirm which forms came from each employer. Correct any transcription error,
+rebuild the ledger, and recompute. If the forms support distinct employers, record
+`input.excess_ss_employers` with `material_evidence --outcome reviewed`, binding
+`parse_ledger.json`, each flagged W-2 and every W-2 the refusal says to keep as
+`--input` files. Use document numbers in the review message and keep EINs in
+the local source records. Rerun tie-out after recording the review.
+If the corrected return has no Schedule 3 line 11 credit and tie-out clears
+the employer check, replace any stale `input.excess_ss_employers` outcome with
+`--outcome not_applicable`, binding the corrected ledger and the W-2s reviewed
+for the correction. Rerun tie-out to capture the updated outcome.
 Record Tier 1 railroad retirement tax withheld as
 `key_boxes.rrta_tier1_tax_withheld` when present in the covered-year W-2's
 railroad reporting box. The amount triggers a manual Schedule 3 line 11 review.

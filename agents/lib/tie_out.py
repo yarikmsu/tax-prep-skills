@@ -2507,6 +2507,10 @@ def _review_related(first: tuple[str, ...], second: tuple[str, ...]) -> bool:
     return bool(first and second) and (_covers(first, second) or _covers(second, first))
 
 
+def _employer_source_reviewed(record: LedgerRecord, sources: dict[str, str]) -> bool:
+    return bool(record.source_sha256 and sources.get(record.file) == record.source_sha256)
+
+
 def _related_ein_pairs(forms: list[tuple[LedgerRecord, dict]], sources: dict[str, str],
                        lowers: "Callable[[tuple[tuple[int, int], ...]], bool]") -> list[tuple[int, int]]:
     """W-2 pairs with related employer names and different EINs that a
@@ -2519,8 +2523,7 @@ def _related_ein_pairs(forms: list[tuple[LedgerRecord, dict]], sources: dict[str
     records = [record for record, _ in forms]
     names = [_review_name(record.payer) for record in records]
     eins = [_employer_ein(record) for record in records]
-    reviewed = [bool(record.source_sha256 and sources.get(record.file) == record.source_sha256)
-                for record in records]
+    reviewed = [_employer_source_reviewed(record, sources) for record in records]
     pairs = tuple((i, j) for i, j in combinations(range(len(forms)), 2)
                   if eins[i] != eins[j] and _review_related(names[i], names[j])
                   and not (reviewed[i] and reviewed[j]))
@@ -2537,12 +2540,19 @@ def _related_ein_pairs(forms: list[tuple[LedgerRecord, dict]], sources: dict[str
     return sorted(set().union(*minimal))
 
 
-def _related_employers_message(related: list[tuple[LedgerRecord, LedgerRecord]],
-                               numbers: dict[str, int], kept: list[int]) -> str:
-    documents = ", ".join(f"#{numbers[first.file]} and #{numbers[second.file]}" for first, second in related)
-    message = (f"Documents {documents} are W-2s with related employer names and different EINs. Re-read "
-               f"Box b on each; if the employers differ, record {material_evidence.EXCESS_SS_EMPLOYERS_ITEM} "
-               "bound to the forms and parse ledger")
+def _employer_review_message(unverified: list[LedgerRecord], related: list[tuple[LedgerRecord, LedgerRecord]],
+                             numbers: dict[str, int], kept: list[int]) -> str:
+    message = ""
+    if unverified:
+        documents = ", ".join(f"#{numbers[record.file]}" for record in unverified)
+        message = (f"Review original W-2 documents {documents} for the employer EIN in Box b and name in Box c. "
+                   "Correct any transcription error, rebuild the parse ledger, and recompute. ")
+    if related:
+        pairs = ", ".join(f"#{numbers[first.file]} and #{numbers[second.file]}" for first, second in related)
+        message += (f"Documents {pairs} are W-2s with related employer names and different EINs. "
+                    "Re-read Box b on each. ")
+    message += (f"If the forms support distinct employers, record {material_evidence.EXCESS_SS_EMPLOYERS_ITEM} "
+                "bound to the forms and parse ledger")
     # Recording the outcome replaces its inputs: a form it binds now and drops
     # would be named again by the next run, and the review would go in circles.
     if kept:
@@ -2550,12 +2560,8 @@ def _related_employers_message(related: list[tuple[LedgerRecord, LedgerRecord]],
     return message + "."
 
 
-def _person_excess(person: str, forms: list[tuple[LedgerRecord, dict]], base: float, rate: float,
-                   employer_sources: dict[str, str],
-                   related: list[tuple[LedgerRecord, LedgerRecord]]) -> float:
-    """The employee's excess credit by EIN; W-2 pairs a mistyped Box b may
-    have split from one employer are added to `related`."""
-    missing_ein = any(_employer_ein(record) is None for record, _ in forms)
+def _person_excess(person: str, forms: list[tuple[LedgerRecord, dict]], base: float, rate: float) -> float:
+    """The employee's excess credit using the EINs recorded in the ledger."""
     employers = _employer_groups(forms)
     wages = [sum(_ss_wages(boxes) for boxes in group) for group in employers]
     if len(wages) < 2:
@@ -2569,17 +2575,8 @@ def _person_excess(person: str, forms: list[tuple[LedgerRecord, dict]], base: fl
     if any("ss_tax_withheld" not in boxes for _, boxes in forms):
         raise ValueError("Review W-2 Box 4 for every employer before claiming the excess.")
     credit = _employer_excess(employers, wages, base, rate)
-    if credit:
-        if missing_ein:
-            raise ValueError(_review_employer_ein(person))
-
-        def lowers(matches: tuple[tuple[int, int], ...]) -> bool:
-            merged = _employer_groups(forms, assumed_matches=matches)
-            merged_wages = [sum(_ss_wages(boxes) for boxes in group) for group in merged]
-            return _employer_excess(merged, merged_wages, base, rate) < credit
-
-        records = [record for record, _ in forms]
-        related.extend((records[i], records[j]) for i, j in _related_ein_pairs(forms, employer_sources, lowers))
+    if credit and any(_employer_ein(record) is None for record, _ in forms):
+        raise ValueError(_review_employer_ein(person))
     return credit
 
 
@@ -2695,29 +2692,12 @@ def _excess_ss_checks(ledger: list[LedgerRecord], result: dict, profile: dict,
         if not claimed and not any(len(forms) > 1 for forms in employees.values()):
             return []
         base, rate = _wage_base_and_rate(tax_law)
-        related: list[tuple[LedgerRecord, LedgerRecord]] = []
-        credit = round(sum(_person_excess(person, forms, base, rate, employer_sources or {}, related)
-                           for person, forms in employees.items() if person not in railroad), 2)
-        # Only a claim that includes railroad credit needs its EINs and upper
-        # bound. The payments review still checks the worksheet.
-        bound = (round(credit + sum(_rrta_bound(ledger, person, base, rate, employer_sources or {}, related)
-                                    for person in sorted(railroad)), 2)
-                 if railroad and claimed > credit else None)
-        if related:
-            # Every employee's pairs, both paths, at once: one outcome binds every form.
-            numbers = {record.file: number for number, record in enumerate(ledger, 1)}
-            sources = employer_sources or {}
-            named = {record.file for pair in related for record in pair}
-            kept = [number for number, record in enumerate(ledger, 1) if record.file not in named
-                    and record.source_sha256 and sources.get(record.file) == record.source_sha256]
-            raise ValueError(_related_employers_message(related, numbers, kept))
-        if railroad:
-            if claimed < credit:
-                return ["Schedule 3 line 11 is less than the other employee's supported Social Security credit."]
-            if bound is not None and claimed > bound:
-                return ["Schedule 3 line 11 exceeds the employer-capped upper bound for Social Security "
-                        "and Tier 1 railroad tax."]
-        elif credit != round(claimed, 2):
+        by_employee = {person: _person_excess(person, forms, base, rate)
+                       for person, forms in employees.items() if person not in railroad}
+        credit = round(sum(by_employee.values()), 2)
+        if railroad and claimed < credit:
+            return ["Schedule 3 line 11 is less than the other employee's supported Social Security credit."]
+        if not railroad and credit != round(claimed, 2):
             # Only an employee with two W-2s can have a credit an EIN would
             # reveal; a spouse's single W-2 without one is not the error.
             unverified = [person for person, forms in employees.items() if len(forms) > 1
@@ -2726,6 +2706,28 @@ def _excess_ss_checks(ledger: list[LedgerRecord], result: dict, profile: dict,
                 raise ValueError(_review_employer_ein(unverified[0]))
             return ["Schedule 3 line 11 disagrees with the excess Social Security withholding "
                     "supported by each employee's W-2s."]
+        # OCR can misread both Box b and Box c. Review every W-2 that supplies
+        # wages or tax for an employee's positive credit. Even a W-2 with zero
+        # Box 4 can change the wage cap for another W-2 from its employer.
+        sources = employer_sources or {}
+        unverified_ss = [record for person, amount in by_employee.items() if amount > 0
+                         for record, _ in employees[person] if not _employer_source_reviewed(record, sources)]
+        related: list[tuple[LedgerRecord, LedgerRecord]] = []
+        # Only a claim that includes railroad credit needs its EINs and upper
+        # bound. The payments review still checks the worksheet.
+        bound = (round(credit + sum(_rrta_bound(ledger, person, base, rate, sources, related)
+                                    for person in sorted(railroad)), 2)
+                 if railroad and claimed > credit else None)
+        if unverified_ss or related:
+            # One outcome binds both paths; show all missing evidence at once.
+            numbers = {record.file: number for number, record in enumerate(ledger, 1)}
+            named = {record.file for record in unverified_ss} | {record.file for pair in related for record in pair}
+            kept = [number for number, record in enumerate(ledger, 1) if record.file not in named
+                    and _employer_source_reviewed(record, sources)]
+            raise ValueError(_employer_review_message(unverified_ss, related, numbers, kept))
+        if bound is not None and claimed > bound:
+            return ["Schedule 3 line 11 exceeds the employer-capped upper bound for Social Security "
+                    "and Tier 1 railroad tax."]
     except (ValueError, TypeError, OverflowError) as exc:
         return [f"Schedule 3 line 11: {redact(exc)}"]
     return []

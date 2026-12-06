@@ -753,14 +753,15 @@ employees (Tier 1 RRTA, W-2 box 14):** the helper models SS tax only — when
 any employer withheld Tier 1 RRTA, compute Schedule 3 line 11 by hand per
 Topic 608 (excess tier 1 RRTA, and combined SS + tier 1 over the base, are
 also creditable) and tell the user the helper's figure would understate it.
-The tie-out compares Boxes 3, 4 and 7 by employee and employer EIN, and
-requires an EIN on each Social Security W-2 of an employee with a positive
-credit. A W-2 without an EIN joins one related payer name, never two different
-EINs, and so settles only a zero-credit check. When W-2s with related employer
-names ("Acme Corp" and "Acme Corporation") carry different EINs and treating
-them as one employer would lower the credit, the tie-out asks for
-`input.excess_ss_employers`: re-read Box b, and record the outcome only if the
-employers really differ. When an employee's W-2 records
+The tie-out compares Boxes 3, 4 and 7 by employee and employer EIN. A W-2
+without an EIN can join one related payer name for a zero-credit check.
+For each employee with a positive Social Security credit, re-read the EIN in
+Box b and employer name in Box c on every original W-2 reporting that
+employee's Social Security wages, tips or withholding. Correct any errors in
+the source records, rebuild the ledger and recompute. When the original forms
+support distinct employers, record `input.excess_ss_employers` as `reviewed`
+with the current `parse_ledger.json` and each supporting W-2. Include every
+W-2 the refusal says to keep. When an employee's W-2 records
 Tier 1 RRTA withholding, attach the combined worksheet to the payments review.
 To claim a railroad employee's credit, verify the employer EIN on each of that
 employee's W-2s that reports Social Security wages or either tax. The tie-out counts each employer's
