@@ -1995,6 +1995,20 @@ def test_a_misread_railroad_employer_needs_every_w2_reviewed():
     assert not _ss_return(first, second, claimed=1482.80, evidence=reviewed).failed
 
 
+def test_a_claim_above_the_railroad_bound_is_refused_before_any_review():
+    # Two railroad employers bound $2,000 + $10,000 - $10,918.20 = $1,081.80.
+    # A review cannot raise that, so $5,000 is refused without asking for one.
+    records = []
+    for index, tier_1 in ((1, 2000), (2, 10000)):
+        record = _ss_w2(index, 100000, 0)
+        record["key_boxes"].update(ss_wages=0, rrta_tier1_tax_withheld=tier_1)
+        records.append(record)
+    report = _ss_return(*records, claimed=5000)
+    assert any("upper bound" in item for item in report.missing_result_targets), report.missing_result_targets
+    assert not any(_SS_EMPLOYER_REVIEW in item for item in report.missing_result_targets)
+    assert any(_SS_EMPLOYER_REVIEW in item for item in _ss_return(*records, claimed=1081.80).missing_result_targets)
+
+
 def test_a_zero_railroad_bound_needs_no_employer_review():
     # $100,000 of wages in all: a zero bound cannot be over-stated, so the
     # claim is refused by the bound, not sent to a review.

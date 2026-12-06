@@ -2631,12 +2631,15 @@ def _excess_ss_checks(ledger: list[LedgerRecord], result: dict, profile: dict,
         # cannot be over-stated, so it needs no review.
         supporting = [record for person, amount in by_employee.items() if amount > 0
                       for record, _ in employees[person]]
-        bound = None
         # Only a claim that includes railroad credit needs its EINs and upper
         # bound. The payments review still checks the worksheet.
         if railroad and claimed > credit:
             bounds = [_rrta_bound(ledger, person, base, rate) for person in sorted(railroad)]
             bound = round(credit + sum(found for found, _ in bounds), 2)
+            if claimed > bound:
+                # Ledger figures alone set the bound, so a review cannot lift it.
+                return ["Schedule 3 line 11 exceeds the employer-capped upper bound for Social Security "
+                        "and Tier 1 railroad tax."]
             supporting += [record for found, records in bounds if found for record in records]
         sources = employer_sources or {}
         unverified = [record for record in supporting if not _employer_source_reviewed(record, sources)]
@@ -2648,9 +2651,6 @@ def _excess_ss_checks(ledger: list[LedgerRecord], result: dict, profile: dict,
             kept = [number for number, record in enumerate(ledger, 1) if record.file not in named
                     and _employer_source_reviewed(record, sources)]
             raise ValueError(_employer_review_message(unverified, numbers, kept))
-        if bound is not None and claimed > bound:
-            return ["Schedule 3 line 11 exceeds the employer-capped upper bound for Social Security "
-                    "and Tier 1 railroad tax."]
     except (ValueError, TypeError, OverflowError) as exc:
         return [f"Schedule 3 line 11: {redact(exc)}"]
     return []
