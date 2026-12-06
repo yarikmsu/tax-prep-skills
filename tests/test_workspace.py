@@ -508,14 +508,14 @@ class TestEveryWriterOfSharedStateTakesTheLock:
         sources = self._sources()
         for name in W.LOCKED_CLIS:
             assert name in sources, f"{name} is declared but is not a module"
-            assert "hold_workspace(" in sources[name], (
-                f"{name} is in LOCKED_CLIS and never calls hold_workspace — "
+            assert any(call in sources[name] for call in ("hold_workspace(", "workspace_lock(")), (
+                f"{name} is in LOCKED_CLIS and never takes the workspace lock — "
                 "a declaration is not a lock")
 
     def test_no_undeclared_module_takes_it(self):
         extra = sorted(n for n, src in self._sources().items()
                        if n not in W.LOCKED_CLIS and n != "workspace"
-                       and "hold_workspace(" in src)
+                       and any(call in src for call in ("hold_workspace(", "workspace_lock(")))
         assert not extra, (
             f"{extra} take the run lock without being in LOCKED_CLIS. The set "
             "is where the judgement lives — a lock on a read-only command "
@@ -534,7 +534,7 @@ class TestEveryWriterOfSharedStateTakesTheLock:
     def test_the_set_is_not_empty_and_names_the_pipeline(self):
         assert len(W.LOCKED_CLIS) >= 8
         for name in ("tax_law_fetcher", "return_builder", "tie_out",
-                     "parse_records", "capabilities", "archive"):
+                     "parse_records", "capabilities", "finalize", "archive"):
             assert name in W.LOCKED_CLIS, name
 
     def test_every_writer_of_the_RECEIPT_is_in_the_set(self):

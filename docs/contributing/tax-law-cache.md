@@ -64,7 +64,8 @@ map goes stale in a way the schema cannot.
   uses `mfs`, never an unexamined unmarried default. The cache year names the
   premium year. `set` and the freshness audit apply the same year- and
   status-aware validator as the planning reader, including inside block writes.
-  Projection loads its income-year-plus-two cache separately;
+  Projection and the single-year Roth ladder load the income-year-plus-two
+  cache separately;
   current law is not a verified future-year estimate.
 - `federal.salt_cap` — `{amount, mfs_amount}`
 - `state.{brackets,standard_deduction}`
@@ -126,6 +127,11 @@ priced days; uncovered days stop the penalty calculation.
 from Schedule CA/Publication 1001. It is the fund asset-qualification fraction,
 separate from each fund's income allocation percentages; missing law refuses
 the checked builder even when a legacy cache otherwise looks complete.
+`state.caleitc.income_limit` and `state.caleitc.investment_income_limit` come
+from the covered year's FTB 3514 instructions and use the annual `state.CA`
+pin. Federal AGI at the first limit or investment income above the second
+rules out the California family credits. Missing limits leave the manual
+review open, refuse a claimed credit at export and make the CA cache incomplete.
 Only `amt_screening` remains optional scenario evidence, described in
 [state-planning.md](state-planning.md). The CA standard deduction and itemized
 phaseout retain their three-key grouping. The checked form contract is

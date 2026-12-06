@@ -152,6 +152,7 @@ SKILL_MODULES = (
     ("agents.lib.archive", "/tax-archive's year-end cutover", "archive_year"),
     ("agents.lib.crypto_importer", "/tax-parse-crypto's Form 8949 lot engine", "CryptoTransaction"),
     ("agents.lib.filing_package", "/tax-generate's filing-package assembly", "assembly_order"),
+    ("agents.lib.finalize", "/tax-generate's validated PDF pair publication", "_main"),
     ("agents.lib.irs_dates", "the §7503 next-business-day deadline arithmetic", "next_business_day"),
     ("agents.lib.loss_harvest", "/tax-harvest's wash-sale scanner", "derive_holding_period"),
     ("agents.lib.material_evidence", "the material filing outcomes bound to the receipt", "read"),
@@ -163,6 +164,7 @@ SKILL_MODULES = (
     ("agents.lib.receipt", "the validation receipt /tax-generate refuses a "
                            "stale filing package on", "verify"),
     ("agents.lib.retirement_dashboard", "/tax-retirement's contribution dashboard", "compute_401k_employee_limit"),
+    ("agents.lib.review_findings", "/tax-review's line-bound findings", "_main"),
     ("agents.lib.rollover", "/tax-rollover's carryforward pull", "_main"),
     ("agents.lib.roth_ladder", "/tax-roth-convert's conversion ladder", "_main"),
     ("agents.lib.roth_plan", "/tax-roth-convert's reviewed multi-year forecasts", "_main"),

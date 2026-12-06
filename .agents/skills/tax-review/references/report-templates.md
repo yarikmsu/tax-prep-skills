@@ -1,7 +1,7 @@
 # tax-review Step 4 — review report templates
 
 The output format for `### 4. Generate Review Report`. Read this when you reach
-Step 4, after Steps 2, 3, 3.5, 3.6 and 3.7 have produced their findings.
+Step 4, after the review checks and findings status have run.
 
 The YoY, PTET and no-income-tax-state blocks embed the output of Steps 3.5, 3.6
 and 3.7 respectively, or that step's skip note — never omit the section, because
@@ -9,7 +9,7 @@ a missing section reads as "checked and clean" rather than "not run".
 
 ## Contents
 
-- IRS Officer Perspective — audit risk, DIF flags, information-return matching, international compliance, substantiation gaps
+- IRS Officer Perspective — findings, information-return matching, international compliance, substantiation
 - EA (Enrolled Agent) Perspective — missed opportunities, retirement optimization, next-year planning, document retention
 - YoY What-Changed
 - PTET Election Opportunity
@@ -17,19 +17,27 @@ a missing section reads as "checked and clean" rather than "not run".
 
 ---
 
-Format the review as:
+Use one table row per finding in `review_findings status --json`. Use the
+status it returned. For Evidence reviewed, use the recorded evidence digests
+from `evidence_sha256`. For a reopened finding, describe what needs rechecking
+alongside any recorded discrepancy. For an absent dollar effect, show
+“not calculated”. Show “$0.00” when the calculated effect was zero.
+The digest at the top is `result_sha256` from Step 4.
+
+Format the review as follows.
 
 ```
 # Tax Return Review — TY{year}
 
+Reviewed result SHA-256 `{result_sha256}`
+
 ## 🏛️ IRS Officer Perspective
 
-### Audit Risk Assessment
-**Overall Risk Level:** LOW / MEDIUM / HIGH
+### Findings
 
-### DIF Score Flags
-1. {flag description} — Risk: {low/medium/high}
-...
+| Return line | Rule | Evidence reviewed | Open discrepancy | Dollar effect | Status |
+|-------------|------|-------------------|------------------|---------------|--------|
+| {line} | {rule} | {evidence digests} | {discrepancy} | {effect or not calculated} | {open, cleared, or reopened} |
 
 ### Information Return Matching
 - ✅ All W-2s matched
