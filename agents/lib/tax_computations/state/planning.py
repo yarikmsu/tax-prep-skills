@@ -177,7 +177,10 @@ def _ca(fagi: float, taxable_ss: float, plan: dict, cfg: dict, status: str, year
     if agi > ceiling:
         # Use the entire CA AGI as an AMTI ceiling when a standard-deduction
         # filer confirms no preferences. Keep only points at which even that
-        # tentative minimum tax leaves the regular liability unchanged.
+        # tentative minimum tax leaves the regular liability unchanged. The
+        # comparison is with tax AFTER the exemption credit, not Schedule P's
+        # line 31 figure, so it also holds if Part III limits that credit to
+        # tentative minimum tax; it can only refuse more, never price less.
         amt = _obj(cfg.get("amt"), "CA Schedule P state.amt")
         if deduction["use_itemized"] or compute_ca_schedule_p(
             agi, regular, status,

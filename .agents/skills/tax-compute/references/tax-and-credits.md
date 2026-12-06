@@ -522,8 +522,12 @@ for any credits claimed on this return.
    (`recipient_on_return`). Check that the taxable amount is in the
    recipient's income and the remaining scholarship is in
    `tax_free_assistance`. Leave the object absent if no optional election
-   applies. Complete the return before running the [education election
-   comparison](#education-election-comparison).
+   applies. In every state, answer whether another taxpayer can claim each
+   filer (`ca_exemptions.primary_can_be_claimed`, plus
+   `spouse_can_be_claimed` on a joint return): such a filer's standard
+   deduction and Form 8615 tax move with education income, and the
+   comparison does not price them. Complete the return before running the
+   [education election comparison](#education-election-comparison).
 
 **Dependent-care credit (Form 2441, `has_dependent_care`):** run
 `compute_form_2441()` from `agents/lib/tax_computations/` (Schedule 3 line 6f
@@ -973,15 +977,21 @@ to price state income changes. For California, verify Schedule CA conformity
 for the particular scholarship and education distributions before confirming
 the planning inputs. When taxable 529 earnings change for a New York return,
 review the separate subtraction worksheet. [2025 New York IT-201 instructions,
-line 30](https://www.tax.ny.gov/forms/current-forms/it/it201i.htm#it201-30)
+line 30](https://www.tax.ny.gov/pdf/2025/inc/it201i_2025.pdf)
 
 ```bash
 sh agents/lib/run.sh -m agents.lib.education_plan --result result.json --year <YEAR> --name education-plan
 ```
 
 Show each household allocation's federal tax, refundable AOTC, state tax
-and settlements separately. Student numbers follow the order in
-`form_8863.students`. Where a named limitation leaves the candidates unranked,
+and settlements separately. The table lists the 15 best candidates and the
+recorded election; the saved scenario holds every candidate. Student numbers follow the order in
+`form_8863.students`. Each credit is tried at its expense tiers ($2,000 and
+$4,000 for the AOTC, the $10,000 LLC pool), at the expenses a 529 does not
+pay, and at the scholarship inclusion that reaches each tier. Show the
+report's notes with the table: an amount between two tiers can cost less, the
+Tax Table can reorder close settlements, and an AOTC uses one of the
+student's four years. Where a named limitation leaves the candidates unranked,
 review the affected worksheets before comparing settlements. If the user
 selects an election, record it through the education worksheet in step 1 and
 recompute the full return and its filing checks.

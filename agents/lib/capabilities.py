@@ -343,8 +343,8 @@ RULES: "tuple[Rule, ...]" = (
          "no felony drug conviction) and expenses YOU net of tax-free "
          "scholarships/employer assistance per Pub 970, or, with a 1099-Q, "
          "the reviewed inputs to compute_qtp_coordination — verify those "
-         "inputs. education_plan compares reviewed TY2025 household allocations, "
-         "including optional scholarship inclusion."),
+         "inputs. education_plan compares reviewed TY2025 household allocations "
+         "at the credit tiers, including optional scholarship inclusion."),
     Rule("dependent_care", "has_dependent_care", MANUAL,
          "Dependent care expenses", "Form 2441",
          "The §21 credit IS computed by /tax-compute (compute_form_2441 — the "

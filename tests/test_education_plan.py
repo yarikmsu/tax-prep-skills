@@ -8,7 +8,7 @@ import stat
 import pytest
 
 from agents.lib import education_plan
-from agents.lib.tax_computations import compute_education_credits, compute_qtp_coordination
+from agents.lib.tax_computations import compute_bracket_tax, compute_education_credits, compute_qtp_coordination
 from evals.ca_filing_2025 import _brackets, read_json, run, seed_law, write_json
 
 
@@ -59,7 +59,8 @@ def _case(rows, wages=39250, regular=2585, *, status="Single", year=2025):
                       "nonrefundable_credit_schedule3_line3": nonref, "refundable_aotc_line29": refund,
                       "no_refundable_aotc_checkbox": False},
     }
-    profile = {"filing_status": status, "address": {"state": "FL"}, "flags": {"may_qualify_for_eic": False}}
+    profile = {"filing_status": status, "address": {"state": "FL"}, "flags": {"may_qualify_for_eic": False},
+               "ca_exemptions": {"primary_can_be_claimed": False, "spouse_can_be_claimed": False}}
     law = {"tax_year": year, "state": {"code": "FL", "type": "none"}, "federal": {
         "filing_statuses": {status.lower(): {"brackets": _brackets(regular_limits, (.10, .12, .22, .24, .32, .35, .37))}},
         "niit": {"threshold": {"single": 200000, "mfj": 250000, "mfs": 125000}}}}
@@ -76,11 +77,22 @@ def california(tmp_path):
     return read_json(tmp_path / "tax_law_2025.json")["state"]
 
 
+# FTB TY2025 Tax Table, single column, at least 23,251/33,451/33,551/34,251/34,451/37,451.
+_PUBLISHED_CA_ROWS = {23251: 355, 33451: 704, 33551: 708, 34251: 736, 34451: 744, 37451: 864}
+
+
+def _ca_table_rows(brackets):
+    # FTB prints the bracket tax at each $100 row's midpoint, to the dollar.
+    rows = [{"min": lo, "max": lo + 100,
+             "tax": {"single": int(compute_bracket_tax(lo + 50, brackets)[0] + 0.5)}}
+            for lo in range(20051, 100051, 100)]
+    assert {row["min"]: row["tax"]["single"] for row in rows
+            if row["min"] in _PUBLISHED_CA_ROWS} == _PUBLISHED_CA_ROWS
+    return rows
+
+
 def _state(result, profile, law, cfg, total):
-    # FTB TY2025 Tax Table, single column. At-least 33,451/33,551/34,251/34,451/37,451.
-    cfg["tax_table"]["rows"] = [
-        {"min": lo, "max": lo + 100, "tax": {"single": amount}}
-        for lo, amount in ((33451, 704), (33551, 708), (34251, 736), (34451, 744), (37451, 864))]
+    cfg["tax_table"]["rows"] = _ca_table_rows(cfg["brackets"])
     cfg["caleitc"] = {"income_limit": 32901, "investment_income_limit": 4814}
     cfg["itemized_phaseout"] = {"single": 252203, "mfj": 504411}
     status = result["meta"]["filing_status"]
@@ -103,9 +115,12 @@ def _state(result, profile, law, cfg, total):
     }
 
 
-def _candidate(plan, credit, include=None):
-    return next(c for c in plan["candidates"] if c["students"][0]["credit"] == credit
-                and (include is None or c["students"][0]["scholarship_included"] == include))
+def _candidate(plan, credit, include=None, allocated=None):
+    # Without an allocation, the candidate that allocates the most expenses.
+    matches = [c for c in plan["candidates"] if c["students"][0]["credit"] == credit
+               and (include is None or c["students"][0]["scholarship_included"] == include)
+               and (allocated is None or c["students"][0]["credit_expenses_allocated"] == allocated)]
+    return max(matches, key=lambda c: (c["students"][0]["credit_expenses_allocated"], c["baseline"]))
 
 
 def test_bill_flexible_scholarship_reprices_the_full_household(california):
@@ -313,7 +328,6 @@ def test_off_return_credit_keeps_its_expense_allocation_and_cannot_rank():
 def test_ca_family_credits_possible_even_at_zero_claimed(california):
     result, profile, law = _case([_student()], wages=29000, regular=1370.25)
     _state(result, profile, law, california, 202)
-    california["tax_table"]["rows"].insert(0, {"min": 23251, "max": 23351, "tax": {"single": 355}})
     result["california_540"].update(ca_total_tax=202, ca_refund=48, ca_amount_owed=0, line_75=0)
     plan = _compare(result, profile, law)
     assert not plan["ranked"]
@@ -501,3 +515,153 @@ def test_california_coverage_penalty_can_change_from_zero(california):
     plan = _compare(result, profile, law)
     assert not plan["ranked"]
     assert any("California coverage penalty" in reason for reason in plan["limitations"])
+
+
+def _federal_tax(wages, deduction=15750):
+    brackets = [{"min": 0, "max": 11925, "rate": .10}, {"min": 11925, "max": 48475, "rate": .12},
+                {"min": 48475, "max": 103350, "rate": .22}]
+    return round(compute_bracket_tax(wages - deduction, brackets)[0], 2)
+
+
+def test_scholarship_inclusion_stops_at_the_first_aotc_tier_when_tax_costs_more(california):
+    # Single, 70,000 of wages: 22% federal plus 8% California exceeds the
+    # AOTC's 25% second tier, so including 2,000 beats including 4,000.
+    # The extra 2,000 adds 500 of credit and 440 + 160 of tax.
+    row = _student(expenses=5600, assistance=5600, scholarship={
+        "flexible_total": 4400, "included": 0, "recipient_on_return": True})
+    result, profile, law = _case([row], wages=70000, regular=_federal_tax(70000))
+    # CA taxable 64,294 is in the row at least 64,251; less the 153 exemption credit.
+    _state(result, profile, law, california, 2528 - 153)
+    plan = _compare(result, profile, law)
+    assert plan["ranked"], plan["limitations"]
+    tier, full = _candidate(plan, "AOTC", 2000), _candidate(plan, "AOTC", 4000)
+    assert tier["rank"] == 1
+    assert (tier["nonrefundable_education_credit"] + tier["refundable_aotc"],
+            full["nonrefundable_education_credit"] + full["refundable_aotc"]) == (2000, 2500)
+    assert full["combined_settlement"] - tier["combined_settlement"] == 100
+
+
+def test_partial_scholarship_inclusion_is_offered_when_it_cannot_reach_a_tier():
+    row = _student(expenses=5600, assistance=5600, scholarship={
+        "flexible_total": 1500, "included": 0, "recipient_on_return": True})
+    plan = _compare(*_case([row]))
+    assert _candidate(plan, "AOTC", 1500)["students"][0]["credit_expenses_allocated"] == 1500
+
+
+def test_credit_allocations_include_each_tier_and_the_expenses_a_529_does_not_pay():
+    row = _student(expenses=10000, assistance=0, distribution=(8000, 4000))
+    plan = _compare(*_case([row]))
+    offered = {(c["students"][0]["credit"], c["students"][0]["credit_expenses_allocated"])
+               for c in plan["candidates"]}
+    assert {("AOTC", 2000), ("AOTC", 4000), ("LLC", 2000), ("LLC", 10000)} <= offered
+
+
+def test_llc_pool_goes_first_to_expenses_that_leave_separate_returns_unchanged():
+    own = _student("own-return", expenses=8000, assistance=0, aotc=False,
+                   distribution=(8000, 2000), on_return=False)
+    other = _student("second", expenses=8000, assistance=0, aotc=False)
+    plan = _compare(*_case([own, other]))
+    both = next(c for c in plan["candidates"] if [s["credit"] for s in c["students"]] == ["LLC", "LLC"])
+    assert [s["credit_expenses_allocated"] for s in both["students"]] == [2000, 8000]
+
+
+@pytest.mark.parametrize("credit", ["dependent_care", "saver"])
+def test_agi_sensitive_credits_keep_candidates_unranked(credit):
+    result, profile, law = _case([_student(distribution=(5300, 950))])
+    if credit == "dependent_care":
+        profile["flags"]["has_dependent_care"] = True
+    else:
+        # A recorded 100 saver's credit, after the education credit.
+        result["form_1040"].update(line_20_schedule3_line8=100, line_24_total_tax=2485)
+        result["form_8863"]["credit_limit_prior_credits"] = 0
+    plan = _compare(result, profile, law)
+    assert not plan["ranked"]
+    assert any("held at their recorded amounts" in reason for reason in plan["limitations"])
+
+
+def test_a_simplified_foreign_tax_credit_does_not_move_with_agi():
+    row = _student(distribution=(5300, 950))
+    result, profile, law = _case([row])
+    credits = compute_education_credits(result["form_1040"]["line_11_agi"], "Single", [row], 2485)
+    result["form_8863"].update(credit_limit_worksheet=2485, credit_limit_prior_credits=100)
+    result["form_1040"].update(schedule_3_line_1_foreign_tax_credit=100, line_20_schedule3_line8=100,
+                              line_24_total_tax=2485)
+    result["form_1116_ftc"] = {"method": "simplified"}
+    assert credits["nonrefundable_credit"] == 0
+    plan = _compare(result, profile, law)
+    assert not any("held at their recorded amounts" in reason for reason in plan["limitations"])
+    result["form_1116_ftc"]["method"] = "form_1116"
+    assert any("held at their recorded amounts" in reason for reason in _compare(result, profile, law)["limitations"])
+
+
+@pytest.mark.parametrize("later", ["has_ev_purchase", "has_adoption_expenses", "form_8801"])
+def test_tax_freed_for_any_later_limited_credit_keeps_candidates_unranked(later):
+    row = _student(expenses=4000, assistance=0, credit="AOTC", allocated=4000)
+    result, profile, law = _case([row], wages=24000, regular=828)
+    if later == "form_8801":
+        result["form_6251"] = {"form_8801_carryforward": 300}
+    else:
+        profile["flags"][later] = True
+    plan = _compare(result, profile, law)
+    assert not plan["ranked"]
+    assert any("later credits" in reason for reason in plan["limitations"])
+
+
+def test_later_credit_flags_do_not_matter_while_tax_is_left_over():
+    profile_flags = {"has_energy_credits": True, "has_ev_purchase": True}
+    result, profile, law = _case([_student(distribution=(5300, 950))])
+    profile["flags"].update(profile_flags)
+    plan = _compare(result, profile, law)
+    assert plan["ranked"], plan["limitations"]
+
+
+@pytest.mark.parametrize(("answer", "reason"), [
+    (True, "can be claimed as a dependent has a standard deduction"),
+    (None, "Answer whether each filer can be claimed"),
+])
+def test_dependent_filer_income_changes_keep_candidates_unranked(answer, reason):
+    row = _student(expenses=5600, assistance=5600, scholarship={
+        "flexible_total": 4400, "included": 0, "recipient_on_return": True})
+    result, profile, law = _case([row])
+    profile["ca_exemptions"]["primary_can_be_claimed"] = answer
+    plan = _compare(result, profile, law)
+    assert not plan["ranked"]
+    assert any(reason in message for message in plan["limitations"])
+
+
+def test_new_york_other_penalties_come_out_of_the_overpayment_applied_forward():
+    from tests.test_state_planning import case as state_case
+
+    result, profile, law = _case([_student(distribution=(5300, 950))],
+                                  wages=59982.08, status="MFJ", regular=2943)
+    state_return, state_law = state_case("NY")
+    result.update({key: state_return[key] for key in ("new_york_it201", "state_planning_inputs")})
+    law["state"] = state_law["state"]
+    profile["address"]["state"] = "NY"
+    ny = result["new_york_it201"]
+    tax = _compare(result, profile, law)["candidates"][0]["state_tax"]
+    for key in ("line_80_amount_owed", "line_78_refund"):
+        ny.pop(key, None)
+    ny.update(line_76_total_payments=round(tax + 400, 2), line_79_applied_forward=300, line_82_other_penalties=150)
+    plan = _compare(result, profile, law)
+    assert "The state disposition of overpayment may change" in plan["limitations"]
+
+
+def test_report_notes_disclose_the_tier_search_tax_table_and_aotc_years():
+    plan = _compare(*_case([_student(distribution=(5300, 950))]))
+    notes = " ".join(plan["notes"])
+    assert "Tax Table" in notes and "credit tier" in notes and "four AOTC years" in notes
+    text = education_plan.render_markdown({**plan, "limitations": ["Rework the worksheet."]})
+    assert "- Rework the worksheet.\n" in text + "\n" and ".." not in text
+
+
+def test_markdown_lists_the_best_candidates_and_the_recorded_election():
+    rows = [_student(name, expenses=12000, assistance=3000, distribution=(6000, 1500), scholarship={
+        "flexible_total": 2500, "included": 0, "recipient_on_return": True}) for name in "abc"]
+    plan = _compare(*_case(rows, wages=60000, status="MFJ", regular=2943))
+    assert plan["ranked"], plan["limitations"]
+    text = education_plan.render_markdown(plan)
+    table = [line for line in text.splitlines() if line.startswith("| ") and "---" not in line][1:]
+    recorded = next(candidate for candidate in plan["candidates"] if candidate["baseline"])
+    assert len(table) == 16 and recorded["rank"] > 15 and "(recorded)" in table[-1]
+    assert f"{len(plan['candidates']) - 16} more candidates are in scenarios/school.json." in text

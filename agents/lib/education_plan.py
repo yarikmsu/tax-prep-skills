@@ -5,6 +5,8 @@ import datetime
 import itertools
 import math
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import NamedTuple
 
 from agents.lib import scenario
@@ -38,12 +40,61 @@ _STATE_LINES = {
 }
 
 
+_CREDIT_TIERS = {"AOTC": (_AOTC_TIER1_EXPENSES, _AOTC_EXPENSE_CAP), "LLC": (_LLC_EXPENSE_CAP,)}
+# The claims each state pays out of an overpayment before the amount applied
+# forward: New York's other penalties and North Carolina's contributions.
+_OVERPAYMENT_CLAIMS = {"CA": (), "NY": ("line_82_other_penalties",), "NC": ("line_30", "line_31", "line_32")}
+# Credits that follow the education credits and are limited by the tax left.
+_TAX_LIMITED_CREDIT_FLAGS = ("has_energy_credits", "has_ev_purchase", "has_adoption_expenses")
+# Below the ceiling the filed Tax Table prices the middle of a $50 federal row
+# (at most 22% in 2025) and a $100 California row (at most 9.3%), so a
+# candidate's tax is within about $6 federal and $5 state of exact brackets,
+# and two candidates within $22 of each other. $25 covers both.
+_TAX_TABLE_TIE = 25
+# The markdown table shows the best candidates and the recorded election; the
+# saved scenario keeps every candidate.
+_TABLE_ROWS = 15
+
+
 class Election(NamedTuple):
     credit: str | None
     expenses: float
     allocated: float
     scholarship_included: float
     credit_on_return: bool
+
+
+@dataclass
+class _Return:
+    """The reviewed return, reconciled to the cent before any repricing."""
+    result: dict
+    profile: dict
+    law: dict
+    year: int
+    status: str
+    rows: list
+    students: list
+    choices: tuple
+    magi: float
+    agi: float
+    limit: float
+    no_refund: bool
+    line18: float
+    line19: float
+    line23: float
+    line24: float
+    nonrefundable: float
+    remaining_credits: float
+    prior_credits: float
+    fixed_payments: float
+
+    @property
+    def form(self) -> dict:
+        return self.result["form_1040"]
+
+    @property
+    def section(self) -> dict:
+        return self.result.get("form_8863") or {}
 
 
 def _coordinate(student, credit, expense, allocated, included, credit_on_return):
@@ -58,9 +109,7 @@ def _coordinate(student, credit, expense, allocated, included, credit_on_return)
         aotc_eligible=student["aotc_eligible"], qtp_distributions=student["qtp_distributions"])
 
 
-def _student_choices(row: dict, status: str) -> tuple[dict, list[Election]]:
-    """Normalize a reviewed election and list its allowable alternatives."""
-    student = dict(row)
+def _read_scholarship(row: dict, student: dict) -> None:
     student["tax_free_assistance"] = _money(row.get("tax_free_assistance"), "tax-free education assistance")
     scholarship = row.get("scholarship", {})
     if not isinstance(scholarship, dict):
@@ -71,8 +120,33 @@ def _student_choices(row: dict, status: str) -> tuple[dict, list[Election]]:
     if (included > flexible or round(flexible - included, 2) > student["tax_free_assistance"]
             or (flexible and type(recipient) is not bool)):
         raise ValueError("Reconcile the optional scholarship to tax-free assistance and identify its recipient")
-    student.update(scholarship_included=included, scholarship_on_return=recipient is True)
+    student.update(scholarship_flexible=flexible, scholarship_included=included,
+                   scholarship_on_return=recipient is True)
 
+
+def _credit_elections(credit: str, expense: float, assistance: float, flexible: float,
+                      unfunded: float, claim_here: bool) -> list[Election]:
+    """The allocations and scholarship inclusions at which a credit's rate or
+    the 529 cost of its expenses changes: each credit tier, the expenses
+    nothing else pays, and the inclusion that reaches each tier."""
+    tiers = _CREDIT_TIERS[credit]
+    cap = tiers[-1]
+    adjusted = max(0.0, round(expense - assistance, 2))
+    amounts = {min(cap, adjusted), min(cap, adjusted, unfunded), *(tier for tier in tiers if tier < adjusted)}
+    elections = [Election(credit, expense, amount, 0.0, claim_here) for amount in sorted(amounts) if amount > 0]
+    for tier in tiers:
+        release = min(flexible, round(assistance + tier - expense, 2))
+        raised = max(0.0, round(expense - assistance + release, 2))
+        if release > 0 and raised > adjusted:
+            elections.append(Election(credit, expense, min(cap, raised), release, claim_here))
+    return elections
+
+
+def _student_choices(row: dict, status: str) -> tuple[dict, list[Election]]:
+    """Normalize a reviewed election and list its allowable alternatives."""
+    student = dict(row)
+    _read_scholarship(row, student)
+    included = student["scholarship_included"]
     baseline = _coordinate(student, row.get("credit"), row.get("credit_qualified_expenses"),
                            row.get("credit_expenses_allocated"), included, row.get("credit_on_return"))
     if any(not ca_values_agree(row.get(key), value, exact=True) for key, value in baseline.items()):
@@ -89,8 +163,9 @@ def _student_choices(row: dict, status: str) -> tuple[dict, list[Election]]:
         raise ValueError("The recorded education credit is incompatible with the eligibility facts")
     choices = [Election(None, baseline["credit_qualified_expenses"], 0.0, 0.0, False)]
     assistance = round(student["tax_free_assistance"] + included, 2)
-    for credit, eligible, cap in (("AOTC", baseline["aotc_eligible"], _AOTC_EXPENSE_CAP),
-                                  ("LLC", row["llc_eligible"], _LLC_EXPENSE_CAP)):
+    unfunded = max(0.0, round(baseline["qtp_qualified_expenses"] - assistance
+                              - baseline["qtp_gross_distributions_total"], 2))
+    for credit, eligible in (("AOTC", baseline["aotc_eligible"]), ("LLC", row["llc_eligible"])):
         if not eligible or status == "MFS" and claim_here:
             continue
         expense_field = f"{credit.lower()}_qualified_expenses"
@@ -98,32 +173,31 @@ def _student_choices(row: dict, status: str) -> tuple[dict, list[Election]]:
         expense = _money(row.get(expense_field, default), expense_field)
         if expense > baseline["qtp_qualified_expenses"]:
             raise ValueError("Credit qualified expenses exceed the reviewed QTP qualified expenses")
-        adjusted = max(0.0, round(expense - assistance, 2))
-        if adjusted:
-            choices.append(Election(credit, expense, min(cap, adjusted), 0.0, claim_here))
-        if credit == "AOTC" and adjusted < cap and expense >= cap:
-            release = round(assistance + cap - expense, 2)
-            if 0 < release <= flexible:
-                choices.append(Election(credit, expense, cap, release, claim_here))
+        choices.extend(_credit_elections(credit, expense, assistance, student["scholarship_flexible"],
+                                         unfunded, claim_here))
     return student, choices
 
 
 def _llc_allocations(students: list[dict], choices: tuple[Election, ...]) -> list[float]:
-    """Use the household LLC pool first where it generates the least QTP income."""
+    """Use the household LLC pool first where it generates the least QTP
+    income, and last where that income lands on a separate return."""
     amounts = [choice.allocated for choice in choices]
-    chunks: list[tuple[float, int, float]] = []
+    chunks: list[tuple[bool, float, int, float]] = []
     for index, (student, choice) in enumerate(zip(students, choices)):
         if choice.credit != "LLC" or not choice.credit_on_return:
             continue
         limit = choice.allocated
         gross = student["qtp_gross_distributions_total"]
-        aid = student["tax_free_assistance"] + student["scholarship_included"]
+        aid = student["tax_free_assistance"] + student["scholarship_included"] - choice.scholarship_included
         slack = min(limit, max(0.0, round(student["qtp_qualified_expenses"] - aid - gross, 2)))
-        earnings = sum(max(0, row["box_2"]) for row in student["qtp_distributions"] if row["recipient_on_return"])
-        chunks.extend(((0.0, index, slack), (earnings / gross if gross else 0.0, index, limit - slack)))
+        forms = student["qtp_distributions"]
+        earnings = sum(max(0, row["box_2"]) for row in forms if row["recipient_on_return"])
+        elsewhere = any(not row["recipient_on_return"] and row["box_2"] > 0 for row in forms)
+        chunks.extend(((False, 0.0, index, slack),
+                       (elsewhere, earnings / gross if gross else 0.0, index, limit - slack)))
         amounts[index] = 0.0
     remaining = _LLC_EXPENSE_CAP
-    for _cost, index, size in sorted(chunks):
+    for _elsewhere, _cost, index, size in sorted(chunks):
         used = min(round(size, 2), remaining)
         amounts[index] = round(amounts[index] + used, 2)
         remaining = round(remaining - used, 2)
@@ -174,8 +248,8 @@ def _state_settlement(report: scenario.ScenarioReport, result: dict, no_state_ta
                     "line_70_nyc_earned_income", "line_70a_nyc_income_tax_elimination", "line_71_other_refundable")
             ):
                 reasons.add("New York refundable credits may change")
-            contributions = sum(_amount(form, line) for line in ("line_30", "line_31", "line_32")) if code == "NC" else 0
-            if forward + contributions > max(0.0, round(payments - tax - use_tax - penalty, 2)):
+            claims = sum(_amount(form, line) for line in _OVERPAYMENT_CLAIMS[code])
+            if forward + claims > max(0.0, round(payments - tax - use_tax - penalty, 2)):
                 reasons.add("The state disposition of overpayment may change")
             settlement = round(tax + use_tax + sum(_amount(form, line) for line in costs) + forward + penalty - payments, 2)
             if report.diff.delta_agi == 0 and owed_line in form and refund_line in form:
@@ -191,12 +265,23 @@ def _state_settlement(report: scenario.ScenarioReport, result: dict, no_state_ta
     return dict.fromkeys(("state_tax", "state_tax_before_credits", "state_settlement"))
 
 
-def build_education_plan(result: dict, profile: dict, law: dict, year: int, *,
-                         name: str, today: datetime.date) -> dict:
-    """Price one household product of the reviewed education alternatives."""
-    if name != redact(name):
-        raise ValueError("Use a scenario name without sensitive identifiers")
-    scenario._validate_name(name)
+def _read_students(result: dict, status: str) -> tuple[list, list, tuple]:
+    section = result.get("form_8863") or {}
+    rows = qtp_student_rows(result)
+    if not rows or len(rows) != len(section.get("students", [])):
+        raise ValueError("Record a coordinated Form 8863 QTP worksheet for each student")
+    ids = [row.get("student_id") for row in rows]
+    if any(not isinstance(i, str) or not i.strip() for i in ids) or len(set(ids)) != len(ids):
+        raise ValueError("Each education worksheet needs a unique student_id")
+    students, choices = zip(*(_student_choices(row, status) for row in rows))
+    distribution_ids = [form["doc_id"] for student in students for form in student["qtp_distributions"]]
+    if len(set(distribution_ids)) != len(distribution_ids):
+        raise ValueError("Each Form 1099-Q distribution belongs to one student")
+    return rows, list(students), choices
+
+
+def _read_return(result: dict, profile: dict, law: dict, year: int) -> _Return:
+    """Reconcile the recorded Form 8863 and the Form 1040 lines it feeds."""
     for source, recorded_year in (("computed return", _get_path(result, "meta.tax_year")),
                                   ("tax-law cache", law.get("tax_year"))):
         if type(recorded_year) is not int or recorded_year != year:
@@ -207,69 +292,74 @@ def build_education_plan(result: dict, profile: dict, law: dict, year: int, *,
         status = _qtp_filing_status(result, profile)
     except ValueError:
         raise ValueError("Record one valid filing status in the profile and return") from None
+    rows, students, choices = _read_students(result, status)
     section = result.get("form_8863") or {}
-    rows = qtp_student_rows(result)
-    if not rows or len(rows) != len(section.get("students", [])):
-        raise ValueError("Record a coordinated Form 8863 QTP worksheet for each student")
-    ids = [row.get("student_id") for row in rows]
-    if any(not isinstance(i, str) or not i.strip() for i in ids) or len(set(ids)) != len(ids):
-        raise ValueError("Each education worksheet needs a unique student_id")
-    students, choices = zip(*(_student_choices(row, status) for row in rows))
-    students = list(students)
-    distribution_ids = [form["doc_id"] for student in students for form in student["qtp_distributions"]]
-    if len(set(distribution_ids)) != len(distribution_ids):
-        raise ValueError("Each Form 1099-Q distribution belongs to one student")
-    baseline_magi = _money(section.get("magi"), "Form 8863 MAGI", signed=True)
+    magi = _money(section.get("magi"), "Form 8863 MAGI", signed=True)
     agi = _money(form.get("line_11_agi"), "Form 1040 AGI", signed=True)
-    if round(agi - baseline_magi, 2) > 0.01 and baseline_magi != math.floor(agi + 0.5):
+    if round(agi - magi, 2) > 0.01 and magi != math.floor(agi + 0.5):
         raise ValueError("Form 8863 MAGI cannot be below Form 1040 AGI")
-    baseline_limit = _money(section.get("credit_limit_worksheet"), "Form 8863 Credit Limit Worksheet")
+    limit = _money(section.get("credit_limit_worksheet"), "Form 8863 Credit Limit Worksheet")
     line18 = _money(form.get("line_18_tax_plus_schedule2"), "Form 1040 line 18")
-    if baseline_limit > line18:
+    if limit > line18:
         raise ValueError("The Form 8863 Credit Limit Worksheet cannot exceed Form 1040 line 18")
     no_refund = section.get("no_refundable_aotc_checkbox")
     if not isinstance(no_refund, bool):
         raise ValueError("Confirm Form 8863's refundable-AOTC checkbox")
-    base_credits = compute_education_credits(baseline_magi, status, rows, baseline_limit, no_refund)
-    base_nonref = base_credits["nonrefundable_credit"]
-    base_refund = base_credits["refundable_aotc"]
+    credits = compute_education_credits(magi, status, rows, limit, no_refund)
     recorded_credits = {
         "aotc_tentative": "aotc_tentative", "llc_tentative": "llc_tentative",
         "nonrefundable_credit_schedule3_line3": "nonrefundable_credit",
         "refundable_aotc_line29": "refundable_aotc",
     }
-    if (any(_money(section.get(field), f"Form 8863 {field}") != base_credits[key]
+    if (any(_money(section.get(field), f"Form 8863 {field}") != credits[key]
             for field, key in recorded_credits.items())
-            or base_refund != _amount(form, "line_29_refundable_aotc")):
+            or credits["refundable_aotc"] != _amount(form, "line_29_refundable_aotc")):
         raise ValueError("The recorded allocation does not reproduce Form 8863 credits to the cent")
-    if base_credits["phase_out_ratio"] == 0 and any(row["qualified_expenses"] > 0 for row in rows):
+    if credits["phase_out_ratio"] == 0 and any(row["qualified_expenses"] > 0 for row in rows):
         raise ValueError("The recorded education credit is fully phased out")
     if round(sum(row["qualified_expenses"] for row in rows if row["credit"] == "LLC"), 2) > _LLC_EXPENSE_CAP:
         raise ValueError("The recorded LLC allocations exceed the per-return expense cap")
-    schedule3 = _amount(form, "line_20_schedule3_line8")
-    remaining_credits = round(schedule3 - base_nonref, 2)
-    ftc = _amount(form, "schedule_3_line_1_foreign_tax_credit")
+    remaining_credits = round(_amount(form, "line_20_schedule3_line8") - credits["nonrefundable_credit"], 2)
     prior_credits = section.get("credit_limit_prior_credits")
     if prior_credits is None:
-        prior_credits = round(line18 - baseline_limit, 2)
+        prior_credits = round(line18 - limit, 2)
     prior_credits = _money(prior_credits, "Form 8863 Credit Limit Worksheet prior credits")
-    if not ftc <= prior_credits <= remaining_credits or max(0.0, round(line18 - prior_credits, 2)) != baseline_limit:
+    ftc = _amount(form, "schedule_3_line_1_foreign_tax_credit")
+    if not ftc <= prior_credits <= remaining_credits or max(0.0, round(line18 - prior_credits, 2)) != limit:
         raise ValueError("The Form 8863 Credit Limit Worksheet disagrees with recorded Schedule 3 credits")
-    line19 = _amount(form, "line_19_ctc")
-    line23 = _amount(form, "line_23_other_taxes")
-    line24 = _money(form.get("line_24_total_tax"), "Form 1040 line 24")
-    if line24 != round(max(0.0, line18 - schedule3 - line19) + line23, 2):
+    ret = _Return(result, profile, law, year, status, rows, students, choices, magi, agi, limit, no_refund,
+                  line18, _amount(form, "line_19_ctc"), _amount(form, "line_23_other_taxes"),
+                  _money(form.get("line_24_total_tax"), "Form 1040 line 24"), credits["nonrefundable_credit"],
+                  remaining_credits, prior_credits, 0.0)
+    _reconcile_settlement(ret, credits["refundable_aotc"])
+    return ret
+
+
+def _reconcile_settlement(ret: _Return, refundable_aotc: float) -> None:
+    form = ret.form
+    schedule3 = round(ret.remaining_credits + ret.nonrefundable, 2)
+    if ret.line24 != round(max(0.0, ret.line18 - schedule3 - ret.line19) + ret.line23, 2):
         raise ValueError("Form 1040 line 24 does not reconcile with the recorded credits and other taxes")
-    fixed_payments = round(sum(_amount(form, line) for line in (
+    ret.fixed_payments = round(sum(_amount(form, line) for line in (
         "line_25d_total_withholding", "line_26_estimated_payments",
         "line_27_eic", "line_28_refundable_actc", "line_31_schedule3_part2")), 2)
-    if _money(form.get("line_33_total_payments"), "Form 1040 line 33") != round(fixed_payments + base_refund, 2):
+    if _money(form.get("line_33_total_payments"), "Form 1040 line 33") != round(ret.fixed_payments + refundable_aotc, 2):
         raise ValueError("Form 1040 line 33 does not reconcile with the recorded refundable AOTC and payments")
 
+
+def _dependent_answers(profile: dict, status: str) -> list:
+    exemptions = profile.get("ca_exemptions") or {}
+    people = ("primary", "spouse") if status == "MFJ" else ("primary",)
+    return [exemptions.get(f"{who}_can_be_claimed") for who in people]
+
+
+def _screen_return(ret: _Return) -> tuple[set[str], dict]:
+    """Return-wide limitations, and the facts each candidate is screened against."""
+    result, profile, law, form = ret.result, ret.profile, ret.law, ret.form
     reasons: set[str] = set()
     flags = profile.get("flags") or {}
     resident = _normalize_state_code((profile.get("address") or {}).get("state"))
-    no_state_tax, state_mismatch, _ = _resolve_state_no_income_tax(law, resident, year)
+    no_state_tax, state_mismatch, _ = _resolve_state_no_income_tax(law, resident, ret.year)
     if state_mismatch:
         reasons.add("The covered-year state cache disagrees with the reviewed state")
     other_state_return = any(state.regime != "none" and state.code != resident
@@ -279,152 +369,246 @@ def build_education_plan(result: dict, profile: dict, law: dict, year: int, *,
             "statutory_resident_of_another_state", "moved_abroad_this_year")):
         no_state_tax = False
         reasons.add("Separate state income or residency obligations need a reviewed settlement")
-    ca_review = resident == "CA" or any(_section_present(result, ca_section_key(variant))
-                                        for variant in CA_FAMILY_CREDIT_LINES)
     if flags.get("may_qualify_for_eic") is not False or _amount(form, "line_27_eic"):
         reasons.add("Federal EIC is claimed or still possible")
     if any(_amount(result.get(ca_section_key(variant)) or {}, line)
            for variant, lines in CA_FAMILY_CREDIT_LINES.items() for line in lines):
         reasons.add("California refundable family credits are present")
-    penalty = _amount(form, "line_38_estimated_tax_penalty")
-    forward = _amount(form, "line_36_applied_to_next_year")
-    if penalty:
+    if _amount(form, "line_38_estimated_tax_penalty"):
         reasons.add("The federal estimated-tax penalty can change")
-    if year != 2025:
+    if ret.year != 2025:
         reasons.add("Education elections are reviewed for TY2025 only")
-    if any(row["qtp_gross_distributions_total"] > row["qtp_qualified_expenses"] for row in rows):
+    if any(row["qtp_gross_distributions_total"] > row["qtp_qualified_expenses"] for row in ret.rows):
         reasons.add("Form 5329 Part II or FTB 3805P can change for an over-distribution")
-    niit_key = {"MFJ": "mfj", "QSS": "mfj", "MFS": "mfs"}.get(status, "single")
+    niit_key = {"MFJ": "mfj", "QSS": "mfj", "MFS": "mfs"}.get(ret.status, "single")
     niit_threshold = scenario._known_non_negative(_get_path(law, f"federal.niit.threshold.{niit_key}"))
     if not niit_threshold:
         reasons.add("The covered-year NIIT threshold is unavailable")
-    ctc = round(line19 + _amount(form, "line_28_refundable_actc"), 2)
     try:
         has_ptc = _form_8962_required(flags) or _section_present(result, "form_8962")
     except CapabilityError:
         raise ValueError("Record valid Marketplace and Premium Tax Credit answers") from None
-    has_amt = (_amount(form, "line_17_schedule2_part1") > 0
-               or _section_present(result, "form_6251") or flags.get("has_iso_exercise") is True)
+    form_8801 = _amount(result.get("form_6251") or {}, "form_8801_carryforward")
+    ftc = _amount(form, "schedule_3_line_1_foreign_tax_credit")
+    simplified_ftc = ftc if (result.get("form_1116_ftc") or {}).get("method") == "simplified" else 0.0
+    screen = {
+        "flags": flags, "resident": resident, "no_state_tax": no_state_tax, "niit_threshold": niit_threshold,
+        "has_ptc": has_ptc,
+        "ca_review": resident == "CA" or any(_section_present(result, ca_section_key(variant))
+                                             for variant in CA_FAMILY_CREDIT_LINES),
+        "ctc": round(ret.line19 + _amount(form, "line_28_refundable_actc"), 2),
+        "has_amt": (_amount(form, "line_17_schedule2_part1") > 0 or _section_present(result, "form_6251")
+                    or flags.get("has_iso_exercise") is True or form_8801 > 0),
+        # Form 2441's rate, Form 1116's limit and Schedule R all move with AGI.
+        "agi_credits": flags.get("has_dependent_care") is True or round(ret.remaining_credits - simplified_ftc, 2) > 0,
+        # A later credit can absorb tax a smaller education credit frees only
+        # when the recorded credits already used all of the tax.
+        "later_credits": round(ret.line24 - ret.line23, 2) == 0 and (
+            any(flags.get(key) is True for key in _TAX_LIMITED_CREDIT_FLAGS) or form_8801 > 0
+            or round(ret.remaining_credits - ret.prior_credits, 2) > 0),
+        "dependent": _dependent_answers(profile, ret.status),
+    }
+    return reasons, screen
 
-    original_included = tuple(student["scholarship_included"] for student in students)
-    original_income, other_return = _candidate_income(students, rows, original_included)
+
+def _income_reasons(ret: _Return, screen: dict, report: scenario.ScenarioReport, magi: float,
+                    delta_income: float, reasons: set[str]) -> None:
+    """Limitations that arise when a candidate changes this return's income."""
+    flags, form, delta_agi = screen["flags"], ret.form, report.diff.delta_agi
+    if screen["ca_review"] and not _income_rules_out_refundable_credit(
+            {**form, "line_11_agi": round(ret.agi + delta_agi, 2)},
+            _get_path(ret.law, "state.caleitc.income_limit"),
+            _get_path(ret.law, "state.caleitc.investment_income_limit")):
+        reasons.add("California refundable family credits are still possible")
+    if screen["niit_threshold"] and magi > screen["niit_threshold"]:
+        reasons.add("Modified AGI exceeds the covered-year NIIT threshold")
+    if delta_income and ret.agi < 0:
+        reasons.add("The federal scenario floors negative AGI")
+    if delta_income and True in screen["dependent"]:
+        reasons.add("A filer who can be claimed as a dependent has a standard deduction "
+                    "and Form 8615 tax that can change")
+    elif delta_income and any(type(answer) is not bool for answer in screen["dependent"]):
+        reasons.add("Answer whether each filer can be claimed as a dependent")
+    if report.salt_cap_may_move or report.medical_floor_may_move or report.schedule_a_held:
+        reasons.add("Schedule A may change beyond the reviewed repricing inputs")
+    if not delta_agi:
+        return
+    for applies, reason in (
+        (screen["ca_review"] and flags.get("ca_has_coverage_penalty") is True,
+         "The California coverage penalty can change"),
+        (screen["has_ptc"], "The federal Premium Tax Credit can change"),
+        (screen["has_amt"], "The federal alternative minimum tax can change"),
+        (screen["agi_credits"], "Schedule 3 credits other than the education credits are held at their recorded amounts"),
+        (_amount(form, "line_13b_schedule_1a_deductions"),
+         "Federal Schedule 1-A deductions are held at the recorded amounts"),
+        (_amount(form, "line_10_adjustments") != report.base_outcome.adjustments,
+         "Federal Schedule 1 adjustments beyond the modeled self-employment deduction are held"),
+        (_amount(form, "line_13a_qbi_deduction"),
+         "The federal qualified business income deduction needs a reviewed comparison"),
+        (ret.section.get("credit_limit_prior_credits") is None
+         and not ret.limit and ret.remaining_credits > ret.prior_credits,
+         "The Form 8863 Credit Limit Worksheet needs the credits that precede education credits"),
+    ):
+        if applies:
+            reasons.add(reason)
+
+
+def _federal_settlement(ret: _Return, screen: dict, report: scenario.ScenarioReport, tax_before_credits: float,
+                        credits: dict, reasons: set[str]) -> tuple[float, float]:
+    form = ret.form
+    nonref = credits["nonrefundable_credit"]
+    available_for_ctc = round(tax_before_credits - ret.remaining_credits - nonref, 2)
+    if available_for_ctc < 0 and ret.remaining_credits:
+        reasons.add("Schedule 3 other nonrefundable credits can be limited by available tax")
+    if max(screen["ctc"], report.scenario_outcome.ctc) > max(0.0, available_for_ctc):
+        reasons.add("The child tax credit is limited by available tax in a candidate")
+    net_ctc = max(0.0, round(ret.line19 + report.scenario_outcome.ctc - report.base_outcome.ctc, 2))
+    if (screen["later_credits"]
+            and round(tax_before_credits - nonref - net_ctc, 2) != round(ret.line18 - ret.nonrefundable - ret.line19, 2)):
+        reasons.add("The available tax for later credits such as Form 5695, 8936, 8839 or 8801 can change")
+    federal_tax = round(max(0.0, available_for_ctc - net_ctc) + ret.line23, 2)
+    penalty = _amount(form, "line_38_estimated_tax_penalty")
+    forward = _amount(form, "line_36_applied_to_next_year")
+    settlement = round(federal_tax + penalty - ret.fixed_payments - credits["refundable_aotc"], 2)
+    if forward > max(0.0, -settlement):
+        reasons.add("The federal overpayment applied to next year may change")
+    return federal_tax, round(settlement + forward, 2)
+
+
+def _price_candidate(ret: _Return, screen: dict, combination: tuple, allocated: list, baseline: bool,
+                     original_income: float, other_return: tuple,
+                     price: Callable[[float], scenario.ScenarioReport], reasons: set[str]) -> dict | None:
+    included = tuple(choice.scholarship_included for choice in combination)
+    worksheets = [
+        _coordinate(student, choice.credit, choice.expenses, amount,
+                    choice.scholarship_included, choice.credit_on_return)
+        for student, choice, amount in zip(ret.students, combination, allocated)
+    ]
+    income, off_return = _candidate_income(ret.students, worksheets, included)
+    delta_income = round(income - original_income, 2)
+    report = price(delta_income)
+    magi = round(ret.magi + report.diff.delta_agi, 2)
+    delta_regular_tax = round(report.scenario_outcome.tax_before_credits - report.base_outcome.tax_before_credits, 2)
+    tax_before_credits = max(0.0, round(ret.line18 + delta_regular_tax, 2))
+    credit_limit = max(0.0, round(tax_before_credits - ret.prior_credits, 2))
+    credits = compute_education_credits(magi, ret.status, worksheets, credit_limit, ret.no_refund)
+    if credits["phase_out_ratio"] == 0 and any(row["qualified_expenses"] > 0 for row in worksheets):
+        return None
+    if any(choice.credit is not None and not choice.credit_on_return for choice in combination):
+        reasons.add("The education credit belongs to a separate return")
+    if off_return != other_return:
+        reasons.add("Taxable education income changes on a recipient's separate return")
+    if screen["resident"] == "NY" and any(
+        priced["qtp_taxable_earnings_on_return"] != recorded["qtp_taxable_earnings_on_return"]
+        for priced, recorded in zip(worksheets, ret.rows)
+    ):
+        reasons.add("New York IT-201 line 30 treatment of 529 earnings needs a separate worksheet")
+    _income_reasons(ret, screen, report, magi, delta_income, reasons)
+    federal_tax, federal_settlement = _federal_settlement(ret, screen, report, tax_before_credits, credits, reasons)
+    state = _state_settlement(report, ret.result, screen["no_state_tax"], reasons)
+    combined = None if state["state_settlement"] is None else round(federal_settlement + state["state_settlement"], 2)
+    return {
+        "baseline": baseline, "magi": magi, "income_change": delta_income,
+        "qtp_taxable_earnings": round(sum(row["qtp_taxable_earnings_on_return"] for row in worksheets), 2),
+        "credit_limit_worksheet": credit_limit, "federal_tax_before_credits": tax_before_credits,
+        "nonrefundable_education_credit": credits["nonrefundable_credit"], "refundable_aotc": credits["refundable_aotc"],
+        "federal_tax": federal_tax, "federal_settlement": federal_settlement,
+        **state, "combined_settlement": combined,
+        "students": [
+            {**{key: value for key, value in worksheet.items() if key != "qtp_distributions"},
+             "student_number": number, "scholarship_included": scholarship}
+            for number, (worksheet, scholarship) in enumerate(zip(worksheets, included), 1)
+        ],
+    }
+
+
+def _combinations(ret: _Return):
+    """The recorded election first, then each distinct household product."""
     original = tuple(Election(row["credit"], row["credit_qualified_expenses"],
-                              row["credit_expenses_allocated"], included, row["credit_on_return"])
-                     for row, included in zip(rows, original_included))
-    candidates, seen = [], set()
-    for index, combination in enumerate(itertools.chain([original], itertools.product(*choices))):
-        allocated = [choice.allocated for choice in original] if index == 0 else _llc_allocations(students, combination)
-        if index != 0:
+                              row["credit_expenses_allocated"], student["scholarship_included"],
+                              row["credit_on_return"])
+                     for row, student in zip(ret.rows, ret.students))
+    seen = set()
+    for index, combination in enumerate(itertools.chain([original], itertools.product(*ret.choices))):
+        if index == 0:
+            allocated = [choice.allocated for choice in original]
+        else:
+            allocated = _llc_allocations(ret.students, combination)
             combination = tuple(
                 choice if amount else Election(None, choice.expenses, 0.0, 0.0, False)
                 for choice, amount in zip(combination, allocated)
             )
         signature = tuple((choice.credit, amount, choice.scholarship_included, choice.credit_on_return)
                           for choice, amount in zip(combination, allocated))
-        if signature in seen:
-            continue
-        seen.add(signature)
-        included = tuple(choice.scholarship_included for choice in combination)
-        worksheets = [
-            _coordinate(student, choice.credit, choice.expenses, amount,
-                        choice.scholarship_included, choice.credit_on_return)
-            for student, choice, amount in zip(students, combination, allocated)
-        ]
-        income, off_return = _candidate_income(students, worksheets, included)
-        delta_income = round(income - original_income, 2)
-        report = scenario.build_report(result, profile, law, year, name, {"other_income": delta_income}, None, today)
-        delta_agi = report.diff.delta_agi
-        magi = round(baseline_magi + delta_agi, 2)
-        delta_regular_tax = round(report.scenario_outcome.tax_before_credits - report.base_outcome.tax_before_credits, 2)
-        tax_before_credits = max(0.0, round(line18 + delta_regular_tax, 2))
-        credit_limit = max(0.0, round(tax_before_credits - prior_credits, 2))
-        credits = compute_education_credits(magi, status, worksheets, credit_limit, no_refund)
-        if credits["phase_out_ratio"] == 0 and any(row["qualified_expenses"] > 0 for row in worksheets):
-            continue
-        if any(choice.credit is not None and not choice.credit_on_return for choice in combination):
-            reasons.add("The education credit belongs to a separate return")
-        if off_return != other_return:
-            reasons.add("Taxable education income changes on a recipient's separate return")
-        if resident == "NY" and any(
-            priced["qtp_taxable_earnings_on_return"] != recorded["qtp_taxable_earnings_on_return"]
-            for priced, recorded in zip(worksheets, rows)
-        ):
-            reasons.add("New York IT-201 line 30 treatment of 529 earnings needs a separate worksheet")
-        if ca_review and not _income_rules_out_refundable_credit(
-                {**form, "line_11_agi": round(agi + delta_agi, 2)},
-                _get_path(law, "state.caleitc.income_limit"), _get_path(law, "state.caleitc.investment_income_limit")):
-            reasons.add("California refundable family credits are still possible")
-        if niit_threshold and magi > niit_threshold:
-            reasons.add("Modified AGI exceeds the covered-year NIIT threshold")
-        if delta_income and agi < 0:
-            reasons.add("The federal scenario floors negative AGI")
-        if delta_agi:
-            if ca_review and flags.get("ca_has_coverage_penalty") is True:
-                reasons.add("The California coverage penalty can change")
-            if has_ptc:
-                reasons.add("The federal Premium Tax Credit can change")
-            if has_amt:
-                reasons.add("The federal alternative minimum tax can change")
-            if _amount(form, "line_13b_schedule_1a_deductions"):
-                reasons.add("Federal Schedule 1-A deductions are held at the recorded amounts")
-            if _amount(form, "line_10_adjustments") != report.base_outcome.adjustments:
-                reasons.add("Federal Schedule 1 adjustments beyond the modeled self-employment deduction are held")
-            if _amount(form, "line_13a_qbi_deduction"):
-                reasons.add("The federal qualified business income deduction needs a reviewed comparison")
-            if (section.get("credit_limit_prior_credits") is None
-                    and not baseline_limit and remaining_credits > prior_credits):
-                reasons.add("The Form 8863 Credit Limit Worksheet needs the credits that precede education credits")
-        if report.salt_cap_may_move or report.medical_floor_may_move or report.schedule_a_held:
-            reasons.add("Schedule A may change beyond the reviewed repricing inputs")
+        if signature not in seen:
+            seen.add(signature)
+            yield index == 0, combination, allocated
 
-        nonref = credits["nonrefundable_credit"]
-        available_for_ctc = round(tax_before_credits - remaining_credits - nonref, 2)
-        if available_for_ctc < 0 and remaining_credits:
-            reasons.add("Schedule 3 other nonrefundable credits can be limited by available tax")
-        if max(ctc, report.scenario_outcome.ctc) > max(0.0, available_for_ctc):
-            reasons.add("The child tax credit is limited by available tax in a candidate")
-        net_ctc = max(0.0, round(line19 + report.scenario_outcome.ctc - report.base_outcome.ctc, 2))
-        if (flags.get("has_energy_credits") is True
-                and round(tax_before_credits - nonref - net_ctc, 2) != round(line18 - base_nonref - line19, 2)):
-            reasons.add("The available tax for Form 5695 energy credits can change")
-        federal_tax = round(max(0.0, available_for_ctc - net_ctc) + line23, 2)
-        federal_settlement = round(federal_tax + penalty - fixed_payments - credits["refundable_aotc"], 2)
-        if forward > max(0.0, -federal_settlement):
-            reasons.add("The federal overpayment applied to next year may change")
-        federal_settlement = round(federal_settlement + forward, 2)
-        state = _state_settlement(report, result, no_state_tax, reasons)
-        combined = None if state["state_settlement"] is None else round(federal_settlement + state["state_settlement"], 2)
-        candidates.append({
-            "baseline": index == 0, "magi": magi, "income_change": delta_income,
-            "qtp_taxable_earnings": round(sum(row["qtp_taxable_earnings_on_return"] for row in worksheets), 2),
-            "credit_limit_worksheet": credit_limit, "federal_tax_before_credits": tax_before_credits,
-            "nonrefundable_education_credit": nonref, "refundable_aotc": credits["refundable_aotc"],
-            "federal_tax": federal_tax, "federal_settlement": federal_settlement,
-            **state, "combined_settlement": combined,
-            "students": [
-                {**{key: value for key, value in worksheet.items() if key != "qtp_distributions"},
-                 "student_number": number, "scholarship_included": scholarship}
-                for number, (worksheet, scholarship) in enumerate(zip(worksheets, included), 1)
-            ],
-        })
+
+def _notes(ret: _Return, candidates: list) -> list[str]:
+    """Disclosures that leave the ranking in place."""
+    notes = []
+    ceiling = _get_path(ret.law, "federal.tax_table.max_taxable_income")
+    if _amount(ret.form, "line_15_taxable_income") < (ceiling if isinstance(ceiling, (int, float)) else 100000):
+        notes.append("Federal tax is priced with exact brackets. The filed Tax Table taxes the middle of each "
+                     f"$50 row, so settlements within ${_TAX_TABLE_TIE} of each other can rank in either order.")
+    if any(student["scholarship_flexible"] or student["qtp_gross_distributions_total"] for student in ret.students):
+        notes.append("Candidates allocate expenses and include scholarship at each credit tier and at the expenses "
+                     "a 529 does not pay. An amount between two of them can cost less where a tax bracket "
+                     "boundary falls between them.")
+    if any(row["credit"] == "AOTC" and row["credit_on_return"]
+           and row["credit_expenses_allocated"] < _AOTC_EXPENSE_CAP
+           for candidate in candidates for row in candidate["students"]):
+        notes.append("Each AOTC claim uses one of the student's four AOTC years. An AOTC on less than "
+                     f"${_AOTC_EXPENSE_CAP:,.0f} of expenses can be worth less than keeping that year for later.")
+    return notes
+
+
+def build_education_plan(result: dict, profile: dict, law: dict, year: int, *,
+                         name: str, today: datetime.date) -> dict:
+    """Price one household product of the reviewed education alternatives."""
+    if name != redact(name):
+        raise ValueError("Use a scenario name without sensitive identifiers")
+    scenario._validate_name(name)
+    ret = _read_return(result, profile, law, year)
+    reasons, screen = _screen_return(ret)
+    original_included = tuple(student["scholarship_included"] for student in ret.students)
+    original_income, other_return = _candidate_income(ret.students, ret.rows, original_included)
+    reports: dict[float, scenario.ScenarioReport] = {}
+
+    def price(delta_income: float) -> scenario.ScenarioReport:
+        if delta_income not in reports:
+            reports[delta_income] = scenario.build_report(
+                result, profile, law, year, name, {"other_income": delta_income}, None, today)
+        return reports[delta_income]
+
+    candidates = []
+    for baseline, combination, allocated in _combinations(ret):
+        candidate = _price_candidate(ret, screen, combination, allocated, baseline,
+                                     original_income, other_return, price, reasons)
+        if candidate is not None:
+            candidates.append(candidate)
     if not reasons:
         candidates.sort(key=lambda candidate: candidate["combined_settlement"])
         for rank, candidate in enumerate(candidates, start=1):
             candidate["rank"] = rank
     return {"schema": "tax-education-plan/v1", "name": name, "tax_year": year,
             "created": today.isoformat(), "ranked": not reasons, "limitations": sorted(reasons),
-            "candidates": candidates}
+            "notes": _notes(ret, candidates), "candidates": candidates}
 
 
 def render_markdown(report: dict) -> str:
     lines = ["# Education election comparison", "", "Settlement is positive for tax due and negative for a refund.", ""]
     if not report["ranked"]:
         lines.extend(["Candidates are unranked. Settlement estimates may omit changing items.", ""])
-    lines.extend(f"- {reason}." for reason in report["limitations"])
+    lines.extend(f"- {reason.rstrip('.')}." for reason in report["limitations"])
+    lines.extend(f"- {note}" for note in report["notes"])
     lines.extend(["", "| Rank | Election by student | Federal tax | Refundable AOTC | Federal settlement | State tax | State settlement | Combined settlement |",
                   "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |"])
     columns = ("federal_tax", "refundable_aotc", "federal_settlement", "state_tax", "state_settlement", "combined_settlement")
-    for candidate in report["candidates"]:
+    shown = report["candidates"][:_TABLE_ROWS]
+    shown += [candidate for candidate in report["candidates"][_TABLE_ROWS:] if candidate["baseline"]]
+    for candidate in shown:
         elections = ", ".join(
             f"Student {row['student_number']}: {row['credit'] or 'No credit'}"
             + (f" on ${row['credit_expenses_allocated']:,.2f}" if row["credit"] else "")
@@ -435,6 +619,9 @@ def render_markdown(report: dict) -> str:
             elections += " (recorded)"
         amounts = " | ".join(f"${candidate[key]:,.2f}" if candidate[key] is not None else "—" for key in columns)
         lines.append(f"| {candidate.get('rank', '—')} | {elections} | {amounts} |")
+    if len(shown) < len(report["candidates"]):
+        lines.extend(["", f"{len(report['candidates']) - len(shown)} more candidates are in "
+                      f"scenarios/{report['name']}.json."])
     return "\n".join(lines)
 
 

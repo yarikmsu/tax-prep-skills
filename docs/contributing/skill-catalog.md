@@ -455,8 +455,12 @@ kept at full precision (the IRS 3-dp form rule injects error — matches tax sof
   return is computed. It compares TY2025 postsecondary education elections
   from the reviewed Form 8863 student worksheets. It reprices income through
   `scenario.build_report`, then computes the credits at each candidate's
-  MAGI and available tax. The comparison stays unranked when a recipient's
-  separate return or another unresolved tax cost can change the ordering.
+  MAGI and available tax. Candidates sit at the credit tiers, the expenses
+  a 529 does not pay and the scholarship inclusion reaching each tier; the
+  report's notes disclose the amounts between tiers, Tax Table rounding and
+  AOTC years. The comparison stays unranked when a recipient's separate
+  return, an AGI-sensitive or tax-limited credit, a filer who can be claimed
+  as a dependent, or another unresolved tax cost can change the ordering.
   The engine saves its report under `scenarios/` through `scenario.save_scenario`.
 - `/tax-project` and the YoY diff in `/tax-review` share one pattern: a pure-compute lib module (frozen dataclasses + markdown renderer + CLI `_main`) that reuses `rollover.load_prior` for the prior-year baseline and NEVER mutates `result.json`/`taxpayer_profile.json`. Follow `agents/lib/projection/` / `yoy_diff.py` / `withholding.py` for future planning features (backlog #6).
 - `/tax-scenario` (`agents/lib/scenario.py`) extends the pattern: it still never mutates the baseline, but it *does* write derived `scenarios/<name>.json` siblings via a guarded `save_scenario` (forces the target under `workspace/scenarios/`, validates the name is a single path segment, refuses `result.json`/`taxpayer_profile.json`, `chmod 600`). It anchors the absolute scenario tax to the real `result.json` line 24 and models only the marginal effect of the delta via the `compute_scenario` keystone in `tax_computations`, priced from the return's own line 12 (`scenario.return_deduction`, AA20): the cache's standard deduction put an itemizer's delta a bracket too high. The keystone is rates-parameterized like every other function there — backlog #6 (Roth ladder) sweeps it.
