@@ -64,8 +64,11 @@ an empty object only after completeness review). Its own election, federal-AGI
 medical/miscellaneous floors, gift caps and itemized phaseout rerun at each
 point. MFS must explicitly pass its spouse election/status inputs. Vintage gift
 worksheets cannot travel to another AGI. General Schedule P/credit limitations
-remain unavailable: every point must clear the reviewed no-preferences screen
-and fetched Form 540 Box C ceiling. Special credits/taxes remain outside scope.
+require the reviewed no-preferences screen. Above the fetched Form 540 Box C
+ceiling, a standard-deduction point can be priced when computing tentative
+minimum tax on the entire CA AGI using the fetched `state.amt` block still
+leaves the regular liability unchanged. Special credits and taxes need
+separate review.
 
 The optional fetched CA cache blocks are `state.tax_table` (covered-year ceiling
 and sparse published `rows` with `min`, `max`, and `tax` by lower-case filing

@@ -381,3 +381,10 @@ Prove every parsed document landed on the return — the CP2000 killer:
    Re-read any open W-2 box from the source, repair its per-document intake
    record and rebuild the ledger before recomputing. Verify ownership when
    transcribing an amount. A missing source digest also requires re-parsing.
+
+
+### Optional education allocation comparison
+
+After the filing checks, use the [education election comparison](references/tax-and-credits.md#education-election-comparison)
+if the taxpayer wants to compare reviewed allocations. If they select
+a different allocation, recompute the return and rerun the filing checks.

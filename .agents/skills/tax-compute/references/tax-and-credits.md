@@ -399,8 +399,13 @@ for any credits claimed on this return.
    dependency status on THIS return before counting their expenses.
 1. Settle step 2's AOTC facts first. Then, for each student with a
    1099-Q, call `agents.lib.tax_computations.compute_qtp_coordination`
-   before computing Schedule 1 or AGI. Other students keep a plain row
-   whose `qualified_expenses` you net of tax-free assistance yourself.
+   before computing Schedule 1 or AGI. For a household election comparison,
+   use the same worksheet for every student and pass an empty
+   `qtp_distributions` list for a student without a 1099-Q. Their
+   `qtp_qualified_expenses` cover the reviewed postsecondary expenses
+   before tax-free assistance, including the eligible credit expenses.
+   Otherwise a student without a 1099-Q can keep a plain row with expenses
+   net of tax-free assistance.
    Provide `qtp_qualified_expenses` and `credit_qualified_expenses` after
    refunds, `tax_free_assistance`, the `credit` that takes the expenses
    (`"AOTC"`, `"LLC"` or `None`),
@@ -480,7 +485,10 @@ for any credits claimed on this return.
    credits — Schedule 3 **lines 1, 2, 6d, and 6l** (FTC, dependent care,
    Schedule R elderly/disabled, Form 8978): in this pipeline the FTC plus
    any hand-computed Form 2441 / Schedule R / 8978 amounts (manual
-   worksheets here, but the form still reserves their tax first).
+   worksheets here, but the form still reserves their tax first). Record the
+   available tax as `form_8863.credit_limit_worksheet` and the sum of the
+   preceding credits as `form_8863.credit_limit_prior_credits`. Record zeros
+   when either amount is zero.
 5. Route the outputs: `nonrefundable_credit` → Schedule 3 line 3;
    `refundable_aotc` → **form_1040.line_29_refundable_aotc** (payments
    section — it pays out even at $0 tax and MUST be summed into
@@ -500,6 +508,22 @@ for any credits claimed on this return.
    tie-out recomputes the credit from them and refuses a `magi` below
    Form 1040 line 11 whenever a credit shows. Subtract Schedule 3 line 3
    from the CTC's Credit Limit Worksheet amount above.
+7. For an election comparison, confirm `llc_eligible` per student and
+   record `aotc_qualified_expenses` and `llc_qualified_expenses` for credits
+   the student can use. Verify the claimant under step 0 even when the
+   recorded election is no credit. For an eligible student with no
+   recorded credit, set `credit_claimant_on_return` to whether this
+   return could claim the candidate credit. Use each credit's separate expense
+   rules before assistance. Where scholarship terms permit nonqualified
+   spending, record a `scholarship` object. Its `flexible_total` is the
+   amount available to elect, capped at actual reviewed nonqualified
+   expenses paid during the year. Record the taxable amount already
+   `included` and whether the student reports it on this return
+   (`recipient_on_return`). Check that the taxable amount is in the
+   recipient's income and the remaining scholarship is in
+   `tax_free_assistance`. Leave the object absent if no optional election
+   applies. Complete the return before running the [education election
+   comparison](#education-election-comparison).
 
 **Dependent-care credit (Form 2441, `has_dependent_care`):** run
 `compute_form_2441()` from `agents/lib/tax_computations/` (Schedule 3 line 6f
@@ -938,3 +962,26 @@ For the legacy no-payment call, act on the result as follows:
 - Surface the Schedule AI note when income was concentrated late in the year
   (RSU vest, year-end sale) — the annualized method usually reduces the
   penalty but is manual.
+
+
+### Education election comparison
+
+Run this optional comparison after the federal and state returns reconcile,
+including the Form 1040 and state settlement lines and the parse tie-out.
+Use reviewed [State Planning inputs](../../../../docs/contributing/state-planning.md)
+to price state income changes. For California, verify Schedule CA conformity
+for the particular scholarship and education distributions before confirming
+the planning inputs. When taxable 529 earnings change for a New York return,
+review the separate subtraction worksheet. [2025 New York IT-201 instructions,
+line 30](https://www.tax.ny.gov/forms/current-forms/it/it201i.htm#it201-30)
+
+```bash
+sh agents/lib/run.sh -m agents.lib.education_plan --result result.json --year <YEAR> --name education-plan
+```
+
+Show each household allocation's federal tax, refundable AOTC, state tax
+and settlements separately. Student numbers follow the order in
+`form_8863.students`. Where a named limitation leaves the candidates unranked,
+review the affected worksheets before comparing settlements. If the user
+selects an election, record it through the education worksheet in step 1 and
+recompute the full return and its filing checks.
