@@ -2062,6 +2062,51 @@ def test_a_claim_the_social_security_w2s_support_needs_no_rrta_compensation():
     assert _ss_return(first, second, railroad, claimed=1581.81, evidence=evidence).failed
 
 
+def test_every_w2_from_a_tier_1_employer_needs_its_rrta_compensation():
+    # One railroad employer on two W-2s, $50,000 each: $100,000 caps its
+    # $6,200 of Tier 1 tax at $6,200, and $6,200 + $6,200 - $10,918.20 is
+    # $1,481.80. With only the first W-2's compensation recorded, the second
+    # read as $0 and capped Tier 1 at $3,100: a refusal no message explained.
+    first = _ss_w2(1, 50000, 0)
+    first["key_boxes"].update(ss_wages=0, rrta_tier1_tax_withheld=6200)
+    second = _ss_w2(2, 50000, 0)
+    second["key_boxes"].update(ss_wages=0, rrta_tier1_tax_withheld=0)
+    second["source_form"]["employer_ein"] = first["source_form"]["employer_ein"]
+    ss = _ss_w2(3, 100000, 6200)
+    records = (first, second, ss)
+    report = _ss_return(*records, claimed=1481.80, evidence=_review_ss_employers(*records))
+    assert any("Review original W-2 documents #1, #2 for the RRTA compensation" in item
+               for item in report.missing_result_targets), report.missing_result_targets
+    first["key_boxes"]["rrta_compensation"] = 50000
+    report = _ss_return(*records, claimed=1481.80, evidence=_review_ss_employers(*records))
+    assert any("Review original W-2 documents #2 for the RRTA compensation" in item
+               for item in report.missing_result_targets), report.missing_result_targets
+    second["key_boxes"]["rrta_compensation"] = 50000
+    assert not _ss_return(*records, claimed=1481.80, evidence=_review_ss_employers(*records)).failed
+    # A W-2 with no railroad box from that employer records a printed 0.
+    second["key_boxes"]["rrta_compensation"] = 0
+    assert _ss_return(*records, claimed=1481.80, evidence=_review_ss_employers(*records)).failed
+
+
+def test_a_refusal_names_rrta_amounts_on_a_record_not_named_as_a_w2():
+    ss = _ss_w2(1, 100000, 6200)
+    railroad = _ss_w2(2, 100000, 0)
+    railroad["form_type"] = "Wage and Tax Statement"
+    railroad["key_boxes"].update(ss_wages=0, rrta_compensation=100000, rrta_tier1_tax_withheld=6200)
+    report = _ss_return(ss, railroad, claimed=1481.80, evidence=_review_ss_employers(ss, railroad))
+    assert any("Documents #2 report RRTA amounts but are not recorded as a W-2" in item
+               for item in report.missing_result_targets), report.missing_result_targets
+    railroad["form_type"] = "W-2"
+    assert not _ss_return(ss, railroad, claimed=1481.80, evidence=_review_ss_employers(ss, railroad)).failed
+    # Its RRTA amounts are dropped, so asking for its compensation would loop.
+    unnamed = _ss_w2(3, 1000, 0)
+    unnamed["form_type"] = "Wage and Tax Statement"
+    unnamed["key_boxes"].update(ss_wages=0)
+    unnamed["source_form"]["employer_ein"] = railroad["source_form"]["employer_ein"]
+    records = (ss, railroad, unnamed)
+    assert not _ss_return(*records, claimed=1481.80, evidence=_review_ss_employers(*records)).failed
+
+
 def test_a_w2_without_box_4_still_needs_the_employer_review():
     # Under the second employer's EIN, the untaxed W-2's wages lift that
     # employer's cap from $3,100 to $9,300, so all $6,200 counts: $12,400

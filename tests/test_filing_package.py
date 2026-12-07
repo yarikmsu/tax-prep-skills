@@ -1,4 +1,5 @@
 """Tests for agents/lib/filing_package.py — assembly order + checklist (F1)."""
+import dataclasses
 import json
 import subprocess
 import sys
@@ -2326,14 +2327,15 @@ def test_a_separate_return_whose_spouse_itemizes_cannot_take_the_standard_deduct
     ("Wage and Tax Statement", (("wages", 90000), ("rrta_compensation", 90000), ("rrta_tier1_tax_withheld", 5580))),
     # Tier 1 tax left out as unread, as the parse rule says.
     ("W-2", (("wages", 100000), ("rrta_compensation", 100000))),
+    # Only the railroad boxes, under no W-2 name: no box marks it as a W-2.
+    ("Wage and Tax Statement", (("rrta_compensation", 100000), ("rrta_tier1_tax_withheld", 6200))),
 ])
-def test_any_rrta_amount_on_a_w2_asks_for_the_payments_review(form_type, boxes):
+def test_any_rrta_amount_asks_for_the_payments_review(form_type, boxes):
     record = tie_out.LedgerRecord("rr", "documents/rr.pdf", form_type, "Railroad", "primary", boxes, None)
     result = {"meta": {"filing_status": "Single"}, "form_1040": {}}
     assert "input.payments" in material_evidence._required_filing_inputs(result, {}, _LAW_2025, ledger=[record])
-    stray = tie_out.LedgerRecord("int", "documents/int.pdf", "1099-INT", "Bank", "primary",
-                                 (("taxable_interest", 10), ("rrta_compensation", 100)), None)
-    assert "input.payments" not in material_evidence._required_filing_inputs(result, {}, _LAW_2025, ledger=[stray])
+    skipped = dataclasses.replace(record, skipped="duplicate")
+    assert "input.payments" not in material_evidence._required_filing_inputs(result, {}, _LAW_2025, ledger=[skipped])
 
 
 def test_railroad_tax_counts_only_on_an_active_w2():

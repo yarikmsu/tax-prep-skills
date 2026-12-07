@@ -766,9 +766,11 @@ Tier 1 tax only up to the same rate on that employer's reported RRTA
 compensation (the Social Security equivalent base). It caps the two at the
 annual maximum per employer, then subtracts one annual maximum from their sum
 to bound the employee's share. A claim above that bound is refused outright.
-Without the RRTA compensation, Tier 1 tax counts in full toward that refusal
-and as zero toward the claim: a claim that needs any of it needs the
-compensation recorded on each W-2 that reports Tier 1 tax. The total claim must also cover any exact credit supported by the
+Until every W-2 from an employer that withheld Tier 1 tax has its RRTA
+compensation recorded (0 where none is printed), that Tier 1 tax counts in
+full toward that refusal and as zero toward the claim: a claim that needs any
+of it needs those amounts recorded. RRTA amounts on a record not named as a
+W-2 or W-2c are left out, and the refusal names the record. The total claim must also cover any exact credit supported by the
 other spouse's W-2s.
 A scanned W-2 can misread both Box b and Box c, so one employer reads as two.
 For each employee with a positive Social Security credit or railroad bound,

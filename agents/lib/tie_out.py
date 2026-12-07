@@ -2397,18 +2397,31 @@ def _rrta_people(ledger: list[LedgerRecord]) -> set[str]:
             and dict(record.key_boxes).get("rrta_tier1_tax_withheld", 0) > 0}
 
 
+def _reports_rrta(record: LedgerRecord) -> bool:
+    boxes = dict(record.key_boxes)
+    return (record.skipped is None
+            and (boxes.get("rrta_tier1_tax_withheld", 0) > 0 or boxes.get("rrta_compensation", 0) > 0))
+
+
 def has_rrta_amounts(ledger: list[LedgerRecord]) -> bool:
-    """Whether any active W-2 reports RRTA compensation or Tier 1 tax.
+    """Whether any active record reports RRTA compensation or Tier 1 tax.
 
     Broader than `_rrta_people` on purpose. The tie-out ignores RRTA amounts
     on a record not named as a W-2, and a parse leaves an unread Tier 1
     amount out, so either way the helper's credit can be too low. The
     payments review is where that is caught.
     """
-    return any(record.skipped is None and _is_w2(record.form_type, dict(record.key_boxes))
-               and (dict(record.key_boxes).get("rrta_tier1_tax_withheld", 0) > 0
-                    or dict(record.key_boxes).get("rrta_compensation", 0) > 0)
-               for record in ledger)
+    return any(_reports_rrta(record) for record in ledger)
+
+
+def _unnamed_rrta_note(ledger: list[LedgerRecord]) -> str:
+    """Why a refusal left out RRTA amounts the ledger does hold."""
+    documents = [f"#{number}" for number, record in enumerate(ledger, 1)
+                 if _reports_rrta(record) and _w2_form(record.form_type) is None]
+    if not documents:
+        return ""
+    return (f" Documents {', '.join(documents)} report RRTA amounts but are not recorded as a W-2 or W-2c, "
+            "so this check leaves their railroad tax out. If an original is a W-2, record its form type as W-2.")
 
 
 _EMPLOYEE_ROLE = {"primary": "the taxpayer's", "spouse": "the spouse's"}
@@ -2533,8 +2546,8 @@ def _rrta_bound(ledger: list[LedgerRecord], person: str, base: float,
     employer (Topic 608: an employer's own over-withholding is that
     employer's to refund). The bound is their sum less one maximum.
 
-    An unread compensation leaves its employer's Tier 1 tax unknown between
-    zero and the amount withheld. Returns the bound with that Tier 1 taken as
+    An employer's compensation is unread while any of its W-2s lacks one,
+    which leaves its Tier 1 tax unknown between zero and the amount withheld. Returns the bound with that Tier 1 taken as
     withheld, the bound with it taken as zero, the W-2s the bound rests on,
     which a positive bound needs reviewed, and the W-2s whose compensation
     would settle the difference.
@@ -2547,16 +2560,17 @@ def _rrta_bound(ledger: list[LedgerRecord], person: str, base: float,
         if not _is_w2(record.form_type, boxes):
             continue
         # Preserve the ordinary Box 3/4/7 route for known W-2 box signals.
-        # The RRTA categories require a W-2 or W-2c form designation.
+        # The RRTA categories require a W-2 or W-2c form designation; such a
+        # record reports none, and asking for its compensation would loop.
         if _w2_form(record.form_type) is None:
-            boxes.pop("rrta_compensation", None)
             boxes.pop("rrta_tier1_tax_withheld", None)
+            boxes["rrta_compensation"] = 0
         forms.append((record, boxes))
     railroad_eins = {_employer_ein(record) for record, boxes in forms if boxes.get("rrta_tier1_tax_withheld", 0)}
+    # Every W-2 from a Tier 1 employer can hold part of its compensation.
     forms = [(record, boxes) for record, boxes in forms if _ss_wages(boxes) or boxes.get("ss_tax_withheld", 0)
-             or boxes.get("rrta_tier1_tax_withheld", 0)
-             or (boxes.get("rrta_compensation", 0)
-                 and (_employer_ein(record) is None or _employer_ein(record) in railroad_eins))]
+             or boxes.get("rrta_tier1_tax_withheld", 0) or _employer_ein(record) in railroad_eins
+             or (boxes.get("rrta_compensation", 0) and _employer_ein(record) is None)]
     if any(_ss_wages(boxes) == 0 and boxes.get("ss_tax_withheld", 0) > 0 for _, boxes in forms):
         raise ValueError("Review W-2 Boxes 3 and 7 for the reported Social Security withholding.")
     if any(_ss_wages(boxes) and "ss_tax_withheld" not in boxes for _, boxes in forms):
@@ -2571,8 +2585,7 @@ def _rrta_bound(ledger: list[LedgerRecord], person: str, base: float,
             social = min(sum(boxes.get("ss_tax_withheld", 0) for boxes in group),
                          round(rate * min(sum(_ss_wages(boxes) for boxes in group), base), 2))
             tier_1 = sum(boxes.get("rrta_tier1_tax_withheld", 0) for boxes in group)
-            if any(boxes.get("rrta_tier1_tax_withheld", 0) and "rrta_compensation" not in boxes
-                   for boxes in group):
+            if tier_1 and any("rrta_compensation" not in boxes for boxes in group):
                 tier_1 = tier_1 if unread_as_withheld else 0.0
             else:
                 compensation = sum(boxes.get("rrta_compensation", 0) for boxes in group)
@@ -2582,7 +2595,7 @@ def _rrta_bound(ledger: list[LedgerRecord], person: str, base: float,
 
     groups = _employer_groups(forms)
     missing = [record for record, boxes in forms
-               if boxes.get("rrta_tier1_tax_withheld", 0) and "rrta_compensation" not in boxes]
+               if _employer_ein(record) in railroad_eins and "rrta_compensation" not in boxes]
     return bound(groups, True), bound(groups, False), [record for record, _ in forms], missing
 
 
@@ -2663,7 +2676,7 @@ def _excess_ss_checks(ledger: list[LedgerRecord], result: dict, profile: dict,
             if claimed > credit and unverified:
                 raise ValueError(_review_employer_ein(unverified[0]))
             return ["Schedule 3 line 11 disagrees with the excess Social Security withholding "
-                    "supported by each employee's W-2s."]
+                    "supported by each employee's W-2s." + _unnamed_rrta_note(ledger)]
         # OCR can misread both Box b and Box c, splitting one employer in two.
         # Review every W-2 that supplies wages or tax for an employee's
         # positive credit or railroad bound. Even a W-2 with zero Box 4 can
@@ -2680,7 +2693,7 @@ def _excess_ss_checks(ledger: list[LedgerRecord], result: dict, profile: dict,
                 # Ledger figures alone set the bound, and an unread
                 # compensation only lowers it, so no review can lift it.
                 return ["Schedule 3 line 11 exceeds the employer-capped upper bound for Social Security "
-                        "and Tier 1 railroad tax."]
+                        "and Tier 1 railroad tax." + _unnamed_rrta_note(ledger)]
             # A claim within the bound that counts unread Tier 1 as zero needs
             # no compensation; only one above it rests on the unread amount.
             floor = round(credit + sum(lower for _, lower, _, _ in bounds), 2)
@@ -2688,9 +2701,9 @@ def _excess_ss_checks(ledger: list[LedgerRecord], result: dict, profile: dict,
             if missing:
                 documents = ", ".join(f"#{number}" for number, record in enumerate(ledger, 1)
                                       if record.file in missing)
-                raise ValueError(f"Review original W-2 documents {documents} for the RRTA compensation reported "
-                                 "with Tier 1 railroad tax. Record the explicit RRTA amount before claiming "
-                                 "the excess.")
+                raise ValueError(f"Review original W-2 documents {documents} for the RRTA compensation from an "
+                                 "employer that withheld Tier 1 railroad tax. Record the amount printed, or 0 "
+                                 "where none is, before claiming the excess.")
             supporting += [record for found, _, records, _ in bounds if found for record in records]
         sources = employer_sources or {}
         unverified = [record for record in supporting if not _employer_source_reviewed(record, sources)]
