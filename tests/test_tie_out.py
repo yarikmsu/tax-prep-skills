@@ -1997,6 +1997,7 @@ def test_a_misread_railroad_employer_needs_every_w2_reviewed():
     second = _ss_w2(2, 100000, 6200, payer="N0rthw1nd United States")
     report = _ss_return(first, second, claimed=1482.80)
     assert any(_SS_EMPLOYER_REVIEW in item and "Review original W-2 documents #1, #2" in item
+               and "RRTA compensation and Tier 1 tax" in item
                for item in report.missing_result_targets), report.missing_result_targets
     reviewed = _review_ss_employers(first, second)
     item = reviewed[_SS_EMPLOYER_REVIEW]
@@ -2042,6 +2043,25 @@ def test_a_zero_railroad_bound_needs_no_employer_review():
     assert not any(_SS_EMPLOYER_REVIEW in item for item in report.missing_result_targets)
 
 
+def test_a_claim_the_social_security_w2s_support_needs_no_rrta_compensation():
+    # $6,200 + $6,200 - $10,918.20 = $1,481.80 without any Tier 1 tax, so the
+    # unread compensation behind $100 of Tier 1 tax cannot matter to that
+    # claim. Above it, the claim rests on the unread amount.
+    first = _ss_w2(1, 100000, 6200)
+    second = _ss_w2(2, 100000, 6200)
+    railroad = _ss_w2(3, 10000, 0)
+    railroad["key_boxes"].update(ss_wages=0, rrta_tier1_tax_withheld=100)
+    evidence = _review_ss_employers(first, second, railroad)
+    assert not _ss_return(first, second, railroad, claimed=1481.80, evidence=evidence).failed
+    report = _ss_return(first, second, railroad, claimed=1481.81, evidence=evidence)
+    assert any("Review original W-2 documents #3 for the RRTA compensation" in item
+               for item in report.missing_result_targets), report.missing_result_targets
+    railroad["key_boxes"]["rrta_compensation"] = 10000
+    evidence = _review_ss_employers(first, second, railroad)
+    assert not _ss_return(first, second, railroad, claimed=1581.80, evidence=evidence).failed
+    assert _ss_return(first, second, railroad, claimed=1581.81, evidence=evidence).failed
+
+
 def test_a_w2_without_box_4_still_needs_the_employer_review():
     # Under the second employer's EIN, the untaxed W-2's wages lift that
     # employer's cap from $3,100 to $9,300, so all $6,200 counts: $12,400
@@ -2067,6 +2087,8 @@ def test_an_employer_review_asks_to_reparse_a_w2_without_source_bytes():
     report = _ss_return(first, second, claimed=1481.80, evidence=evidence)
     assert any("Review original W-2 documents #2" in item and "Re-parse documents #2" in item
                for item in report.missing_result_targets), report.missing_result_targets
+    # No W-2 here reports RRTA, so the review does not send the filer to look for it.
+    assert not any("RRTA" in item for item in report.missing_result_targets)
 
 
 def test_a_refusal_keeps_the_forms_the_current_outcome_binds():

@@ -266,7 +266,7 @@ def _required_filing_inputs(result: dict, profile: dict, law: dict | None = None
     or the return's own inputs make the item apply."""
     from agents.lib.return_builder import schedule_2_line_1a
     from agents.lib.tax_law_fetcher import _get_path
-    from agents.lib.tie_out import filing_medicare_wages, has_rrta_tier1_withholding, has_special_rate_gains
+    from agents.lib.tie_out import filing_medicare_wages, has_rrta_amounts, has_special_rate_gains
     from agents.lib.tax_computations import qtp_student_rows
     from agents.lib.yoy_diff import _section_present
     from agents.lib.tax_computations.charitable import substantiated_gifts
@@ -341,13 +341,13 @@ def _required_filing_inputs(result: dict, profile: dict, law: dict | None = None
     # Excess Social Security withholding is part of line 31. The tie-out
     # checks it against W-2 boxes 3, 4 and 7 and bounds a railroad employee's
     # share using reported RRTA compensation. The payment review checks the
-    # combined worksheet.
+    # combined worksheet, so any RRTA amount on a W-2 asks for it.
     other_payment = form.get("line_31_schedule3_part2", 0)
     has_other_payment = _positive(other_payment)
     dated_payments = (result.get("form_2210") or {}).get("payment_table") is not None
     needs_manual_penalty = not dated_payments and positive_lines("line_38_estimated_tax_penalty")
     if (has_other_payment or needs_manual_penalty or flags_set("filed_extension")
-            or has_rrta_tier1_withholding(ledger or [])):
+            or has_rrta_amounts(ledger or [])):
         required["input.payments"] = has_other_payment or needs_manual_penalty
     gifts = substantiated_gifts(result)
     if gifts is None or any(gifts):

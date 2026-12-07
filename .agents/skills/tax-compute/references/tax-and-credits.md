@@ -756,18 +756,19 @@ also creditable) and tell the user the helper's figure would understate it.
 The tie-out compares Boxes 3, 4 and 7 by employee and employer EIN. A
 positive credit needs the EIN recorded on each of that employee's Social
 Security W-2s; a W-2 without one can join one related payer name only for a
-zero-credit check. When an employee's W-2s record Tier 1 RRTA withholding,
-attach the combined worksheet to the payments review, and record the EIN on
-each of that employee's W-2s that reports Social Security wages, either tax,
-or RRTA compensation from a Tier 1 employer.
+zero-credit check. When an employee's W-2s record RRTA compensation or Tier 1
+withholding, attach the combined worksheet to the payments review. For a
+railroad employee, record the EIN on each W-2 that reports Social Security
+wages, either tax, or RRTA compensation.
 For a railroad employee the tie-out counts each employer's Social Security
 tax only up to the rate on that employer's own Box 3 and 7 wages, and its
 Tier 1 tax only up to the same rate on that employer's reported RRTA
 compensation (the Social Security equivalent base). It caps the two at the
 annual maximum per employer, then subtracts one annual maximum from their sum
 to bound the employee's share. A claim above that bound is refused outright.
-A positive bound needs the RRTA compensation recorded on each W-2 that reports
-Tier 1 tax. The total claim must also cover any exact credit supported by the
+Without the RRTA compensation, Tier 1 tax counts in full toward that refusal
+and as zero toward the claim: a claim that needs any of it needs the
+compensation recorded on each W-2 that reports Tier 1 tax. The total claim must also cover any exact credit supported by the
 other spouse's W-2s.
 A scanned W-2 can misread both Box b and Box c, so one employer reads as two.
 For each employee with a positive Social Security credit or railroad bound,
