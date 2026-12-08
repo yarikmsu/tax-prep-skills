@@ -341,7 +341,8 @@ def _required_filing_inputs(result: dict, profile: dict, law: dict | None = None
     # Excess Social Security withholding is part of line 31. The tie-out
     # checks it against W-2 boxes 3, 4 and 7 and bounds a railroad employee's
     # share using reported RRTA compensation. The payment review checks the
-    # combined worksheet, so any RRTA amount on a W-2 asks for it.
+    # combined worksheet, so any RRTA amount on any active record asks for it,
+    # including one the tie-out leaves out because it is not named as a W-2.
     other_payment = form.get("line_31_schedule3_part2", 0)
     has_other_payment = _positive(other_payment)
     dated_payments = (result.get("form_2210") or {}).get("payment_table") is not None

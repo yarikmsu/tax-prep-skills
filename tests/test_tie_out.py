@@ -2083,7 +2083,7 @@ def test_every_w2_from_a_tier_1_employer_needs_its_rrta_compensation():
                for item in report.missing_result_targets), report.missing_result_targets
     second["key_boxes"]["rrta_compensation"] = 50000
     assert not _ss_return(*records, claimed=1481.80, evidence=_review_ss_employers(*records)).failed
-    # A W-2 with no railroad box from that employer records a printed 0.
+    # A W-2 from that employer that prints no RRTA compensation records 0.
     second["key_boxes"]["rrta_compensation"] = 0
     assert _ss_return(*records, claimed=1481.80, evidence=_review_ss_employers(*records)).failed
 
@@ -2105,6 +2105,68 @@ def test_a_refusal_names_rrta_amounts_on_a_record_not_named_as_a_w2():
     unnamed["source_form"]["employer_ein"] = railroad["source_form"]["employer_ein"]
     records = (ss, railroad, unnamed)
     assert not _ss_return(*records, claimed=1481.80, evidence=_review_ss_employers(*records)).failed
+
+
+def test_a_refusal_over_a_compensation_capped_bound_names_the_w2s_to_reread():
+    # RRTA compensation misread as $9,000 caps the $5,580 of Tier 1 tax at
+    # $558: $558 + $6,200 is below $10,918.20, so the bound is zero. Read as
+    # $90,000 the cap is $5,580: $5,580 + $6,200 - $10,918.20 = $861.80.
+    railroad = _ss_w2(1, 100000, 0)
+    railroad["key_boxes"].update(ss_wages=0, rrta_compensation=9000, rrta_tier1_tax_withheld=5580)
+    social = _ss_w2(2, 100000, 6200)
+    evidence = _review_ss_employers(railroad, social)
+    report = _ss_return(railroad, social, claimed=861.80, evidence=evidence)
+    assert any("upper bound" in item and "RRTA compensation recorded on W-2 documents #1 limits" in item
+               for item in report.missing_result_targets), report.missing_result_targets
+    railroad["key_boxes"]["rrta_compensation"] = 90000
+    assert not _ss_return(railroad, social, claimed=861.80, evidence=evidence).failed
+    # A cap that counts all of the Tier 1 tax lowered nothing, so the
+    # refusal does not send the filer to re-read the compensation.
+    report = _ss_return(railroad, social, claimed=861.81, evidence=evidence)
+    assert any("upper bound" in item for item in report.missing_result_targets), report.missing_result_targets
+    assert not any("re-read" in item for item in report.missing_result_targets)
+
+
+def test_an_unread_compensation_that_cannot_move_its_employers_share_is_not_asked_for():
+    # The first employer's Social Security tax is already the $10,918.20
+    # maximum, so its $100 of Tier 1 tax counts for nothing whatever its
+    # compensation. The second employer's $6,200 is unknown between $0 and
+    # $6,200 until its compensation is read: the bound is $6,200, the floor $0.
+    first = _ss_w2(1, 176100, 10918.20)
+    first["key_boxes"].update(rrta_tier1_tax_withheld=100)
+    second = _ss_w2(2, 100000, 0)
+    second["key_boxes"].update(ss_wages=0, rrta_tier1_tax_withheld=6200)
+    evidence = _review_ss_employers(first, second)
+    report = _ss_return(first, second, claimed=6200, evidence=evidence)
+    assert any("Review original W-2 documents #2 for the RRTA compensation" in item
+               for item in report.missing_result_targets), report.missing_result_targets
+    second["key_boxes"]["rrta_compensation"] = 100000
+    assert not _ss_return(first, second, claimed=6200, evidence=evidence).failed
+
+
+def test_refusals_name_railroad_tax_they_could_not_count():
+    first = _ss_w2(1, 100000, 6200)
+    second = _ss_w2(2, 100000, 6200)
+    # A parse leaves an unread Tier 1 amount out, so this W-2 adds nothing.
+    compensation_only = _ss_w2(3, 100000, 0)
+    compensation_only["key_boxes"].update(ss_wages=0, rrta_compensation=100000)
+    records = (first, second, compensation_only)
+    report = _ss_return(*records, claimed=2000, evidence=_review_ss_employers(*records))
+    assert any("disagrees" in item and "W-2 documents #3 report RRTA amounts with no Tier 1 tax" in item
+               for item in report.missing_result_targets), report.missing_result_targets
+    compensation_only["key_boxes"]["rrta_tier1_tax_withheld"] = 0
+    report = _ss_return(*records, claimed=2000, evidence=_review_ss_employers(*records))
+    assert not any("no Tier 1 tax" in item for item in report.missing_result_targets)
+    # Below the primary's $1,481.80, the spouse's railroad claim is refused
+    # before any bound, and the record its bound would leave out is named.
+    railroad = _ss_w2(4, 100000, 0, person="spouse")
+    railroad["key_boxes"].update(ss_wages=0, rrta_compensation=100000, rrta_tier1_tax_withheld=6200)
+    unnamed = _ss_w2(5, 100000, 0, person="spouse")
+    unnamed["form_type"] = "Wage and Tax Statement"
+    unnamed["key_boxes"].update(ss_wages=0, rrta_compensation=100000, rrta_tier1_tax_withheld=6200)
+    report = _ss_return(first, second, railroad, unnamed, claimed=1000)
+    assert any("is less than the other employee's" in item and "Documents #4 report RRTA amounts" in item
+               for item in report.missing_result_targets), report.missing_result_targets
 
 
 def test_a_w2_without_box_4_still_needs_the_employer_review():

@@ -64,12 +64,18 @@ for the correction. Rerun tie-out to capture the updated outcome.
 For railroad employees, transcribe the specifically labeled RRTA compensation
 and Tier 1 tax amounts into `key_boxes.rrta_compensation` and
 `key_boxes.rrta_tier1_tax_withheld`. Use the covered-year W-2's railroad
-reporting box (Box 14 for 2025, Box 14a for 2026). Each category takes the
-amount printed under its own label. A printed zero is numeric `0`. Leave an
-unread or absent amount out and re-read the original before claiming an
-excess. If a W-2c changes either amount, record the effective amounts once
-after reconciling it to the original.
-[2025 IRS W-2 and W-3 instructions](https://www.irs.gov/pub/irs-prior/iw2w3--2025.pdf).
+reporting box: Box 14 for 2025 and Box 14a for 2026; for a later year, the
+covered-year W-2 and W-3 instructions name it. Each category takes the
+amount printed under its own label. Once a W-2 reports either amount, record
+both, as numeric `0` for a printed zero or a label the original does not
+print. Every other W-2 from an employer (Box b EIN) that withheld Tier 1 tax
+records `rrta_compensation` too, `0` when it prints none: the tie-out needs
+each before a claim rests on that employer's Tier 1 tax. Leave only an
+unread amount out, and re-read the original before claiming an excess. If a
+W-2c changes either amount, record the effective amounts once after
+reconciling it to the original.
+[2025 IRS W-2 and W-3 instructions](https://www.irs.gov/pub/irs-prior/iw2w3--2025.pdf) ·
+[current IRS W-2 and W-3 instructions](https://www.irs.gov/instructions/iw2w3) (Box 14a from 2026).
 
 For local manual recovery, inspect the original Box 1 or 2 and confirm its
 owner against the record's `person`. Transcribe only the verified amount or
