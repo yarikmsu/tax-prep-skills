@@ -1,6 +1,7 @@
 """Reviewed federal payments shared by Form 1040 line 26 and Form 2210."""
 
 import math
+import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 
@@ -115,6 +116,49 @@ def _payment_row(raw, index: int, year: int, status: str) -> tuple[str, dict]:
     return ref, item
 
 
+def _check_distinct_remittances(review: dict, rows: list, indices: list[int]) -> None:
+    """Bind each row that could repeat one remittance to its own reviewed IRS posting.
+
+    A balance-due row repeats easily: beside a late estimate it can be the
+    same payment in the other role, and beside a second balance-due row the
+    same payment typed twice. Either way Form 2210 and the amount left to pay
+    count it twice.
+    """
+    remittances = review.get("remittances")
+    where = "federal_review.remittances"
+    if not isinstance(remittances, dict):
+        raise ValueError(f"{where} needs one separately reviewed IRS posting for each balance-due row "
+                         "and each estimate paid after the third installment's due date")
+    sources = set()
+    for index in indices:
+        row = rows[index - 1]
+        posting = remittances.get(row["payment_id"])
+        row_label = f"estimated_payments.federal[{index}]"
+        if not isinstance(posting, dict):
+            raise ValueError(f"{where} needs a separately reviewed IRS posting for {row_label}")
+        ref = posting.get("source_ref")
+        # More than four digits in all is refused, so that no IRS confirmation,
+        # account or identity number fits, whether whole or split by hyphens.
+        if (not isinstance(ref, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", ref)
+                or sum(char.isdigit() for char in ref) > 4):
+            raise ValueError(f"{where} needs an opaque local source_ref for {row_label} using only "
+                             "ASCII letters, digits, hyphens or underscores, with at most four digits")
+        source = ref.casefold()
+        if source in sources:
+            raise ValueError(f"{where} reuses an IRS payment source at {row_label}. "
+                             "Reconcile the roles against separate posted remittances")
+        sources.add(source)
+        amount = _money(posting.get("amount"), f"{where} amount for {row_label}")
+        if (amount != row["amount"] or type(posting.get("tax_year")) is not int
+                or any(posting.get(field) != row[field] for field in ("tax_year", "kind", "date", "person"))):
+            raise ValueError(f"{where} must match the credited year, payment kind, effective date, "
+                             f"owner and reviewed amount for {row_label}")
+    extra = len(set(remittances) - {rows[index - 1]["payment_id"] for index in indices})
+    if extra:
+        raise ValueError(f"{where} has entries for rows that need none ({extra} in all). Keep only "
+                         "balance-due rows and estimates paid after the third installment's due date")
+
+
 def reviewed_payments(result: dict, profile: dict, filing_status: str | None = None) -> FederalPayments | None:
     """Reconcile posted estimates against an independent count/total and carry-in."""
     payments = _object(profile.get("estimated_payments") or {}, "estimated_payments")
@@ -153,10 +197,9 @@ def reviewed_payments(result: dict, profile: dict, filing_status: str | None = N
 
     parsed = []
     refs = set()
-    has_late_estimate = False
-    balance_count = 0
-    unconfirmed_balance: list[int] = []
-    third_due = next_business_day(date(year, 9, 15))
+    late_estimates: list[int] = []
+    balance_rows: list[int] = []
+    third_due = next_business_day(date(year, 9, 15)).isoformat()
     for index, raw in enumerate(rows, 1):
         ref, item = _payment_row(raw, index, year, status)
         if ref in refs:
@@ -168,18 +211,19 @@ def reviewed_payments(result: dict, profile: dict, filing_status: str | None = N
         # or a late April 16 one beside April 15, was one remittance typed
         # twice a day apart. An earlier installment is months from any
         # balance-due date.
-        if item["kind"] == "estimate" and date.fromisoformat(item["date"]) > third_due:
-            has_late_estimate = True
+        if item["kind"] == "estimate" and item["date"] > third_due:
+            late_estimates.append(index)
         if item["kind"] == "balance_due":
-            balance_count += 1
-            if raw.get("distinct_payment_confirmed") is not True:
-                unconfirmed_balance.append(index)
-    if unconfirmed_balance and (balance_count > 1 or has_late_estimate):
-        reason = ("Two or more balance-due payments are recorded" if balance_count > 1 else
+            balance_rows.append(index)
+    unconfirmed_balance = [index for index in balance_rows if rows[index - 1].get("distinct_payment_confirmed") is not True]
+    if unconfirmed_balance and (len(balance_rows) > 1 or late_estimates):
+        reason = ("Two or more balance-due payments are recorded" if len(balance_rows) > 1 else
                   "A balance-due payment is recorded beside an estimate paid after the third installment's due date")
         rows_named = ", ".join(f"estimated_payments.federal[{index}]" for index in unconfirmed_balance)
         raise ValueError(f"{reason}. Confirm each is a separate remittance and set distinct_payment_confirmed "
                          f"on every balance-due row ({rows_named})")
+    if balance_rows and (len(balance_rows) > 1 or late_estimates):
+        _check_distinct_remittances(review, rows, sorted(balance_rows + late_estimates))
     _check_extension_not_an_estimate(result, rows, parsed, year)
     if not math.isfinite(sum(row["amount"] for row in parsed)):
         raise ValueError("Federal payment records exceed the finite range for a total")

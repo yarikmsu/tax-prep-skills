@@ -825,8 +825,9 @@ return), `date` (effective ISO date), `person` (`primary`, `spouse` or `joint`),
   2210 timing and the remaining remittance in the filing checklist. If there
   are multiple balance-due rows, or an estimate is dated after the third
   installment's due date (September 15, or the next business day), confirm
-  each balance-due row represents a separate remittance and set
-  `distinct_payment_confirmed: true` on every balance-due row.
+  each balance-due row represents a separate remittance, set
+  `distinct_payment_confirmed: true` on every balance-due row, and record
+  the postings in `federal_review.remittances` as described below.
   Record the reviewed federal extension payment in
   `form_1040.schedule_3_line_10_extension_payment` and include it in
   Form 1040 line 31. If line 31 includes payments besides excess Social
@@ -851,6 +852,25 @@ Save `estimated_payments.federal_review` with `tax_year`, `confirmed: true`,
 estimates. A legacy line 26 amount or an undated list needs source review.
 With a documented zero estimate total, record count and total zero. A carry-in
 requires review even for a taxpayer who made no estimates.
+
+When two or more balance-due payments are recorded, or one is recorded
+alongside an estimate dated after the third installment's due date, add a
+`remittances` object to `federal_review`. Key it by `payment_id` and include
+every balance-due row and every such estimate, and nothing else.
+For each entry, independently verify its `kind` and credited `tax_year` against
+the IRS posting, then record the reviewed effective `date`, `person`, and
+`amount` attributable to this return. Assign a unique opaque local `source_ref`
+to each posted transaction in private workpapers. Use only ASCII letters,
+digits, hyphens, or underscores, with at most four digits in all, so that no
+IRS confirmation, account or identity number can be recorded. Use the same
+reference for all copies of a transaction.
+The check treats upper- and lowercase references as equivalent. It catches a
+reference used twice; it cannot tell whether the postings were reviewed.
+If IRS history shows a remittance belongs to the next tax year's estimated
+payments, remove its rows from this return's payment list and remove their
+entries from `remittances`. Remove the `remittances` object once neither case
+applies. Reconcile `estimate_count`, `estimate_total`, and
+`flags.has_estimated_payments` to the corrected list for this return year.
 
 Save the reviewed Form 2210 inputs in `estimated_payments.federal_2210` and rerun
 `sh agents/lib/run.sh -m agents.lib.return_builder`. Include `method` as

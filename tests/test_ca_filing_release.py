@@ -237,6 +237,44 @@ def test_early_payment_near_a_posted_estimate_blocks_release(workspace):
     _assert_refused(workspace, "the tie_out gate recorded")
 
 
+def test_one_source_entered_as_an_estimate_and_balance_due_blocks_release(workspace):
+    release.add_second_w2_and_estimate(workspace)
+    release.write_w2(workspace / "documents" / "w2-two.pdf", 57000, 7000, 4700)
+    profile_path = workspace / "taxpayer_profile.json"
+    profile = release.read_json(profile_path)
+    payments = profile["estimated_payments"]
+    estimate = payments["federal"][0]
+    estimate.update(date="2026-04-15", late_credit_confirmed=True, distinct_payment_confirmed=True)
+    balance = dict(estimate, payment_id="balance-confirmation", kind="balance_due")
+    payments["federal"].append(balance)
+    reviewed = payments["federal_review"]["remittances"] = {
+        row["payment_id"]: {"source_ref": source_ref,
+                            **{key: row[key] for key in ("kind", "tax_year", "date", "amount", "person")}}
+        for row, source_ref in ((estimate, "posted-estimate-source"), (balance, "posted-balance-source"))
+    }
+    release.write_json(profile_path, profile)
+    release.compute(workspace)
+
+    reviewed["balance-confirmation"]["source_ref"] = "posted-estimate-source"
+    release.write_json(profile_path, profile)
+    for module, args in (("return_builder", ("--check",)), ("tie_out", ("--json",))):
+        output = release.run(workspace, module, *args, expected=2)
+        assert "federal_review.remittances" in output
+        assert "posted-estimate-source" not in output
+    _assert_refused(workspace, "the tie_out gate recorded")
+
+    reviewed["balance-confirmation"]["source_ref"] = "posted-balance-source"
+    release.write_json(profile_path, profile)
+    release.compute(workspace)
+    result = release.read_json(workspace / "result.json")
+    assert result["form_1040"]["line_26_estimated_payments"] == 600
+    assert result["form_2210"]["balance_due_paid"] == 600
+    assert "posted-" not in json.dumps(result["form_2210"])
+    package = _assert_ready(workspace)
+    assert any("$662.00 of Form 1040 line 37 remains" in item for item in package["attachment_checklist"])
+    assert "posted-" not in json.dumps(package)
+
+
 def test_multiple_balance_due_payments_block_release_until_verified(workspace):
     release.add_second_w2_and_estimate(workspace)
     release.write_w2(workspace / "documents" / "w2-two.pdf", 57000, 7000, 4700)
@@ -262,6 +300,16 @@ def test_multiple_balance_due_payments_block_release_until_verified(workspace):
 
     for row in rows:
         row["distinct_payment_confirmed"] = True
+    release.write_json(profile_path, profile)
+    for module, args in (("return_builder", ("--check",)), ("tie_out", ("--json",))):
+        assert "federal_review.remittances" in release.run(workspace, module, *args, expected=2)
+    _assert_refused(workspace, "the tie_out gate recorded")
+
+    profile["estimated_payments"]["federal_review"]["remittances"] = {
+        row["payment_id"]: {"source_ref": f"posted-balance-{index}",
+                            **{key: row[key] for key in ("kind", "tax_year", "date", "amount", "person")}}
+        for index, row in enumerate(rows, 1)
+    }
     release.write_json(profile_path, profile)
     release.compute(workspace)
     assert release.read_json(workspace / "result.json")["form_2210"]["balance_due_paid"] == 1200.01
