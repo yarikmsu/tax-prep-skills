@@ -301,6 +301,16 @@ def test_multiple_balance_due_payments_block_release_until_verified(workspace):
     for row in rows:
         row["distinct_payment_confirmed"] = True
     release.write_json(profile_path, profile)
+    for module, args in (("return_builder", ("--check",)), ("tie_out", ("--json",))):
+        assert "federal_review.remittances" in release.run(workspace, module, *args, expected=2)
+    _assert_refused(workspace, "the tie_out gate recorded")
+
+    profile["estimated_payments"]["federal_review"]["remittances"] = {
+        row["payment_id"]: {"source_ref": f"posted-balance-{index}",
+                            **{key: row[key] for key in ("kind", "tax_year", "date", "amount", "person")}}
+        for index, row in enumerate(rows, 1)
+    }
+    release.write_json(profile_path, profile)
     release.compute(workspace)
     assert release.read_json(workspace / "result.json")["form_2210"]["balance_due_paid"] == 1200.01
     _assert_ready(workspace)

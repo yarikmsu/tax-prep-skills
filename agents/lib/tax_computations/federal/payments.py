@@ -116,11 +116,17 @@ def _payment_row(raw, index: int, year: int, status: str) -> tuple[str, dict]:
     return ref, item
 
 
-def _check_mixed_remittances(review: dict, rows: list, indices: list[int]) -> None:
-    """Bind both payment roles to separately reviewed IRS postings."""
+def _check_distinct_remittances(review: dict, rows: list, indices: list[int]) -> None:
+    """Bind each row that could repeat one remittance to its own reviewed IRS posting.
+
+    A balance-due row repeats easily: beside a late estimate it can be the
+    same payment in the other role, and beside a second balance-due row the
+    same payment typed twice. Either way Form 2210 and the amount left to pay
+    count it twice.
+    """
     remittances = review.get("remittances")
     where = "federal_review.remittances"
-    if not isinstance(remittances, dict) or len(remittances) != len(indices):
+    if not isinstance(remittances, dict):
         raise ValueError(f"{where} needs one separately reviewed IRS posting for each balance-due row "
                          "and each estimate paid after the third installment's due date")
     sources = set()
@@ -131,9 +137,12 @@ def _check_mixed_remittances(review: dict, rows: list, indices: list[int]) -> No
         if not isinstance(posting, dict):
             raise ValueError(f"{where} needs a separately reviewed IRS posting for {row_label}")
         ref = posting.get("source_ref")
-        if not isinstance(ref, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", ref):
+        # More than four digits in all is refused, so that no IRS confirmation,
+        # account or identity number fits, whether whole or split by hyphens.
+        if (not isinstance(ref, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", ref)
+                or sum(char.isdigit() for char in ref) > 4):
             raise ValueError(f"{where} needs an opaque local source_ref for {row_label} using only "
-                             "ASCII letters, digits, hyphens or underscores")
+                             "ASCII letters, digits, hyphens or underscores, with at most four digits")
         source = ref.casefold()
         if source in sources:
             raise ValueError(f"{where} reuses an IRS payment source at {row_label}. "
@@ -144,6 +153,10 @@ def _check_mixed_remittances(review: dict, rows: list, indices: list[int]) -> No
                 or any(posting.get(field) != row[field] for field in ("tax_year", "kind", "date", "person"))):
             raise ValueError(f"{where} must match the credited year, payment kind, effective date, "
                              f"owner and reviewed amount for {row_label}")
+    extra = len(set(remittances) - {rows[index - 1]["payment_id"] for index in indices})
+    if extra:
+        raise ValueError(f"{where} has entries for rows that need none ({extra} in all). Keep only "
+                         "balance-due rows and estimates paid after the third installment's due date")
 
 
 def reviewed_payments(result: dict, profile: dict, filing_status: str | None = None) -> FederalPayments | None:
@@ -209,8 +222,8 @@ def reviewed_payments(result: dict, profile: dict, filing_status: str | None = N
         rows_named = ", ".join(f"estimated_payments.federal[{index}]" for index in unconfirmed_balance)
         raise ValueError(f"{reason}. Confirm each is a separate remittance and set distinct_payment_confirmed "
                          f"on every balance-due row ({rows_named})")
-    if balance_rows and late_estimates:
-        _check_mixed_remittances(review, rows, sorted(balance_rows + late_estimates))
+    if balance_rows and (len(balance_rows) > 1 or late_estimates):
+        _check_distinct_remittances(review, rows, sorted(balance_rows + late_estimates))
     _check_extension_not_an_estimate(result, rows, parsed, year)
     if not math.isfinite(sum(row["amount"] for row in parsed)):
         raise ValueError("Federal payment records exceed the finite range for a total")

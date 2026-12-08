@@ -2222,6 +2222,8 @@ def test_balance_due_matching_estimate_requires_separate_remittances(tmp_path, c
     ("source_ref", "POSTED-JOINT-BALANCE"),  # The same source under a second row ID and role.
     ("source_ref", "posted-joint-balance\u200b"),
     ("source_ref", " "),
+    ("source_ref", "000-00-0000"),  # An identity number's shape.
+    ("source_ref", "eft-27041234"),  # A confirmation number inside a label.
     ("kind", "balance_due"),
     ("tax_year", 2027),  # A next-year installment does not belong on this return.
     ("date", "2027-04-14"),
@@ -2301,11 +2303,14 @@ def test_estimates_near_balance_due_payments_require_separate_remittances(tmp_pa
             reviewed_payments(result, profile)
     near_match["distinct_payment_confirmed"] = True
     later["distinct_payment_confirmed"] = True
-    if needs_confirmation:
-        profile["estimated_payments"]["federal_review"]["remittances"] = {
-            row["payment_id"]: _reviewed_remittance(row, f"posted-source-{index}")
-            for index, row in enumerate((near_match, estimate, later), 1)
-        }
+    # Two balance-due rows need their postings even beside an early estimate.
+    with pytest.raises(ValueError, match="federal_review.remittances"):
+        reviewed_payments(result, profile)
+    posted = (near_match, estimate, later) if needs_confirmation else (near_match, later)
+    profile["estimated_payments"]["federal_review"]["remittances"] = {
+        row["payment_id"]: _reviewed_remittance(row, f"posted-source-{index}")
+        for index, row in enumerate(posted, 1)
+    }
     reviewed = reviewed_payments(result, profile)
     assert reviewed.line_26 == 500 and len(reviewed.rows) == 3
 
@@ -2382,6 +2387,20 @@ def test_multiple_balance_due_payments_without_estimates_require_separate_remitt
                                          r"\(estimated_payments\.federal\[2\]\)"):
         reviewed_payments(result, profile)
     second["distinct_payment_confirmed"] = True
+    with pytest.raises(ValueError, match=r"federal_review\.remittances needs one separately reviewed"):
+        reviewed_payments(result, profile)
+    # One payment typed twice: Form 2210 would count it twice as paid.
+    remittances = profile["estimated_payments"]["federal_review"]["remittances"] = {
+        "early-payment": _reviewed_remittance(first, "posted-balance"),
+        "next-payment": _reviewed_remittance(second, "Posted-Balance"),
+    }
+    with pytest.raises(ValueError, match="reuses an IRS payment source at estimated_payments.federal\\[2\\]"):
+        reviewed_payments(result, profile)
+    remittances["next-payment"]["source_ref"] = "posted-second-balance"
+    remittances["removed-row"] = _reviewed_remittance(second, "posted-removed")
+    with pytest.raises(ValueError, match=r"entries for rows that need none \(1 in all\)"):
+        reviewed_payments(result, profile)
+    del remittances["removed-row"]
     reviewed = reviewed_payments(result, profile)
     assert reviewed.line_26 == 0
     assert [row["amount"] for row in reviewed.rows] == [600, 600.01]
