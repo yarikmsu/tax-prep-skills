@@ -749,33 +749,47 @@ payment auditable for `/tax-generate` and `/tax-verify` instead of silently
 folding into the total). It is INSIDE line 31, never beside it: line 33 adds
 line 31 and not the two, and `return_builder` refuses an excess larger than the
 Part II total it belongs to. **Railroad
-employees (Tier 1 RRTA, W-2 box 14):** the helper models SS tax only — when
+employees (Tier 1 RRTA):** the helper models SS tax only — when
 any employer withheld Tier 1 RRTA, compute Schedule 3 line 11 by hand per
 Topic 608 (excess tier 1 RRTA, and combined SS + tier 1 over the base, are
 also creditable) and tell the user the helper's figure would understate it.
 The tie-out compares Boxes 3, 4 and 7 by employee and employer EIN. A
 positive credit needs the EIN recorded on each of that employee's Social
 Security W-2s; a W-2 without one can join one related payer name only for a
-zero-credit check. When an employee's W-2s record Tier 1 RRTA withholding,
-attach the combined worksheet to the payments review, and record the EIN on
-each of that employee's W-2s that reports Social Security wages or either tax.
+zero-credit check. When an employee's W-2s record RRTA compensation or Tier 1
+withholding, attach the combined worksheet to the payments review. For a
+railroad employee, record the EIN on each W-2 that reports Social Security
+wages, either tax, or RRTA compensation.
 For a railroad employee the tie-out counts each employer's Social Security
-tax only up to the rate on that employer's own Box 3 and 7 wages, adds its
-Tier 1 tax, caps the two at the annual maximum, then subtracts one annual
-maximum from their sum to bound the employee's share. The total claim must
-also cover any exact credit supported by the other spouse's W-2s.
+tax only up to the rate on that employer's own Box 3 and 7 wages, and its
+Tier 1 tax only up to the same rate on that employer's reported RRTA
+compensation (the Social Security equivalent base). It caps the two at the
+annual maximum per employer, then subtracts one annual maximum from their sum
+to bound the employee's share. A claim above that bound is refused outright;
+the refusal names the W-2s whose recorded RRTA compensation limited the Tier
+1 tax counted, so a misread amount can be re-read.
+Until every W-2 from an employer that withheld Tier 1 tax has its RRTA
+compensation recorded (0 where none is printed), that Tier 1 tax counts in
+full toward that refusal and as zero toward the claim: a claim that needs any
+of it needs those amounts recorded, and the tie-out names the W-2s of each
+employer whose share they could change. RRTA amounts on a record not named as
+a W-2 or W-2c are left out, and a refusal of the claim names the record, as
+it does a W-2 with RRTA amounts and no Tier 1 tax recorded. The total claim
+must also cover any exact credit supported by the other spouse's W-2s.
 A scanned W-2 can misread both Box b and Box c, so one employer reads as two.
 For each employee with a positive Social Security credit or railroad bound,
-re-read the EIN in Box b and the employer name in Box c on every original W-2
-the tie-out names. Correct any errors in the source records, rebuild the
-ledger and recompute. When the original forms support distinct employers,
-record `input.excess_ss_employers` as `reviewed` with the current
+re-read the EIN in Box b, the employer name in Box c, and the RRTA
+compensation and Tier 1 tax where reported on every original W-2 the tie-out
+names. This includes a W-2 whose RRTA compensation supports its employer's cap
+even when it reports no Tier 1 tax. Correct any errors in the source records,
+rebuild the ledger and recompute. When the original forms support distinct
+employers, record `input.excess_ss_employers` as `reviewed` with the current
 `parse_ledger.json` and each named W-2, and include every W-2 the refusal says
 to keep. A W-2 the refusal says to re-parse has no source bytes for the
 outcome to bind. If the corrected return has no Schedule 3 line 11 credit and
 the tie-out clears the employer check, replace a stale outcome with
 `not_applicable`, binding the corrected ledger and the W-2s reviewed.
-[IRS Topic 608](https://www.irs.gov/taxtopics/tc608)
+[IRS Topic 608](https://www.irs.gov/taxtopics/tc608) · [RRB taxable Tier I compensation](https://www.rrb.gov/RERI_Chapter_5_Compensation_Tax_and_Benefit_Relationships)
 
 ### Step 9.5: Estimated-Tax Penalty (Form 2210 → line 38)
 

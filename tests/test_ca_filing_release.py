@@ -699,6 +699,66 @@ def test_one_railroad_employers_overwithholding_cannot_support_filing(workspace)
     _assert_refused(workspace, "the tie_out gate recorded")
 
 
+def test_below_maximum_railroad_overwithholding_blocks_release_until_the_credit_is_corrected(workspace):
+    release.add_second_w2_and_estimate(workspace)
+    documents = workspace / "documents"
+    release._document(documents / "w2-one.pdf", "Synthetic Railroad Form W-2", [
+        ("Box b Employer EIN", "12-0000001"), ("Box c Employer name", "Synthetic Railroad"),
+        ("Box 1 Wages", "90,000.00"), ("Box 2 Federal income tax withheld", "16,000.00"),
+        ("Box 14 RRTA compensation", "90,000.00"), ("Box 14 Tier 1 tax", "6,000.00"),
+        ("Box 17 CA income tax withheld", "6,000.00"),
+    ])
+    release._document(documents / "w2-two.pdf", "Synthetic Form W-2", [
+        ("Box b Employer EIN", "12-0000002"), ("Box c Employer name", "Synthetic Freight"),
+        ("Box 1 Wages", "100,000.00"), ("Box 2 Federal income tax withheld", "17,000.00"),
+        ("Box 3 Social Security wages", "100,000.00"), ("Box 4 Social Security tax withheld", "6,200.00"),
+        ("Box 5 Medicare wages", "100,000.00"), ("Box 17 CA income tax withheld", "7,000.00"),
+    ])
+    records = release.parse_sources(workspace)
+    w2s = [record for record in records if record["form_type"] == "W-2"]
+    for record in w2s:
+        boxes = record["boxes"]
+        record["payer"] = boxes["Box c Employer name"]
+        record["source_form"]["employer_ein"] = boxes["Box b Employer EIN"]
+        for label, category in (("Box 14 RRTA compensation", "rrta_compensation"),
+                                ("Box 14 Tier 1 tax", "rrta_tier1_tax_withheld"),
+                                ("Box 4 Social Security tax withheld", "ss_tax_withheld")):
+            if label in boxes:
+                record["key_boxes"][category] = release._amount(boxes, label)
+        parse_records.write_record(workspace, record)
+    release.run(workspace, "parse_records", "--build-ledger")
+    release.run(workspace, "capabilities", "--json")
+    release.prepare_return(workspace, records)
+    release.run(workspace, "material_evidence", "--id", "input.excess_ss_employers",
+                "--label", "Reviewed employer identity and RRTA boxes", "--outcome", "reviewed",
+                "--input", "parse_ledger.json", "--input", w2s[0]["file"], "--input", w2s[1]["file"])
+
+    result_path = workspace / "result.json"
+    result = release.read_json(result_path)
+    # Using the full $6,000 and $6,200 would create an apparent $1,281.80 credit.
+    result["form_1040"].update(schedule_3_line_11_excess_ss=1281.80, line_31_schedule3_part2=1281.80)
+    release.write_json(result_path, result)
+    release.run(workspace, "return_builder")
+    report = release.run(workspace, "tie_out", "--json", expected=2)
+    assert "exceeds the employer-capped upper bound" in report
+    _assert_refused(workspace, "the tie_out gate recorded")
+
+    # The railroad can count $90,000 x 6.2% = $5,580. The allowed credit is
+    # $5,580 + $6,200 - $10,918.20. Correct the claim and rebuild both exports.
+    result["form_1040"].update(schedule_3_line_11_excess_ss=861.80, line_31_schedule3_part2=861.80)
+    release.write_json(result_path, result)
+    release.run(workspace, "return_builder")
+    worksheet = "payments-review.json"
+    release.write_json(workspace / worksheet, {"schedule_3_line_11": 861.80})
+    release.run(workspace, "material_evidence", "--id", "input.payments", "--label", "Payments review",
+                "--outcome", "reviewed", "--input", result_path.name, "--input", "taxpayer_profile.json",
+                "--input", release.LAW, "--input", "parse_ledger.json", "--input", worksheet)
+    release.record_deduction(workspace)
+    release.validate(workspace)
+    assert release.read_json(result_path)["form_1040"]["schedule_3_line_11_excess_ss"] == 861.80
+    _assert_ready(workspace, forms=("form_1040", None, "schedule_d", "california_540"))
+
+
 def test_dropped_excess_social_security_credit_blocks_release(workspace):
     release.add_second_w2_and_estimate(workspace)
     release.compute(workspace)

@@ -353,7 +353,8 @@ Rules:
   informational-only). Copy the scanner's canonical `file`, including subdirectories.
   The builder ignores dot-prefixed entries and blocks refusals even with a skip record.
 - Resolve federal wages and withholding on each W-2 using the
-  [W-2 amount and blank rules](references/form-extraction.md#w-2-extraction). Preserve reported Tier 1 railroad withholding in `rrta_tier1_tax_withheld`.
+  [W-2 amount and blank rules](references/form-extraction.md#w-2-extraction).
+  Preserve the separate amounts reported for `rrta_compensation` and `rrta_tier1_tax_withheld`.
   An unread box stays open and prevents final export, even when all amounts
   that reached the ledger tie out.
 - When another filing-relevant amount is masked or unreadable, name the form,

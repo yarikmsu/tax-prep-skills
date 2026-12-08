@@ -1,4 +1,5 @@
 """Tests for agents/lib/filing_package.py — assembly order + checklist (F1)."""
+import dataclasses
 import json
 import subprocess
 import sys
@@ -1935,7 +1936,8 @@ def test_two_social_security_w2s_for_one_employee_require_the_wage_base():
 
 def test_railroad_tax_source_requires_the_manual_combined_payment_review():
     record = tie_out.LedgerRecord("rrta", "documents/rrta-w2.pdf", "W-2", "Railroad", "primary",
-                                  (("rrta_tier1_tax_withheld", 2000),), None, source_sha256="1" * 64,
+                                  (("rrta_tier1_tax_withheld", 2000), ("rrta_compensation", 33000)), None,
+                                  source_sha256="a" * 64,
                                   source_form={"employer_ein": "12-0000001"})
     result = {"meta": {"filing_status": "Single"}, "form_1040": {}}
     inputs = material_evidence._required_filing_inputs(result, {}, _LAW_2025, ledger=[record])
@@ -1952,7 +1954,8 @@ def test_railroad_tax_source_requires_the_manual_combined_payment_review():
     assert checked([record], 400)
     # A second railroad employer: $12,000 withheld less the $10,918.20 maximum.
     second = tie_out.LedgerRecord("rrta-2", "documents/rrta-w2-2.pdf", "W-2", "Short Line", "primary",
-                                  (("rrta_tier1_tax_withheld", 10000),), None, source_sha256="2" * 64,
+                                  (("rrta_tier1_tax_withheld", 10000), ("rrta_compensation", 162000)), None,
+                                  source_sha256="b" * 64,
                                   source_form={"employer_ein": "12-0000002"})
     assert not checked([record, second], 1081.80)
     assert any("input.excess_ss_employers" in issue for issue in checked([record, second], 1081.80, False))
@@ -2316,6 +2319,23 @@ def test_a_separate_return_whose_spouse_itemizes_cannot_take_the_standard_deduct
               "schedule_a": {"inputs": {"mfs_spouse_itemizes": True}}}
     law = {"federal": {"filing_statuses": {"mfs": {"standard_deduction": 15000}}}}
     assert "spouse itemizes" in material_evidence._deduction_problem(result, {"filing_status": "MFS"}, law, "standard")
+
+
+@pytest.mark.parametrize("form_type,boxes", [
+    # Not named as a W-2: the bound ignores its Tier 1 tax, so the helper's
+    # credit can be too low.
+    ("Wage and Tax Statement", (("wages", 90000), ("rrta_compensation", 90000), ("rrta_tier1_tax_withheld", 5580))),
+    # Tier 1 tax left out as unread, as the parse rule says.
+    ("W-2", (("wages", 100000), ("rrta_compensation", 100000))),
+    # Only the railroad boxes, under no W-2 name: no box marks it as a W-2.
+    ("Wage and Tax Statement", (("rrta_compensation", 100000), ("rrta_tier1_tax_withheld", 6200))),
+])
+def test_any_rrta_amount_asks_for_the_payments_review(form_type, boxes):
+    record = tie_out.LedgerRecord("rr", "documents/rr.pdf", form_type, "Railroad", "primary", boxes, None)
+    result = {"meta": {"filing_status": "Single"}, "form_1040": {}}
+    assert "input.payments" in material_evidence._required_filing_inputs(result, {}, _LAW_2025, ledger=[record])
+    skipped = dataclasses.replace(record, skipped="duplicate")
+    assert "input.payments" not in material_evidence._required_filing_inputs(result, {}, _LAW_2025, ledger=[skipped])
 
 
 def test_railroad_tax_counts_only_on_an_active_w2():
