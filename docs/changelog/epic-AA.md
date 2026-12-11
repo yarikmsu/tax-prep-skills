@@ -5523,3 +5523,26 @@ and #118's backlog edits left to this record.
   and no student identity), AA148 (the attachment checklist), AA149 (a
   disability distribution on a California return), AA150 (New York's IT-201
   line 22) and AA151 (no acknowledged path for unsupported uses).
+
+## AA127 — ambiguous harvest inputs, step 5a (#220)
+
+The harvest planner rejects unknown holdings and lot keys. A purchase with
+no quantity can leave replacement shares unaccounted for, so the planner
+holds the affected lot until the quantity is known. Step 5b remains open.
+
+## AA125 — household education elections, step 2 (#221)
+
+`agents.lib.education_plan` compares combinations of education credits,
+529 allocations and taxable scholarships across students on the same
+return. It reconciles the recorded Form 8863 and federal settlement before
+pricing the household's federal and state outcomes. It leaves unsupported
+comparisons unranked. AA147–AA151 track the separate intake and credit
+issues identified in the first step.
+
+## AA142 — employer review and payment evidence (#222, #225, #226)
+
+The excess Social Security credit requires review of the employers on the
+underlying W-2s, including when both employer name and EIN were misread.
+The railroad credit check limits Tier 1 withholding by employer compensation.
+When payment rows could represent the same remittance, the federal payment
+review now checks distinct IRS postings. The remaining AA142 cases stay open.

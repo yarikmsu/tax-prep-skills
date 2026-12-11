@@ -79,7 +79,7 @@ can over-state a return became AA141.
 **Shipped from the 2026-11-28 extension:** AA141 steps 1-4 (#164-#167), AA122
 step 1 (#168), AA134 step 1 (#169), AA133 (#170) and AA124 steps 1-2 (#171,
 #172), each fixed in review before merge. What review left that can over-state
-a return is AA142, not yet queued.
+a return is tracked under AA142.
 
 **Shipped since:** AA122 step 2 (#174), AA134 step 2 (#175), AA121 (#177),
 AA120 steps 1-2 (#178, #186), AA127 steps 3a, 3b and 4 (#185, #188, #189) and
@@ -87,20 +87,15 @@ AA123 step 1 (#190), AA126 (#191) and AA125 step 1 (#192), each fixed in
 review before merge; what
 their reviews left joined AA142, AA127 step 5 for the harvest, or AA123's entry
 for the family credits. AA143, a line 16 the engine under-states for a filer
-living abroad, and AA144-AA146, what #191's review found in the recompute every
-planning tool shares, and AA147-AA151, what #192's review left in 1099-Q
-intake and the education credits, are filed and not yet queued.
+living abroad, and AA147–AA151, what #192's review left in 1099-Q intake
+and education credits, remain outside the current queue.
 
-**Next for implementation (owner, 2026-11-27; extended 2026-11-28 and
-2026-12-02):** AA127 step 5a;
-AA125 step 2; AA117 steps 1-3; AA118 steps 1-2; AA119 steps 1-4;
-AA135 steps 1-2; AA116 steps 1-2; AA110 steps 1-3; AA111 steps 1-4 — in that
-order, each step a pull request of its own. Their entries name the code, the
-behavior, the tests and when each is done. AA123 step 2 waits on an owner
-action (blocked table); AA110 and AA116 follow the defaults of Q20-Q22 until
-the owner rules (open questions, below the rulings), and AA127 step 4 shipped
-on Q23's. Each tier-1 fix adds its
-AA115 negative case.
+**Next for implementation (2026-12-11 California MFJ review).** Start with
+AA152 and AA153. Extend AA115 to two earners, then use that household for
+AA154 and AA155. Each fix gets its own PR and a failing example that reaches
+final export. Work AA144–AA146 in parallel for year-end decisions. Take AA83
+as the covered-year instructions become available. AA156–AA158 follow the
+filing fixes. AA123 step 2 still waits on the owner's replay.
 
 **Engineering: the original V, W and X queue is complete.** The 2026-10-03
 review of the retired design directory recovered useful, unimplemented extensions;
@@ -125,12 +120,12 @@ Trigger and range behavior is documented in
 
 | When | What | Why |
 |---|---|---|
-| **0. Before 2026-12-31: small, dated planning fixes** | **AA127** step 5a — refuse an unknown `holdings.json` key, and hold a lot whose own purchase states no quantity. **AA84** the day FTB's missing inputs publish. | Q18. Both gaps over-state a harvest decided by December 31 (owner, 2026-12-02). TY2026 filing work cannot be used before that year's documents arrive. AA127 step 2b shipped in #158. AA84 is blocked (blocked table). |
-| **1. Filing quality on every return, before TY2026 documents arrive** | **AA142** — two faults in one W-2 pair, Tier 1 withheld below the maximum and a remittance typed as both kinds, with the investor and itemizer gaps it lists. **AA115** gains one negative case per fix. | AA141 shipped in #164-#167; AA142 is what its review and those of #168-#186 left that can over-state a filed return, not yet written to the queue standard. W-2s arrive by January 31; corrected 1099s often in March. |
+| **0. Year-end planning through 2026-12-31** | **AA144**, **AA145**, **AA146** in order. **AA84** when the remaining FTB inputs are available. | A zero-change scenario can shift a proprietor's AGI before any harvest or conversion. Run these alongside filing work under Q18. |
+| **1. Filing quality for California joint returns** | **AA152** capital losses, **AA153** CA schedules, **AA115** joint fixture, **AA154** QBI, **AA155** broker basis. | All four errors survived final validation on synthetic TY2025 joint returns. Each fix must reject the bad return even after rebuilding and refreshing the gates. |
 | **2. Filing quality: as FTB and the IRS publish** | **AA83** — the TY2026 Form 540. **AA80** — the TY2026 part-year return. **AA48** — the TY2026 Form 8949 boxes. **Y8** — the 2027 §6621 quarters, the 2026 exchange rates and the TY2026 state tables. | AA83 decides whether any CA resident can file a TY2026 return here. AA48 blocks every TY2026 crypto import. AA80 serves fewer filers. Since AA58, Form 2210 leaves a quarter the cache does not hold uncomputed, so Y8 is the reminder to fetch it. The blocked table dates each check. |
-| **3. Filing quality for investors and itemizers** | — | AA122, AA134, AA133, AA124 and AA121 shipped in #168-#177. |
+| **3. Filing quality for proprietors and investors** | **AA156** business expenses and ownership, **AA157** retirement contributions, **AA158** health insurance. **AA142** remaining investor and itemizer cases. | Tie deductions to the right spouse and trade before carrying them into AGI and QBI. |
 | **4. Filing quality: mandatory forms with low reach** | — | AA120 shipped in #178 and #186: a reviewed Form 8962 reaches a final package. `household_employees` (Schedule H), `pfic_taxable_event` (Form 8621), `rental_income` (Schedule E) and `foreign_asset_reporting` (Form 8938) carry no `required_form`; marking one makes its filers draft-only, so each goes with a route of its own. `kiddie_tax`'s Form 8615 belongs on the child's return. |
-| **5. After-tax outcome** | **AA123** step 2 — the federal EIC, after the owner's replay. **AA125** step 2 — the election comparison. | AA123 step 1, California's screened family credits, shipped in #190. AA127 steps 3b and 4 shipped in #188 and #189; step 5a is tier 0, and step 5b, the rest of what their reviews left, is filed and not yet queued. Q16 sets AA123's shape, and AA125's comparison reads AA123's screen. AA126 shipped in #191. AA144-AA146, the shared recompute's errors that its review found, are filed and not yet queued; AA144 moves every planning figure for a Schedule C filer. AA125 step 1, 1099-Q intake, shipped in #192; AA147-AA151 are what its review left. |
+| **5. After-tax outcome** | **AA123** step 2 after the owner's replay. **AA127** step 5b. | The remaining harvest cases concern deferred basis and understated losses. AA147–AA151 cover education follow-ups. |
 | **6. Ease of use** | **AA118** — setup and the support table from one coverage source. **AA117** — one document inventory. **AA119** — one finalization command. **AA135** — evidence-based review. | AA117's Windows path defect blocks every Windows tie-out rather than passing a wrong return. |
 | **7. Parser maintenance and other states** | **AA116** — a committed masking fuzz harness, then only the rules it shows safe. **AA110** — residual identifier layouts. **AA111** — parse cost. **AA79** — TY2026 NY and NC payment forecasts. | AA110 and AA111 measure identifier protection, lost figures and false refusals together. No current user files in New York or North Carolina; AA79 is read the day those instructions publish, since the last 2026 estimate is due 2027-01-15. |
 | **Owner decision; excluded from the current implementation queue** | **Y1** — enable Discussions on the now-public repository, or demote the distribution goal in writing. | The TY2025 window ended 2026-10-15; the next opens in January 2027. |
@@ -206,23 +201,17 @@ Trigger and range behavior is documented in
 
 
 
-- **AA83 (P1, M): Review the TY2026 Form 540 before TY2026 CA returns.** The
-  CA return path is reviewed for TY2025 only, at four gates:
-  `_CA_540_REVIEWED_YEARS` in `agents/lib/tax_computations/state/ca.py` holds
-  2025 for the Form 540 line map ("Form 540 line map has not been reviewed for
-  this tax year"), for Schedule CA, which the tie-out gate rebuilds, and for
-  FTB 5805; `ca_credits.py`'s credit lines accept 2025 alone; and the filing
-  package refuses a checked Form 540 outside that set. Until each is reviewed,
-  no CA resident can finish a TY2026 return here. This was one clause in Y8's
-  plan row. When FTB publishes the 2026 Form 540 booklet
-  ([its year-pinned URL](https://www.ftb.ca.gov/forms/2026/2026-540-booklet.pdf)
-  returned 404 on 2026-10-24) and the year's Schedule CA and FTB 5805
-  instructions, re-read every line AA69's checked builder computes, and every
-  line it leaves manual or refuses, against them before adding 2026, and FTB
-  3514's Step 1 and Worksheet 1, which AA123's family-credit screen reads with
-  no year gate of its own; carry no TY2025 line forward unread. AA80 is the
-  part-year half. Found by the
-  2026-10-24 California-first review of the plan.
+- **AA83 (P1, M): Review the TY2026 Form 540 before TY2026 CA returns.**
+  `agents/lib/tax_computations/state/registry.py` limits the checked
+  resident return to TY2025. Review the Form 540 line map, Schedule CA
+  rebuild, credits, FTB 5805 and filing package together. The FTB's
+  [2026 rate schedules](https://www.ftb.ca.gov/forms/2026/2026-540-tax-rate-schedules.pdf)
+  are available for AA153. Keep the year gate until the 2026 Form 540 booklet,
+  Schedule CA, Schedule P and FTB 5805 instructions have been verified.
+  Check each computed, manual and unsupported line against those sources.
+  Verify FTB 3514 Step 1 and Worksheet 1 for AA123's family-credit screen.
+  Require an AA115 joint return with independent TY2026 totals before
+  enabling the year. AA80 covers part-year returns.
 
 - **AA84 (P1, S): Review TY2026 for CA tax in Roth and scenario planning.**
   `_REVIEWED_YEARS` in `agents/lib/tax_computations/state/planning.py` holds
@@ -416,6 +405,27 @@ Trigger and range behavior is documented in
   gains (AA122), a Tax Table return (AA121, no scenario reaches it yet), and TY2026
   after AA83. Each new tier-1 fix adds its negative case. The tests stay runnable
   without model credentials (Q2). Found by the 2026-11-18 external review.
+
+  **Next, a California MFJ release test.** In `evals/ca_filing_2025.py`
+  the two W-2s both belong to the primary filer and the status is Single.
+  Keep that case. Add two distinct employees with unequal Social Security
+  wages, separate withholding, joint filing status and the applicable CA
+  schedule. Use independently worked federal and CA totals in
+  `tests/test_ca_filing_release.py`. Run from synthetic source documents
+  through the filing receipt and both PDFs. For each defect, change one
+  input, refresh dependent totals and evidence, require refusal at final
+  export, then correct the input and require both outputs to succeed.
+
+  Extend that fixture in stages as each path lands.
+
+  | Household variation | What must reconcile |
+  |---|---|
+  | Two employees, then a wage earner and a proprietor | W-2 boxes 1, 2, 3, 5 and 17 by person, federal and state withholding, both CA exemptions |
+  | Two employees with one side business, then two proprietors | Overlapping NEC/K payments counted once, separate Schedule SE calculations, joint Form 8959 and QBI |
+  | Brokerage, dividends and interest | Basis, holding period, qualified dividends, Treasury and municipal interest adjustments |
+  | Employee stock and prior losses | W-2 compensation, supplemental basis, wash sales and loss carryovers |
+  | High income and itemized deductions | NIIT, Additional Medicare Tax, AMT, mortgage interest, property tax, SALT and gifts |
+  | HSA, estimates and prior-year credit | CA conformity adjustments, payment ownership and timing, Form 2210 and FTB 5805 |
 
 - **AA116 (P2, M): Stop the cross-cell false mask without unmasking identifiers.**
   The local recovery path shipped in #134: a masked or unreadable filing field is
@@ -875,95 +885,6 @@ Trigger and range behavior is documented in
   2024-40](https://www.irs.gov/pub/irs-drop/rp-24-40.pdf) · [FTB 3514
   instructions, 2025](https://www.ftb.ca.gov/forms/2025/2025-3514-booklet.html)
 
-- **AA125 (P3, L): Compare eligible elections on the full return.** The summed
-  "Total potential savings" line left the tax-compute optimization report in
-  #130; federal standard versus itemized is chosen jointly in
-  `compute_schedule_a`, and California's election is Q7's. What remains is the
-  education allocation. Step 1 (#192) put Pub 970 chapter 7's worksheet in the
-  engine and ties the credit a return claims to it, but nothing prices one
-  allocation against another: `compute_scenario` still takes no credit but the
-  CTC. Priced one at a time, the pieces over-state: two LLC-only students at
-  $6,000 each give $2,400 summed and $2,000 together (the $10,000 per-return cap), and an AOTC on
-  $4,000 at joint MAGI $165,000 is $1,875 at the baseline MAGI but $1,625 once
-  the $2,000 of 529 earnings that allocation makes taxable is in MAGI.
-  California has no education credit: the one education entry in the 2025
-  Form 540 Credit Chart, College Access Tax (code 235), is for contributions to
-  a fund. Its effect is through income, since taxable 529 earnings and any
-  scholarship included to free expenses reach CA AGI through federal AGI, and
-  through its non-conformity for some 529 uses. Two steps, each one pull
-  request.
-  **Step 1 shipped in #192.** `compute_qtp_coordination` works each student's
-  worksheet from Form 1099-Q boxes 1, 2, 3 and 7, and `credit_on_return` says
-  whether this return claims the credit the allocation serves. The tie-out
-  matches each distribution to one 1099-Q ledger record by `doc_id`, recomputes
-  Form 8863's tentative credits and line 29 from `form_8863.students`, and
-  refuses an allocation the credit cannot use (a separate return, past the
-  phase-out, the LLC's $10,000 across the return). Form 5329's review follows
-  taxable earnings on this return; California's FTB 3805P flag, distributions
-  above the gross expenses with earnings here. What it left is AA147-AA151.
-  **Step 2 (M), the household comparison.** A new
-  `agents/lib/education_plan.py`, listed in `preflight.SKILL_MODULES`; its file
-  adds a case to `tests/test_secure_fs.py`'s `engine_files()` parametrization,
-  so refresh that MEASURED COSTS row in `.claude/hooks/skill-invariants.sh` and run from `tax-and-credits.md`'s education step. It reads Step 1's
-  `form_8863.students` and prices a closed candidate set per student: no
-  credit; the AOTC on up to $4,000, or the LLC from the $10,000 per-return
-  pool, with the 529 taking the rest; and, where a scholarship may by its terms
-  pay nonqualified expenses, including just enough of it to bring the AOTC
-  expenses to $4,000 (Pub 970 chapter 2 Example 3). Each household candidate,
-  the product across students, is one change to the baseline: its income
-  change (taxable earnings and included scholarship, less the recorded
-  allocation's) is priced by `scenario.build_report` as an `other_income`
-  delta, which re-prices Schedule A, taxable Social Security and the state
-  through `price_state_points`, and its credits by `compute_education_credits`
-  at the candidate's MAGI (`form_8863.magi` plus the change) and Credit Limit
-  Worksheet amount, layered outside the keystone as `roth_ladder` layers NIIT.
-  Per candidate it shows federal tax, the refundable AOTC (line 29), CA tax and
-  the settlement, ranked by federal plus state settlement, with no total across
-  candidates; the recorded allocation must reproduce `form_8863`'s credits to
-  the cent or it refuses. It writes `scenarios/<name>.json` through
-  `scenario.save_scenario` and never edits `result.json`; the chosen candidate
-  is recorded through Step 1 and the return recomputed. It prints candidates
-  unranked, naming the reason, when a cost it cannot price differs between
-  them: a 1099-Q or scholarship whose recipient files another return, or a
-  row whose `credit_on_return` is false, since that return's tax is left out
-  (Pub 970 chapter 7 Example 2); a state effect
-  `price_state_points` does not model, unless the cache declares `state.type`
-  `none`; an EIC or California EITC the return claims, or where
-  `may_qualify_for_eic` is not false (null included) (chapter 2 Example 5 moves the EIC; AA123 replaces the flag); a child
-  tax credit limited by tax at any candidate, as Schedule 8812 takes the
-  education credits first; a positive line 38; modified AGI above the fetched
-  `federal.niit.threshold`; Step 1's over-distribution; and any year but TY2025
-  (TY2026 requires a work-valid SSN, Pub 970 What's New, which
-  `compute_education_credits` does not check). Tests
-  (`tests/test_education_plan.py`; TY2025 brackets and the 2025 CA Tax Table
-  rows named): Bill, chapter 2 Examples 2-3 (AGI $39,250, a $5,600 scholarship
-  usable for any expense), where including $4,000 improves the federal
-  settlement by $2,020.00 (the publication's $2,585 less $565), CA tax rises
-  $160 ($704 to $864), and the household gains $1,860, ranked first; a single
-  student who is the 1099-Q recipient, wages $39,250 and Example 1's figures,
-  where the AOTC candidate has $734.91 of taxable earnings against $17.92,
-  federal tax $2,669.69 against $2,583.65 and a $2,500 AOTC ($1,000
-  refundable), so federal is $2,413.96 better and CA $28 worse ($708 to $736);
-  a joint return at MAGI $165,000 with a $20,000 distribution of which $10,000
-  is earnings, where $4,000 to the AOTC makes $2,000 taxable and the credit is
-  $1,625 (ratio 0.65), federal tax rises $440 at 22% and CA $186.00 at 9.3%,
-  household $999.00; two LLC students at $6,000 price $2,000, and a candidate
-  giving one student both credits, or more than its adjusted expenses across
-  the credit and the 529, is refused; and Example 2's family, the student the
-  recipient on another return, is not ranked. Done when each refusal and the
-  joint MAGI turn a test red when reverted, `capabilities.py`'s
-  `education_credits` note drops "the scholarship-election optimization is not
-  modeled", and `docs/contributing/skill-catalog.md` lists the module. Found by
-  the 2026-11-18 external review. [IRS Publication 970,
-  TY2025](https://www.irs.gov/pub/irs-prior/p970--2025.pdf) · [FTB 2025
-  Personal Income Tax Booklet, Credit
-  Chart](https://www.ftb.ca.gov/forms/2025/2025-540-booklet.pdf) · [FTB 2025
-  Schedule CA (540)
-  instructions](https://www.ftb.ca.gov/forms/2025/2025-540-ca-instructions.html)
-  · [FTB 3805P instructions,
-  2025](https://www.ftb.ca.gov/forms/2025/2025-3805p-instructions.html) · [FTB
-  2025 Tax Table](https://www.ftb.ca.gov/forms/2025/2025-540-taxtable.pdf)
-
 - **AA127 (P1, M): Require transaction coverage for harvest recommendations.**
   Step 1 shipped in #128: no lot clears §1091 until a `transaction_coverage`
   statement covers the whole file. Step 2 shipped in #146: a purchase of another
@@ -993,23 +914,9 @@ Trigger and range behavior is documented in
   sales, is priced, and a figure is used only when lowest in both terms; a
   split of alike shares no finite set of orders covers holds the sale with its
   reason.
-  **Step 5, what the reviews of #188 and #189 left.** Two pull requests in
-  `agents/lib/loss_harvest.py` and `tests/test_loss_harvest.py`. Step 5a (tier
-  0, owner 2026-12-02) is (a) and (b), which over-state the harvest, AGENTS.md
-  §4's hard-error direction. Step 5b (not yet queued) is (c) and (d), which
-  misattribute a deferred loss, and (e) and (f), which under-state.
-  (a) A misspelled top-level `holdings.json` key is ignored: `_planned_sales`
-  reads `planned_sales` alone. In the holdings of
-  `test_an_unsold_lots_own_purchase_replaces_an_older_lot`, `planned_sales`
-  ["OLD"] harvests $0; `planned_sale` ["OLD"] prices OLD and NEW, $1,010
-  harvested and $283.81 saved. Refuse a top-level key the scanner does not
-  read. (b) A purchase with no quantity, alone at a lot's key (ticker, date,
-  account), is taken to be exactly that lot. A 10-share VTI lot bought
-  2026-11-20 in account B with a $1,000 loss, beside a listed buy that day in
-  that account with no quantity, is clear and allows $1,000; the same buy at 20
-  shares blocks it fully. Hold such a lot in `unverified_loss` until the buy
-  states its quantity, and update the caveat and SKILL.md sentence that
-  document the assumption. (c) On a separate return a spouse's taxable
+  **Step 5b.** In `agents/lib/loss_harvest.py` and
+  `tests/test_loss_harvest.py`, cover the remaining cases from #188 and #189.
+  (c) On a separate return a spouse's taxable
   replacement counts in the filer's deferred basis (`_basis_adjustment`'s
   `taxable`), though the shares and their basis are the spouse's; report it
   apart from the filer's. (d) An owner-less purchase at a key holding both
@@ -1115,16 +1022,6 @@ Trigger and range behavior is documented in
 - **AA142 (P3, M): Close what the reviews of #164-#186 left that can over-state
   a return.** Not yet written to the queue standard. Each gap is done when its
   rule turns a test red when reverted.
-  **Excess Social Security.** `_review_related` in `agents/lib/tie_out.py`
-  misses two faults in one pair: a misread Box b beside a spelling its rules do
-  not relate ("USA" and "United States", an OCR error). `_rrta_bound` takes
-  Tier 1 as withheld, the ledger carrying no RRTA compensation, so a railroad
-  employer's Tier 1 over-withholding below the maximum is left to the payments
-  review.
-  **Payments.** A remittance typed once as `balance_due` and again as a
-  next-year estimate passes once the balance-due row carries
-  `distinct_payment_confirmed`; the IRS payment-history count and total are
-  the only control.
   **Special-rate gains.** `input.schedule_d_tax_worksheet` is not required for
   collectibles sold without a 1099-B collectibles mark (physical metal, coins)
   or for a §1202 exclusion. `compute_form_6251` in
@@ -1183,8 +1080,8 @@ Trigger and range behavior is documented in
   bounded below by that stacking. Found by #177's review.
   [IRS Form 2555 instructions, TY2025](https://www.irs.gov/pub/irs-prior/i2555--2025.pdf)
 
-- **AA144 (P1, S): Count Schedule C once in the planning recompute.** Not yet
-  written to the queue standard. `scenario.extract_baseline_inputs` reads Form
+- **AA144 (P1, S): Count Schedule C once in the planning recompute.**
+  `scenario.extract_baseline_inputs` reads Form
   1040 line 8 as `other_income` and `schedule_c.line_31_net` as
   `self_employment_net`, but the return builder carries Schedule C line 31 into
   line 8 (`RULES["line_8_schedule1_other"]` in `return_builder.py`, asserted in
@@ -1201,23 +1098,28 @@ Trigger and range behavior is documented in
   cases that add `schedule_c` beside an unchanged line 8 encode the old reading
   and change with it. Found by #191's review.
 
-- **AA145 (P2, M): Give the planning recompute the return's own line 10.** Not
-  yet written to the queue standard. `compute_scenario` models half the SE tax
+- **AA145 (P1, M): Give the planning recompute the return's own line 10.**
+  `compute_scenario` models half the SE tax
   as its only line-10 adjustment, and computes it with W-2 box 1 standing in
   for Schedule SE line 8a's box 3. Its AGI therefore sits off line 11 by every
   IRA, HSA, SEP or student-loan deduction and by the box 1/box 3 difference.
-  Its differences are right, so #191 measures NIIT and Medicare MAGI from line
-  11; the brackets, long-term-gain breakpoints and credit phase-outs still read
-  its level, so the federal cost can be wrong in either direction. The
+  Since #191, NIIT and Medicare MAGI start from line 11. Brackets,
+  long-term-gain breakpoints and credit phase-outs still use the recomputed
+  level, so the federal cost can be wrong in either direction. The
   single-year ladder shows a banner (Q25) and `roth_plan._anchor_checks`
   refuses. Feed the keystone the return's
   `schedule_se.inputs.remaining_adjustments` (or line 10 less the SE
-  deduction) and Schedule SE line 8a wages, so its baseline reproduces line 11;
-  an adjustment that phases out stays held and keeps the `held_adjustments`
-  banner. Found by #191's review.
+  deduction) and Schedule SE line 8a wages, so its baseline reproduces line 11.
+  For MFJ, carry each owner's Schedule SE wages and business earnings
+  separately. Swap the business between spouses with unequal covered wages
+  and check the deductible half against the builder in both cases. With zero
+  changes, require AGI to match line 11 to the cent on the AA115 joint
+  fixture. Keep the Q25 warning for unresolved differences and the plan's
+  filing-year refusal. Keep the `held_adjustments` banner for deductions
+  held fixed through a phaseout. Found by #191's review.
 
-- **AA146 (P2, S): Price Schedule A from the AGI before the recompute's 0
-  floor.** Not yet written to the queue standard. The keystone floors AGI at 0,
+- **AA146 (P1, S): Price Schedule A from the AGI before the recompute's 0
+  floor.** The keystone floors AGI at 0,
   and `scenario.reprice_outcomes` and the medical, SALT and charity gates carry
   that floored AGI to line 11 through `_return_frame`, so in a loss year the
   first dollars of a delta vanish. With line 11 at -$60,000, an itemizer whose
@@ -1272,6 +1174,83 @@ Trigger and range behavior is documented in
   profile flag and an interview question, as AGENTS.md §4 requires, would let
   the filer acknowledge the limit and file a draft. Found by #192's review.
 
+### California MFJ with W-2 and 1099 income — 2026-12-11
+
+AA152–AA155 are filing blockers. Each case below passed the final package
+check at `55aae5c` after the return was rebuilt. Reproduce each independently
+with synthetic inputs and add its AA115 regression in the same PR. Keep the
+existing Single tests. AA156–AA158 extend coverage after these fixes.
+
+- **AA152 (P0, S) — Derive the allowable capital loss.** In
+  `agents/lib/return_builder.py`, `_check_line_7_against_schedule_d`
+  accepts any deduction up to the entire net loss. On the joint fixture,
+  deducting the entire loss understated federal and CA tax together by
+  $8,451. Derive the signed Form 1040 amount from Schedule D lines 16 and
+  21 using the covered-year limit for the filing status. Reconcile the
+  separate short- and long-term carryovers through the carryover worksheet.
+  Test losses below, at and above the limit for MFJ and MFS, a loss year
+  with no taxable income, a dropped loss and a sign reversal. Reject an
+  uncapped amount even when Schedule D itself adds up.
+  [IRS Schedule D, TY2025](https://www.irs.gov/pub/irs-prior/f1040sd--2025.pdf)
+
+- **AA153 (P0, M) — Select the California schedule by filing status.**
+  A valid Single schedule in the flat `state.brackets` list passed on MFJ
+  and overstated Form 540 line 31 by $3,561.36. In `tax_law_fetcher.py`,
+  capture X, Y and Z with covered-year sources and an explicit status map.
+  Have `state/planning.py::_ca_tax` and `state_brackets_for_status` use
+  one selector. Bind the chosen schedule and map to filing validation.
+  Refuse ambiguous legacy CA lists until refreshed. Test all statuses,
+  the Tax Table boundary, every rate breakpoint and a change from Single
+  to MFJ with the old schedule retained. A source URL shared by X and Y
+  cannot establish which schedule was read.
+  [FTB rate schedules, TY2025](https://www.ftb.ca.gov/forms/2025/2025-540-tax-rate-schedules.pdf)
+
+- **AA154 (P0, M) — Derive Form 1040 line 13a from Form 8995 or 8995-A.**
+  Raising line 13a alone left the business worksheet unchanged and lowered
+  federal tax by $2,200. Use `compute_qbi_deduction` in the return builder
+  and recheck the workpaper at export. Reconcile profit by trade, attributable
+  SE tax, health insurance and retirement deductions, prior QBI losses,
+  eligible REIT dividends and the taxable-income limit. Test two trades,
+  an SSTB across the phase-in, a loss carryover and a REIT-only return.
+  Reject a missing worksheet, an edited line 13a and matching edits to both
+  outputs that disagree with the inputs. Gate unsupported combinations.
+  [IRS Form 8995 instructions, TY2025](https://www.irs.gov/pub/irs-prior/i8995--2025.pdf)
+
+- **AA155 (P0, M) — Reconcile brokerage basis and adjustments.**
+  Changing covered basis and recomputing gain with unchanged proceeds and
+  an unchanged source lowered combined tax by $972. Extend the parse ledger
+  and `tie_out.py` beyond `capital_proceeds`. Reconcile proceeds, reported
+  basis, adjustments and gain by account, term and reporting category to
+  Form 8949 and Schedule D, including direct lines 1a and 8a. Distinguish
+  missing basis from zero and require evidence for corrected basis. Test
+  a changed basis, offsetting errors across accounts, a wash sale and an
+  RSU or ESPP supplemental adjustment applied twice. A corrected statement
+  must reopen the affected reconciliation.
+  [IRS Schedule D instructions, TY2025](https://www.irs.gov/pub/irs-prior/i1040sd--2025.pdf)
+
+- **AA156 (P1, L) — Reconcile Schedule C expenses by owner and activity.**
+  Extend the current line 31 arithmetic in `federal/schedule_c.py` with
+  reviewed expense categories, evidence, business-use shares and separate
+  home-office and depreciation worksheets. Derive line 28 for each trade.
+  Tie receipts to the activity and identify each participating spouse.
+  Require a reviewed allocation for a qualified joint venture or gate the
+  unsupported case. Test a duplicated expense, a receipt assigned to the
+  wrong owner and a household with one profitable and one losing business.
+
+- **AA157 (P1, M) — Coordinate retirement deductions per spouse.**
+  Reconcile W-2 elective deferrals, solo 401(k) contributions and SEP
+  contributions by person and plan. Derive or require reviewed support for
+  Schedule 1 line 16 and its trade-level allocation to AA154. Test a spouse
+  with both an employer plan and a side business, a second spouse with
+  independent contributions and a duplicate deduction.
+
+- **AA158 (P1, M) — Substantiate self-employed health insurance.**
+  Collect monthly eligibility for subsidized coverage through either
+  spouse's employer and premiums by trade. Reconcile the allowable deduction
+  to Schedule 1 line 17 and AA154. Require reviewed coordination with
+  Form 8962 when applicable. Test midyear eligibility, limited business
+  earnings and a premium also claimed on Schedule A.
+
 ### Recovered design follow-ups — reviewed against the engine on 2026-10-03
 
 These are extensions, not unfinished portions of the shipped v1 deliveries.
@@ -1321,7 +1300,7 @@ All shipped: AA44, the last, in #69, #70 and #82.
 | **Y1** | The owner enabling Discussions. Verified 2026-10-15: public, Discussions off, 0 stars. |
 | **Y8** | The 2027 §6621 quarters, published one quarter at a time; the IRS's 2026 yearly average exchange rates, in January; and the TY2026 state tables, NY's included. |
 | **AA48** | The IRS publishing the TY2026 Form 8949 instructions. The entry dates the last check, and the season-open runbook's Form 8949 step repeats it. |
-| **AA83** | FTB publishing the 2026 Form 540 booklet and the year's Schedule CA and FTB 5805 instructions. The booklet's year-pinned URL returned 404 on 2026-10-24. |
+| **AA83** | Verify the final FTB resident forms and instructions listed in AA83. The 2026 rate schedules alone do not clear the filing gate. |
 | **AA84** | The remaining TY2026 planner inputs and contract review: tax-table ceiling/rows, AMT screening, exemption phaseout and itemized phaseout. The 2026-10-25 live review found brackets, standard deductions and exemption credit amounts on FTB's current Tax News page; the entry records the missing inputs. |
 | **AA79** | The TY2026 IT-201 and IT-196 instructions (NY) and D-401 (NC), which print the household credit tables, the §615 limitation, the subtraction caps, the IT-201 tax table and NC's Schedule S lines and conformity date; the 2026 IT-2105 and NC estimator worksheet alone were live on 2026-10-25. |
 | **AA80** | FTB publishing the 2026 Form 540NR booklet, whose renter's credit qualification record and line 61 the review reads. Its year-pinned URL returned 404 on 2026-10-24. |
@@ -1595,8 +1574,8 @@ merge.
 | AA96 | #94 | Split runs are positional targets only, never a sign that a label's value is there. Still printing: an unlabelled split. On a tilted page the overlay pass drops a split under a label whole, as on main, so its last four is lost. A split-shaped figure a label governs by position masks as an SSN, and one after a heading wrapped onto "number" makes the heading a label, which then masks nine-digit figures down its column, the safe direction. Two governed runs sharing digits mask whole, their neighbour's digits included. |
 | AA99 | #97 | A run governed on neither the original page nor the cleaned one still prints, as on main. A figure whose digits match a run governed on the original page masks wherever it prints, the safe direction. |
 | AA98 | #96 | A value is a label's own only within `_BESIDE` heights of the label or its dot leader. One further along its row leaves the label governing the line under it, which masks an identifier-shaped figure there, the safe direction. The overlay pass still decides which copies to keep as page text reads labels. |
-| AA127 | #128, #146, #158, #185, #188, #189 | OPEN: no lot clears §1091 until `transaction_coverage` covers the window (#128); a purchase of another ticker needs a reviewed decision and a shared purchase holds the later lot (#146); every lot states `tax_advantaged`, a separate return each owner, and an unsold lot's own purchase holds the lots it may replace (#158); the report names the sale it assumes and the dates its figures hold for (#185); the effects by year (#188); matching in the order of the plan's sales, each order the file leaves open priced or held (#189). Step 5 (5a queued, 5b filed) remains in the Open entry. |
-| AA125 | #130, #192 | OPEN: the summed savings line is gone (#130); each 1099-Q is reconciled to its student's worksheet and the credit it serves, and Form 8863 recomputed where one exists (#192). Comparing exclusive elections on one household baseline is step 2; what step 1 left is AA147-AA151. |
+| AA127 | #128, #146, #158, #185, #188, #189, #220 | OPEN: no lot clears §1091 until `transaction_coverage` covers the window (#128); a purchase of another ticker needs a reviewed decision and a shared purchase holds the later lot (#146); every lot states `tax_advantaged`, a separate return each owner, and an unsold lot's own purchase holds the lots it may replace (#158); the report names the sale it assumes and the dates its figures hold for (#185); the effects by year (#188); matching in the order of the plan's sales, each order the file leaves open priced or held (#189). Step 5a holds ambiguous harvest inputs. Step 5b remains open. |
+| AA125 | #130, #192, #221 | the summed savings line is gone (#130); each 1099-Q is reconciled to its student's worksheet and the credit it serves, and Form 8863 recomputed where one exists (#192). Household education elections are compared together. AA147–AA151 track the follow-ups. |
 | AA118 | #131 | OPEN: the README's privacy and support claims and the persona guide's NC and WA scope are corrected; one coverage source for setup and the support table remains. |
 | AA136 | #132 | `material_evidence.json` binds each material outcome to its evidence and the receipt; deleting it together with the receipt drops items recorded only through the CLI, while required forms, W-2 boxes, sources and filing inputs are re-derived. A Marketplace filer with no advance credit is held to a draft until AA120. |
 | AA128 | #133 | W-2 boxes 1 and 2 by word-boundary form match; a declared blank beside other W-2 amounts stays open. |
@@ -1607,11 +1586,12 @@ merge.
 | AA129 | #138 | Line 13 rounds to the cent by float, one cent from half-up at times; an SE deduction also typed into the remaining adjustments is not detectable; Form 8959 Part II is AA137's. |
 | AA114 | #139 | Freshness against new legislation is the cache-level STALE review and the season-open audit, not a window on each figure; any `.gov` host is accepted for a state pin; the wage base is AA137's. |
 | AA113 | #140 | Medicare wages above box 1 and excess Social Security against box 4 are AA137's. |
-| AA115 | #141 | OPEN: three TY2025 households shipped; the remaining scenarios wait on their filing paths. |
+| AA115 | #141 | OPEN: three TY2025 households shipped; the two-earner MFJ fixture and additional filing paths remain open. |
 | AA138 | #147 | An estimate after the fourth installment needs `late_credit_confirmed`, a payment matching another needs separate remittances, and line 10 sits inside line 31. A one-day or one-cent near miss and a separate return's line 10 allocation are AA140's; a typed 0 on line 10 is the user's statement; Form 2210 does not date an early Form 4868 payment; the evals score a recorded 0 against a golden null. |
 | AA137 | #148, #149, #150, #151 | Form 8959 Part II from Schedule SE with sourced floors under lines 2, 3, 4 and 17; the Medicare screens read box 5, never below line 1a; boxes 4 and 6 are informational; excess Social Security is checked per person and employer, a railroad employee's share bounded. Part I with no Schedule SE earnings is the reviewed other-taxes outcome's, as on a wage-only return; Form 8959 tax also left in `remaining_other_taxes` beside the confirmation is not detectable; the projection still screens Medicare on line 1a; employer identity and an excess typed into line 31 alone are AA140's. |
 | AA139 | #152, #153, #154, #155 | Every dollar of Box 1a is routed, with a reviewed personal routing on any business return; an overlap needs a separate bound evidence file; each received form clears one expected entry; a long PDF and each crypto CSV bind to one digest. A rental 1099-K has no route, books are required only for the NEC and K pair across the household, and the intake prompt lists a missing payer once; a 1099 inside a consolidated statement is AA140's; the crypto JSON's digests are self-reported. |
 | AA140 | #159, #160, #161 | Excess Social Security is grouped by W-2 Box b EIN, a positive credit needing one on each of that employee's W-2s; an included 1099-NEC or 1099-K carries its amount, which the consolidated statement must cover, and a statement's own Box 1a is routed and counts as a 1099-K; a balance-due row beside a late installment and a following-year estimate beside line 10 need separate remittances, and line 10 off a joint return needs the Form 4868 ownership. A railroad bound by employer, a mistyped EIN, an included 1099-MISC and two payment row shapes are AA141's. |
+| AA142 | #222, #225, #226 | OPEN: W-2 employer review, the Tier 1 compensation bound and distinct remittance postings shipped. The remaining worksheets and coverage checks are in Open. |
 | AA141 | #164, #165, #166, #167 | Two or more balance-due rows each need separate remittances confirmed; related employer names with different EINs need a reviewed outcome when merging them lowers the credit; a railroad employee's share is bounded by employer, Social Security counted on that employer's own wages; an included 1099-MISC carries its amounts, which the statement must cover. Two faults in one W-2 pair, Tier 1 withheld below the maximum and a remittance typed as both kinds are AA142's; one included form linked into two statements rests on the series id, and a joint Form 4868 payment typed as a row on both separate returns on the `federal_review` confirmation. |
 | AA122 | #168, #174 | Boxes 2b and 2d and the 1099-B collectibles mark hold the final package; the engine works the 28% Rate Gain, Unrecaptured Section 1250 Gain and Schedule D Tax Worksheets where it sources every line, and keeps a reviewed figure, bounded both ways, where it does not; Form 4952 line 4g is asked beside investment interest and bounded by 4b plus 4e. The worksheet's table lines wait on AA121; collectibles without a mark, a §1202 exclusion, Form 6251 Part III and a Form 4952 election off Schedule A are AA142's. |
 | AA134 | #169, #175 | Each Form 8938 asset records its owner, values, valuation method and source; a joint return counts a joint asset once, a separate return half toward the threshold and whole in the report; an interest valued by its distributions counts one last-day value in both tests; a non-boolean verdict or a non-object section is refused. The currency rate, the asset type and the owner labels are the filer's to get right; the package's ceiling and its `false` check are AA142's. |
