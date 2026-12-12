@@ -1257,3 +1257,20 @@ def test_an_indexed_joint_top_tier_may_be_a_half_thousand_from_2028():
     rows[-1]["magi_threshold"]=769501
     with pytest.raises(rl.RothLadderError,match="first-dollar"):
         rl._irmaa_tiers(law,"MFJ")
+
+
+def test_loss_year_schedule_a_uses_full_conversion():
+    from agents.lib.tax_computations import compute_schedule_a
+
+    result = _load("result.json")
+    sched = compute_schedule_a(-60000, "MFJ", 2026, 30000, 40400,
+                               medical_expenses=60000, mortgage_interest=20000,
+                               top_bracket_income=0)
+    result["schedule_a"] = sched
+    result["form_1040"].update(line_8_schedule1_other=-260000, line_11_agi=-60000,
+                               line_12_standard_deduction=sched["itemized_total"])
+    report = _build(max_amount=200000, step=200000, result=result)
+    # $140k AGI less $20k interest and $49,500 medical after the $10,500 floor.
+    assert report.schedule_a_repriced
+    assert report.rungs[-1].taxable_income == 70500
+    assert report.rungs[-1].cumulative_cost == 4623

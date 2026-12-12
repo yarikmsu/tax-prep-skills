@@ -534,9 +534,9 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     scen_out = compute_scenario(base_inputs, deltas, **rate_kwargs)
     # The keystone's AGI for the return itself: the frame every held-deduction
     # check is measured in, which a stacked base has already moved away from.
-    return_agi = compute_scenario(
-        extract_baseline_inputs(result), {}, **rate_kwargs)["agi"]
-    priced = [base_out["agi"], scen_out["agi"]]
+    return_agi = signed_agi(compute_scenario(
+        extract_baseline_inputs(result), {}, **rate_kwargs))
+    priced = [signed_agi(base_out), signed_agi(scen_out)]
     # AA23: Schedule A re-priced at each AGI where the return recorded what a
     # re-run needs. AGI does not depend on the deduction, so each side is
     # priced again at the AGI it already has; anywhere the re-run refuses,
@@ -670,6 +670,11 @@ def line_13c_claimed(result: dict) -> bool:
     amount = _known_amount((result.get("form_1040", {}) or {}).get(
         "line_13c_charitable_non_itemizer"))
     return amount is not None and amount > 0
+
+
+def signed_agi(outcome: dict) -> float:
+    """Preserve losses when carrying an income change to Form 1040 line 11."""
+    return round(outcome["gross_income"] - outcome["adjustments"], 2)
 
 
 def _return_frame(result: dict, keystone_agi: float,
@@ -829,7 +834,7 @@ def reprice_outcomes(result: dict, rate_kwargs: dict, keystone_agi: float,
 
     def at(income: dict, delta: dict, raw: dict, offset: float = 0.0,
            regime: "bool | None" = None) -> tuple[dict, dict, float]:
-        agi = return_agi + raw["agi"] - keystone_agi
+        agi = return_agi + signed_agi(raw) - keystone_agi
         unreduced = rerun_schedule_a(inputs, agi, top_bracket_income=0.0,
                                     non_itemizer_charitable=charity)
         if (unreduced["charitable_carryforward"]
