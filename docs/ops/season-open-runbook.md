@@ -180,6 +180,17 @@ gate reads INCOMPLETE on the last two, and each is fetched when it appears:
 - state figures that publish with the year's full tables rather than an early
   indexing notice.
 
+**2026-12-12 follow-up (Y8).** [Rev. Rul. 2026-25](https://www.irs.gov/pub/irs-drop/rr-26-25.pdf)
+confirms the individual underpayment timeline for all four 2026 quarters
+and 2027 Q1 (page 12). Check the full list against that table when writing
+`federal.underpayment_rates` with `set --year 2026 --applies-to 2027-Q1`.
+A list write replaces the whole timeline and its source. Keep a dated
+January entry even if a future year's rate repeats the December rate.
+Coverage ends March 31. Fetch Q2 before pricing the remaining April days
+and later quarters as needed for extensions. Check the [IRS annual currency
+table](https://www.irs.gov/individuals/international-taxpayers/yearly-average-currency-exchange-rates)
+and the state tables independently as they publish.
+
 One nuance for whoever reads IRMAA next: CMS's lower tiers begin at "greater
 than" their threshold and the top tier at "greater than or equal to", as 42
 U.S.C. §1395r(i)(3)(C) says "More than" and "At least". `roth_ladder` applied
