@@ -1430,7 +1430,8 @@ class TestSetFigureWritesOneValidatedFigure:
         assert data["tax_year"] == 2026
 
     @pytest.mark.parametrize("key", ["acknowledgment_minimum", "form_8283_threshold",
-                                     "qualified_appraisal_threshold"])
+                                     "qualified_appraisal_threshold", "poor_condition_threshold",
+                                     "vehicle_acknowledgment_threshold"])
     def test_charitable_substantiation_limits_are_positive_whole_dollars(self, tmp_path, key):
         _fresh_cache(tmp_path)
         before = (tmp_path / "tax_law_2026.json").read_text()

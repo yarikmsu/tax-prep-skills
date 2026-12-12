@@ -33,7 +33,7 @@ from agents.lib.tax_computations.state.registry import (  # noqa: E402
     reviewed_form_years,
 )
 from agents.lib.tax_computations.charitable import (  # noqa: E402
-    form_1098c_attached, form_8283_required)
+    form_1098c_attached, form_8283_required, household_appraisal_attached)
 from agents.lib.projection import _section_computed  # noqa: E402
 from agents.lib.tax_computations import qtp_student_rows  # noqa: E402
 from agents.lib.yoy_diff import _section_present  # noqa: E402
@@ -498,9 +498,12 @@ def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[lis
     if form_8283_required(result, tax_law or {}):
         lines.append("Complete and attach the covered-year Form 8283. Attach appraisal copies when its instructions "
                      "require them and retain the written acknowledgments with the tax records.")
-    if form_1098c_attached(result):
+    if household_appraisal_attached(result):
+        lines.append("Attach the qualified appraisal and Form 8283 Section B for each clothing or household "
+                     "item below good used condition claimed under the appraisal exception.")
+    if form_1098c_attached(result, tax_law or {}):
         lines.append("Attach Copy B of each Form 1098-C (or the donee's other contemporaneous written acknowledgment) "
-                     "for a donated vehicle whose deduction is limited to the donee's sale proceeds.")
+                     "for qualifying donated vehicles, including a vehicle the charity used and valued at fair market value.")
     f1040 = result.get("form_1040") or {}
     rental = result.get("schedule_e_rentals") or {}
     if type(rental.get("computed_tax_year")) is int:

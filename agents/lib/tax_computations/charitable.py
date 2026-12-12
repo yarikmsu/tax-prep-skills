@@ -16,6 +16,8 @@ CATEGORIES = {"cash_public", "cash_other", "noncash_appreciated_public",
               "noncash_other", "conservation"}
 
 SUBSTANTIATION_LIMITS = ("acknowledgment_minimum", "form_8283_threshold", "qualified_appraisal_threshold")
+PROPERTY_LIMITS = {"household_or_clothing": "poor_condition_threshold",
+                   "vehicle_used_by_donee": "vehicle_acknowledgment_threshold"}
 # Form 8283 Section A takes a vehicle at any claimed value when its deduction
 # is limited to the gross proceeds of the donee's sale and the donor has the
 # contemporaneous written acknowledgment (Form 1098-C): no appraisal applies.
@@ -122,13 +124,35 @@ def form_8283_required(result: dict, tax_law: dict) -> bool:
         return False
 
 
-def form_1098c_attached(result: dict) -> bool:
-    """A deducted vehicle limited to the donee's sale proceeds: the return
-    carries its Form 1098-C (or other contemporaneous acknowledgment)."""
+def _property_over_limit(row: dict, law: dict, kind: str) -> bool:
+    return (row.get("kind") == "noncash" and row.get("property_type") == kind
+            and _amount(row.get("amount")) > substantiation_limit(law, PROPERTY_LIMITS[kind]))
+
+
+def _attachment_rows(result: dict) -> list[dict]:
     gifts = current_itemized_gifts(result)
     rows = (result.get("schedule_a") or {}).get("charitable_substantiation")
-    return (gifts is not None and any(gifts) and isinstance(rows, list)
-            and any(isinstance(row, dict) and row.get("kind") == VEHICLE_SOLD_BY_DONEE for row in rows))
+    if gifts and any(gifts) and isinstance(rows, list):
+        return [row for row in rows if isinstance(row, dict)]
+    return []
+
+
+def form_1098c_attached(result: dict, law: dict) -> bool:
+    for row in _attachment_rows(result):
+        if row.get("kind") == VEHICLE_SOLD_BY_DONEE:
+            return True
+        try:
+            if _property_over_limit(row, law, "vehicle_used_by_donee"):
+                return True
+        except (ValueError, TypeError, AttributeError, OverflowError):
+            # An unpriced draft still needs the reminder.
+            return True
+    return False
+
+
+def household_appraisal_attached(result: dict) -> bool:
+    return any(row.get("kind") == "noncash" and row.get("property_type") == "household_or_clothing"
+               and row.get("good_used_condition") is False for row in _attachment_rows(result))
 
 
 def _bound(path, sources: set[str]) -> bool:
@@ -164,7 +188,25 @@ def substantiation_issues(result: dict, law: dict, sources: set[str]) -> list[st
             return [f"Record a positive amount for charitable gift #{number}."]
         totals["cash" if kind == "cash" else "noncash"].append(amount)
         refs: tuple[str, ...]
-        if kind == VEHICLE_SOLD_BY_DONEE:
+        vehicle = kind == VEHICLE_SOLD_BY_DONEE
+        if kind == "noncash":
+            property_type = row.get("property_type")
+            if property_type not in ("other", *PROPERTY_LIMITS):
+                issues.append(f"Review household, clothing or vehicle classification for charitable gift #{number}.")
+            try:
+                vehicle = _property_over_limit(row, law, "vehicle_used_by_donee")
+                if property_type == "household_or_clothing":
+                    condition = row.get("good_used_condition")
+                    if type(condition) is not bool:
+                        issues.append(f"Confirm good used condition or better for charitable gift #{number}.")
+                    elif not condition:
+                        if not _property_over_limit(row, law, property_type):
+                            issues.append(f"Remove charitable gift #{number} below good used condition at or below the exception threshold.")
+                        elif not _bound(row.get("appraisal_ref"), sources):
+                            issues.append(f"Bind the qualified appraisal for household or clothing gift #{number}.")
+            except (ValueError, TypeError, AttributeError, OverflowError):
+                issues.append("Fetch the covered-year charitable property limits.")
+        if vehicle:
             refs, document = ("acknowledgment_ref",), "Form 1098-C or other contemporaneous written acknowledgment"
         elif amount >= acknowledgment:
             refs, document = ("acknowledgment_ref",), "contemporaneous written acknowledgment"

@@ -2105,7 +2105,8 @@ def test_the_ftb_3514_outcome_cannot_be_recorded_as_computed(tmp_path):
 
 _GIFT_REVIEW = "input.charitable_substantiation"
 _GIFT_LAW = {"federal": {**_LAW_2025["federal"], "charitable_substantiation": {
-    "acknowledgment_minimum": 250, "form_8283_threshold": 500, "qualified_appraisal_threshold": 5000}}}
+    "acknowledgment_minimum": 250, "form_8283_threshold": 500, "qualified_appraisal_threshold": 5000,
+    "poor_condition_threshold": 500, "vehicle_acknowledgment_threshold": 500}}}
 
 
 def _itemized_gifts(cash, noncash, rows=()):
@@ -2147,7 +2148,7 @@ def test_listed_stock_over_the_threshold_needs_form_8283_without_appraisal():
 
 def test_similar_noncash_gifts_are_grouped_across_recipients_for_appraisal():
     first, second, appraisal = "reviews/first.json", "reviews/second.json", "reviews/appraisal.json"
-    rows = [{"kind": "noncash", "amount": 3000, "similar_group": "books", "acknowledgment_ref": ref,
+    rows = [{"kind": "noncash", "property_type": "other", "amount": 3000, "similar_group": "books", "acknowledgment_ref": ref,
              "appraisal_ref": appraisal} for ref in (first, second)]
     schedule = _itemized_gifts(0, 6000, rows)
     issues = _gift_issues(schedule, [first, second])
@@ -2194,7 +2195,7 @@ def test_similar_property_groups_ignore_case_and_spacing():
     """Similar items are "of the same general category or type" (Form 8283
     instructions): a label's spelling must not split one group in two."""
     first, second = "reviews/first.json", "reviews/second.json"
-    rows = [{"kind": "noncash", "amount": 3000, "similar_group": group, "acknowledgment_ref": ref}
+    rows = [{"kind": "noncash", "property_type": "other", "amount": 3000, "similar_group": group, "acknowledgment_ref": ref}
             for group, ref in (("used books", first), (" Used  BOOKS ", second))]
     issues = _gift_issues(_itemized_gifts(0, 6000, rows), [first, second])
     assert sum("qualified appraisal" in issue for issue in issues) == 2, issues
@@ -2218,10 +2219,34 @@ def test_a_vehicle_sold_by_the_donee_needs_its_1098c_and_no_appraisal():
     result = _result(schedule_a=schedule)
     assert any(item["sequence"] == "36" for item in FP.assembly_order(result, tax_law=_GIFT_LAW))
     assert any("Form 1098-C" in line for line in FP.attachment_checklist(result, tax_law=_GIFT_LAW))
-    as_noncash = _itemized_gifts(0, 7000, [vehicle | {"kind": "noncash", "similar_group": "vehicles"}])
-    assert any("qualified appraisal" in issue for issue in _gift_issues(as_noncash, [form_1098c]))
-    assert not any("Form 1098-C" in line for line in FP.attachment_checklist(_result(schedule_a=as_noncash),
-                                                                              tax_law=_GIFT_LAW))
+    used = vehicle | {"kind": "noncash", "property_type": "vehicle_used_by_donee",
+                      "similar_group": "vehicles", "appraisal_ref": "reviews/appraisal.json"}
+    schedule = _itemized_gifts(0, 7000, [used])
+    assert any("qualified appraisal" in issue for issue in _gift_issues(schedule, [form_1098c]))
+    assert any("Bind the Form 1098-C" in issue for issue in _gift_issues(schedule, [used["appraisal_ref"]]))
+    assert not _gift_issues(schedule, [form_1098c, used["appraisal_ref"]])
+    assert any("Form 1098-C" in line for line in FP.attachment_checklist(_result(schedule_a=schedule),
+                                                                          tax_law=_GIFT_LAW))
+
+
+def test_household_exception_is_per_item_and_needs_a_bound_appraisal():
+    # Pub 526 (2025) pp. 11 and 33. Only a single item over the limit qualifies.
+    letter, appraisal = "reviews/letter.json", "reviews/appraisal.json"
+    row = dict(kind="noncash", similar_group="chairs", acknowledgment_ref=letter, amount=501,
+               appraisal_ref=appraisal)
+    schedule = _itemized_gifts(0, 501, [row])
+    assert any("classification" in issue for issue in _gift_issues(schedule, [letter]))
+    row.update(property_type="household_or_clothing", good_used_condition=1)
+    assert any("condition" in issue for issue in _gift_issues(schedule, [letter]))
+    row.update(good_used_condition=True)
+    assert not _gift_issues(schedule, [letter])
+    row.update(good_used_condition=False)
+    assert any("qualified appraisal" in issue for issue in _gift_issues(schedule, [letter]))
+    assert not _gift_issues(schedule, [letter, appraisal])
+    assert any("Form 8283 Section B" in line for line in FP.attachment_checklist(
+        _result(schedule_a=schedule), tax_law=_GIFT_LAW))
+    pair = _itemized_gifts(0, 1000, [dict(row, amount=500), dict(row, amount=500)])
+    assert sum("Remove charitable gift" in issue for issue in _gift_issues(pair, [letter, appraisal])) == 2
 
 
 def test_a_small_gift_may_rest_on_its_acknowledgment():
