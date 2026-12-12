@@ -860,7 +860,19 @@ persona SALT usually exceeds the OBBBA cap by itself):
   acknowledgment was received before the earlier of filing or the extended
   due date. For `noncash`, assign a `similar_group` across all recipients
   (case and spacing do not split a group) and supply `appraisal_ref` for
-  each gift in groups over the appraisal threshold. Use
+  each gift in groups over the appraisal threshold. For each `noncash`
+  row ask which `property_type` applies. Use `household_or_clothing`
+  for an individual item and ask whether it is in good used condition or
+  better (`good_used_condition`, boolean). If false, remove the deduction
+  unless the individual amount exceeds the fetched exception threshold.
+  Above it bind a qualified appraisal as `appraisal_ref` and attach the
+  appraisal with Form 8283 Section B. For `vehicle_used_by_donee` verify
+  the charity's qualifying use or improvement supporting fair market value.
+  Above the vehicle threshold bind Form 1098-C or equivalent acknowledgment
+  as `acknowledgment_ref` and attach it. Check the group appraisal rule too.
+  Use `other` only after ruling out both classes. See the covered year's
+  Publication 526 ([2025 edition](https://www.irs.gov/pub/irs-prior/p526--2025.pdf)).
+  Use
   `vehicle_sold_by_donee` only for a vehicle whose deduction is limited to
   the donee's gross sale proceeds; bind its Form 1098-C (or other
   contemporaneous written acknowledgment) as `acknowledgment_ref`. It needs
