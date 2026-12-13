@@ -177,6 +177,7 @@
       "line_15_net_long_term": 7000.0
     },
     "line_16_combined": 7000.0,
+    "line_21_loss": null,
     "loss_carryforward_to_next_year": {
       "short_term": 0,
       "long_term": 0
