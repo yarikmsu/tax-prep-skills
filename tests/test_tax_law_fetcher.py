@@ -1408,6 +1408,16 @@ def _read(tmp_path, year=2026):
     return json.loads((tmp_path / f"tax_law_{year}.json").read_text())
 
 
+def test_form_1116_factor_requires_a_covered_year_fraction(tmp_path):
+    _fresh_cache(tmp_path, 2025)
+    path = "federal.form_1116_factors.line_9"
+    for invalid in (0, 1, True, 59.46, float("nan")):
+        with pytest.raises(TaxLawSetError):
+            _set(tmp_path, path, invalid, year=2025)
+    _set(tmp_path, path, .5946, "https://www.irs.gov/pub/irs-prior/i1116--2025.pdf", year=2025)
+    assert _read(tmp_path, 2025)["federal"]["form_1116_factors"]["line_9"] == .5946
+
+
 class TestSetFigureWritesOneValidatedFigure:
 
     def test_a_leaf_is_written_pinned_and_dated_per_block(self, tmp_path):

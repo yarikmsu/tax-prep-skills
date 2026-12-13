@@ -1639,8 +1639,8 @@ def check_freshness(year: int, workspace: str = ".") -> dict:
                 # required fetched figure that compute_ca_540 refuses unfetched.
                 if k == "phaseout_rate" and v is None and path == "federal.amt":
                     continue
-                if path == "federal.charitable_substantiation" and v is None:
-                    continue  # Applicable filing law requires these for current itemized gifts.
+                if path in ("federal.charitable_substantiation", "federal.form_1116_factors") and v is None:
+                    continue  # Applicable filing law requires only the figures used by the return.
                 if path.startswith("federal.premium_tax_credit") and v in (None, []):
                     continue  # The return builder and filing law require these for a Form 8962 repayment.
                 # federal.schedule_1a is OPT-IN per taxpayer (tips/overtime/
@@ -2657,6 +2657,8 @@ def _check_against(dotted: str, ref, value, *, top: bool = True,
         # A None seed (unfetched) or a numeric structural constant.
         parent = dotted.rsplit(".", 1)[0] if "." in dotted else ""
         _check_number(dotted, value, is_rate=(parent == "federal.historical_top_rate") or None)
+        if parent == "federal.form_1116_factors" and not 0 < value < 1:
+            raise TaxLawSetError("Form 1116 worksheet factors must be positive fractions below one")
         if parent == "federal.charitable_substantiation" and (value <= 0 or int(value) != value):
             raise TaxLawSetError(f"{dotted}: expected a positive whole-dollar amount")
         if parent in ("exchange_rates", "federal.historical_top_rate") and value <= 0:
@@ -2686,7 +2688,8 @@ def cache_schema(data: dict, year: int, *, requested_federal_block: str = "") ->
     seed = create_empty_tax_law(year)
     federal = data.get("federal")
     present = federal.keys() if isinstance(federal, dict) else ()
-    optional = {"tax_table": {"max_taxable_income": None, "row_segments": [], "pinned_rows": []},
+    optional = {"form_1116_factors": dict.fromkeys(("line_3", "line_5", "line_7", "line_9")),
+                "tax_table": {"max_taxable_income": None, "row_segments": [], "pinned_rows": []},
                 "charitable_substantiation": dict.fromkeys(SUBSTANTIATION_LIMITS),
                 # AA120: whether the covered year's Form 8962 limits an excess
                 # advance credit repayment, and Table 5's line 28 amounts by

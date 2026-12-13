@@ -160,6 +160,13 @@ def _federal_figures(result: dict, profile: dict, law: dict, year: int, status: 
         fields.update({"federal.hsa_limits.self_only", "federal.hsa_limits.family", "federal.hsa_limits.catch_up_55_plus"})
     if flags.get("has_ira_contributions") is True or _section_present(result, "ira_contribution"):
         fields.add("federal.ira_limits.contribution_limit")
+    worksheet = cache._get_path(result, "form_1116_ftc.review.line_18_worksheet")
+    if isinstance(worksheet, dict):
+        for number in (2, 4, 6, 8):
+            if _positive(worksheet.get(f"line_{number}")):
+                fields.add(f"federal.form_1116_factors.line_{number + 1}")
+        if _positive(worksheet.get("line_10")):
+            fields.add(f"federal.capital_gains_rates.zero_pct_limit.{filing_key}")
     if flags.get("has_foreign_tax_paid") is True or _section_present(result, "form_1116_ftc"):
         election_key = "mfj" if status == "mfj" else "single"
         fields.add(f"federal.foreign_tax_credit_simplified.max_{election_key}")

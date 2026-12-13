@@ -352,8 +352,14 @@ reviewed `line_18_base`, `line_18_adjustment` and `line_18`. The TY2025
 base is Form 1040 line 11b less line 14 plus Schedule 1-A line 37, the
 senior deduction in `schedule_1a.senior.allowed`, never the whole line 13b.
 Review the worldwide qualified dividend and capital gain worksheet or
-document the applicable adjustment exception; the adjustment can never
-exceed Form 1040 line 3a plus a positive line 7. Record `line_20`, the
+document the applicable adjustment exception. For a reduction, include
+`line_18_worksheet` with `reviewed: true` and the amounts on `line_2`,
+`line_4`, `line_6`, `line_8` and `line_10`, including zeros. Transfer these
+from the corresponding tax worksheet by rate band. Verify the covered
+year's multipliers in `federal.form_1116_factors`. Reconcile the sum of
+worksheet lines 3, 5, 7, 9 and 10 to `line_18_adjustment`. Retain the
+covered-year cache in the archive for Schedule B rollover.
+Record `line_20`, the
 separate credits, and `line_34_boycott_reduction`. Line 20 is Form 1040
 line 16 plus Schedule 2 line 1z and never includes the Form 6251 AMT.
 Choose `method: checked` inside the review for the TY2025 ordinary
@@ -366,7 +372,15 @@ Record each separate `categories` entry with `basket` and a workspace
 relative `source_ref` identifying the form or workpaper. Enter
 `line_9_tax_paid`, `line_10_carryover_by_origin_year`,
 `line_14_eligible_tax`, `line_17_foreign_income`, `line_23_limitation`,
-and `line_24_credit`, plus `line_19_ratio` for the checked method. Review
+and `line_24_credit`, plus `line_19_ratio` for the checked method.
+For both methods, reconcile `line_1a_gross` less `line_6_deductions` to
+`line_7_taxable`. Carry that signed amount to line 15. Record
+`line_16_adjustments` as a list of signed `amount` entries with distinct
+`reference` values identifying the supporting lines in the bound category
+workpaper and `reviewed: true`. Use an empty list for none. Check the
+source allocations separately before adding the adjustments to get
+line 17. See [Form 1116, Part III](https://www.irs.gov/pub/irs-prior/f1116--2025.pdf)
+for TY2025. Review
 Schedule B alongside the form. Record line 4 amounts as positive numbers
 in `used_carryover_by_origin_year` and line 8 amounts in
 `closing_carryforward_by_origin_year`, both keyed by four-digit origin year.

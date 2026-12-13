@@ -1450,7 +1450,8 @@ def _ftc_return(*, paid, claimed, status="Single", form_type="Consolidated 1099"
                               "all_foreign_income_and_taxes_on_payee_statements_confirmed": True, **changes}}
 
 
-_FTC_LAW = {"federal": {"foreign_tax_credit_simplified": {"max_single": 300, "max_mfj": 600}}}
+_FTC_LAW = {"federal": {"form_1116_factors": {"line_9": .5946},
+                        "foreign_tax_credit_simplified": {"max_single": 300, "max_mfj": 600}}}
 
 
 def _evaluate_ftc(result, paid, form_type="Consolidated 1099", profile=None, *, digest="a" * 64, law=None):
@@ -1627,20 +1628,24 @@ def _form_1116_return():
     # are taxed at 15%, so worksheet line 9 = 8,409.01 x 0.5946 = 5,000.
     result["form_1040"].update(line_11_agi=120000, line_14_total_deductions=26000,
                                line_13b_schedule_1a_deductions=10000, line_16_tax=20000,
-                               line_3a_qualified_dividends=8409.01, line_3b_ordinary_dividends=8409.01)
+                               line_3a_qualified_dividends=8409.01, line_3b_ordinary_dividends=8409.01,
+                               line_15_taxable_income=94000)
     result["schedule_1a"] = {"tips": {"allowed": 4000}, "senior": {"allowed": 6000}, "total": 10000}
     result["form_1116_ftc"]["review"] = {
         "tax_year": 2025, "method": "checked", "line_18_base": 100000,
+        "line_18_worksheet": dict(reviewed=True, line_2=0, line_4=0, line_6=0, line_8=8409.01, line_10=0),
         "line_18_adjustment": 5000, "line_18": 95000, "line_20": 20000,
         "schedule_2_line_1z": 0, "line_34_boycott_reduction": 0,
         "categories": [
             {"basket": "passive", "source_ref": "reviews/passive.json", "line_9_tax_paid": 300,
              "line_10_carryover_by_origin_year": {"2023": 250}, "line_14_eligible_tax": 550,
+             "line_1a_gross": 2000, "line_6_deductions": 100, "line_7_taxable": 1900, "line_16_adjustments": [],
              "line_17_foreign_income": 1900, "line_19_ratio": .02, "line_23_limitation": 400,
              "line_24_credit": 400, "used_carryover_by_origin_year": {"2023": 100},
              "closing_carryforward_by_origin_year": {"2023": 150}},
             {"basket": "general", "source_ref": "reviews/general.json", "line_9_tax_paid": 500,
              "line_10_carryover_by_origin_year": {}, "line_14_eligible_tax": 500,
+             "line_1a_gross": 5000, "line_6_deductions": 250, "line_7_taxable": 4750, "line_16_adjustments": [],
              "line_17_foreign_income": 4750, "line_19_ratio": .05, "line_23_limitation": 1000,
              "line_24_credit": 500, "closing_carryforward_by_origin_year": {}},
         ],
@@ -1657,6 +1662,37 @@ def test_form_1116_reconciles_multiple_categories_to_schedule_3_line_1():
     # General: min(500, (4750 / 95000) × 20000) = 500.
     assert not _evaluate_ftc(result, 800, profile=profile).failed
     result["form_1040"]["schedule_3_line_1_foreign_tax_credit"] = 899
+    assert _evaluate_ftc(result, 800, profile=profile).failed
+
+
+@pytest.mark.parametrize("method", ["checked", "external"])
+def test_form_1116_requires_source_arithmetic_even_when_the_ratio_matches(method):
+    result, profile = _form_1116_return()
+    _review(result)["method"] = method
+    row = _general(result)
+    row.update(line_17_foreign_income=9500, line_19_ratio=.1, line_23_limitation=2000)
+    assert any("line 17 must combine" in msg for msg in _ftc_issues(result, 800, profile=profile))
+    change = dict(reviewed=True, amount=4750, reference="worksheet-A")
+    row["line_16_adjustments"] = [change]
+    assert not _evaluate_ftc(result, 800, profile=profile).failed
+    row["line_16_adjustments"] = [change, change]
+    assert any("distinct reviewed" in msg for msg in _ftc_issues(result, 800, profile=profile))
+    row.update(line_16_adjustments=[change], line_6_deductions=0)
+    assert any("Part I gross" in msg for msg in _ftc_issues(result, 800, profile=profile))
+
+
+def test_form_1116_worldwide_adjustment_needs_the_actual_tax_bands():
+    result, profile = _form_1116_return()
+    # A $6,000 adjustment fits under total dividends but exceeds the
+    # allowed reduction on the reviewed 15% worksheet row.
+    _review(result).update(line_18_adjustment=6000, line_18=94000)
+    assert any("Worksheet line 11" in msg for msg in _ftc_issues(result, 800, profile=profile))
+    _review(result)["line_18_worksheet"].update(line_8=0, line_10=6000)
+    law = {"federal": {"capital_gains_rates": {"zero_pct_limit": {"single": 50000}}}}
+    assert any("zero-rate band" in msg for msg in _ftc_issues(result, 800, profile=profile, law=law))
+    result, profile = _form_1116_return()
+    assert any("worksheet factors" in msg for msg in _ftc_issues(result, 800, profile=profile, law=law))
+    _review(result)["line_18_worksheet"]["line_8"] = float("nan")
     assert _evaluate_ftc(result, 800, profile=profile).failed
 
 
@@ -1793,7 +1829,7 @@ def test_every_form_1116_rule_refuses_on_its_own(name):
 
 def test_form_1116_line_18_admits_a_positive_capital_gain_and_part_iv_stops_at_line_20():
     result, profile = _form_1116_return()
-    result["form_1040"].update(line_3a_qualified_dividends=0, line_7_capital_gain=5000)
+    result["form_1040"].update(line_3a_qualified_dividends=0, line_7_capital_gain=8409.01)
     assert not _evaluate_ftc(result, 800, profile=profile).failed
     result["form_1040"]["line_7_capital_gain"] = 4999.99
     assert _evaluate_ftc(result, 800, profile=profile).failed

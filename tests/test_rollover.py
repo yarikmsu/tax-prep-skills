@@ -539,6 +539,7 @@ def _prior_form_1116(**category):
         {"basket": "passive", "carryforward_by_origin_year": {"2014": 90, "2021": 125}}]}
     row = {"basket": "passive", "source_ref": "reviews/f1116.pdf", "line_9_tax_paid": 300,
            "line_10_carryover_by_origin_year": {"2014": 90, "2021": 125}, "line_14_eligible_tax": 515,
+           "line_1a_gross": 2000, "line_6_deductions": 0, "line_7_taxable": 2000, "line_16_adjustments": [],
            "line_17_foreign_income": 2000, "line_23_limitation": 200, "line_24_credit": 200,
            "used_carryover_by_origin_year": {}, "closing_carryforward_by_origin_year": {"2021": 125, "2024": 100},
            **category}

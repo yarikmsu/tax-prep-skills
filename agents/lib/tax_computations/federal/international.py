@@ -100,7 +100,7 @@ def check_foreign_tax_credit(result: dict, profile: dict, law: dict, statement_t
     if credit != allowed or credit > _money(form.get("line_20_schedule3_line8", 0), "Form 1040 line 20"):
         raise ValueError("Schedule 3 line 1 must match the reviewed credit and be included in Form 1040 line 20.")
     if method == "form_1116":
-        verify_form_1116(section, result, profile)
+        verify_form_1116(section, result, profile, law)
         return
     # §904(j)(1) bars carrying foreign tax to or from an election year. A
     # deduction year and a year claiming nothing have no limitation to exceed.
@@ -916,7 +916,74 @@ def carryover_baskets(rows: object, year: int) -> dict[str, dict[str, float]]:
     return by_basket
 
 
-def _line_18(workpaper: dict, result: dict, year: int) -> float:
+def _worldwide_adjustment(workpaper: dict, result: dict, law: dict, qualified: float, gain: float) -> float:
+    """Worksheet for line 18, with rate bands from the reviewed tax worksheet."""
+    from decimal import Decimal, ROUND_HALF_UP
+
+    inputs = workpaper.get("line_18_worksheet")
+    if not isinstance(inputs, dict) or inputs.get("reviewed") is not True:
+        raise ValueError("Review the Form 1116 Worksheet for Line 18")
+    federal = law.get("federal") or {}
+    factors = federal.get("form_1116_factors") or {}
+    if not isinstance(factors, dict):
+        raise ValueError("Verify the covered-year Form 1116 adjustment factors")
+    schedule = result.get("schedule_d") or {}
+    long_term = (schedule.get("part_ii_long_term") or {}).get("line_15_net_long_term")
+    if long_term is not None:
+        gain = min(gain, _money(long_term, "Schedule D line 15", signed=True))
+    form = result["form_1040"]
+    taxable = _money(form.get("line_15_taxable_income"), "Form 1040 line 15")
+    available = min(taxable, round(qualified + max(0.0, gain), 2))
+    values = {number: _money(inputs.get(f"line_{number}"), f"Form 1116 worksheet line {number}")
+              for number in (2, 4, 6, 8, 10)}
+    if (round(math.fsum(values.values()), 2) > available
+            or values[2] > _money(schedule.get("line_18_28_rate_gain") or 0, "Schedule D line 18")
+            or values[4] > _money(schedule.get("line_19_unrecaptured_1250_gain") or 0, "Schedule D line 19")):
+        raise ValueError("Form 1116 worksheet exceeds the taxable preferential income on the return")
+    if values[10]:
+        from agents.lib.projection import ProjectionError, capital_gains_limits
+        try:
+            limit, _ = capital_gains_limits(law, result["meta"].get("filing_status"), "Form 1116")
+        except (ProjectionError, AttributeError) as exc:
+            raise ValueError("Verify the covered-year zero-rate gain ceiling") from exc
+        if limit is None:
+            raise ValueError("Fetch the covered-year zero-rate gain ceiling")
+        if values[10] > max(0.0, round(limit - (taxable - available), 2)):
+            raise ValueError("Form 1116 worksheet line 10 exceeds the available zero-rate band")
+    total = Decimal(str(values[10]))
+    for number in (2, 4, 6, 8):
+        if not values[number]:
+            continue
+        factor = factors.get(f"line_{number + 1}")
+        if not isinstance(factor, (int, float)) or isinstance(factor, bool) or not 0 < factor < 1:
+            raise ValueError("Fetch the covered-year Form 1116 worksheet factors")
+        total += (Decimal(str(values[number])) * Decimal(str(factor))).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
+    return float(total)
+
+
+def _foreign_income(row: dict, income: float) -> None:
+    """Part I and lines 15–17. Positive adjustments need their own support."""
+    gross = _money(row.get("line_1a_gross"), "Form 1116 gross foreign income", signed=True)
+    deductions = _money(row.get("line_6_deductions"), "Form 1116 deductions")
+    taxable = _money(row.get("line_7_taxable"), "Form 1116 line 7", signed=True)
+    if taxable != round(gross - deductions, 2):
+        raise ValueError("Form 1116 line 15 must reconcile to Part I gross income less deductions")
+    adjustments = row.get("line_16_adjustments")
+    if not isinstance(adjustments, list):
+        raise ValueError("Review Form 1116 line 16 adjustments, including an empty list")
+    amounts = []
+    seen = set()
+    for item in adjustments:
+        ref = item.get("reference") if isinstance(item, dict) else None
+        if not isinstance(ref, str) or not ref.strip() or ref.strip() in seen or item.get("reviewed") is not True:
+            raise ValueError("Form 1116 line 16 needs a distinct reviewed reference for each adjustment")
+        seen.add(ref.strip())
+        amounts.append(_money(item.get("amount"), "Form 1116 line 16 adjustment", signed=True))
+    if income != round(taxable + math.fsum(amounts), 2):
+        raise ValueError("Form 1116 line 17 must combine Part I line 7 and reviewed line 16 adjustments")
+
+
+def _line_18(workpaper: dict, result: dict, year: int, law: dict) -> float:
     """Form 1116 line 18 from its worksheet, refusing an unsupported adjustment."""
     form = result.get("form_1040") or {}
     base = _money(workpaper.get("line_18_base"), "Form 1116 line 18 worksheet base", signed=True)
@@ -936,6 +1003,9 @@ def _line_18(workpaper: dict, result: dict, year: int) -> float:
     gain = _money(form.get("line_7_capital_gain", 0), "Form 1040 line 7", signed=True)
     if adjustment > round(qualified + max(0.0, gain), 2):
         raise ValueError("The Form 1116 line 18 adjustment exceeds the qualified dividends and capital gain on the return.")
+    if adjustment or workpaper.get("line_18_worksheet") is not None:
+        if adjustment != _worldwide_adjustment(workpaper, result, law, qualified, gain):
+            raise ValueError("Form 1116 line 18 adjustment must equal Worksheet line 11")
     line_18 = _money(workpaper.get("line_18"), "Form 1116 line 18")
     if line_18 != max(0.0, round(base - adjustment, 2)):
         raise ValueError("Form 1116 line 18 must match its adjusted worldwide income worksheet.")
@@ -970,7 +1040,7 @@ def _line_20(workpaper: dict, result: dict, method: str) -> float:
     return line_20
 
 
-def verify_form_1116(section: dict, result: dict, profile: dict) -> list[dict]:
+def verify_form_1116(section: dict, result: dict, profile: dict, law: dict) -> list[dict]:
     """Check reviewed source amounts and form arithmetic; return closing baskets."""
     year = (result.get("meta") or {}).get("tax_year") or profile.get("tax_year")
     workpaper = section.get("review")
@@ -989,7 +1059,7 @@ def verify_form_1116(section: dict, result: dict, profile: dict) -> list[dict]:
         raise ValueError("Reconcile the prior foreign tax carryover by category and origin year before using Form 1116: "
                          "import the filed Schedule B into prior_year.imported_ftc_baskets, or set "
                          "prior_year.unused_ftc_carryforward to 0 when none survives.")
-    lines = {"year": year, "method": method, "line_18": _line_18(workpaper, result, year),
+    lines = {"year": year, "method": method, "line_18": _line_18(workpaper, result, year, law),
              "line_20": _line_20(workpaper, result, method)}
 
     reviewed: set[str] = set()
@@ -1046,6 +1116,7 @@ def _category(number: int, row: dict, lines: dict, available: dict[str, float]):
     credit = _money(row.get("line_24_credit"), "Form 1116 line 24")
     if credit != min(eligible, limitation) or (not lines["line_18"] or income <= 0) and credit:
         raise ValueError(f"{label} must reconcile its eligible tax, limitation and credit.")
+    _foreign_income(row, income)
     if lines["method"] == "checked":
         _check_limitation(label, row, income, limitation, lines)
     used = _origins(row.get("used_carryover_by_origin_year", {}), year - 10, year - 1)
