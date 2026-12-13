@@ -1142,7 +1142,9 @@ def check(result: dict, profile: "dict | None" = None, *, filing_status: str | N
     elif (result.get("form_8606") or {}).get("schema"):
         raise Blocked("Individual IRA validation needs the taxpayer profile")
     net_st, net_lt = _schedule_d_nets(result)
-    _check_line_7_against_schedule_d(result, net_st + net_lt)
+    _check_line_7_against_schedule_d(result, round(net_st + net_lt, 2), filing_status or
+                                     (result.get("meta") or {}).get("filing_status") or
+                                     (profile or {}).get("filing_status"))
     return ptc
 
 
@@ -1276,41 +1278,43 @@ def _check_the_refund(available: float, applied: float) -> None:
             "that shows nothing owed. Reduce what is carried forward.")
 
 
-def _check_line_7_against_schedule_d(result: dict, combined: float) -> None:
-    """Line 7 must be the Schedule D result, and this is the guard the totals
-    cannot supply for themselves.
+def _check_line_7_against_schedule_d(result: dict, combined: float, status: str | None) -> None:
+    """Schedule D line 16 for a gain, signed line 21 for a net loss."""
+    from agents.lib.projection import ProjectionError, _capital_loss_limit
 
-    Every derived line reads its components and believes them, so a component
-    the agent has not filled in reads 0 and the total below it is computed over
-    a return missing that income — while the QDCG worksheet, which reads
-    Schedule D DIRECTLY, still prices the gain and shrinks the ordinary band by
-    it. Both halves look computed and the tax comes out low, which is the
-    direction AGENTS.md §4 makes a hard error. Line 7 is the one component with
-    an independent second source in the file, so it is the one that can be
-    checked rather than trusted.
+    schedule = _section(result, "schedule_d")
+    if "line_16_combined" in schedule and _maybe_num(schedule["line_16_combined"]) != combined:
+        raise Blocked("Schedule D line 16 disagrees with lines 7 and 15")
+    try:
+        expected = max(combined, -_capital_loss_limit(status)) if combined < 0 else combined
+    except ProjectionError as exc:
+        raise Blocked("Schedule D line 21 requires a valid filing status") from exc
+    value = _section(result, "form_1040").get("line_7_capital_gain")
+    if _num(0 if value is None else value, "Form 1040 line 7") != expected:
+        raise Blocked("Form 1040 line 7 must equal the Schedule D gain or filing-status-limited loss")
 
-    A net GAIN must equal line 7 exactly. A net LOSS may not: §1211 caps the
-    deduction at 3,000 (1,500 MFS) and the Capital Loss Carryover Worksheet
-    decides how much of it is used, which is the agent's judgement and not
-    recomputed here — so the check is only that line 7 lies between the full
-    loss and zero. That is the widest band the statute allows and it still
-    catches a dropped or sign-flipped line.
-    """
-    line_7 = (result.get("form_1040") or {}).get("line_7_capital_gain")
-    line_7 = _num(0 if line_7 is None else line_7, "form_1040.line_7_capital_gain")
-    if combined >= 0:
-        ok = abs(line_7 - combined) < CENT
-    else:
-        ok = combined - CENT <= line_7 <= CENT
-    if not ok:
-        raise Blocked(
-            f"Form 1040 line 7 reads {line_7:,.2f} against a Schedule D that "
-            f"nets {combined:,.2f}. A net gain goes on line 7 whole; a net loss "
-            "goes on capped by §1211 at 3,000 (1,500 MFS), so line 7 must lie "
-            "between the loss and zero. Line 7 is the one component with a "
-            "second source in this file, and building the totals over a line 7 "
-            "that disagrees with it drops the gain from income while the "
-            "worksheet still prices it — the under-statement direction.")
+
+def _loss_update(result: dict, derived: dict) -> dict:
+    """Settle the carryover using signed taxable income before the line 15 floor."""
+    from agents.lib.tax_computations import capital_loss_carryover
+
+    schedule = _section(result, "schedule_d")
+    short, long = _schedule_d_nets(result)
+    combined = round(short + long, 2)
+    carry = schedule.get("loss_carryforward_to_next_year")
+    if combined >= 0 and carry is None and schedule.get("line_21_loss") is None:
+        return {}
+    # Line 7 was validated against the statutory limit before building line 11.
+    loss = result["form_1040"]["line_7_capital_gain"] if combined < 0 else None
+    st, lt = capital_loss_carryover(short, long, -(loss or 0),
+                                   derived["line_11_agi"] - derived["line_14_total_deductions"])
+    expected = {"short_term": st, "long_term": lt}
+    if (schedule.get("line_21_loss") == loss and isinstance(carry, dict)
+            and all(_maybe_num(carry.get(k)) == v and carry[k] == v for k, v in expected.items())
+            and (combined >= 0 or "line_16_combined" in schedule)):
+        return {}
+    return {"line_16_combined": combined, "line_21_loss": loss,
+            "loss_carryforward_to_next_year": expected}
 
 
 # The `form_8621_pfic` fields whose non-zero value MEANS §1291 moved a line this
@@ -2759,16 +2763,19 @@ def write(workspace: Path, result: dict, derived: "dict[str, float]", *, califor
     business_changes = business_tax is not None and (business_tax != result.get("schedule_se") or
         business_tax["schedule_2_line_4_se_tax"] != (result.get("schedule_c") or {}).get("se_tax"))
     medicare_changes = schedule_c.medicare_differences(result, medicare)
+    loss_update = _loss_update(result, derived)
     rate_changes = schedule_d_differences(result, schedule_d_lines)
     if (not differences(result, derived) and not california_differences(result, california or {})
             and not gov_changes and not other_changes and not withholding_changes
             and not rental_changes and not payment_changes and not business_changes
-            and not medicare_changes and not rate_changes):
+            and not medicare_changes and not rate_changes and not loss_update):
         return False
     updated = {**result, "form_1040": {**result["form_1040"], **derived}}
     if rate_changes:
         updated["schedule_d"] = {**(result.get("schedule_d") or {}),
                                  **(schedule_d_lines or dict.fromkeys(SCHEDULE_D_LINES))}
+    if loss_update:
+        updated["schedule_d"] = {**updated["schedule_d"], **loss_update}
     if federal_2210 is not None:
         updated["form_2210"] = federal_2210
     if business_tax is not None:
@@ -2984,6 +2991,8 @@ def _main(argv: list) -> int:
         rate_lines = schedule_d_printed_lines(result, ledger, profile)
         rate_changes = schedule_d_differences(original_result, rate_lines)
         if args.check:
+            if _loss_update(original_result, derived):
+                raise Blocked("Schedule D loss or carryover disagrees with the Capital Loss Carryover Worksheet")
             if rate_changes:
                 print("BLOCKED: Schedule D lines 18 and 19 are derived from the 28% Rate Gain and "
                       "Unrecaptured Section 1250 Gain Worksheets and disagree: " + ", ".join(rate_changes),

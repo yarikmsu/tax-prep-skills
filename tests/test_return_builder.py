@@ -1223,10 +1223,7 @@ class TestLine7IsCheckedAgainstScheduleD:
         assert derived["line_9_total_income"] == 120000.0
 
     def test_the_1211_capped_loss_builds(self, tmp_path):
-        """A net loss may not equal line 7: §1211 caps the deduction at 3,000
-        and the Carryover Worksheet decides how much is used, which is the
-        agent's judgement. The check is only that line 7 lies between the full
-        loss and zero — the widest band the statute allows."""
+        """Line 7 takes the capped deduction even when Schedule D nets a larger loss."""
         _, derived = _build(self._ws(tmp_path, -3000.0, 0.0, -9000.0))
         assert derived["line_9_total_income"] == 97000.0
 
@@ -2987,3 +2984,34 @@ class TestTheRolloverFillsTheFieldNothingUsedToWrite:
         from tests.skill_text import skill_text
         body = skill_text("tax-compute")
         assert "prior_year.estimated_payments_applied" in body
+
+
+@pytest.mark.parametrize(("status", "limit"), [("MFJ", 3000), ("MFS", 1500)])
+@pytest.mark.parametrize("extra", [-1, 0, 1])
+def test_loss_deduction_matches_schedule_d_line_21(status, limit, extra):
+    loss = limit + extra
+    result = {"form_1040": {"line_7_capital_gain": -min(limit, loss)}}
+    RB._check_line_7_against_schedule_d(result, -loss, status)
+    for wrong in (0, loss, -limit - 1, -min(limit, loss) + 1):
+        result["form_1040"]["line_7_capital_gain"] = wrong
+        with pytest.raises(RB.Blocked, match="line 7"):
+            RB._check_line_7_against_schedule_d(result, -loss, status)
+
+
+@pytest.mark.parametrize(("wages", "short", "long"), [(0, 2000, 7000), (11000, 1000, 7000), (14000, 0, 6000)])
+def test_loss_worksheet_before_taxable_income_floor(tmp_path, wages, short, long):
+    # Only wages above the $10k deduction absorb losses, short-term first.
+    ws = _workspace(tmp_path, {"line_7_capital_gain": -3000, "line_12_standard_deduction": 10000},
+                    schedule_d=(-2000, -7000), records=[{"wages": wages}])
+    args = ["--workspace", str(ws)]
+    assert RB._main(args) == 0
+    path = ws / "result.json"
+    result = json.loads(path.read_text())
+    schedule = result["schedule_d"]
+    assert schedule["line_21_loss"] == -3000
+    carry = schedule["loss_carryforward_to_next_year"]
+    assert carry == {"short_term": short, "long_term": long}
+    assert RB._main(args + ["--check"]) == 0
+    carry.update(short_term=short + 1, long_term=long - 1)
+    path.write_text(json.dumps(result))
+    assert RB._main(args + ["--check"]) == 2
