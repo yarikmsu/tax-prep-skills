@@ -52,15 +52,29 @@ FBAR values depend on exchange rates from `tax_law_{year}.json`. Verify data is 
    report is not this gate at all — it is the launcher refusing (no venv, wrong
    interpreter), so read the JSON before acting on the code. Act on the status,
    which says WHICH figures:
-   - **FRESH:** Proceed. Print the exchange rates being used (e.g., `EUR: 1.08`).
-   - **STALE:** search the web for updated IRS yearly average exchange rates (live results required — tax figures change annually; if your agent's web access is unavailable or cached-only, STOP and ask the user to paste the current figures with their source URL). Re-fetch if changed.
-   - **INCOMPLETE:** Check if `exchange_rates` section is populated. If empty, fetch by searching the web for: `"IRS yearly average exchange rate {year} {currency}"`.
+   - **FRESH, STALE or INCOMPLETE:** Check each currency separately.
+     Re-fetch stale or missing Treasury rates. Income-tax exchange rates
+     neither establish nor replace the FBAR conversion.
    - **NOT_FOUND:** **STOP.** Tell user to run `/tax-setup` first.
-4. Print exchange rates being used so user can verify:
+4. Verify the reporting year's filing threshold against live FinCEN or IRS
+   instructions. Even for USD-only accounts, pin the confirmed amount and
+   source with `sh agents/lib/run.sh agents/lib/tax_law_fetcher.py set federal.fbar_threshold {amount} --year {year} --source {url}`.
+   Stop if the covered year cannot be verified.
+5. Confirm live access to [Treasury Reporting Rates of Exchange](https://fiscaldata.treasury.gov/datasets/treasury-reporting-rates-exchange/).
+   Match country and currency and verify `record_date` is December 31 of the
+   reporting year. Read currency units per USD. Use only public currency
+   and period information in searches. For each non-USD currency write
+   the dated row through the launcher, replacing the placeholders.
+
+   ```bash
+   sh agents/lib/run.sh agents/lib/tax_law_fetcher.py set federal.fbar_year_end_rates.{ISO} '{"record_date":"{year}-12-31","units_per_usd":{units}}' --year {year} --source https://fiscaldata.treasury.gov/datasets/treasury-reporting-rates-exchange/
    ```
-   Exchange Rates — TY{year}
-   {currency}: {rate} per USD (IRS yearly average)
-   ```
+
+   Never substitute the annual average in `exchange_rates`. If live web access is unavailable or cached-only, STOP and ask the user to paste the year-end row and Treasury URL.
+   Stop if the
+   row is unpublished, ambiguous or missing. [IRS Publication 5569, page 5](https://www.irs.gov/pub/irs-pdf/p5569.pdf)
+   permits another verifiable source where Treasury provides no rate.
+   That case needs a separate manual conversion and source disclosure.
 
 ### 1. Check FBAR Requirement
 
@@ -76,7 +90,7 @@ $10K aggregate and go on Part IV even though they never appear on the tax
 return or in any parsed document). Ask the signature-authority question
 (step 1.6) BEFORE concluding "not required": a not-required verdict reached
 from owned accounts alone is incomplete.
-If aggregate maximum value > `fbar_threshold` (from `tax_law JSON`) at any point during the year: FBAR is required.
+Defer the filing decision until Step 3 has converted every maximum.
 
 ### 1.5. Account Completeness Probe
 
@@ -181,13 +195,29 @@ Search the web to find:
 For each account, determine the **FBAR maximum value** during the year. These are FBAR-specific conservative values — Form 8938 uses different methodology (see Step 4).
 
 **Bank accounts:** Use the highest balance from any statement during the year.
-Convert to USD using the IRS yearly average exchange rate from `tax_law_{year}.json`.
+Keep that maximum in the original currency until conversion.
 
 **Brokerage accounts:** Use the highest portfolio value (securities + cash).
 For transit accounts (money passes through briefly): use the conservative maximum
 (highest balance at any point, even if temporary).
 
 **FBAR valuation rule:** Use the HIGHEST value at ANY point during the year (conservative), each account's own maximum. Form 8938 also reports each asset's own maximum value, but counts joint assets and values some interests under its own rules, so Step 4 records its values separately.
+
+Create `summaries/fbar-input.json` with integer `tax_year`, a reviewed
+`inventory_confirmed: true` after Steps 1.5–1.6, and `accounts` in inventory
+order. Each row has only `currency` (uppercase ISO code) and `maximum`
+(nonnegative original-currency amount). Include USD accounts. Secure the
+directory on creation and the input immediately on write. Run:
+
+```bash
+sh agents/lib/run.sh -m agents.lib.secure_fs summaries summaries/fbar-input.json
+sh agents/lib/run.sh agents/lib/tax_law_fetcher.py fbar {year}
+```
+
+On any failure stop and disregard older outputs. On success read
+`summaries/fbar-values.json` locally. Use each `maximum_usd` by position,
+`aggregate_usd` and the unrounded threshold test `required`. Rerun after any
+correction. Never print the inventory or balances to the terminal.
 
 ### 3.5. Value Reconciliation
 
@@ -216,7 +246,7 @@ For **MEDIUM** confidence:
 - State the assumption and ask if it's reasonable
 - e.g., "We estimated max balance between Q2 and Q3 statements. Does this seem right?"
 
-**Aggregate check:** Sum all FBAR max values. Confirm the aggregate maximum with the user. Note: these are FBAR conservative values — do NOT use them for Form 8938 threshold analysis (Step 4 computes 8938 values separately).
+**Aggregate check:** Use the computed aggregate, preserving the unrounded test. Confirm the aggregate maximum with the user. Note: these are FBAR conservative values — do NOT use them for Form 8938 threshold analysis (Step 4 computes 8938 values separately).
 
 ### 4. Also Check Form 8938
 
@@ -286,7 +316,7 @@ Create `FBAR_{year}_Preparation.md`:
 - **Currency:** {currency}
 - **Maximum value:** {amount in original currency} = ${USD amount}
 - **Year-end value:** {amount}
-- **Exchange rate used:** {rate} (IRS {year} yearly average)
+- **Exchange rate used:** {rate} (Treasury, December 31, {year}, currency units per USD)
 - **Income earned:** ${amount} ({interest/dividends/gains})
 
 ### Account 2: ...

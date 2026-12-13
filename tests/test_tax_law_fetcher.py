@@ -3272,3 +3272,87 @@ class TestStateWriteAndExportConsistency:
         updated = load_tax_law(2026, str(tmp_path))
         assert ('state', 'state') in _expected_pins(updated)
         assert 'state.state' not in updated['_sources']
+
+
+_TREASURY = "https://fiscaldata.treasury.gov/datasets/treasury-reporting-rates-exchange/"
+_FBAR_PATH = "federal.fbar_year_end_rates.EUR"
+_FBAR_RATE = {"record_date": "2025-12-31", "units_per_usd": 2}
+
+
+def test_fbar_maxima_need_their_own_year_end_rates(tmp_path):
+    from agents.lib.tax_law_fetcher import fbar_values, validate_cache
+
+    _fresh_cache(tmp_path, 2025)
+    _set(tmp_path, "federal.fbar_threshold", 10000, year=2025)
+    _set(tmp_path, "exchange_rates.EUR", 3, year=2025)
+    raw = dict(tax_year=2025, inventory_confirmed=True, accounts=[
+        dict(currency="EUR", maximum=18000), dict(currency="USD", maximum=1000)])
+    with pytest.raises(ValueError, match="December 31"):
+        fbar_values(raw, _read(tmp_path, 2025), 2025)
+    _set(tmp_path, _FBAR_PATH, _FBAR_RATE, source=_TREASURY, year=2025)
+    law = _read(tmp_path, 2025)
+    assert not validate_cache(law, 2025)
+    # Synthetic units per dollar. At two units/USD the sum is exactly 10k.
+    # An extra 0.002 unit crosses the test before display rounding. Using
+    # the annual average of three instead would miss the filing requirement.
+    assert not fbar_values(raw, law, 2025)["required"]
+    raw["accounts"][0]["maximum"] += .002
+    report = fbar_values(raw, law, 2025)
+    assert report["required"] and report["accounts"][0]["maximum_usd"] == 9000
+    law["federal"]["fbar_year_end_rates"]["EUR"]["units_per_usd"] = 3
+    with pytest.raises(ValueError, match="Treasury"):
+        fbar_values(raw, law, 2025)
+
+
+@pytest.mark.parametrize("change", [dict(record_date="2024-12-31"), dict(record_date="2025-09-30"),
+                                    dict(units_per_usd=False), dict(units_per_usd=0),
+                                    dict(units_per_usd=float("inf")), dict(units_per_usd=float("nan"))])
+def test_fbar_rate_has_a_single_dated_source(tmp_path, change):
+    _fresh_cache(tmp_path, 2025)
+    with pytest.raises(TaxLawSetError):
+        _set(tmp_path, _FBAR_PATH, _FBAR_RATE | change, source=_TREASURY, year=2025)
+    with pytest.raises(TaxLawSetError):
+        _set(tmp_path, _FBAR_PATH, _FBAR_RATE, source=IRS, year=2025)
+    with pytest.raises(TaxLawSetError):
+        _set(tmp_path, _FBAR_PATH, _FBAR_RATE, source=_TREASURY, year=2025, now=datetime(2025, 10, 1))
+
+
+def test_fbar_cli_writes_only_a_private_workpaper(tmp_path):
+    import subprocess
+    from agents.lib.secure_fs import secure_path, write_secure
+
+    _fresh_cache(tmp_path, 2025)
+    _set(tmp_path, "federal.fbar_threshold", 10000, year=2025)
+    _set(tmp_path, _FBAR_PATH, _FBAR_RATE, source=_TREASURY, year=2025)
+    folder = tmp_path / "summaries"
+    folder.mkdir()
+    secure_path(folder)
+    source = folder / "fbar-input.json"
+    raw = dict(tax_year=2025, inventory_confirmed=True, accounts=[dict(currency="EUR", maximum=24680)])
+    write_secure(source, json.dumps(raw))
+    args = [sys.executable, "-m", "agents.lib.tax_law_fetcher", "fbar", "2025", str(tmp_path)]
+    process = subprocess.run(args, capture_output=True, text=True)
+    assert process.returncode == 0, process.stderr
+    assert "24680" not in process.stdout and "12340" not in process.stdout
+    output = folder / "fbar-values.json"
+    assert json.loads(output.read_text())["aggregate_usd"] == 12340
+    if sys.platform != "win32":
+        assert not output.stat().st_mode & 0o077
+    raw["inventory_confirmed"] = False
+    write_secure(source, json.dumps(raw))
+    assert subprocess.run(args, capture_output=True).returncode == 2
+
+
+def test_fbar_even_usd_only_requires_verified_threshold(tmp_path):
+    from agents.lib.tax_law_fetcher import fbar_values
+
+    _fresh_cache(tmp_path, 2025)
+    raw = dict(tax_year=2025, inventory_confirmed=True, accounts=[dict(currency="USD", maximum=123)])
+    with pytest.raises(ValueError, match="threshold"):
+        fbar_values(raw, _read(tmp_path, 2025), 2025)
+    _set(tmp_path, "federal.fbar_threshold", 120, year=2025)
+    law = _read(tmp_path, 2025)
+    assert fbar_values(raw, law, 2025)["required"]
+    law["federal"]["fbar_threshold"] = 125
+    with pytest.raises(ValueError, match="threshold"):
+        fbar_values(raw, law, 2025)
