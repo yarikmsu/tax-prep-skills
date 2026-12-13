@@ -718,9 +718,11 @@ federal credit is computed by the engine.
   ordinary FX gain/loss from the capital market gain/loss via
   `compute_section_988`.
 - Did you LIVE abroad (tax home outside the US) during the year? → sets
-  `lives_abroad` (raises the Form 8938 thresholds; the FEIE / Form 2555
-  election is NOT modeled — only the FTC path — so this lands on the
-  limitations manifest)
+  `lives_abroad`. Review Form 2555 separately. For foreign assets ask
+  whether the filer also satisfies the Form 8938 tax-home and bona fide
+  residence or physical presence requirements under the covered year's
+  instructions. Record the separate boolean `flags.form_8938_abroad_test`
+  when living abroad. A foreign address alone cannot establish eligibility.
 - Did you receive unemployment compensation or governmental paid family or
   medical leave, including electronic Forms 1099-G? Record an explicit answer
   in `has_1099g_benefits`; obtain the statements even if no paper form arrived.

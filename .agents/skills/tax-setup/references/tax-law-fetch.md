@@ -52,6 +52,10 @@ covered year; part-year deductions, tax and AMT use these annual inputs.
   for clothing and household items and `vehicle_acknowledgment_threshold`
   for qualified vehicles from the covered year's IRS Publication 526.
   Pin the source for each figure independently.
+- For each Form 8938 inventory verify the covered-year instructions for
+  `federal.form_8938_thresholds`. Use `set` on both `year_end` and `any_time`
+  in the applicable row (`mfj` or `single`, suffixed `_us` or `_foreign`).
+  Pin the live source even when the figures equal the seed.
 - When Form 8962 is required (`has_advance_premium_credit` or
   `claims_premium_tax_credit` is true), fetch
   `federal.premium_tax_credit.repayment_limitation_applies` from the covered

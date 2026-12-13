@@ -314,6 +314,16 @@ def filing_issues(result: dict, profile: dict, law: dict, *, now: datetime | Non
     floor = cache._get_path(law, "federal.tax_table.worksheet_min_income")
     if ceiling is not None and floor is not None and ceiling != floor:
         issues.append("Tax Table ceiling disagrees with the first Tax Computation Worksheet row.")
+    fatca = result.get("form_8938_fatca")
+    if isinstance(fatca, dict) and fatca.get("accounts"):
+        from .international import filing_8938_screen
+        try:
+            screen = filing_8938_screen(fatca, meta.get("filing_status") or "", law, profile)
+            row = ("mfj" if screen["filing_status"] == "mfj" else "single") + (
+                "_foreign" if screen["lives_abroad"] else "_us")
+            fields.update(f"federal.form_8938_thresholds.{row}.{name}" for name in ("year_end", "any_time"))
+        except (ValueError, TypeError, AttributeError, OverflowError):
+            issues.append("Verify the Form 8938 verdict, residence, filing status and covered-year thresholds.")
     pin_paths = cache.source_pins(law)
     timestamp = cache._naive(now) if now is not None else datetime.now()
     seed = cache.create_empty_tax_law(year)
@@ -322,7 +332,7 @@ def filing_issues(result: dict, profile: dict, law: dict, *, now: datetime | Non
         if value in (None, [], {}):
             issues.append(f"{path}: required covered-year figure is missing.")
             continue
-        if value == cache._get_path(seed, path):
+        if value == cache._get_path(seed, path) and not path.startswith("federal.form_8938_thresholds."):
             # A statutory constant the template ships complete (the SE factor,
             # NIIT and Additional Medicare rates and thresholds). Nothing
             # fetches it, so nothing can give it provenance, and requiring
