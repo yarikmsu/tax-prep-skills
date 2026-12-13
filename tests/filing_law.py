@@ -31,7 +31,7 @@ def ty2025_brackets(status: str) -> list:
 # than the table carry it, so each line 16 they pin is the bracket tax the Tax
 # Computation Worksheet gives; the table itself is tested on TY2025_TAX_TABLE.
 TABLE_ENDING_AT_FIVE = {
-    "max_taxable_income": 5,
+    "max_taxable_income": 5, "worksheet_min_income": 5,
     "row_segments": [{"over": 0, "not_over": 5, "row_width": 5}],
     "pinned_rows": [{"at_least": 0, "less_than": 5, "single": 0, "mfj": 0, "mfs": 0, "hoh": 0}],
 }

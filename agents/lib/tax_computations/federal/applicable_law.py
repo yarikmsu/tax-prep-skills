@@ -97,7 +97,7 @@ def _tax_table_figures(result: dict, law: dict) -> set[str]:
     from agents.lib.tax_computations import net_capital_gains
 
     form = result.get("form_1040") or {}
-    fields = {"federal.tax_table.max_taxable_income"}
+    fields = {"federal.tax_table.max_taxable_income", "federal.tax_table.worksheet_min_income"}
     ceiling = cache._get_path(law, "federal.tax_table.max_taxable_income")
     amounts = (form.get("line_15_taxable_income"), form.get("line_3a_qualified_dividends", 0),
                cache._get_path(result, "schedule_d.part_i_short_term.line_7_net_short_term") or 0,
@@ -294,6 +294,10 @@ def filing_issues(result: dict, profile: dict, law: dict, *, now: datetime | Non
     if has_multiple_ss_wage_forms(ledger or []):
         fields.update({"federal.social_security.wage_base", "federal.social_security.employee_rate"})
 
+    ceiling = cache._get_path(law, "federal.tax_table.max_taxable_income")
+    floor = cache._get_path(law, "federal.tax_table.worksheet_min_income")
+    if ceiling is not None and floor is not None and ceiling != floor:
+        issues.append("Tax Table ceiling disagrees with the first Tax Computation Worksheet row.")
     pin_paths = cache.source_pins(law)
     timestamp = cache._naive(now) if now is not None else datetime.now()
     seed = cache.create_empty_tax_law(year)

@@ -32,7 +32,7 @@ STATUSES = ("single", "mfj", "mfs", "hoh", "qss")
 # household): the first and last row of every run of rows, the table's last
 # row among them, and three across the range, $30,000 included.
 TY2025_TAX_TABLE = {
-    "max_taxable_income": 100000,
+    "max_taxable_income": 100000, "worksheet_min_income": 100000,
     "row_segments": [
         {"over": 0, "not_over": 5, "row_width": 5},
         {"over": 5, "not_over": 25, "row_width": 10},

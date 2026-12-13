@@ -450,7 +450,7 @@ class TestTheCapitalGainCharacterRuleIsTheSharedOne:
 def test_schedule_d_worksheet_tax_goes_to_line_16_without_exceeding_regular_tax(
         tmp_path, wages, worksheet_tax, expected):
     law = _law()
-    law["federal"]["tax_table"] = {"max_taxable_income": 100000}
+    law["federal"]["tax_table"] = {"worksheet_min_income": 100000, "max_taxable_income": 100000}
     ws = _workspace(tmp_path, {"line_7_capital_gain": 1000}, law=law,
                     records=[{"wages": wages}, {"unrecaptured_section_1250_gain": 1000}])
     result_path = ws / "result.json"
@@ -981,7 +981,7 @@ def test_a_cache_without_the_tax_table_prices_no_return():
     for wages in (30000, 150000):
         with pytest.raises(RB.Unpriceable, match="max_taxable_income is not fetched"):
             _line_16(_ordinary_return(wages), law)
-    law["federal"]["tax_table"] = {"max_taxable_income": 100000}
+    law["federal"]["tax_table"] = {"worksheet_min_income": 100000, "max_taxable_income": 100000}
     # $150,000 x 24% - $7,153 = $28,847.
     assert _line_16(_ordinary_return(150000), law) == 28847
     for case in (_ordinary_return(30000), _ordinary_return(90000, qualified=30000)):
@@ -996,7 +996,7 @@ def test_an_amount_at_the_ceiling_by_subtraction_needs_no_rows():
     # amount: line 22 $16,914, line 18 38,483.99 x 15% = 5,772.60, line 23
     # $22,686.60, against line 24's $138,483.99 x 24% - $7,153 = $26,083.16.
     ctx = RB._Context(_ty2025_law()["federal"]["filing_statuses"]["single"]["brackets"], (48350, 533400),
-                      19531.77, 18952.22, tax_table={"max_taxable_income": 100000})
+                      19531.77, 18952.22, tax_table={"worksheet_min_income": 100000, "max_taxable_income": 100000})
     assert RB._tax(lambda field: {"line_15_taxable_income": 138483.99}[field], ctx) == 22686.60
 
 
@@ -1511,7 +1511,7 @@ class TestOutOfScopeRefuses:
         ws = _workspace(tmp_path, records=[{"ordinary_dividends": 4000.0}], extra=pfic, law=law, name="none")
         with pytest.raises(RB.Unpriceable, match="max_taxable_income"):
             _build(ws)
-        law["federal"]["tax_table"] = {"max_taxable_income": 100000}
+        law["federal"]["tax_table"] = {"worksheet_min_income": 100000, "max_taxable_income": 100000}
         ws = _workspace(tmp_path, {"line_15_taxable_income": 50000}, records=[{"ordinary_dividends": 4000.0}],
                         extra=pfic, law=law, name="ceiling")
         with pytest.raises(RB.Unpriceable, match="row_segments"):

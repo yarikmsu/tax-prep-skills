@@ -28,7 +28,8 @@ prices line 16, and each ordinary-tax line of the worksheets below on its own
 amount, with the covered year's Tax Table: the printed row, which is the
 brackets at its midpoint rounded half up to the dollar. From the ceiling up it
 uses the Tax Computation Worksheet, which is the exact bracket tax. It refuses a
-cache without the ceiling, and one without `row_segments` and `pinned_rows`
+cache without both the ceiling and a matching `worksheet_min_income`
+from the first worksheet row, and one without `row_segments` and `pinned_rows`
 whenever line 15 less the qualified dividends and net capital gain is under it,
 naming `/tax-setup`; a pinned row the cached brackets do not reproduce in the
 filer's column refuses too. Planning skills keep exact brackets.
