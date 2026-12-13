@@ -933,3 +933,86 @@ def test_misread_w2_employer_name_and_ein_cannot_support_filing(workspace):
                 "--input", first["file"], "--input", second["file"])
     release.validate(workspace)
     _assert_ready(workspace)
+
+
+def test_joint_schedule_substitution_blocks_even_after_rebuilding(workspace):
+    release.joint_employees(workspace)
+    path = workspace / release.LAW
+    law = release.read_json(path)
+    schedules = law["state"]["brackets"]
+    joint = schedules["y"]
+    schedules["y"] = schedules["x"]
+    release.write_json(path, law)
+    release.compute(workspace)
+    _assert_refused(workspace, "state.brackets.y: record the exact verified figure")
+    schedules["y"] = joint
+    release.write_json(path, law)
+    release.compute(workspace)
+    _assert_ready(workspace)
+    _package(workspace, "--pdf", "--out", "joint-rates.pdf")
+
+
+@pytest.mark.parametrize(("status", "schedule"), [
+    ("single", "x"), ("mfs", "x"), ("mfj", "y"), ("qss", "y"), ("hoh", "z"),
+])
+def test_ca_schedule_selection_and_breakpoints(workspace, status, schedule):
+    from agents.lib.tax_computations import state_brackets_for_status
+    from agents.lib.tax_computations.state.planning import _ca_tax
+
+    state = release.read_json(workspace / release.LAW)["state"]
+    bands = state["brackets"][schedule]
+    assert state_brackets_for_status(state, status.upper()) is bands
+    table = state["tax_table"]
+    ceiling = table["max_taxable_income"]
+    # A synthetic last row distinguishes the inclusive ceiling from rate math.
+    table["rows"].append({"min": ceiling, "max": ceiling + 1, "tax": {status: 123}})
+    assert _ca_tax(ceiling, status, state) == 123
+
+    def integrated(income):
+        return round(sum(max(0, min(income, b["max"] or income) - b["min"]) * b["rate"]
+                         for b in bands), 2)
+
+    assert _ca_tax(ceiling + 1, status, state) == integrated(ceiling + 1)
+    # Exercise the lower schedule bands separately from the published table.
+    table["max_taxable_income"] = 1
+    for band in bands[1:]:
+        for offset in (-1, 0, 1):
+            taxable = band["min"] + offset
+            assert _ca_tax(taxable, status, state) == integrated(taxable)
+    with pytest.raises(ValueError, match="Refresh California"):
+        _ca_tax(ceiling, status, dict(state, brackets=bands))
+    state["bracket_schedule_by_status"][status] = "x" if schedule != "x" else "y"
+    with pytest.raises(ValueError, match="status map"):
+        _ca_tax(ceiling, status, state)
+
+
+def test_joint_employees_release(workspace):
+    from agents.lib import scenario
+
+    release.joint_employees(workspace)
+    release.compute(workspace, unread_box_2=True)
+    _assert_refused(workspace, "Open material item: W-2 #2 Box 2")
+    release.compute(workspace)
+    records = release.read_json(workspace / "parse_ledger.json")["records"]
+    employees = [(row["person"], tuple(row["key_boxes"][k] for k in release.W2_FIELDS.values()))
+                 for row in records if row["form_type"] == "W-2"]
+    assert sorted(employees) == [("primary", (81000, 10000, 81000, 81000, 3100)),
+                                 ("spouse", (57000, 6000, 57000, 57000, 2700))]
+    result = release.read_json(workspace / "result.json")
+    profile = release.read_json(workspace / "taxpayer_profile.json")
+    law = release.read_json(workspace / release.LAW)
+    kwargs = scenario._rate_kwargs(profile, law, "MFJ", result)
+    baseline = scenario.compute_scenario(scenario.extract_baseline_inputs(result), {}, **kwargs)
+    assert baseline["agi"] == result["form_1040"]["line_11_agi"]
+    # QDCG ordinary $106,500 gives $11,157 + 22% of $9,550. Add 15% of $4,500.
+    _assert_lines(result["form_1040"], FEDERAL | {
+        "line_12_standard_deduction": 31500, "line_15_taxable_income": 111000,
+        "line_16_tax": 13933, "line_24_total_tax": 13933, "line_25a_w2_withholding": 16000,
+        "line_33_total_payments": 16000, "line_35a_refund": 2067})
+    # Schedule Y gives $3,974.82 + 8% of $16,004 before two exemption credits.
+    _assert_lines(result["california_540"], CALIFORNIA | {
+        "line_18": 11412, "line_19": 131088, "line_31": 5255.14, "line_32": 306,
+        "line_64": 4949.14, "line_71": 5800, "line_78": 5800, "line_115": 850.86})
+    _assert_ready(workspace)
+    _package(workspace, "--pdf", "--out", "joint-package.pdf")
+    assert (workspace / "joint-package.pdf").read_bytes().startswith(b"%PDF")

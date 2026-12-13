@@ -66,7 +66,7 @@ def test_next_year_does_not_leak_into_brackets_or_exemptions(tmp_path):
     before = path.read_bytes()
     for field, value in [('state.standard_deduction.single', 1234),
                          ('state.personal_exemption.amount', 99),
-                         ('state.brackets', [{'min': 0, 'max': None, 'rate': .05}])]:
+                         ('state.brackets.x', [{'min': 0, 'max': None, 'rate': .05}])]:
         with pytest.raises(F.TaxLawSetError, match='2025 figure'):
             F.set_figure(2025, field, value, SOURCE, str(tmp_path), applies_to='2026-H1', now=NOW)
         assert path.read_bytes() == before
