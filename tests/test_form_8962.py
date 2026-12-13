@@ -555,6 +555,43 @@ def _build(tmp_path, section, *, law=None, meta_status="MFJ", records=(), profil
     return RB.build(result, tax_law, ledger, RB._filing_status(profile, result), profile)
 
 
+@pytest.mark.parametrize("difference", [-0.01, 0, 0.01])
+def test_schedule_3_requires_an_exact_total(tmp_path, difference):
+    # 9 + 10 + 11 + 12 + 13b = 600 + 100 + 50 + 20 + 10 = 780.
+    lines = dict(line_31_schedule3_part2=780 + difference, schedule_3_line_10_extension_payment=100,
+                 schedule_3_line_11_excess_ss=50, schedule_3_line_12_fuels=20,
+                 schedule_3_line_13b_repayment_credit=10)
+    if difference:
+        with pytest.raises(RB.Blocked, match="line 31 must equal"):
+            _build(tmp_path, NET_CREDIT, **lines)
+    else:
+        assert _build(tmp_path, NET_CREDIT, **lines)["line_33_total_payments"] == 780
+
+
+@pytest.mark.parametrize("amount", [True, -1, 0.001, math.inf, math.nan])
+def test_schedule_3_additional_credit_amounts_are_validated(amount):
+    with pytest.raises(RB.Blocked, match="schedule_3_line_12_fuels|recorded to cents"):
+        RB._check_the_payments({"form_1040": {"schedule_3_line_12_fuels": amount}}, ("MFJ",))
+
+
+@pytest.mark.parametrize("credit", [629.99, 630, 630.01])
+def test_2210_rechecks_the_schedule_3_credit(credit):
+    from agents.lib.tax_computations.federal.payments import FederalPayments, form_2210_workpaper
+
+    # Only lines 9, 12 and 13b reduce current-year tax, leaving 1000 - 630.
+    form = dict(line_24_total_tax=1000, line_25d_total_withholding=0,
+                line_31_schedule3_part2=780, schedule_3_line_10_extension_payment=100,
+                schedule_3_line_11_excess_ss=50, schedule_3_line_12_fuels=20,
+                schedule_3_line_13b_repayment_credit=10)
+    config = dict(method="irs_calculates", schedule_3_refundable_credits=credit, excluded_current_year_tax=0)
+    args = form, FederalPayments(2025, "MFJ", ()), config, {}
+    if credit != 630:
+        with pytest.raises(ValueError, match="refundable credits"):
+            form_2210_workpaper(*args, net_ptc=600)
+    else:
+        assert form_2210_workpaper(*args, net_ptc=600)["current_year_tax"] == 370
+
+
 def test_the_net_credit_is_a_payment_inside_line_31(tmp_path):
     derived = _build(tmp_path, NET_CREDIT, line_31_schedule3_part2=600.00)
     assert derived["line_33_total_payments"] == 600.0

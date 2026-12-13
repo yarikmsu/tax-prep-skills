@@ -638,8 +638,11 @@ Line 29: refundable AOTC (Form 8863 line 8)
 Line 31: Schedule 3 Part II total. Excess social security withholding is INSIDE
          it — record the audit figure in `schedule_3_line_11_excess_ss` AND
          include it in line 31. So is line 9, the Form 8962 net premium tax
-         credit (`form_8962.line_26_net_ptc`). The builder refuses a line 31
-         below lines 9, 10 and 11 together.
+         credit (`form_8962.line_26_net_ptc`). Record reviewed fuel credits in
+         `schedule_3_line_12_fuels` and section 1341 credits in
+         `schedule_3_line_13b_repayment_credit`. Attach the worksheets to
+         `input.payments`. Line 31 must equal lines 9 through 12 plus 13b.
+         Stop for separate review of any other line 13 entry.
 Line 26: DERIVED — reviewed federal estimates plus any applied prior-year
          overpayment. See Step 9.5 for the shared payment records.
 Line 33: DERIVED — total payments = 25d + 26 + 27 + 28 + 29 + 31
@@ -880,7 +883,8 @@ figure the penalty and the taxpayer confirms that choice. Review Part II for
 any required form or special method first. For `excluded_current_year_tax`, use
 the amount included in Form 1040 line 24 that covered-year Form 2210 lines 1–2
 exclude. For `schedule_3_refundable_credits`, record the qualifying Schedule 3
-credits on Form 2210 line 3, leaving Schedule 3 line 11 in withholding. Record
+credits on Form 2210 line 3 (exactly lines 9, 12 and 13b in the supported
+scope), leaving Schedule 3 line 11 in withholding and excluding line 10. Record
 zero for each field only after its review. For `regular`, record
 `prior_year_tax` from the covered-year line 8 instructions, or set
 `no_prior_year_return_confirmed: true` when no 12-month prior-year return was

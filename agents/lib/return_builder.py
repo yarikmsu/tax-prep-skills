@@ -1198,9 +1198,8 @@ def _check_the_payments(result: dict, statuses: tuple[object, ...],
     than the total it is part of is either double-counted downstream or missing
     from line 31, and both directions move a refund.
 
-    The Form 8962 net credit is Schedule 3 line 9, inside the same total. Line
-    31 stays a component, since Schedule 3 lines 12-14 have no fields, so it is
-    held to contain lines 9, 10 and 11 rather than rebuilt from them.
+    The supported Part II total includes lines 9 through 12 and 13b.
+    Refuse any unexplained balance before it can inflate line 33.
     """
     excess = _path_num(result, "form_1040.schedule_3_line_11_excess_ss",
                        "schedule_3_line_11_excess_ss")
@@ -1230,6 +1229,7 @@ def _check_the_payments(result: dict, statuses: tuple[object, ...],
     # Schedule 3 line 10 is inside Part II as well. Null means not yet
     # reviewed; a recorded amount must be a real payment that line 31 holds.
     form = result.get("form_1040") or {}
+    extension = 0.0
     if form.get(federal_payments.EXTENSION_PAYMENT) is not None:
         extension = _path_num(result, "form_1040.schedule_3_line_10_extension_payment",
                               "schedule_3_line_10_extension_payment")
@@ -1244,7 +1244,13 @@ def _check_the_payments(result: dict, statuses: tuple[object, ...],
             federal_payments.check_extension_allocation(form, None, statuses)
         except ValueError as exc:
             raise Blocked(str(exc)) from None
-
+    try:
+        credits = federal_payments.schedule_3_credits(form, net_credit)
+    except ValueError as exc:
+        raise Blocked(str(exc)) from None
+    if part_2 != round(credits + extension + excess, 2):
+        raise Blocked("Form 1040 line 31 must equal Schedule 3 lines 9 through 12 plus 13b. "
+                      "Other line 13 entries require separate review outside this builder.")
 
 
 def _check_the_refund(available: float, applied: float) -> None:
@@ -1852,7 +1858,8 @@ def _build_with_payment_workpaper(result: dict, tax_law: dict, ledger, filing_st
         working[d.field] = round(d.compute(g, ctx), 2)
         if d.field == "line_25d_total_withholding" and payments is not None and config is not None:
             try:
-                workpaper = federal_payments.form_2210_workpaper(working, payments, config, tax_law)
+                workpaper = federal_payments.form_2210_workpaper(
+                    working, payments, config, tax_law, net_ptc=ptc.net_credit if ptc else 0)
             except ValueError as exc:
                 raise Blocked(str(exc)) from None
             working[federal_payments.LINE_38] = workpaper["line_38"]
