@@ -304,10 +304,8 @@ def check_tax_table(tax_table, brackets_by_column: "dict | None" = None, *,
     width inside a pinned run: each alone still yields plausible whole
     dollars. The end-row rule is what reaches a segment boundary: moved, it
     asks for a row at the moved floor or ceiling that the printed table does
-    not print, so the fetch cannot copy one. The ceiling itself it cannot
-    prove: a misread ceiling ends a segment on a row the table also prints,
-    so the ceiling is read off the line 16 instructions and the table's last
-    row, both of which `/tax-setup` records.
+    not print. A truncated table can end on a genuine printed row. Compare
+    its ceiling independently with the first Tax Computation Worksheet row.
 
     `complete` is False at fetch, which writes the block a key at a time, so a
     key not yet written is checked when it arrives. At use, rows that are there
@@ -318,6 +316,13 @@ def check_tax_table(tax_table, brackets_by_column: "dict | None" = None, *,
     raw_ceiling = tax_table.get("max_taxable_income")
     ceiling = None if raw_ceiling is None else _whole_dollars(
         raw_ceiling, f"{_TAX_TABLE}.max_taxable_income", positive=True)
+    floor = tax_table.get("worksheet_min_income")
+    if floor is not None:
+        floor = _whole_dollars(floor, f"{_TAX_TABLE}.worksheet_min_income", positive=True)
+        if ceiling is not None and floor != ceiling:
+            raise ValueError("Tax Table ceiling disagrees with the first Tax Computation Worksheet row")
+    elif complete:
+        raise ValueError(f"{_TAX_TABLE}.worksheet_min_income is not fetched")
     raw_segments, raw_pins = tax_table.get("row_segments"), tax_table.get("pinned_rows")
     segments = tax_table_segments(raw_segments) if raw_segments else []
     pins = tax_table_pins(raw_pins) if raw_pins else []
@@ -388,6 +393,8 @@ def compute_regular_tax(taxable_income: float, brackets: list[dict],
     if ceiling is None:
         raise ValueError(f"{_TAX_TABLE}.max_taxable_income is not fetched, so the Tax Table and the Tax "
                          "Computation Worksheet cannot be told apart. Run /tax-setup.")
+    if tax_table.get("worksheet_min_income") is None:
+        raise ValueError(f"{_TAX_TABLE}.worksheet_min_income is not fetched. Run /tax-setup.")
     if taxable_income >= ceiling:
         return compute_bracket_tax(taxable_income, brackets)[0]
     if not tax_table.get("row_segments"):

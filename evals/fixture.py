@@ -241,7 +241,7 @@ def tax_law() -> dict:
     # row above the first: zero_income's line 15 is $0, and ca_mfj_2026 prices
     # only amounts above the ceiling.
     fed["tax_table"] = {
-        "max_taxable_income": 100000,
+        "max_taxable_income": 100000, "worksheet_min_income": 100000,
         "row_segments": [{"over": 0, "not_over": 5, "row_width": 5},
                          {"over": 5, "not_over": 25, "row_width": 10},
                          {"over": 25, "not_over": 3000, "row_width": 25},
