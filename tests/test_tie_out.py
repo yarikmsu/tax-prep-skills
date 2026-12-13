@@ -2907,15 +2907,15 @@ class TestUnroutedStateWithholding:
 # Check D — unverifiable categories warn loudly, never silently pass
 # --------------------------------------------------------------------------
 
-def test_unverifiable_category_warns_when_section_present():
+def test_broker_totals_alone_are_unverifiable():
     """Section PRESENT but comparable figures unavailable (only summarized
-    gains, no proceeds detail) → loud warning, not a failure."""
+    gains, no proceeds detail) now requires a re-read."""
     recs = _ledger(_record(doc_id="b", file="documents/1099B.pdf",
                            form_type="1099-B", payer="Broker",
                            key_boxes={"capital_proceeds": 50000.0}))
     result = {"schedule_d": {"line_16_combined": 8000.0}}
     report = T.evaluate(recs, result, ["documents/1099B.pdf"])
-    assert not report.failed
+    assert report.failed and any("Broker sales" in t for t in report.missing_result_targets)
     assert report.unverifiable == ("capital_proceeds",)
     assert "Unverifiable" in T.render_markdown(report)
 
@@ -2934,9 +2934,16 @@ def test_broker_doc_without_schedule_d_section_fails():
 def test_capital_proceeds_verifiable_when_schedule_d_detail_present():
     recs = _ledger(_record(doc_id="b", file="documents/1099B.pdf",
                            form_type="1099-B", payer="Broker",
-                           key_boxes={"capital_proceeds": 50000.0}))
+                           key_boxes={"capital_proceeds": 50000.0}) | dict(
+        source_sha256="a" * 64, broker_sales=[dict(broker_account="one", sale_id="lot", box="A",
+                                                  direct=True, proceeds=50000, reported_basis=42000)]))
     result = {"schedule_d": {"part_i_short_term": {
         "line_1a_1099b_box_a": {"proceeds": 50000.0, "cost": 42000.0, "gain": 8000.0}}}}
+    part = result["schedule_d"]["part_i_short_term"]
+    part["line_7_net_short_term"] = 8000
+    row = part["line_1a_1099b_box_a"]
+    row["adjustment"] = 0
+    row["sales"] = [dict(row, broker_account="one", sale_id="lot", box="A")]
     report = T.evaluate(recs, result, ["documents/1099B.pdf"])
     assert not report.failed
     assert report.unverifiable == ()
@@ -2971,10 +2978,10 @@ def test_box_c_and_f_rows_need_no_ledgered_capital_proceeds():
     assert not report.failed, report.missing_result_targets
 
 
-def test_lt_only_return_with_zero_template_st_rows_warns_not_fails():
+def test_zero_template_rows_do_not_supply_missing_long_term_detail():
     """Codex P2 round 1: the template ships zero-valued Part I rows — a
     long-term-only broker must not be compared against \\$0 short-term
-    proceeds and fail a correct return. Zero scaffolding = unverifiable."""
+    proceeds. The missing long-term sales still block filing."""
     recs = _ledger(_record(doc_id="b", file="documents/1099B.pdf",
                            form_type="1099-B", payer="Broker",
                            key_boxes={"capital_proceeds": 50000.0}))
@@ -2983,7 +2990,7 @@ def test_lt_only_return_with_zero_template_st_rows_warns_not_fails():
             "line_1a_1099b_box_a": {"proceeds": 0, "cost": 0, "gain": 0}},
         "part_ii_long_term": {"line_15_net_long_term": 8000.0}}}
     report = T.evaluate(recs, result, ["documents/1099B.pdf"])
-    assert not report.failed
+    assert report.failed and any("Broker sales" in t for t in report.missing_result_targets)
     assert report.unverifiable == ("capital_proceeds",)
 
 
@@ -2994,13 +3001,20 @@ def test_crypto_box_c_f_rows_excluded_from_proceeds_tie():
     carries crypto proceeds the ledger never will."""
     recs = _ledger(_record(doc_id="b", file="documents/1099B.pdf",
                            form_type="1099-B", payer="Broker",
-                           key_boxes={"capital_proceeds": 50000.0}))
+                           key_boxes={"capital_proceeds": 50000.0}) | dict(
+        source_sha256="a" * 64, broker_sales=[dict(broker_account="one", sale_id="lot", box="A",
+                                                  direct=True, proceeds=50000, reported_basis=42000)]))
     result = {"schedule_d": {
         "part_i_short_term": {
             "line_1a_1099b_box_a": {"proceeds": 50000.0, "cost": 42000.0, "gain": 8000.0},
             "line_1c_1099b_box_c": {"proceeds": 10000.0, "cost": 6000.0, "gain": 4000.0}},
         "part_ii_long_term": {
-            "line_10_1099b_box_f": {"proceeds": 7000.0, "cost": 2000.0, "gain": 5000.0}}}}
+            "line_15_net_long_term": 5000, "line_10_1099b_box_f": {"proceeds": 7000.0, "cost": 2000.0, "gain": 5000.0}}}}
+    part = result["schedule_d"]["part_i_short_term"]
+    part["line_7_net_short_term"] = 12000
+    row = part["line_1a_1099b_box_a"]
+    row["adjustment"] = 0
+    row["sales"] = [dict(row, broker_account="one", sale_id="lot", box="A")]
     report = T.evaluate(recs, result, ["documents/1099B.pdf"])
     assert not report.failed
     check = next(c for c in report.sum_checks if c.category == "capital_proceeds")
@@ -3082,9 +3096,16 @@ def test_personal_1099k_informational_with_advisory():
 def test_capital_proceeds_found_in_part_ii_detail():
     recs = _ledger(_record(doc_id="b", file="documents/1099B.pdf",
                            form_type="1099-B", payer="Broker",
-                           key_boxes={"capital_proceeds": 50000.0}))
+                           key_boxes={"capital_proceeds": 50000.0}) | dict(
+        source_sha256="a" * 64, broker_sales=[dict(broker_account="one", sale_id="lot", box="D",
+                                                  direct=True, proceeds=50000, reported_basis=30000)]))
     result = {"schedule_d": {"part_ii_long_term": {
         "line_8a_1099b_box_d": {"proceeds": 50000.0, "cost": 30000.0, "gain": 20000.0}}}}
+    part = result["schedule_d"]["part_ii_long_term"]
+    part["line_15_net_long_term"] = 20000
+    row = part["line_8a_1099b_box_d"]
+    row["adjustment"] = 0
+    row["sales"] = [dict(row, broker_account="one", sale_id="lot", box="D")]
     report = T.evaluate(recs, result, ["documents/1099B.pdf"])
     assert not report.failed
     assert report.unverifiable == ()
@@ -3119,14 +3140,24 @@ def test_employer_stock_adjustment_ties_when_applied():
     Schedule D row carries adjustment −50000 (reduces gain) → the negated sum
     ties, gate passes. The consolidated statement also ledgers its 1099-B
     proceeds, which every Box A row needs."""
+    proof = dict(doc_id="s", sha256="a" * 64, reference="1")
+    sales = [
+        dict(broker_account="one", sale_id="first", box="A", direct=False, proceeds=60000,
+             employer_stock=True, reported_basis=0, corrected_basis=50000, basis_evidence=proof)]
     recs = _ledger(_record(doc_id="s", file="documents/supp.pdf",
                            form_type="brokerage_statement", payer="Broker",
                            key_boxes={"employer_stock_basis_adjustment": 50000.0,
-                                      "capital_proceeds": 60000.0}))
+                                      "capital_proceeds": 60000.0}) | dict(source_sha256="a" * 64, broker_sales=sales))
     result = {"schedule_d": {"part_i_short_term": {
-        "line_1a_1099b_box_a": {"proceeds": 60000.0, "cost": 0.0,
+        "line_1b_1099b_box_a": {"proceeds": 60000.0, "cost": 0.0,
                                 "adjustment": -50000.0, "adjustment_code": "B",
                                 "employer_stock": True, "gain": 10000.0}}}}
+    part = result["schedule_d"]["part_i_short_term"]
+    result["form_8949"] = {"part_i_short_term": [
+        dict(row, employer_basis_increase=50000 if sale.get("employer_stock") else 0,
+             broker_account="one", sale_id=sale["sale_id"], box=sale["box"])
+        for row, sale in zip(part.values(), sales, strict=True)]}
+    part["line_7_net_short_term"] = 10000
     report = T.evaluate(recs, result, ["documents/supp.pdf"])
     assert not report.failed
     check = next(c for c in report.sum_checks
@@ -3139,17 +3170,29 @@ def test_employer_stock_adjustment_ignores_non_employer_code_b_rows():
     employer 1099-B basis correction (also code B) on another lot must not
     corrupt the reconciliation. The scan filters on the `employer_stock`
     provenance marker, not the code. Proceeds 60,000 + 9,000 = 69,000."""
+    proof = dict(doc_id="s", sha256="a" * 64, reference="1")
+    sales = [
+        dict(broker_account="one", sale_id="first", box="A", direct=False, proceeds=60000,
+             employer_stock=True, reported_basis=0, corrected_basis=50000, basis_evidence=proof),
+        dict(broker_account="one", sale_id="second", box="B", direct=False, proceeds=9000,
+             reported_basis=12000, corrected_basis=13000, basis_evidence=dict(proof, reference="2"))]
     recs = _ledger(_record(doc_id="s", file="documents/supp.pdf",
                            form_type="brokerage_statement", payer="Broker",
                            key_boxes={"employer_stock_basis_adjustment": 50000.0,
-                                      "capital_proceeds": 69000.0}))
+                                      "capital_proceeds": 69000.0}) | dict(source_sha256="a" * 64, broker_sales=sales))
     result = {"schedule_d": {"part_i_short_term": {
-        "line_1a_1099b_box_a": {"proceeds": 60000.0, "cost": 0.0,
+        "line_1b_1099b_box_a": {"proceeds": 60000.0, "cost": 0.0,
                                 "adjustment": -50000.0, "adjustment_code": "B",
                                 "employer_stock": True, "gain": 10000.0},
-        "line_2_1099b_box_b": {"proceeds": 9000.0, "cost": 12000.0,
-                               "adjustment": -1000.0, "adjustment_code": "B",
+        "line_2_1099b_box_b": {"proceeds": 9000.0, "cost": 13000.0,
+                               "adjustment": 0.0, "adjustment_code": "B",
                                "employer_stock": False, "gain": -4000.0}}}}
+    part = result["schedule_d"]["part_i_short_term"]
+    result["form_8949"] = {"part_i_short_term": [
+        dict(row, employer_basis_increase=50000 if sale.get("employer_stock") else 0,
+             broker_account="one", sale_id=sale["sale_id"], box=sale["box"])
+        for row, sale in zip(part.values(), sales, strict=True)]}
+    part["line_7_net_short_term"] = 6000
     report = T.evaluate(recs, result, ["documents/supp.pdf"])
     assert not report.failed
     check = next(c for c in report.sum_checks
@@ -5395,3 +5438,55 @@ def test_an_unreadable_schedule_c_line_is_a_refusal_that_shows_no_value(value):
         schedule_c_net(result, {})
     assert not any(part in str(caught.value) for part in ("Jane", "4471", "98765", "10000", "nan"))
     assert T._business_return([], result, {}) is True
+
+
+@pytest.mark.parametrize("fault", ["offset", "wash", "excess_wash", "basis", "proof", "duplicate", "term", "zeros", "nan"])
+def test_broker_lot_errors_cannot_net_out(fault):
+    proof = dict(doc_id="statement", reference="supplement-line-1", sha256="a" * 64)
+    sales = [dict(broker_account="alpha", sale_id="one", box="A", direct=False,
+                  proceeds=100, reported_basis=0, corrected_basis=105, basis_evidence=proof,
+                  employer_stock=True, wash_sale=5),
+             dict(broker_account="beta", sale_id="one", box="A", direct=False,
+                  proceeds=100, reported_basis=90)]
+    source = _record(doc_id="statement", form_type="1099-B", file="documents/broker.pdf",
+                     key_boxes={"capital_proceeds": 200, "employer_stock_basis_adjustment": 105})
+    source.update(source_sha256="a" * 64, broker_sales=sales)
+    rows = [dict(broker_account="alpha", sale_id="one", box="A", proceeds=100, cost=0, adjustment=-100,
+                 adjustment_code="BW", employer_stock=True, employer_basis_increase=105, gain=0),
+            dict(broker_account="beta", sale_id="one", box="A", proceeds=100, cost=90, adjustment=0, gain=10)]
+    # Disallowed loss +5 partially offsets the -105 compensation correction.
+    line = dict(proceeds=200, cost=90, adjustment=-100, gain=10)
+    result = dict(form_8949=dict(part_i_short_term=rows), schedule_d=dict(
+        part_i_short_term=dict(line_1b_1099b_box_a=line, line_7_net_short_term=10)))
+
+    def check():
+        return T.evaluate(_ledger(source), result, ["documents/broker.pdf"])
+
+    assert not check().failed
+    if fault == "offset":
+        rows[0].update(cost=1, gain=-1)
+        rows[1].update(cost=89, gain=11)
+    elif fault == "excess_wash":
+        # Every total agrees, but a $5 loss cannot support a $6 disallowance.
+        sales[0]["wash_sale"] = 6
+        rows[0].update(adjustment=-99, gain=1)
+        line.update(adjustment=-99, gain=11)
+        result["schedule_d"]["part_i_short_term"]["line_7_net_short_term"] = 11
+    elif fault == "wash":
+        sales[0].pop("wash_sale")
+    elif fault == "basis":
+        rows[0].update(cost=105, gain=-105)
+        line.update(cost=195, gain=-95)
+        result["schedule_d"]["part_i_short_term"]["line_7_net_short_term"] = -95
+    elif fault == "proof":
+        proof["sha256"] = "b" * 64
+    elif fault == "duplicate":
+        sales[1].update(corrected_basis=90, basis_evidence=proof)
+        rows[1].update(adjustment_code="B")
+    elif fault == "term":
+        sales[1]["box"] = "D"
+    elif fault == "zeros":
+        sales[0]["reported_basis"] = None
+    else:
+        sales[0]["reported_basis"] = float("nan")
+    assert any("Broker sales" in target for target in check().missing_result_targets)

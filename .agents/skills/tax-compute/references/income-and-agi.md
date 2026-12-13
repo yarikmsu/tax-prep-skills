@@ -339,6 +339,22 @@ loss on Form 1040 line 7, null for a gain; and
 nothing carries forward, and a zero line 16 beside a filled block reads as a
 contradiction.
 
+**Reconcile broker lots.** For each ledger `broker_sales` entry repeat
+`broker_account`, `sale_id`, `box`, `proceeds`, `cost`, signed `adjustment`
+(zero included) and `gain` on its filing row. Put direct covered sales
+without adjustments in the `sales` array on Schedule D line 1a or 8a.
+All others go in the corresponding Form 8949 part. Total A/D Form 8949
+sales separately in `line_1b_1099b_box_a` or `line_8b_1099b_box_d`,
+B/E on lines 2/9. Foot every column and each term's net.
+For A/D use reported cost and put reported minus corrected basis in the
+adjustment. For B/E use substantiated cost directly. Use code B when
+correcting a printed basis. Add the disallowed wash loss to the adjustment
+and append W to the code. For employer stock include `employer_stock: true`
+and the positive `employer_basis_increase` on the Form 8949 lot before
+netting any wash adjustment. Keep other adjustment codes under review.
+See [TY2025 Form 8949](https://www.irs.gov/pub/irs-prior/i8949--2025.pdf)
+and [Schedule D](https://www.irs.gov/pub/irs-prior/i1040sd--2025.pdf).
+
 **Employer-stock basis adjustment — Form 8949 code B (J1):** Brokers report the
 1099-B cost basis for RSU/ESPP/NQSO shares EXCLUDING the compensation already in
 W-2 box 1 (for RSUs, typically $0 basis). Reporting that basis verbatim

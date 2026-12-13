@@ -153,3 +153,24 @@ Use the verified book total for each trade's line 1.
 Tie-out checks each form's full reported amount against the linked rows and
 the unique payments against line 1. The filing disclosure includes the count
 and total of overlapping receipts counted once.
+
+## Broker sales
+
+Keep the source digest and the statement's total `capital_proceeds`.
+For securities add a top-level `broker_sales` list to that document record.
+Each sale needs an opaque local `broker_account` alias (never an account
+number), a `sale_id` unique in that account, `box` (A/B short or D/E long),
+`direct` (boolean), `proceeds`, and `reported_basis`. Read the printed
+basis independently of supplemental records. Zero means a printed zero.
+Use null for missing basis and resolve before filing. Enter `wash_sale`
+as the positive disallowed amount. On mixed statements record the digital
+portion separately as `digital_proceeds` within the total and route it
+through the digital import. A digital-only 1099-B uses that field alone.
+
+For a correction, record the full `corrected_basis` and `basis_evidence`
+with the ledger `doc_id`, `sha256` of that document and a unique
+`reference` to the supporting lot on the statement or supplement.
+Re-read a replacement statement and rebuild the affected lots. For RSU or
+ESPP corrections also mark `employer_stock: true` and ledger the increase
+once. Never infer compensation from proceeds. Stop for review if the
+evidence is missing or another adjustment code is needed.
