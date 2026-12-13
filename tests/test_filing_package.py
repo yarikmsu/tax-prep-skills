@@ -70,6 +70,7 @@ def test_full_table_ordering_pins_every_sequence():
     Every mapped section present at once -> exact expected order."""
     r = _result(**{k: {"x": 1} for k in FP._FEDERAL_SEQUENCE})
     r["form_1116_ftc"]["method"] = "form_1116"
+    r["form_2555"] = {"filers": {"primary": {"line_45": 1000}, "spouse": {"line_50": 100}}}
     r["form_8938_fatca"] = {"required": True, "accounts": [_asset(120000, 120000)]}
     r["meta"]["filing_status"] = "MFJ"
     r["california_540"] = {"ca_total_tax": 1}
@@ -79,7 +80,7 @@ def test_full_table_ordering_pins_every_sequence():
     # presence) and 08 (Schedule B Part III, from the form_8938 foreign
     # signal). 02/03/17/47 correctly absent — their value gates are 0 here.
     assert seqs == [None, "01", "06", "07", "08", "09", "12", "12A",
-                    "19", "32", "48", "50", "52", "55", "71", "73", "175",
+                    "19", "32", "34", "34", "48", "50", "52", "55", "71", "73", "175",
                     "STATE", "STATE"]
 
 

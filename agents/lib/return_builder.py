@@ -137,13 +137,8 @@ module that computes line 16 is where a reader will come looking for them.
     computes it, with Form 4952 line 4g as an input. Where it cannot (see
     `special_rate_review`) the draft keeps the QDCG estimate until a reviewed
     worksheet supplies line 16, and filing requires that review.
-  - **Form 2555's Foreign Earned Income Tax Worksheet** is not computed: the
-    exclusion is a MANUAL capability, and the worksheet's line 5 taxes Form
-    2555 line 2c, which no field holds. A filer living abroad gets line 16 on
-    line 15 alone, without the worksheet's stacking of the excluded income,
-    which under-states it where the exclusion is claimed. A reviewed Schedule
-    D worksheet figure there keeps exact brackets less a row each side and a
-    dollar for its floor, with no cap.
+  - **Form 2555**: reviewed TY2025 lines 45 and 50 feed the Foreign Earned
+    Income Tax Worksheet. Eligibility and the exclusion election stay manual.
 
 THE PAYMENTS SIDE (second slice) had the same shape and two lines missing.
 Lines 25a and 25b are ledger sums like the income lines — box 2 of a W-2 is a
@@ -185,7 +180,6 @@ from agents.lib.projection.types import ProjectionError  # noqa: E402
 from agents.lib.secure_fs import redact, write_secure  # noqa: E402
 from agents.lib.tax_computations import (  # noqa: E402
     check_tax_table,
-    compute_bracket_tax,
     compute_qdcg_tax,
     compute_rate_gain_lines,
     compute_regular_tax,
@@ -399,8 +393,7 @@ class _Context:
     schedule_d_tax: "float | None" = None
     # Form 2555's line 16 comes from the Foreign Earned Income Tax Worksheet,
     # which stacks the exclusion: the regular tax on line 15 is no cap on it.
-    # Keyed on `lives_abroad`, the nearest flag, so the floor stays.
-    foreign_earned_income: bool = False
+    exclusion: float = 0.0
     # The computed Schedule D Tax Worksheet's inputs, all but line 1, when
     # Schedule D line 20 sends line 16 to it.
     worksheet: "dict | None" = None
@@ -411,11 +404,54 @@ class _Context:
     tax_table: "dict | None" = None
 
 
-# A Form 2555 return's line 16 is the Foreign Earned Income Tax Worksheet,
-# which takes the Tax Table on two lines, one of them on Form 2555 line 2c,
-# which this module does not hold. Its reviewed floor allows half a $50 row on
-# each, as the printed table's rows are $50 wide from $3,000 up.
-_TAX_TABLE_HALF_ROW = 25
+def _foreign_exclusion(result: dict, profile: dict, status: str) -> float:
+    """TY2025 Foreign Earned Income Tax Worksheet lines 2a through 2c."""
+    claimed = (profile.get("flags") or {}).get("claims_form_2555")
+    section = result.get("form_2555")
+    if claimed is not True:
+        ptc = _section(result, "form_8962")
+        for key in ("form_2555_line_45", "form_2555_line_50"):
+            if ptc.get(key) is not None and _cents(ptc[key], "Form 2555 addback") != 0:
+                raise Blocked("Form 8962 Worksheet 1-1 includes an unclaimed Form 2555 amount.")
+        if section is not None and (not isinstance(section, dict) or any(
+                v is not None for k, v in section.items() if not k.startswith("_"))):
+            raise Blocked("Reconcile Form 2555 with claims_form_2555 before computing line 16.")
+        return 0.0
+    if (not isinstance(section, dict) or section.get("tax_year") != 2025
+            or (result.get("meta") or {}).get("tax_year") != 2025):
+        raise Blocked("Record the reviewed TY2025 Form 2555. Other years require separate review.")
+    if _pfic_is_in_play(result):
+        raise Blocked("Form 2555 with a PFIC requires a separate line 16 calculation.")
+    filers = section.get("filers")
+    permitted = {"primary", "spouse"} if _canonical_status(status, "Form 2555") == "MFJ" else {"primary"}
+    if not isinstance(filers, dict) or not filers or not set(filers) <= permitted:
+        raise Blocked("Record Form 2555 once per claiming filer, spouse only for joint returns.")
+    excluded = housing = 0.0
+    for form in filers.values():
+        if not isinstance(form, dict):
+            raise Blocked("Each Form 2555 must be a reviewed worksheet.")
+        amounts = {n: _cents(form.get(f"line_{n}"), f"Form 2555 line {n}")
+                   for n in (36, 42, 43, 44, 45, 48, 49, 50)}
+        if (round(amounts[36] + amounts[42], 2) != amounts[43]
+                or round(amounts[43] - amounts[44], 2) != amounts[45]
+                or round(amounts[48] + amounts[49], 2) != amounts[50]):
+            raise Blocked("Form 2555 lines 43, 45 and 50 must reconcile to their components.")
+        excluded += amounts[45]
+        housing += amounts[50]
+    before = _maybe_num(section.get("schedule_1_income_before_exclusion"))
+    adjustments = _cents(section.get("adjustments_before_housing"), "Adjustments before housing")
+    f = result["form_1040"]
+    if (before is None or before != section.get("schedule_1_income_before_exclusion")
+            or round(before - excluded, 2) != f.get("line_8_schedule1_other")
+            or round(adjustments + housing, 2) != f.get("line_10_adjustments")):
+        raise Blocked("Reconcile Form 2555 lines 45 and 50 to Schedule 1 and Form 1040 lines 8 and 10.")
+    ptc = _section(result, "form_8962")
+    if ptc.get("tax_year") is not None and (
+            _cents(ptc.get("form_2555_line_45"), "Form 8962 Worksheet 1-1 line 45") != round(excluded, 2)
+            or _cents(ptc.get("form_2555_line_50"), "Form 8962 Worksheet 1-1 line 50") != round(housing, 2)):
+        raise Blocked("Form 8962 Worksheet 1-1 must use both Form 2555 totals.")
+    disallowed = _cents(section.get("worksheet_line_2b"), "Foreign Earned Income Tax Worksheet line 2b")
+    return max(0.0, round(excluded + housing - disallowed, 2))
 
 
 def _whole_dollar_slack(amount: float) -> "tuple[float, float]":
@@ -457,22 +493,17 @@ def _check_worksheet_tax(worksheet_tax: float, taxable: float, ctx: "_Context") 
     amount lower. A $0 figure is not a worksheet. Each bound allows the
     whole-dollar rounding of what it compares.
 
-    A Form 2555 return stacks the exclusion: the regular tax on line 15 is no
-    cap on it, and its floor keeps exact brackets less a row each side and a
-    dollar (`_TAX_TABLE_HALF_ROW`).
+    For a reviewed Form 2555 return, apply both bounds after stacking
+    the exclusion and subtracting worksheet line 5.
     """
-    if taxable == 0 and worksheet_tax > 0:
-        raise Blocked("Schedule D Tax Worksheet tax exceeds the regular tax on Form 1040 line 15.")
     ordinary = max(0.0, taxable - ctx.qualified_dividends - ctx.net_ltcg)
-    if ctx.foreign_earned_income:
-        stacked = compute_bracket_tax(max(0.0, ordinary - 2 * _TAX_TABLE_HALF_ROW), ctx.brackets)[0]
-        floor = _whole_dollar_slack(stacked)[0] - 1.0
-    else:
-        floor = _whole_dollar_slack(_line_tax(ordinary, ctx))[0]
+    offset = _line_tax(ctx.exclusion, ctx) if ctx.exclusion else 0.0
+    floor = _whole_dollar_slack(max(0.0, _line_tax(ordinary + ctx.exclusion, ctx) - offset))[0]
+    cap = _whole_dollar_slack(max(0.0, _line_tax(taxable + ctx.exclusion, ctx) - offset))[1]
     if worksheet_tax < floor:
         raise Blocked("Schedule D Tax Worksheet tax is below the tax on Form 1040 line 15 less the qualified "
                       "dividends and net capital gain, which its line 18 taxes.")
-    if not ctx.foreign_earned_income and worksheet_tax > _whole_dollar_slack(_line_tax(taxable, ctx))[1]:
+    if worksheet_tax > cap or (taxable == 0 and worksheet_tax > 0):
         raise Blocked("Schedule D Tax Worksheet tax exceeds the regular tax on Form 1040 line 15.")
 
 
@@ -491,10 +522,21 @@ def _tax(g, ctx: "_Context") -> float:
     hand figure that differs was worked from something this return does not say.
     """
     taxable = g("line_15_taxable_income")
-    _require_table_rows(max(0.0, taxable - ctx.qualified_dividends - ctx.net_ltcg), ctx)
+    _require_table_rows(ctx.exclusion + max(0.0, taxable - ctx.qualified_dividends - ctx.net_ltcg), ctx)
     if ctx.schedule_d_tax is not None:
         _check_worksheet_tax(ctx.schedule_d_tax, taxable, ctx)
         return ctx.schedule_d_tax
+    # Worksheet footnote: reduce gain first, then qualified dividends.
+    qualified, gain = ctx.qualified_dividends, ctx.net_ltcg
+    offset = 0.0
+    if ctx.exclusion and taxable > 0:
+        excess = max(0.0, qualified + gain - taxable)
+        if ctx.worksheet and excess:
+            raise Blocked("Form 2555 capital gain excess with a Schedule D election needs separate review.")
+        qualified = max(0.0, qualified - max(0.0, excess - gain))
+        gain = max(0.0, gain - excess)
+        taxable = round(taxable + ctx.exclusion, 2)
+        offset = _line_tax(ctx.exclusion, ctx)
     if ctx.worksheet is not None:
         try:
             tax = compute_schedule_d_tax_worksheet(taxable, **ctx.worksheet,
@@ -503,10 +545,11 @@ def _tax(g, ctx: "_Context") -> float:
             raise Blocked(f"Schedule D Tax Worksheet: {redact(exc)}") from None
     elif ctx.limits is not None:
         cg_zero, cg_fifteen = ctx.limits
-        tax = compute_qdcg_tax(taxable, ctx.qualified_dividends, ctx.net_ltcg,
+        tax = compute_qdcg_tax(taxable, qualified, gain,
                                ctx.brackets, cg_zero, cg_fifteen, tax_table=ctx.tax_table)["final_tax"]
     else:
         tax = _line_tax(taxable, ctx)
+    tax = max(0.0, round(tax - offset, 2))
     if ctx.recorded_tax is not None:
         low, high = _whole_dollar_slack(tax)
         if not low <= ctx.recorded_tax <= high:
@@ -1442,7 +1485,7 @@ def special_rate_review(result: dict, profile: dict) -> "str | None":
         return "a depreciated real property sale (Form 4797 or 6252), or a K-1 or Form 2439 gain"
     if flags.get("has_k1_income") is not False:
         return "Schedule K-1 income, whose section 1250 or collectibles gain the engine does not read"
-    if flags.get("lives_abroad") is not False:
+    if flags.get("claims_form_2555") is True or flags.get("lives_abroad") is not False:
         return "Form 2555, whose Foreign Earned Income Tax Worksheet supplies the worksheet's line 1"
     if _pfic_is_in_play(result):
         return "a section 1291 PFIC result, whose Form 1040 lines are kept by hand"
@@ -1629,7 +1672,7 @@ def _tax_table(tax_law: dict, column: str, brackets: list) -> dict:
 
 
 def _context(result: dict, tax_law: dict, filing_status: str, *, special_rate_gains: bool = False,
-             foreign_earned_income: bool = False, rate_lines: "dict | None" = None) -> _Context:
+             exclusion: float = 0.0, rate_lines: "dict | None" = None) -> _Context:
     """The law and the Schedule D figures line 16 prices.
 
     `net_ltcg` is Schedule D line 15 run through the shared `net_capital_gains`
@@ -1672,7 +1715,7 @@ def _context(result: dict, tax_law: dict, filing_status: str, *, special_rate_ga
         qualified = _num((result.get("form_1040") or {}).get("line_3a_qualified_dividends", 0),
                          "form_1040.line_3a_qualified_dividends")
         return _Context(brackets, None, qualified, max(0.0, cap_input), schedule_d_tax=reviewed,
-                        foreign_earned_income=foreign_earned_income, tax_table=table)
+                        exclusion=exclusion, tax_table=table)
     # The floor below is what decides whether the WORKSHEET RUNS, not what the
     # worksheet is handed: `compute_qdcg_tax` clamps a negative `net_ltcg`
     # itself, so a small loss reaches the same tax either way. A loss LARGER
@@ -1688,7 +1731,7 @@ def _context(result: dict, tax_law: dict, filing_status: str, *, special_rate_ga
     worksheet = _worksheet_inputs(result, rate_lines, (net_st, net_lt), qualified, brackets,
                                   (cg_zero, cg_fifteen))
     if worksheet is not None:
-        return _Context(brackets, None, qualified, net_ltcg, worksheet=worksheet, recorded_tax=recorded,
+        return _Context(brackets, None, qualified, net_ltcg, worksheet=worksheet, recorded_tax=recorded, exclusion=exclusion,
                         tax_table=table)
     # The pair, and then whether it MATTERS — in that order and not the other
     # way round. `pair` only restates "the cache carries both breakpoints";
@@ -1709,7 +1752,7 @@ def _context(result: dict, tax_law: dict, filing_status: str, *, special_rate_ga
         limits=pair if applies else None,
         qualified_dividends=qualified,
         net_ltcg=net_ltcg,
-        recorded_tax=recorded,
+        exclusion=exclusion, recorded_tax=recorded,
         tax_table=table,
     )
 
@@ -1829,7 +1872,7 @@ def _build_with_payment_workpaper(result: dict, tax_law: dict, ledger, filing_st
 
     ctx = _context({**result, "form_1040": working}, tax_law, filing_status,
                    special_rate_gains=has_special_rate_gains(ledger, profile or {}),
-                   foreign_earned_income=((profile or {}).get("flags") or {}).get("lives_abroad") is True,
+                   exclusion=_foreign_exclusion(result, profile or {}, filing_status),
                    rate_lines=schedule_d_rate_lines(result, ledger, profile or {}))
     if _pfic_is_in_play(result):
         # The PFIC return keeps its line 15 by hand, so its reviewed worksheet

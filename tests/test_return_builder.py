@@ -570,18 +570,71 @@ def test_the_regular_tax_cap_is_the_table_row_below_the_ceiling(wages, worksheet
             _worksheet_return(wages, worksheet_tax)
 
 
-def test_a_foreign_earned_income_return_skips_only_the_cap():
-    # Form 2555's line 16 stacks the exclusion, so the regular tax on line 15
-    # is no cap; it is still at least the tax on line 18, less two table rows
-    # and a dollar ($101,003 - $125 - $50 taxes at $17,096.16, $17,096 in whole
-    # dollars, less $1).
-    assert _worksheet_return(100878, 20000, flags={"lives_abroad": True}) == 20000
+def test_living_abroad_alone_never_removes_the_worksheet_cap():
     with pytest.raises(RB.Blocked, match="exceeds the regular tax"):
-        _worksheet_return(100878, 20000, flags={"lives_abroad": False})
-    assert _worksheet_return(100878, 17095, flags={"lives_abroad": True}) == 17095
-    for low in (0, 17094.99):
-        with pytest.raises(RB.Blocked, match="below the tax"):
-            _worksheet_return(100878, low, flags={"lives_abroad": True})
+        _worksheet_return(100878, 20000, flags={"lives_abroad": True})
+
+
+def _feie_case(wages=130000, qualified=0):
+    result, ledger, profile = _special_rate_return(wages, {}, qualified=qualified,
+                                                    flags={"claims_form_2555": True})
+    result["form_1040"]["line_8_schedule1_other"] = -100000
+    form = {"line_36": 5000, "line_42": 96000, "line_43": 101000, "line_44": 1000,
+            "line_45": 100000, "line_48": 0, "line_49": 0, "line_50": 0}
+    result["form_2555"] = {"tax_year": 2025, "filers": {"primary": form}, "worksheet_line_2b": 0,
+                           "schedule_1_income_before_exclusion": 0, "adjustments_before_housing": 0}
+    return result, ledger, profile
+
+
+def test_2555_uses_both_worksheet_taxes():
+    # TY2025 single. 130,000 at the computation worksheet is 24,047
+    # less 16,914 on 100,000. A zero taxable return skips the worksheet.
+    assert _line_16(_feie_case()) == 7133
+    assert _line_16(_feie_case(90000)) == 0
+    # 10,000 qualified dividends above the same ordinary stack, all at 15%.
+    assert _line_16(_feie_case(130000, 10000)) == 8633
+    # Only 5,000 of the 10,000 dividends fit within line 15.
+    assert _line_16(_feie_case(95000, 10000)) == 750
+
+
+def test_2555_combines_joint_housing_and_exclusions():
+    result, _, profile = _feie_case()
+    section = result["form_2555"]
+    section["filers"]["spouse"] = {**dict.fromkeys(section["filers"]["primary"], 0),
+                                    "line_48": 1500, "line_49": 500, "line_50": 2000}
+    section["worksheet_line_2b"] = 400
+    result["form_1040"]["line_10_adjustments"] = 2000
+    assert RB._foreign_exclusion(result, profile, "MFJ") == 101600
+    with pytest.raises(RB.Blocked, match="joint"):
+        RB._foreign_exclusion(result, profile, "Single")
+
+
+@pytest.mark.parametrize("field,value", [("line_45", 99999), ("line_44", True), ("line_36", float("nan")),
+                                          ("line_50", -1), ("line_42", 1.001)])
+def test_2555_rejects_unreconciled_amounts(field, value):
+    case = _feie_case()
+    case[0]["form_2555"]["filers"]["primary"][field] = value
+    with pytest.raises(RB.Blocked, match="2555"):
+        _line_16(case)
+
+
+def test_2555_totals_must_reach_the_marketplace_worksheet():
+    result, _, profile = _feie_case()
+    result["form_8962"] = {"tax_year": 2025, "form_2555_line_45": 0, "form_2555_line_50": 0}
+    with pytest.raises(RB.Blocked, match="Worksheet 1-1"):
+        RB._foreign_exclusion(result, profile, "Single")
+    result["form_8962"]["form_2555_line_45"] = 100000
+    assert RB._foreign_exclusion(result, profile, "Single") == 100000
+
+
+def test_2555_requires_the_form_and_schedule_1():
+    case = _feie_case()
+    case[0]["form_1040"]["line_8_schedule1_other"] = 0
+    with pytest.raises(RB.Blocked, match="Schedule 1"):
+        _line_16(case)
+    del case[0]["form_2555"]
+    with pytest.raises(RB.Blocked, match="2555"):
+        _line_16(case)
 
 
 def test_the_floor_prices_line_18_with_the_table_not_line_15():
@@ -2981,3 +3034,27 @@ class TestTheRolloverFillsTheFieldNothingUsedToWrite:
         from tests.skill_text import skill_text
         body = skill_text("tax-compute")
         assert "prior_year.estimated_payments_applied" in body
+
+
+def test_2555_tax_table_pins_cover_the_offset_even_above_the_ceiling():
+    from agents.lib.tax_computations.federal.applicable_law import _federal_figures
+
+    result, _, profile = _feie_case()
+    result["form_1040"]["line_15_taxable_income"] = 120000
+    law = _ty2025_law()
+    # Offset equals the worksheet start. Reducing it by one requires a table row.
+    def fields():
+        return _federal_figures(result, profile, law, 2025, "single")
+
+    assert "federal.tax_table.row_segments" not in fields()
+    result["form_2555"]["worksheet_line_2b"] = 1
+    assert {"federal.tax_table.row_segments", "federal.tax_table.pinned_rows"} <= fields()
+
+
+def test_2555_marketplace_addback_without_a_claim_is_refused():
+    result, _, profile = _feie_case()
+    profile["flags"]["claims_form_2555"] = False
+    del result["form_2555"]
+    result["form_8962"] = {"tax_year": 2025, "form_2555_line_45": 100000}
+    with pytest.raises(RB.Blocked, match="2555"):
+        RB._foreign_exclusion(result, profile, "Single")

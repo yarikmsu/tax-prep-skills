@@ -123,6 +123,17 @@ def _federal_figures(result: dict, profile: dict, law: dict, year: int, status: 
     if _positive(form.get("line_3a_qualified_dividends")) or _positive(cache._get_path(result, "schedule_d.part_ii_long_term.line_15_net_long_term")):
         fields.update(f"federal.capital_gains_rates.{key}.{filing_key}" for key in ("zero_pct_limit", "fifteen_pct_limit"))
     fields.update(_tax_table_figures(result, law))
+    if flags.get("claims_form_2555") is True:
+        # The worksheet also prices the exclusion itself on line 5, even
+        # when line 15 alone is above the Tax Table ceiling.
+        from agents.lib.return_builder import ReturnBuilderError, _foreign_exclusion
+        try:
+            offset = _foreign_exclusion(result, profile, status)
+        except ReturnBuilderError as exc:
+            raise ValueError("Reconcile Form 2555 before checking the Tax Table") from exc
+        ceiling = cache._get_path(law, "federal.tax_table.max_taxable_income")
+        if cache._is_number(ceiling) and 0 < offset < ceiling:
+            fields.update({"federal.tax_table.row_segments", "federal.tax_table.pinned_rows"})
     if (profile.get("dependents") or result.get("dependents") or _positive(form.get("line_19_ctc"))
             or _positive(form.get("line_28_refundable_actc"))):
         fields.update({"federal.child_tax_credit.amount_per_child", "federal.child_tax_credit.refundable_limit",

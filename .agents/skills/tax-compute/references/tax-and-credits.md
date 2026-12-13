@@ -33,6 +33,22 @@ whenever line 15 less the qualified dividends and net capital gain is under it,
 naming `/tax-setup`; a pinned row the cached brackets do not reproduce in the
 filer's column refuses too. Planning skills keep exact brackets.
 
+**Form 2555.** With `claims_form_2555` true, review the election and each
+[TY2025 Form 2555](https://www.irs.gov/pub/irs-prior/f2555--2025.pdf) before
+pricing line 16. Other years require separate review. Enter `form_2555.tax_year`
+and `filers` keyed by `primary` and/or joint `spouse`. For each record
+`line_36`, `line_42`, `line_43`, `line_44`, `line_45`, `line_48`,
+`line_49`, `line_50`, zero where inapplicable. Record the signed
+`schedule_1_income_before_exclusion` and `adjustments_before_housing`.
+Include negative line 45 on Schedule 1 line 8d and positive line 50 on
+line 24j, once each. Verify other Schedule 1 worksheets include these amounts.
+Record disallowed related deductions and exclusions as `worksheet_line_2b`
+from the [Foreign Earned Income Tax Worksheet](https://www.irs.gov/pub/irs-prior/i1040gi--2025.pdf)
+(page 37), zero only after review. Attach the completed forms and computations
+to `input.form_2555` as reviewed. The builder computes the stacking and
+reduces any QDCG excess before pricing. Stop for separate review of a
+Schedule D election with capital gain excess or a PFIC return.
+
 **Special-rate gains.** Line 16 may need the Schedule D Tax Worksheet when
 Form 1099-DIV reports box 2b or 2d, Form 1099-B marks a collectibles sale, or
 the taxpayer sold depreciated real property, received an installment payment on
@@ -80,9 +96,9 @@ refuses a figure below the tax on line 15 less the qualified dividends and net
 capital gain (the worksheet's line 18), or above the tax on line 15, each
 figured as Form 1040 figures it (the Tax Table's row below its ceiling) and
 allowing its whole-dollar rounding. A Form 2555 return's line 16 comes
-from the Foreign Earned Income Tax Worksheet, so a filer living abroad keeps a
-floor on exact brackets, with two table rows and a dollar of allowance, but not
-the cap. Recompute dependent tax worksheets
+from the Foreign Earned Income Tax Worksheet. For a reviewed Schedule D
+calculation enter its final stacked tax after subtracting worksheet line 5.
+Both bounds apply after stacking. Recompute dependent tax worksheets
 from the updated line 16 and rerun the validation gates. While
 the worksheet review is open, the ordinary calculation is provisional and
 only a draft can be exported.
