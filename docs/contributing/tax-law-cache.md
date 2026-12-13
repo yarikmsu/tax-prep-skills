@@ -8,6 +8,12 @@ map goes stale in a way the schema cannot.
 
 - `federal.filing_statuses.<single|mfj|mfs|hoh>.{brackets,standard_deduction}`
 - `federal.capital_gains_rates.{zero_pct_limit,fifteen_pct_limit}`
+- `federal.fbar_year_end_rates.<ISO>` — optional, one December 31 Treasury
+  row per currency. Write `record_date` and positive `units_per_usd` together
+  with `set`. The FBAR command divides each original maximum by that rate
+  and tests the sum before rounding. USD needs no rate. Income conversions
+  continue to use `exchange_rates`. See [Publication 5569](https://www.irs.gov/pub/irs-pdf/p5569.pdf)
+  and [Treasury Fiscal Data](https://fiscaldata.treasury.gov/datasets/treasury-reporting-rates-exchange/).
 - `federal.tax_table` — opt-in, outside `create_empty_tax_law` (the seed the
   freshness auditor's replay is pinned to); `cache_schema` adds it when present
   or written. `max_taxable_income` is the covered year's exclusive Tax Table

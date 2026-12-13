@@ -1379,7 +1379,7 @@ def _expected_pins(data: dict) -> "list[tuple[str, str]]":
         if code == "CA" and _has_real_data(state.get("underpayment_rates")):
             expected.append(("state.CA.underpayment_rates", "state.underpayment_rates"))
     # exchange_rates is fetched data (IRS yearly-average rates) that directly
-    # scales reported USD foreign income / FBAR values — audit it too.
+    # scales reported USD foreign income — audit it too.
     if _block_populated(data, "exchange_rates"):
         expected.append(("exchange_rates", "exchange_rates"))
     conformity = data.get("retirement_conformity")
@@ -2175,6 +2175,7 @@ class TaxLawSetError(ValueError):
 _RATE_KEY_SUFFIXES = ("rate", "factor")
 # Dynamic-keyed dicts: the seed ships them empty and the KEY is data.
 _DYNAMIC = {
+    "federal.fbar_year_end_rates": ("currency", r"^[A-Z]{3}$", "a 3-letter upper-case currency code"),
     "exchange_rates": ("currency", r"^[A-Z]{3}$", "a 3-letter upper-case ISO currency code"),
     "federal.historical_top_rate": ("year", r"^(19|20)[0-9]{2}$", "a 4-digit calendar year"),
     "ptet": ("state", r"^[A-Z]{2}$", "a 2-letter upper-case state code"),
@@ -2573,6 +2574,12 @@ def _check_against(dotted: str, ref, value, *, top: bool = True,
     audit runs this over caches it did not write, so it validates the keys that
     are present and leaves absence to the walker.
     """
+    if re.fullmatch(r"federal\.fbar_year_end_rates\.[A-Z]{3}", dotted):
+        if (not isinstance(value, dict) or set(value) != {"record_date", "units_per_usd"}
+                or value.get("record_date") != f"{year}-12-31"
+                or not _is_number(value.get("units_per_usd")) or value["units_per_usd"] <= 0):
+            raise TaxLawSetError("FBAR needs a December 31 Treasury rate in positive currency units per USD")
+        return
     if dotted in ("state.modifications", "state.local"):
         from agents.lib.tax_computations.state.generic import (
             validate_state_local, validate_state_modifications,
@@ -2686,7 +2693,8 @@ def cache_schema(data: dict, year: int, *, requested_federal_block: str = "") ->
     seed = create_empty_tax_law(year)
     federal = data.get("federal")
     present = federal.keys() if isinstance(federal, dict) else ()
-    optional = {"tax_table": {"max_taxable_income": None, "row_segments": [], "pinned_rows": []},
+    optional = {"fbar_year_end_rates": {},
+                "tax_table": {"max_taxable_income": None, "row_segments": [], "pinned_rows": []},
                 "charitable_substantiation": dict.fromkeys(SUBSTANTIATION_LIMITS),
                 # AA120: whether the covered year's Form 8962 limits an excess
                 # advance credit repayment, and Table 5's line 28 amounts by
@@ -3032,6 +3040,82 @@ def _check_applies_to(pin: str, dotted: str, period, year: int):
     return period
 
 
+def _treasury_source(source: str) -> bool:
+    from urllib.parse import urlsplit
+    if not isinstance(source, str) or not _source_host_authoritative(source):
+        return False
+    parsed = urlsplit(source)
+    return parsed.scheme == "https" and parsed.hostname in {
+        "fiscaldata.treasury.gov", "api.fiscaldata.treasury.gov", "fiscal.treasury.gov"}
+
+
+def fbar_values(raw: dict, law: dict, year: int) -> dict:
+    """Convert original currency maxima without rounding the aggregate filing test."""
+    from fractions import Fraction
+    from agents.lib.tax_computations.federal.applicable_law import _provenance_problem
+
+    if (type(year) is not int or type(raw.get("tax_year")) is not int or type(law.get("tax_year")) is not int
+            or raw.get("tax_year") != year or law.get("tax_year") != year
+            or raw.get("inventory_confirmed") is not True):
+        raise ValueError("Confirm the covered-year FBAR inventory")
+    accounts = raw.get("accounts")
+    if not isinstance(accounts, list) or not accounts:
+        raise ValueError("Supply the original-currency maximum for each account")
+    threshold = _get_path(law, "federal.fbar_threshold")
+    if (not _is_number(threshold) or threshold <= 0
+            or _provenance_problem("federal.fbar_threshold", law, year, datetime.now(), source_pins(law))):
+        raise ValueError("Verify the covered-year FBAR threshold and its source")
+    total = Fraction()
+    rows = []
+    for account in accounts:
+        if not isinstance(account, dict) or set(account) != {"currency", "maximum"}:
+            raise ValueError("Each FBAR input needs just currency and maximum")
+        code, maximum = account["currency"], account["maximum"]
+        if (not isinstance(code, str) or not re.fullmatch("[A-Z]{3}", code)
+                or not _is_number(maximum) or maximum < 0):
+            raise ValueError("Verify the FBAR currency and maximum")
+        units = 1
+        if code != "USD":
+            path = f"federal.fbar_year_end_rates.{code}"
+            rate = _get_path(law, path)
+            _check_against(path, {}, rate, year=year)
+            entry = (law.get("_provenance") or {}).get(path)
+            if (not isinstance(entry, dict) or not _treasury_source(entry.get("source"))
+                    or not _treasury_source((law.get("_sources") or {}).get("federal.fbar_year_end_rates"))
+                    or _provenance_problem(path, law, year, datetime.now(), source_pins(law))
+                    or datetime.fromisoformat(entry["retrieved"]).date().isoformat() < rate["record_date"]):
+                raise ValueError("Verify the Treasury December 31 rate and source for each currency")
+            units = rate["units_per_usd"]
+        maximum_usd = Fraction(str(maximum)) / Fraction(str(units))
+        total += maximum_usd
+        rows.append(dict(currency=code, units_per_usd=units, maximum_usd=float(round(maximum_usd, 2))))
+    return dict(tax_year=year, accounts=rows, aggregate_usd=float(round(total, 2)),
+                required=total > Fraction(str(threshold)))
+
+
+def _fbar_main(workspace: Path, year: int) -> int:
+    from agents.lib.secure_fs import secure_path
+
+    try:
+        hold_workspace(workspace, "tax_law_fetcher")
+        folder = workspace / "summaries"
+        source = folder / "fbar-input.json"
+        if is_reparse_point(folder) or is_reparse_point(source) or not source.is_file():
+            raise ValueError
+        secure_path(folder)
+        secure_path(source)
+        raw = json.loads(source.read_text(encoding="utf-8"))
+        result = fbar_values(raw, load_tax_law(year, str(workspace)) or {}, year)
+        with atomic_write(folder / "fbar-values.json") as handle:
+            json.dump(result, handle, allow_nan=False)
+    except (ValueError, TypeError, OSError, AttributeError, OverflowError, WorkspaceError):
+        print("FBAR blocked. Check the inventory, workspace and dated Treasury rates. "
+              "Discard any earlier workpaper.", file=sys.stderr)
+        return 2
+    print("FBAR workpaper written under summaries.")
+    return 0
+
+
 def set_figure(year: int, dotted: str, value, source: str, workspace: str = ".",
                *, applies_to=None, now: "datetime | None" = None) -> dict:
     """Write ONE validated figure into `tax_law_<year>.json`, pin its source
@@ -3058,6 +3142,10 @@ def set_figure(year: int, dotted: str, value, source: str, workspace: str = ".",
             "is not written")
     if not isinstance(dotted, str) or not dotted or not all(dotted.split(".")):
         raise TaxLawSetError(f"path {dotted!r} is not a dotted key path")
+    if dotted.startswith("federal.fbar_year_end_rates") and (
+            not re.fullmatch(r"federal\.fbar_year_end_rates\.[A-Z]{3}", dotted)
+            or not _treasury_source(source) or (now or datetime.now()).date().isoformat() < f"{year}-12-31"):
+        raise TaxLawSetError("Write one FBAR currency from Treasury after the covered year-end rate is available")
     data = load_tax_law(year, workspace)
     if data is None:
         raise TaxLawSetError(
@@ -3185,7 +3273,7 @@ def _set_main(argv: list) -> int:
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print("Usage: python tax_law_fetcher.py <create|load|freshness|state> <year> [state|workspace] [workspace]\n"
+        print("Usage: python tax_law_fetcher.py <create|load|freshness|state|fbar> <year> [state|workspace] [workspace]\n"
               "       python tax_law_fetcher.py set <dotted.path> <value> --source <url> --year <y> [--workspace .] [--applies-to <period>]")
         sys.exit(1)
 
@@ -3206,6 +3294,8 @@ if __name__ == "__main__":
     else:
         year = datetime.now().year - 1
 
+    if cmd == "fbar":
+        sys.exit(_fbar_main(Path(_cli_workspace(3)), year))
     if cmd == "create":
         data = create_empty_tax_law(year)
         workspace = _cli_workspace(3)
