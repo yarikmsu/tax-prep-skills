@@ -43,6 +43,11 @@ covered year; part-year deductions, tax and AMT use these annual inputs.
   cap; if the law changed, update the engine's statutory schedule first.
 - Search: `"IRS {year} HSA contribution limits"`
 - Search: `"IRS {year} 401k contribution limit"`
+- For an adjusted Form 1116 line 18 read the covered-year instructions'
+  Worksheet for Line 18. Pin the multipliers in
+  `federal.form_1116_factors.{line_3,line_5,line_7,line_9}` through `set`.
+  Verify the worksheet still has this layout. Stop if the year or layout
+  cannot be verified. For TY2025 see [page 23](https://www.irs.gov/pub/irs-prior/i1116--2025.pdf).
 - Search: `"IRS {year} IRA contribution limit phase out"`
 - Search: `"IRS {year} social security wage base"`
 - For current-year itemized gifts, fetch `federal.charitable_substantiation`.

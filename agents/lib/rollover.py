@@ -215,6 +215,7 @@ class PriorReturn:
     profile: dict
     ledger: list["LedgerRecord"] = field(default_factory=list)
     ledger_unreadable: bool = False
+    tax_law: dict = field(default_factory=dict)
 
 
 # --- I/O ------------------------------------------------------------------
@@ -273,7 +274,12 @@ def load_prior(archive_dir: Path, year: int, *, allow_imported: bool = False) ->
         except (ImportError, ValueError, TypeError, KeyError) as exc:
             raise RolloverError("Imported prior return is pending review or has changed; confirm it before rollover") from exc
     ledger, unreadable = _archived_ledger(archive_dir / "parse_ledger.json")
-    return PriorReturn(year=year, result=result, profile=profile, ledger=ledger,
+    law = {}
+    if _get_path(result, "form_1116_ftc.review.line_18_worksheet", None) is not None:
+        law = _read_json(archive_dir / f"tax_law_{year}.json")
+        if not isinstance(law, dict) or law.get("tax_year") != year:
+            raise RolloverError("Form 1116 needs the archived return year's worksheet factors")
+    return PriorReturn(year=year, result=result, profile=profile, ledger=ledger, tax_law=law,
                        ledger_unreadable=unreadable)
 
 
@@ -918,7 +924,7 @@ def _ftc_basket_changes(prior: PriorReturn, current: CurrentState, section: dict
     method = section.get("method")
     try:
         if method == "form_1116":
-            rows = verify_form_1116(section, prior.result, prior.profile)
+            rows = verify_form_1116(section, prior.result, prior.profile, prior.tax_law)
         else:
             existing = _get_path(prior.profile, CARRYOVER_PATH, [])
             if not existing:
