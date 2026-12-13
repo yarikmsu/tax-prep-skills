@@ -79,6 +79,12 @@ def compute_form_6251(
     amt_ftc: float = 0.0,
     senior_deduction: float = 0.0,
     exemption_phaseout_rate: float | None = None,
+    *,
+    schedule_d_line_18: float = 0,
+    schedule_d_line_19: float = 0,
+    form_4952_line_4g: float = 0,
+    form_4952_line_4e: float = 0,
+    regular_brackets: list[dict] | None = None,
 ) -> dict:
     """Form 6251 AMT (v1: the ISO-exerciser path) + the Form 8801
     deferral-item credit carryforward.
@@ -129,8 +135,10 @@ def compute_form_6251(
             dividends and net LTCG at the SAME 0/15/20 rates using the
             regular breakpoints (required when the capital amount > 0).
 
-    MFS note: the §55(d)(3) MFS exemption-recapture addback (AMTI increased
-    when over the phase-out ceiling) is NOT modeled — caveated.
+        schedule_d_line_18 / schedule_d_line_19: 28% rate gain and
+            unrecaptured section 1250 gain already included in net_ltcg.
+            These and Form 4952 elections need the status's regular_brackets.
+            Assumes the same capital inputs for regular tax and AMT.
 
     Returns dict: amti, exemption_allowed, tmt, amt (Schedule 2 line 2 from TY2024; line 1 before),
     form_8801_carryforward (deferral-attributable AMT — persists to next
@@ -183,6 +191,35 @@ def compute_form_6251(
         raise ValueError(f"net_ltcg must be a finite number, got {net_ltcg!r}")
     ltcg = max(0.0, float(net_ltcg))
 
+    from agents.lib.tax_computations import (
+        _CG_FIFTEEN_RATE, _CG_TWENTY_RATE, _UNRECAPTURED_1250_RATE,
+        _worksheet_lines_1_to_22, income_taxed_below_25_percent,
+    )
+
+    gain_28 = _amount(schedule_d_line_18, "Schedule D line 18")
+    gain_25 = _amount(schedule_d_line_19, "Schedule D line 19")
+    election = _amount(form_4952_line_4g, "Form 4952 line 4g")
+    line_4e = _amount(form_4952_line_4e, "Form 4952 line 4e")
+    if election > line_4e + qd:
+        raise ValueError("Form 4952 line 4g exceeds qualified dividends plus line 4e")
+    # Part III lines 13, 15, 20 and 27. For a QDCG worksheet both
+    # ordinary amounts are the same. Schedule D uses lines 14 and 21.
+    preferential = coordinated = qd + ltcg
+    regular_14 = regular_21 = max(0.0, ti - preferential)
+    special = gain_28 or gain_25 or election
+    if special:
+        if not isinstance(regular_brackets, list) or not regular_brackets:
+            raise ValueError("Form 6251 Part III requires regular_brackets for the Schedule D Tax Worksheet")
+        if (gain_28 or gain_25) and not ltcg:
+            raise ValueError("Schedule D lines 18 and 19 require positive net long-term gain")
+        w = {1: max(0.0, ti), 2: qd, 3: election, 4: line_4e, 7: ltcg, 11: gain_28 + gain_25}
+        # Line 15 of the regular worksheet only feeds lines 16, 17 and 22
+        # here. The actual thresholds are validated when pricing below.
+        _worksheet_lines_1_to_22(w, 0.0, income_taxed_below_25_percent(regular_brackets))
+        preferential = w[13]
+        coordinated = min(w[10], preferential + gain_25)
+        regular_14, regular_21 = w[14], w[21]
+
     notes = [
         "v1 models the ISO-exerciser path: depreciation/NOL/intangible-"
         "drilling and other 6251 lines go through other_adjustments "
@@ -210,24 +247,20 @@ def compute_form_6251(
         exemption_allowed = max(
             0.0, ex - po_rate * max(0.0, amti - ph_start))
         base = max(0.0, amti - exemption_allowed)
-        cg = min(base, qd + ltcg)
-        # The X2 guard: the same fall-through by the AMT door.
+        cg = min(base, preferential)  # line 22
+        ordinary = base - min(base, coordinated)  # line 17 includes collectibles
+        at25 = max(0.0, base - ordinary - cg) if gain_25 else 0.0
+        part_iii = _amt_2628(ordinary, bp) + _UNRECAPTURED_1250_RATE * at25
         if qdcg_worksheet_applies(cg, zero_pct_limit, fifteen_pct_limit):
             z = _amount(zero_pct_limit, "zero_pct_limit")
             f15 = _amount(fifteen_pct_limit, "fifteen_pct_limit")
-            ordinary = base - cg
-            # Part III lines 43-51: the 0%/15% headroom is measured against
-            # the REGULAR worksheet's ordinary income (regular taxable
-            # income minus the capital amount), not the AMT base.
-            regular_ordinary = max(0.0, ti - (qd + ltcg))
-            at0 = min(cg, max(0.0, z - regular_ordinary))
-            at15 = min(cg - at0, max(0.0, f15 - regular_ordinary - at0))
+            headroom = max(0.0, z - regular_14)  # line 21, also line 26
+            at0 = min(cg, headroom)
+            at15 = min(cg - at0, max(0.0, f15 - regular_21 - headroom))
             at20 = cg - at0 - at15
-            part_iii = (_amt_2628(ordinary, bp)
-                        + 0.15 * at15 + 0.20 * at20)
-            # line 64: the lesser of the coordinated tax or the flat 26/28
-            return min(part_iii, _amt_2628(base, bp))
-        return _amt_2628(base, bp)
+            part_iii += _CG_FIFTEEN_RATE * at15 + _CG_TWENTY_RATE * at20
+        # Line 40 takes the smaller of lines 38 and 39.
+        return min(part_iii, _amt_2628(base, bp))
 
     # 6251 line 8: the AMT FTC reduces line 7 to give TMT — applied to
     # both refigures (Form 8801 refigures it too; identical on the
@@ -260,6 +293,9 @@ def compute_form_6251(
             "becomes a Form 8801 minimum tax credit carryforward — record "
             "it; losing it forfeits the money permanently")
     return {
+        **({"schedule_d_line_18": round(gain_28, 2), "schedule_d_line_19": round(gain_25, 2),
+            "form_4952_line_4g": round(election, 2), "form_4952_line_4e": round(line_4e, 2)}
+           if special else {}),
         "amti": round(amti_full, 2),
         "exemption_allowed": round(exemption_allowed, 2),
         "tmt": round(tmt, 2),

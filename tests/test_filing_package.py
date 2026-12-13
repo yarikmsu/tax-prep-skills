@@ -1749,6 +1749,18 @@ def test_a_prior_year_amt_credit_asks_for_the_credit_and_amt_reviews():
     assert "federal.amt.exemption.mfj" in fields
 
 
+def test_6251_part_iii_must_match_special_rate_inputs_at_export():
+    result = {"form_1040": {}, "form_6251": {"tmt": 1000},
+              "schedule_d": {"line_18_28_rate_gain": 100, "line_19_unrecaptured_1250_gain": 200},
+              "schedule_a": {"form_4952_line_4g": 25, "form_4952_line_4e": 10}}
+    assert material_evidence._amt_special_inputs_disagree(result)
+    result["form_6251"].update(schedule_d_line_18=100, schedule_d_line_19=200,
+                                form_4952_line_4g=25, form_4952_line_4e=10)
+    assert not material_evidence._amt_special_inputs_disagree(result)
+    result["schedule_d"]["line_18_28_rate_gain"] = 0
+    assert material_evidence._amt_special_inputs_disagree(result)
+
+
 @pytest.mark.parametrize(("form", "required"), [
     ({"line_11_agi": 390000, "line_3b_ordinary_dividends": 30000}, True),   # NIIT applies
     ({"line_11_agi": 240000, "line_3b_ordinary_dividends": 30000}, False),  # under the threshold

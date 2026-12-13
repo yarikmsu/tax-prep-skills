@@ -4040,6 +4040,33 @@ class TestForm6251:
             zero_pct_limit=48350, fifteen_pct_limit=533400, **_AMT_2025)
         assert r["tmt"] == 129960.00
 
+    def test_part_iii_mixed_gains_and_iso_credit(self):
+        # Base 527,650. Line 13 is 50,000 and line 15 is 70,000.
+        # Line 17 = 457,650 (includes 30,000 collectibles). Line 18 =
+        # 123,360. Add 7,500 and 5,000. Without ISO the tax is 107,860.
+        r = compute_form_6251(500000, "Single", regular_tax=110000, standard_deduction_taken=15750,
+                              iso_bargain_element=100000, net_ltcg=100000,
+                              schedule_d_line_18=30000, schedule_d_line_19=20000,
+                              regular_brackets=SINGLE_BRACKETS_2025, zero_pct_limit=48350,
+                              fifteen_pct_limit=533400, **_AMT_2025)
+        assert (r["tmt"], r["amt"], r["form_8801_carryforward"]) == (135860, 25860, 25860)
+        assert r["schedule_d_line_18"] == 30000 and r["schedule_d_line_19"] == 20000
+
+    def test_part_iii_clips_1250_to_remaining_base(self):
+        # Base 11,900, line 13 zero. Even an oversized line 19 cannot
+        # shelter more than the net gain or the AMT base.
+        args = dict(taxable_income=100000, filing_status="Single", regular_tax=0,
+                    net_ltcg=15000, schedule_d_line_19=20000, **_AMT_2025)
+        with pytest.raises(ValueError, match="regular_brackets"):
+            compute_form_6251(**args)
+        args.update(regular_brackets=SINGLE_BRACKETS_2025)
+        assert compute_form_6251(**args)["tmt"] == 2975
+        # Electing 10,000 leaves 5,000 at 25% and 6,900 at 26%.
+        assert compute_form_6251(**args, form_4952_line_4g=10000, form_4952_line_4e=10000)["tmt"] == 3044
+        for bad in (True, float("nan"), float("inf"), -1):
+            with pytest.raises(ValueError):
+                compute_form_6251(**args, schedule_d_line_18=bad)
+
     def test_unfetched_amt_table_hard_errors(self):
         with pytest.raises(ValueError, match="unfetched"):
             compute_form_6251(

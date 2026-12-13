@@ -13,7 +13,8 @@ The supported path includes unsold ISO exercise spreads, specified private
 activity bond interest, the standard/SALT and senior addbacks, reviewed regular
 and AMT foreign-tax-credit worksheet outputs, and qualified opening Form 8801
 credit. Other preferences require a separately reviewed model: tax refunds,
-investment interest, depletion/NOL, QSBS, AMT basis or capital-gain differences,
+investment interest, depletion/NOL, QSBS, Schedule D lines 18 or 19,
+AMT basis or capital-gain differences,
 depreciation/passive losses, business preferences, foreign earned income,
 kiddie tax, Schedule J or Form 4972/8978. Record these in `unsupported_items`;
 any nonempty list refuses the forecast. An acknowledgement does not compute it.
