@@ -124,7 +124,25 @@ record `input.business_receipt_overlap` with `--outcome reviewed`.
 Bind `parse_ledger.json` and every named evidence file with repeatable
 `--input` arguments. Refresh the review when the receipts or evidence change.
 
-For the supported single Schedule C, use the verified book total for line 1.
+Identify the owner and assign an opaque `business_activity_id` to each active
+business source, including forms, books and worksheets. Require the source
+digest and `source_form.tax_year`. Each payment must belong to the same
+person and trade as every reporter. When using books, include all the
+return's business receipts in the books, separated by trade. Otherwise
+each active reported business amount counts once. Include cash sales
+through the books.
+
+Record `business_costs` as an object keyed by stable, unique source row
+references. For a standalone cost document use form type `Schedule C expenses`
+and empty `key_boxes`. For an expense record the category, gross `amount`,
+reviewed `business_use` fraction and `allowed` after limits. Record disallowed
+amounts with zero allowed. For a separate `home_office` or `depreciation`
+worksheet its category names the worksheet and `amount` is its reviewed
+allowance. Use the same reference once only, even if supported by several
+documents. Resolve duplicate copies before ledgering. Obtain the review
+from the taxpayer and document it in answers.md before computing.
+
+Use the verified book total for each trade's line 1.
 Tie-out checks each form's full reported amount against the linked rows and
 the unique payments against line 1. The filing disclosure includes the count
 and total of overlapping receipts counted once.

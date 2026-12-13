@@ -64,6 +64,8 @@ def test_reviewed_source_subamounts_do_not_increase_income_or_withholding(tmp_pa
             box_4=1234, box_5=0, box_6=0, box_7=False)
         rec['misc_income'] = src
         assert classify_misc_income(src) == {income: 40000, withheld: 1234}
+    if form != 'W-2':
+        rec.update(source_sha256="a" * 64, source_form={"tax_year": 2026}, business_activity_id="business-a")
     ledger = T.load_ledger({'records': [rec]})
     result = {'meta': {'tax_year': 2026}, 'form_1040': {
         'line_1a_wages': 40000 if form == 'W-2' else 0,
@@ -77,6 +79,11 @@ def test_reviewed_source_subamounts_do_not_increase_income_or_withholding(tmp_pa
         computed, _, _, tax_law, _ = B.load(ws)
         computed['schedule_c'].update(line_1_gross_receipts=40000, line_7_gross_income=40000,
                                       line_28_total_expenses=0)
+        from agents.lib.tax_computations.federal.schedule_c import activity_workpaper
+        computed['schedule_c']['activities'][0]['expense_review'] = dict(
+            reviewed=True, participants=['primary'], qualified_joint_venture=False, returns=0,
+            cost_of_goods=0, other_income=0, depreciation=None, home_office=None, expenses=[])
+        computed['schedule_c'] = activity_workpaper(computed['schedule_c'], ledger, 2026)
         computed['form_1040'].update(result['form_1040'])
         result = computed
     report = T.evaluate(ledger, result, ['documents/source.pdf'], tax_law=tax_law)

@@ -8645,6 +8645,7 @@ class TestEveryEngineEntryPointValidatesItsFilingStatus:
         "tax_computations/__init__.py::compute_schedule_1a": "direct",
         "tax_computations/__init__.py::compute_charitable_non_itemizer": "direct",
         "tax_computations/__init__.py::compute_education_credits": "direct",
+        "tax_computations/_shared.py::qbi_status_key": "direct",
         "tax_computations/federal/amt.py::compute_form_6251": "direct",
         "tax_computations/federal/irmaa.py::irmaa_status_key": "direct",
         "tax_computations/federal/irmaa.py::validate_irmaa_enrollment": "direct",

@@ -993,6 +993,18 @@ def test_a_copy_cannot_name_a_skip_outside_an_active_statement():
     assert any("Document #2 must name an active retained form." in issue for issue in issues)
 
 
+@pytest.mark.parametrize("wrong", ["person", "business_activity_id"])
+def test_reported_payment_must_belong_to_the_books_owner_and_trade(wrong):
+    form = _form("payer", "1099-NEC", "Synthetic", "a" * 64, self_employment_gross=400)
+    book = _form("book", "books", "Books", "b" * 64, self_employment_book_gross=400)
+    form["business_activity_id"] = book["business_activity_id"] = "one"
+    book.update(source_form={"tax_year": 2025},
+                business_receipts=[dict(payment_id="payment", amount=400, reported_by=["payer"])])
+    assert not _issues(form, book)[0]
+    form[wrong] = "spouse" if wrong == "person" else "two"
+    assert any("same owner and activity" in message for message in _issues(form, book)[0])
+
+
 def test_spouses_business_forms_need_no_shared_book():
     """Only forms sent to one recipient can report one payment twice. Pooling
     the household asked for a book the one-owner rule then refused."""

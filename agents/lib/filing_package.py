@@ -274,6 +274,9 @@ def _derived_schedules(result: dict, *, tax_law: dict | None = None) -> list:
     # "is there a Schedule 2 Part I" had one answer on the 1040 and another in
     # `form_6251`, and `return_builder` now derives the first from the second.
     business_tax = result.get("schedule_se") or {}
+    for index, _ in enumerate(business_tax.get("forms_7206", [])):
+        out.append((f"Form 7206 (Self-Employed Health Insurance) — trade {index + 1}",
+                    "206", f"schedule_se.forms_7206.{index}"))
     owners = business_tax.get("by_owner") or {}
     exemption = any(detail.get("approved_form_4361") and not detail.get("line_12_se_tax")
                     for detail in owners.values())
@@ -410,6 +413,13 @@ def assembly_order(result: dict, *, tax_law: dict | None = None) -> list:
             section = result.get(key) or {}
             # The workpaper also records a simplified election, a deduction or
             # tax not claimed; only a Form 1116 year attaches the form.
+            if key == "schedule_c" and len(section.get("activities") or []) > 1:
+                for index, trade in enumerate(section["activities"]):
+                    federal.append({"key": f"schedule_c.activities.{index}",
+                                    "title": f"{title} — trade {index + 1}", "sequence": seq})
+                continue
+            if key == "form_8995_qbi" and section.get("form") == "8995-A":
+                title, seq = "Form 8995-A (QBI Deduction)", "55A"
             if key == "form_1116_ftc" and section.get("method") != "form_1116":
                 continue
             if key == "form_8863" and _qtp_worksheet_only(result, section):
@@ -520,6 +530,12 @@ def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[lis
             "to Form 1040. Do NOT attach Form 1095-A: keep each one, and any CORRECTED one, with the "
             "return records. Line 25 is the total of their column C (line 33C).")
 
+    for index, activity in enumerate((result.get("schedule_c") or {}).get("activities") or [], 1):
+        review = activity.get("expense_review") or {}
+        if review.get("depreciation"):
+            lines.append(f"Schedule C trade {index} — transfer the depreciation worksheet and attach Form 4562 when required.")
+        if review.get("home_office"):
+            lines.append(f"Schedule C trade {index} — retain the simplified worksheet or attach Form 8829 for actual expenses.")
     if _section_present(result, "form_8949"):
         lines.append(
             "Form 8949: two separate exceptions — Box A/D covered lots "
@@ -869,6 +885,8 @@ def _derived_page_values(entry: dict, result: dict, year: int | None) -> dict:
         return {
             "line_3_schedule_c_profit_or_loss": _section_data(result, "schedule_c").get("line_31_net"),
             "line_10_additional_income_to_form_1040_line_8": form.get("line_8_schedule1_other"),
+            "line_16_retirement": _section_data(result, "schedule_se").get("schedule_1_line_16_retirement"),
+            "line_17_health": _section_data(result, "schedule_se").get("schedule_1_line_17_health"),
             "line_26_adjustments_to_form_1040_line_10": form.get("line_10_adjustments"),
         }
     if sequence == "02":

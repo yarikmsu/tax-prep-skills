@@ -28,8 +28,8 @@ PDF tables, builds the intake ledger, runs the capability and calculation
 commands, rechecks the return and tie-out, and verifies the receipt against
 the package assembly order and the exported PDF lines. The fixture supplies
 the few classification and election inputs normally entered by the skill.
-It replays a fixed, cited slice of 2025 law through the cache writer. Every
-household uses California Schedule X for taxable income above $100,000.
+It replays a fixed, cited slice of 2025 law through the cache writer. The
+Single cases use California Schedule X and the joint case uses Schedule Y.
 
 - **W-2 and brokerage.** $138,000 wages and a $4,500 long-term gain ($10,000
   proceeds less $5,500 basis) give $142,500 AGI. The $15,750 federal standard
@@ -56,6 +56,14 @@ household uses California Schedule X for taxable income above $100,000.
   $600, total payments to $24,600 and the federal refund to $1,738. California
   keeps the same withholding and refund.
   [Form 2210 instructions](https://www.irs.gov/pub/irs-prior/i2210--2025.pdf)
+- **Joint employees.** The two spouses earn $81,000 and $57,000. With the
+  same brokerage gain and a $31,500 federal standard deduction, ordinary
+  taxable income is $106,500. Ordinary tax of $13,258 plus $675 on the gain
+  leaves a $2,067 refund from $16,000 withheld. California taxable income is
+  $142,500 less $11,412. [Schedule Y](https://www.ftb.ca.gov/forms/2025/2025-540-tax-rate-schedules.pdf)
+  gives $5,255.14 before two $153 credits. Withholding of $5,800 leaves an
+  $850.86 refund. An unread spouse withholding box blocks final export
+  until the source is read again.
 - **Sole proprietor.** Forms 1099-NEC and 1099-K report the same $12,000
   payment. The receipt book counts it once. After $2,000 of expenses, $10,000
   flows through Schedule 1. Schedule SE earnings are $9,235 (92.35% of net),

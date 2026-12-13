@@ -100,6 +100,7 @@ from agents.lib.tax_computations import (  # noqa: E402
     _LLC_EXPENSE_CAP,
 )
 from agents.lib.tax_computations.state.ca import CA_INVESTMENT_COMPONENTS, _ca_input  # noqa: E402
+from agents.lib.tax_computations.federal.business_deductions import HEALTH_BOXES, PLAN_BOXES, W2_DEFERRAL  # noqa: E402
 from agents.lib.tax_computations.federal.government_benefits import (  # noqa: E402
     BENEFIT_CATEGORIES, compute_government_benefits, validate_government_benefits,
 )
@@ -182,6 +183,7 @@ _SPECIAL_RATE_GAIN_CATEGORIES = {
 }
 _INFORMATIONAL.update(CA_INVESTMENT_COMPONENTS, _SPECIAL_RATE_GAIN_CATEGORIES)
 _INFORMATIONAL.add(source_reconciliation.BOOK_GROSS)
+_INFORMATIONAL.update(HEALTH_BOXES, PLAN_BOXES, {W2_DEFERRAL, "qbi_dividends"})
 _INFORMATIONAL.update({"rrta_compensation", "rrta_tier1_tax_withheld"})
 
 # Informational categories that are POTENTIALLY taxable — never silently
@@ -648,6 +650,8 @@ class LedgerRecord:
     government_benefits: "dict | None" = None
     misc_income: "dict | None" = None
     w2g_income: "dict | None" = None
+    business_activity_id: str | None = None
+    business_costs: dict | None = None
     rental_source: "dict | None" = None
     w2_box_status: "dict[str, str] | None" = None
     source_sha256: "str | None" = None
@@ -753,7 +757,7 @@ def _other_withholding_localities(rec: dict, boxes: dict, where: str) -> "tuple[
 _W2_FORM = re.compile(r"(?<![A-Z0-9])W[\s\-‐‑–—]*2(?:[\s\-‐‑–—]*(C))?(?![A-Z0-9])")
 # Boxes 3–7 appear on a W-2 and on no other source, so a record holding
 # only them is still a W-2 whose boxes 1 and 2 need an outcome.
-_W2_SIGNALS = ("wages", "federal_withholding_w2", "ss_wages", "medicare_wages", "ss_tips",
+_W2_SIGNALS = (W2_DEFERRAL, "wages", "federal_withholding_w2", "ss_wages", "medicare_wages", "ss_tips",
                "ss_tax_withheld", "medicare_tax_withheld")
 
 
@@ -942,7 +946,15 @@ def load_ledger(raw: dict) -> "list[LedgerRecord]":
                                    skipped is None and _is_w2(form_type, boxes), where)
         if _is_w2c(form_type) and "blank" in w2_status.values():
             raise TieOutError(f"{where}: reconcile Form W-2c blanks with the original W-2")
-        if skipped is None and not boxes and not w2_status:
+        costs = rec.get("business_costs")
+        activity_id = rec.get("business_activity_id")
+        if activity_id is not None and not source_reconciliation._opaque_id(activity_id):
+            raise TieOutError(f"{where}: invalid Schedule C activity reference")
+        if costs is not None and (not isinstance(costs, dict) or not costs or skipped is not None
+                                  or not activity_id or not source_sha256 or rec.get("person") not in ("primary", "spouse")):
+            raise TieOutError(f"{where}: Schedule C costs need an active source, owner and activity")
+        expense_only = form_type == "Schedule C expenses" and costs is not None
+        if skipped is None and not boxes and not w2_status and not expense_only:
             raise TieOutError(
                 f"{where} ({redact(doc_id)}): a non-skipped record must carry "
                 "key_boxes — "
@@ -1064,6 +1076,7 @@ def load_ledger(raw: dict) -> "list[LedgerRecord]":
             foreign=foreign, second_read=second_read, retirement_kind=retirement_kind,
             other_state_withholding_by_state=other_states,
             other_local_withholding_by_locality=other_localities, ca_investments=ca_investments,
+            business_activity_id=rec.get("business_activity_id"), business_costs=rec.get("business_costs"),
             government_benefits=government_benefits, misc_income=misc_income, w2g_income=w2g_income,
             rental_source=rental_source, w2_box_status=w2_status, source_sha256=source_sha256,
             source_form=source_form, business_receipts=business_receipts))
@@ -3725,6 +3738,11 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
     try:
         business_tax, medicare = schedule_c.business_tax_workpapers(
             result, profile or {}, ledger, tax_law or {}, require_other_taxes=True)
+        if business_tax is None and any(r.business_costs for r in ledger):
+            missing_targets.append("Review Schedule C costs and include the corresponding trade")
+        if business_tax is not None:
+            if schedule_c.activity_workpaper(result["schedule_c"], ledger, year) != result["schedule_c"]:
+                missing_targets.append("Rebuild Schedule C from each activity's receipts and reviewed expenses")
         missing_targets.extend(schedule_c.flow_differences(result, business_tax))
         missing_targets.extend(schedule_c.medicare_differences(result, medicare))
     except (ValueError, TypeError, OverflowError) as exc:

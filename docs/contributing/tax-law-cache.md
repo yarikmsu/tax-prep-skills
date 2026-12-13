@@ -147,7 +147,7 @@ a hard error when it over-states.
 | `additional_medicare_tax.threshold`, `niit.threshold` | `single`, `mfj`, `mfs` |
 | `child_tax_credit.phase_out_start`, `qbi_threshold` | `single`, `mfj` only |
 
-For the two-key blocks, map MFJ/QSS → `mfj` and everything else → `single`.
+For `qbi_threshold`, only MFJ uses `mfj`. All other statuses, including QSS, use `single` (see the [Form 8995 instructions](https://www.irs.gov/pub/irs-prior/i8995--2025.pdf)).
 
 `filing_statuses` and `capital_gains_rates` have all four, and that is a fix rather than a fact: X1 found the breakpoints collapsing to `single`, which handed an MFS or HoH filer another taxpayer's 0%/15% limits. A test pins this sentence.
 
