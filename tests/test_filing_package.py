@@ -1739,6 +1739,17 @@ def test_special_rate_gain_sources_require_schedule_d_tax_worksheet(category):
         result, {"flags": {"sold_depreciated_real_property": True}}, _LAW_2025)[item]
 
 
+@pytest.mark.parametrize("flag", ["has_section_1202_exclusion", "has_unmarked_collectibles_sale", None])
+def test_unmarked_special_gains_hold_the_worksheet_without_a_broker(flag):
+    profile = {"flags": _SOURCED_FLAGS | ({flag: True} if flag else {})}
+    result = {"meta": {"filing_status": "MFJ"}, "form_1040": {"line_7_capital_gain": 1000}}
+    if not flag:
+        result["form_8949"] = {"part_ii_long_term": [{"adjustment_code": "Bq"}]}
+    items = material_evidence._required_filing_inputs(result, profile, _LAW_2025, ledger=[])
+    assert items[material_evidence.SCHEDULE_D_WORKSHEET_ITEM]
+    assert material_evidence._schedule_d_worksheet_problem(result, profile, "computed")
+
+
 def test_a_prior_year_amt_credit_asks_for_the_credit_and_amt_reviews():
     """`form_8801_carryforward` was read and nothing writes it; rollover writes
     prior_year.amt_credit_carryforward."""
@@ -2353,7 +2364,8 @@ def test_railroad_tax_counts_only_on_an_active_w2():
 # AA122 step 2: the Schedule D Tax Worksheet closes as `computed` where the
 # return builder prices it, and stays `reviewed` everywhere else.
 
-_SOURCED_FLAGS = {"sold_depreciated_real_property": False, "has_k1_income": False, "lives_abroad": False}
+_SOURCED_FLAGS = {"sold_depreciated_real_property": False, "has_k1_income": False, "lives_abroad": False,
+                "has_unmarked_collectibles_sale": False, "has_section_1202_exclusion": False}
 
 
 def _worksheet_issues(outcome, *, flags, attach=False, tax=None, line_16=5728.50):

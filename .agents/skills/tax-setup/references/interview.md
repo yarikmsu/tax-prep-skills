@@ -140,6 +140,15 @@ interview never captures is invisible to every downstream check.
   `sold_depreciated_real_property` to
   true or false — the capability gate refuses it unanswered — and collect the
   depreciation and sale records for Schedule D Tax Worksheet review.
+- Did you sell a collectible (including physical metals or coins) without
+  a Form 1099-B collectibles mark, including a sale with no broker statement?
+  Set `has_unmarked_collectibles_sale`. Collect basis, proceeds and holding period.
+- Did you exclude any qualified small business stock gain under section 1202?
+  Set `has_section_1202_exclusion`. Review Form 8949 code Q even for full exclusions.
+- Did you have investment interest on Schedule E, a business schedule or
+  elsewhere outside Schedule A, or file Form 4952 for another reason? Set
+  `has_other_investment_interest`. Collect lines 4g and 4e. Require explicit
+  yes/no answers to all three questions even if taking the standard deduction.
 - Did you receive an inheritance? → sets `received_inheritance` (bequests
   themselves are not income, but capture date-of-death FMV basis
   documentation now; EXCEPTION — income in respect of a decedent (§691):

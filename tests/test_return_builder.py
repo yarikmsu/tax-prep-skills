@@ -638,7 +638,8 @@ _PRINTED_LINES_15_19_26 = {
     "mfs": (48350, 197300, 300000), "hoh": (64750, 197300, 566700),
 }
 # A return whose every special-rate line the engine can source.
-_SOURCED = {"sold_depreciated_real_property": False, "has_k1_income": False, "lives_abroad": False}
+_SOURCED = {"sold_depreciated_real_property": False, "has_k1_income": False, "lives_abroad": False,
+                "has_unmarked_collectibles_sale": False, "has_section_1202_exclusion": False}
 _BOTH = {"collectibles_transactions": 1, "collectibles_long_term_gain": 3000,
          "collectibles_gain_distributions": 1000, "unrecaptured_section_1250_gain": 2000}
 
@@ -837,6 +838,20 @@ def test_a_section_1202_row_or_a_pfic_keeps_the_reviewed_worksheet():
     assert "code Q" in RB.special_rate_review(result, profile)
     result, _, profile = _changelog_case(extra={"form_8621_pfic": {"funds": [{"fund_id": "x"}]}})
     assert "PFIC" in RB.special_rate_review(result, profile)
+
+
+def test_other_schedules_require_form_4952_even_on_a_standard_deduction_return():
+    flags = _SOURCED | {"has_other_investment_interest": True}
+    case = _special_rate_return(48350, {}, qualified=1000, flags=flags)
+    with pytest.raises(RB.Blocked, match="form_4952_line_4g"):
+        _line_16(case)
+    case[0]["schedule_a"] = {"form_4952_line_4g": 0}
+    baseline = _line_16(case)
+    case[0]["schedule_a"].update(form_4952_line_4g=1000, form_4952_line_4e=0)
+    assert _line_16(case) != baseline
+    reviewed = _changelog_case(flags=flags | {"has_unmarked_collectibles_sale": True}, worksheet_tax=5729)
+    with pytest.raises(RB.Blocked, match="form_4952_line_4g"):
+        _line_16(reviewed)
 
 
 def test_form_4952_line_4g_is_required_beside_investment_interest():

@@ -274,7 +274,7 @@ def _required_filing_inputs(result: dict, profile: dict, law: dict | None = None
     flags = profile.get("flags") or {}
     form = result.get("form_1040") or {}
     required = {DEDUCTION_ITEM: True}
-    if has_special_rate_gains(ledger or [], profile):
+    if has_special_rate_gains(ledger or [], profile, result):
         required[SCHEDULE_D_WORKSHEET_ITEM] = True
     if _form_8962_required(result, profile):
         required[FORM_8962_ITEM] = True

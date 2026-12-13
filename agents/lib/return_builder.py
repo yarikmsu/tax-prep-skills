@@ -213,6 +213,7 @@ from agents.lib.tie_out import (  # noqa: E402
     _SIGNED_CATEGORIES as SIGNED_CATEGORIES,
     category_sums,
     has_special_rate_gains,
+    has_section_1202_code,
     load_ledger,
 )
 from agents.lib.workspace import (  # noqa: E402
@@ -1450,11 +1451,10 @@ def special_rate_review(result: dict, profile: dict) -> "str | None":
     long_term = long_term if isinstance(long_term, dict) else {}
     if any(long_term.get(field) not in (None, 0) for field in ("line_11_1099b", "line_12_not_reported")):
         return "an amount on Schedule D line 11 or 12 (Forms 2439, 4684, 4797, 6252, 6781 or 8824, or a K-1)"
-    form_8949 = _section(result, "form_8949")
-    rows = [*long_term.values(), *(form_8949.get("part_ii_long_term") or [])]
-    if any(isinstance(row, dict) and isinstance(row.get("adjustment_code"), str)
-           and "Q" in row["adjustment_code"].upper() for row in rows):
+    if has_section_1202_code(result) or flags.get("has_section_1202_exclusion") is not False:
         return "a section 1202 exclusion (Form 8949 code Q)"
+    if flags.get("has_unmarked_collectibles_sale") is not False:
+        return "a collectibles sale without a broker mark"
     return None
 
 
@@ -1465,7 +1465,7 @@ def schedule_d_rate_lines(result: dict, ledger, profile: dict) -> "dict[str, flo
     `special_rate_review` keeps the reviewed worksheet. Inside the dict a None
     is Schedule D line 17's "No": lines 15 and 16 are not both gains.
     """
-    if not has_special_rate_gains(ledger, profile) or special_rate_review(result, profile) is not None:
+    if not has_special_rate_gains(ledger, profile, result) or special_rate_review(result, profile) is not None:
         return None
     net_st, net_lt = _schedule_d_nets(result)
     sums = category_sums(ledger)
@@ -1491,7 +1491,7 @@ def schedule_d_printed_lines(result: dict, ledger, profile: dict) -> "dict[str, 
     supports; none without a special-rate gain. Line 16 never reads these.
     """
     lines = schedule_d_rate_lines(result, ledger, profile)
-    if lines is not None or not has_special_rate_gains(ledger, profile):
+    if lines is not None or not has_special_rate_gains(ledger, profile, result):
         return lines
     section = _section(result, "schedule_d")
     return {field: None if section.get(field) is None else _cents(section.get(field), f"schedule_d.{field}")
@@ -1827,8 +1827,14 @@ def _build_with_payment_workpaper(result: dict, tax_law: dict, ledger, filing_st
     def g(field: str) -> float:
         return _num(working.get(field, 0), f"form_1040.{field}")
 
+    if ((profile or {}).get("flags") or {}).get("has_other_investment_interest") is True:
+        if _section(result, "schedule_a").get("form_4952_line_4g") is None:
+            raise Blocked("Record schedule_a.form_4952_line_4g for investment interest outside Schedule A, "
+                          "including an explicit zero when nothing was elected.")
+        _form_4952(result, required=True, qualified=g("line_3a_qualified_dividends"))
+
     ctx = _context({**result, "form_1040": working}, tax_law, filing_status,
-                   special_rate_gains=has_special_rate_gains(ledger, profile or {}),
+                   special_rate_gains=has_special_rate_gains(ledger, profile or {}, result),
                    foreign_earned_income=((profile or {}).get("flags") or {}).get("lives_abroad") is True,
                    rate_lines=schedule_d_rate_lines(result, ledger, profile or {}))
     if _pfic_is_in_play(result):
