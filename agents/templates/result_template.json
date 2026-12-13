@@ -444,6 +444,7 @@
   "form_8938_fatca": {
     "_include_if": "has_foreign_accounts flag is true — include even if not required (to document threshold analysis)",
     "required": false,
+    "lives_abroad": null,
     "threshold": null,
     "not_required_reason": null,
     "accounts": [],
