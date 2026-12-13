@@ -993,6 +993,10 @@ def _employer_ledger(adjustment):
     # Consolidated broker worksheet: RSU proceeds 20,000 plus digital proceeds 600.
     return tie_out.load_ledger({'records': [dict(
         doc_id='supp', file='documents/supplemental.pdf', form_type='supplemental', payer='Broker',
+        source_sha256='a' * 64, digital_proceeds=600,
+        broker_sales=[dict(broker_account='rsu', sale_id='lot', box='A', direct=False, proceeds=20000,
+                           employer_stock=True, reported_basis=15000, corrected_basis=20000,
+                           basis_evidence=dict(doc_id='supp', reference='1', sha256='a' * 64))],
         person='primary', key_boxes={'employer_stock_basis_adjustment': adjustment,
                                     'capital_proceeds': 20600}, skipped=None)]})
 
@@ -1002,8 +1006,9 @@ def _rsu_and_crypto(**crypto_row):
     # code-B correction of +300 on the digital-asset row for the same line 1b.
     rsu = dict(proceeds=20000, cost=15000, adjustment=-5000, adjustment_code='B', employer_stock=True, gain=0)
     crypto = dict(proceeds=600, broker_proceeds=600, cost=300, adjustment=300, adjustment_code='B', gain=600, **crypto_row)
-    return {'crypto_summary': COMPLETE, 'schedule_d': {'part_i_short_term': {
-        'line_1a_1099b_box_a': rsu, 'line_1b_digital_assets': crypto}}}
+    return {'crypto_summary': COMPLETE, 'form_8949': {'part_i_short_term': [
+        dict(rsu, employer_basis_increase=5000, broker_account='rsu', sale_id='lot', box='A')]}, 'schedule_d': {'part_i_short_term': {
+        'line_7_net_short_term': 600, 'line_1b_1099b_box_a': rsu, 'line_1b_digital_assets': crypto}}}
 
 
 def test_a_crypto_correction_never_touches_the_employer_stock_tie():

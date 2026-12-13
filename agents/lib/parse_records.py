@@ -65,7 +65,7 @@ LEDGER_FIELDS = frozenset({
     "rental_source",
     "w2g_income",
     "w2_box_status",
-    "source_sha256",
+    "source_sha256", "broker_sales", "digital_proceeds",
     "source_form",
     "business_receipts",
 })
