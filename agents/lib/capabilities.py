@@ -638,6 +638,7 @@ _RULES_BY_ID = {r.rule_id: r for r in RULES}
 # populations — you can owe either without the other — so one flag cannot
 # stand for both, and absence-as-False drops a real liability either way.
 _REQUIRED_GATE_FLAGS = (
+    "has_marketplace_insurance",
     "has_iso_exercise",
     "moved_states_this_year",
     "moved_abroad_this_year",

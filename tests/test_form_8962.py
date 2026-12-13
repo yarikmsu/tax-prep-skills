@@ -781,10 +781,10 @@ def _superseded_pair(**changes):
     disposition evidence `source_reconciliation` asks of any superseded form."""
     original = dict(_1095a(None), key_boxes={}, skipped="superseded by a corrected Form 1095-A",
                     source_sha256="1" * 64,
-                    source_form={"tax_year": 2025, "series_id": "policy-a", "superseded_by": "corrected"})
+                    source_form={"tax_year": 2025, "account_last4": "1111", "series_id": "policy-a", "superseded_by": "corrected"})
     corrected = dict(_1095a(3600.00, "corrected", "documents/1095A-corrected.pdf"),
                      form_type="1095-A CORRECTED", source_sha256="2" * 64,
-                     source_form={"tax_year": 2025, "series_id": "policy-a", "corrected": True})
+                     source_form={"tax_year": 2025, "account_last4": "1111", "series_id": "policy-a", "corrected": True})
     for record, fields in changes.items():
         {"original": original, "corrected": corrected}[record].update(fields)
     return [original, corrected]
@@ -793,7 +793,7 @@ def _superseded_pair(**changes):
 def _void_pair(**changes):
     """A Form 1095-A sent in error and the VOID form the Marketplace sent for
     the same policy: the instructions use neither, so both are skipped."""
-    policy = {"tax_year": 2025, "series_id": "policy-v"}
+    policy = {"tax_year": 2025, "series_id": "policy-v", "account_last4": "1111"}
     original = dict(_1095a(None, "sent-in-error", "documents/1095A-error.pdf"), key_boxes={},
                     skipped="void: the Marketplace's VOID form replaces it", source_form=dict(policy))
     void = dict(_1095a(None, "void", "documents/1095A-void.pdf"), form_type="1095-A VOID", key_boxes={},
@@ -1360,3 +1360,40 @@ def test_a_filer_who_needs_no_form_8962_is_unchanged(tmp_path):
                               "form_8962": json.loads((REPO / "agents/templates/result_template.json")
                                                       .read_text())["form_8962"]}) == [
         {"key": "form_1040", "title": "Form 1040", "sequence": None}]
+
+
+@pytest.mark.parametrize("pair", [_void_pair, _superseded_pair])
+@pytest.mark.parametrize("missing", [(0,), (1,), (0, 1)])
+def test_policy_lineage_alone_cannot_excuse_a_skip(pair, missing):
+    records = pair()
+    for i in missing:
+        del records[i]["source_form"]["account_last4"]
+    failed, refusals = _skip_refusals(records)
+    assert failed and any("account_last4" in refusal for refusal in refusals)
+
+
+def test_marketplace_answer_must_agree_with_received_form():
+    ledger = T.load_ledger({"records": [_1095a(3600.00)]})
+    report = T.evaluate(ledger, {"form_8962": NET_CREDIT}, [ledger[0].file],
+                        profile={"flags": {"has_marketplace_insurance": False}})
+    assert report.failed and any("has_marketplace_insurance" in msg for msg in report.missing_result_targets)
+
+
+@pytest.mark.parametrize("filename", ["1095-A.pdf", "other.pdf"])
+def test_misclassified_skipped_marketplace_statement(tmp_path, filename):
+    from reportlab.pdfgen.canvas import Canvas
+
+    from agents.lib.secure_fs import secure_path
+
+    record = dict(_1095a(None), file=f"documents/{filename}", form_type="Exchange notice",
+                  key_boxes={}, skipped="unrelated")
+    ledger = T.load_ledger({"records": [record]})
+    path = tmp_path / ledger[0].file
+    path.parent.mkdir()
+    secure_path(path.parent)
+    pdf = Canvas(str(path))
+    pdf.drawString(36, 720, "Form 1095-A Health Insurance Marketplace Statement")
+    pdf.save()
+    secure_path(path)
+    report = T.evaluate(ledger, {}, [ledger[0].file], source_workspace=tmp_path)
+    assert report.failed and any("Form 1095-A" in msg for msg in report.missing_result_targets)
