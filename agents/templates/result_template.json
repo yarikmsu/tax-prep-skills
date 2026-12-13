@@ -241,6 +241,15 @@
     "notes": []
   },
 
+  "form_2555": {
+    "_include_if": "claims_form_2555 is true",
+    "tax_year": null,
+    "filers": null,
+    "worksheet_line_2b": null,
+    "schedule_1_income_before_exclusion": null,
+    "adjustments_before_housing": null
+  },
+
   "form_6251": {
     "_include_if": "has_iso_exercise flag is true, OR AMT applies, OR a prior-year Form 8801 carryforward exists",
     "note": "AMT (v1: ISO-exerciser path). CA Schedule P NOT computed — see notes.",

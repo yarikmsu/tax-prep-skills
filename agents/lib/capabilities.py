@@ -472,8 +472,8 @@ RULES: "tuple[Rule, ...]" = (
          "software."),
     Rule("feie", "lives_abroad", MANUAL,
          "Living abroad", "Form 2555 (FEIE)",
-         "The foreign-earned-income exclusion is not modeled — only the FTC "
-         "path is; the FEIE-vs-FTC election is not evaluated."),
+         "Review eligibility and the FEIE versus FTC election manually. The builder "
+         "prices the TY2025 exclusion from reviewed Form 2555 amounts."),
     Rule("pfic", "has_foreign_mutual_funds", MANUAL,
          "Foreign mutual funds / ETFs (PFIC)", "Form 8621",
          "Non-US mutual funds and ETFs held in a foreign brokerage are almost "
@@ -638,6 +638,7 @@ _RULES_BY_ID = {r.rule_id: r for r in RULES}
 # populations — you can owe either without the other — so one flag cannot
 # stand for both, and absence-as-False drops a real liability either way.
 _REQUIRED_GATE_FLAGS = (
+    "claims_form_2555",
     "has_iso_exercise",
     "moved_states_this_year",
     "moved_abroad_this_year",

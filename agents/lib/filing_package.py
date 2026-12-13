@@ -69,6 +69,7 @@ _FEDERAL_SEQUENCE = {
     "form_8949": ("Form 8949 (Sales and Other Dispositions)", "12A"),
     "form_1116_ftc": ("Form 1116 (Foreign Tax Credit)", "19"),
     "form_6251": ("Form 6251 (Alternative Minimum Tax)", "32"),
+    "form_2555": ("Form 2555 (Foreign Earned Income)", "34"),
     "form_8606": ("Form 8606 (Nondeductible IRAs)", "48"),
     "form_8863": ("Form 8863 (Education Credits)", "50"),
     "form_8889_hsa": ("Form 8889 (Health Savings Accounts)", "52"),
@@ -203,7 +204,7 @@ def _derived_schedules(result: dict, *, tax_law: dict | None = None) -> list:
     if (_field_num(f1040, "line_8_schedule1_other", "line_8") != 0
             or _field_num(f1040, "line_10_adjustments", "line_10") != 0
             or _section_present(result, "schedule_c") or government_income or misc_income or gambling_income
-            or qtp_income or rental_active):
+            or qtp_income or rental_active or _section_present(result, "form_2555")):
         out.append((_SCHEDULE_1, "01",
                     "schedule_1_government_benefits" if government_computed else
                     "schedule_1_other_income" if other_computed else None))
@@ -417,6 +418,14 @@ def assembly_order(result: dict, *, tax_law: dict | None = None) -> list:
             if key == "form_2210" and section.get("payment_table") is not None and (
                     section.get("method") == "irs_calculates" or section.get("no_penalty")):
                 continue
+            if key == "form_2555":
+                people = section.get("filers")
+                if not isinstance(people, dict) or not people or set(people) - {"primary", "spouse"}:
+                    raise FilingPackageError("Form 2555 requires a worksheet for each claiming filer.")
+                for owner in sorted(people):
+                    federal.append({"key": f"form_2555.filers.{owner}",
+                                    "title": f"{title} — {owner}", "sequence": seq})
+                continue
             if key == "form_8606" and section.get("schema") == "individual-8606/v1":
                 people = section.get("by_taxpayer")
                 if not isinstance(people, dict) or not people:
@@ -513,6 +522,10 @@ def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[lis
     for owner, detail in (business_tax.get("by_owner") or {}).items():
         if detail.get("approved_form_4361") and not detail.get("line_12_se_tax"):
             lines.append(f"Schedule 2 line 4: report the approved Form 4361 exception for the {owner} where applicable. Retain the IRS approval.")
+
+    if _section_present(result, "form_2555"):
+        lines.append("Attach a separate Form 2555 for each claiming filer and the line 44 computation. "
+                     "Carry line 45 as a negative amount to Schedule 1 line 8d and line 50 to line 24j.")
 
     if _section_present(result, "form_8962"):
         lines.append(
@@ -813,6 +826,7 @@ _SOFTWARE_SECTIONS = {
     "17": "Federal taxes / Self-employment tax",
     "19": "Federal credits / Foreign tax credit",
     "32": "Federal taxes / Alternative minimum tax",
+    "34": "Federal income / Foreign earned income and housing",
     "36": "Federal deductions / Noncash charitable gifts",
     "47": "Federal credits / Child and dependent credits",
     "48": "Federal income / IRA distributions, basis and conversions",

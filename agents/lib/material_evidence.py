@@ -50,6 +50,7 @@ _FILING_INPUT_LABELS = {
     SCHEDULE_D_WORKSHEET_ITEM: "Schedule D Tax Worksheet for Form 1040 line 16",
     FORM_8962_ITEM: "Form 8962 premium tax credit and each Form 1095-A it reads",
     "input.nonrefundable_credits": "Form 1040 lines 19–20 nonrefundable credit worksheets",
+    "input.form_2555": "Form 2555 exclusions and housing deductions",
     "input.amt": "Form 6251 alternative minimum tax worksheet",
     "input.other_taxes": "Schedule 2 Part II other-tax worksheets",
     "input.payments": "Form 1040 and Form 2210 payment worksheets",
@@ -276,6 +277,8 @@ def _required_filing_inputs(result: dict, profile: dict, law: dict | None = None
     required = {DEDUCTION_ITEM: True}
     if has_special_rate_gains(ledger or [], profile):
         required[SCHEDULE_D_WORKSHEET_ITEM] = True
+    if flags.get("claims_form_2555") is True or _section_present(result, "form_2555"):
+        required["input.form_2555"] = True
     if _form_8962_required(result, profile):
         required[FORM_8962_ITEM] = True
 
@@ -508,6 +511,9 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
             method = item.get("deduction_method")
             if not _worksheet_attached(item_id, method, inputs, bound, outcome):
                 reasons.append(f"{prefix} Attach the reviewed worksheet as a source.")
+                continue
+            if item_id == "input.form_2555" and outcome != "reviewed":
+                reasons.append(f"{prefix} Review each worked Form 2555.")
                 continue
             if item_id == SCHEDULE_D_WORKSHEET_ITEM:
                 detail = _schedule_d_worksheet_problem(result, profile, outcome)

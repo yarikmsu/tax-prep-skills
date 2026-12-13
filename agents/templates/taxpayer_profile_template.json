@@ -118,6 +118,7 @@
     "has_foreign_tax_paid": false,
     "has_1099r": false,
     "lives_abroad": false,
+    "claims_form_2555": null,
     "has_crypto": false,
     "has_crypto_specific_identification": null,
     "has_digital_asset_option_exercise": null,
