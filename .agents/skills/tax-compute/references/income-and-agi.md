@@ -292,12 +292,12 @@ from the prior return's Capital Loss Carryover Worksheet (lines 8 and 13), recor
 it in answers.md as `- **[capital_loss_carryforward_split]** the answer` so the
 next run's required-answer check reads it, write the split fields, and never divide a combined
 figure by guess — short-term loss offsets ordinary income first, so a wrong split
-changes the tax. When line 16 is a net LOSS, cap the line 7 deduction at $3,000
-($1,500 MFS) and fill `schedule_d.loss_carryforward_to_next_year` (short_term /
-long_term split) in result.json using the Capital Loss Carryover Worksheet from
-the Schedule D instructions — the amount actually used can be LESS than $3,000
-when taxable income is low. `/tax-rollover` carries this explicit block into next
-year's split fields; leaving it zero silently loses the carryforward.
+changes the tax. For a net loss, enter the signed deduction from the covered
+year's Schedule D line 21 on Form 1040 line 7. The builder verifies the
+filing-status limit and writes `schedule_d.line_21_loss` and
+`schedule_d.loss_carryforward_to_next_year`. The Capital Loss Carryover
+Worksheet uses taxable income before the line 15 floor. Run the builder
+again after changing income or deductions so both carryovers reconcile.
 
 **Employer-stock basis adjustment — Form 8949 code B (J1):** Brokers report the
 1099-B cost basis for RSU/ESPP/NQSO shares EXCLUDING the compensation already in
