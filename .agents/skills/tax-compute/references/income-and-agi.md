@@ -568,6 +568,28 @@ rollover, even if zero. The completion gate reproduces the worksheets and the
 intake gate ties each allocation to its owner's document. When either owner's
 `pro_rata_triggered` is true, warn that their conversion is only partly tax-free.
 
+### Self-employed retirement plans
+
+For each Schedule C owner, review the covered-year IRS Publication 560
+worksheet, including compensation, employer aggregation, contributions
+already deducted elsewhere and shared elective deferrals. Verify
+`federal.retirement_401k.elective_deferral` and `total_annual_limit` for
+the return year. Keep catch-ups, excess deferrals, multiple plans on one
+statement and unresolved controlled groups out of this path. Stop for
+separate review if ordinary limits and one worksheet per plan cannot
+substantiate the deduction.
+
+When there are adjustments beyond half the SE tax or plan records, enter
+`schedule_se.inputs.retirement` with `confirmed: true`, `other_adjustments`
+excluding lines 15 and 16, and a `plans` list (empty for no claim). Each
+plan needs a local `plan_id`, `person`, `kind` (w2, solo_401k or sep),
+`source` ledger document ID and `reviewed: true`. Include every W-2 for
+a self-employed plan review. For each solo or SEP plan also give the
+deduction worksheet document ID in `worksheet` and a map of Schedule C
+activity IDs to deductible dollars in `allocations`. Include the reviewed
+line 16 total once in `remaining_adjustments`. Use the resulting
+`schedule_se.retirement_by_trade` amounts for QBI.
+
 ### Step 4: Compute AGI (Form 1040 Lines 10-11)
 
 Line 11 is DERIVED. When Schedule C applies, enter all other Schedule 1
