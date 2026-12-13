@@ -11,8 +11,12 @@ map goes stale in a way the schema cannot.
 - `federal.tax_table` — opt-in, outside `create_empty_tax_law` (the seed the
   freshness auditor's replay is pinned to); `cache_schema` adds it when present
   or written. `max_taxable_income` is the covered year's exclusive Tax Table
-  ceiling ($100,000): every return needs it, since it decides between the Tax
-  Table and the Tax Computation Worksheet. `row_segments` are
+  ceiling. Read `worksheet_min_income` separately from the first row of the
+  Tax Computation Worksheet. Both are required on every return, even above
+  the table. For TY2025 see [Publication 1040, pages 13 and 14](https://www.irs.gov/pub/irs-prior/p1040--2025.pdf).
+  The writer checks equality as soon as both readings are present. A
+  truncated table can otherwise pass with a genuine printed end row.
+  `row_segments` are
   `{over, not_over, row_width}` runs of rows, each row at least its floor but
   less than its ceiling, from 0 up to the ceiling in whole rows (TY2025: $5,
   $10, $25, then $50 from $3,000). `pinned_rows` are printed rows,

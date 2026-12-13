@@ -77,7 +77,11 @@ covered year; part-year deductions, tax and AMT use these annual inputs.
   Form 1040 line 16 uses it below its ceiling and the Tax Computation
   Worksheet from it up, so the return builder refuses a cache without the
   ceiling. Record `max_taxable_income`, the exclusive ceiling the line 16
-  instructions print. Record `row_segments` exactly as printed: each run of
+  instructions print. Independently read the first "At least" amount on
+  the covered-year Tax Computation Worksheet and pin it as
+  `worksheet_min_income`. Never fill it by copying the ceiling. Stop and
+  re-read both sources if they disagree, even when no table rows are needed.
+  Record `row_segments` exactly as printed: each run of
   rows of one width as `{over, not_over, row_width}`, each row "at least" its
   floor "but less than" its ceiling, from 0 up to the ceiling, including the
   narrower rows at the bottom of the table. Then copy `pinned_rows` from the

@@ -85,7 +85,7 @@ def test_99999_is_the_table_and_100000_the_tax_computation_worksheet():
     # Computation Worksheet: $100,000 x 22% - $5,086.00 = $16,914.00.
     assert compute_regular_tax(99999, SINGLE, _table()) == 16909
     assert compute_regular_tax(100000, SINGLE, _table()) == 16914.00
-    assert compute_regular_tax(100000, SINGLE, {"max_taxable_income": 100000}) == 16914.00
+    assert compute_regular_tax(100000, SINGLE, {"worksheet_min_income": 100000, "max_taxable_income": 100000}) == 16914.00
 
 
 def test_every_column_prices_every_pinned_row():
@@ -185,13 +185,39 @@ def test_a_moved_boundary_or_a_cut_ceiling_needs_a_row_the_table_does_not_print(
     cut = _table()
     cut["max_taxable_income"] = cut["row_segments"][3]["not_over"] = 50000
     cut["pinned_rows"] = [row for row in cut["pinned_rows"] if row["less_than"] <= 50000]
+    cut["worksheet_min_income"] = 50000  # Isolate the missing end pin.
     with pytest.raises(ValueError, match="49,950-50,000 row, which closes"):
         check_tax_table(cut, {"single": SINGLE})
 
 
+def test_valid_printed_end_row_cannot_shorten_the_table():
+    # The $64,850 row is genuine. A table ending after it has matching
+    # pins and widths, but Publication 1040 p.14 begins above that amount.
+    cut = _table()
+    cut["max_taxable_income"] = cut["row_segments"][-1]["not_over"] = 64900
+    cut["pinned_rows"] = [row for row in cut["pinned_rows"] if row["less_than"] <= 64900]
+    with pytest.raises(ValueError, match="first Tax Computation Worksheet row"):
+        check_tax_table(cut, {"single": SINGLE})
+    with pytest.raises(ValueError, match="first Tax Computation Worksheet row"):
+        compute_regular_tax(70000, SINGLE, cut)
+    del cut["worksheet_min_income"]
+    with pytest.raises(ValueError, match="worksheet_min_income"):
+        compute_regular_tax(70000, SINGLE, cut)
+
+
+@pytest.mark.parametrize("first,second", [("worksheet_min_income", "max_taxable_income"),
+                                          ("max_taxable_income", "worksheet_min_income")])
+def test_cache_checks_the_two_readings_in_either_order(tmp_path, first, second):
+    _cache(tmp_path)
+    _set(tmp_path, "federal.tax_table." + first, 100000)
+    with pytest.raises(F.TaxLawSetError, match="first Tax Computation Worksheet row"):
+        _set(tmp_path, "federal.tax_table." + second, 64900)
+    assert _read(tmp_path)["federal"]["tax_table"][second] is None
+
+
 def test_rows_below_the_ceiling_refuse_without_their_segments():
     with pytest.raises(ValueError, match="row_segments is not fetched"):
-        compute_regular_tax(30000, SINGLE, {"max_taxable_income": 100000})
+        compute_regular_tax(30000, SINGLE, {"worksheet_min_income": 100000, "max_taxable_income": 100000})
     with pytest.raises(ValueError, match="max_taxable_income is not fetched"):
         compute_regular_tax(150000, SINGLE, {"row_segments": TY2025_TAX_TABLE["row_segments"]})
     for bad in (-1, float("nan"), math.inf):
@@ -248,10 +274,10 @@ def test_a_pinned_row_the_brackets_do_not_give_is_refused():
 
 def test_a_fetch_may_write_the_block_a_key_at_a_time():
     check_tax_table({"max_taxable_income": 100000}, {"single": SINGLE}, complete=False)
-    check_tax_table({"max_taxable_income": 100000, "row_segments": TY2025_TAX_TABLE["row_segments"]},
+    check_tax_table({"worksheet_min_income": 100000, "max_taxable_income": 100000, "row_segments": TY2025_TAX_TABLE["row_segments"]},
                     complete=False)
     with pytest.raises(ValueError, match="together"):
-        check_tax_table({"max_taxable_income": 100000, "row_segments": TY2025_TAX_TABLE["row_segments"]})
+        check_tax_table({"worksheet_min_income": 100000, "max_taxable_income": 100000, "row_segments": TY2025_TAX_TABLE["row_segments"]})
 
 
 def _cache(tmp_path):
@@ -286,6 +312,7 @@ def test_the_cache_writer_holds_the_pinned_rows_to_the_brackets(tmp_path):
     ("federal.tax_table.pinned_rows", [], "non-empty"),
     ("federal.tax_table.pinned_rows", [{"at_least": 0, "less_than": 5, "single": 0}], "exactly"),
     ("federal.tax_table.max_taxable_income", 100000.5, "whole-dollar"),
+    ("federal.tax_table.worksheet_min_income", 100000.5, "whole-dollar"),
 ])
 def test_a_misread_leaf_is_refused_when_written(tmp_path, path, value, message):
     _cache(tmp_path)
@@ -306,7 +333,7 @@ def test_the_block_stays_opt_in(tmp_path):
     assert "tax_table" not in F.create_empty_tax_law(2025)["federal"]
     assert "tax_table" not in F.cache_schema({"federal": {}}, 2025)["federal"]
     assert F.cache_schema({"federal": {"tax_table": {}}}, 2025)["federal"]["tax_table"] == {
-        "max_taxable_income": None, "row_segments": [], "pinned_rows": []}
+        "max_taxable_income": None, "worksheet_min_income": None, "row_segments": [], "pinned_rows": []}
     _cache(tmp_path)
     _set(tmp_path, "federal.tax_table.max_taxable_income", 100000)
     assert _read(tmp_path)["federal"]["tax_table"]["row_segments"] == []
@@ -325,7 +352,7 @@ def test_the_filing_gate_requires_the_ceiling_always_and_the_rows_below_it(line_
     result = {"form_1040": {"line_15_taxable_income": line_15, "line_3a_qualified_dividends": qualified},
               "schedule_d": {"part_ii_long_term": {"line_15_net_long_term": long_term}}}
     law = {"federal": {"tax_table": _table()}}
-    expected = {"federal.tax_table.max_taxable_income"}
+    expected = {"federal.tax_table.max_taxable_income", "federal.tax_table.worksheet_min_income"}
     if rows:
         expected |= {"federal.tax_table.row_segments", "federal.tax_table.pinned_rows"}
     assert applicable_law._tax_table_figures(result, law) == expected
@@ -341,8 +368,8 @@ def test_the_filing_gate_nets_schedule_d_as_the_builder_does():
     result = {"form_1040": {"line_15_taxable_income": 150000, "line_3a_qualified_dividends": 0},
               "schedule_d": {"part_i_short_term": {"line_7_net_short_term": -20000},
                              "part_ii_long_term": {"line_15_net_long_term": 60000}}}
-    law = {"federal": {"tax_table": {"max_taxable_income": 100000}}}
-    assert applicable_law._tax_table_figures(result, law) == {"federal.tax_table.max_taxable_income"}
+    law = {"federal": {"tax_table": {"worksheet_min_income": 100000, "max_taxable_income": 100000}}}
+    assert applicable_law._tax_table_figures(result, law) == {"federal.tax_table.max_taxable_income", "federal.tax_table.worksheet_min_income"}
     # With no loss the worksheet subtracts the whole $60,000: $90,000, a row.
     result["schedule_d"]["part_i_short_term"]["line_7_net_short_term"] = 0
     assert "federal.tax_table.row_segments" in applicable_law._tax_table_figures(result, law)
@@ -350,7 +377,7 @@ def test_the_filing_gate_nets_schedule_d_as_the_builder_does():
     # read at the cent, as the builder reads it: the worksheet, no rows.
     result = {"form_1040": {"line_15_taxable_income": 138483.99, "line_3a_qualified_dividends": 19531.77},
               "schedule_d": {"part_ii_long_term": {"line_15_net_long_term": 18952.22}}}
-    assert applicable_law._tax_table_figures(result, law) == {"federal.tax_table.max_taxable_income"}
+    assert applicable_law._tax_table_figures(result, law) == {"federal.tax_table.max_taxable_income", "federal.tax_table.worksheet_min_income"}
 
 
 def test_a_cache_without_the_table_stays_fresh_for_planning(tmp_path):
