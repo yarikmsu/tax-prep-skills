@@ -568,6 +568,54 @@ rollover, even if zero. The completion gate reproduces the worksheets and the
 intake gate ties each allocation to its owner's document. When either owner's
 `pro_rata_triggered` is true, warn that their conversion is only partly tax-free.
 
+### Self-employed retirement plans
+
+For each Schedule C owner, review the covered-year IRS Publication 560
+worksheet, including compensation, employer aggregation, contributions
+already deducted elsewhere and shared elective deferrals. Verify
+`federal.retirement_401k.elective_deferral` and `total_annual_limit` for
+the return year. Keep catch-ups, excess deferrals, multiple plans on one
+statement and unresolved controlled groups out of this path. Stop for
+separate review if ordinary limits and one worksheet per plan cannot
+substantiate the deduction.
+
+When there are adjustments beyond half the SE tax or plan records, enter
+`schedule_se.inputs.retirement` with `confirmed: true`, `other_adjustments`
+excluding lines 15 and 16, and a `plans` list (empty for no claim). Each
+plan needs a local `plan_id`, `person`, `kind` (w2, solo_401k or sep),
+`source` ledger document ID and `reviewed: true`. Include every W-2 for
+a self-employed plan review. For each solo or SEP plan also give the
+deduction worksheet document ID in `worksheet` and a map of Schedule C
+activity IDs to deductible dollars in `allocations`. Include the reviewed
+line 16 total once in `remaining_adjustments`. Use the resulting
+`schedule_se.retirement_by_trade` amounts for QBI.
+
+### Self-employed medical premiums
+
+For each trade with a plan, apply the covered-year Form 7206 instructions.
+The engine supports ordinary TY2025 Schedule C medical policies. Stop for
+separate review of long-term care, excluded income, additional SE income,
+public safety exclusions or other unsupported cases. Ask about subsidized
+coverage eligibility through either spouse and any qualifying family
+member for each month, even when nobody enrolled.
+
+Record `schedule_se.inputs.health` with `confirmed: true` and a `policies`
+list, empty for a confirmed absence. For a claim, confirm
+`regular_schedule_c_only`. Record `other_adjustments` excluding lines
+15–17 and `other_medical` excluding these policies. Include the line 17
+total once in both remaining adjustments and the retirement review's
+other adjustments. Each policy names its ledger `source`, `activity_id`,
+`established_under_trade`, `marketplace`, and twelve ordered `months`
+with month number, premium, and explicit eligibility booleans
+`own_employer`, `spouse_employer` and `other_family_employer`.
+
+For Marketplace coverage review Publication 974 with Form 8962, record
+`coordination_reviewed`, the worked form in `reviewed_8962` and the
+coordinated ledger `worksheet` ID. Revisit the review whenever the form
+changes. For ordinary non-Marketplace policies, record any reviewed unused
+premiums claimed on Schedule A in `schedule_a_by_trade`. Never count a
+premium twice. Read `schedule_se.health_by_trade` for QBI.
+
 ### Step 4: Compute AGI (Form 1040 Lines 10-11)
 
 Line 11 is DERIVED. When Schedule C applies, enter all other Schedule 1
@@ -937,7 +985,18 @@ persona SALT usually exceeds the OBBBA cap by itself):
   and line 13c stays $0.
 
 **QBI Deduction (Form 8995):**
-Use `compute_qbi_deduction()` from `agents/lib/tax_computations/`:
+For the checked TY2025 path, enter `qbi_inputs.reviewed` and
+`ordinary_trades_only` after reviewing eligibility. Key `trades` by
+Schedule C activity ID. Each record supplies `person`, `qualified` and
+`half_se_tax` assigned to the activity. For a single trade over the
+threshold include `w2_wages`, `ubia` and `is_sstb`. Use an empty map
+for a REIT-only return. Confirm `no_qualified_business` only when no
+trade qualifies and no deduction or carryover applies. The builder writes
+`form_8995_qbi` and Form 1040 line 13a, then checks both. Never type
+either output. Separate review is required for other years, multi-trade
+8995-A netting, mixed eligibility, qualified tips and K-1 income.
+
+The calculation uses `compute_qbi_deduction()` from `agents/lib/tax_computations/`.
 - QBI = Schedule C net income (can be negative → loss carryforward). **Exclude
   §224 qualified tips:** when the Schedule 1-A tip deduction (line 13b) came
   from this trade or business, the 2025 Form 8995 instructions EXCLUDE that tip
@@ -967,8 +1026,8 @@ Use `compute_qbi_deduction()` from `agents/lib/tax_computations/`:
     — BOTH the Schedule 1-A total (13b) AND the §170(p) charitable deduction
     (13c) reduce the QBI overall-cap base, since both come before QBI in the
     deduction stack. Omitting either overstates the cap.
-  - `net_capital_gain` = qualified dividends (line 3a) + net LTCG (Schedule D line 15, floored at 0)
-  - `threshold` = `federal.qbi_threshold` from tax_law JSON (keyed single/mfj — map MFJ/QSS→mfj, else single)
+  - `net_capital_gain` = qualified dividends (line 3a) plus the smaller of Schedule D lines 15 and 16, floored at zero
+  - `threshold` = `federal.qbi_threshold` from tax_law JSON (keyed single/mfj — map MFJ→mfj, else single including QSS)
 - **§70105 minimum QBI deduction (TY2026+):** pass `tax_year`, `qbi_minimum` =
   `federal.qbi_minimum` (`{income_threshold, amount}`), and
   `active_qualified_trade` = the profile's `flags.qbi_active_trade` (the
@@ -995,7 +1054,5 @@ Use `compute_qbi_deduction()` from `agents/lib/tax_computations/`:
   The result carries a `form_8995a` block (regime, wage_ubia_limit,
   applicable_percentage for an SSTB in the range) and `form_8995a_applied: true`,
   and the unmodeled-limit `warning` is suppressed.
-- If `over_threshold: true` but the wage/UBIA/SSTB inputs are NOT available,
-  the simplified path is kept and the `warning` is surfaced: the deduction may
-  be overstated (an SSTB phases to $0) — verify against Form 8995-A / tax
-  software before filing, or supply the trade's wages/UBIA to compute it.
+- Stop if the required 8995-A inputs are missing. A simplified estimate
+  above the threshold cannot support final export.

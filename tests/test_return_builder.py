@@ -1914,7 +1914,8 @@ class TestTheReportAndTheOrder:
 
     def test_every_derived_line_has_a_stated_rule(self):
         assert set(RB.RULES) == set(RB.DERIVED_ORDER) | {
-            "line_8_schedule1_other", "line_10_adjustments", "line_23_other_taxes", "line_38_estimated_tax_penalty"}
+            "line_8_schedule1_other", "line_10_adjustments", "line_13a_qbi_deduction",
+            "line_23_other_taxes", "line_38_estimated_tax_penalty"}
         assert all(RB.RULES[f].strip() for f in RB.DERIVED_ORDER)
 
     def test_the_report_names_the_rule_not_just_the_figures(self, tmp_path, capsys):
@@ -2639,12 +2640,15 @@ def _schedule_c_workspace(tmp_path, net=40000, *, exempt=False, other_taxes=250,
         activity.update(se_treatment="approved_form_4361", approval_confirmed=True, ministerial_services=True)
     ws = _workspace(tmp_path, law=law, records=records, extra={
         "meta": {"tax_year": 2026, "filing_status": "MFJ", "limitations": ["Synthetic return"]},
+        "qbi_inputs": {"reviewed": True, "no_qualified_business": True},
         "schedule_c": {**_schedule_c_lines(net, gross=max(50000, net)), "activities": [activity]},
         "schedule_1_other_income": {"remaining_income": 500, "remaining_income_confirmed": True,
                                     "schedule_c_excluded_from_remaining": True},
         "schedule_se": {"inputs": {"tax_year": 2026,
                                    "by_owner": {"primary": {"confirmed": True, "ss_wages": 0, "other_net_profit": 0}},
                                    "remaining_adjustments": 200, "adjustments_exclude_se_deduction": True,
+                                   "retirement": {"confirmed": True, "plans": []},
+                                   "health": {"confirmed": True, "policies": []},
                                    "remaining_other_taxes": other_taxes, "other_taxes_exclude_se_tax": True}},
     })
     if exempt:
