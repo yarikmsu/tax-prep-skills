@@ -43,7 +43,8 @@ def case(code="NC", agi=60000, status="MFJ"):
         # Synthetic (not filing figures):10%flat,10kstandard,200/headcredit,
         # phaseout100k in1k steps at10/head,AMTscreen1m,table below20k.
         law["state"] = dict(code="CA", type="graduated_income",
-             brackets=[dict(min=0, max=None, rate=.1)],
+             bracket_schedule_by_status={"single": "x", "mfs": "x", "mfj": "y", "qss": "y", "hoh": "z"},
+             brackets={k: [dict(min=0, max=None, rate=.1)] for k in "xyz"},
              standard_deduction={s: 10000 for s in ("single", "mfj", "mfs", "hoh", "qss")},
              itemized_phaseout={s: 100000 for s in ("single", "mfj", "hoh")},
              personal_exemption={"amount": 200}, dependent_exemption={"amount": 400},

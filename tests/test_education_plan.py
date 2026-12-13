@@ -8,7 +8,7 @@ import stat
 import pytest
 
 from agents.lib import education_plan
-from agents.lib.tax_computations import compute_bracket_tax, compute_education_credits, compute_qtp_coordination
+from agents.lib.tax_computations import compute_bracket_tax, compute_education_credits, compute_qtp_coordination, state_brackets_for_status
 from evals.ca_filing_2025 import _brackets, read_json, run, seed_law, write_json
 
 
@@ -92,16 +92,12 @@ def _ca_table_rows(brackets):
 
 
 def _state(result, profile, law, cfg, total):
-    cfg["tax_table"]["rows"] = _ca_table_rows(cfg["brackets"])
+    cfg["tax_table"]["rows"] = _ca_table_rows(state_brackets_for_status(cfg, "single"))
     cfg["caleitc"] = {"income_limit": 32901, "investment_income_limit": 4814}
     cfg["itemized_phaseout"] = {"single": 252203, "mfj": 504411}
     status = result["meta"]["filing_status"]
     joint = status == "MFJ"
     if joint:
-        # 2025 Schedule Y is twice the Schedule X bounds.
-        cfg["brackets"] = _brackets(
-            (22158, 52528, 82904, 115084, 145448, 742958, 891542, 1485906),
-            (.01, .02, .04, .06, .08, .093, .103, .113, .123))
         cfg["standard_deduction"]["mfj"] = 11412
     law["state"] = cfg
     profile["address"]["state"] = "CA"

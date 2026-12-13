@@ -466,7 +466,8 @@ def create_state_template(state: str, tax_year: "int | None" = None) -> dict:
             "type": "graduated_income",
             "conforms_to_federal": False,
             "standard_deduction": {"single": None, "mfj": None, "hoh": None},
-            "brackets": [],  # [{"rate": 0.01, "min": 0, "max": 10412}, ...]
+            "brackets": {"x": [], "y": [], "z": []},
+            "bracket_schedule_by_status": dict.fromkeys(("single", "mfj", "mfs", "hoh", "qss")),
             "personal_exemption": {"amount": None},
             "dependent_exemption": {"amount": None},
             # FTB 3514 Step 1 and Investment Income Worksheet 1.
@@ -1083,6 +1084,8 @@ def _open_top_key(path: str) -> "str | None":
     """The key whose null on a table's LAST row is the table's open top, not an
     unfetched figure — `max` on a bracket schedule, `agi_up_to` on a North
     Carolina child-deduction table — or None for a list that has no such row."""
+    if re.fullmatch(r"state\.brackets\.[xyz]", path):
+        return "max"
     if path.endswith("brackets") or path == "state.wa_capital_gains.rates":
         return "max"
     if _NC_CHILD_TABLE.match(path):
@@ -1756,6 +1759,14 @@ def check_freshness(year: int, workspace: str = ".") -> dict:
     # The FTB 3514 limits screen every California return at final export, so
     # a cache that predates them, or holds an unusable one, is not complete.
     if isinstance(state_block, dict) and _state_pin_code(state_block) == "CA":
+        from agents.lib.tax_computations import CA_SCHEDULE_BY_STATUS, state_brackets_for_status
+        for status in CA_SCHEDULE_BY_STATUS:
+            try:
+                if not state_brackets_for_status(state_block, status):
+                    null_fields.append(f"state.brackets.{CA_SCHEDULE_BY_STATUS[status]} (missing schedule)")
+            except ValueError:
+                null_fields.append("state.brackets (refresh California schedules and status map)")
+                break
         for limit in ("income_limit", "investment_income_limit"):
             path = f"state.caleitc.{limit}"
             value = _get_path(data, path)
@@ -2264,6 +2275,7 @@ _TABLE_VALIDATORS = (
     (re.compile(r"^(federal|state)\.rental\.gds_percentages$"), "rental_gds"),
     (re.compile(r"^state\.wa_capital_gains\.rates$"), "brackets"),
     (re.compile(r"^(federal\.filing_statuses\.[a-z]+|state)\.brackets$"), "brackets"),
+    (re.compile(r"^state\.brackets\.[xyz]$"), "brackets"),
     # New York's brackets are keyed by §601 rate schedule, the State's and the
     # City's alike, so the table is each schedule and not the block holding them.
     (re.compile(r"^state\.(nyc_tax\.)?brackets\.[a-z]$"), "ny_schedule"),
@@ -2645,6 +2657,10 @@ def _check_against(dotted: str, ref, value, *, top: bool = True,
                                year=year)
             elif k in ref:
                 _check_against(child, ref[k], v, top=False, strict=strict, year=year)
+    elif ref is None and dotted.startswith("state.bracket_schedule_by_status."):
+        from agents.lib.tax_computations import CA_SCHEDULE_BY_STATUS
+        if value != CA_SCHEDULE_BY_STATUS.get(dotted.rsplit(".", 1)[1]):
+            raise TaxLawSetError(f"{dotted}: does not match the California schedule heading")
     elif isinstance(ref, bool):
         if not isinstance(value, bool):
             raise TaxLawSetError(f"{dotted}: expected true or false")

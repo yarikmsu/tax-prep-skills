@@ -79,6 +79,11 @@ def _finite_tree(value) -> None:
 
 
 def _ca_tax(taxable: float, status: str, cfg: dict) -> float:
+    from agents.lib.tax_computations import compute_bracket_tax, state_brackets_for_status
+    try:
+        brackets = state_brackets_for_status(cfg, status)
+    except ValueError as exc:
+        raise StatePlanningError(str(exc)) from exc
     # The table has published amounts, rather than an assumed midpoint rule.
     table = _obj(cfg.get("tax_table"), "state.tax_table")
     ceiling = _number(table.get("max_taxable_income"), "CA table ceiling", positive=True)
@@ -88,16 +93,11 @@ def _ca_tax(taxable: float, status: str, cfg: dict) -> float:
     if taxable <= ceiling:
         for row in rows:
             lower = _number(row.get("min"), "CA table row minimum")
-            upper = _number(row.get("max"), "CA table row maximum", positive=True)
-            if lower <= taxable < upper:
+            table_upper = _number(row.get("max"), "CA table row maximum", positive=True)
+            if lower <= taxable < table_upper:
                 return _number(_obj(row.get("tax"), "CA table row tax").get(status),
                                "CA published table tax")
         raise StatePlanningError("CA Tax Table row is not fetched for this income")
-    # Import lazily: the public engine imports state modules while initializing.
-    from agents.lib.tax_computations import compute_bracket_tax
-    brackets = cfg.get("brackets")
-    if isinstance(brackets, dict):
-        brackets = brackets.get(status)
     if not isinstance(brackets, list) or not brackets:
         raise StatePlanningError("CA rate schedule is not fetched")
     previous = 0.0

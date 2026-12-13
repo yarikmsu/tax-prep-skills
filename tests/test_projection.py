@@ -238,8 +238,9 @@ def _tax_law_2026():
             "qbi_deduction_rate": 0.20,
         },
         "state": {"code": "CA", "standard_deduction": {"mfj": 11000, "single": 5500},
-                  "brackets": [{"rate": 0.01, "min": 0, "max": 20000},
-                               {"rate": 0.05, "min": 20000, "max": None}]},
+                  "bracket_schedule_by_status": {"single": "x", "mfs": "x", "mfj": "y", "qss": "y", "hoh": "z"},
+                  "brackets": {k: [{"rate": 0.01, "min": 0, "max": 20000},
+                               {"rate": 0.05, "min": 20000, "max": None}] for k in "xyz"}},
     }
 
 
@@ -6219,9 +6220,7 @@ class TestAStateWhoseBracketsAreKeyedByRateSchedule:
         assert P.project_state_tax(_proj(), None, law, "MFJ",
                                    resident_state="NY") is None
 
-    def test_a_flat_list_state_is_untouched(self):
-        """California regression pin: the accessor must not change the shape
-        every other state still uses."""
+    def test_california_uses_the_joint_schedule(self):
         st = P.project_state_tax(_proj(state_withholding=4000),
                                  _Prior({"california_540": {"ca_total_tax": 5000}}),
                                  _tax_law_2026(), filing_status="MFJ")
@@ -6630,7 +6629,8 @@ def _state_law(**state):
     its keys."""
     law = _tax_law_2026()
     law["state"] = dict({"code": "CA", "type": "graduated_income",
-                         "brackets": [{"rate": 0.05, "min": 0, "max": None}],
+                         "bracket_schedule_by_status": law["state"]["bracket_schedule_by_status"],
+                         "brackets": {k: [{"rate": 0.05, "min": 0, "max": None}] for k in "xyz"},
                          "standard_deduction": {"mfj": 11000}}, **state)
     return law
 
