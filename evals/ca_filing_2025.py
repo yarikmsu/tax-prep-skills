@@ -19,7 +19,7 @@ LAW = f"tax_law_{YEAR}.json"
 BUSINESS_REMITTANCE = "business-remittance.csv"
 IRS = "https://www.irs.gov/pub/irs-drop/rp-24-40.pdf"
 FTB = "https://www.ftb.ca.gov/forms/2025/2025-540-booklet.html"
-SCHEDULE_X = "https://www.ftb.ca.gov/forms/2025/2025-540-tax-rate-schedules.pdf"
+CA_RATE_SCHEDULES = "https://www.ftb.ca.gov/forms/2025/2025-540-tax-rate-schedules.pdf"
 SCHEDULE_P = "https://www.ftb.ca.gov/forms/2025/2025-540-p-instructions.html"
 FTB_5805 = "https://www.ftb.ca.gov/forms/2025/2025-5805-instructions.html"
 FORM_540_ES = "https://www.ftb.ca.gov/forms/2025/2025-540-es-instructions.html"
@@ -80,10 +80,10 @@ def seed_law(workspace: Path) -> None:
         # Written after the brackets, so the cache writer holds each pinned
         # single-column row to them.
         ("federal.tax_table", TY2025_TAX_TABLE, TAX_TABLE),
-        ("state.type", "graduated_income", SCHEDULE_X),
+        ("state.type", "graduated_income", CA_RATE_SCHEDULES),
         ("state.standard_deduction.single", 5706, FTB),
         ("state.brackets", _brackets((11079, 26264, 41452, 57542, 72724, 371479, 445771, 742953),
-                                    (.01, .02, .04, .06, .08, .093, .103, .113, .123)), SCHEDULE_X),
+                                    (.01, .02, .04, .06, .08, .093, .103, .113, .123)), CA_RATE_SCHEDULES),
         ("state.personal_exemption.amount", 153, "https://www.ftb.ca.gov/forms/2025/2025-540.pdf"),
         ("state.dependent_exemption.amount", 475, "https://www.ftb.ca.gov/forms/2025/2025-540.pdf"),
         ("state.caleitc", {"income_limit": 32901, "investment_income_limit": 4814},
@@ -108,7 +108,7 @@ def seed_law(workspace: Path) -> None:
         }, FORM_540_ES),
         ("state.estimated_tax_safe_harbor.penalty_end", "2026-04-15", FTB_5805),
         ("state.schedule_ca.fund_asset_minimum", .5, "https://www.ftb.ca.gov/forms/2025/2025-540-ca-instructions.html"),
-        # These households use Schedule X. The checked CA law also requires a
+        # These households use the rate schedules. The checked CA law also requires a
         # tax-table block. Supply the published first row without claiming
         # that this offline slice can price a tax-table household.
         ("state.tax_table", {"max_taxable_income": 100000,
@@ -170,12 +170,41 @@ def make_workspace(workspace: Path) -> None:
     ])
 
 
-def write_w2(path: Path, wages: int, federal: int, california: int, *, medicare: int | None = None) -> None:
+def joint_employees(workspace: Path) -> None:
+    """Replace the Single employee with two separately documented earners."""
+    path = workspace / "taxpayer_profile.json"
+    profile = read_json(path)
+    profile["filing_status"] = "MFJ"
+    profile["flags"]["age_65_plus_spouse"] = False
+    profile["ca_exemptions"].update(spouse_can_be_claimed=False, spouse_blind=False)
+    write_json(path, profile)
+    for key, value, url in [
+        ("federal.filing_statuses.mfj.brackets", _brackets(
+            (23850, 96950, 206700, 394600, 501050, 751600), (.10, .12, .22, .24, .32, .35, .37)), IRS),
+        ("federal.filing_statuses.mfj.standard_deduction", 31500, "https://www.irs.gov/irb/2025-45_IRB"),
+        ("federal.capital_gains_rates.zero_pct_limit.mfj", 96700, IRS),
+        ("federal.capital_gains_rates.fifteen_pct_limit.mfj", 600050, IRS),
+        ("state.standard_deduction.mfj", 11412, FTB),
+        ("state.brackets", _brackets((22158, 52528, 82904, 115084, 145448, 742958, 891542, 1485906),
+                                     (.01, .02, .04, .06, .08, .093, .103, .113, .123)), CA_RATE_SCHEDULES),
+    ]:
+        set_figure(YEAR, key, value, url, str(workspace), applies_to=YEAR)
+    write_w2(workspace / "documents/w2-one.pdf", 81000, 10000, 3100, employee="primary")
+    write_w2(workspace / "documents/w2-two.pdf", 57000, 6000, 2700, employee="spouse")
+
+
+def write_w2(path: Path, wages: int, federal: int, california: int, *, medicare: int | None = None,
+             employee: str | None = None, deferred: int | None = None) -> None:
     medicare_wages = wages if medicare is None else medicare
-    _document(path, "Synthetic Form W-2", [
+    fields = [
         (label, f"{amount:,.2f}")
         for label, amount in zip(W2_FIELDS, (wages, federal, wages, medicare_wages, california), strict=True)
-    ])
+    ]
+    if deferred is not None:
+        fields.append(("Box 12 D", f"{deferred:,.2f}"))
+    if employee:
+        fields.append(("Employee", employee))
+    _document(path, "Synthetic Form W-2", fields)
 
 
 def add_second_w2_and_estimate(workspace: Path) -> None:
@@ -242,13 +271,23 @@ def parse_sources(workspace: Path, *, unread_box_2: bool = False) -> list[dict]:
         record: dict = {"doc_id": source.stem, "file": source.relative_to(workspace).as_posix(),
                         "source_sha256": digest, "person": "primary", "source_form": {"tax_year": YEAR}}
         if source.stem.startswith("w2-"):
-            unread = unread_box_2 and source.stem == "w2-one"
+            unread = unread_box_2 and (boxes.get("Employee") == "spouse" if "Employee" in boxes
+                                       else source.stem == "w2-one")
             if unread:
                 boxes.pop("Box 2 Federal income tax withheld")
                 record["w2_box_status"] = {"2": "unread"}
-            record.update(form_type="W-2", payer=f"Synthetic employer {source.stem}",
+            record.update(form_type="W-2", person=boxes.get("Employee", "primary"), payer=f"Synthetic employer {source.stem}",
                           key_boxes={category: _amount(boxes, label) for label, category in W2_FIELDS.items()
                                      if label in boxes})
+            if "Box 12 D" in boxes:
+                record["key_boxes"]["w2_elective_deferrals"] = _amount(boxes, "Box 12 D")
+        elif source.stem == "health":
+            record.update(form_type="Health statement", payer="Synthetic insurer",
+                          key_boxes={"se_health_premiums": _amount(boxes, "Premiums")})
+        elif source.stem in ("solo", "worksheet"):
+            field = "solo_401k_deferrals" if source.stem == "solo" else "plan_deduction_reviewed"
+            record.update(form_type="Plan support", payer="Synthetic plan",
+                          key_boxes={field: _amount(boxes, "Amount")})
         elif source.stem == "broker":
             assert boxes["Holding period"] == "Long-term"
             assert boxes["Basis reported to IRS"] == "Yes"
@@ -280,7 +319,8 @@ def prepare_return(workspace: Path, records: list[dict]) -> None:
     """Supply the elections and brokerage classification normally set by the skill."""
     template = read_json(ROOT / "agents" / "templates" / "result_template.json")
     result = {name: template[name] for name in ("meta", "form_1040", "schedule_d", "california_540")}
-    result["meta"] = {"filing_status": "Single", "tax_year": YEAR, "limitations": []}
+    status = read_json(workspace / "taxpayer_profile.json")["filing_status"]
+    result["meta"] = {"filing_status": status, "tax_year": YEAR, "limitations": []}
     law = read_json(workspace / LAW)
     (broker,) = [record for record in records if record["form_type"] == "1099-B"]
     proceeds = broker["key_boxes"]["capital_proceeds"]
@@ -291,8 +331,8 @@ def prepare_return(workspace: Path, records: list[dict]) -> None:
     form = result["form_1040"]
     result["schedule_d"]["line_16_combined"] = proceeds - basis
     form["line_7_capital_gain"] = proceeds - basis
-    form["line_12_standard_deduction"] = law["federal"]["filing_statuses"]["single"]["standard_deduction"]
-    result["california_540"].update(ca_filing_status="Single", ca_deduction=law["state"]["standard_deduction"]["single"],
+    form["line_12_standard_deduction"] = law["federal"]["filing_statuses"][status.lower()]["standard_deduction"]
+    result["california_540"].update(ca_filing_status=status, ca_deduction=law["state"]["standard_deduction"][status.lower()],
                                     ca_deduction_method="standard", ca_preference_adjustments=0,
                                     ca_preference_adjustments_confirmed=True)
     books = next((record for record in records if record["form_type"] == "business books"), None)
@@ -300,7 +340,7 @@ def prepare_return(workspace: Path, records: list[dict]) -> None:
         gross = books["key_boxes"]["self_employment_book_gross"]
         expenses = _amount(books["boxes"], "Business expenses")
         net = gross - expenses
-        wages = sum(row["key_boxes"].get("ss_wages", 0) for row in records)
+        wages = sum(row["key_boxes"].get("ss_wages", 0) for row in records if row["person"] == "primary")
         result["schedule_c"] = {**template["schedule_c"], "line_1_gross_receipts": gross,
                                 "line_7_gross_income": gross, "line_28_total_expenses": expenses,
                                 "line_29_tentative_profit": gross - expenses,
@@ -320,7 +360,9 @@ def _apply_qbi(workspace: Path, result: dict) -> None:
     form = result["form_1040"]
     qbi = compute_qbi_deduction(result["schedule_c"]["line_31_net"], 0, rate=law["qbi_deduction_rate"],
                                 taxable_income_before_qbi=form["line_15_taxable_income"],
-                                net_capital_gain=form["line_7_capital_gain"], threshold=law["qbi_threshold"]["single"],
+                                net_capital_gain=form["line_7_capital_gain"], threshold=law["qbi_threshold"][result["meta"]["filing_status"].lower()],
+                                se_health_insurance=result["schedule_se"].get("schedule_1_line_17_health", 0),
+                                se_retirement=result["schedule_se"].get("schedule_1_line_16_retirement", 0),
                                 half_se_tax=result["schedule_se"]["schedule_1_line_15_deductible_se_tax"], tax_year=YEAR)
     assert not qbi["over_threshold"]
     form["line_13a_qbi_deduction"] = qbi["total_deduction"]

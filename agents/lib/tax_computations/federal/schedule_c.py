@@ -2,6 +2,7 @@
 
 from typing import Iterable
 
+from agents.lib.tax_computations.federal import business_deductions
 from agents.lib.tax_computations._shared import _amount, _normalize_filing_status
 
 FORM_8959 = "form_8959_additional_medicare"
@@ -119,8 +120,12 @@ def _rates(tax_law: dict) -> dict[str, float]:
 
 def schedule_se_workpaper(result: dict, profile: dict, ledger: Iterable, tax_law: dict,
                           *, require_other_taxes: bool) -> dict | None:
+    ledger = tuple(ledger)
     net = schedule_c_net(result, profile)
     if net is None:
+        if any((business_deductions.PLAN_BOXES | business_deductions.HEALTH_BOXES).intersection(dict(row.key_boxes))
+               for row in ledger if row.skipped is None):
+            raise ValueError("Self-employed plan or health contributions require a reviewed Schedule C")
         stale = result.get("schedule_se")
         if isinstance(stale, dict) and (stale.get("by_owner") or stale.get("schedule_2_line_4_se_tax")
                                         or stale.get("computed_tax_year") is not None):
@@ -141,7 +146,11 @@ def schedule_se_workpaper(result: dict, profile: dict, ledger: Iterable, tax_law
     inputs = workpaper.get("inputs") if isinstance(workpaper, dict) else None
     if not isinstance(inputs, dict) or type(inputs.get("tax_year")) is not int or inputs["tax_year"] != year:
         raise ValueError("Review Schedule SE inputs for this tax year")
-    return _settle(inputs, owners, taxable, exemptions, ledger, tax_law, year, net, require_other_taxes)
+    settled = _settle(inputs, owners, taxable, exemptions, ledger, tax_law, year, net, require_other_taxes)
+    settled.update(business_deductions.retirement(inputs, result["schedule_c"]["activities"],
+                                                 settled["by_owner"], ledger, tax_law, year, owners))
+    settled.update(business_deductions.health(result, profile, ledger, settled))
+    return settled
 
 
 def _settle(inputs, owners, taxable, exemptions, ledger, tax_law, year, net, require_other_taxes) -> dict:
