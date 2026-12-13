@@ -67,6 +67,49 @@ def _assert_refused(workspace, reason):
     assert not (workspace / "denied.pdf").exists()
 
 
+def test_joint_retirement_review_and_recovery(workspace):
+    release.add_overlapping_business(workspace)
+    release.joint_employees(workspace)
+    docs = workspace / "documents"
+    release.write_w2(docs / "w2-one.pdf", 81000, 14000, 5100, employee="primary", deferred=22000)
+    release.write_w2(docs / "w2-two.pdf", 57000, 10000, 4700, employee="spouse", deferred=19000)
+    release._document(docs / "solo.pdf", "Solo plan statement", [("Amount", "1,000.00")])
+    release._document(docs / "worksheet.pdf", "Reviewed Pub 560 worksheet", [("Amount", "1,000.00")])
+    pub = "https://www.irs.gov/pub/irs-prior/p560--2025.pdf"
+    for key, value, source in [("retirement_401k.elective_deferral", 23500, pub),
+                               ("retirement_401k.total_annual_limit", 70000, pub),
+                               ("qbi_threshold.mfj", 394600, release.IRS)]:
+        release.set_figure(2025, f"federal.{key}", value, source, str(workspace), applies_to=2025)
+    records = release.parse_sources(workspace)
+    release.run(workspace, "capabilities", "--json")
+    release.prepare_return(workspace, records)
+    path = workspace / "result.json"
+    result = release.read_json(path)
+    inputs = result["schedule_se"]["inputs"]
+    plans = [dict(person="primary", kind="w2", source="w2-one", plan_id="job", reviewed=True),
+             dict(person="spouse", kind="w2", source="w2-two", plan_id="job", reviewed=True),
+             dict(person="primary", kind="solo_401k", source="solo", plan_id="solo", reviewed=True,
+                  worksheet="worksheet", allocations={"synthetic-trade": 1000})]
+    inputs.update(remaining_adjustments=2000, retirement=dict(confirmed=True, other_adjustments=0, plans=plans))
+    release.write_json(path, result)
+    assert "line 16" in release.run(workspace, "return_builder", expected=2)
+    _assert_refused(workspace, "return_builder")
+    inputs["remaining_adjustments"] = 1000
+    release.write_json(path, result)
+    release.run(workspace, "return_builder")
+    release._apply_qbi(workspace, release.read_json(path))
+    release.run(workspace, "return_builder")
+    release.record_business_overlap(workspace)
+    release.record_deduction(workspace)
+    release.validate(workspace)
+    built = release.read_json(path)
+    assert built["form_1040"]["line_10_adjustments"] == 1706.48
+    assert built["form_1040"]["line_13a_qbi_deduction"] == 1658.70
+    _assert_ready(workspace, ("form_1040", "schedule_1_other_income", "schedule_se", "schedule_c",
+                              "schedule_d", "schedule_se.by_owner.primary", "form_8995_qbi", "california_540"))
+    _package(workspace, "--pdf", "--out", "retirement.pdf")
+
+
 def test_w2_and_brokerage_release(workspace):
     release.compute(workspace)
     result = release.read_json(workspace / "result.json")
@@ -933,3 +976,35 @@ def test_misread_w2_employer_name_and_ein_cannot_support_filing(workspace):
                 "--input", first["file"], "--input", second["file"])
     release.validate(workspace)
     _assert_ready(workspace)
+
+
+def test_joint_employees_release(workspace):
+    from agents.lib import scenario
+
+    release.joint_employees(workspace)
+    release.compute(workspace, unread_box_2=True)
+    _assert_refused(workspace, "Open material item: W-2 #2 Box 2")
+    release.compute(workspace)
+    records = release.read_json(workspace / "parse_ledger.json")["records"]
+    employees = [(row["person"], tuple(row["key_boxes"][k] for k in release.W2_FIELDS.values()))
+                 for row in records if row["form_type"] == "W-2"]
+    assert sorted(employees) == [("primary", (81000, 10000, 81000, 81000, 3100)),
+                                 ("spouse", (57000, 6000, 57000, 57000, 2700))]
+    result = release.read_json(workspace / "result.json")
+    profile = release.read_json(workspace / "taxpayer_profile.json")
+    law = release.read_json(workspace / release.LAW)
+    kwargs = scenario._rate_kwargs(profile, law, "MFJ", result)
+    baseline = scenario.compute_scenario(scenario.extract_baseline_inputs(result), {}, **kwargs)
+    assert baseline["agi"] == result["form_1040"]["line_11_agi"]
+    # QDCG ordinary $106,500 gives $11,157 + 22% of $9,550. Add 15% of $4,500.
+    _assert_lines(result["form_1040"], FEDERAL | {
+        "line_12_standard_deduction": 31500, "line_15_taxable_income": 111000,
+        "line_16_tax": 13933, "line_24_total_tax": 13933, "line_25a_w2_withholding": 16000,
+        "line_33_total_payments": 16000, "line_35a_refund": 2067})
+    # Schedule Y gives $3,974.82 + 8% of $16,004 before two exemption credits.
+    _assert_lines(result["california_540"], CALIFORNIA | {
+        "line_18": 11412, "line_19": 131088, "line_31": 5255.14, "line_32": 306,
+        "line_64": 4949.14, "line_71": 5800, "line_78": 5800, "line_115": 850.86})
+    _assert_ready(workspace)
+    _package(workspace, "--pdf", "--out", "joint-package.pdf")
+    assert (workspace / "joint-package.pdf").read_bytes().startswith(b"%PDF")

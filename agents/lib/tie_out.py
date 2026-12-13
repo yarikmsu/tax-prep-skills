@@ -100,6 +100,7 @@ from agents.lib.tax_computations import (  # noqa: E402
     _LLC_EXPENSE_CAP,
 )
 from agents.lib.tax_computations.state.ca import CA_INVESTMENT_COMPONENTS, _ca_input  # noqa: E402
+from agents.lib.tax_computations.federal.business_deductions import PLAN_BOXES, W2_DEFERRAL  # noqa: E402
 from agents.lib.tax_computations.federal.government_benefits import (  # noqa: E402
     BENEFIT_CATEGORIES, compute_government_benefits, validate_government_benefits,
 )
@@ -182,6 +183,7 @@ _SPECIAL_RATE_GAIN_CATEGORIES = {
 }
 _INFORMATIONAL.update(CA_INVESTMENT_COMPONENTS, _SPECIAL_RATE_GAIN_CATEGORIES)
 _INFORMATIONAL.add(source_reconciliation.BOOK_GROSS)
+_INFORMATIONAL.update(PLAN_BOXES, {W2_DEFERRAL})
 _INFORMATIONAL.update({"rrta_compensation", "rrta_tier1_tax_withheld"})
 
 # Informational categories that are POTENTIALLY taxable — never silently
@@ -753,7 +755,7 @@ def _other_withholding_localities(rec: dict, boxes: dict, where: str) -> "tuple[
 _W2_FORM = re.compile(r"(?<![A-Z0-9])W[\s\-‐‑–—]*2(?:[\s\-‐‑–—]*(C))?(?![A-Z0-9])")
 # Boxes 3–7 appear on a W-2 and on no other source, so a record holding
 # only them is still a W-2 whose boxes 1 and 2 need an outcome.
-_W2_SIGNALS = ("wages", "federal_withholding_w2", "ss_wages", "medicare_wages", "ss_tips",
+_W2_SIGNALS = (W2_DEFERRAL, "wages", "federal_withholding_w2", "ss_wages", "medicare_wages", "ss_tips",
                "ss_tax_withheld", "medicare_tax_withheld")
 
 
