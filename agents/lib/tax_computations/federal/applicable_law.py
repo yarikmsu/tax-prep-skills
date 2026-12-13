@@ -196,6 +196,8 @@ def _federal_figures(result: dict, profile: dict, law: dict, year: int, status: 
         fields.update({"federal.niit.rate", f"federal.niit.threshold.{niit_key}"})
     if _positive(form.get("schedule_3_line_11_excess_ss")):
         fields.update({"federal.social_security.wage_base", "federal.social_security.employee_rate"})
+    if cache._get_path(result, "schedule_se.inputs.retirement.plans"):
+        fields.update({"federal.retirement_401k.elective_deferral", "federal.retirement_401k.total_annual_limit"})
     business = business_income
     if _positive(cache._get_path(result, "schedule_se.schedule_2_line_4_se_tax")) or (
             _positive(business) and not (result.get("schedule_se") or {}).get("by_owner")):
