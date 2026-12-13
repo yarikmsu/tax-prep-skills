@@ -896,6 +896,9 @@ def _derived_page_values(entry: dict, result: dict, year: int | None) -> dict:
             "line_9_net_premium_tax_credit": _section_data(result, "form_8962").get("line_26_net_ptc"),
             "line_10_extension_payment": form.get("schedule_3_line_10_extension_payment"),
             "line_11_excess_social_security_withholding": form.get("schedule_3_line_11_excess_ss"),
+            "line_12_fuels": form.get("schedule_3_line_12_fuels"),
+            "line_13b_repayment_credit": form.get("schedule_3_line_13b_repayment_credit"),
+            "line_14_other_payments": form.get("schedule_3_line_13b_repayment_credit"),
             "line_15_other_payments_and_credits_to_form_1040_line_31": form.get("line_31_schedule3_part2"),
         }
     if sequence == "08":

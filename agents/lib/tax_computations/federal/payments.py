@@ -297,7 +297,18 @@ def _check_january_waiver(payments: FederalPayments, balance: float) -> None:
                          "that pay the return in full")
 
 
-def form_2210_workpaper(form: dict, payments: FederalPayments, config: dict, tax_law: dict) -> dict:
+def schedule_3_credits(form: dict, net_ptc: float) -> float:
+    """Supported Schedule 3 Part II credits entering Form 2210 line 3."""
+    credits = [_money(net_ptc, "Schedule 3 line 9")]
+    for field in ("schedule_3_line_12_fuels", "schedule_3_line_13b_repayment_credit"):
+        credits.append(_money(form.get(field, 0), field))
+    if any(value != round(value, 2) for value in credits):
+        raise ValueError("Schedule 3 credits must be recorded to cents")
+    return round(sum(credits), 2)
+
+
+def form_2210_workpaper(form: dict, payments: FederalPayments, config: dict, tax_law: dict,
+                        *, net_ptc: float = 0) -> dict:
     """Reprice the reported penalty and settlement using the same payment events."""
     config = _object(config, "estimated_payments.federal_2210")
     mode = config.get("method")
@@ -312,6 +323,11 @@ def form_2210_workpaper(form: dict, payments: FederalPayments, config: dict, tax
     extension = _money(form.get(EXTENSION_PAYMENT) or 0, "Schedule 3 line 10")
     if additional > round(schedule_3 - excess_ss - extension, 2):
         raise ValueError("Form 2210 additional refundable credits exceed the remaining Schedule 3 payments")
+    derived = schedule_3_credits(form, net_ptc)
+    if additional != derived:
+        raise ValueError("Form 2210 Schedule 3 refundable credits must equal lines 9, 12 and 13b")
+    if round(derived + excess_ss + extension, 2) != schedule_3:
+        raise ValueError("Form 1040 line 31 must equal the supported Schedule 3 Part II payments")
     total_tax = _money(form.get("line_24_total_tax"), "Form 1040 line 24")
     withholding = _money(form.get("line_25d_total_withholding"), "Form 1040 line 25d")
     excluded = _money(config.get("excluded_current_year_tax"), "Form 2210 excluded current-year taxes")
@@ -332,7 +348,7 @@ def form_2210_workpaper(form: dict, payments: FederalPayments, config: dict, tax
         raise ValueError("Form 2210 regular method needs the prior-year tax, or confirmation that no "
                          "12-month prior-year return was filed")
     workpaper = compute_form_2210(
-        current_year_tax=round(total_tax - excluded - refundable - additional, 2),
+        current_year_tax=round(total_tax - excluded - refundable - derived, 2),
         withholding=round(withholding + excess_ss, 2),
         filing_status=payments.status,
         tax_year=payments.year,
@@ -367,7 +383,8 @@ def filing_differences(result: dict, profile: dict, tax_law: dict) -> list[str]:
         config = profile["estimated_payments"].get("federal_2210")
         if config is None and not payments.rows and not dated_workpaper:
             return []
-        expected = form_2210_workpaper(form, payments, config, tax_law)
+        ptc = _object(result.get("form_8962") or {}, "Form 8962").get("line_26_net_ptc")
+        expected = form_2210_workpaper(form, payments, config, tax_law, net_ptc=0 if ptc is None else ptc)
         if recorded_workpaper != expected or _money(form.get(LINE_38), "Form 1040 line 38") != expected["line_38"]:
             return ["Form 2210 or Form 1040 line 38 disagrees with the reviewed federal payment schedule"]
     except ValueError as exc:
