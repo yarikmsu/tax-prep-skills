@@ -135,10 +135,11 @@ def _federal_figures(result: dict, profile: dict, law: dict, year: int, status: 
         fields.add(REPAYMENT_LIMITATION)
         if cache._get_path(law, REPAYMENT_LIMITATION) is True:
             fields.add(f"{REPAYMENT_LIMITS}.{'single' if status == 'single' else 'other'}")
-            # Line 4's table, for the state of residence (Tables 1-1 to 1-3).
-            state = str((profile.get("address") or {}).get("state") or "").strip().upper()
-            region = f"{POVERTY_LINES}.{POVERTY_REGIONS.get(state, 'contiguous')}"
-            fields.update({f"{region}.rows", f"{region}.each_additional"})
+    if _positive(cache._get_path(result, "form_8962.line_4_federal_poverty_line")):
+        # Line 4's table, for the state of residence (Tables 1-1 to 1-3).
+        state = str((profile.get("address") or {}).get("state") or "").strip().upper()
+        region = f"{POVERTY_LINES}.{POVERTY_REGIONS.get(state, 'contiguous')}"
+        fields.update({f"{region}.rows", f"{region}.each_additional"})
     # Line 17 also holds that repayment (Schedule 2 line 1a), which is no AMT.
     line_17 = form.get("line_17_schedule2_part1")
     return_status = (result.get("meta") or {}).get("filing_status") or profile.get("filing_status")

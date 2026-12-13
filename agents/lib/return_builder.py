@@ -173,6 +173,7 @@ import math
 import re
 import sys
 from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Callable
 
@@ -779,7 +780,7 @@ def premium_tax_credit(result: dict, tax_law: "dict | None", filing_status: "str
         return None
     if not isinstance(section, dict):
         raise Blocked("form_8962 must be an object.")
-    if all(section.get(key) is None for key in ("tax_year", *_PTC_PARTS, *_PTC_PART_I, *_PTC_LINES)):
+    if all(value is None for key, value in section.items() if not key.startswith("_")):
         return None
     year = (result.get("meta") or {}).get("tax_year")
     if type(section.get("tax_year")) is not int or section["tax_year"] != year:
@@ -802,9 +803,84 @@ def premium_tax_credit(result: dict, tax_law: "dict | None", filing_status: "str
         if line_28 is not None or line_29 not in (None, 0):
             raise Blocked("Form 8962 has no excess advance payment to repay (line 27 is 0), so lines "
                           "28 and 29 are skipped: record line 28 as null and line 29 as 0.")
-        return PremiumTaxCredit(line_26, 0.0)
-    return _repayment(section, line_26, line_27, line_28, line_29, tax_law,
-                      filing_status or (result.get("meta") or {}).get("filing_status"), profile)
+        credit = PremiumTaxCredit(line_26, 0.0)
+    else:
+        credit = _repayment(section, line_26, line_27, line_28, line_29, tax_law,
+                            filing_status or (result.get("meta") or {}).get("filing_status"), profile)
+    status = filing_status or (result.get("meta") or {}).get("filing_status")
+    try:
+        canonical = _canonical_status(status, "Form 8962 line A")
+        separate = canonical == "MFS"
+        for source in (profile, result.get("meta")):
+            recorded = (source or {}).get("filing_status")
+            if recorded and _canonical_status(recorded, "Form 8962 line A") != canonical:
+                raise Blocked("Reconcile filing status before checking Form 8962 line A.")
+        if section["part_v_alternative_calculation"] and canonical != "MFJ":
+            raise Blocked("Form 8962 Part V requires a joint return.")
+    except ProjectionError as exc:
+        raise Blocked(str(exc)) from None
+    _check_ptc_workpaper(section, separate, line_24, line_25)
+    if credit.modified_agi is None:
+        # The limited repayment path already checked this before reading Table 5.
+        _check_tax_family(section, tax_law, canonical, profile)
+    if len(section["worksheet_1_2_8814"]) > confirmed_dependents((profile or {}).get("dependents", [])):
+        raise Blocked("Form 8962 Worksheet 1-2 needs confirmed dependents.")
+    return credit
+
+
+def _check_ptc_workpaper(section: dict, separate: bool, total: float, advances: float) -> None:
+    """Rebuild columns c-e from reviewed premiums, benchmark and Table 2.
+    One annual row (line 11) or twelve monthly rows (lines 12-23).
+    """
+    line_a = section.get("line_a")
+    if type(line_a) is not bool or (line_a and not separate):
+        raise Blocked("Form 8962 line A must be answered and applies only to separate filers.")
+    if line_a and any(section.get(key) is not True for key in (
+            "living_apart_at_filing", "exception_2_joint_return_unavailable", "exception_2_limit_met")):
+        raise Blocked("Form 8962 line A needs all Exception 2 eligibility confirmations.")
+    if separate and not line_a and total:
+        raise Blocked("Form 8962 line 24 must be zero on a separate return without line A.")
+    _household_income_percentage(section)
+    _ptc_figure(section, "form_2555_line_45")
+    _ptc_figure(section, "form_2555_line_50")
+    children = section.get("worksheet_1_2_8814")
+    if not isinstance(children, list) or any(not isinstance(child, dict) for child in children):
+        raise Blocked("Record qualifying Form 8814 entries for Worksheet 1-2, an empty list if none.")
+    if children:
+        combined = _ptc_figure(section, "other_dependent_magi", signed=True)
+        for child in children:
+            combined += (_ptc_figure(child, "line_1b") + min(_ptc_figure(child, "line_4"),
+                                                            _ptc_figure(child, "line_5"))
+                         + _ptc_figure(child, "untaxed_social_security"))
+        if round(combined, 2) != section["line_2b_dependents_modified_agi"]:
+            raise Blocked("Form 8962 line 2b must include qualifying Form 8814 amounts on Worksheet 1-2.")
+    rows = section.get("part_ii")
+    part_v = section["part_v_alternative_calculation"]
+    if not isinstance(rows, list) or len(rows) not in ((12,) if part_v else (1, 12)):
+        raise Blocked("Form 8962 Part II requires line 11 or all twelve months. Part V requires monthly rows.")
+    rate = section.get("line_7_applicable_figure")
+    if isinstance(rate, bool) or not isinstance(rate, (int, float)) or not 0 <= rate <= 1 or round(rate, 4) != rate:
+        raise Blocked("Record the reviewed Form 8962 line 7 applicable figure to four decimal places.")
+    annual = (Decimal(str(section["line_3_household_income"])) * Decimal(str(rate))).to_integral_value(
+        rounding=ROUND_HALF_UP)
+    contribution = int(annual) if len(rows) == 1 else (int(annual) + 6) // 12
+    allowed = paid = 0
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict) or type(row.get("month")) is not int or row["month"] != (
+                0 if len(rows) == 1 else index + 1):
+            raise Blocked("Form 8962 Part II needs month 0 for line 11 or months 1 through 12 in order.")
+        premium, benchmark, advance = (round(_ptc_figure(row, key) * 100) for key in
+                                       ("premium", "benchmark", "advance"))
+        cost = round(_ptc_figure(row, "part_v_contribution") * 100) if part_v else contribution * 100
+        available = min(premium, max(0, benchmark - cost))
+        reduction = round(_ptc_figure(row, "reviewed_reduction") * 100)
+        if reduction > available:
+            raise Blocked("Form 8962 column (e) reduction exceeds the available credit.")
+        if not separate or line_a:
+            allowed += available - reduction
+        paid += advance
+    if round(total * 100) != allowed or round(advances * 100) != paid:
+        raise Blocked("Form 8962 lines 24 and 25 must equal Part II columns (e) and (f).")
 
 
 def _check_lines_26_and_27(line_24: float, line_25: float, line_26: float, line_27: float,
@@ -981,7 +1057,7 @@ def _repayment(section: dict, line_26: float, line_27: float, line_28: "float | 
     return PremiumTaxCredit(line_26, line_29, modified_agi, _in_whole_dollars(section))
 
 
-def _check_modified_agi(modified_agi: float, g: "Callable[[str], float]", whole_dollars: bool) -> None:
+def _check_modified_agi(modified_agi: float, g: "Callable[[str], float]", whole_dollars: bool, section: dict) -> None:
     """Worksheet 1-1, line 2a: "1. Enter your AGI from Form 1040 ... line 11a",
     plus "2. ... tax-exempt interest from Form 1040 ... line 2a", "3. ... Form
     2555, lines 45 and 50" and "4. ... If line 6a is more than line 6b, subtract
@@ -993,6 +1069,7 @@ def _check_modified_agi(modified_agi: float, g: "Callable[[str], float]", whole_
     cents in lines 2b or 3: 2a rounded down with 2b in cents moved line 5 from
     200 to 199 (p36)."""
     floor = round(g("line_11_agi") + g("line_2a_tax_exempt_interest")
+                  + section["form_2555_line_45"] + section["form_2555_line_50"]
                   + max(0.0, g("line_6a_social_security") - g("line_6b_taxable_ss")), 2)
     if modified_agi >= floor - CENT:
         return
@@ -1003,7 +1080,7 @@ def _check_modified_agi(modified_agi: float, g: "Callable[[str], float]", whole_
                       "to the cent.")
     if modified_agi != _whole_dollars(floor):
         raise Blocked(f"Form 8962 line 2a (modified AGI) is {modified_agi:,.2f}, below the "
-                      f"{floor:,.2f} that Form 1040 lines 11, 2a, 6a and 6b give (Worksheet 1-1): "
+                      f"{floor:,.2f} from Form 1040 lines 11, 2a, 6a and 6b and Form 2555 (Worksheet 1-1): "
                       "line 2a is AGI plus tax-exempt interest and untaxed social security, and "
                       "any Form 2555 exclusion.")
 
@@ -1856,8 +1933,9 @@ def _build_with_payment_workpaper(result: dict, tax_law: dict, ledger, filing_st
             except ValueError as exc:
                 raise Blocked(str(exc)) from None
             working[federal_payments.LINE_38] = workpaper["line_38"]
-    if ptc is not None and ptc.modified_agi is not None:
-        _check_modified_agi(ptc.modified_agi, g, ptc.part_i_in_whole_dollars)
+    if ptc is not None:
+        section = result[FORM_8962]
+        _check_modified_agi(section["line_2a_modified_agi"], g, _in_whole_dollars(section), section)
     _check_the_refund(
         g("line_33_total_payments") - g("line_24_total_tax")
         - g("line_38_estimated_tax_penalty"),

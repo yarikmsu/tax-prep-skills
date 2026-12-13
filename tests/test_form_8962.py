@@ -43,6 +43,8 @@ from tests.filing_law import (  # noqa: E402
     write_synthetic_filing_law,
 )
 
+_EXCEPTION = dict(line_a=True, living_apart_at_filing=True, exception_2_joint_return_unavailable=True,
+                  exception_2_limit_met=True)
 LIMIT = RB.REPAYMENT_LIMITATION
 IRS_8962 = "https://www.irs.gov/pub/irs-prior/i8962--2025.pdf"
 
@@ -74,7 +76,12 @@ def _section(line_24, line_25, line_28=None, line_29=None, *, year=2025, part_v=
     if line_5 is None:
         line_5 = 401 if line_28 is None else _BAND_OF.get(line_28, 250)
     return {"tax_year": year, "part_iv_allocation": False, "part_v_alternative_calculation": part_v,
-            **_part_i(line_5),
+            **_part_i(line_5), "form_2555_line_45": 0, "form_2555_line_50": 0,
+            "worksheet_1_2_8814": [], "line_a": False, "line_7_applicable_figure": 0,
+            "part_ii": [{"month": month, "premium": line_24 if month <= 1 else 0,
+                         "benchmark": line_24 if month <= 1 else 0, "part_v_contribution": 0,
+                         "advance": line_25 if month <= 1 else 0, "reviewed_reduction": 0}
+                        for month in (range(1, 13) if part_v else [0])],
             "line_24_total_ptc": line_24, "line_25_advance_ptc": line_25,
             "line_26_net_ptc": max(0.0, round(line_24 - line_25, 2)),
             "line_27_excess_advance_ptc": max(0.0, round(line_25 - line_24, 2)),
@@ -115,6 +122,56 @@ def _ptc(section, law=None, year=2025, status="MFJ", profile=None):
 # --------------------------------------------------------------------------
 # The worked form's arithmetic
 # --------------------------------------------------------------------------
+
+def test_monthly_credit_uses_each_months_ceiling_and_rounded_contribution():
+    # Synthetic line 7. 37,650 x .04 = 1,506, divided by 12 rounds from 125.50 to 126.
+    # Jan capped by the premium at 400, Feb by 726 - 126 = 600. Other months zero.
+    rows = [dict(month=i, premium=0, benchmark=0, advance=0, reviewed_reduction=0) for i in range(1, 13)]
+    rows[0].update(premium=400, benchmark=800, advance=1500)
+    rows[1].update(premium=800, benchmark=726, advance=2000)
+    section = dict(LIMITED_REPAYMENT, part_ii=rows, line_7_applicable_figure=0.04)
+    assert _ptc(section).repayment == 1950
+    for change in ({"benchmark": 725.99}, {"advance": 2000.01}, {"month": 1},
+                   {"reviewed_reduction": 0.01}, {"premium": math.nan}):
+        with pytest.raises(RB.Blocked):
+            _ptc(dict(section, part_ii=[rows[0], rows[1] | change, *rows[2:]]))
+    with pytest.raises(RB.Blocked):
+        _ptc(dict(section, part_ii=rows[:-1]))
+
+
+@pytest.mark.parametrize("rate", [None, True, -0.1, 1.1, math.nan, math.inf, 0.12345])
+def test_line_7_needs_the_reviewed_figure(rate):
+    with pytest.raises(RB.Blocked, match="line 7"):
+        _ptc(dict(NET_CREDIT, line_7_applicable_figure=rate))
+
+
+def test_separate_credit_requires_every_exception_confirmation():
+    for name in _EXCEPTION:
+        with pytest.raises(RB.Blocked, match="line A"):
+            _ptc(NET_CREDIT | _EXCEPTION | {name: False}, status="MFS")
+    assert _ptc(NET_CREDIT | _EXCEPTION, status="MFS").net_credit == 600
+    assert _ptc(_section(0, 3500, 1950, 1950), status="MFS").repayment == 1950
+    with pytest.raises(RB.Blocked, match="line A"):
+        _ptc(NET_CREDIT | _EXCEPTION)
+
+
+@pytest.mark.parametrize("key", ["form_2555_line_45", "form_2555_line_50"])
+def test_exclusions_raise_the_modified_agi_floor_for_a_net_credit(tmp_path, key):
+    with pytest.raises(RB.Blocked, match="modified AGI"):
+        _build(tmp_path, NET_CREDIT | {key: NET_CREDIT["line_2a_modified_agi"] + 1},
+               line_31_schedule3_part2=600)
+
+
+def test_worksheet_1_2_adds_child_interest_once():
+    # Child adds 100 + min(4000, 2700) + 200 = 3000, another dependent adds 500.
+    section = _with_family(LIMITED_REPAYMENT, 4, line_2b=3500)
+    child = dict(line_1b=100, line_4=4000, line_5=2700, untaxed_social_security=200)
+    section.update(worksheet_1_2_8814=[child], other_dependent_magi=500)
+    profile = _profile(dependents=[{"name": "first"}, {"name": "second"}])
+    assert _ptc(section, profile=profile).repayment == 1950
+    with pytest.raises(RB.Blocked, match="Form 8814"):
+        _ptc(dict(section, other_dependent_magi=500.01), profile=profile)
+
 
 def test_a_net_credit_is_line_24_less_line_25_and_repays_nothing():
     assert _ptc(NET_CREDIT) == RB.PremiumTaxCredit(net_credit=600.0, repayment=0.0)
@@ -181,7 +238,10 @@ def test_a_repayment_without_the_covered_year_rule_is_refused():
                 {"federal": {"premium_tax_credit": _ptc_block("true")}}):
         with pytest.raises(RB.Blocked, match="fetch federal.premium_tax_credit.repayment_limitation_applies"):
             _ptc(LIMITED_REPAYMENT, law)
-    assert _ptc(NET_CREDIT, {}) == RB.PremiumTaxCredit(600.0, 0.0)  # no excess, no rule needed
+    # No excess, so only the poverty table is needed.
+    assert _ptc(NET_CREDIT, _law(None)) == RB.PremiumTaxCredit(600.0, 0.0)
+    with pytest.raises(RB.Blocked, match="poverty_lines"):
+        _ptc(NET_CREDIT, {})
 
 
 @pytest.mark.parametrize("value", [None, -1.0, math.nan, math.inf, 3600.005, "3600", True])
@@ -291,6 +351,8 @@ def test_line_28_is_line_5_s_table_5_amount_for_the_filing_status(status, line_5
     400; blank at 400 or more."""
     repaid = 2500.00 if line_28 is None else min(2500.00, line_28)
     section = _section(1000.00, 3500.00, line_28, repaid, line_5=line_5)
+    if status == "MFS":
+        section.update(_EXCEPTION)
     if ok:
         assert _ptc(section, status=status).repayment == repaid
     else:
@@ -335,6 +397,8 @@ def test_line_1_is_at_most_the_filer_the_joint_spouse_and_the_dependents(status,
     profile = _profile(status, dependents=[{"name": f"child {n}"} for n in range(dependents)])
     section = _with_family(LIMITED_REPAYMENT, max(family, 1))
     section["line_1_tax_family_size"] = family
+    if status == "MFS":
+        section.update(_EXCEPTION)
     if ok:
         assert _ptc(section, status=status, profile=profile).repayment == 1950.0
     else:
@@ -499,11 +563,13 @@ def test_part_i_arithmetic_and_shape_are_refused_when_off():
             _ptc(section)
 
 
-def test_part_i_is_not_needed_without_a_limited_repayment():
+def test_part_i_is_required_even_without_a_limited_repayment():
     bare = {k: v for k, v in NET_CREDIT.items() if k not in RB._PTC_PART_I}
-    assert _ptc(bare) == RB.PremiumTaxCredit(600.0, 0.0)
+    with pytest.raises(RB.Blocked, match="line_2a"):
+        _ptc(bare)
     unlimited = {k: v for k, v in _section(1000.00, 3500.00, year=2026).items() if k not in RB._PTC_PART_I}
-    assert _ptc(unlimited, _law(False), 2026).repayment == 2500.0
+    with pytest.raises(RB.Blocked, match="line_2a"):
+        _ptc(unlimited, _law(False), 2026)
 
 
 def test_a_limited_repayment_without_table_5_or_a_status_is_refused():
@@ -715,7 +781,7 @@ def test_a_rounded_line_2a_needs_lines_2b_and_3_rounded_too(tmp_path, line_2a, l
         assert derived["line_17_schedule2_part1"] == 1950.0
 
 
-def test_the_floor_is_asked_only_where_table_5_is_read(tmp_path):
+def test_net_credit_above_the_agi_floor_passes(tmp_path):
     assert _build(tmp_path, NET_CREDIT, records=_INCOME[:1], line_31_schedule3_part2=600.00,
                   line_12_standard_deduction=30000)["line_33_total_payments"] == 600.0
 
@@ -1085,8 +1151,7 @@ def _filing_law(limited):
         "filing_statuses": {"mfj": {"standard_deduction": 31500, "brackets": ty2025_brackets("mfj")},
                             "single": {"standard_deduction": 15750, "brackets": ty2025_brackets("single")}},
         "tax_table": json.loads(json.dumps(TABLE_ENDING_AT_FIVE))}}
-    if limited is not None:
-        law["federal"]["premium_tax_credit"] = _ptc_block(limited)
+    law["federal"]["premium_tax_credit"] = _ptc_block(limited)
     law["state"] = create_state_template("FL", 2025)  # the profiles' state of residence
     return pin_synthetic_law(law, retrieved=datetime(2026, 2, 1))
 
@@ -1096,6 +1161,18 @@ def _filing_issues(section, limited, **lines):
     result = {"meta": {"tax_year": 2025, "filing_status": "MFJ"}, "form_1040": lines, "form_8962": section}
     return filing_issues(result, dict(_profile(), tax_year=2025), _filing_law(limited),
                          now=datetime(2026, 3, 1))
+
+
+def test_net_credit_rejects_plausible_but_wrong_poverty_line():
+    # The ratio is internally consistent, but the denominator is not the cached row.
+    with pytest.raises(RB.Blocked, match="line 4"):
+        _ptc(dict(NET_CREDIT, line_4_federal_poverty_line=POVERTY_LINE + 1))
+    from agents.lib.tax_computations.federal.applicable_law import filing_issues
+    law = _filing_law(None)
+    law["federal"]["premium_tax_credit"]["poverty_lines"]["contiguous"]["rows"] = []
+    result = {"meta": {"tax_year": 2025, "filing_status": "MFJ"}, "form_1040": {}, "form_8962": NET_CREDIT}
+    issues = filing_issues(result, _profile(), law, now=datetime(2026, 3, 1))
+    assert f"{RB.POVERTY_LINES}.contiguous.rows: required covered-year figure is missing." in issues
 
 
 def test_filing_law_requires_the_pinned_rule_only_for_a_repayment():
