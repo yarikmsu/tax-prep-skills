@@ -224,6 +224,12 @@ def _normalize_filing_status(filing_status) -> str:
     return fs
 
 
+def qbi_status_key(filing_status) -> str:
+    """Form 8995 instructions reserve the joint threshold for joint returns."""
+    status = _normalize_filing_status(filing_status)
+    return "mfj" if status == "MFJ" else "single"
+
+
 def _multi_employer_excess(
     withheld: "list[float]",
     wages: "list[float]",

@@ -6,9 +6,6 @@ license: Apache-2.0
 
 # /tax-parse
 
-Parse all source tax documents in the workspace and extract structured data.
-
-## Usage
 ```
 /tax-parse              # Parse all documents
 /tax-parse --group us   # Parse only US documents
@@ -377,6 +374,9 @@ Rules:
   |---|---|
   | W-2 box 1 | `wages` |
   | W-2 box 2 | `federal_withholding_w2` |
+  | W-2 box 12 elective deferrals sharing the individual limit | `w2_elective_deferrals` for each employee, including a confirmed zero for each W-2 when reviewing a self-employed plan. Identify the plan, owner and covered year. Separate plans with independent limits for manual review. |
+  | Business health plan | Record `se_health_premiums` by policy and owner. Keep the monthly breakdown for Form 7206. Record `pub_974_eligible_premiums` from a separate reviewed coordination worksheet when applicable. Keep covered year and source digest for both. |
+  | Self-employed plan statement | `solo_401k_deferrals`, `solo_401k_employer` or `sep_employer` by owner. Record the signed-off Pub. 560 deduction worksheet separately as `plan_deduction_reviewed`. Each document needs its own digest and source year. |
   | W-2 box 3 / box 7 / box 5 | `ss_wages` / `ss_tips` / `medicare_wages` (informational — box 7 social-security tips are their own category, not folded into box 3) |
   | W-2 box 4 / box 6 | `ss_tax_withheld` / `medicare_tax_withheld` (informational; keep each amount with its employee and employer) |
   | TY2026 W-2 box12 TP / NEC 1b / MISC 13a / 1099-K 1c; TY2025 box7 or reviewed statement | `qualified_tips` (informational, BELOW-AGI Schedule1-A input after eligibility and SE limits). Follow the [year-specific source and occupation review](references/tips-overtime.md); the amount is already included in source income |
@@ -386,7 +386,7 @@ Rules:
   | State/local withholding (W-2, 1099/W-2G, CA Forms 592-B/593) | Use the separate [withholding routes](references/withholding.md); never combine jurisdictions or CA lines 71 and 73 |
   | 1099-INT box 1 (+3) | `taxable_interest` stays inclusive; preserve the federally included box-3 part as `us_obligation_interest`. Box 8 → both inclusive `tax_exempt_interest` and component `municipal_interest`, with issuer-state detail |
   | 1099-INT box 6 / 1099-DIV box 7 | `foreign_tax_paid` in USD from qualified payee statements, including their consolidated equivalents; count each amount once |
-  | 1099-DIV box 1a / 1b | `ordinary_dividends` / `qualified_dividends` |
+  | 1099-DIV box 1a / 1b / eligible box 5 | `ordinary_dividends` / `qualified_dividends` / `qbi_dividends`. Verify REIT eligibility and reconcile box 5 to `dividend_detail.total_sec_199a`. |
   | 1099-DIV box 2a | `capital_gain_distributions` (→ Schedule D line 13) |
   | 1099-DIV box 2b | `unrecaptured_section_1250_gain` (part of box 2a; prices the Schedule D Tax Worksheet) |
   | 1099-DIV box 2d | `collectibles_gain_distributions` (part of box 2a; prices the Schedule D Tax Worksheet) |
