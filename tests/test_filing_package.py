@@ -1150,13 +1150,24 @@ def test_either_yes_requires_form_8962_whatever_the_coverage_answer(answer):
     for covered in (False, None):
         profile = _marketplace_profile(covered, **{answer: True})
         assert list(capabilities.required_form_items(profile)) == ["form.marketplace_insurance"]
-        assert [f.rule_id for f in capabilities.evaluate(profile).blocking] == ["marketplace_insurance"]
+        expected = {"marketplace_insurance"}
+        if covered is None:
+            expected.add("unanswered_gate_questions")
+        assert {f.rule_id for f in capabilities.evaluate(profile).blocking} == expected
 
 
-@pytest.mark.parametrize("covered", [False, None])
-def test_no_coverage_with_the_questions_unanswered_needs_no_form_8962(covered):
-    """The template's null default is the answer for a filer with no coverage."""
-    profile = _marketplace_profile(covered, **dict.fromkeys(_FORM_8962_QUESTIONS))
+def test_unanswered_coverage_is_a_separate_blocker():
+    profile = _marketplace_profile(None, **dict.fromkeys(_FORM_8962_QUESTIONS))
+    assert capabilities.required_form_items(profile) == {}
+    for _ in range(2):
+        blocker, = capabilities.evaluate(profile).blocking
+        assert blocker.rule_id == "unanswered_gate_questions"
+        assert "has_marketplace_insurance" in blocker.note
+        profile["flags"].pop("has_marketplace_insurance", None)
+
+
+def test_no_coverage_with_the_questions_unanswered_needs_no_form_8962():
+    profile = _marketplace_profile(False, **dict.fromkeys(_FORM_8962_QUESTIONS))
     assert capabilities.required_form_items(profile) == {}
     assert capabilities.evaluate(profile).blocking == ()
 
@@ -1166,7 +1177,7 @@ def test_the_form_8962_questions_are_null_in_the_template_and_asked_by_the_inter
 
     template = json.loads((FIX_REPO / "agents/templates/taxpayer_profile_template.json").read_text())
     setup = skill_text("tax-setup")
-    for name in _FORM_8962_QUESTIONS:
+    for name in ("has_marketplace_insurance", *_FORM_8962_QUESTIONS):
         assert name in template["flags"] and template["flags"][name] is None, name
         assert f"`{name}`" in setup, name
 
