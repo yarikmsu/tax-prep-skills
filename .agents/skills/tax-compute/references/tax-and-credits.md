@@ -664,6 +664,28 @@ and copy Part II and III into `form_8962`, each line in dollars and cents, and
 `tax_year`. The builder refuses anything else (TY2025 Form 8962 and its
 instructions):
 
+- Record Part I lines 1-5 for every worked form. For Worksheet 1-1 enter
+  both `form_2555_line_45` and `form_2555_line_50` (combined across filers,
+  zero if absent). On Worksheet 1-2 record `worksheet_1_2_8814` as a list
+  of qualifying child forms under the covered-year line 2b instructions
+  (empty if none). Each carries `line_1b`, `line_4`, `line_5` and
+  `untaxed_social_security`. Record the remaining dependent MAGI separately
+  as `other_dependent_magi` when the list is nonempty. Check eligibility
+  against the live covered-year instructions. Do not add these to line 2a.
+- Record `line_a` as a boolean. MFS without certification has zero credit.
+  For a checked box confirm `living_apart_at_filing`,
+  `exception_2_joint_return_unavailable` for the specified qualifying reason
+  and `exception_2_limit_met` (still eligible under the consecutive-year
+  restriction). Keep all details private. Never record a narrative.
+- Verify `line_7_applicable_figure` against the current year's Table 2 in the
+  reviewed worksheet. Record `part_ii` as one row with `month` 0 only where
+  line 11 applies, otherwise twelve rows in order from 1 to 12. Each row has
+  `premium`, `benchmark`, `advance` from columns a, b and f (zero for blanks)
+  and `reviewed_reduction` (zero unless a worksheet such as Pub. 974 reduces
+  column e). Under Part V include `part_v_contribution` on each monthly row
+  from the separate calculation. Bind the Table 2 lookup, corrected benchmark
+  and any special worksheets to the form review. The builder recomputes
+  lines 8a and 8b and checks the column e and f totals against lines 24 and 25.
 - Line 9 is two answers, each `true` or `false`. `part_iv_allocation`: policy
   amounts allocated with another taxpayer (divorce or separation, a policy
   shared with another tax family, married filing separately). Part IV is NOT

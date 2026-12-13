@@ -50,7 +50,7 @@ map goes stale in a way the schema cannot.
   instructions (TY2025 prints the 2024 poverty lines): eight whole-dollar rows
   for a family of one to eight, strictly increasing, and the amount added per
   person above eight. Line 4 must equal the profile state's table at line 1:
-  Alaska, Hawaii, or the 48 states and DC. Required with Table 5.
+  Alaska, Hawaii, or the 48 states and DC. Required on every worked Form 8962, including a net credit.
 - `federal.irmaa.tiers.<single|mfj|mfs>` — a list of
   `{magi_threshold, annual_surcharge_per_person}`, each threshold the figure
   CMS prints. A tier applies ABOVE it, and from 2019 the top tier AT it
