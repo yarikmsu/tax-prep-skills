@@ -302,6 +302,34 @@ def _form_8938_inventory(accounts: list[dict], filing_status: str) -> dict:
             "reported_assets": reported, "reported_total_max": reported_max}
 
 
+def filing_8938_screen(section: dict, status: str, law: dict, profile: dict | None = None) -> dict:
+    """Use the reviewed residency test and the filing cache for every export."""
+    abroad = section.get("lives_abroad")
+    if type(abroad) is not bool:
+        raise ValueError("Confirm form_8938_fatca.lives_abroad under the Form 8938 instructions.")
+    if profile is not None:
+        flags = profile.get("flags") or {}
+        residence = flags.get("lives_abroad")
+        if (type(residence) is not bool or (abroad and not residence)
+                or (residence and flags.get("form_8938_abroad_test") is not abroad)):
+            raise ValueError("Resolve the Form 8938 residence test against the profile.")
+        if _normalize_filing_status(profile.get("filing_status")) != _normalize_filing_status(status):
+            raise ValueError("Reconcile Form 8938 filing status with the profile.")
+    federal = law.get("federal")
+    thresholds = federal.get("form_8938_thresholds") if isinstance(federal, dict) else None
+    if not isinstance(thresholds, dict):
+        raise ValueError("Fetch the covered-year Form 8938 thresholds.")
+    accounts = section.get("accounts")
+    if not isinstance(accounts, list) or not accounts:
+        raise ValueError("Form 8938 requires its asset accounts")
+    screen = check_form_8938_required(accounts, status, abroad, thresholds)
+    if type(section.get("required")) is not bool:
+        raise ValueError("Record a boolean Form 8938 verdict.")
+    if screen["required"] and not section["required"]:
+        raise ValueError("Accounts exceed the applicable Form 8938 threshold. Re-run check_form_8938_required.")
+    return screen
+
+
 def check_form_8938_required(
     accounts: list[dict],
     filing_status: str,
@@ -351,7 +379,11 @@ def check_form_8938_required(
                   else FORM_8938_THRESHOLDS)
     threshold_key = ("mfj" if filing_status == "mfj" else "single") + \
         ("_foreign" if lives_abroad else "_us")
+    if type(lives_abroad) is not bool or not isinstance(thresholds, dict):
+        raise ValueError("Form 8938 needs a boolean residence test and a threshold table")
     threshold = thresholds.get(threshold_key, {})
+    if not isinstance(threshold, dict):
+        raise ValueError("Form 8938 threshold row must be an object")
     if form_8938_thresholds is not None:
         # Validate the cache's structure; the built-in table needs no check.
         if "year_end" not in threshold or "any_time" not in threshold:
@@ -367,6 +399,12 @@ def check_form_8938_required(
                 "not yet populated from tax_law JSON. Run /tax-setup to fetch."
             )
 
+    for key in ("year_end", "any_time"):
+        value = threshold[key]
+        if type(value) not in (int, float) or not 0 < value < math.inf:
+            raise ValueError("Form 8938 thresholds must be positive finite numbers")
+    if threshold["year_end"] > threshold["any_time"]:
+        raise ValueError("Form 8938 year-end threshold exceeds its any-time threshold")
     inventory = _form_8938_inventory(accounts, filing_status.upper())
     required = (inventory["total_year_end"] > threshold["year_end"]
                 or inventory["total_max"] > threshold["any_time"])

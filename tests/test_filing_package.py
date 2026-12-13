@@ -58,8 +58,17 @@ def _asset(year_end, maximum, owner="taxpayer"):
             "valuation_method": "periodic_statement", "source": "annual statement"}
 
 
+_FATCA_LAW = {"federal": {"form_8938_thresholds": {
+    "single_us": {"year_end": 50000, "any_time": 75000},
+    "mfj_us": {"year_end": 100000, "any_time": 150000},
+    "single_foreign": {"year_end": 200000, "any_time": 300000},
+    "mfj_foreign": {"year_end": 400000, "any_time": 600000},
+}}}
+
+
 def _fatca(status="Single", **section):
     """A result whose Form 8938 section is counted under `status`."""
+    section.setdefault("lives_abroad", False)
     result = _result(form_8938_fatca=section)
     result["meta"]["filing_status"] = status
     return result
@@ -70,11 +79,11 @@ def test_full_table_ordering_pins_every_sequence():
     Every mapped section present at once -> exact expected order."""
     r = _result(**{k: {"x": 1} for k in FP._FEDERAL_SEQUENCE})
     r["form_1116_ftc"]["method"] = "form_1116"
-    r["form_8938_fatca"] = {"required": True, "accounts": [_asset(120000, 120000)]}
+    r["form_8938_fatca"] = {"required": True, "lives_abroad": False, "accounts": [_asset(120000, 120000)]}
     r["meta"]["filing_status"] = "MFJ"
     r["california_540"] = {"ca_total_tax": 1}
     r["schedule_ca_itemized"] = {"total": 1}
-    seqs = [e["sequence"] for e in FP.assembly_order(r)]
+    seqs = [e["sequence"] for e in FP.assembly_order(r, tax_law=_FATCA_LAW)]
     # Derived rows in this fixture: 01 (Schedule 1, from schedule_c
     # presence) and 08 (Schedule B Part III, from the form_8938 foreign
     # signal). 02/03/17/47 correctly absent — their value gates are 0 here.
@@ -85,7 +94,7 @@ def test_full_table_ordering_pins_every_sequence():
 
 def test_form_8938_threshold_analysis_keeps_schedule_b_without_adding_form_8938():
     r = _fatca(required=False, accounts=[_asset(40000, 50000)])
-    order = FP.assembly_order(r)
+    order = FP.assembly_order(r, tax_law=_FATCA_LAW)
     assert any(e["sequence"] == "08" for e in order)
     assert all(e["key"] != "form_8938_fatca" for e in order)
 
@@ -98,7 +107,7 @@ _WITHOUT_A_MAXIMUM = {k: v for k, v in _asset(120000, 120000).items() if k != "m
                                       {"required": True, "accounts": ["x"]}])
 def test_required_form_8938_needs_complete_account_values(section):
     with pytest.raises(FP.FilingPackageError, match="Form 8938.*account"):
-        FP.assembly_order(_fatca(**section))
+        FP.assembly_order(_fatca(**section), tax_law=_FATCA_LAW)
 
 
 _OVER_THE_US_ROWS = [_asset(120000, 200000)]
@@ -112,7 +121,7 @@ def test_a_form_8938_verdict_must_be_recorded_as_a_boolean(verdict):
     if verdict != "missing":
         section["required"] = verdict
     with pytest.raises(FP.FilingPackageError, match=r"form_8938_fatca\.required as true or false"):
-        FP.assembly_order(_fatca(**section))
+        FP.assembly_order(_fatca(**section), tax_law=_FATCA_LAW)
 
 
 @pytest.mark.parametrize("section", [[{"year_end_value_usd": 500000, "max_value_usd": 700000}], True, "yes"])
@@ -137,22 +146,62 @@ def test_a_text_verdict_beside_no_accounts_is_refused_not_read_as_absent(verdict
     ("Single", 200000, 300000, False), ("Single", 200000.01, 200000.01, True), ("Single", 0, 300000.01, True),
     ("MFJ", 400000, 600000, False), ("MFJ", 400000.01, 400000.01, True), ("HoH", 200000, 300000, False),
 ])
-def test_a_not_required_verdict_cannot_exceed_every_threshold_row(status, year_end, any_time, refused):
-    # The living-abroad row is the highest any filer of the status has, so a
-    # "false" above it is wrong wherever the filer lives; below it, the
-    # package cannot tell residence and keeps the screen's verdict.
-    r = _fatca(status, required=False, accounts=[_asset(year_end, any_time)])
+def test_a_not_required_verdict_abroad_uses_the_foreign_row(status, year_end, any_time, refused):
+    r = _fatca(status, lives_abroad=True, required=False, accounts=[_asset(year_end, any_time)])
     if refused:
-        with pytest.raises(FP.FilingPackageError, match="exceed every Form 8938 threshold"):
-            FP.assembly_order(r)
+        with pytest.raises(FP.FilingPackageError, match="exceed the applicable Form 8938 threshold"):
+            FP.assembly_order(r, tax_law=_FATCA_LAW)
     else:
-        assert all(e["key"] != "form_8938_fatca" for e in FP.assembly_order(r))
+        assert all(e["key"] != "form_8938_fatca" for e in FP.assembly_order(r, tax_law=_FATCA_LAW))
+
+
+@pytest.mark.parametrize("status", ["Single", "MFJ"])
+def test_form_8938_domestic_verdict_uses_the_filing_cache(status):
+    result = _fatca(status, required=False, accounts=[_asset(120000, 120000)])
+    for render in (FP.assembly_order, FP.attachment_checklist, FP.render_markdown):
+        with pytest.raises(FP.FilingPackageError, match="applicable Form 8938"):
+            render(result, tax_law=_FATCA_LAW)
+        with pytest.raises(FP.FilingPackageError, match="Fetch the covered-year"):
+            render(result)
+        # Synthetic boundary distinct from both the statutory and foreign rows.
+        key = "mfj_us" if status == "MFJ" else "single_us"
+        row = dict(year_end=120000, any_time=130000)
+        law = {"federal": {"form_8938_thresholds": {key: row}}}
+        render(result, tax_law=law)
+        row["year_end"] = float("nan")
+        with pytest.raises(FP.FilingPackageError, match="positive finite"):
+            render(result, tax_law=law)
+
+
+def test_form_8938_abroad_verdict_requires_profile_and_live_source(tmp_path):
+    from agents.lib.tax_computations.federal.applicable_law import filing_issues
+    from agents.lib.tax_law_fetcher import create_empty_tax_law, load_tax_law, save_tax_law, set_figure
+
+    result = _fatca("MFJ", required=False, lives_abroad=True, accounts=[_asset(120000, 120000)])
+    result["meta"]["tax_year"] = 2025
+    profile = dict(filing_status="MFJ", tax_year=2025, flags=dict(lives_abroad=False))
+    law = create_empty_tax_law(2025)
+
+    def problems():
+        return [msg for msg in filing_issues(result, profile, law) if "8938" in msg]
+
+    assert any("residence" in msg for msg in problems())
+    profile["flags"]["lives_abroad"] = True
+    assert any("residence" in msg for msg in problems())
+    profile["flags"]["form_8938_abroad_test"] = True
+    assert any("source" in msg for msg in problems())
+    save_tax_law(2025, law, str(tmp_path))
+    for key, amount in _FATCA_LAW["federal"]["form_8938_thresholds"]["mfj_foreign"].items():
+        set_figure(2025, "federal.form_8938_thresholds.mfj_foreign." + key, amount,
+                   "https://www.irs.gov/instructions/i8938", str(tmp_path))
+    law = load_tax_law(2025, str(tmp_path))
+    assert not problems()
 
 
 def test_a_not_required_verdict_still_validates_its_accounts():
     r = _fatca(required=False, accounts=[_asset(40000, "nan")])
     with pytest.raises(FP.FilingPackageError, match="account #1 max_value_usd must be finite"):
-        FP.assembly_order(r)
+        FP.assembly_order(r, tax_law=_FATCA_LAW)
 
 
 # --- AA134 step 2: the package reads the engine's two figures. Expected values
@@ -163,26 +212,26 @@ _H_AND_W_FOR_H = [_asset(90000, 90000, "joint"), _asset(10000, 10000, "taxpayer"
 
 
 def _form_8938_lines(result):
-    return [line for line in FP.attachment_checklist(result) if "Form 8938" in line]
+    return [line for line in FP.attachment_checklist(result, tax_law=_FATCA_LAW) if "Form 8938" in line]
 
 
 def test_a_required_form_8938_reaches_the_package_and_its_checklist():
     # Joint return: $101,000, the joint asset once, over $100,000; the single
     # form reports all three at their whole maximum values.
     r = _fatca("MFJ", required=True, accounts=_H_AND_W_FOR_H)
-    rows = [e for e in FP.assembly_order(r) if e["key"] == "form_8938_fatca"]
+    rows = [e for e in FP.assembly_order(r, tax_law=_FATCA_LAW) if e["key"] == "form_8938_fatca"]
     assert [e["sequence"] for e in rows] == ["175"]
     [line] = _form_8938_lines(r)
     assert "accounts #1, #2, #3" in line and "$101,000.00 in all" in line
     assert "Not on this return" not in line
-    assert "Form 8938" in FP.render_markdown(r)
+    assert "Form 8938" in FP.render_markdown(r, tax_law=_FATCA_LAW)
 
 
 def test_a_separate_return_package_reports_the_whole_joint_asset():
     # H's separate return: half the joint asset counts ($55,000 > $50,000),
     # the whole of it is reported, $90,000 + $10,000; W's own $1,000 is hers.
     r = _fatca("MFS", required=True, accounts=_H_AND_W_FOR_H)
-    assert any(e["key"] == "form_8938_fatca" for e in FP.assembly_order(r))
+    assert any(e["key"] == "form_8938_fatca" for e in FP.assembly_order(r, tax_law=_FATCA_LAW))
     [line] = _form_8938_lines(r)
     assert "accounts #1, #2, each" in line and "$100,000.00 in all" in line
     assert "Not on this return: #3, the spouse's own" in line
@@ -192,12 +241,12 @@ def test_a_not_required_verdict_reads_the_separate_return_count():
     # A separate return abroad counts half of a $400,000 joint asset: $200,000
     # is not MORE than the $200,000 row, so "false" stands. The whole value
     # would have refused it. One cent more is over the row.
-    joint = _fatca("MFS", required=False, accounts=[_asset(400000, 400000, "joint")])
-    assert all(e["key"] != "form_8938_fatca" for e in FP.assembly_order(joint))
+    joint = _fatca("MFS", lives_abroad=True, required=False, accounts=[_asset(400000, 400000, "joint")])
+    assert all(e["key"] != "form_8938_fatca" for e in FP.assembly_order(joint, tax_law=_FATCA_LAW))
     assert _form_8938_lines(joint) == []
-    over = _fatca("MFS", required=False, accounts=[_asset(400000.02, 400000.02, "joint")])
-    with pytest.raises(FP.FilingPackageError, match="exceed every Form 8938 threshold"):
-        FP.assembly_order(over)
+    over = _fatca("MFS", lives_abroad=True, required=False, accounts=[_asset(400000.02, 400000.02, "joint")])
+    with pytest.raises(FP.FilingPackageError, match="exceed the applicable Form 8938 threshold"):
+        FP.assembly_order(over, tax_law=_FATCA_LAW)
 
 
 @pytest.mark.parametrize("status", [None, "", "Married", 2])
@@ -205,14 +254,14 @@ def test_form_8938_accounts_need_the_return_filing_status(status):
     # Whose asset counts, and how much of a joint one, depends on the status.
     r = _fatca(status, required=False, accounts=[_asset(40000, 50000)])
     with pytest.raises(FP.FilingPackageError, match="record meta.filing_status"):
-        FP.assembly_order(r)
+        FP.assembly_order(r, tax_law=_FATCA_LAW)
 
 
 def test_a_required_form_reporting_nothing_on_this_return_is_refused():
     # Every row is the spouse's own asset, which a separate return omits.
     r = _fatca("MFS", required=True, accounts=[_asset(90000, 90000, "spouse")])
     with pytest.raises(FP.FilingPackageError, match="Required Form 8938 needs its account records"):
-        FP.assembly_order(r)
+        FP.assembly_order(r, tax_law=_FATCA_LAW)
 
 
 def test_every_federal_sequence_has_digits():

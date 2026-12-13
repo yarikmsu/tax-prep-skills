@@ -118,6 +118,7 @@
     "has_foreign_tax_paid": false,
     "has_1099r": false,
     "lives_abroad": false,
+    "form_8938_abroad_test": null,
     "has_crypto": false,
     "has_crypto_specific_identification": null,
     "has_digital_asset_option_exercise": null,

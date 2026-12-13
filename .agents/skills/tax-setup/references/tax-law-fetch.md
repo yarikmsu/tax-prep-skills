@@ -49,6 +49,10 @@ covered year; part-year deductions, tax and AMT use these annual inputs.
   Get `acknowledgment_minimum` from the covered-year Schedule A instructions,
   and `form_8283_threshold` and `qualified_appraisal_threshold` from the
   covered-year Form 8283 instructions. Pin the source for each figure.
+- For each Form 8938 inventory verify the covered-year instructions for
+  `federal.form_8938_thresholds`. Use `set` on both `year_end` and `any_time`
+  in the applicable row (`mfj` or `single`, suffixed `_us` or `_foreign`).
+  Pin the live source even when the figures equal the seed.
 - When Form 8962 is required (`has_advance_premium_credit` or
   `claims_premium_tax_credit` is true), fetch
   `federal.premium_tax_credit.repayment_limitation_applies` from the covered
