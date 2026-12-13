@@ -654,6 +654,9 @@ _REQUIRED_GATE_FLAGS = (
     # Schedule D Tax Worksheet, and a profile from before the question cannot
     # say "no" to it.
     "sold_depreciated_real_property",
+    "has_unmarked_collectibles_sale",
+    "has_section_1202_exclusion",
+    "has_other_investment_interest",
 )
 _MIGRATION_RULE_ID = "unanswered_gate_questions"
 

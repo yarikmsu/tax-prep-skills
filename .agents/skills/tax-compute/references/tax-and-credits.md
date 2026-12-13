@@ -39,6 +39,11 @@ the taxpayer sold depreciated real property, received an installment payment on
 such a sale, or received a K-1 or Form 2439 reporting unrecaptured section 1250
 or 28% rate gain (the `sold_depreciated_real_property` answer covers all three).
 
+For `has_unmarked_collectibles_sale`, `has_section_1202_exclusion` or
+Form 8949 code Q, require a reviewed `input.schedule_d_tax_worksheet` even
+without a broker mark. Check the applicable exclusion percentage on the
+28% Rate Gain Worksheet, including whether a full exclusion leaves zero.
+
 *Computed.* The builder works the 28% Rate Gain Worksheet, the Unrecaptured
 Section 1250 Gain Worksheet and the Schedule D Tax Worksheet itself
 (`compute_rate_gain_lines`, `compute_schedule_d_tax_worksheet`) when it can
@@ -50,7 +55,8 @@ takes `sold_depreciated_real_property`, `has_k1_income` and `lives_abroad`
 8949 Part II row with code Q. It writes Schedule D lines 18 and 19
 (`schedule_d.line_18_28_rate_gain` and `line_19_unrecaptured_1250_gain`;
 never type them) and line 16, pricing worksheet lines 44 and 46 with the Tax
-Table below its ceiling. When Schedule A records investment interest on
+Table below its ceiling. When Schedule A records investment interest or
+`has_other_investment_interest` is true on
 a return with qualified dividends or a net capital gain, record Form 4952 line
 4g in `schedule_a.form_4952_line_4g` (0 when nothing is elected) and line 4e,
 or its dotted-line amount, in `form_4952_line_4e` beside a positive 4g: the

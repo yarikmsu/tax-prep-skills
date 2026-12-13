@@ -2333,7 +2333,22 @@ def category_sums(ledger: "list[LedgerRecord]") -> "dict[str, float]":
     return sums
 
 
-def has_special_rate_gains(ledger: list[LedgerRecord], profile: dict) -> bool:
+def has_section_1202_code(result: dict) -> bool:
+    """Column (f) can carry Q alongside other codes, even without a broker mark."""
+    for name in ("schedule_d", "form_8949"):
+        section = result.get(name)
+        rows = section.get("part_ii_long_term") if isinstance(section, dict) else None
+        if not isinstance(rows, (list, dict)):
+            continue
+        for row in rows.values() if isinstance(rows, dict) else rows:
+            if isinstance(row, dict):
+                code = row.get("adjustment_code")
+                if isinstance(code, str) and "Q" in code.upper():
+                    return True
+    return False
+
+
+def has_special_rate_gains(ledger: list[LedgerRecord], profile: dict, result: dict) -> bool:
     """The return may need the Schedule D Tax Worksheet, computed by
     `return_builder` where it can source every line and reviewed otherwise.
 
@@ -2341,8 +2356,10 @@ def has_special_rate_gains(ledger: list[LedgerRecord], profile: dict) -> bool:
     "no"); an absent one is the capability gate's to ask, the flag being in
     `capabilities._REQUIRED_GATE_FLAGS`.
     """
-    sold = (profile.get("flags") or {}).get("sold_depreciated_real_property")
-    return (sold is not None and sold is not False
+    flags = profile.get("flags") or {}
+    return (has_section_1202_code(result)
+            or any(flags.get(key) is not None and flags[key] is not False for key in (
+                "sold_depreciated_real_property", "has_unmarked_collectibles_sale", "has_section_1202_exclusion"))
             or any(category in _SPECIAL_RATE_GAIN_CATEGORIES and amount > 0
                    for record in ledger if record.skipped is None for category, amount in record.key_boxes))
 
