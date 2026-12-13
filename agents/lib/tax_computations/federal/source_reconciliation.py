@@ -499,11 +499,6 @@ def _book_total(ledger: list[LedgerRecord], year: object,
         raise ValueError("business books must identify the covered tax year")
     if any(not book.source_sha256 for book in books):
         raise ValueError("re-parse the business books to bind their source evidence")
-    # This result representation holds one Schedule C. Separate businesses
-    # need their own receipts and return paths.
-    owners = {r.person for r in books}
-    if len(owners) != 1 or any(r.person not in owners for r in reported.values()):
-        raise ValueError("business books and reported receipts must belong to one Schedule C owner")
     seen: set[str] = set()
     totals: dict[str, int] = defaultdict(int)
     # The evidence is the processor's report or the client's remittance, never
@@ -524,6 +519,9 @@ def _book_total(ledger: list[LedgerRecord], year: object,
             for doc_id in reporters:
                 if doc_id not in reported or not reported[doc_id].source_sha256:
                     raise ValueError("a book receipt names an unbound or inactive business source")
+                reporter = reported[doc_id]
+                if reporter.person != book.person or reporter.business_activity_id != book.business_activity_id:
+                    raise ValueError("A receipt and its reporting form must have the same owner and activity")
                 totals[doc_id] += cents
             if len(reporters) > 1:
                 evidence = row.get("evidence_file")

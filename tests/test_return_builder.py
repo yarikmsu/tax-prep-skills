@@ -1914,7 +1914,8 @@ class TestTheReportAndTheOrder:
 
     def test_every_derived_line_has_a_stated_rule(self):
         assert set(RB.RULES) == set(RB.DERIVED_ORDER) | {
-            "line_8_schedule1_other", "line_10_adjustments", "line_23_other_taxes", "line_38_estimated_tax_penalty"}
+            "line_8_schedule1_other", "line_10_adjustments", "line_13a_qbi_deduction",
+            "line_23_other_taxes", "line_38_estimated_tax_penalty"}
         assert all(RB.RULES[f].strip() for f in RB.DERIVED_ORDER)
 
     def test_the_report_names_the_rule_not_just_the_figures(self, tmp_path, capsys):
@@ -2639,12 +2640,15 @@ def _schedule_c_workspace(tmp_path, net=40000, *, exempt=False, other_taxes=250,
         activity.update(se_treatment="approved_form_4361", approval_confirmed=True, ministerial_services=True)
     ws = _workspace(tmp_path, law=law, records=records, extra={
         "meta": {"tax_year": 2026, "filing_status": "MFJ", "limitations": ["Synthetic return"]},
+        "qbi_inputs": {"reviewed": True, "no_qualified_business": True},
         "schedule_c": {**_schedule_c_lines(net, gross=max(50000, net)), "activities": [activity]},
         "schedule_1_other_income": {"remaining_income": 500, "remaining_income_confirmed": True,
                                     "schedule_c_excluded_from_remaining": True},
         "schedule_se": {"inputs": {"tax_year": 2026,
                                    "by_owner": {"primary": {"confirmed": True, "ss_wages": 0, "other_net_profit": 0}},
                                    "remaining_adjustments": 200, "adjustments_exclude_se_deduction": True,
+                                   "retirement": {"confirmed": True, "plans": []},
+                                   "health": {"confirmed": True, "policies": []},
                                    "remaining_other_taxes": other_taxes, "other_taxes_exclude_se_tax": True}},
     })
     if exempt:
@@ -2655,10 +2659,36 @@ def _schedule_c_workspace(tmp_path, net=40000, *, exempt=False, other_taxes=250,
     return ws
 
 
+def _bind_trade(ws):
+    from hashlib import sha256
+    from agents.lib.secure_fs import write_secure
+    result = json.loads((ws / "result.json").read_text())
+    trade = result["schedule_c"]
+    supplies = trade["line_28_total_expenses"]
+    document = ws / "documents" / "books.csv"
+    write_secure(document, f"gross,supplies\n{trade['line_1_gross_receipts']},{supplies}\n")
+    digest = sha256(document.read_bytes()).hexdigest()
+    PR.write_record(ws, dict(doc_id="books", file="documents/books.csv", form_type="business books",
+                             person="primary", payer="Synthetic", source_form={"tax_year": 2026},
+                             business_activity_id="business-a", source_sha256=digest,
+                             key_boxes={"self_employment_book_gross": trade["line_1_gross_receipts"]},
+                             business_receipts=[dict(payment_id="sale", amount=trade["line_1_gross_receipts"],
+                                                     reported_by=[])],
+                             business_costs={"s": dict(category="supplies", amount=supplies, allowed=supplies, business_use=1)}))
+    PR.write_ledger(ws)
+    trade["activities"][0]["expense_review"] = dict(
+        reviewed=True, participants=["primary"], qualified_joint_venture=False, returns=0, cost_of_goods=0,
+        other_income=0, depreciation=None, home_office=None,
+        expenses=[dict(category="supplies", paid=supplies, business_use=1, allowed=supplies,
+                       reviewed=True, doc_id="books", reference="s", sha256=digest)])
+    write_secure(ws / "result.json", json.dumps(result))
+
+
 def test_form_8959_part_ii_comes_from_schedule_se_and_medicare_wages(tmp_path):
     ws = _schedule_c_workspace(tmp_path, net=300000, other_taxes=0, records=(
         {"wages": 100000, "ss_wages": 100000, "medicare_wages": 100000},
     ))
+    _bind_trade(ws)
     result_path = ws / "result.json"
     result = json.loads(result_path.read_text())
     result["meta"]["filing_status"] = "Single"
@@ -2775,6 +2805,7 @@ def test_schedule_c_settles_income_and_se_separately(tmp_path, net, exempt, tax,
 
     remainder = 0 if exempt else 250
     ws = _schedule_c_workspace(tmp_path, net, exempt=exempt, other_taxes=remainder)
+    _bind_trade(ws)
     args = ["--workspace", str(ws)]
     assert RB._main(args) == RB._main(args + ["--check"]) == T._main(args) == 0
     result = json.loads((ws / "result.json").read_text(encoding="utf-8"))
@@ -2800,6 +2831,7 @@ def test_schedule_c_dropped_or_duplicated_flows_block_export(tmp_path):
     from agents.lib import filing_package
 
     ws = _schedule_c_workspace(tmp_path)
+    _bind_trade(ws)
     write_synthetic_filing_law(ws)
     built = json.loads((ws / "result.json").read_text(encoding="utf-8"))
     built["form_1040"]["line_12_standard_deduction"] = 30000
@@ -2981,3 +3013,75 @@ class TestTheRolloverFillsTheFieldNothingUsedToWrite:
         from tests.skill_text import skill_text
         body = skill_text("tax-compute")
         assert "prior_year.estimated_payments_applied" in body
+
+
+def test_two_schedule_c_trades_keep_profit_loss_and_worksheets_separate(tmp_path):
+    from agents.lib import filing_package
+
+    ws = _schedule_c_workspace(tmp_path, other_taxes=0)
+    result, profile, _, law, _ = RB.load(ws)
+    sources, activities = [], []
+    for person, digest, gross, paid in (("primary", "a" * 64, 50000, 16000), ("spouse", "b" * 64, 5000, 18000)):
+        proof = dict(doc_id=person, sha256=digest, reviewed=True)
+        costs = {"s": dict(category="supplies", amount=paid, allowed=paid / 2, business_use=.5)}
+        review = dict(reviewed=True, participants=[person], qualified_joint_venture=False, returns=0,
+                      cost_of_goods=0, other_income=0, depreciation=None, home_office=None,
+                      expenses=[dict(proof, category="supplies", paid=paid, business_use=.5,
+                                     allowed=paid / 2, reference="s")])
+        if person == "primary":
+            for name in ("depreciation", "home_office"):
+                review[name] = dict(proof, reference=name, worksheet=name, allowed=1000)
+                costs[name] = dict(category=name, amount=1000)
+        activities.append(dict(activity_id=person, person=person, expense_review=review, se_treatment="regular"))
+        sources.append(dict(doc_id=person, file=f"documents/{person}.csv", form_type="books",
+                            payer="Synthetic", person=person, source_sha256=digest, source_form={"tax_year": 2026},
+                            business_activity_id=person, business_costs=costs,
+                            business_receipts=[dict(payment_id=person, amount=gross, reported_by=[])],
+                            key_boxes={"self_employment_book_gross": gross}))
+    ledger = T.load_ledger({"records": sources})
+    trade = RB.schedule_c.activity_workpaper({"activities": activities}, ledger, 2026)
+    # Primary supplies 8k + depreciation 1k, then office 1k. Spouse supplies 9k.
+    assert trade["line_28_total_expenses"] == 18000
+    assert trade["line_30_home_office"] == 1000
+    assert [row["line_31_net"] for row in trade["activities"]] == [40000, -4000]
+    assert trade["line_31_net"] == 36000
+    result["schedule_c"] = trade
+    result["schedule_se"]["inputs"]["by_owner"]["spouse"] = dict(confirmed=True, ss_wages=0, other_net_profit=0)
+    se, _ = RB.schedule_c.business_tax_workpapers(result, profile, ledger, law, require_other_taxes=True)
+    assert se["by_owner"]["primary"]["line_12_se_tax"] == 5651.82
+    assert se["by_owner"]["spouse"]["line_12_se_tax"] == 0
+    result["form_1040"].update(RB.build(result, law, ledger, "MFJ", profile))
+    result["schedule_1_other_income"] = RB.schedule1_other_workpaper(result, ledger, profile)
+    result["schedule_se"] = se
+    keys = [row["key"] for row in filing_package.assembly_order(result)]
+    checklist = " ".join(filing_package.attachment_checklist(result))
+    assert "Form 4562" in checklist and "Form 8829" in checklist
+    assert [key for key in keys if key and key.startswith("schedule_c")] == [
+        "schedule_c.activities.0", "schedule_c.activities.1"]
+
+
+@pytest.mark.parametrize("fault", ["duplicate", "inflated", "share", "joint", "missing", "other_owner", "stale", "missing_review"])
+def test_schedule_c_expense_faults_block_rebuild(tmp_path, fault):
+    ws = _schedule_c_workspace(tmp_path)
+    _bind_trade(ws)
+    result, _, _, _, _ = RB.load(ws)
+    review = result["schedule_c"]["activities"][0]["expense_review"]
+    expense = review["expenses"][0]
+    if fault == "duplicate":
+        review["expenses"].append(expense)
+    elif fault == "inflated":
+        expense.update(paid=11000, allowed=11000)
+    elif fault == "share":
+        expense["business_use"] = .5
+    elif fault == "joint":
+        review["qualified_joint_venture"] = True
+    elif fault == "missing":
+        review["expenses"].clear()
+    elif fault == "missing_review":
+        del result["schedule_c"]["activities"][0]["expense_review"]
+    elif fault == "other_owner":
+        review["participants"] = ["spouse"]
+    else:
+        expense["sha256"] = "f" * 64
+    (ws / "result.json").write_text(json.dumps(result))
+    assert RB._main(["--workspace", str(ws)]) == 2
