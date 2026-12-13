@@ -7881,9 +7881,8 @@ _FLAT_STATE_BRACKETS = [
 
 
 def test_state_brackets_flat_list_passes_straight_through():
-    """California's shape: one schedule, the filing status already applied
-    when the cache was fetched. The status is not even read."""
-    cfg = {"code": "CA", "brackets": _FLAT_STATE_BRACKETS}
+    """A flat-rate state still uses one schedule across statuses."""
+    cfg = {"code": "NC", "brackets": _FLAT_STATE_BRACKETS}
     assert state_brackets_for_status(cfg, "mfj") is _FLAT_STATE_BRACKETS
     assert state_brackets_for_status(cfg, "single") is _FLAT_STATE_BRACKETS
 

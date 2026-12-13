@@ -72,6 +72,8 @@ def _ca_synthetic_form540_law():
     """Required, invented CA law unrelated to the specific cache gate tested."""
     statuses = ("single", "mfj", "mfs", "hoh", "qss")
     return {"code": "CA",
+            "brackets": {k: [{"min": 0, "max": None, "rate": .05}] for k in "xyz"},
+            "bracket_schedule_by_status": {"single": "x", "mfs": "x", "mfj": "y", "qss": "y", "hoh": "z"},
             "caleitc": {"income_limit": 33000, "investment_income_limit": 5000},
             "tax_table": {"max_taxable_income": 10000, "rows": [
                 {"min": 0, "max": 10001, "tax": dict.fromkeys(statuses, 0)}]},
@@ -3272,3 +3274,13 @@ class TestStateWriteAndExportConsistency:
         updated = load_tax_law(2026, str(tmp_path))
         assert ('state', 'state') in _expected_pins(updated)
         assert 'state.state' not in updated['_sources']
+
+def test_ca_flat_schedule_requires_refresh(tmp_path):
+    _write_cache(tmp_path, 2025)
+    path = tmp_path / "tax_law_2025.json"
+    data = json.loads(path.read_text())
+    data["state"]["brackets"] = data["state"]["brackets"]["x"]
+    path.write_text(json.dumps(data))
+    report = check_freshness(2025, str(tmp_path))
+    assert report["status"] == "INCOMPLETE"
+    assert any("refresh California schedules" in field for field in report["null_fields"])

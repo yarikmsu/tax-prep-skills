@@ -312,7 +312,7 @@ def test_nr_deduction_and_credit_ratios_are_separate_rounded_operations():
 
 def test_nr_effective_tax_rate_rounds_before_multiplication():
     case = return_case()
-    case["state_law"]["brackets"][0]["rate"] = .054321
+    case["state_law"]["brackets"]["x"][0]["rate"] = .054321
     case["federal_components"] = federal(line_1z_total_wages=110000, line_11_agi=110000)
     case["profile"]["state_filings"]["CA"]["income_rows"] = [row(
         federal=110000, resident=55000, nonresident_ca=0, nonresident_elsewhere=55000)]

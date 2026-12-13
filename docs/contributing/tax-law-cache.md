@@ -155,10 +155,18 @@ For the two-key blocks, map MFJ/QSS → `mfj` and everything else → `single`.
 in the under-stating direction and banners itself, which is why an unfetched cache is a
 loud gap rather than a silent wrong number.
 
+## California rate schedules
+
+The covered-year Form 540 rate schedules populate `state.brackets.x`,
+`state.brackets.y` and `state.brackets.z`. Record the headings in
+`state.bracket_schedule_by_status` with the same year's source. Single and
+MFS use X, MFJ and QSS use Y, and HoH uses Z. A flat list needs a fresh
+fetch because it carries no schedule identity. The receipt checks the
+selected bands and the corresponding status mapping separately.
+
 ## New York's block is keyed by RATE SCHEDULE, not by filing status
 
-`state.brackets` for New York is a DICT of §601 rate schedules — `a`, `b`, `c` — and
-not a flat list of bands the way California's is. Three filing statuses share one
+`state.brackets` for New York is a DICT of §601 rate schedules — `a`, `b`, `c`. Three filing statuses share one
 schedule and no status can be read off the bands themselves, so
 `state.bracket_schedule_by_status` carries the mapping and is fetched beside them.
 
@@ -188,8 +196,7 @@ fires on correct data.
 ## North Carolina's block: one band, three child tables
 
 `state.brackets` for North Carolina is a LIST holding ONE band — a flat rate is a
-one-band schedule, read for every status by `state_brackets_for_status` like
-California's. The rate is set PER YEAR in G.S. 105-153.7, so `state.rate_tax_year`
+one-band schedule, read for every status by `state_brackets_for_status`. The rate is set PER YEAR in G.S. 105-153.7, so `state.rate_tax_year`
 is STAMPED by writing the brackets into that year's cache and is never `set` on its
 own; the freshness audit refuses one that is not the cache's year: a carried-over
 rate over-states once the statute cuts it.

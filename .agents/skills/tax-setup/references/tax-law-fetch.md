@@ -190,6 +190,12 @@ covered year; part-year deductions, tax and AMT use these annual inputs.
   when `tax_law.state.code` doesn't match the validated `address.state`
   (round-4 finding E) rather than silently computing the wrong state's
   branch, but the fix at that point is to come back here and re-fetch.
+- For CA, read every schedule heading on the covered-year Form 540 rate
+  schedules. Save each complete band list to `state.brackets.x`,
+  `state.brackets.y`, and `state.brackets.z`. Save the verified
+  `state.bracket_schedule_by_status` map (single and mfs use x, mfj and
+  qss use y, hoh uses z) with the same annual source. Refresh legacy flat
+  lists from the source. A shared URL alone cannot identify a schedule.
 - For CA: Search `"FTB California {year} tax brackets"`, `"California {year} standard deduction"`,
   and `"California SDI rate {year}"` → populate `state.sdi_rate`. Populate
   `state.sdi_wage_limit` ONLY for pre-2024 years (SB 951 removed the SDI wage

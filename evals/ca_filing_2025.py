@@ -82,7 +82,12 @@ def seed_law(workspace: Path) -> None:
         ("federal.tax_table", TY2025_TAX_TABLE, TAX_TABLE),
         ("state.type", "graduated_income", CA_RATE_SCHEDULES),
         ("state.standard_deduction.single", 5706, FTB),
-        ("state.brackets", _brackets((11079, 26264, 41452, 57542, 72724, 371479, 445771, 742953),
+        ("state.brackets.y", _brackets((22158, 52528, 82904, 115084, 145448, 742958, 891542, 1485906),
+                                     (.01, .02, .04, .06, .08, .093, .103, .113, .123)), CA_RATE_SCHEDULES),
+        ("state.brackets.z", _brackets((22173, 52530, 67716, 83805, 98990, 505208, 606251, 1010417),
+                                     (.01, .02, .04, .06, .08, .093, .103, .113, .123)), CA_RATE_SCHEDULES),
+        ("state.bracket_schedule_by_status", {"single": "x", "mfs": "x", "mfj": "y", "qss": "y", "hoh": "z"}, CA_RATE_SCHEDULES),
+        ("state.brackets.x", _brackets((11079, 26264, 41452, 57542, 72724, 371479, 445771, 742953),
                                     (.01, .02, .04, .06, .08, .093, .103, .113, .123)), CA_RATE_SCHEDULES),
         ("state.personal_exemption.amount", 153, "https://www.ftb.ca.gov/forms/2025/2025-540.pdf"),
         ("state.dependent_exemption.amount", 475, "https://www.ftb.ca.gov/forms/2025/2025-540.pdf"),
@@ -185,8 +190,6 @@ def joint_employees(workspace: Path) -> None:
         ("federal.capital_gains_rates.zero_pct_limit.mfj", 96700, IRS),
         ("federal.capital_gains_rates.fifteen_pct_limit.mfj", 600050, IRS),
         ("state.standard_deduction.mfj", 11412, FTB),
-        ("state.brackets", _brackets((22158, 52528, 82904, 115084, 145448, 742958, 891542, 1485906),
-                                     (.01, .02, .04, .06, .08, .093, .103, .113, .123)), CA_RATE_SCHEDULES),
     ]:
         set_figure(YEAR, key, value, url, str(workspace), applies_to=YEAR)
     write_w2(workspace / "documents/w2-one.pdf", 81000, 10000, 3100, employee="primary")

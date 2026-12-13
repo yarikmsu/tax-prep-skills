@@ -46,7 +46,8 @@ def law():
         "mental_health_surcharge": {"threshold": 1000000, "rate": .01},
         "tax_table": {"max_taxable_income": 10000,
             "rows": [{"min": 0, "max": 10001, "tax": dict.fromkeys(STATUSES, 777)}]},
-        "brackets": [{"min": 0, "max": None, "rate": .05}]}
+        "bracket_schedule_by_status": {"single": "x", "mfs": "x", "mfj": "y", "qss": "y", "hoh": "z"},
+        "brackets": {k: [{"min": 0, "max": None, "rate": .05}] for k in "xyz"}}
 
 
 def inputs(**changes):
