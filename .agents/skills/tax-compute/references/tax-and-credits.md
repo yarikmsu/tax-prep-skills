@@ -255,7 +255,16 @@ $250-450K band):
   year's Schedule 1-A instructions rather than from here) is NOT allowed for
   AMT — pass the amount claimed so it's added back to AMTI.
 - Pass `qualified_dividends`/`net_ltcg` + the capital_gains_rates limits so
-  Part III taxes them at 0/15/20 inside AMT.
+  Part III can coordinate the preferential rates. Use the net long-term
+  amount **before** removing special gains or the Form 4952 election.
+  Pass `schedule_d_line_18` and `schedule_d_line_19` from the completed
+  Schedule D, `form_4952_line_4g` and `form_4952_line_4e` from Step 6
+  (zero for inapplicable entries), and `regular_brackets` from the
+  covered-year federal filing-status brackets. Preserve the returned input
+  echoes on Form 6251. A different AMT basis or election requiring a refigured
+  Schedule D, or a Form 2555 worksheet, needs separate review. Stop before
+  using this calculation for those cases. The projection model does not
+  supply these additional inputs, so list them as unsupported there.
 - **Routing:** `amt` → Schedule 2 line 2 → line 3 → 1040 **line 17** (tax
   BEFORE credits), NOT line 23. These are the line numbers from TY2024; the
   TY2023 Schedule 2 printed the AMT on line 1 and the Form 8962 repayment on

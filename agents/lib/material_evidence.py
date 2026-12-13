@@ -477,6 +477,8 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
         law = json.loads(captured.get(law_name) or b"{}")
         mandatory = {"result.json", "taxpayer_profile.json", law_name}
         reasons = []
+        if _amt_special_inputs_disagree(result):
+            reasons.append("Recompute Form 6251 Part III with the current Schedule D and Form 4952 inputs.")
         # A property of the return, whatever the item list requires.
         if _ca_family_credit_status(result, profile, law) == (True, True):
             reasons.append(f"{_FILING_INPUT_LABELS[CA_FAMILY_CREDITS_ITEM]}: "
@@ -552,6 +554,28 @@ def _worksheet_attached(item_id, method, inputs, mandatory, outcome=None) -> boo
     return bool(item_id == DEDUCTION_ITEM and method == "standard"
                 or item_id == SCHEDULE_D_WORKSHEET_ITEM and outcome == "computed"
                 or inputs.keys() - mandatory)
+
+
+def _amt_special_inputs_disagree(result: dict) -> bool:
+    """Reject a stale regular-rate Part III computation at export."""
+    from agents.lib.tax_law_fetcher import _get_path, _is_number
+    from agents.lib.yoy_diff import _section_present
+
+    if not _section_present(result, "form_6251"):
+        return False
+    for field, source in (("schedule_d_line_18", "schedule_d.line_18_28_rate_gain"),
+                          ("schedule_d_line_19", "schedule_d.line_19_unrecaptured_1250_gain"),
+                          ("form_4952_line_4g", "schedule_a.form_4952_line_4g"),
+                          ("form_4952_line_4e", "schedule_a.form_4952_line_4e")):
+        if field == "form_4952_line_4e" and not _get_path(result, "schedule_a.form_4952_line_4g"):
+            continue
+        recorded = result["form_6251"].get(field, 0)
+        expected = _get_path(result, source)
+        if expected is None:
+            expected = 0
+        if not _is_number(recorded) or not _is_number(expected) or recorded != expected:
+            return True
+    return False
 
 
 def _schedule_d_worksheet_problem(result: dict, profile: dict, outcome: str) -> str:
