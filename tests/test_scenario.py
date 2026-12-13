@@ -1374,6 +1374,7 @@ def test_scenario_haircut_uses_provisional_qbi_and_keeps_its_anchor():
     law = json.loads((FIX / "tax_law_2026.json").read_text())
     law["federal"]["social_security"]["wage_base"] = 1000000
     result["schedule_c"] = {"line_31_net": 80000}
+    result["form_1040"]["line_8_schedule1_other"] = 80000
     # Fixture gross $167k + $80k SE, less $5,651.82 half SE tax.
     # QBI $14,869.64: §68 base $26,478.54, haircut $1,431.27.
     result["form_1040"]["line_11_agi"] = 241348.18
@@ -1442,3 +1443,57 @@ def test_a_stack_prices_its_schedule_a_one_way_throughout():
     saved["anchor"]["schedule_a_repriced"] = False
     with pytest.raises(sc.ScenarioError, match="one way throughout"):
         build(["wages=40000"], saved)
+
+
+@pytest.mark.parametrize("net", [-100, 100])
+def test_builder_schedule_c_counted_once(tmp_path, net):
+    from tests.test_return_builder import RB, _schedule_c_workspace
+
+    # Keep AGI positive and earnings below the SE threshold to isolate line 8.
+    ws = _schedule_c_workspace(tmp_path, net=net)
+    path = ws / "result.json"
+    result = json.loads(path.read_text(encoding="utf-8"))
+    result["schedule_se"]["inputs"]["remaining_adjustments"] = 0
+    path.write_text(json.dumps(result), encoding="utf-8")
+    assert RB._main(["--workspace", str(ws)]) == 0
+    built = json.loads(path.read_text(encoding="utf-8"))
+    inputs = sc.extract_baseline_inputs(built)
+    assert inputs["other_income"] == 500
+    assert compute_scenario(inputs, {}, **RATE_KW)["agi"] == built["form_1040"]["line_11_agi"]
+
+
+@pytest.mark.parametrize(("owner", "half"), [("primary", 535.63), ("spouse", 2825.91)])
+def test_joint_schedule_se_reproduces_builder(tmp_path, owner, half):
+    from tests.test_return_builder import RB, _schedule_c_workspace
+
+    # Box 1 differs from covered wages. Only primary has exhausted the wage base.
+    ws = _schedule_c_workspace(tmp_path, records=(
+        {"wages": 155000, "ss_wages": 175000, "medicare_wages": 175000},))
+    path = ws / "result.json"
+    result = json.loads(path.read_text(encoding="utf-8"))
+    result["schedule_c"]["activities"][0]["person"] = owner
+    owners = result["schedule_se"]["inputs"]["by_owner"]
+    owners["primary"]["ss_wages"] = 175000
+    owners["spouse"] = {"confirmed": True, "ss_wages": 0, "other_net_profit": 0}
+    path.write_text(json.dumps(result), encoding="utf-8")
+    assert RB._main(["--workspace", str(ws)]) == 0
+    built = json.loads(path.read_text(encoding="utf-8"))
+    out = compute_scenario(sc.extract_baseline_inputs(built), {}, ss_wage_base=175000, **RATE_KW)
+    assert out["adjustments"] == built["form_1040"]["line_10_adjustments"] == 200 + half
+    assert out["agi"] == built["form_1040"]["line_11_agi"]
+    with pytest.raises(ValueError, match="owner allocation"):
+        compute_scenario(sc.extract_baseline_inputs(built), {"wages": 1000}, **RATE_KW)
+
+
+@pytest.mark.parametrize("bad", [True, float("nan"), float("inf"), -1])
+def test_invalid_held_adjustments_refuse(bad):
+    with pytest.raises(ValueError, match="held adjustments"):
+        compute_scenario({"held_adjustments": bad}, {}, **RATE_KW)
+
+
+def test_single_owner_on_joint_return_still_requires_allocation():
+    result = {"meta": {"filing_status": " mfj "}, "schedule_se": {"by_owner": {
+        "primary": {"schedule_c_net_subject_to_se": 0, "other_net_profit": 0,
+                    "line_8d_social_security_wages": 0}}}}
+    with pytest.raises(ValueError, match="owner allocation"):
+        compute_scenario(sc.extract_baseline_inputs(result), {"wages": 1000}, **RATE_KW)

@@ -385,10 +385,7 @@ def _anchor_checks(row: dict, result: dict, profile: dict, law: dict) -> None:
         raise PlanError("The filing-year plan status must match the computed return and profile")
     inputs = extract_baseline_inputs(result)
     form = result["form_1040"]
-    half_se = (compute_se_tax(inputs["self_employment_net"],
-               ss_wage_base=law.get("federal", {}).get("social_security", {}).get("wage_base"),
-               w2_ss_wages=inputs["wages"])["deductible_half"] if inputs["self_employment_net"] > 0 else 0)
-    if abs((form.get("line_10_adjustments", 0) or 0) - half_se) > 0.01:
+    if inputs.get("held_adjustments"):
         raise PlanError("The anchored ladder does not reprice non-SE above-AGI adjustments; use separate reviewed modeling")
     taxable_ss = form.get("line_6b_taxable_ss", 0) or 0
     aggregate = (inputs["taxable_interest"] + inputs["ordinary_dividends"] - inputs["qualified_dividends"]

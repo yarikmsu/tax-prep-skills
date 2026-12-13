@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from agents.lib.projection import (  # noqa: E402
     ProjectionError,
     _binary_status_key,
+    _canonical_status,
     additional_medicare_threshold,
     capital_gains_limits,
     _capital_loss_limit,
@@ -242,11 +243,11 @@ def extract_baseline_inputs(result: dict) -> dict:
             _num(f.get("line_4b_taxable_ira"), "line_4b_taxable_ira")
             + _num(f.get("line_5b_taxable_pensions"), "line_5b_taxable_pensions"), 2),
         "self_employment_net": se_net,
-        # other_income is the ordinary catch-all: Schedule 1 + net short-term gain +
+        # other_income is the ordinary catch-all: Schedule 1 excluding Schedule C + net short-term gain +
         # taxable Social Security (line 6b). The keystone replaces its baseline
         # taxable portion with the repriced amount from the recorded worksheet.
         "other_income": round(
-            _num(f.get("line_8_schedule1_other"), "other_income") + ordinary_short
+            _num(f.get("line_8_schedule1_other"), "other_income") - se_net + ordinary_short
             + _num(f.get("line_6b_taxable_ss"), "taxable_ss"), 2),
         # OBBBA below-AGI deductions the keystone subtracts before QBI so
         # marginal deltas are priced from the correct taxable-income position
@@ -300,6 +301,30 @@ def extract_baseline_inputs(result: dict) -> dict:
         inputs["social_security"] = {"regular_worksheet_confirmed": True,
                                      "worksheet": dict(worksheet),
                                      "origin": {k: inputs[k] for k in SCENARIO_INPUT_KEYS}}
+    schedule = result.get("schedule_se") or {}
+    if not isinstance(schedule, dict):
+        raise ScenarioError("Review Schedule SE before planning")
+    evidence = schedule.get("inputs") or {}
+    if not isinstance(evidence, dict):
+        raise ScenarioError("Review Schedule SE inputs before planning")
+    held = _num(f.get("line_10_adjustments"), "Form 1040 line 10") - _num(
+        schedule.get("schedule_1_line_15_deductible_se_tax"), "Schedule SE deduction")
+    if evidence.get("adjustments_exclude_se_deduction") is True:
+        if evidence.get("remaining_adjustments") is None:
+            raise ScenarioError("Review remaining Schedule SE adjustments")
+        held = _num(evidence.get("remaining_adjustments"), "Schedule SE remaining adjustments")
+    if held < 0:
+        raise ScenarioError("Review line 10 and the Schedule SE deduction")
+    if held:
+        inputs["held_adjustments"] = round(held, 2)
+    owners = schedule.get("by_owner")
+    if owners:
+        if not isinstance(owners, dict) or set(owners) - {"primary", "spouse"}:
+            raise ScenarioError("Review Schedule SE owners")
+        inputs["owner_se"] = {
+            "wages": wages, "net": se_net, "rows": owners,
+            "joint": _canonical_status((result.get("meta") or {}).get("filing_status"), "Schedule SE") == "MFJ",
+        }
     return inputs
 
 
@@ -376,7 +401,12 @@ def _rate_kwargs(profile: dict, tax_law: dict, filing_status: "str | None",
     cg_zero, cg_fifteen = capital_gains_limits(tax_law, filing_status, "scenario")
     ctc_cfg = fed.get("child_tax_credit", {}) or {}
     addl_cfg = fed.get("additional_medicare_tax", {}) or {}
+    owner_rates = {}
+    if (result.get("schedule_se") or {}).get("by_owner"):
+        from agents.lib.tax_computations.federal.schedule_c import _rates
+        owner_rates["se_rates"] = _rates(tax_law)
     return {
+        **owner_rates,
         "brackets": brackets,
         "cg_zero_limit": cg_zero,
         "cg_fifteen_limit": cg_fifteen,
@@ -676,12 +706,8 @@ def _return_frame(result: dict, keystone_agi: float,
                   priced_agis: "list[float]") -> "tuple[float, list[float]]":
     """The return's own AGI, and each priced keystone AGI carried to it.
 
-    The keystone models half the SE tax as its only adjustment, so its AGI
-    sits off line 11 by every other line-10 adjustment — an IRA deduction, an
-    HSA, student-loan interest. Its DIFFERENCES are right and its levels are
-    not, so a priced AGI is line 11 plus how far the keystone moved from its
-    recompute of the return itself, `keystone_agi`. Comparing levels dropped
-    the caveat where it applied and showed it where it did not.
+    Carry differences from the recomputed baseline to recorded line 11
+    even when the simplified income model leaves a level difference.
     """
     line_11 = _known_amount((result.get("form_1040", {}) or {}).get("line_11_agi"))
     anchor = keystone_agi if line_11 is None else line_11

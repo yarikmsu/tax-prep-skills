@@ -504,8 +504,7 @@ def test_mfs_without_lived_apart_answer_refuses_only_when_medicare_is_priced():
 
 
 def _with_adjustments(adjustments=20000):
-    """The fixture with a non-SE line-10 adjustment: line 11 falls, the keystone's
-    AGI (which models only half the SE tax) does not."""
+    """A fixed line 10 adjustment reduces both recorded and recomputed AGI."""
     result = _load("result.json")
     form = result["form_1040"]
     form["line_10_adjustments"] = adjustments
@@ -547,12 +546,11 @@ def test_ltcg_zero_bracket_crossing_reports_magi_from_line_11():
     assert ltcg and all(c.magi == 65000 + c.at_amount for c in ltcg)
 
 
-def test_niit_baseline_reads_line_11_where_the_keystone_is_over_the_threshold():
+def test_niit_baseline_reads_line_11_after_adjustments():
     law = _load("tax_law_2026.json")
     law["federal"]["niit"]["threshold"]["mfj"] = 190000  # synthetic
     report = _build(tax_law=law, max_amount=30000, result=_with_adjustments())
-    # Line 11 $180,000 is under the threshold although the keystone's $200,000 is
-    # over it, so the baseline owes no NIIT and the conversion owes all of it.
+    # Line 11 is $10,000 below the synthetic threshold.
     assert [(c.at_amount, c.magi) for c in report.crossings if c.kind == "niit"] == [(10000, 190000)]
     assert [rung.niit_addon for rung in report.rungs] == [0, 0, 380, 760]
 
@@ -596,7 +594,10 @@ def test_template_zero_line_11_refuses():
 
 
 def test_a_recompute_off_line_11_raises_a_banner_either_way():
-    report = _build(result=_with_adjustments())
+    result = _with_adjustments()
+    assert _build(result=result).recompute_agi_gap is None
+    result["form_1040"]["line_11_agi"] -= 20000
+    report = _build(result=result)
     assert report.recompute_agi_gap == 20000
     md = rl.render_markdown(report)
     assert "The recompute's AGI is $20,000 more than line 11" in md
@@ -605,10 +606,11 @@ def test_a_recompute_off_line_11_raises_a_banner_either_way():
     result = _load("result.json")
     result["form_1040"]["line_10_adjustments"] = 0
     assert _build(result=result).recompute_agi_gap is None
-    # Income read differently moves the level with line 10 in agreement:
-    # line 8 already holds Schedule C line 31, which the recompute adds again.
+    # Line 8 already includes the loss. A separate unexplained gap still warns.
     result["form_1040"].update(line_8_schedule1_other=-40000, line_11_agi=160000)
     result["schedule_c"] = {"line_31_net": -40000}
+    assert _build(result=result).recompute_agi_gap is None
+    result["form_1040"]["line_11_agi"] = 200000
     report = _build(result=result)
     assert report.recompute_agi_gap == -40000 and report.held_adjustments is None
     md = rl.render_markdown(report)
@@ -630,8 +632,7 @@ def test_held_line_10_reads_the_returns_own_record_when_schedule_se_has_one():
 
 
 def test_held_line_10_is_named_even_when_the_level_gap_cancels():
-    # A $7,000 IRA deduction beside a $7,000 Schedule C loss read twice: no
-    # level gap, but the deduction is still held fixed at every rung.
+    # A held deduction remains visible when line 11 reconciles.
     result = _load("result.json")
     result["form_1040"].update(line_8_schedule1_other=-7000, line_10_adjustments=7000,
                                line_11_agi=186000)
@@ -652,7 +653,7 @@ def test_non_numeric_line_10_refuses():
 
 def test_line_11_of_zero_after_adjustments_is_not_a_placeholder():
     report = _build(result=_with_adjustments(adjustments=200000))
-    assert report.recompute_agi_gap == 200000 and report.rungs[0].agi == 200000
+    assert report.recompute_agi_gap is None and report.rungs[0].agi == 0
 
 
 def test_loss_year_frame_counts_the_conversion_from_below_zero():

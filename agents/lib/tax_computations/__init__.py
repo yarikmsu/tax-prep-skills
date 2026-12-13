@@ -3528,7 +3528,40 @@ SCENARIO_INPUT_KEYS = (
 )
 
 
-def _scenario_social_security(evidence, merged_inputs, *, ss_wage_base, capital_loss_limit):
+def _scenario_se(evidence, net, wages, wage_base, rates):
+    """Use the builder's owner split even if one loss offsets another owner's profit."""
+    if evidence is None:
+        return compute_se_tax(net, ss_wage_base=wage_base, w2_ss_wages=max(0.0, wages))
+
+    def amount(row, key):
+        value = row.get(key) if isinstance(row, dict) else None
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError("Invalid Schedule SE amount")
+        return value
+
+    rows = evidence.get("rows") if isinstance(evidence, dict) else None
+    if not isinstance(rows, dict) or not rows or set(rows) - {"primary", "spouse"}:
+        raise ValueError("Invalid Schedule SE owners")
+    change = net - amount(evidence, "net")
+    wage_change = wages - amount(evidence, "wages")
+    if (change or wage_change) and (len(rows) > 1 or evidence.get("joint") is not False):
+        raise ValueError("Joint wage and business changes require an owner allocation")
+    totals = dict.fromkeys(("se_tax", "deductible_half", "se_earnings"), 0.0)
+    for row in rows.values():
+        profit = amount(row, "schedule_c_net_subject_to_se") + amount(row, "other_net_profit")
+        covered = amount(row, "line_8d_social_security_wages")
+        if covered < 0:
+            raise ValueError("Invalid covered wages")
+        if change and row.get("approved_form_4361"):
+            raise ValueError("Review exempt earnings before changing business income")
+        priced = compute_se_tax(round(profit + change, 2), w2_ss_wages=max(0.0, covered + wage_change),
+                                **(rates or {"ss_wage_base": wage_base}))
+        for key in totals:
+            totals[key] = round(totals[key] + priced[key], 2)
+    return totals
+
+
+def _scenario_social_security(evidence, merged_inputs, *, owner_se, se_rates, ss_wage_base, capital_loss_limit):
     """Reprice recorded benefits from the original worksheet and cumulative deltas."""
     if evidence is None:
         return 0.0, 0.0
@@ -3567,9 +3600,8 @@ def _scenario_social_security(evidence, merged_inputs, *, ss_wage_base, capital_
         gross = sum(clean[k] for k in SCENARIO_INPUT_KEYS
                     if k not in {"qualified_dividends", "capital_gains"})
         gross += capital if capital >= 0 else max(capital, -capital_loss_limit)
-        half = (compute_se_tax(clean["self_employment_net"], ss_wage_base=ss_wage_base,
-                               w2_ss_wages=max(0.0, clean["wages"]))["deductible_half"]
-                if clean["self_employment_net"] > 0 else 0.0)
+        half = _scenario_se(owner_se, clean["self_employment_net"], clean["wages"],
+                            ss_wage_base, se_rates)["deductible_half"]
         return gross, half
 
     original_gross, original_half = gross_and_half(original)
@@ -3592,6 +3624,7 @@ def compute_scenario(
     cg_zero_limit: float = None,
     cg_fifteen_limit: float = None,
     ss_wage_base: float = None,
+    se_rates: dict | None = None,
     qbi_rate: float = 0.20,
     num_ctc_children: int = 0,
     ctc_per_child: float = None,
@@ -3697,14 +3730,7 @@ def compute_scenario(
             "scenario deduction must be a finite non-negative number (the "
             "return's line 12)")
 
-    if se_net > 0:
-        # W-2 wages already consume the Social Security wage base via payroll, so the
-        # SS portion of SE tax only applies to the remaining room. Pass wages as the
-        # W-2 SS-wage figure (a planning proxy for Box 3) — matches projection and
-        # prevents overstating SE SS tax for high-wage taxpayers.
-        se = compute_se_tax(se_net, ss_wage_base=ss_wage_base, w2_ss_wages=max(0.0, wages))
-    else:
-        se = {"se_tax": 0.0, "deductible_half": 0.0, "se_earnings": 0.0}
+    se = _scenario_se(baseline.get("owner_se"), se_net, wages, ss_wage_base, se_rates)
 
     # A net capital LOSS offsets ordinary income only up to the annual limit
     # ($3,000; $1,500 MFS); the excess carries forward (not modeled here). A net GAIN
@@ -3715,9 +3741,14 @@ def compute_scenario(
              + ira_distribution + other_income + se_net)
     taxable_ss, ss_change = _scenario_social_security(
         baseline.get("social_security"), {k: merged(k) for k in SCENARIO_INPUT_KEYS},
-        ss_wage_base=ss_wage_base, capital_loss_limit=capital_loss_limit)
+        owner_se=baseline.get("owner_se"), se_rates=se_rates, ss_wage_base=ss_wage_base,
+        capital_loss_limit=capital_loss_limit)
     gross += ss_change
-    adjustments = se["deductible_half"]
+    held = baseline.get("held_adjustments", 0)
+    if (isinstance(held, bool) or not isinstance(held, (int, float))
+            or not math.isfinite(held) or held < 0):
+        raise ValueError("Invalid held adjustments")
+    adjustments = round(se["deductible_half"] + held, 2)
     agi = max(0.0, gross - adjustments)
 
     net_ltcg = max(0.0, capital_gains)
