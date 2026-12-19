@@ -12,6 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from agents.lib import scenario as sc
+from agents.lib.secure_fs import write_secure
 from agents.lib.tax_computations import compute_scenario
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "scenario"
@@ -1374,6 +1375,11 @@ def test_scenario_haircut_uses_provisional_qbi_and_keeps_its_anchor():
     law = json.loads((FIX / "tax_law_2026.json").read_text())
     law["federal"]["social_security"]["wage_base"] = 1000000
     result["schedule_c"] = {"line_31_net": 80000}
+    result["schedule_1_other_income"] = {
+        "schedule_c_excluded_from_remaining": True,
+        "schedule_1_line_3_business_income": 80000, "total": 80000,
+    }
+    result["form_1040"]["line_8_schedule1_other"] = 80000
     # Fixture gross $167k + $80k SE, less $5,651.82 half SE tax.
     # QBI $14,869.64: §68 base $26,478.54, haircut $1,431.27.
     result["form_1040"]["line_11_agi"] = 241348.18
@@ -1442,3 +1448,136 @@ def test_a_stack_prices_its_schedule_a_one_way_throughout():
     saved["anchor"]["schedule_a_repriced"] = False
     with pytest.raises(sc.ScenarioError, match="one way throughout"):
         build(["wages=40000"], saved)
+
+
+@pytest.mark.parametrize("net", [-100, 100])
+def test_builder_schedule_c_counted_once(tmp_path, net):
+    from tests.test_return_builder import RB, _schedule_c_workspace
+
+    # Keep AGI positive and earnings below the SE threshold to isolate line 8.
+    ws = _schedule_c_workspace(tmp_path, net=net)
+    path = ws / "result.json"
+    result = json.loads(path.read_text(encoding="utf-8"))
+    result["schedule_se"]["inputs"]["remaining_adjustments"] = 0
+    path.write_text(json.dumps(result), encoding="utf-8")
+    assert RB._main(["--workspace", str(ws)]) == 0
+    built = json.loads(path.read_text(encoding="utf-8"))
+    inputs = sc.extract_baseline_inputs(built)
+    assert inputs["other_income"] == 500
+    assert compute_scenario(inputs, {}, **RATE_KW)["agi"] == built["form_1040"]["line_11_agi"]
+
+
+def test_schedule_c_stacking_requires_a_current_anchor(tmp_path, capsys):
+    ws = _load_fixture_workspace(tmp_path)
+    path = ws / "result.json"
+    result = json.loads(path.read_text())
+    result["schedule_c"] = {"line_31_net": 80000}
+    result["schedule_1_other_income"] = {
+        "schedule_c_excluded_from_remaining": True,
+        "schedule_1_line_3_business_income": 80000, "total": 80000,
+    }
+    result["form_1040"].update(line_8_schedule1_other=80000, line_11_agi=247000)
+    write_secure(path, json.dumps(result))
+    args = ["--workspace", str(ws), "--result", str(path), "--year", "2026", "--json"]
+
+    assert sc._main([*args, "--name", "first", "wages=1000"]) == 0
+    saved = json.loads(capsys.readouterr().out)
+    first = ws / "scenarios" / "first.json"
+    assert sc._main([*args, "--base", str(first), "--no-save", "ira_distribution=30000"]) == 0
+    stacked = json.loads(capsys.readouterr().out)
+    assert stacked["anchor"] == saved["anchor"]
+    assert sc._main([*args, "--no-save", "wages=1000", "ira_distribution=30000"]) == 0
+    combined = json.loads(capsys.readouterr().out)
+    assert stacked["scenario_outcome"] == combined["scenario_outcome"]
+    assert stacked["diff"]["anchored_scenario_total_tax"] == combined["diff"]["anchored_scenario_total_tax"]
+
+    # Pre-AA144 bases already had the business profit in other_income.
+    saved["anchor"].pop("income_version", None)
+    saved["inputs"]["other_income"] += 80000
+    write_secure(first, json.dumps(saved))
+    assert sc._main([*args, "--base", str(first), "--name", "stacked", "ira_distribution=30000"]) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "Re-run it from result.json" in output.err
+    assert not (ws / "scenarios" / "stacked.json").exists()
+
+
+@pytest.mark.parametrize("net", [80000, -40000])
+@pytest.mark.parametrize("edited", [False, True])
+def test_scenario_refuses_schedule_c_missing_from_line_8(tmp_path, capsys, net, edited):
+    ws = _load_fixture_workspace(tmp_path)
+    path = ws / "result.json"
+    result = json.loads(path.read_text())
+    result["schedule_c"] = {"line_31_net": net}
+    if edited:
+        # Both 1040 totals still agree with line 8 after an edit. The
+        # published workpaper shows what is missing.
+        result["form_1040"]["line_9_total_income"] = 167000
+        result["schedule_1_other_income"] = {
+            "schedule_c_excluded_from_remaining": True,
+            "schedule_1_line_3_business_income": net, "total": net,
+        }
+    else:
+        result["form_1040"]["line_11_agi"] += net
+    write_secure(path, json.dumps(result))
+
+    assert sc._main(["--workspace", str(ws), "--result", str(path), "--year", "2026",
+                     "ira_distribution=30000"]) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "Schedule C" in output.err and "Run /tax-compute" in output.err
+    assert not (ws / "scenarios").exists()
+
+
+@pytest.mark.parametrize("net", [80000, -40000])
+def test_line_8_can_include_schedule_c_and_offsetting_income(net):
+    result = {
+        "form_1040": {"line_8_schedule1_other": 0},
+        "schedule_c": {"line_31_net": net},
+        "schedule_1_other_income": {
+            "schedule_c_excluded_from_remaining": True,
+            "remaining_income": -net - 1000, "schedule_1_line_3_business_income": net,
+            "total": -1000,
+        },
+        "schedule_1_government_benefits": {
+            "other_income": -1000, "schedule1_line_7": 1000, "total": 0,
+        },
+    }
+    inputs = sc.extract_baseline_inputs(result)
+    assert inputs["other_income"] == -net
+    assert inputs["self_employment_net"] == net
+
+
+@pytest.mark.parametrize("net, benefits, line_8", [
+    (39999.99999999999, {}, 40000),
+    (40000.004, {}, 40000),
+    (40000, {"total": None}, 40000),
+    (40000, {"other_income": 40000.004, "total": 41000}, 41000.004),
+])
+def test_schedule_c_workpapers_agree_to_the_cent(net, benefits, line_8):
+    result = _schedule_c_result(net, benefits, line_8)
+    assert sc.extract_baseline_inputs(result)["self_employment_net"] == net
+
+
+@pytest.mark.parametrize("net, other_income, line_8", [
+    (40000.01, 40000, 41000),
+    (40000, 40000.01, 41000),
+    (40000, 40000, 41000.01),
+])
+def test_schedule_c_rejects_one_cent_mismatch(net, other_income, line_8):
+    result = _schedule_c_result(net, {"other_income": other_income, "total": 41000}, line_8)
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(result)
+
+
+def _schedule_c_result(net, benefits, line_8):
+    return {
+        "form_1040": {"line_8_schedule1_other": line_8},
+        "schedule_c": {"line_31_net": net},
+        "schedule_1_other_income": {
+            "schedule_c_excluded_from_remaining": True,
+            "schedule_1_line_3_business_income": 40000,
+            "total": 40000,
+        },
+        "schedule_1_government_benefits": benefits,
+    }

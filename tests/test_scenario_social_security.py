@@ -111,6 +111,10 @@ def test_se_half_deduction_reprices_the_social_security_worksheet():
     result = baseline()
     half = compute_se_tax(40000, ss_wage_base=100000)["deductible_half"]
     result["schedule_c"] = {"line_31_net": 40000}
+    result["schedule_1_other_income"] = {
+        "schedule_c_excluded_from_remaining": True,
+        "schedule_1_line_3_business_income": 40000, "total": 40000,
+    }
     result["form_1040"].update(line_4b_taxable_ira=0, line_8_schedule1_other=40000,
                                line_10_adjustments=half)
     worksheet = result["social_security_worksheet"]["inputs"]
