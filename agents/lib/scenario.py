@@ -50,6 +50,7 @@ from agents.lib.tax_computations import (  # noqa: E402
 )
 from agents.lib.tax_computations.federal import salt  # noqa: E402
 from agents.lib.tax_computations.state.planning import price_state_points  # noqa: E402
+from agents.lib.tie_out import ca_values_agree  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
     WorkspaceError,
     add_workspace_argument,
@@ -66,6 +67,9 @@ class ScenarioError(Exception):
 # taxable ordinary income, modeled as an IRA distribution.
 DELTA_ALIASES = {"roth_conversion": "ira_distribution"}
 DELTA_KEYS = set(SCENARIO_INPUT_KEYS) | set(DELTA_ALIASES)
+
+# Earlier anchors may carry Schedule C in both self_employment_net and other_income.
+SCENARIO_INCOME_VERSION = 1
 
 
 @dataclass(frozen=True)
@@ -204,6 +208,30 @@ def _deducted_se_tips(result: dict, se_net: float) -> float:
     return round(deducted, 2)
 
 
+def _verify_schedule_c_in_line_8(result: dict, se_net: float, line_8: float | None) -> None:
+    # AGI can reconcile even if the same income was omitted from both lines 8
+    # and 11. The builder's Schedule 1 workpaper records the business component.
+    error = ("Cannot verify that Form 1040 line 8 includes Schedule C line 31. "
+             "Run /tax-compute before modeling this return.")
+    other = result.get("schedule_1_other_income")
+    if (not isinstance(other, dict)
+            or other.get("schedule_c_excluded_from_remaining") is not True
+            or not ca_values_agree(other.get("schedule_1_line_3_business_income"), se_net)):
+        raise ScenarioError(error)
+
+    total = _known_amount(other.get("total"))
+    benefits = result.get("schedule_1_government_benefits")
+    if isinstance(benefits, dict) and (benefits.get("computed_tax_year") is not None
+                                      or benefits.get("other_income") is not None
+                                      or benefits.get("total")):
+        # When that workpaper is active, it adds benefits to the first total.
+        if total is None or not ca_values_agree(benefits.get("other_income"), total):
+            raise ScenarioError(error)
+        total = _known_amount(benefits.get("total"))
+    if total is None or not ca_values_agree(line_8, total):
+        raise ScenarioError(error)
+
+
 def extract_baseline_inputs(result: dict) -> dict:
     """Map a computed result.json into the normalized income input set."""
     f = result.get("form_1040", {}) or {}
@@ -232,6 +260,9 @@ def extract_baseline_inputs(result: dict) -> dict:
     sc = result.get("schedule_c")
     if isinstance(sc, dict):
         se_net = _num(sc.get("line_31_net"), "self_employment_net")
+    raw_line_8 = f.get("line_8_schedule1_other")
+    if se_net != 0:
+        _verify_schedule_c_in_line_8(result, se_net, _known_amount(raw_line_8))
     inputs: dict = {
         "wages": wages,
         "taxable_interest": _num(f.get("line_2b_taxable_interest"), "taxable_interest"),
@@ -242,11 +273,11 @@ def extract_baseline_inputs(result: dict) -> dict:
             _num(f.get("line_4b_taxable_ira"), "line_4b_taxable_ira")
             + _num(f.get("line_5b_taxable_pensions"), "line_5b_taxable_pensions"), 2),
         "self_employment_net": se_net,
-        # other_income is the ordinary catch-all: Schedule 1 + net short-term gain +
+        # other_income is the ordinary catch-all: Schedule 1 excluding Schedule C + net short-term gain +
         # taxable Social Security (line 6b). The keystone replaces its baseline
         # taxable portion with the repriced amount from the recorded worksheet.
         "other_income": round(
-            _num(f.get("line_8_schedule1_other"), "other_income") + ordinary_short
+            _num(raw_line_8, "other_income") - se_net + ordinary_short
             + _num(f.get("line_6b_taxable_ss"), "taxable_ss"), 2),
         # OBBBA below-AGI deductions the keystone subtracts before QBI so
         # marginal deltas are priced from the correct taxable-income position
@@ -511,15 +542,21 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     base = resolve_base(result, base_scenario, year, filing_status)
     if base["anchor"] is not None:
         _require_the_same_deduction(base["anchor"], rate_kwargs["deduction"])
+        version = base["anchor"].get("income_version")
+        if type(version) is not int or version != SCENARIO_INCOME_VERSION:
+            raise ScenarioError(
+                "--base scenario uses an incompatible income calculation. "
+                "Re-run it from result.json, then stack on the new file.")
     base_inputs = base["inputs"]
+    original_inputs = base_inputs if base_scenario is None else extract_baseline_inputs(result)
     if base_inputs.get("social_security") is not None:
         read_tax_year(result, year)
-    if base_scenario is not None and base_inputs.get("social_security") != extract_baseline_inputs(result).get("social_security"):
+    if base_scenario is not None and base_inputs.get("social_security") != original_inputs.get("social_security"):
         raise ScenarioError("The base scenario used different or missing Social Security evidence; "
                             "re-run it from result.json before stacking")
     if (base_scenario is not None
             and base_inputs.get("schedule_1a_se_tips", 0)
-            != extract_baseline_inputs(result)["schedule_1a_se_tips"]):
+            != original_inputs["schedule_1a_se_tips"]):
         raise ScenarioError("The base scenario used a different deducted SE-tip split; "
                             "re-run it from result.json before stacking")
 
@@ -534,8 +571,8 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     scen_out = compute_scenario(base_inputs, deltas, **rate_kwargs)
     # The keystone's AGI for the return itself: the frame every held-deduction
     # check is measured in, which a stacked base has already moved away from.
-    return_agi = compute_scenario(
-        extract_baseline_inputs(result), {}, **rate_kwargs)["agi"]
+    original_out = base_out if base_scenario is None else compute_scenario(original_inputs, {}, **rate_kwargs)
+    return_agi = original_out["agi"]
     priced = [base_out["agi"], scen_out["agi"]]
     # AA23: Schedule A re-priced at each AGI where the return recorded what a
     # re-run needs. AGI does not depend on the deduction, so each side is
@@ -553,6 +590,7 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
         line24 = _num(_get(result.get("form_1040", {}) or {}, "line_24_total_tax"), "line_24")
         anchor = {"line_24": round(line24, 2),
                   "baseline_recompute_total": base_out["total_federal_tax"],
+                  "income_version": SCENARIO_INCOME_VERSION,
                   "deduction": rate_kwargs["deduction"],
                   "schedule_a_repriced": repriced}
     else:
@@ -597,8 +635,6 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     applied = list(base["applied_deltas"]) + [
         {"key": k, "amount": v} for k, v in deltas.items()
     ]
-    original_inputs = extract_baseline_inputs(result)
-    original_out = compute_scenario(original_inputs, {}, **rate_kwargs)
     state_effect = price_state_points(
         result, tax_law, year, filing_status, original_inputs, original_out,
         [(base_inputs, base_out), (resolved_inputs, scen_out)], profile=profile)
