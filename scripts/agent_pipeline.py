@@ -431,20 +431,29 @@ def _readings(codex: bool = True) -> tuple[Reading | None, Reading | None]:
             read_claude(_claude_snapshot()))
 
 
+def _refuse_rewritten_history() -> None:
+    """Grafts or a shallow boundary, asked twice: as this shell's git sees the
+    repository, and as the clone's fetch does, its variables stripped.
+    GIT_GRAFT_FILE or GIT_SHALLOW_FILE can hide a file on disk from the first that
+    the second still meets, or point the first at one the second never reads."""
+    source = ["--git-dir", str(_source_git_dir())]
+    for ask in (_git, lambda *a: _clone_git(Path.cwd(), *source, *a)):
+        # A regular file: GIT_GRAFT_FILE=/dev/null is grafts turned off.
+        grafts = Path(ask("rev-parse", "--git-path", "info/grafts").strip()).is_file()
+        shallow = ask("rev-parse", "--is-shallow-repository").strip() == "true"
+        if grafts or shallow:
+            what = "grafts" if grafts else "a shallow boundary"
+            raise ValueError(f"this repository's history is rewritten by {what}; "
+                             "review by hand")
+
+
 def _tier(base: str, head: str = "HEAD") -> tuple[int, list[str]]:
     """The tier of the real objects, the ones the review clone fetches and Codex
     reviews: a replace ref, a graft or a shallow boundary in this repository would
     classify another diff, and a tier-2 change could pass as tier 1."""
     raw = _git("--no-replace-objects", "diff", "--raw", "-M", "--no-abbrev", "--no-relative",
                "--ignore-submodules=none", f"{base}...{head}")
-    # A regular file: GIT_GRAFT_FILE=/dev/null is grafts turned off. Shallow as git
-    # itself sees it, GIT_SHALLOW_FILE included.
-    grafts = Path(_git("rev-parse", "--git-path", "info/grafts").strip()).is_file()
-    shallow = _git("rev-parse", "--is-shallow-repository").strip() == "true"
-    if grafts or shallow:
-        what = "grafts" if grafts else "a shallow boundary"
-        raise ValueError(f"this repository's history is rewritten by {what}; "
-                         "review by hand")
+    _refuse_rewritten_history()
     return classify(parse_raw(raw))
 
 

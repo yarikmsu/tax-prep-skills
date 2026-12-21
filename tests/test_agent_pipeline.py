@@ -607,6 +607,7 @@ class TestReviewRoundFiveFindings:
     def test_the_diff_is_classified_from_the_repository_root(self, monkeypatch):
         calls = []
         monkeypatch.setattr(ap, "_git", lambda *a: calls.append(a) or raw("M", "docs/roadmap/BACKLOG.md"))
+        monkeypatch.setattr(ap, "_refuse_rewritten_history", lambda: None)
         ap._tier("base", "head")
         assert "--no-relative" in calls[0]
 
@@ -742,6 +743,7 @@ class TestReviewRoundEightFindings:
     def test_submodule_changes_are_never_hidden_from_the_tier(self, monkeypatch):
         calls = []
         monkeypatch.setattr(ap, "_git", lambda *a: calls.append(a) or raw("M", "docs/roadmap/BACKLOG.md"))
+        monkeypatch.setattr(ap, "_refuse_rewritten_history", lambda: None)
         ap._tier("base", "head")
         assert "--ignore-submodules=none" in calls[0]
 
@@ -1450,6 +1452,26 @@ class TestStep2aRoundTenFindings:
         with pytest.raises(ValueError, match=var):
             with ap._snapshot(base, base):
                 pass
+
+
+class TestStep2aRoundElevenFindings:
+    """Codex round 11 on step 2a's own PR (2026-12-21)."""
+
+    @pytest.mark.parametrize("var, on_disk, what", [
+        ("GIT_GRAFT_FILE", "info/grafts", "grafts"),
+        ("GIT_SHALLOW_FILE", "shallow", "shallow"),
+    ])
+    def test_history_hidden_from_the_caller_is_seen_as_the_fetch_sees_it(
+            self, tmp_path, monkeypatch, var, on_disk, what):
+        """The fetch strips these variables, so it meets the file on disk that they
+        hid from the caller's git."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"docs__roadmap__BACKLOG.md": "1\n"})
+        head = commit("head", **{"docs__roadmap__BACKLOG.md": "2\n"})
+        (Path.cwd() / ".git" / on_disk).write_text(f"{base}\n")
+        monkeypatch.setenv(var, str(tmp_path / "elsewhere"))
+        with pytest.raises(ValueError, match=what):
+            ap._tier(base, head)
 
 
 class TestThirdFinalRoundFindings:
