@@ -191,8 +191,10 @@ one run each rule out a bad choice; they do not rank close ones.
   developer tools, the snapshot and the repository's `.git`, with no network and no
   writes, through a Codex permission profile. The home folder, `/Volumes` and the
   temp folders are unreadable, so a return kept anywhere on the disk is too. Before
-  each review, at no usage cost, Codex must start under the list and a canary file
-  outside it must be refused, or `review` stops; on another OS it stops too. An outer macOS sandbox cannot do this: macOS will not apply Codex's own
+  each review, at no usage cost, Codex must start under the list, read a file in the
+  snapshot, and be REFUSED canaries in the home and temp folders and the `/Volumes`
+  listing (a failure for any other reason is no proof), or `review` stops; on another
+  OS it stops too. An outer macOS sandbox cannot do this: macOS will not apply Codex's own
   sandbox inside one that denies anything. What the list does not cover is Codex
   itself, which reads its own config and the diff outside the sandbox.
 - The reviewer's tools are turned off by name, and only the ones Codex reports. The

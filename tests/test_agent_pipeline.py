@@ -499,24 +499,44 @@ class TestTheReadAllowlist:
         table = next(f for f in flags if ".filesystem=" in f)
         assert '"/s\\"=\\"write"="read"' in table
 
-    def test_a_canary_that_is_read_stops_the_review(self, tmp_path, monkeypatch):
+    def _sandbox(self, tmp_path, monkeypatch, *, inside="gitdir: x", canary=None):
+        """A fake codex: starts, reads the snapshot's .git as `inside`, and answers
+        every canary with `canary` (default: refused by the sandbox)."""
         monkeypatch.setattr(ap.sys, "platform", "darwin")
         monkeypatch.setattr(ap, "_git", lambda *a: str(tmp_path) + "\n")
         monkeypatch.setattr(ap, "_tools", lambda: [])
-        leaked = ap.subprocess.CompletedProcess([], 0, "must stay unread", "")
-        monkeypatch.setattr(ap.subprocess, "run", lambda *a, **k: leaked)  # starts, leaks
+        calls = []
+
+        def run(argv, **kw):
+            calls.append(argv)
+            if "prompt-input" in argv:
+                return ap.subprocess.CompletedProcess(argv, 0, "", "")
+            if argv[-1].endswith(".git"):
+                return ap.subprocess.CompletedProcess(argv, 0 if inside else 1, inside, "")
+            return canary or ap.subprocess.CompletedProcess(argv, 1, "", ap.DENIED)
+        monkeypatch.setattr(ap.subprocess, "run", run)
+        return calls
+
+    def test_refused_canaries_let_it_run(self, tmp_path, monkeypatch):
+        calls = self._sandbox(tmp_path, monkeypatch)
+        assert f"default_permissions={ap.PROFILE}" in ap._boundary(tmp_path)
+        probed = [c[-1] for c in calls if c[-2] in ("cat", "ls")]
+        assert any(p.startswith(str(Path.home())) for p in probed)  # where a return sits
+        assert any(p.startswith(ap.tempfile.gettempdir()) for p in probed)
+
+    @pytest.mark.parametrize("canary", [
+        ap.subprocess.CompletedProcess([], 0, "must stay unread", ""),   # read
+        ap.subprocess.CompletedProcess([], 2, "", "error: unknown flag"),  # failed, not refused
+    ])
+    def test_a_canary_not_refused_by_the_sandbox_stops(self, tmp_path, monkeypatch, canary):
+        self._sandbox(tmp_path, monkeypatch, canary=canary)
         with pytest.raises(ValueError, match="did not hold"):
             ap._boundary(tmp_path)
 
-    def test_a_canary_that_is_refused_lets_it_run(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(ap.sys, "platform", "darwin")
-        monkeypatch.setattr(ap, "_git", lambda *a: str(tmp_path) + "\n")
-        monkeypatch.setattr(ap, "_tools", lambda: [])
-        def run(argv, **kw):
-            code = 0 if "prompt-input" in argv else 1
-            return ap.subprocess.CompletedProcess(argv, code, "", "Operation not permitted")
-        monkeypatch.setattr(ap.subprocess, "run", run)
-        assert f"default_permissions={ap.PROFILE}" in ap._boundary(tmp_path)
+    def test_a_sandbox_that_refuses_everything_is_no_boundary(self, tmp_path, monkeypatch):
+        self._sandbox(tmp_path, monkeypatch, inside="")
+        with pytest.raises(ValueError, match="cannot read the snapshot"):
+            ap._boundary(tmp_path)
 
     def test_a_codex_that_cannot_start_under_it_stops_before_the_review(self, tmp_path,
                                                                         monkeypatch):

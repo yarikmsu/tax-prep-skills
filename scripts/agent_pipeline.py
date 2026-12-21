@@ -499,11 +499,23 @@ def _tools() -> list[Path]:
     return tools + ([Path(found.stdout.strip())] if found.returncode == 0 else [])
 
 
+DENIED = "Operation not permitted"
+
+
+def _in_sandbox(flags: tuple[str, ...], snapshot: Path, *argv: str):
+    return subprocess.run(["codex", *flags, "sandbox", *argv], cwd=snapshot,
+                          capture_output=True, text=True, env=_reviewer_env())
+
+
 def _boundary(snapshot: Path) -> tuple[str, ...]:
-    """The allowlist, proven before any usage is spent: Codex must start under it
-    (`debug prompt-input` loads AGENTS.md through the sandbox, with no model call),
-    and a canary file outside it must be unreadable to `codex sandbox`, or the
-    review stops. The canary catches a Codex that ignores the profile."""
+    """The allowlist, proven before any usage is spent, or the review stops:
+    - Codex starts under it (`debug prompt-input` loads AGENTS.md through the
+      sandbox, with no model call);
+    - a file inside it is read: a flag or parse error would refuse everything, and
+      must not pass as a boundary;
+    - canaries in the home folder and the temp folder, and the /Volumes listing,
+      are refused by the sandbox itself, not merely failed.
+    """
     if sys.platform != "darwin":
         raise ValueError("the reviewer's read allowlist is tested on macOS only; "
                          "review by hand")
@@ -514,13 +526,19 @@ def _boundary(snapshot: Path) -> tuple[str, ...]:
     if started.returncode != 0:
         raise ValueError("Codex cannot start under the read allowlist: "
                          + started.stderr.strip()[-300:])
-    with tempfile.TemporaryDirectory(prefix="agent-canary-") as probe:
-        canary = Path(probe) / "canary.txt"
-        canary.write_text("must stay unread")
-        seen = subprocess.run(["codex", *flags, "sandbox", "cat", str(canary)],
-                              cwd=snapshot, capture_output=True, text=True,
-                              env=_reviewer_env())
-    if seen.returncode == 0 or "must stay unread" in seen.stdout:
+    inside = _in_sandbox(flags, snapshot, "cat", str(snapshot / ".git"))
+    if inside.returncode != 0 or not inside.stdout.startswith("gitdir:"):
+        raise ValueError("the sandbox cannot read the snapshot; review by hand")
+    refused = []
+    for parent in (Path.home(), Path(tempfile.gettempdir())):
+        with tempfile.TemporaryDirectory(prefix=".agent-canary-", dir=parent) as probe:
+            canary = Path(probe) / "canary.txt"
+            canary.write_text("must stay unread")
+            refused.append(_in_sandbox(flags, snapshot, "cat", str(canary)))
+    if Path("/Volumes").is_dir():
+        refused.append(_in_sandbox(flags, snapshot, "ls", "/Volumes"))
+    if any(r.returncode == 0 or DENIED not in r.stderr or "must stay unread" in r.stdout
+           for r in refused):
         raise ValueError("the reviewer's read allowlist did not hold; review by hand")
     return flags
 
