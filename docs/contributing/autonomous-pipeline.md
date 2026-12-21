@@ -102,7 +102,8 @@ clone is fetched by those two ids, so it holds only what they reach: the base's
 history, already published on `main`, and the range the PII gate scans commit by
 commit. It is made with hooks off, no git template, no global or system git config
 and none of git's repository variables (`GIT_DIR` and its kin), and removed
-afterwards. The shared `.git` is not readable to it: it keeps the objects of every PR,
+afterwards; the PII scanner and Codex run under the same git settings, so all three
+read one history and one diff. The shared `.git` is not readable to it: it keeps the objects of every PR,
 refused ones included. `.agents/` is left off the clone's disk, since Codex loads a
 checkout's `.agents/skills` as skills and no setting stops that; the files stay in the
 reviewed diff. Before any usage is spent, the review stops if the prompt Codex built

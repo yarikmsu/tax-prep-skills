@@ -1418,6 +1418,24 @@ class TestStep2aRoundEightFindings:
         assert ap.main(["review", "--claude"]) == ap.EXIT_CLAUDE
 
 
+class TestStep2aRoundNineFindings:
+    """Codex round 9 on step 2a's own PR (2026-12-21)."""
+
+    def test_the_scanner_reads_no_global_config(self, tmp_path, monkeypatch):
+        """diff.ignoreSubmodules=all in a global config would drop gitlinks from the
+        scanner's path list while the reviewer, reading no global config, sees them."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        scanner = ('#!/bin/bash\n'
+                   '[ -z "$(git config --get diff.ignoreSubmodules)" ] || exit 1\n')
+        base = commit("base", **{"scripts__pre-commit-pii-scan.sh": scanner})
+        head = commit("head", **{"code.py": "1\n"})
+        global_config = tmp_path / "global-gitconfig"
+        global_config.write_text("[diff]\n\tignoreSubmodules = all\n")
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(global_config))
+        with ap._snapshot(base, head) as clone:
+            ap._pii_gate(base, head, clone)
+
+
 class TestThirdFinalRoundFindings:
     """The astra-high final round on 9bf38b68 (2026-12-21)."""
 

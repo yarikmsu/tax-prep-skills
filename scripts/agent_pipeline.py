@@ -496,12 +496,18 @@ def _git_env() -> dict:
     return {k: v for k, v in os.environ.items() if k not in local}
 
 
+def _isolated_env() -> dict:
+    """What every process that reads the review clone runs with: no repository
+    variables and no global or system git config. The clone's git, the PII scanner
+    and the reviewer then see one history and one diff; a global setting could
+    fetch objects outside the pinned commits (fetch.bundleURI) or hide paths from
+    the scanner alone (diff.ignoreSubmodules)."""
+    return {**_git_env(), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+
+
 def _clone_git(path: Path, *args: str) -> str:
-    """git in the review clone, reading no global or system config: a setting there
-    (fetch.bundleURI, say) could bring objects outside the pinned commits."""
-    env = {**_git_env(), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
     return subprocess.run(["git", "-C", str(path), *args], check=True,
-                          capture_output=True, text=True, env=env).stdout
+                          capture_output=True, text=True, env=_isolated_env()).stdout
 
 
 def _source_git_dir() -> Path:
@@ -816,10 +822,8 @@ def _boundary(snapshot: Path, review_flags: tuple[str, ...] = ()) -> tuple[str, 
 
 
 def _reviewer_env() -> dict:
-    """The reviewer's environment, without the path to a taxpayer workspace. git
-    reads no global config: the allowlist leaves the home folder unreadable."""
-    env = {k: v for k, v in _git_env().items() if k != "TAX_WORKSPACE"}
-    return {**env, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+    """The reviewer's environment, without the path to a taxpayer workspace."""
+    return {k: v for k, v in _isolated_env().items() if k != "TAX_WORKSPACE"}
 
 
 def _allowlist_blob(rev: str, repo: Path) -> str:
@@ -854,7 +858,7 @@ def _pii_gate(base: str, head: str, checkout: Path) -> None:
         gate = Path(tmp) / "pii-scan.sh"
         gate.write_text(script, encoding="utf-8")
         scanned = subprocess.run(["bash", str(gate), f"{base}...{head}"], cwd=checkout,
-                                 capture_output=True, text=True, env=_git_env())
+                                 capture_output=True, text=True, env=_isolated_env())
     if scanned.returncode != 0:
         raise ValueError("the PII gate refused the range; run "
                          "scripts/pre-commit-pii-scan.sh on it to see why")
