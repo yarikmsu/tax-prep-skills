@@ -3015,3 +3015,83 @@ def test_loss_worksheet_before_taxable_income_floor(tmp_path, wages, short, long
     carry.update(short_term=short + 1, long_term=long - 1)
     path.write_text(json.dumps(result))
     assert RB._main(args + ["--check"]) == 2
+
+
+def _loss_ws(tmp_path, line_7, nets, *, status="MFJ", name="ws"):
+    law = _law()
+    federal = law["federal"]
+    # The MFJ figures stand in for MFS: only the loss limit is under test.
+    federal["filing_statuses"]["mfs"] = federal["filing_statuses"]["mfj"]
+    for limit in federal["capital_gains_rates"].values():
+        limit["mfs"] = limit["mfj"]
+    ws = _workspace(tmp_path, {"line_7_capital_gain": line_7, "line_12_standard_deduction": 10000},
+                    schedule_d=nets, records=[{"wages": 50000}], law=law, name=name)
+    result = json.loads((ws / "result.json").read_text())
+    result["meta"]["filing_status"] = status
+    (ws / "result.json").write_text(json.dumps(result))
+    (ws / "taxpayer_profile.json").write_text(json.dumps({"filing_status": status, "tax_year": 2026}))
+    return ws
+
+
+def _edit_schedule_d(ws, **fields):
+    path = ws / "result.json"
+    result = json.loads(path.read_text())
+    result["schedule_d"].update(fields)
+    path.write_text(json.dumps(result))
+    return path
+
+
+def test_the_builder_holds_an_mfs_loss_to_the_mfs_limit(tmp_path, capsys):
+    # §1211(b): nets -2,000 / -7,000 = -9,000; the MFS limit is $1,500, not
+    # the $3,000 every other status takes. Resolved by the builder from the
+    # meta and profile status, not passed in by the test.
+    ws = _loss_ws(tmp_path, -3000, (-2000, -7000), status="MFS", name="mfj_limit")
+    assert RB._main(["--workspace", str(ws)]) == 2
+    assert "filing-status-limited loss" in capsys.readouterr().err
+    ws = _loss_ws(tmp_path, -1500, (-2000, -7000), status="MFS", name="mfs_limit")
+    assert RB._main(["--workspace", str(ws)]) == 0
+    schedule = json.loads((ws / "result.json").read_text())["schedule_d"]
+    assert schedule["line_21_loss"] == -1500
+    # Carryover worksheet, taxable income positive: line 4 = 1,500 absorbs
+    # short-term first, 2,000 - 1,500 = 500; nothing reaches long-term, 7,000.
+    assert schedule["loss_carryforward_to_next_year"] == {"short_term": 500, "long_term": 7000}
+
+
+@pytest.mark.parametrize("line_21", [None, -2999, -9000])
+def test_check_refuses_a_wrong_line_21_beside_a_matching_carryover(tmp_path, capsys, line_21):
+    # Nets -9,000, MFJ: line 21 is the $3,000 limited loss. The carryover
+    # (2,000 - 3,000 → 0; 7,000 - 1,000 → 6,000) is left as built.
+    ws = _loss_ws(tmp_path, -3000, (-2000, -7000))
+    args = ["--workspace", str(ws)]
+    assert RB._main(args) == 0
+    schedule = json.loads((ws / "result.json").read_text())["schedule_d"]
+    assert schedule["loss_carryforward_to_next_year"] == {"short_term": 0, "long_term": 6000}
+    _edit_schedule_d(ws, line_21_loss=line_21)
+    assert RB._main(args + ["--check"]) == 2
+    assert "Schedule D loss or carryover disagrees" in capsys.readouterr().err
+
+
+def test_a_gain_year_clears_a_stale_carryover(tmp_path, capsys):
+    # Nets 0 / +500: a gain, so no line 21 and nothing carries forward. A
+    # 4,000 long-term block left by an earlier loss build would roll into
+    # next year as a phantom loss.
+    ws = _loss_ws(tmp_path, 500, (0, 500))
+    args = ["--workspace", str(ws)]
+    stale = {"short_term": 0, "long_term": 4000}
+    _edit_schedule_d(ws, loss_carryforward_to_next_year=stale)
+    assert RB._main(args + ["--check"]) == 2
+    assert "Schedule D loss or carryover disagrees" in capsys.readouterr().err
+    assert RB._main(args) == 0
+    schedule = json.loads((ws / "result.json").read_text())["schedule_d"]
+    assert schedule["loss_carryforward_to_next_year"] == {"short_term": 0, "long_term": 0}
+    assert schedule["line_21_loss"] is None
+    assert RB._main(args + ["--check"]) == 0
+
+
+def test_a_line_16_that_disagrees_with_the_nets_refuses(tmp_path, capsys):
+    # Line 16 = line 7 + line 15 = 0 + 500; a recorded 9,999 is read by
+    # rollover and the planners, so it is refused rather than trusted.
+    ws = _loss_ws(tmp_path, 500, (0, 500))
+    _edit_schedule_d(ws, line_16_combined=9999)
+    assert RB._main(["--workspace", str(ws)]) == 2
+    assert "Schedule D line 16 disagrees with lines 7 and 15" in capsys.readouterr().err
