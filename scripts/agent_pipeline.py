@@ -794,6 +794,19 @@ def _review_argv(base: str, verdict: dict, flags: tuple[str, ...]) -> list[str]:
             "-c", f"model_reasoning_effort={verdict['effort']}", *flags]
 
 
+def _write_record(out: Path, base: str, head: str, verdict: dict, started: float) -> Path:
+    """What a finished Codex review covered, by full commit ids, beside its findings:
+    the merge gate reads it to find the final round that covers a PR's head. Written
+    only once Codex has exited 0, so a failed run never counts as a round."""
+    record = out.with_suffix(".json")
+    row = {"base": base, "head": head, "kind": verdict["kind"], "model": verdict["model"],
+           "effort": verdict["effort"], "started": int(started), "findings": out.name}
+    fd = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(row, fh)
+    return record
+
+
 def _run_codex_review(base: str, head: str, verdict: dict, state: Path) -> Path:
     """Review the pinned commits in a snapshot. Findings (stdout) go to the .txt the
     session reads, the transcript to a .log beside it."""
@@ -812,6 +825,7 @@ def _run_codex_review(base: str, head: str, verdict: dict, state: Path) -> Path:
             subprocess.run(_review_argv(base, verdict, flags),
                            cwd=checkout, stdin=subprocess.DEVNULL, stdout=fh, stderr=log,
                            check=True, env=_reviewer_env())
+        _write_record(out, base, head, verdict, start)
     after = read_codex(_codex_sessions(), since=start)
     _record_cost(state / "costs.jsonl", verdict["kind"], before, after, since=start)
     return out

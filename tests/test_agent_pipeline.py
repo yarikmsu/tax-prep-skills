@@ -1092,6 +1092,39 @@ class TestNoProjectSkills:
         ap._no_project_skills(snap, prompt())
 
 
+class TestReviewRecord:
+    """AA159 step 2a: the merge gate (2b) must know which commit a final round
+    covered, by full id: the findings file is named by its first 12 characters."""
+
+    def _run(self, tmp_path, monkeypatch, codex):
+        monkeypatch.setattr(ap, "read_codex", lambda *a, **k: None)
+        monkeypatch.setattr(ap, "_snapshot", lambda base, head: nullcontext(tmp_path))
+        monkeypatch.setattr(ap, "_gate", lambda *a: None)
+        monkeypatch.setattr(ap, "_review_flags", lambda checkout: ())
+        monkeypatch.setattr(ap, "_boundary", lambda checkout, flags=(): ())
+        monkeypatch.setattr(ap.subprocess, "run", codex)
+        return ap._run_codex_review("b" * 40, "h" * 40, {
+            "kind": "codex-final", "model": "gpt-6.3-astra", "effort": "high"}, tmp_path)
+
+    def test_a_finished_review_leaves_its_record(self, tmp_path, monkeypatch):
+        out = self._run(tmp_path, monkeypatch,
+                        lambda argv, **kw: ap.subprocess.CompletedProcess(argv, 0))
+        record = out.with_suffix(".json")
+        assert json.loads(record.read_text()) == {
+            "base": "b" * 40, "head": "h" * 40, "kind": "codex-final",
+            "model": "gpt-6.3-astra", "effort": "high",
+            "started": json.loads(record.read_text())["started"], "findings": out.name}
+        assert abs(json.loads(record.read_text())["started"] - time.time()) < 60
+        assert record.stat().st_mode & 0o777 == 0o600
+
+    def test_a_failed_review_leaves_no_record(self, tmp_path, monkeypatch):
+        def failed(argv, **kw):
+            raise ap.subprocess.CalledProcessError(1, argv)
+        with pytest.raises(ap.subprocess.CalledProcessError):
+            self._run(tmp_path, monkeypatch, failed)
+        assert not list((tmp_path / "reviews").glob("*.json"))
+
+
 class TestThirdFinalRoundFindings:
     """The astra-high final round on 9bf38b68 (2026-12-21)."""
 
