@@ -355,6 +355,7 @@ class TestReviewRoundOneFindings:
         assert ap.read_codex(tmp_path).five_hour.used == 88
 
     def test_each_review_gets_its_own_artifact(self, tmp_path):
+        (tmp_path / "reviews").mkdir()
         first = ap._artifact(tmp_path, "abc", "codex-round", 1_800_000_000.0)
         second = ap._artifact(tmp_path, "abc", "codex-round", 1_800_000_001.0)
         assert first != second and first.suffix == ".txt"
@@ -1169,6 +1170,47 @@ class TestClaudeFirst:
 
     def test_without_the_flag_a_free_codex_still_reviews(self):
         assert decide()["action"] == "codex"
+
+
+class TestStep2aRoundOneFindings:
+    """Codex round 1 on step 2a's own PR (2026-12-21)."""
+
+    def test_a_git_dir_in_the_environment_cannot_redirect_the_clone(self, tmp_path,
+                                                                     monkeypatch):
+        """`git -C` does not override GIT_DIR: the clone's setup would write
+        core.hooksPath=/dev/null into the SOURCE repository, turning off its hooks."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        source = Path.cwd() / ".git"
+        monkeypatch.setenv("GIT_DIR", str(source))
+        monkeypatch.setenv("GIT_INDEX_FILE", str(source / "index"))
+        with ap._snapshot(base, base) as clone:
+            assert (clone / "code.py").exists()
+            assert "GIT_DIR" not in ap._reviewer_env()
+            assert "GIT_INDEX_FILE" not in ap._reviewer_env()
+        monkeypatch.delenv("GIT_DIR")
+        monkeypatch.delenv("GIT_INDEX_FILE")
+        hooks = ap.subprocess.run(["git", "config", "--get", "core.hooksPath"],
+                                  capture_output=True, text=True).stdout
+        assert hooks == "" and not (source / "info" / "sparse-checkout").exists()
+
+    def test_a_git_template_leaves_nothing_in_the_clone(self, tmp_path, monkeypatch):
+        """Hooks off stops a template's hook RUNNING, not its files being copied
+        into the clone's .git, which the reviewer reads in full."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        (tmp_path / "template" / "info").mkdir(parents=True)
+        (tmp_path / "template" / "info" / "planted").write_text("owner's file\n")
+        monkeypatch.setenv("GIT_TEMPLATE_DIR", str(tmp_path / "template"))
+        with ap._snapshot(base, base) as clone:
+            assert not (clone / ".git" / "info" / "planted").exists()
+
+    def test_two_reviews_in_one_second_get_their_own_files(self, tmp_path):
+        (tmp_path / "reviews").mkdir()
+        first = ap._artifact(tmp_path, "abc", "codex-round", 1_800_000_000.0)
+        second = ap._artifact(tmp_path, "abc", "codex-round", 1_800_000_000.0)
+        assert first != second and first.exists() and second.exists()
+        assert first.suffix == ".txt" and first.stat().st_mode & 0o777 == 0o600
 
 
 class TestThirdFinalRoundFindings:

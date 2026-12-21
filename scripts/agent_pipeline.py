@@ -460,6 +460,31 @@ def _pin(base: str, head: str = "HEAD") -> tuple[str, str]:
             _git("rev-parse", "--verify", f"{head}^{{commit}}").strip())
 
 
+def _local_git_vars() -> frozenset[str]:
+    """git's own list of its repository-local variables; refused if it lacks GIT_DIR,
+    since then it is no list of them."""
+    names = frozenset(subprocess.run(["git", "rev-parse", "--local-env-vars"], check=True,
+                                     capture_output=True, text=True).stdout.split())
+    if "GIT_DIR" not in names:
+        raise ValueError("git rev-parse --local-env-vars did not list GIT_DIR")
+    return names
+
+
+LOCAL_GIT_VARS = _local_git_vars()
+
+
+def _git_env() -> dict:
+    """The environment without git's repository-local variables. `git -C` does not
+    override GIT_DIR and its kin: inherited, they would aim a clone's commands at the
+    SOURCE repository, writing its config and index."""
+    return {k: v for k, v in os.environ.items() if k not in LOCAL_GIT_VARS}
+
+
+def _clone_git(path: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(path), *args], check=True,
+                          capture_output=True, text=True, env=_git_env()).stdout
+
+
 def _source_git_dir() -> Path:
     return Path(_git("rev-parse", "--git-common-dir").strip()).resolve()
 
@@ -484,14 +509,16 @@ def _snapshot(base: str, head: str):
     """
     path = Path(tempfile.mkdtemp(prefix="agent-review-"))
     try:
-        clone = ("-C", str(path))
-        _git("init", "-q", str(path))
+        source = _source_git_dir()
+        # An empty template: a configured one would copy its files into the .git the
+        # reviewer reads in full.
+        _clone_git(path, "init", "-q", "--template=")
         # No hooks: a post-checkout hook would write untracked files into the copy.
-        _git(*clone, "config", "core.hooksPath", "/dev/null")
-        _git(*clone, "fetch", "-q", "--no-tags", "--no-write-fetch-head",
-             str(_source_git_dir()), base, head)
-        _git(*clone, "sparse-checkout", "set", "--no-cone", *SPARSE)
-        _git(*clone, "checkout", "-q", "--detach", head)
+        _clone_git(path, "config", "core.hooksPath", "/dev/null")
+        _clone_git(path, "fetch", "-q", "--no-tags", "--no-write-fetch-head",
+                   str(source), base, head)
+        _clone_git(path, "sparse-checkout", "set", "--no-cone", *SPARSE)
+        _clone_git(path, "checkout", "-q", "--detach", head)
         yield path
     finally:
         shutil.rmtree(path, ignore_errors=True)
@@ -536,9 +563,14 @@ def _measured(r: Reading | None, state: Path) -> Reading | None:
 
 
 def _artifact(state: Path, head: str, kind: str, now: float) -> Path:
-    """One file per review, so a second round on the same head keeps the first."""
+    """One file per review, so a second round on the same head keeps the first.
+    Created here, owner-only, under a name no other run has: two reviews started in
+    the same second would otherwise share findings, log and record."""
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now))
-    return state / "reviews" / f"{head}-{kind}-{stamp}.txt"
+    fd, name = tempfile.mkstemp(prefix=f"{head}-{kind}-{stamp}-", suffix=".txt",
+                                dir=state / "reviews")
+    os.close(fd)
+    return Path(name)
 
 
 def _mcp_servers(flags: tuple[str, ...], cwd: Path) -> list:
@@ -738,7 +770,7 @@ def _boundary(snapshot: Path, review_flags: tuple[str, ...] = ()) -> tuple[str, 
 def _reviewer_env() -> dict:
     """The reviewer's environment, without the path to a taxpayer workspace. git
     reads no global config: the allowlist leaves the home folder unreadable."""
-    env = {k: v for k, v in os.environ.items() if k != "TAX_WORKSPACE"}
+    env = {k: v for k, v in _git_env().items() if k != "TAX_WORKSPACE"}
     return {**env, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
@@ -772,7 +804,7 @@ def _pii_gate(base: str, head: str, checkout: Path) -> None:
         gate = Path(tmp) / "pii-scan.sh"
         gate.write_text(script, encoding="utf-8")
         scanned = subprocess.run(["bash", str(gate), f"{base}...{head}"], cwd=checkout,
-                                 capture_output=True, text=True)
+                                 capture_output=True, text=True, env=_git_env())
     if scanned.returncode != 0:
         raise ValueError("the PII gate refused the range; run "
                          "scripts/pre-commit-pii-scan.sh on it to see why")
@@ -819,8 +851,8 @@ def _run_codex_review(base: str, head: str, verdict: dict, state: Path) -> Path:
     """Review the pinned commits in a snapshot. Findings (stdout) go to the .txt the
     session reads, the transcript to a .log beside it."""
     before, start = read_codex(_codex_sessions()), time.time()
+    (state / "reviews").mkdir(mode=0o700, exist_ok=True)
     out = _artifact(state, head[:12], verdict["kind"], start)
-    out.parent.mkdir(mode=0o700, exist_ok=True)
     with _snapshot(base, head) as checkout:
         _gate(base, head, checkout)
         review_flags = _review_flags(checkout)
