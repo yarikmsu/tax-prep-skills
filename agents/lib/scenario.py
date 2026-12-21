@@ -696,7 +696,7 @@ def _return_frame(result: dict, keystone_agi: float,
 def _held_deduction_may_move(result: dict, keystone_agi: float,
                              priced_agis: "list[float]",
                              deduction_at: "Callable[[float], float] | None",
-                             ) -> bool:
+                             *, floor_at_zero: bool = False) -> bool:
     """Whether a deduction the keystone holds at the return's can move anywhere
     a report prices: the shape both gates below share, each passing only
     `deduction_at`, the deduction at an AGI in the return's frame, or None
@@ -712,6 +712,10 @@ def _held_deduction_may_move(result: dict, keystone_agi: float,
     - an itemizer: wherever the deduction differs from the return's.
     """
     return_agi, in_play = _return_frame(result, keystone_agi, priced_agis)
+    if floor_at_zero:
+        # A deduction measured on max(0, AGI) sees no move that stays at or
+        # below zero, even where the return does not record enough to price it.
+        return_agi, in_play = max(0.0, return_agi), [max(0.0, a) for a in in_play]
     lower = any(a < return_agi for a in in_play)
     sched = result.get("schedule_a")
     if not isinstance(sched, dict):
@@ -782,7 +786,8 @@ def medical_floor_may_move(result: dict, keystone_agi: float,
         def medical_deduction(agi: float) -> float:
             return _medical_deductible(gross, agi)
         deduction_at = medical_deduction
-    return _held_deduction_may_move(result, keystone_agi, priced_agis, deduction_at)
+    return _held_deduction_may_move(result, keystone_agi, priced_agis, deduction_at,
+                                    floor_at_zero=True)
 
 
 def reprice_outcomes(result: dict, rate_kwargs: dict, keystone_agi: float,

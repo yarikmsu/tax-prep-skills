@@ -1213,6 +1213,19 @@ def test_a_zero_only_ladder_does_not_move_a_capped_charitable_deduction():
     assert report.medical_floor_may_move is False
 
 
+@pytest.mark.parametrize("max_amount, moves", [(20000, False), (80000, True)])
+def test_a_loss_year_medical_floor_holds_while_agi_stays_at_or_below_zero(max_amount, moves):
+    """The medical floor is 7.5% of max(0, AGI): at or below zero it is 0
+    whatever the unrecorded expenses, so a $20,000 conversion from -$60,000
+    cannot move it. An $80,000 one ends at +$20,000, where it can."""
+    result = _load("result.json")
+    result["form_1040"].update(line_8_schedule1_other=-260000, line_11_agi=-60000,
+                               line_2a_tax_exempt_interest=0)
+    result["schedule_a"] = {"use_itemized": True}
+    report = _build(max_amount=max_amount, step=max_amount, result=result)
+    assert report.medical_floor_may_move is moves
+
+
 def test_an_itemizer_with_recorded_inputs_is_repriced_per_rung():
     """AA23: each rung priced on Schedule A at its own AGI. Hand-computed,
     TY2026 MFJ at the fixture's AGI of $200,000: medical $30,000 over a 7.5%
