@@ -24,10 +24,10 @@ def schedule_c_net(result: dict, profile: dict) -> float | None:
     section = section or {}
     if not has_business_activity(section) and (profile.get("flags") or {}).get("has_self_employment") is not True:
         return None
-    return _tied_line_31(section)
+    return tied_line_31(section)
 
 
-def _tied_line_31(section: dict) -> float:
+def tied_line_31(section: dict) -> float:
     """Line 31 from the form's own arithmetic. The tie-out reaches line 1, so a
     typed line 31 of 0 beside a $40,000 line 1 passed every gate with no
     Schedule 1 income and no SE tax: AA129's symptom, through another line."""

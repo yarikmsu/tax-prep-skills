@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from agents.lib import scenario as sc
 from agents.lib.secure_fs import write_secure
 from agents.lib.tax_computations import compute_scenario
+from tests.test_return_builder import _tied_schedule_c
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "scenario"
 REPO = Path(__file__).resolve().parent.parent
@@ -1434,7 +1435,7 @@ def test_scenario_haircut_uses_provisional_qbi_and_keeps_its_anchor():
     profile = json.loads((FIX / "taxpayer_profile.json").read_text())
     law = json.loads((FIX / "tax_law_2026.json").read_text())
     law["federal"]["social_security"]["wage_base"] = 1000000
-    result["schedule_c"] = {"line_31_net": 80000}
+    result["schedule_c"] = _tied_schedule_c(80000)
     result["schedule_1_other_income"] = {
         "computed_tax_year": result["meta"]["tax_year"], "schedule_c_excluded_from_remaining": True,
         "remaining_income_confirmed": True,
@@ -1533,7 +1534,7 @@ def test_schedule_c_stacking_requires_a_current_anchor(tmp_path, capsys):
     ws = _load_fixture_workspace(tmp_path)
     path = ws / "result.json"
     result = json.loads(path.read_text())
-    result["schedule_c"] = {"line_31_net": 80000}
+    result["schedule_c"] = _tied_schedule_c(80000)
     result["schedule_1_other_income"] = {
         "computed_tax_year": result["meta"]["tax_year"], "schedule_c_excluded_from_remaining": True,
         "remaining_income_confirmed": True,
@@ -1572,7 +1573,7 @@ def test_scenario_refuses_schedule_c_missing_from_line_8(tmp_path, capsys, net, 
     ws = _load_fixture_workspace(tmp_path)
     path = ws / "result.json"
     result = json.loads(path.read_text())
-    result["schedule_c"] = {"line_31_net": net}
+    result["schedule_c"] = _tied_schedule_c(net)
     if edited:
         # Both 1040 totals still agree with line 8 after an edit. The
         # published workpaper shows what is missing.
@@ -1609,7 +1610,7 @@ def test_line_8_can_include_schedule_c_and_offsetting_income(net):
     result = {
         "meta": {"tax_year": 2025},
         "form_1040": {"line_8_schedule1_other": 0},
-        "schedule_c": {"line_31_net": net},
+        "schedule_c": _tied_schedule_c(net),
         "schedule_1_other_income": {
             "computed_tax_year": 2025, "schedule_c_excluded_from_remaining": True,
             "remaining_income_confirmed": True,
@@ -1652,7 +1653,7 @@ def _schedule_c_result(net, benefits, line_8):
     return {
         "meta": {"tax_year": 2025},
         "form_1040": {"line_8_schedule1_other": line_8},
-        "schedule_c": {"line_31_net": net},
+        "schedule_c": _tied_schedule_c(net),
         "schedule_1_other_income": {
             "computed_tax_year": 2025, "schedule_c_excluded_from_remaining": True,
             "remaining_income_confirmed": True,
@@ -1971,6 +1972,45 @@ def test_active_schedule_c_requires_a_recorded_line_31(line_31):
     result["schedule_c"].update(line_28_total_expenses=40000, line_31_net=0)
     inputs = sc.extract_baseline_inputs(result)
     assert inputs["self_employment_net"] == 0 and inputs["other_income"] == 500
+
+
+@pytest.mark.parametrize("schedule_c", [
+    # The finding: $40,000 of receipts and no expenses beside a stale line 31
+    # of 0, which line 3 and line 8 both repeat.
+    {"line_1_gross_receipts": 40000, "line_7_gross_income": 40000,
+     "line_28_total_expenses": 0, "line_31_net": 0},
+    {"line_1_gross_receipts": 40000, "line_7_gross_income": 0,
+     "line_28_total_expenses": 0, "line_31_net": 0},
+    {"line_1_gross_receipts": 40000, "line_7_gross_income": 40000, "line_28_total_expenses": 0,
+     "line_29_tentative_profit": 0, "line_31_net": 0},
+    # Line 31 alone, which line 3 repeats: the builder reads no line 31
+    # without lines 1, 7 and 28.
+    {"line_31_net": 40000},
+    {"line_1_gross_receipts": 40000, "line_31_net": 40000},
+])
+def test_active_schedule_c_refuses_a_line_31_its_lines_do_not_produce(schedule_c):
+    # Planning reads line 31 only through the builder's own tie; otherwise a
+    # stale line 31 that Schedule 1 repeats reconciles and both the profit and
+    # its SE tax drop out of every scenario.
+    net = schedule_c["line_31_net"]
+    result = _schedule_c_result(net, {}, net + 500)
+    result["schedule_c"] = schedule_c
+    result["schedule_1_other_income"].update(
+        remaining_income=500, schedule_1_line_3_business_income=net, total=net + 500)
+    with pytest.raises(sc.ScenarioError, match="Schedule C .*Run /tax-compute"):
+        sc.extract_baseline_inputs(result)
+
+
+def test_a_builder_produced_schedule_c_return_still_plans(tmp_path):
+    from tests.test_return_builder import RB, _schedule_c_workspace
+
+    ws = _schedule_c_workspace(tmp_path, net=40000)
+    path = ws / "result.json"
+    assert RB._main(["--workspace", str(ws)]) == 0
+    built = json.loads(path.read_text(encoding="utf-8"))
+    assert built["schedule_c"]["line_1_gross_receipts"] == 50000
+    inputs = sc.extract_baseline_inputs(built)
+    assert inputs["self_employment_net"] == 40000
 
 
 @pytest.mark.parametrize("benefits", [[_benefits_sheet()], "benefits", 0, True])

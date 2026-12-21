@@ -49,7 +49,10 @@ from agents.lib.tax_computations import (  # noqa: E402
     rerun_schedule_a,
 )
 from agents.lib.tax_computations.federal import salt  # noqa: E402
-from agents.lib.tax_computations.federal.schedule_c import has_business_activity  # noqa: E402
+from agents.lib.tax_computations.federal.schedule_c import (  # noqa: E402
+    has_business_activity,
+    tied_line_31,
+)
 from agents.lib.tax_computations.state.planning import price_state_points  # noqa: E402
 from agents.lib.tie_out import (  # noqa: E402
     ca_values_agree,
@@ -313,6 +316,20 @@ def _verify_schedule_c_in_line_8(result: dict, se_net: float, line_8: float | No
         raise ScenarioError(error)
 
 
+def _business_line_31(section: dict) -> float:
+    """Line 31 only as the builder reads it: tied to lines 1-30. A stale line
+    31 that Schedule 1 repeats would otherwise reconcile and drop the profit
+    and its SE tax from every scenario."""
+    if section.get("line_31_net") is None:
+        # Read as zero, the business and its SE tax would drop out silently.
+        raise ScenarioError("Schedule C shows business activity but no line 31 net profit "
+                            "or loss. Run /tax-compute before modeling this return.")
+    try:
+        return tied_line_31(section)
+    except ValueError as exc:
+        raise ScenarioError(f"{exc}. Run /tax-compute before modeling this return.") from None
+
+
 def extract_baseline_inputs(result: dict) -> dict:
     """Map a computed result.json into the normalized income input set."""
     f = result.get("form_1040", {}) or {}
@@ -340,11 +357,8 @@ def extract_baseline_inputs(result: dict) -> dict:
     se_net = 0.0
     sc = result.get("schedule_c")
     if isinstance(sc, dict):
-        if has_business_activity(sc) and sc.get("line_31_net") is None:
-            # Read as zero, the business and its SE tax would drop out silently.
-            raise ScenarioError("Schedule C shows business activity but no line 31 net profit "
-                                "or loss. Run /tax-compute before modeling this return.")
-        se_net = _num(sc.get("line_31_net"), "self_employment_net")
+        se_net = _business_line_31(sc) if has_business_activity(sc) else _num(
+            sc.get("line_31_net"), "self_employment_net")
     raw_line_8 = f.get("line_8_schedule1_other")
     other = result.get("schedule_1_other_income")
     # The builder publishes line 3 even for a break-even business. Its flag

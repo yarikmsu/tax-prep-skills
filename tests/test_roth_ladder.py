@@ -12,6 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from agents.lib import roth_ladder as rl
+from tests.test_return_builder import _tied_schedule_c
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "roth"
 REPO = Path(__file__).resolve().parent.parent
@@ -607,7 +608,7 @@ def test_a_recompute_off_line_11_raises_a_banner_either_way():
     assert _build(result=result).recompute_agi_gap is None
     # Line 8 already includes the loss. A separate unexplained gap still warns.
     result["form_1040"].update(line_8_schedule1_other=-40000, line_11_agi=160000)
-    result["schedule_c"] = {"line_31_net": -40000}
+    result["schedule_c"] = _tied_schedule_c(-40000)
     result["schedule_1_other_income"] = {
         "computed_tax_year": result["meta"]["tax_year"], "schedule_c_excluded_from_remaining": True,
         "remaining_income_confirmed": True,
@@ -641,7 +642,7 @@ def test_held_line_10_is_named_even_when_the_level_gap_cancels():
     result = _load("result.json")
     result["form_1040"].update(line_8_schedule1_other=-7000, line_10_adjustments=7000,
                                line_11_agi=193000)
-    result["schedule_c"] = {"line_31_net": -7000}
+    result["schedule_c"] = _tied_schedule_c(-7000)
     result["schedule_1_other_income"] = {
         "computed_tax_year": result["meta"]["tax_year"], "schedule_c_excluded_from_remaining": True,
         "remaining_income_confirmed": True,
@@ -1219,7 +1220,7 @@ def test_a_zero_only_ladder_does_not_move_a_capped_charitable_deduction():
     be too: gross 201,000.01 less adjustments 70.65 is 200,929.36000000002
     unrounded, and that residue read as an AGI move at a $0 conversion."""
     result = _load("result.json")
-    result["schedule_c"] = {"line_31_net": 1000.01}
+    result["schedule_c"] = _tied_schedule_c(1000.01)
     # Built as the builder writes it: line 8 carries the profit once, on line 3.
     result["schedule_1_other_income"] = {
         "computed_tax_year": result["meta"]["tax_year"], "schedule_c_excluded_from_remaining": True,

@@ -11,6 +11,7 @@ from agents.lib import roth_plan as P
 from agents.lib import roth_ladder
 from agents.lib.projection import ProjectionError
 from agents.lib.secure_fs import secure_path, write_secure
+from tests.test_return_builder import _tied_schedule_c
 
 
 TODAY = datetime.date(2026, 10, 25)
@@ -801,7 +802,7 @@ def test_cli_tells_the_user_to_recompute_an_unverified_schedule_c(tmp_path, monk
     # Without a builder Schedule 1 workpaper, line 8 may not hold the business.
     root = workspace(tmp_path)
     r = result()
-    r["schedule_c"] = {"line_1_gross_receipts": 20000, "line_31_net": 20000}
+    r["schedule_c"] = _tied_schedule_c(20000)
     r["form_1040"]["line_8_schedule1_other"] = 20000
     write_secure(root / "result.json", json.dumps(r))
     monkeypatch.setattr("agents.lib.tax_law_fetcher.check_freshness", lambda *a: {"status": "FRESH"})
