@@ -55,16 +55,19 @@ def _assert_lines(actual, expected):
     assert {key: actual[key] for key in expected} == expected
 
 
-def _pdf_lines(workspace):
-    release.run(workspace, "pdf_render", "--result", "result.json", "--out", "release.pdf")
-    pages = parse_utils.extract_pdf_text(str(workspace / "release.pdf"), workspace=str(workspace))
+def _pdf_lines(workspace, name="release.pdf"):
+    if name == "release.pdf":
+        release.run(workspace, "pdf_render", "--result", "result.json", "--out", name)
+    pages = parse_utils.extract_pdf_text(str(workspace / name), workspace=str(workspace))
     return set(line for text in pages.values() for line in text.splitlines())
 
 
 def _assert_refused(workspace, reason):
     assert reason in _package(workspace, expected=2)
+    # Every export refuses on its own: the package PDF and the summary PDF too.
+    assert reason in _package(workspace, "--pdf", "--out", "denied-package.pdf", expected=2)
     assert reason in release.run(workspace, "pdf_render", "--result", "result.json", "--out", "denied.pdf", expected=2)
-    assert not (workspace / "denied.pdf").exists()
+    assert not (workspace / "denied.pdf").exists() and not (workspace / "denied-package.pdf").exists()
 
 
 def test_w2_and_brokerage_release(workspace):
@@ -933,3 +936,45 @@ def test_misread_w2_employer_name_and_ein_cannot_support_filing(workspace):
                 "--input", first["file"], "--input", second["file"])
     release.validate(workspace)
     _assert_ready(workspace)
+
+
+def test_joint_employees_release(workspace):
+    from agents.lib import scenario
+
+    release.joint_employees(workspace)
+    release.compute(workspace, unread_box_2=True)
+    _assert_refused(workspace, "Open material item: W-2 #2 Box 2")
+    release.compute(workspace)
+    records = release.read_json(workspace / "parse_ledger.json")["records"]
+    employees = [(row["person"], tuple(row["key_boxes"][k] for k in release.W2_FIELDS.values()))
+                 for row in records if row["form_type"] == "W-2"]
+    assert sorted(employees) == [("primary", (81000, 10000, 81000, 81000, 3100)),
+                                 ("spouse", (57000, 6000, 57000, 57000, 2700))]
+    result = release.read_json(workspace / "result.json")
+    profile = release.read_json(workspace / "taxpayer_profile.json")
+    law = release.read_json(workspace / release.LAW)
+    kwargs = scenario._rate_kwargs(profile, law, "MFJ", result)
+    baseline = scenario.compute_scenario(scenario.extract_baseline_inputs(result), {}, **kwargs)
+    assert baseline["agi"] == result["form_1040"]["line_11_agi"]
+    # AGI comes before the brackets; the joint rate path shows only past them.
+    assert (baseline["taxable_income"], baseline["total_federal_tax"]) == (111000, 13933)
+    # QDCG ordinary $106,500 gives $11,157 + 22% of $9,550. Add 15% of $4,500.
+    _assert_lines(result["form_1040"], FEDERAL | {
+        "line_12_standard_deduction": 31500, "line_15_taxable_income": 111000,
+        "line_16_tax": 13933, "line_24_total_tax": 13933, "line_25a_w2_withholding": 16000,
+        "line_33_total_payments": 16000, "line_35a_refund": 2067})
+    # Schedule Y gives $3,974.82 + 8% of $16,004 before two exemption credits.
+    _assert_lines(result["california_540"], CALIFORNIA | {
+        "line_18": 11412, "line_19": 131088, "line_31": 5255.14, "line_32": 306,
+        "line_64": 4949.14, "line_71": 5800, "line_78": 5800, "line_115": 850.86})
+    _assert_ready(workspace)
+    _package(workspace, "--pdf", "--out", "joint-package.pdf")
+    assert (workspace / "joint-package.pdf").read_bytes().startswith(b"%PDF")
+    # Both exports print the hand-worked joint figures, so a renderer that drops
+    # the spouse's withholding or prints another refund cannot pass.
+    printed = {"Line 25a — w2 withholding $16,000.00", "Line 33 — total payments $16,000.00",
+               "Line 35a — refund $2,067.00", "Ca withholding box17 $5,800.00", "Ca refund $850.86",
+               "Ca filing status MFJ"}
+    assert printed <= _pdf_lines(workspace, "joint-package.pdf")
+    # The summary also prints the federal status and the 540 lines one by one.
+    assert printed | {"Filing status: MFJ", "Line 71 $5,800.00", "Line 115 $850.86"} <= _pdf_lines(workspace)
