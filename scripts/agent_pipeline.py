@@ -569,11 +569,12 @@ PROFILE = "agentreview"
 TEMP_ROOTS = ("/private/tmp", "/private/var/folders")
 
 
-def read_allowlist(snapshot: Path, git_dir: Path, tools: list[Path]) -> tuple[str, ...]:
+def read_allowlist(snapshot: Path, tools: list[Path]) -> tuple[str, ...]:
     """Codex permission-profile flags: the reviewer's commands read the system's
     minimal paths, the tools (Codex's own binary, which its sandbox helper re-runs,
-    and the developer tools), the snapshot and the repository's .git, and nothing
-    else, with no network and no writes.
+    and the developer tools) and the review clone, its own .git inside it, and
+    nothing else, with no network and no writes. Not the shared .git: it holds the
+    objects of every PR, refused ones included.
 
     `sandbox_mode=read-only` binds writes only: without this, a diff carrying an
     instruction could have the reviewer read a return anywhere on the disk into its
@@ -581,7 +582,7 @@ def read_allowlist(snapshot: Path, git_dir: Path, tools: list[Path]) -> tuple[st
     not apply a sandbox inside a sandbox that denies anything.
     """
     table = {":minimal": "read", **{root: "none" for root in TEMP_ROOTS},
-             str(snapshot): "read", str(git_dir): "read"}
+             str(snapshot): "read"}
     table.update({str(tool): "read" for tool in tools})
     entries = ",".join(f"{json.dumps(k)}={json.dumps(v)}" for k, v in table.items())
     return ("-c", f"default_permissions={PROFILE}",
@@ -669,8 +670,7 @@ def _boundary(snapshot: Path, review_flags: tuple[str, ...] = ()) -> tuple[str, 
     if sys.platform != "darwin":
         raise ValueError("the reviewer's read allowlist is tested on macOS only; "
                          "review by hand")
-    git_dir = Path(_git("rev-parse", "--git-common-dir").strip()).resolve()
-    flags = read_allowlist(snapshot.resolve(), git_dir, _tools())
+    flags = read_allowlist(snapshot.resolve(), _tools())
     started = subprocess.run([_codex_bin(), *review_flags, *flags, "debug", "prompt-input"],
                              cwd=snapshot, capture_output=True, text=True,
                              env=_reviewer_env())
@@ -678,8 +678,8 @@ def _boundary(snapshot: Path, review_flags: tuple[str, ...] = ()) -> tuple[str, 
         raise ValueError("Codex cannot start under the read allowlist: "
                          + started.stderr.strip()[-300:])
     _no_project_instructions(snapshot, started.stdout)
-    inside = _in_sandbox(flags, snapshot, "cat", str(snapshot / ".git"))
-    if inside.returncode != 0 or not inside.stdout.startswith("gitdir:"):
+    inside = _in_sandbox(flags, snapshot, "cat", str(snapshot / ".git" / "HEAD"))
+    if inside.returncode != 0 or not inside.stdout.strip():
         raise ValueError("the sandbox cannot read the snapshot; review by hand")
     refused = []
     for parent in (Path.home(), Path(tempfile.gettempdir())):

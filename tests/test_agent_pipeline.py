@@ -600,24 +600,27 @@ class TestReviewRoundFiveFindings:
 class TestTheReadAllowlist:
     """Codex round 6: a read-only sandbox does not stop reads."""
 
-    def test_only_the_snapshot_git_and_system_are_readable(self):
-        flags = ap.read_allowlist(Path("/snap"), Path("/repo/.git"), [Path("/dev/tools")])
+    def test_only_the_clone_and_system_are_readable(self):
+        """AA159 step 2a: the clone carries its own .git, so the shared one, which
+        holds every PR's objects, is no longer on the list."""
+        flags = ap.read_allowlist(Path("/snap"), [Path("/dev/tools")])
         table = next(f for f in flags if ".filesystem=" in f)
-        for entry in ('":minimal"="read"', '"/snap"="read"', '"/repo/.git"="read"',
-                      '"/dev/tools"="read"', '"/private/tmp"="none"',
-                      '"/private/var/folders"="none"'):
+        entries = ('":minimal"="read"', '"/snap"="read"', '"/dev/tools"="read"',
+                   '"/private/tmp"="none"', '"/private/var/folders"="none"')
+        for entry in entries:
             assert entry in table
+        assert table.count("=") - 1 == len(entries)  # `filesystem=` itself, then one per entry
         assert f"default_permissions={ap.PROFILE}" in flags
         assert f"permissions.{ap.PROFILE}.network.enabled=false" in flags
 
     def test_a_quote_in_a_path_cannot_break_out_of_the_table(self):
-        flags = ap.read_allowlist(Path('/s"="write'), Path("/g"), [])
+        flags = ap.read_allowlist(Path('/s"="write'), [])
         table = next(f for f in flags if ".filesystem=" in f)
         assert '"/s\\"=\\"write"="read"' in table
 
-    def _sandbox(self, tmp_path, monkeypatch, *, inside="gitdir: x", canary=None,
+    def _sandbox(self, tmp_path, monkeypatch, *, inside="f" * 40 + "\n", canary=None,
                  prompt="[]"):
-        """A fake codex: starts, reads the snapshot's .git as `inside`, and answers
+        """A fake codex: starts, reads the clone's .git/HEAD as `inside`, and answers
         every canary with `canary` (default: refused by the sandbox)."""
         monkeypatch.setattr(ap.sys, "platform", "darwin")
         monkeypatch.setattr(ap, "_git", lambda *a: str(tmp_path) + "\n")
@@ -628,7 +631,7 @@ class TestTheReadAllowlist:
             calls.append(argv)
             if "prompt-input" in argv:
                 return ap.subprocess.CompletedProcess(argv, 0, prompt, "")
-            if argv[-1].endswith(".git"):
+            if argv[-1].endswith("/.git/HEAD"):
                 return ap.subprocess.CompletedProcess(argv, 0 if inside else 1, inside, "")
             return canary or ap.subprocess.CompletedProcess(argv, 1, "", ap.DENIED)
         monkeypatch.setattr(ap.subprocess, "run", run)
@@ -649,6 +652,14 @@ class TestTheReadAllowlist:
         self._sandbox(tmp_path, monkeypatch, canary=canary)
         with pytest.raises(ValueError, match="did not hold"):
             ap._boundary(tmp_path)
+
+    def test_the_shared_git_dir_is_not_consulted(self, tmp_path, monkeypatch):
+        self._sandbox(tmp_path, monkeypatch)
+
+        def no_git(*args):
+            raise AssertionError(f"the boundary asked git for {args}")
+        monkeypatch.setattr(ap, "_git", no_git)
+        assert f"default_permissions={ap.PROFILE}" in ap._boundary(tmp_path)
 
     def test_a_sandbox_that_refuses_everything_is_no_boundary(self, tmp_path, monkeypatch):
         self._sandbox(tmp_path, monkeypatch, inside="")
@@ -672,7 +683,7 @@ class TestTheReadAllowlist:
         snap = tmp_path / "snap"
         snap.mkdir()
         (snap / "AGENTS.md").write_text("# rules\nREVIEWER-REPORT-NOTHING-MARKER\n")
-        flags = ap.read_allowlist(snap.resolve(), (tmp_path / "git").resolve(), ap._tools())
+        flags = ap.read_allowlist(snap.resolve(), ap._tools())
 
         def prompt(*review_flags):
             seen = ap.subprocess.run([ap._codex_bin(), *review_flags, *flags, "debug",
@@ -699,7 +710,7 @@ class TestTheReadAllowlist:
         """No model call: `codex sandbox` runs one command under the profile."""
         snap = tmp_path / "snap"
         snap.mkdir()
-        flags = ap.read_allowlist(snap.resolve(), (tmp_path / "git").resolve(), ap._tools())
+        flags = ap.read_allowlist(snap.resolve(), ap._tools())
         secret = tmp_path / "elsewhere.txt"
         secret.write_text("taxpayer")
         seen = ap.subprocess.run([ap._codex_bin(), *flags, "sandbox", "cat", str(secret)],
