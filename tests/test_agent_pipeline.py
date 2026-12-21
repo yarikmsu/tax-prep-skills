@@ -222,6 +222,13 @@ class TestMergeTier:
         ("A", "tests/conftest.py"),
         ("A", "tests/sub/__init__.py"),
         ("A", "tests/helpers.py"),
+        # pytest loads a conftest under fixtures too; fixtures are data only.
+        ("A", "tests/fixtures/conftest.py"),
+        ("A", "tests/fixtures/case/test_shadow.py"),
+        # A nested instruction file steers agents; only .md prose is tier one.
+        ("A", "docs/roadmap/AGENTS.md"),
+        ("A", "docs/changelog/CLAUDE.md"),
+        ("A", "docs/changelog/tool.py"),
         # Changing what an existing test expects can certify a bug.
         ("M", "tests/test_tie_out.py"),
         ("D", "tests/test_tie_out.py"),
@@ -241,7 +248,7 @@ class TestMergeTier:
             ("A", "tests/t.py")]
 
     def test_moving_an_engine_file_under_docs_is_tier_two(self):
-        text = "R100\tagents/lib/tie_out.py\tdocs/changelog/tie_out.py\n"
+        text = "R100\tagents/lib/tie_out.py\tdocs/changelog/tie_out.md\n"
         tier, reasons = ap.classify(ap.parse_name_status(text))
         assert (tier, reasons) == (2, ["agents/lib/tie_out.py"])
 

@@ -56,6 +56,8 @@ STEPS = ("review", "implement", "fix")
 # docs/ is contract that agents follow (AGENTS.md section 9), so it is tier two.
 TIER_ONE_PREFIXES = ("docs/changelog/", "docs/roadmap/")
 NEW_TEST_FIXTURES = "tests/fixtures/"
+# Agents load these as instructions wherever they sit, so none is prose.
+INSTRUCTION_FILES = ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md")
 
 
 @dataclass(frozen=True)
@@ -252,14 +254,22 @@ def parse_name_status(text: str) -> list[tuple[str, str]]:
     return entries
 
 
+def _prose(path: str) -> bool:
+    """History or backlog prose. A nested instruction file there would steer agents."""
+    name = path.rsplit("/", 1)[-1]
+    return (path.startswith(TIER_ONE_PREFIXES) and name.endswith(".md")
+            and name not in INSTRUCTION_FILES)
+
+
 def _new_test(status: str, path: str) -> bool:
-    """A NEW test module or fixture. A new conftest or helper changes how other tests
-    run, so it is not one."""
+    """A NEW test module, or NEW fixture data. A new conftest or helper changes how
+    other tests run, and pytest loads a conftest.py even under tests/fixtures/."""
     if status != "A" or not path.startswith("tests/"):
         return False
     name = path.rsplit("/", 1)[-1]
-    return path.startswith(NEW_TEST_FIXTURES) or (
-        name.startswith("test_") and name.endswith(".py"))
+    if path.startswith(NEW_TEST_FIXTURES):
+        return not name.endswith(".py")
+    return name.startswith("test_") and name.endswith(".py")
 
 
 def classify(entries: list[tuple[str, str]]) -> tuple[int, list[str]]:
@@ -273,7 +283,7 @@ def classify(entries: list[tuple[str, str]]) -> tuple[int, list[str]]:
         raise ValueError("no changed files: nothing to classify")
     reasons = []
     for status, path in entries:
-        if path.startswith(TIER_ONE_PREFIXES) or _new_test(status, path):
+        if _prose(path) or _new_test(status, path):
             continue
         reasons.append(path)
     return (2 if reasons else 1), reasons
