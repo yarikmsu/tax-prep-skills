@@ -2001,6 +2001,23 @@ def test_active_schedule_c_refuses_a_line_31_its_lines_do_not_produce(schedule_c
         sc.extract_baseline_inputs(result)
 
 
+@pytest.mark.parametrize("field, value", [
+    ("line_1_gross_receipts", "Jane Q Sample 4471"),
+    ("line_28_total_expenses", -98765.43),
+    ("line_1_gross_receipts", 10 ** 400),
+])
+def test_schedule_c_refusal_echoes_no_value(field, value):
+    # The message reaches planning output: it names the remedy, never the
+    # figure or text that failed, and an amount too large for a float is
+    # the same refusal, not a traceback.
+    result = _schedule_c_result(40000, {}, 40000)
+    result["schedule_c"] = {**_tied_schedule_c(40000), field: value}
+    with pytest.raises(sc.ScenarioError, match="Schedule C .*Run /tax-compute") as caught:
+        sc.extract_baseline_inputs(result)
+    message = str(caught.value)
+    assert not any(part in message for part in ("Jane", "4471", "98765", "98,765", "1000000"))
+
+
 def test_a_builder_produced_schedule_c_return_still_plans(tmp_path):
     from tests.test_return_builder import RB, _schedule_c_workspace
 

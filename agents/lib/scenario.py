@@ -326,8 +326,12 @@ def _business_line_31(section: dict) -> float:
                             "or loss. Run /tax-compute before modeling this return.")
     try:
         return tied_line_31(section)
-    except ValueError as exc:
-        raise ScenarioError(f"{exc}. Run /tax-compute before modeling this return.") from None
+    except (ValueError, OverflowError):
+        # The builder's message can quote the failing field's value, and this
+        # one reaches planning output: name the remedy, never the value.
+        # /tax-compute reports the field itself.
+        raise ScenarioError("Schedule C lines 1-31 do not tie as /tax-compute writes them. "
+                            "Run /tax-compute before modeling this return.") from None
 
 
 def extract_baseline_inputs(result: dict) -> dict:
