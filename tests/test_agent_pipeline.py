@@ -927,7 +927,7 @@ class TestFinalRoundFindings:
         monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
         monkeypatch.setattr(ap, "_pin", lambda base, head="HEAD": ("b" * 40, "h" * 40))
         monkeypatch.setattr(ap, "_tier", lambda *a: (2, []))
-        monkeypatch.setattr(ap, "decide", lambda *a: {"action": "claude"})
+        monkeypatch.setattr(ap, "decide", lambda *a, **k: {"action": "claude"})
         monkeypatch.setattr(ap, "_snapshot", lambda base, head: nullcontext(tmp_path))
 
         def refuse(base, head, checkout):
@@ -998,7 +998,7 @@ class TestSecondFinalRoundFindings:
         monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
         monkeypatch.setattr(ap, "_pin", lambda base, head="HEAD": ("b" * 40, "h" * 40))
         monkeypatch.setattr(ap, "_tier", lambda *a: (2, []))
-        monkeypatch.setattr(ap, "decide", lambda *a: {"action": "claude"})
+        monkeypatch.setattr(ap, "decide", lambda *a, **k: {"action": "claude"})
         snap = tmp_path / "snap"
         snap.mkdir()
         (snap / "AGENTS.md").symlink_to(tmp_path / "outside.md")
@@ -1123,6 +1123,52 @@ class TestReviewRecord:
         with pytest.raises(ap.subprocess.CalledProcessError):
             self._run(tmp_path, monkeypatch, failed)
         assert not list((tmp_path / "reviews").glob("*.json"))
+
+
+class TestClaudeFirst:
+    """Owner, 2026-12-20: a PR the owner's Codex prepared gets its first round from
+    Claude, a reviewer from another vendor; later rounds go back to the usual choice."""
+
+    def _main(self, tmp_path, monkeypatch, *argv, claude=None, codex=None, gate=None):
+        monkeypatch.setattr(ap, "_readings", lambda: (codex or reading(), claude or reading()))
+        monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
+        monkeypatch.setattr(ap, "_pin", lambda base, head="HEAD": ("b" * 40, "h" * 40))
+        monkeypatch.setattr(ap, "_tier", lambda *a: (2, []))
+        monkeypatch.setattr(ap, "_snapshot", lambda base, head: nullcontext(tmp_path))
+        gated = []
+        monkeypatch.setattr(ap, "_gate", gate or (lambda *a: gated.append(a)))
+        monkeypatch.setattr(ap, "_run_codex_review", lambda *a: pytest.fail("Codex ran"))
+        return ap.main(["review", *argv]), gated
+
+    def test_claude_reviews_on_purpose_even_when_codex_is_free(self, tmp_path, monkeypatch,
+                                                              capsys):
+        code, gated = self._main(tmp_path, monkeypatch, "--claude")
+        verdict = json.loads(capsys.readouterr().out)
+        assert code == ap.EXIT_CLAUDE and verdict["action"] == "claude"
+        assert verdict["head"] == "h" * 40 and len(gated) == 1
+
+    def test_the_claude_round_is_gated(self, tmp_path, monkeypatch, capsys):
+        def refuse(*a):
+            raise ValueError("the PII gate refused the range")
+        code, _ = self._main(tmp_path, monkeypatch, "--claude", gate=refuse)
+        assert code == ap.EXIT_STOP
+        assert json.loads(capsys.readouterr().out)["action"] == "stop"
+
+    def test_claude_cannot_take_a_final_round(self, tmp_path, monkeypatch, capsys):
+        code, gated = self._main(tmp_path, monkeypatch, "--claude", "--final")
+        assert code == ap.EXIT_STOP and not gated
+        assert "final" in json.loads(capsys.readouterr().out)["reason"]
+
+    def test_claude_first_still_respects_claudes_cap(self, tmp_path, monkeypatch, capsys):
+        code, gated = self._main(tmp_path, monkeypatch, "--claude", claude=reading(five=95.0))
+        assert code == ap.EXIT_WAIT and not gated
+
+    def test_claude_first_without_a_claude_reading_stops(self):
+        verdict = ap.decide("review", 2, False, reading(), None, COSTS, NOW, claude_first=True)
+        assert verdict["action"] == "stop"
+
+    def test_without_the_flag_a_free_codex_still_reviews(self):
+        assert decide()["action"] == "codex"
 
 
 class TestThirdFinalRoundFindings:

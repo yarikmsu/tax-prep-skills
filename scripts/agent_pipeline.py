@@ -110,8 +110,11 @@ def released_at(r: Reading, cost: Cost, now: float) -> float:
 
 
 def decide(step: str, tier: int, final: bool, codex: Reading | None,
-           claude: Reading | None, costs: dict, now: float) -> dict:
-    """Who does the next step, or how long to wait. Pure: readings in, verdict out."""
+           claude: Reading | None, costs: dict, now: float, *,
+           claude_first: bool = False) -> dict:
+    """Who does the next step, or how long to wait. Pure: readings in, verdict out.
+    `claude_first`: a review round Claude takes on purpose, whatever Codex has left
+    (round 1 of a PR the owner's Codex prepared, the owner's ruling of 2026-12-20)."""
     if step not in STEPS:
         raise ValueError(f"unknown step {step!r}; expected one of {STEPS}")
     if claude is None:
@@ -124,6 +127,11 @@ def decide(step: str, tier: int, final: bool, codex: Reading | None,
                 "reset; check the status line still saves its input"}
     if step != "review":
         return _claude_or_wait(claude, costs["claude-step"], now)
+    if claude_first:
+        if final:
+            raise ValueError("a final round is Codex's (Q28); drop --claude")
+        return {**_claude_or_wait(claude, costs["claude-review"], now),
+                "kind": "claude-review"}
     if tier == 2 and final:
         return _final_round(codex, costs["codex-final"], now)
     return _ordinary_round(codex, claude, costs, now)
@@ -862,6 +870,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--base", default="origin/main")
     p.add_argument("--head", default="HEAD")
     p.add_argument("--final", action="store_true")
+    p.add_argument("--claude", action="store_true",
+                   help="Claude reviews this round on purpose (a Codex-prepared PR's first)")
     args = parser.parse_args(argv)
     try:
         return _dispatch(args)
@@ -891,7 +901,7 @@ def _dispatch(args: argparse.Namespace) -> int:
     else:
         base, head = _pin(args.base, args.head)
         verdict = decide("review", _tier(base, head)[0], args.final, codex, claude,
-                         costs, now)
+                         costs, now, claude_first=args.claude)
         if verdict["action"] == "codex":
             verdict["head"] = head
             verdict["output"] = str(_run_codex_review(base, head, verdict, state))
