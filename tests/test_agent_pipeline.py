@@ -286,3 +286,46 @@ class TestExitCodes:
             ap.subprocess.run(["git", *args], check=True)
         assert ap.main(["tier", "--base", "main"]) == 2
         assert json.loads(capsys.readouterr().out)["action"] == "stop"
+
+
+class TestReviewRoundOneFindings:
+    """Codex round 1 on this module's own PR (2026-12-20); each was reproduced first."""
+
+    @pytest.mark.parametrize("path, tier", [
+        ("tests/fixtures/case/AGENTS.md", 2),
+        ("tests/fixtures/case/notes.md", 2),
+        ("tests/fixtures/case/run.sh", 2),
+        ("tests/fixtures/case/result.json", 1),
+        ("tests/fixtures/case/rows.csv", 1),
+    ])
+    def test_fixture_data_is_an_allowlist_of_formats(self, path, tier):
+        assert ap.classify([("A", path)])[0] == tier
+
+    def test_the_latest_limit_event_wins_not_the_latest_written_file(self, tmp_path):
+        older = _limits(70, 30)
+        older["timestamp"] = "2026-12-20T10:00:00Z"
+        newer = _limits(88, 31)
+        newer["timestamp"] = "2026-12-20T11:00:00Z"
+        day = tmp_path / "2026" / "12" / "20"
+        _rollout(day / "rollout-new.jsonl", newer, mtime=NOW - 100)
+        # An older session writes its closing lines last: newest file, oldest reading.
+        _rollout(day / "rollout-old.jsonl", older, {"payload": {"type": "session_end"}},
+                 mtime=NOW)
+        assert ap.read_codex(tmp_path).five_hour.used == 88
+
+    def test_each_review_gets_its_own_artifact(self, tmp_path):
+        first = ap._artifact(tmp_path, "abc", "codex-round", 1_800_000_000.0)
+        second = ap._artifact(tmp_path, "abc", "codex-round", 1_800_000_001.0)
+        assert first != second and first.suffix == ".txt"
+
+    def test_a_codex_that_cannot_launch_stops_cleanly(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.setattr(ap, "_readings", lambda: (reading(), reading()))
+        monkeypatch.setattr(ap, "_tier", lambda base: (1, []))
+        monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
+        monkeypatch.setattr(ap, "_git", lambda *a: "abc\n")
+
+        def missing(*args, **kwargs):
+            raise FileNotFoundError("codex")
+        monkeypatch.setattr(ap.subprocess, "run", missing)
+        assert ap.main(["review", "--base", "main"]) == 2
+        assert json.loads(capsys.readouterr().out)["action"] == "stop"

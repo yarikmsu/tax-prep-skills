@@ -39,6 +39,8 @@ holds for Codex here: it reviews in a read-only sandbox and the orchestrator fix
 5. **Fix**, with a mutation check for each fix, then go back to step 3.
 6. **Stop reviewing** after two rounds in a row in which every finding was refuted.
    A tier-2 PR then gets one more round, the final one, from Codex (`--final`).
+   Triage it like any other round: a finding that holds goes back through steps 5
+   and 3, and the final round runs again on the new head.
 7. **Merge** when all of "Merge conditions" hold, then file the shipped narrative and
    any follow-ups the review left, and take the next item.
 
@@ -60,8 +62,8 @@ how it is built:
   only the queue and one line per finished item: the PR, the merge commit, or why the
   item was parked.
 - **Reviews never enter the implementer's context whole.** Codex writes its findings to
-  a file; a Claude review runs as a subagent. The session reads the findings, not the
-  reviewer's transcript.
+  one file and its transcript to another; a Claude review runs as a subagent. The
+  session reads the findings, not the reviewer's transcript.
 - **State lives in files, never only in a conversation.** After every round the PR body
   records what was fixed, what was refuted and why, and what comes next. With the
   backlog entry, the branch and `.git/agent-pipeline/`, that is everything a fresh
@@ -71,7 +73,8 @@ how it is built:
 
 - CI is green on the **exact head commit**, polled by full SHA as CLAUDE.md says.
 - The review loop stopped by the rule above, and tier 2 had its final Codex round on
-  a commit whose later changes touch no tier-2 path.
+  a commit whose later changes touch no tier-2 path, with each of its findings fixed or
+  refuted.
 - No open review thread, and the PR body records the design, the rounds and what was
   refuted.
 - Every commit carries the owner's GitHub no-reply identity (Q29).
@@ -84,10 +87,10 @@ The agent merges **both tiers** (Q26). Squash-merge, delete the branch, sync `ma
 
 - **Tier 1:** every changed path is `docs/roadmap/BACKLOG.md` or a changelog file by
   its exact name (`README.md`, `pre-epic.md`, `epic-<letters>.md`), or is a `test_*.py`
-  module or non-Python `tests/fixtures/` data that the PR **adds**. The changelog names
-  are an allowlist because agents load an `AGENTS.md`, a `CLAUDE.md` or an agent's
-  override file wherever it sits, and a list of those names always misses a spelling.
-  pytest loads a `conftest.py` even under `tests/fixtures/`.
+  module or `tests/fixtures/` data (JSON, CSV, text, PDF, XLSX) that the PR **adds**.
+  Both are allowlists because agents load an `AGENTS.md`, a `CLAUDE.md` or an agent's
+  override file wherever it sits, and a list of those names always misses a spelling;
+  pytest likewise loads a `conftest.py` even under `tests/fixtures/`.
 - **Tier 2:** anything else, so an unknown path fails closed. That covers the engine,
   templates, skill text, the PII gate, hooks, CI, locks, the instruction files, the
   README, and the rest of `docs/`, which holds the contracts agents follow (AGENTS.md §9).
@@ -185,5 +188,6 @@ All print one JSON object.
 | `review [--base REF] [--final]` | `decide`, then the Codex review and its cost record | 0 Codex ran, 3 Claude reviews instead, 4 wait or defer, 2 stop |
 
 `wait` gives `until`, a Unix time: sleep until then rather than polling. `defer` means
-this item waits for Codex while the loop takes another. A Codex review writes its
-findings to `.git/agent-pipeline/reviews/<head>-<kind>.txt`.
+this item waits for Codex while the loop takes another. Each Codex review writes its
+findings to `.git/agent-pipeline/reviews/<head>-<kind>-<UTC time>.txt` and its
+transcript to the `.log` beside it; read the `.txt`.

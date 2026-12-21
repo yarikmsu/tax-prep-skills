@@ -24,6 +24,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 # The owner's reserve (Q27): 10% of each 5-hour window and 20% of each week stay
@@ -60,6 +61,8 @@ STEPS = ("review", "implement", "fix")
 TIER_ONE_PROSE = re.compile(
     r"docs/roadmap/BACKLOG\.md|docs/changelog/(README|pre-epic|epic-[A-Z]+(-[A-Z]+)?)\.md")
 NEW_TEST_FIXTURES = "tests/fixtures/"
+# Fixture DATA formats; anything else (a .md an agent loads, a script) is tier two.
+FIXTURE_DATA = (".json", ".csv", ".txt", ".pdf", ".xlsx")
 
 
 @dataclass(frozen=True)
@@ -159,9 +162,18 @@ def _window(raw, used_key: str) -> Window | None:
     return Window(used, reset) if used is not None and reset is not None else None
 
 
-def _codex_limits(line: str, observed_at: float) -> Reading | None:
-    """One Codex event line's limits, matched by window length rather than name."""
-    stack = [json.loads(line)]
+def _event_time(event, fallback: float) -> float:
+    """The event's own timestamp; the file's mtime when it has none."""
+    stamp = event.get("timestamp") if isinstance(event, dict) else None
+    try:
+        return datetime.fromisoformat(stamp).timestamp() if isinstance(stamp, str) else fallback
+    except ValueError:
+        return fallback
+
+
+def _codex_limits(event, observed_at: float) -> Reading | None:
+    """One Codex event's limits, matched by window length rather than name."""
+    stack = [event]
     while stack:
         node = stack.pop()
         if isinstance(node, dict):
@@ -177,30 +189,43 @@ def _codex_limits(line: str, observed_at: float) -> Reading | None:
     return None
 
 
+def _last_limits(path: Path) -> tuple[float, Reading | None] | None:
+    """A file's last limits event: its time and reading, the reading None when the
+    event is malformed; None when the file records no limits."""
+    last = None
+    mtime = path.stat().st_mtime
+    with path.open(encoding="utf-8") as fh:
+        for line in fh:
+            if '"rate_limits"' not in line:
+                continue
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            at = _event_time(event, mtime)
+            last = (at, _codex_limits(event, at))
+    return last
+
+
 def read_codex(sessions: Path, since: float = 0.0) -> Reading | None:
-    """The last limits the newest session file recorded.
+    """The latest limits event across session files, by the event's own time.
 
     Only as fresh as the last Codex run on this machine: use elsewhere since then
     is invisible, which is why each step's own cost is the margin left under a cap.
-    A review writes a child file with limits and a parent without; the newest file
-    WITH limits is the one read.
+    The newest FILE is not the newest reading: an older session can write closing
+    lines after a newer one records its limits. A malformed latest event is no
+    reading at all, never a fall back to an older one.
     """
     files = sorted((p for p in sessions.glob("*/*/*/rollout-*.jsonl")
                     if p.stat().st_mtime >= since), key=os.path.getmtime, reverse=True)
+    best = None
     for path in files:
-        last, invalid = None, False
-        with path.open(encoding="utf-8") as fh:
-            for line in fh:
-                if '"rate_limits"' not in line:
-                    continue
-                try:
-                    found = _codex_limits(line, path.stat().st_mtime)
-                except json.JSONDecodeError:
-                    continue
-                last, invalid = found, found is None
-        if last is not None or invalid:
-            return last
-    return None
+        if best is not None and path.stat().st_mtime < best[0]:
+            break  # written before the best event, so it cannot hold a later one
+        found = _last_limits(path)
+        if found is not None and (best is None or found[0] > best[0]):
+            best = found
+    return best[1] if best is not None else None
 
 
 def read_claude(snapshot: Path) -> Reading | None:
@@ -268,7 +293,7 @@ def _new_test(status: str, path: str) -> bool:
         return False
     name = path.rsplit("/", 1)[-1]
     if path.startswith(NEW_TEST_FIXTURES):
-        return not name.endswith(".py")
+        return name.endswith(FIXTURE_DATA)
     return name.startswith("test_") and name.endswith(".py")
 
 
@@ -343,18 +368,25 @@ def _record_cost(log: Path, kind: str, before: Reading | None, after: Reading | 
         fh.write(json.dumps(row) + "\n")
 
 
+def _artifact(state: Path, head: str, kind: str, now: float) -> Path:
+    """One file per review, so a second round on the same head keeps the first."""
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now))
+    return state / "reviews" / f"{head}-{kind}-{stamp}.txt"
+
+
 def _run_codex_review(base: str, verdict: dict, state: Path) -> Path:
+    """Findings (stdout) to the .txt the session reads; the transcript to a .log."""
     head = _git("rev-parse", "--short=12", "HEAD").strip()
-    out = state / "reviews" / f"{head}-{verdict['kind']}.txt"
-    out.parent.mkdir(mode=0o700, exist_ok=True)
     before, start = read_codex(_codex_sessions()), time.time()
-    with out.open("w", encoding="utf-8") as fh:
+    out = _artifact(state, head, verdict["kind"], start)
+    out.parent.mkdir(mode=0o700, exist_ok=True)
+    with out.open("w", encoding="utf-8") as fh, \
+            out.with_suffix(".log").open("w", encoding="utf-8") as log:
         subprocess.run(["codex", "review", "--base", base,
                         "-c", f"model={verdict['model']}",
                         "-c", f"model_reasoning_effort={verdict['effort']}",
                         *CODEX_REVIEW_FLAGS],
-                       stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
-                       check=True)
+                       stdin=subprocess.DEVNULL, stdout=fh, stderr=log, check=True)
     after = read_codex(_codex_sessions(), since=start)
     _record_cost(state / "costs.jsonl", verdict["kind"], before, after)
     return out
@@ -392,7 +424,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return _dispatch(args)
-    except (ValueError, subprocess.CalledProcessError) as err:
+    except (ValueError, OSError, subprocess.CalledProcessError) as err:
         print(json.dumps({"action": "stop", "reason": str(err)}))
         return EXIT_STOP
 
