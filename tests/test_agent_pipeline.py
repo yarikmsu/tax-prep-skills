@@ -1436,6 +1436,22 @@ class TestStep2aRoundNineFindings:
             ap._pii_gate(base, head, clone)
 
 
+class TestStep2aRoundTenFindings:
+    """Codex round 10 on step 2a's own PR (2026-12-21)."""
+
+    @pytest.mark.parametrize("var", ["GIT_OBJECT_DIRECTORY",
+                                     "GIT_ALTERNATE_OBJECT_DIRECTORIES"])
+    def test_objects_from_the_environment_are_named(self, tmp_path, monkeypatch, var):
+        """The source reads objects there and the clone's fetch cannot: say which
+        variable, not 'use a complete clone'."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        monkeypatch.setenv(var, str(Path.cwd() / ".git" / "objects"))
+        with pytest.raises(ValueError, match=var):
+            with ap._snapshot(base, base):
+                pass
+
+
 class TestThirdFinalRoundFindings:
     """The astra-high final round on 9bf38b68 (2026-12-21)."""
 

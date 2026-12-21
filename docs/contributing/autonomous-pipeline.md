@@ -27,8 +27,8 @@ holds for Codex here: it reviews in a read-only sandbox and the orchestrator fix
 1. **Pick** the first unblocked item in "The plan, in order". An item that needs an
    owner ruling gets a question in the Rulings table, with the default the queue uses,
    and the loop takes the next item. An open PR another agent prepared enters at step 3
-   once the gaps that open "What this does not protect" are closed; until then the
-   owner takes it.
+   in a session the owner attends; a headless driver leaves it to the owner until the
+   gap that opens "What this does not protect" closes.
 2. **Implement** once `agent_pipeline.py decide --step implement` answers `claude`
    (otherwise wait or take another item), on a feature branch in its own worktree: a
    failing test first, then the change, then the suite, ruff and mypy. Commit after
@@ -246,8 +246,9 @@ refuted under the stop rule.
 
 ## What this does not protect
 
-**Open, so `review` is for an agent's OWN branch until it closes** (BACKLOG AA159
-step 2; the owner, 2026-12-21). Another agent's PR waits for the owner or for it:
+**Open, so a headless driver reviews only its OWN branch until it closes** (BACKLOG
+AA159 step 2c). In a session the owner attends, every round of another agent's PR may
+run, the first one included (`review --claude` for a PR the owner's Codex prepared):
 
 - **A headless `claude -p` session renders no status line,** so its Claude reading is not
   refreshed between steps. The driver has to refresh it or count estimates until one

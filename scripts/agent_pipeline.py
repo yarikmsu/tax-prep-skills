@@ -532,6 +532,12 @@ def _snapshot(base: str, head: str):
     PII gate refused, and the reviewer reads the repository it runs in. Fetching the
     two commits by id brings only what they reach, with no link back.
     """
+    # The source reads objects from these and the clone's fetch, which must not
+    # inherit them, cannot: say so instead of failing at the fetch.
+    for var in ("GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"):
+        if os.environ.get(var):
+            raise ValueError(f"{var} is set: the review clone cannot fetch objects "
+                             "kept there; unset it, or review by hand")
     path = Path(tempfile.mkdtemp(prefix="agent-review-"))
     done = False
     try:
