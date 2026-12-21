@@ -628,7 +628,9 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
             prev_combined = combined_cost
         rungs.append(LadderRung(
             amount=amt, taxable_conversion=round(taxable_conv, 2),
-            agi=priced[index], taxable_income=scen["taxable_income"],
+            # The return's level, as IRMAA and NIIT read it: the keystone's own
+            # can sit up to $0.99 off line 11 and still pass the gap check.
+            agi=return_agis[index], taxable_income=scen["taxable_income"],
             fed_tax_anchored=fed_anchored, niit_addon=niit_addon, total_tax=total,
             cumulative_cost=round(total - line24, 2), marginal_rate=marginal, flags=flags,
             state_local_tax=state_tax, state_local_cost=state_cost,

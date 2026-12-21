@@ -652,7 +652,9 @@ def test_non_numeric_line_10_refuses():
 
 def test_line_11_of_zero_after_adjustments_is_not_a_placeholder():
     report = _build(result=_with_adjustments(adjustments=200000))
-    assert report.recompute_agi_gap == 200000 and report.rungs[0].agi == 200000
+    # The rung reports the return's own AGI; the keystone's level, $200,000
+    # higher, is the gap the banner names.
+    assert report.recompute_agi_gap == 200000 and report.rungs[0].agi == 0
 
 
 def test_loss_year_frame_counts_the_conversion_from_below_zero():
@@ -1224,6 +1226,19 @@ def test_a_loss_year_medical_floor_holds_while_agi_stays_at_or_below_zero(max_am
     result["schedule_a"] = {"use_itemized": True}
     report = _build(max_amount=max_amount, step=max_amount, result=result)
     assert report.medical_floor_may_move is moves
+
+
+def test_a_rung_reports_its_agi_in_the_returns_frame():
+    """A recompute within $1 of line 11 is accepted, so a rung's AGI must be
+    line 11 plus the conversion's move, the level IRMAA and NIIT read; the
+    keystone's own level can sit up to $0.99 off and cross a premium tier."""
+    result = _load("result.json")
+    keystone = _build(max_amount=0, result=result).rungs[0].agi
+    result["form_1040"]["line_11_agi"] = round(keystone - 0.40, 2)
+    report = _build(max_amount=20000, step=10000, result=result)
+    assert report.recompute_agi_gap is None
+    assert [rung.agi for rung in report.rungs] == [
+        round(keystone - 0.40 + move, 2) for move in (0, 10000, 20000)]
 
 
 def test_an_itemizer_with_recorded_inputs_is_repriced_per_rung():
