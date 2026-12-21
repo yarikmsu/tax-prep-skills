@@ -1,0 +1,256 @@
+"""The autonomous pipeline's budget, reviewer choice and merge tier.
+
+`scripts/agent_pipeline.py` decides who reviews, when to wait, and how much review a
+pull request needs before the agent merges it. Each rule here came from the owner on
+2026-12-20 (BACKLOG Q26-Q29); docs/contributing/autonomous-pipeline.md says why.
+"""
+
+import importlib.util
+import json
+import math
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+_spec = importlib.util.spec_from_file_location(
+    "agent_pipeline", REPO / "scripts" / "agent_pipeline.py")
+ap = importlib.util.module_from_spec(_spec)
+# dataclasses resolve annotations through sys.modules, so register before running.
+sys.modules["agent_pipeline"] = ap
+_spec.loader.exec_module(ap)
+
+NOW = 1_800_000_000.0
+LATER = NOW + 3600
+MUCH_LATER = NOW + 5 * 86400
+
+
+def reading(five=0.0, week=0.0, five_reset=LATER, week_reset=MUCH_LATER):
+    return ap.Reading(ap.Window(five, five_reset), ap.Window(week, week_reset), NOW)
+
+
+COSTS = dict(ap.DEFAULT_COSTS)
+
+
+def decide(step="review", tier=1, final=False, codex=None, claude=None):
+    return ap.decide(step, tier, final, codex if codex is not None else reading(),
+                     claude if claude is not None else reading(), COSTS, NOW)
+
+
+class TestTheOwnersReserve:
+    def test_caps_are_the_owners_numbers(self):
+        # 10% of the 5-hour window and 20% of the week stay free on BOTH tools.
+        assert ap.CAP_FIVE_HOUR == 90.0
+        assert ap.CAP_WEEK == 80.0
+
+    def test_a_step_may_end_exactly_at_the_cap(self):
+        cost = ap.Cost(4, 1)
+        assert ap.affordable(reading(five=86, week=79), cost, NOW)
+        assert not ap.affordable(reading(five=86.5, week=0), cost, NOW)
+        assert not ap.affordable(reading(five=0, week=79.5), cost, NOW)
+
+    def test_a_window_past_its_reset_counts_as_unused(self):
+        stale = reading(five=95, week=10, five_reset=NOW - 1)
+        assert ap.affordable(stale, ap.Cost(4, 1), NOW)
+
+    def test_the_weekly_window_is_not_released_by_the_five_hour_reset(self):
+        capped_week = reading(five=95, week=80, five_reset=NOW - 1)
+        assert not ap.affordable(capped_week, ap.Cost(4, 1), NOW)
+
+
+class TestWhoReviews:
+    def test_codex_reviews_a_normal_round_at_the_replayed_setting(self):
+        out = decide()
+        assert out["action"] == "codex"
+        assert (out["model"], out["effort"]) == ap.REVIEWERS["round"]
+
+    def test_claude_takes_the_round_when_codex_is_capped(self):
+        out = decide(codex=reading(five=89))
+        assert out["action"] == "claude"
+
+    def test_codex_returns_once_its_window_resets(self):
+        out = decide(codex=reading(five=89, five_reset=NOW - 1))
+        assert out["action"] == "codex"
+
+    def test_both_capped_waits_for_the_earliest_release(self):
+        out = decide(codex=reading(five=89, five_reset=NOW + 600),
+                     claude=reading(five=89, five_reset=NOW + 300))
+        assert out["action"] == "wait"
+        assert out["until"] == NOW + 300
+
+    def test_a_week_cap_waits_for_the_week_not_the_five_hours(self):
+        out = decide(codex=reading(week=80, five_reset=NOW + 60, week_reset=NOW + 9000),
+                     claude=reading(week=80, five_reset=NOW + 60, week_reset=NOW + 7000))
+        assert out["action"] == "wait"
+        assert out["until"] == NOW + 7000
+
+    def test_tier_two_final_round_is_codex_at_the_stronger_setting(self):
+        out = decide(tier=2, final=True)
+        assert out["action"] == "codex"
+        assert (out["model"], out["effort"]) == ap.REVIEWERS["final"]
+
+    def test_tier_two_final_round_waits_for_codex_rather_than_claude(self):
+        out = decide(tier=2, final=True, codex=reading(five=85, five_reset=NOW + 900))
+        assert out["action"] == "defer"
+        assert out["until"] == NOW + 900
+
+    def test_tier_one_final_round_is_an_ordinary_round(self):
+        assert decide(tier=1, final=True)["model"] == ap.REVIEWERS["round"][0]
+
+    def test_no_codex_reading_falls_back_to_claude_for_a_round(self):
+        out = ap.decide("review", 1, False, None, reading(), COSTS, NOW)
+        assert out["action"] == "claude"
+
+    def test_no_codex_reading_stops_a_tier_two_final_round(self):
+        out = ap.decide("review", 2, True, None, reading(), COSTS, NOW)
+        assert out["action"] == "stop"
+
+    @pytest.mark.parametrize("step", ["implement", "fix"])
+    def test_claude_work_waits_when_claude_is_capped(self, step):
+        out = decide(step=step, claude=reading(five=85, five_reset=NOW + 120))
+        assert (out["action"], out["until"]) == ("wait", NOW + 120)
+
+    @pytest.mark.parametrize("step", ["implement", "fix", "review"])
+    def test_no_claude_reading_stops(self, step):
+        out = ap.decide(step, 1, False, reading(five=99), None, COSTS, NOW)
+        assert out["action"] == "stop"
+
+    def test_an_unknown_step_is_refused(self):
+        with pytest.raises(ValueError, match="step"):
+            decide(step="merge")
+
+
+def _rollout(path, *lines, mtime):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    os.utime(path, (mtime, mtime))
+
+
+def _limits(five, week):
+    return {"payload": {"type": "token_count", "rate_limits": {
+        "primary": {"used_percent": five, "window_minutes": 300, "resets_at": LATER},
+        "secondary": {"used_percent": week, "window_minutes": 10080,
+                      "resets_at": MUCH_LATER}}}}
+
+
+class TestReadings:
+    def test_codex_reads_the_newest_file_that_carries_limits(self, tmp_path):
+        day = tmp_path / "2026" / "12" / "20"
+        _rollout(day / "rollout-a.jsonl", _limits(10, 20), _limits(12, 21), mtime=NOW - 50)
+        # A review writes a parent file without limits AFTER its child.
+        _rollout(day / "rollout-b.jsonl", {"payload": {"type": "session_meta"}}, mtime=NOW)
+        got = ap.read_codex(tmp_path)
+        assert (got.five_hour.used, got.week.used) == (12, 21)
+
+    def test_codex_maps_windows_by_length_not_by_name(self, tmp_path):
+        line = _limits(10, 20)
+        rl = line["payload"]["rate_limits"]
+        rl["primary"], rl["secondary"] = rl["secondary"], rl["primary"]
+        _rollout(tmp_path / "x" / "y" / "z" / "rollout-a.jsonl", line, mtime=NOW)
+        got = ap.read_codex(tmp_path)
+        assert (got.five_hour.used, got.week.used) == (10, 20)
+
+    @pytest.mark.parametrize("bad", [math.nan, math.inf, -1, "12"])
+    def test_a_non_finite_or_negative_reading_is_no_reading(self, tmp_path, bad):
+        _rollout(tmp_path / "a" / "b" / "c" / "rollout-a.jsonl", _limits(bad, 20), mtime=NOW)
+        assert ap.read_codex(tmp_path) is None
+
+    def test_no_session_files_is_no_reading(self, tmp_path):
+        assert ap.read_codex(tmp_path) is None
+
+    def test_claude_reads_the_status_line_snapshot(self, tmp_path):
+        snap = tmp_path / "statusline-last.json"
+        snap.write_text(json.dumps({"rate_limits": {
+            "five_hour": {"used_percentage": 19, "resets_at": LATER},
+            "seven_day": {"used_percentage": 6, "resets_at": MUCH_LATER}}}))
+        got = ap.read_claude(snap)
+        assert (got.five_hour.used, got.week.used) == (19, 6)
+
+    def test_a_snapshot_without_limits_is_no_reading(self, tmp_path):
+        snap = tmp_path / "statusline-last.json"
+        snap.write_text(json.dumps({"model": {"id": "x"}}))
+        assert ap.read_claude(snap) is None
+        assert ap.read_claude(tmp_path / "missing.json") is None
+
+
+class TestMeasuredCosts:
+    def test_defaults_until_three_samples(self, tmp_path):
+        log = tmp_path / "costs.jsonl"
+        log.write_text(json.dumps({"kind": "codex-round", "five_hour": 2, "week": 0}) + "\n")
+        assert ap.load_costs(log)["codex-round"] == ap.DEFAULT_COSTS["codex-round"]
+
+    def test_the_median_once_measured(self, tmp_path):
+        log = tmp_path / "costs.jsonl"
+        log.write_text("".join(
+            json.dumps({"kind": "codex-round", "five_hour": f, "week": w}) + "\n"
+            for f, w in [(2, 0), (3, 1), (9, 1)]))
+        assert ap.load_costs(log)["codex-round"] == ap.Cost(3, 1)
+
+    def test_a_torn_line_is_skipped_not_fatal(self, tmp_path):
+        log = tmp_path / "costs.jsonl"
+        log.write_text('{"kind": "codex-round", "five_h\n')
+        assert ap.load_costs(log) == ap.DEFAULT_COSTS
+
+
+class TestMergeTier:
+    @pytest.mark.parametrize("entries", [
+        [("M", "docs/roadmap/BACKLOG.md")],
+        [("A", "docs/changelog/epic-AA.md"), ("M", "README.md")],
+        [("A", "tests/test_new_thing.py")],
+        [("A", "tests/fixtures/new/case.json")],
+    ])
+    def test_prose_and_new_tests_are_tier_one(self, entries):
+        assert ap.classify(entries)[0] == 1
+
+    @pytest.mark.parametrize("entry", [
+        ("M", "agents/lib/tie_out.py"),
+        ("M", "agents/templates/result_template.json"),
+        ("M", ".agents/skills/tax-compute/SKILL.md"),
+        ("M", "scripts/pre-commit-pii-scan.sh"),
+        ("M", ".github/workflows/ci.yml"),
+        ("M", "requirements.txt"),
+        ("M", "AGENTS.md"),
+        ("M", "CLAUDE.md"),
+        # Changing what an existing test expects can certify a bug.
+        ("M", "tests/test_tie_out.py"),
+        ("D", "tests/test_tie_out.py"),
+        ("R100", "tests/test_tie_out.py"),
+        # Anything not named as tier one is tier two: fail closed.
+        ("A", "some/new/place.py"),
+    ])
+    def test_everything_else_is_tier_two(self, entry):
+        tier, reasons = ap.classify([("M", "docs/x.md"), entry])
+        assert tier == 2
+        assert entry[1] in reasons
+
+    def test_name_status_with_renames_parses_the_new_path(self):
+        text = "M\tdocs/a.md\nR087\ttests/old.py\ttests/new.py\nA\ttests/t.py\n"
+        assert ap.parse_name_status(text) == [
+            ("M", "docs/a.md"), ("R087", "tests/new.py"), ("A", "tests/t.py")]
+
+    def test_an_empty_diff_is_refused(self):
+        with pytest.raises(ValueError, match="no changed"):
+            ap.classify([])
+
+
+class TestExitCodes:
+    """The orchestrator branches on these, so each is pinned."""
+
+    @pytest.mark.parametrize("cmd, action, code", [
+        ("decide", "codex", 0), ("decide", "claude", 0),
+        ("review", "codex", 0), ("review", "claude", 3),
+        ("decide", "wait", 4), ("review", "defer", 4), ("review", "stop", 2),
+    ])
+    def test_codes(self, cmd, action, code):
+        assert ap._exit_code(cmd, {"action": action}) == code
+
+    def test_an_empty_diff_stops_without_a_traceback(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.chdir(tmp_path)
+        for args in (["init", "-q", "-b", "main"],
+                     ["-c", "user.email=t@users.noreply.github.com", "-c", "user.name=t",
+                      "commit", "-q", "--allow-empty", "-m", "base"]):
+            ap.subprocess.run(["git", *args], check=True)
+        assert ap.main(["tier", "--base", "main"]) == 2
+        assert json.loads(capsys.readouterr().out)["action"] == "stop"

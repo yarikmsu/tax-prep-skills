@@ -1,0 +1,399 @@
+"""Budget, reviewer choice and merge tier for the autonomous backlog pipeline.
+
+Contributor tooling, not part of the tax engine: it reads the rate-limit lines of
+Codex session files, the Claude status-line snapshot, and the names of changed
+files. It never reads a workspace. The contract and the reasons behind each number
+are in docs/contributing/autonomous-pipeline.md; the owner's rulings are BACKLOG
+Q26-Q29.
+
+    python3 scripts/agent_pipeline.py budget
+    python3 scripts/agent_pipeline.py decide --step review --tier 2 --final
+    python3 scripts/agent_pipeline.py tier --base origin/main
+    python3 scripts/agent_pipeline.py review --base origin/main [--final]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import statistics
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+# The owner's reserve (Q27): 10% of each 5-hour window and 20% of each week stay
+# free on Codex AND Claude, for work outside this repository.
+CAP_FIVE_HOUR = 90.0
+CAP_WEEK = 80.0
+
+# Chosen by the 2026-12-20 known-answer replay (the doc's "Choosing the reviewer").
+REVIEWERS = {"round": ("gpt-6.2-sol", "medium"), "final": ("gpt-6.3-astra", "high")}
+
+
+@dataclass(frozen=True)
+class Cost:
+    """Percentage points of each window one step uses."""
+    five_hour: float
+    week: float
+
+
+# Codex figures are the replay's measurements; the Claude ones are deliberately high
+# estimates until the cost log holds measurements of its own.
+DEFAULT_COSTS = {
+    "codex-round": Cost(4, 1),
+    "codex-final": Cost(8, 1),
+    "claude-review": Cost(5, 1),
+    "claude-step": Cost(10, 2),
+}
+MIN_SAMPLES = 3
+STEPS = ("review", "implement", "fix")
+
+# Tier two is everything NOT named here: an unknown path fails closed.
+TIER_ONE_PREFIXES = ("docs/",)
+TIER_ONE_FILES = ("README.md",)
+NEW_TESTS_PREFIX = "tests/"
+
+
+@dataclass(frozen=True)
+class Window:
+    used: float
+    resets_at: float
+
+
+@dataclass(frozen=True)
+class Reading:
+    five_hour: Window
+    week: Window
+    observed_at: float
+
+
+def _effective(window: Window, now: float) -> float:
+    """A window whose reset has passed is unused, whatever it last said."""
+    return 0.0 if window.resets_at <= now else window.used
+
+
+def affordable(r: Reading, cost: Cost, now: float) -> bool:
+    return (_effective(r.five_hour, now) + cost.five_hour <= CAP_FIVE_HOUR
+            and _effective(r.week, now) + cost.week <= CAP_WEEK)
+
+
+def released_at(r: Reading, cost: Cost, now: float) -> float:
+    """When every window that blocks this step has reset."""
+    blocking = []
+    if _effective(r.five_hour, now) + cost.five_hour > CAP_FIVE_HOUR:
+        blocking.append(r.five_hour.resets_at)
+    if _effective(r.week, now) + cost.week > CAP_WEEK:
+        blocking.append(r.week.resets_at)
+    return max(blocking, default=now)
+
+
+def decide(step: str, tier: int, final: bool, codex: Reading | None,
+           claude: Reading | None, costs: dict, now: float) -> dict:
+    """Who does the next step, or how long to wait. Pure: readings in, verdict out."""
+    if step not in STEPS:
+        raise ValueError(f"unknown step {step!r}; expected one of {STEPS}")
+    if claude is None:
+        # The orchestrator IS a Claude session: unknown usage could spend the reserve.
+        return {"action": "stop", "reason": "no Claude usage reading"}
+    if step != "review":
+        return _claude_or_wait(claude, costs["claude-step"], now)
+    if tier == 2 and final:
+        return _final_round(codex, costs["codex-final"], now)
+    return _ordinary_round(codex, claude, costs, now)
+
+
+def _claude_or_wait(claude: Reading, cost: Cost, now: float) -> dict:
+    if affordable(claude, cost, now):
+        return {"action": "claude"}
+    return {"action": "wait", "until": released_at(claude, cost, now),
+            "reason": "Claude is at the owner's reserve"}
+
+
+def _codex(kind: str) -> dict:
+    model, effort = REVIEWERS[kind]
+    return {"action": "codex", "kind": f"codex-{kind}", "model": model, "effort": effort}
+
+
+def _final_round(codex: Reading | None, cost: Cost, now: float) -> dict:
+    """Tier two's last round waits for Codex (Q28); other items proceed meanwhile."""
+    if codex is None:
+        return {"action": "stop", "reason": "no Codex usage reading for a tier-2 final round"}
+    if affordable(codex, cost, now):
+        return _codex("final")
+    return {"action": "defer", "until": released_at(codex, cost, now),
+            "reason": "tier 2's last round waits for Codex"}
+
+
+def _ordinary_round(codex: Reading | None, claude: Reading, costs: dict,
+                    now: float) -> dict:
+    if codex is not None and affordable(codex, costs["codex-round"], now):
+        return _codex("round")
+    if affordable(claude, costs["claude-review"], now):
+        return {"action": "claude", "kind": "claude-review"}
+    times = [released_at(claude, costs["claude-review"], now)]
+    if codex is not None:
+        times.append(released_at(codex, costs["codex-round"], now))
+    return {"action": "wait", "until": min(times),
+            "reason": "both tools are at the owner's reserve"}
+
+
+def _number(value) -> float | None:
+    """A usage figure, or None. NaN and Infinity parse from JSON and defeat `<`."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) and value >= 0 else None
+
+
+def _window(raw, used_key: str) -> Window | None:
+    if not isinstance(raw, dict):
+        return None
+    used, reset = _number(raw.get(used_key)), _number(raw.get("resets_at"))
+    return Window(used, reset) if used is not None and reset is not None else None
+
+
+def _codex_limits(line: str, observed_at: float) -> Reading | None:
+    """One Codex event line's limits, matched by window length rather than name."""
+    stack = [json.loads(line)]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            if isinstance(node.get("rate_limits"), dict):
+                by_minutes = {w.get("window_minutes"): w
+                              for w in node["rate_limits"].values() if isinstance(w, dict)}
+                five = _window(by_minutes.get(300), "used_percent")
+                week = _window(by_minutes.get(10080), "used_percent")
+                return Reading(five, week, observed_at) if five and week else None
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return None
+
+
+def read_codex(sessions: Path, since: float = 0.0) -> Reading | None:
+    """The last limits the newest session file recorded.
+
+    Only as fresh as the last Codex run on this machine: use elsewhere since then
+    is invisible, which is why each step's own cost is the margin left under a cap.
+    A review writes a child file with limits and a parent without; the newest file
+    WITH limits is the one read.
+    """
+    files = sorted((p for p in sessions.glob("*/*/*/rollout-*.jsonl")
+                    if p.stat().st_mtime >= since), key=os.path.getmtime, reverse=True)
+    for path in files:
+        last, invalid = None, False
+        with path.open(encoding="utf-8") as fh:
+            for line in fh:
+                if '"rate_limits"' not in line:
+                    continue
+                try:
+                    found = _codex_limits(line, path.stat().st_mtime)
+                except json.JSONDecodeError:
+                    continue
+                last, invalid = found, found is None
+        if last is not None or invalid:
+            return last
+    return None
+
+
+def read_claude(snapshot: Path) -> Reading | None:
+    """Claude Code hands its status-line command the limits; the doc says how to save them."""
+    try:
+        limits = json.loads(snapshot.read_text(encoding="utf-8")).get("rate_limits")
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return None
+    if not isinstance(limits, dict):
+        return None
+    five = _window(limits.get("five_hour"), "used_percentage")
+    week = _window(limits.get("seven_day"), "used_percentage")
+    if five is None or week is None:
+        return None
+    return Reading(five, week, snapshot.stat().st_mtime)
+
+
+def load_costs(log: Path) -> dict:
+    """Median measured cost per kind once there are enough samples, else the default."""
+    samples: dict[str, list[Cost]] = {}
+    try:
+        lines = log.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        five, week = _number(row.get("five_hour")), _number(row.get("week"))
+        if row.get("kind") in DEFAULT_COSTS and five is not None and week is not None:
+            samples.setdefault(row["kind"], []).append(Cost(five, week))
+    costs = dict(DEFAULT_COSTS)
+    for kind, rows in samples.items():
+        if len(rows) >= MIN_SAMPLES:
+            costs[kind] = Cost(statistics.median(c.five_hour for c in rows),
+                               statistics.median(c.week for c in rows))
+    return costs
+
+
+def parse_name_status(text: str) -> list[tuple[str, str]]:
+    """`git diff --name-status -M` lines; a rename or copy is judged by its new path."""
+    entries = []
+    for line in text.splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 2:
+            entries.append((parts[0], parts[-1]))
+    return entries
+
+
+def classify(entries: list[tuple[str, str]]) -> tuple[int, list[str]]:
+    """Tier 1 only when every path is prose or a NEW test; the reasons name the rest.
+
+    Changing or removing an existing test is tier two: an edited expectation can
+    certify a bug, and a removed one deletes a check nobody re-reviews.
+    """
+    if not entries:
+        raise ValueError("no changed files: nothing to classify")
+    reasons = []
+    for status, path in entries:
+        if path.startswith(TIER_ONE_PREFIXES) or path in TIER_ONE_FILES:
+            continue
+        if path.startswith(NEW_TESTS_PREFIX) and status == "A":
+            continue
+        reasons.append(path)
+    return (2 if reasons else 1), reasons
+
+
+# --- command line ----------------------------------------------------------------
+
+EXIT_CLAUDE, EXIT_WAIT, EXIT_STOP = 3, 4, 2
+# Tools that act outside the repository. Servers a plugin adds are NOT turned off
+# by these flags; the doc says so.
+CODEX_REVIEW_FLAGS = ("-c", "sandbox_mode=read-only",
+                      "--disable", "browser_use", "--disable", "browser_use_external",
+                      "--disable", "browser_use_full_cdp_access",
+                      "--disable", "computer_use", "--disable", "apps")
+
+
+def _codex_sessions() -> Path:
+    return Path(os.environ.get("CODEX_HOME", "~/.codex")).expanduser() / "sessions"
+
+
+def _claude_snapshot() -> Path:
+    return Path(os.environ.get("AGENT_CLAUDE_LIMITS",
+                               "~/.claude/statusline-last.json")).expanduser()
+
+
+def _git(*args: str) -> str:
+    return subprocess.run(["git", *args], check=True, capture_output=True,
+                          text=True).stdout
+
+
+def _state_dir() -> Path:
+    """Inside the shared .git directory: never tracked, shared by every worktree."""
+    common = Path(_git("rev-parse", "--git-common-dir").strip()).resolve()
+    state = common / "agent-pipeline"
+    state.mkdir(mode=0o700, exist_ok=True)
+    return state
+
+
+def _readings() -> tuple[Reading | None, Reading | None]:
+    return read_codex(_codex_sessions()), read_claude(_claude_snapshot())
+
+
+def _tier(base: str) -> tuple[int, list[str]]:
+    return classify(parse_name_status(_git("diff", "--name-status", "-M", f"{base}...HEAD")))
+
+
+def _record_cost(log: Path, kind: str, before: Reading | None, after: Reading | None):
+    """Append one measured cost; skip it when a window reset mid-run hides the delta."""
+    if before is None or after is None:
+        return
+    pairs = ((before.five_hour, after.five_hour), (before.week, after.week))
+    if any(b.resets_at != a.resets_at or a.used < b.used for b, a in pairs):
+        return
+    row = {"kind": kind, "five_hour": after.five_hour.used - before.five_hour.used,
+           "week": after.week.used - before.week.used, "at": int(time.time())}
+    with log.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(row) + "\n")
+
+
+def _run_codex_review(base: str, verdict: dict, state: Path) -> Path:
+    head = _git("rev-parse", "--short=12", "HEAD").strip()
+    out = state / "reviews" / f"{head}-{verdict['kind']}.txt"
+    out.parent.mkdir(mode=0o700, exist_ok=True)
+    before, start = read_codex(_codex_sessions()), time.time()
+    with out.open("w", encoding="utf-8") as fh:
+        subprocess.run(["codex", "review", "--base", base,
+                        "-c", f"model={verdict['model']}",
+                        "-c", f"model_reasoning_effort={verdict['effort']}",
+                        *CODEX_REVIEW_FLAGS],
+                       stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
+                       check=True)
+    after = read_codex(_codex_sessions(), since=start)
+    _record_cost(state / "costs.jsonl", verdict["kind"], before, after)
+    return out
+
+
+def _exit_code(cmd: str, verdict: dict) -> int:
+    """0: go ahead as `action` says. `review` exits 3 when Claude, not Codex, reviews."""
+    if verdict["action"] == "claude" and cmd == "review":
+        return EXIT_CLAUDE
+    return {"codex": 0, "claude": 0, "wait": EXIT_WAIT,
+            "defer": EXIT_WAIT}.get(verdict["action"], EXIT_STOP)
+
+
+def _show(reading: Reading | None, now: float) -> dict | None:
+    if reading is None:
+        return None
+    return {"five_hour": _effective(reading.five_hour, now),
+            "week": _effective(reading.week, now),
+            "observed_minutes_ago": round((now - reading.observed_at) / 60)}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("budget", help="each tool's usage against the owner's caps")
+    p = sub.add_parser("decide", help="who does the next step, or how long to wait")
+    p.add_argument("--step", choices=STEPS, required=True)
+    p.add_argument("--tier", type=int, choices=(1, 2), default=2)
+    p.add_argument("--final", action="store_true")
+    p = sub.add_parser("tier", help="the merge tier of HEAD against a base")
+    p.add_argument("--base", default="origin/main")
+    p = sub.add_parser("review", help="run the chosen Codex review and log its cost")
+    p.add_argument("--base", default="origin/main")
+    p.add_argument("--final", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        return _dispatch(args)
+    except (ValueError, subprocess.CalledProcessError) as err:
+        print(json.dumps({"action": "stop", "reason": str(err)}))
+        return EXIT_STOP
+
+
+def _dispatch(args: argparse.Namespace) -> int:
+    now = time.time()
+    codex, claude = _readings()
+    if args.cmd == "budget":
+        print(json.dumps({"caps": {"five_hour": CAP_FIVE_HOUR, "week": CAP_WEEK},
+                          "codex": _show(codex, now), "claude": _show(claude, now)}))
+        return 0
+    if args.cmd == "tier":
+        tier, reasons = _tier(args.base)
+        print(json.dumps({"tier": tier, "tier_two_paths": reasons}))
+        return 0
+    state = _state_dir()
+    costs = load_costs(state / "costs.jsonl")
+    tier = args.tier if args.cmd == "decide" else _tier(args.base)[0]
+    step = args.step if args.cmd == "decide" else "review"
+    verdict = decide(step, tier, args.final, codex, claude, costs, now)
+    if args.cmd == "review" and verdict["action"] == "codex":
+        verdict["output"] = str(_run_codex_review(args.base, verdict, state))
+    print(json.dumps(verdict))
+    return _exit_code(args.cmd, verdict)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
