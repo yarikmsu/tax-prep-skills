@@ -187,12 +187,12 @@ one run each rule out a bad choice; they do not rank close ones.
 
 ## What this does not protect
 
-- The reviewer's commands read an ALLOWLIST: system paths, the developer tools, the
-  snapshot and the repository's `.git`, with no network and no writes, through a
-  Codex permission profile. The home folder, `/Volumes` and the temp folders are
-  unreadable, so a return kept anywhere on the disk is too. Before each review a
-  canary file outside the list must be refused, or `review` stops; on another OS it
-  stops too. An outer macOS sandbox cannot do this: macOS will not apply Codex's own
+- The reviewer's commands read an ALLOWLIST: system paths, Codex's binary and the
+  developer tools, the snapshot and the repository's `.git`, with no network and no
+  writes, through a Codex permission profile. The home folder, `/Volumes` and the
+  temp folders are unreadable, so a return kept anywhere on the disk is too. Before
+  each review, at no usage cost, Codex must start under the list and a canary file
+  outside it must be refused, or `review` stops; on another OS it stops too. An outer macOS sandbox cannot do this: macOS will not apply Codex's own
   sandbox inside one that denies anything. What the list does not cover is Codex
   itself, which reads its own config and the diff outside the sandbox.
 - The reviewer's tools are turned off by name, and only the ones Codex reports. The

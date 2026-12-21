@@ -466,10 +466,11 @@ PROFILE = "agentreview"
 TEMP_ROOTS = ("/private/tmp", "/private/var/folders")
 
 
-def read_allowlist(snapshot: Path, git_dir: Path, toolchain: Path | None) -> tuple[str, ...]:
+def read_allowlist(snapshot: Path, git_dir: Path, tools: list[Path]) -> tuple[str, ...]:
     """Codex permission-profile flags: the reviewer's commands read the system's
-    minimal paths, the developer tools, the snapshot and the repository's .git, and
-    nothing else, with no network and no writes.
+    minimal paths, the tools (Codex's own binary, which its sandbox helper re-runs,
+    and the developer tools), the snapshot and the repository's .git, and nothing
+    else, with no network and no writes.
 
     `sandbox_mode=read-only` binds writes only: without this, a diff carrying an
     instruction could have the reviewer read a return anywhere on the disk into its
@@ -478,32 +479,41 @@ def read_allowlist(snapshot: Path, git_dir: Path, toolchain: Path | None) -> tup
     """
     table = {":minimal": "read", **{root: "none" for root in TEMP_ROOTS},
              str(snapshot): "read", str(git_dir): "read"}
-    if toolchain is not None:
-        table[str(toolchain)] = "read"
+    table.update({str(tool): "read" for tool in tools})
     entries = ",".join(f"{json.dumps(k)}={json.dumps(v)}" for k, v in table.items())
     return ("-c", f"default_permissions={PROFILE}",
             "-c", f"permissions.{PROFILE}.filesystem={{{entries}}}",
             "-c", f"permissions.{PROFILE}.network.enabled=false")
 
 
-def _toolchain() -> Path | None:
-    """Where /usr/bin/git really lives; None when there is no separate toolchain."""
+def _tools() -> list[Path]:
+    """Codex's binary folders, link and target, and where /usr/bin/git really lives."""
+    codex = shutil.which("codex")
+    if codex is None:
+        raise ValueError("codex is not on PATH")
+    tools = [Path(codex).parent, Path(codex).resolve().parent]
     try:
         found = subprocess.run(["xcode-select", "-p"], capture_output=True, text=True)
     except OSError:
-        return None
-    return Path(found.stdout.strip()) if found.returncode == 0 else None
+        return tools
+    return tools + ([Path(found.stdout.strip())] if found.returncode == 0 else [])
 
 
 def _boundary(snapshot: Path) -> tuple[str, ...]:
-    """The allowlist, proven to hold: a canary file outside it must be unreadable to
-    `codex sandbox` under the same flags, or the review stops. That catches a Codex
-    that ignores the profile, whatever the reason."""
+    """The allowlist, proven before any usage is spent: Codex must start under it
+    (`debug prompt-input` loads AGENTS.md through the sandbox, with no model call),
+    and a canary file outside it must be unreadable to `codex sandbox`, or the
+    review stops. The canary catches a Codex that ignores the profile."""
     if sys.platform != "darwin":
         raise ValueError("the reviewer's read allowlist is tested on macOS only; "
                          "review by hand")
     git_dir = Path(_git("rev-parse", "--git-common-dir").strip()).resolve()
-    flags = read_allowlist(snapshot.resolve(), git_dir, _toolchain())
+    flags = read_allowlist(snapshot.resolve(), git_dir, _tools())
+    started = subprocess.run(["codex", *flags, "debug", "prompt-input"], cwd=snapshot,
+                             capture_output=True, text=True, env=_reviewer_env())
+    if started.returncode != 0:
+        raise ValueError("Codex cannot start under the read allowlist: "
+                         + started.stderr.strip()[-300:])
     with tempfile.TemporaryDirectory(prefix="agent-canary-") as probe:
         canary = Path(probe) / "canary.txt"
         canary.write_text("must stay unread")

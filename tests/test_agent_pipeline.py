@@ -485,7 +485,7 @@ class TestTheReadAllowlist:
     """Codex round 6: a read-only sandbox does not stop reads."""
 
     def test_only_the_snapshot_git_and_system_are_readable(self):
-        flags = ap.read_allowlist(Path("/snap"), Path("/repo/.git"), Path("/dev/tools"))
+        flags = ap.read_allowlist(Path("/snap"), Path("/repo/.git"), [Path("/dev/tools")])
         table = next(f for f in flags if ".filesystem=" in f)
         for entry in ('":minimal"="read"', '"/snap"="read"', '"/repo/.git"="read"',
                       '"/dev/tools"="read"', '"/private/tmp"="none"',
@@ -495,26 +495,49 @@ class TestTheReadAllowlist:
         assert f"permissions.{ap.PROFILE}.network.enabled=false" in flags
 
     def test_a_quote_in_a_path_cannot_break_out_of_the_table(self):
-        flags = ap.read_allowlist(Path('/s"="write'), Path("/g"), None)
+        flags = ap.read_allowlist(Path('/s"="write'), Path("/g"), [])
         table = next(f for f in flags if ".filesystem=" in f)
         assert '"/s\\"=\\"write"="read"' in table
 
     def test_a_canary_that_is_read_stops_the_review(self, tmp_path, monkeypatch):
         monkeypatch.setattr(ap.sys, "platform", "darwin")
         monkeypatch.setattr(ap, "_git", lambda *a: str(tmp_path) + "\n")
-        monkeypatch.setattr(ap, "_toolchain", lambda: None)
+        monkeypatch.setattr(ap, "_tools", lambda: [])
         leaked = ap.subprocess.CompletedProcess([], 0, "must stay unread", "")
-        monkeypatch.setattr(ap.subprocess, "run", lambda *a, **k: leaked)
+        monkeypatch.setattr(ap.subprocess, "run", lambda *a, **k: leaked)  # starts, leaks
         with pytest.raises(ValueError, match="did not hold"):
             ap._boundary(tmp_path)
 
     def test_a_canary_that_is_refused_lets_it_run(self, tmp_path, monkeypatch):
         monkeypatch.setattr(ap.sys, "platform", "darwin")
         monkeypatch.setattr(ap, "_git", lambda *a: str(tmp_path) + "\n")
-        monkeypatch.setattr(ap, "_toolchain", lambda: None)
-        refused = ap.subprocess.CompletedProcess([], 1, "", "Operation not permitted")
-        monkeypatch.setattr(ap.subprocess, "run", lambda *a, **k: refused)
+        monkeypatch.setattr(ap, "_tools", lambda: [])
+        def run(argv, **kw):
+            code = 0 if "prompt-input" in argv else 1
+            return ap.subprocess.CompletedProcess(argv, code, "", "Operation not permitted")
+        monkeypatch.setattr(ap.subprocess, "run", run)
         assert f"default_permissions={ap.PROFILE}" in ap._boundary(tmp_path)
+
+    def test_a_codex_that_cannot_start_under_it_stops_before_the_review(self, tmp_path,
+                                                                        monkeypatch):
+        monkeypatch.setattr(ap.sys, "platform", "darwin")
+        monkeypatch.setattr(ap, "_git", lambda *a: str(tmp_path) + "\n")
+        monkeypatch.setattr(ap, "_tools", lambda: [])
+        failed = ap.subprocess.CompletedProcess([], 1, "", "execvp() failed")
+        monkeypatch.setattr(ap.subprocess, "run", lambda *a, **k: failed)
+        with pytest.raises(ValueError, match="cannot start"):
+            ap._boundary(tmp_path)
+
+    @pytest.mark.skipif(sys.platform != "darwin" or ap.shutil.which("codex") is None,
+                        reason="needs macOS and the codex CLI")
+    def test_codex_really_starts_under_it(self, tmp_path):
+        snap = tmp_path / "snap"
+        snap.mkdir()
+        (snap / "AGENTS.md").write_text("# rules\n")
+        flags = ap.read_allowlist(snap.resolve(), (tmp_path / "git").resolve(), ap._tools())
+        seen = ap.subprocess.run(["codex", *flags, "debug", "prompt-input"], cwd=snap,
+                                 capture_output=True, text=True, env=ap._reviewer_env())
+        assert seen.returncode == 0, seen.stderr[-300:]
 
     def test_another_os_stops(self, tmp_path, monkeypatch):
         monkeypatch.setattr(ap.sys, "platform", "linux")
@@ -531,7 +554,7 @@ class TestTheReadAllowlist:
         """No model call: `codex sandbox` runs one command under the profile."""
         snap = tmp_path / "snap"
         snap.mkdir()
-        flags = ap.read_allowlist(snap.resolve(), (tmp_path / "git").resolve(), None)
+        flags = ap.read_allowlist(snap.resolve(), (tmp_path / "git").resolve(), ap._tools())
         secret = tmp_path / "elsewhere.txt"
         secret.write_text("taxpayer")
         seen = ap.subprocess.run(["codex", *flags, "sandbox", "cat", str(secret)],
