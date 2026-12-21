@@ -513,6 +513,18 @@ class TestTheReviewClone:
             shown = ap._git("-C", str(clone), "show", "HEAD:.agents/skills/x/SKILL.md")
             assert "name: x" in shown  # still part of the reviewed diff
 
+    def test_a_link_named_agents_stays_off_the_disk(self, tmp_path, monkeypatch):
+        """A directory-only pattern misses a symlink: `.agents` committed as a link
+        into the PR's own folder would bring skills back past the sparse pattern."""
+        git, commit = self._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"docs__s__skills__x__SKILL.md": "---\nname: x\n---\n"})
+        (Path.cwd() / ".agents").symlink_to("docs/s")
+        head = commit("head")
+        with ap._snapshot(base, head) as clone:
+            assert not os.path.lexists(clone / ".agents")
+            with pytest.raises(ValueError, match="skill"):  # the disk proof, regardless
+                ap._no_project_skills(clone, TestSecondFinalRoundFindings._prompt("x"))
+
     def test_a_template_hook_writes_nothing_into_the_clone(self, tmp_path, monkeypatch):
         _, commit = self._repo(tmp_path, monkeypatch)
         base = commit("base", **{"code.py": "1\n"})
@@ -1001,6 +1013,83 @@ class TestSecondFinalRoundFindings:
         with path.open("a") as fh:
             fh.write('{"payload": {"type": "token_count", "rate_limits": {"primary": \n')
         assert ap.read_codex(tmp_path) is None
+
+
+class TestNoProjectSkills:
+    """AA159 step 2a: no setting stops Codex loading a checkout's .agents/skills, so
+    the clone leaves them off the disk. This proves it on the prompt Codex built
+    and on the disk, the way the AGENTS.md proof does, rather than trusting it."""
+
+    _prompt = staticmethod(TestSecondFinalRoundFindings._prompt)
+
+    @staticmethod
+    def _roots(*paths):
+        return "### Skill roots\n" + "".join(
+            f"- `r{i}` = `{p}`\n" for i, p in enumerate(paths))
+
+    def test_a_skill_root_inside_the_clone_stops(self, tmp_path):
+        prompt = self._prompt(self._roots("/home/u/.codex/skills", tmp_path / ".agents/skills"))
+        with pytest.raises(ValueError, match="skill"):
+            ap._no_project_skills(tmp_path, prompt)
+
+    def test_a_skill_root_under_the_unresolved_temp_path_stops(self, tmp_path):
+        real = tmp_path / "real"
+        real.mkdir()
+        link = tmp_path / "link"  # /var/folders against /private/var/folders on macOS
+        link.symlink_to(real)
+        for given, printed in ((link, real), (real, link)):
+            prompt = self._prompt(self._roots(printed / ".agents" / "skills"))
+            with pytest.raises(ValueError, match="skill"):
+                ap._no_project_skills(given, prompt)
+
+    def test_a_skill_file_path_inside_the_clone_stops(self, tmp_path):
+        prompt = self._prompt(f"- x: (file: {tmp_path}/docs/x/SKILL.md)")
+        with pytest.raises(ValueError, match="skill"):
+            ap._no_project_skills(tmp_path, prompt)
+
+    def test_the_owners_own_skills_pass(self, tmp_path):
+        prompt = self._prompt(self._roots("/home/u/.codex/skills", "/home/u/.codex/skills/.system")
+                              + "### Available skills\n- imagegen: (file: r1/imagegen/SKILL.md)\n")
+        ap._no_project_skills(tmp_path, prompt)
+
+    def test_a_skill_file_anywhere_on_disk_stops(self, tmp_path):
+        """A case variant such as .AGENTS/ would be served as .agents/ on a
+        case-insensitive disk, past the sparse pattern."""
+        (tmp_path / "Docs" / "x").mkdir(parents=True)
+        (tmp_path / "Docs" / "x" / "Skill.MD").write_text("---\nname: x\n---\n")
+        with pytest.raises(ValueError, match="skill"):
+            ap._no_project_skills(tmp_path, self._prompt("clean"))
+
+    def test_the_boundary_runs_the_skill_proof(self, tmp_path, monkeypatch):
+        TestTheReadAllowlist()._sandbox(
+            tmp_path, monkeypatch, prompt=self._prompt(self._roots(tmp_path / ".agents/skills")))
+        with pytest.raises(ValueError, match="skill"):
+            ap._boundary(tmp_path)
+
+    @pytest.mark.skipif(sys.platform != "darwin" or ap.shutil.which("codex") is None,
+                        reason="needs macOS and the codex CLI")
+    def test_codex_really_lists_a_checkouts_skills_and_the_proof_sees_it(self, tmp_path):
+        ap._codex_bin = REAL_CODEX_BIN  # the fixture's monkeypatch undoes this
+        snap = tmp_path / "snap"
+        skill = snap / ".agents" / "skills" / "probe"
+        skill.mkdir(parents=True)
+        ap.subprocess.run(["git", "init", "-q", str(snap)], check=True)
+        (skill / "SKILL.md").write_text("---\nname: probe\ndescription: a probe\n---\nx\n")
+        flags = ap.read_allowlist(snap.resolve(), ap._tools())
+
+        def prompt():
+            seen = ap.subprocess.run([ap._codex_bin(), *ap.CODEX_REVIEW_FLAGS, *flags,
+                                      "debug", "prompt-input"], cwd=snap,
+                                     capture_output=True, text=True, env=ap._reviewer_env())
+            assert seen.returncode == 0, seen.stderr[-300:]
+            return seen.stdout
+        def inside(paths):
+            return [p for p in paths if p.resolve().is_relative_to(snap.resolve())]
+        # The control: Codex lists the checkout's skills, and the parser finds them.
+        assert inside(ap._prompt_skill_paths(prompt()))
+        ap.shutil.rmtree(snap / ".agents")
+        assert not inside(ap._prompt_skill_paths(prompt()))
+        ap._no_project_skills(snap, prompt())
 
 
 class TestThirdFinalRoundFindings:

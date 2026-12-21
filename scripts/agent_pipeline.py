@@ -458,8 +458,9 @@ def _source_git_dir() -> Path:
 
 # Codex lists a checkout's .agents/skills as skills it may load, and no setting turns
 # that off: the reviewer's copy leaves the folder off the disk. Its files stay in the
-# reviewed diff, and `git show` still reads them.
-SPARSE = ("/*", "!/.agents/")
+# reviewed diff, and `git show` still reads them. Without the slash too: a
+# directory pattern misses a `.agents` committed as a symlink.
+SPARSE = ("/*", "!/.agents/", "!/.agents")
 
 
 @contextmanager
@@ -658,10 +659,40 @@ def _no_project_instructions(snapshot: Path, prompt: str) -> None:
                              "review by hand")
 
 
+SKILL_ROOT = re.compile(r"^- `r\d+` = `(.+)`$", re.MULTILINE)
+SKILL_FILE = re.compile(r"\(file: (/[^)]+)\)")
+
+
+def _prompt_skill_paths(prompt: str) -> list[Path]:
+    """Every skill root and absolute skill file the prompt Codex built names."""
+    try:
+        text = "\n".join(_strings(json.loads(prompt)))
+    except json.JSONDecodeError:
+        raise ValueError("cannot read the prompt Codex built; review by hand") from None
+    return [Path(p) for p in SKILL_ROOT.findall(text) + SKILL_FILE.findall(text)]
+
+
+def _no_project_skills(snapshot: Path, prompt: str) -> None:
+    """No skill of the PR's reaches the reviewer. The prompt names no skill inside the
+    clone, should a Codex release add another project skill folder; and no SKILL.md
+    is on its disk in any case, since a case-insensitive disk serves `.AGENTS/` as
+    `.agents/` past the sparse pattern. Paths are compared resolved: a temp folder
+    is /var/... to Python and /private/var/... to Codex."""
+    root = snapshot.resolve()
+    for path in _prompt_skill_paths(prompt):
+        if path.resolve().is_relative_to(root):
+            raise ValueError(f"Codex lists a skill from the PR ({path}); review by hand")
+    found = next(snapshot.rglob("SKILL.md", case_sensitive=False), None)
+    if found is not None:
+        raise ValueError(f"the reviewed commit has a skill file on disk "
+                         f"({found.relative_to(snapshot)}); review by hand")
+
+
 def _boundary(snapshot: Path, review_flags: tuple[str, ...] = ()) -> tuple[str, ...]:
     """The allowlist, proven before any usage is spent, or the review stops:
     - Codex starts under it with the review's own flags (`debug prompt-input`, no
-      model call), and its prompt holds none of the PR's AGENTS.md;
+      model call), and its prompt holds none of the PR's AGENTS.md and none of its
+      skills;
     - a file inside it is read: a flag or parse error would refuse everything, and
       must not pass as a boundary;
     - canaries in the home folder and the temp folder, and the /Volumes listing,
@@ -678,6 +709,7 @@ def _boundary(snapshot: Path, review_flags: tuple[str, ...] = ()) -> tuple[str, 
         raise ValueError("Codex cannot start under the read allowlist: "
                          + started.stderr.strip()[-300:])
     _no_project_instructions(snapshot, started.stdout)
+    _no_project_skills(snapshot, started.stdout)
     inside = _in_sandbox(flags, snapshot, "cat", str(snapshot / ".git" / "HEAD"))
     if inside.returncode != 0 or not inside.stdout.strip():
         raise ValueError("the sandbox cannot read the snapshot; review by hand")
