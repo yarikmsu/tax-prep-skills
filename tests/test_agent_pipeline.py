@@ -197,11 +197,12 @@ class TestMeasuredCosts:
 class TestMergeTier:
     @pytest.mark.parametrize("entries", [
         [("M", "docs/roadmap/BACKLOG.md")],
-        [("A", "docs/changelog/epic-AA.md"), ("M", "README.md")],
+        [("A", "docs/changelog/epic-AA.md"), ("M", "docs/changelog/README.md")],
         [("A", "tests/test_new_thing.py")],
+        [("A", "tests/sub/test_deeper.py")],
         [("A", "tests/fixtures/new/case.json")],
     ])
-    def test_prose_and_new_tests_are_tier_one(self, entries):
+    def test_history_backlog_and_new_tests_are_tier_one(self, entries):
         assert ap.classify(entries)[0] == 1
 
     @pytest.mark.parametrize("entry", [
@@ -213,6 +214,14 @@ class TestMergeTier:
         ("M", "requirements.txt"),
         ("M", "AGENTS.md"),
         ("M", "CLAUDE.md"),
+        ("M", "README.md"),
+        # docs/contributing and docs/ops are contracts agents follow.
+        ("M", "docs/contributing/pii-gate.md"),
+        ("A", "docs/ops/new-runbook.md"),
+        # A new conftest, package marker or helper changes how other tests run.
+        ("A", "tests/conftest.py"),
+        ("A", "tests/sub/__init__.py"),
+        ("A", "tests/helpers.py"),
         # Changing what an existing test expects can certify a bug.
         ("M", "tests/test_tie_out.py"),
         ("D", "tests/test_tie_out.py"),
@@ -221,14 +230,24 @@ class TestMergeTier:
         ("A", "some/new/place.py"),
     ])
     def test_everything_else_is_tier_two(self, entry):
-        tier, reasons = ap.classify([("M", "docs/x.md"), entry])
+        tier, reasons = ap.classify([("M", "docs/roadmap/BACKLOG.md"), entry])
         assert tier == 2
         assert entry[1] in reasons
 
-    def test_name_status_with_renames_parses_the_new_path(self):
+    def test_a_rename_is_the_old_paths_removal_and_the_new_path(self):
         text = "M\tdocs/a.md\nR087\ttests/old.py\ttests/new.py\nA\ttests/t.py\n"
         assert ap.parse_name_status(text) == [
-            ("M", "docs/a.md"), ("R087", "tests/new.py"), ("A", "tests/t.py")]
+            ("M", "docs/a.md"), ("D", "tests/old.py"), ("R087", "tests/new.py"),
+            ("A", "tests/t.py")]
+
+    def test_moving_an_engine_file_under_docs_is_tier_two(self):
+        text = "R100\tagents/lib/tie_out.py\tdocs/changelog/tie_out.py\n"
+        tier, reasons = ap.classify(ap.parse_name_status(text))
+        assert (tier, reasons) == (2, ["agents/lib/tie_out.py"])
+
+    def test_a_copy_keeps_its_source_and_is_judged_by_the_new_path(self):
+        assert ap.parse_name_status("C100\tdocs/a.md\tdocs/b.md\n") == [
+            ("C100", "docs/b.md")]
 
     def test_an_empty_diff_is_refused(self):
         with pytest.raises(ValueError, match="no changed"):

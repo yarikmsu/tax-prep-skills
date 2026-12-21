@@ -52,10 +52,10 @@ DEFAULT_COSTS = {
 MIN_SAMPLES = 3
 STEPS = ("review", "implement", "fix")
 
-# Tier two is everything NOT named here: an unknown path fails closed.
-TIER_ONE_PREFIXES = ("docs/",)
-TIER_ONE_FILES = ("README.md",)
-NEW_TESTS_PREFIX = "tests/"
+# Tier two is everything NOT named here: an unknown path fails closed. The rest of
+# docs/ is contract that agents follow (AGENTS.md section 9), so it is tier two.
+TIER_ONE_PREFIXES = ("docs/changelog/", "docs/roadmap/")
+NEW_TEST_FIXTURES = "tests/fixtures/"
 
 
 @dataclass(frozen=True)
@@ -238,17 +238,33 @@ def load_costs(log: Path) -> dict:
 
 
 def parse_name_status(text: str) -> list[tuple[str, str]]:
-    """`git diff --name-status -M` lines; a rename or copy is judged by its new path."""
+    """`git diff --name-status -M` lines. A rename is the old path's removal plus the
+    new path: judged by the new path alone, moving an engine file under docs/ would
+    read as prose."""
     entries = []
     for line in text.splitlines():
         parts = line.split("\t")
-        if len(parts) >= 2:
-            entries.append((parts[0], parts[-1]))
+        if len(parts) < 2:
+            continue
+        if parts[0].startswith("R") and len(parts) == 3:
+            entries.append(("D", parts[1]))
+        entries.append((parts[0], parts[-1]))
     return entries
 
 
+def _new_test(status: str, path: str) -> bool:
+    """A NEW test module or fixture. A new conftest or helper changes how other tests
+    run, so it is not one."""
+    if status != "A" or not path.startswith("tests/"):
+        return False
+    name = path.rsplit("/", 1)[-1]
+    return path.startswith(NEW_TEST_FIXTURES) or (
+        name.startswith("test_") and name.endswith(".py"))
+
+
 def classify(entries: list[tuple[str, str]]) -> tuple[int, list[str]]:
-    """Tier 1 only when every path is prose or a NEW test; the reasons name the rest.
+    """Tier 1 only when every path is history, backlog or a NEW test; the reasons name
+    the rest.
 
     Changing or removing an existing test is tier two: an edited expectation can
     certify a bug, and a removed one deletes a check nobody re-reviews.
@@ -257,9 +273,7 @@ def classify(entries: list[tuple[str, str]]) -> tuple[int, list[str]]:
         raise ValueError("no changed files: nothing to classify")
     reasons = []
     for status, path in entries:
-        if path.startswith(TIER_ONE_PREFIXES) or path in TIER_ONE_FILES:
-            continue
-        if path.startswith(NEW_TESTS_PREFIX) and status == "A":
+        if path.startswith(TIER_ONE_PREFIXES) or _new_test(status, path):
             continue
         reasons.append(path)
     return (2 if reasons else 1), reasons
