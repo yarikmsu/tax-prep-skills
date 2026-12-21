@@ -514,9 +514,10 @@ def _snapshot(base: str, head: str):
     path = Path(tempfile.mkdtemp(prefix="agent-review-"))
     try:
         source = _source_git_dir()
+        form = _git("rev-parse", "--show-object-format").strip()
         # An empty template: a configured one would copy its files into the .git the
-        # reviewer reads in full.
-        _clone_git(path, "init", "-q", "--template=")
+        # reviewer reads in full. The source's object format, or the fetch fails.
+        _clone_git(path, "init", "-q", "--template=", f"--object-format={form}")
         # No hooks: a post-checkout hook would write untracked files into the copy.
         _clone_git(path, "config", "core.hooksPath", "/dev/null")
         _clone_git(path, "fetch", "-q", "--no-tags", "--no-write-fetch-head",

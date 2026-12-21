@@ -1255,6 +1255,19 @@ class TestStep2aRoundTwoFindings:
             ap._local_git_vars()
 
 
+class TestStep2aRoundThreeFindings:
+    """Codex round 3 on step 2a's own PR (2026-12-21)."""
+
+    def test_the_clone_takes_the_sources_object_format(self, tmp_path, monkeypatch):
+        """An exported GIT_DEFAULT_HASH would give the clone another format, and the
+        fetch would fail before any reviewer ran."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        monkeypatch.setenv("GIT_DEFAULT_HASH", "sha256")
+        with ap._snapshot(base, base) as clone:
+            assert (clone / "code.py").exists()
+
+
 class TestThirdFinalRoundFindings:
     """The astra-high final round on 9bf38b68 (2026-12-21)."""
 
