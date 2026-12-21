@@ -90,33 +90,41 @@ condition), and merges nothing it could not check:
    head is a full commit id. **base:** the base the command was given is `main`'s tip on
    GitHub, since the tier and the identity are read against it. **head:** that commit
    is here, fetched if it is not.
-2. **ci:** CI is green on the **exact head commit** in the PR's own run:
+2. **ci:** CI is green on the **exact head commit** in the PR's own run (its branch):
    `gh run list --commit <SHA> --event pull_request --workflow CI`. At least one run,
    and every run listed `completed` with `success`; none is a stop, never "nothing
    pending". A manual or scheduled run on the same SHA does not scan the PR's range
    for PII.
 3. **tier:** as `tier` computes it.
-4. **final** (tier 2 only): a finished final Codex round, recorded by the base's
-   `review --final` in `.git/agent-pipeline/reviews/` beside a findings file that is
-   not empty, by the reviewer `REVIEWERS` names for it, still covers the head. Every
-   tier-2 path of the PR's diff, at the head or at the reviewed commit, must hold at
-   the head exactly what the round read. Ancestry is not required: a rebase onto a
-   newer `main` that leaves those paths alone keeps the round. A path `main` also
-   changed differs, so the merged result gets its own round (over-strict, the safe
-   side). A later tier-1 change (the backlog, a changelog, a new test) keeps it.
+4. **final** (tier 2 only): first, `main` changed none of the PR's tier-2 paths after
+   the PR's base, or GitHub would squash both changes into content no round read
+   while the head still equals the reviewed commit; update the branch and review
+   again. Then a finished final Codex round, recorded by the base's `review --final`
+   in `.git/agent-pipeline/reviews/` beside a findings file that is not empty, by the
+   reviewer `REVIEWERS` names for it, still covers the head: every tier-2 path of the
+   PR's diff starts from the content the round's diff started from, and every one,
+   at the head or at the reviewed commit, holds at the head what the round read. So
+   a stacked PR's round, reviewed against its parent, does not cover the parent's
+   change. Ancestry is not required: a rebase onto a newer `main` that leaves those
+   paths alone keeps the round; one that changes them needs a new round
+   (over-strict, the safe side). A later tier-1 change (the backlog, a changelog, a
+   new test) keeps it.
 5. **triage:** the PR body names that round's commit, 12 characters at least, so the
    round whose findings were triaged is on record. The body also records the design,
    the rounds and what was refuted; that, and "the loop stopped by the rule above",
    stay judgements the gate does not check.
 6. **threads:** no review thread is open; more than one page of them is a stop.
 7. **identity:** author AND committer of every commit in `base..head` is the
-   repository's `user.email`, a GitHub no-reply address (Q29). A commit GitHub writes
+   repository's `user.email`, the no-reply address of the GitHub account `gh` uses
+   (Q29), not merely some no-reply address. A commit GitHub writes
    as itself fails it, so update a branch locally, by rebase or merge. A Dependabot
    PR fails it too: supersede it with a branch of the agent's own.
 
 Then it runs `gh pr merge <n> --squash --match-head-commit <full SHA>` with the head it
 checked: GitHub refuses the merge if the head has moved since, and the gate starts
-again from the top on the new head. `--check` runs 1-7 and merges nothing. Deleting
+again from the top on the new head. It does not pin the base: if `main` moves in the
+seconds between the check and the merge, GitHub merges onto the new tip. The
+ruleset's "branch must be up to date" policy closes that on the server. `--check` runs 1-7 and merges nothing. Deleting
 the branch and syncing `main` stay with the loop.
 
 `review` pins the base and `HEAD` to commit ids, classifies that diff (submodules
@@ -315,7 +323,7 @@ base resolved to one commit and the PR's head named:
 
 ```bash
 b=$(git rev-parse --verify origin/main) && f=$(mktemp) &&
-  git --no-replace-objects show "$b:scripts/agent_pipeline.py" > "$f" &&
+  git --no-replace-objects show "${b}:scripts/agent_pipeline.py" > "$f" &&
   python3 -I "$f" review --base "$b" --head "$PR_HEAD"
 ```
 

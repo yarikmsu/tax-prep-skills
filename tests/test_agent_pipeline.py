@@ -1666,8 +1666,10 @@ class FakeGitHub:
 
     def __init__(self, head, main, body=""):
         self.pr = {"number": 7, "state": "OPEN", "isDraft": False, "baseRefName": "main",
-                   "headRefOid": head, "isCrossRepository": False, "body": body}
-        self.runs = [{"status": "completed", "conclusion": "success", "headSha": head}]
+                   "headRefOid": head, "headRefName": "pr", "isCrossRepository": False,
+                   "body": body}
+        self.runs = [{"status": "completed", "conclusion": "success", "headSha": head,
+                      "headBranch": "pr"}]
         self.threads = {"data": {"repository": {"pullRequest": {"reviewThreads": {
             "nodes": [{"isResolved": True}], "pageInfo": {"hasNextPage": False}}}}}}
         self.main = main
@@ -1685,6 +1687,8 @@ class FakeGitHub:
         if args[:2] == ("api", "graphql"):
             assert "number=7" in args
             return json.dumps(self.threads)
+        if args[:2] == ("api", "user"):
+            return "1+agent\n"  # the account gh uses: NOREPLY
         if args[:2] == ("api", "repos/{owner}/{repo}/git/ref/heads/main"):
             return self.main + "\n"
         if args[:2] == ("pr", "merge"):
@@ -1785,6 +1789,7 @@ class TestTheMergeGate:
         ("state", "CLOSED"), ("state", "MERGED"), ("isDraft", True), ("isDraft", None),
         ("baseRefName", "release"), ("isCrossRepository", True),
         ("isCrossRepository", None), ("headRefOid", "abc123"), ("headRefOid", None),
+        ("headRefName", None),
         ("number", 8), ("body", None),
     ])
     def test_a_pr_github_would_not_merge_as_checked_stops(
@@ -1830,6 +1835,8 @@ class TestTheMergeGate:
          {"status": "completed", "conclusion": "cancelled", "headSha": "HEAD"}],
         [{"status": "completed", "conclusion": "success", "headSha": "f" * 40}],
         [{"status": "completed", "conclusion": "success"}],
+        [{"status": "completed", "conclusion": "success", "headSha": "HEAD",
+          "headBranch": "another-pr"}],
         {"status": "completed"},
     ])
     def test_ci_that_is_not_green_on_the_exact_head_stops(
@@ -1838,6 +1845,8 @@ class TestTheMergeGate:
         _, base, head = tier_one
         github = FakeGitHub(head, base)
         github.runs = json.loads(json.dumps(runs).replace('"HEAD"', f'"{head}"'))
+        for run in github.runs if isinstance(github.runs, list) else []:
+            run.setdefault("headBranch", "pr")
         code, verdict = _merge(monkeypatch, capsys, github, base)
         assert code == ap.EXIT_STOP and verdict["condition"] == "ci" and not github.merged
 
@@ -1917,6 +1926,84 @@ class TestTheMergeGateIdentity:
                            **{"tests__test_a.py": "def test(): pass\n"})
         code, verdict = _merge(monkeypatch, capsys, FakeGitHub(head, base), base)
         assert code == ap.EXIT_STOP and verdict["condition"] == "identity"
+
+
+class TestMergeGateRoundOneFindings:
+    """Codex round 1 on step 2b's own PR (2026-12-21)."""
+
+    def test_another_accounts_no_reply_address_stops(self, tmp_path, monkeypatch, capsys):
+        """Q29 names the owner's address, not any GitHub no-reply one: the gate takes
+        it from the account gh merges as."""
+        other = "2+someone@users.noreply.github.com"
+        repo = MergeRepo(tmp_path, monkeypatch)
+        repo.run("config", "--local", "user.email", other)
+        base = repo.commit("base", author=other, committer=other, **{"code.py": "1\n"})
+        repo.switch("pr", new=True)
+        head = repo.commit("pr", author=other, committer=other,
+                           **{"tests__test_a.py": "def test(): pass\n"})
+        code, verdict = _merge(monkeypatch, capsys, FakeGitHub(head, base), base)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "identity"
+
+    def test_main_changing_a_reviewed_file_the_branch_lacks_stops(
+            self, tmp_path, monkeypatch, capsys):
+        """GitHub squashes main's change and the PR's into one file no round read:
+        the head still equals the reviewed commit, so only the base shows it."""
+        repo = MergeRepo(tmp_path, monkeypatch)
+        lines = "".join(f"{n}\n" for n in range(9))
+        base = repo.commit("base", **{"agents__lib__x.py": lines})
+        repo.switch("pr", new=True)
+        reviewed = repo.commit("engine", **{"agents__lib__x.py": "PR\n" + lines[2:]})
+        repo.record(base, reviewed)
+        repo.switch("main")
+        new_main = repo.commit("elsewhere", **{"agents__lib__x.py": lines + "main\n"})
+        code, verdict = _merge(monkeypatch, capsys,
+                               FakeGitHub(reviewed, new_main, body=reviewed), new_main)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "final"
+        assert "agents/lib/x.py" in verdict["reason"] and "main" in verdict["reason"]
+
+    def test_main_changing_another_file_keeps_the_round(self, tmp_path, monkeypatch,
+                                                         capsys):
+        repo = MergeRepo(tmp_path, monkeypatch)
+        base = repo.commit("base", **{"agents__lib__x.py": "1\n", "agents__lib__y.py": "1\n"})
+        repo.switch("pr", new=True)
+        reviewed = repo.commit("engine", **{"agents__lib__x.py": "2\n"})
+        repo.record(base, reviewed)
+        repo.switch("main")
+        new_main = repo.commit("elsewhere", **{"agents__lib__y.py": "2\n"})
+        code, verdict = _merge(monkeypatch, capsys,
+                               FakeGitHub(reviewed, new_main, body=reviewed), new_main)
+        assert code == 0 and verdict["final"] == reviewed
+
+    def test_a_change_the_round_did_not_review_stops(self, tmp_path, monkeypatch, capsys):
+        """A stacked PR's round, reviewed against its parent, never read the parent's
+        change, though the head and the reviewed commit hold the same file."""
+        repo = MergeRepo(tmp_path, monkeypatch)
+        base = repo.commit("base", **{"agents__lib__x.py": "1\n", "agents__lib__z.py": "1\n"})
+        repo.switch("parent", new=True)
+        parent = repo.commit("parent", **{"agents__lib__z.py": "unreviewed\n"})
+        repo.switch("pr", new=True)
+        reviewed = repo.commit("child", **{"agents__lib__x.py": "2\n"})
+        repo.record(parent, reviewed)
+        code, verdict = _merge(monkeypatch, capsys,
+                               FakeGitHub(reviewed, base, body=reviewed), base)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "final"
+        assert "agents/lib/z.py" in verdict["reason"]
+
+    def test_a_change_from_other_starting_content_stops(self, tmp_path, monkeypatch,
+                                                        capsys):
+        """The same end content, reached from another start, is another change."""
+        repo = MergeRepo(tmp_path, monkeypatch)
+        old = repo.commit("old base", **{"agents__lib__x.py": "v0\n"})
+        repo.switch("reviewed", new=True)
+        reviewed = repo.commit("engine", **{"agents__lib__x.py": "v2\n"})
+        repo.record(old, reviewed)
+        repo.switch("main")
+        base = repo.commit("main moved", **{"agents__lib__x.py": "v1\n"})
+        repo.switch("pr", new=True)
+        head = repo.commit("engine again", **{"agents__lib__x.py": "v2\n"})
+        code, verdict = _merge(monkeypatch, capsys,
+                               FakeGitHub(head, base, body=reviewed), base)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "final"
 
 
 class TestTheMergeGateFinalRound:

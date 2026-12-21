@@ -995,7 +995,8 @@ def _gh(*args: str) -> str:
 def _open_pr(number: int) -> dict:
     """The PR as GitHub would merge it: open, ready, onto main, from this repository."""
     pr = json.loads(_gh("pr", "view", str(number), "--json",
-                        "number,state,isDraft,baseRefName,headRefOid,isCrossRepository,body"))
+                        "number,state,isDraft,baseRefName,headRefOid,headRefName,"
+                        "isCrossRepository,body"))
     if not isinstance(pr, dict) or pr.get("number") != number:
         raise ValueError(f"gh did not describe PR {number}")
     if pr.get("state") != "OPEN" or pr.get("isDraft") is not False:
@@ -1006,6 +1007,8 @@ def _open_pr(number: int) -> dict:
     head = pr.get("headRefOid")
     if not isinstance(head, str) or not COMMIT_ID.fullmatch(head):
         raise ValueError("the PR's head is not a full commit id")
+    if not isinstance(pr.get("headRefName"), str) or not pr["headRefName"]:
+        raise ValueError("the PR names no head branch")
     if not isinstance(pr.get("body"), str):
         raise ValueError("the PR has no readable body")
     return pr
@@ -1037,17 +1040,20 @@ def _have_head(number: int, head: str) -> None:
         raise ValueError(f"the PR's head {head[:12]} is not here after a fetch; it moved")
 
 
-def _ci_green(head: str) -> None:
+def _ci_green(head: str, branch: str) -> None:
     """The PR's own CI run on the exact head: a manual or scheduled run on the same
-    commit does not scan the PR's range for PII. No run is a stop, never "nothing
-    pending"."""
+    commit does not scan the PR's range for PII, and neither does the run of another
+    PR whose branch points at it. No run is a stop, never "nothing pending"."""
     runs = json.loads(_gh("run", "list", "--commit", head, "--event", "pull_request",
-                          "--workflow", CI_WORKFLOW, "--json", "status,conclusion,headSha"))
+                          "--workflow", CI_WORKFLOW, "--json",
+                          "status,conclusion,headSha,headBranch"))
     if not isinstance(runs, list) or not runs:
         raise ValueError(f"no {CI_WORKFLOW} run for the PR on {head[:12]}")
     for run in runs:
-        if not isinstance(run, dict) or run.get("headSha") != head:
-            raise ValueError(f"gh listed a {CI_WORKFLOW} run that is not on {head[:12]}")
+        if (not isinstance(run, dict) or run.get("headSha") != head
+                or run.get("headBranch") != branch):
+            raise ValueError(f"gh listed a {CI_WORKFLOW} run that is not this PR's on "
+                             f"{head[:12]}")
         if run.get("status") != "completed" or run.get("conclusion") != "success":
             raise ValueError(f"{CI_WORKFLOW} on {head[:12]} is {run.get('status')}, "
                              f"{run.get('conclusion') or 'no conclusion'}")
@@ -1074,23 +1080,49 @@ def _final_records(state: Path) -> list[dict]:
     return found
 
 
-def _changed_since(record: dict, head: str, head_paths: list[str]) -> list[str]:
-    """The PR's tier-2 paths, in its diff at the head or at the reviewed commit, whose
-    content at the head is not what the final round read. Ancestry is not required:
-    an update from main that leaves them alone keeps the round. A path main changed
-    too differs, so the merged result gets a round of its own. Both lists come from
-    the same `git diff --raw`, so a quoted name matches its own quoting."""
-    reviewed = record["head"]
-    _, reviewed_paths = _tier(record["base"], reviewed)
-    differ = {path for _, path in parse_raw(_git(
+def _differ(old: str, new: str) -> set[str]:
+    """Every path whose content or mode differs between two commits, as the
+    `git diff --raw` that `_tier` runs renders it: a quoted name matches its own
+    quoting, and none is passed back to git as a pathspec."""
+    return {path for _, path in parse_raw(_git(
         "--no-replace-objects", "diff", "--raw", "--no-renames", "--no-abbrev",
-        "--no-relative", "--ignore-submodules=none", reviewed, head))}
-    return sorted(differ & {*head_paths, *reviewed_paths})
+        "--no-relative", "--ignore-submodules=none", old, new))}
 
 
-def _covering_final(state: Path, head: str, head_paths: list[str], body: str) -> str:
+def _merge_base(a: str, b: str) -> str:
+    return _git("--no-replace-objects", "merge-base", a, b).strip()
+
+
+def _changed_since(record: dict, base: str, head: str, head_paths: list[str]) -> list[str]:
+    """The PR's tier-2 paths whose change at the head is not the one the final round
+    read: it starts from other content (a stacked PR's round, reviewed against its
+    parent, never read the parent's change) or ends in other content. A path of the
+    reviewed diff the PR later dropped counts too. A change missing from the reviewed
+    diff is always one of the two. Ancestry is not required: a rebase that leaves
+    these paths alone keeps the round."""
+    reviewed, reviewed_base = record["head"], record["base"]
+    _, reviewed_paths = _tier(reviewed_base, reviewed)
+    ours = set(head_paths)
+    start = _differ(_merge_base(reviewed_base, reviewed), _merge_base(base, head)) & ours
+    end = _differ(reviewed, head) & (ours | set(reviewed_paths))
+    return sorted(start | end)
+
+
+def _main_moved(base: str, head: str, head_paths: list[str]) -> list[str]:
+    """The PR's tier-2 paths main changed after the PR's base. GitHub would squash
+    main's change and the PR's into content no round read, while the head still
+    equals the reviewed commit; the branch must be updated and reviewed again."""
+    return sorted(_differ(_merge_base(base, head), base) & set(head_paths))
+
+
+def _covering_final(state: Path, base: str, head: str, head_paths: list[str],
+                    body: str) -> str:
     """The final round that covers the head and whose commit the PR body names, so
     the round whose findings were triaged is on record. Its commit id."""
+    moved = _main_moved(base, head, head_paths)
+    if moved:
+        raise NotMergeable("final", f"main changed {', '.join(moved[:5])} after the "
+                           "PR's base; update the branch, then run review --final")
     records = _final_records(state)
     if not records:
         raise NotMergeable("final", "no finished final Codex round is recorded; run "
@@ -1103,13 +1135,14 @@ def _covering_final(state: Path, head: str, head_paths: list[str], body: str) ->
     misses = []
     for record in sorted(named, key=lambda r: _number(r.get("started")) or 0, reverse=True):
         try:
-            changed = _changed_since(record, head, head_paths)
+            changed = _changed_since(record, base, head, head_paths)
         except (ValueError, subprocess.CalledProcessError):
             misses.append(f"{record['head'][:12]} cannot be read here")
             continue
         if not changed:
             return record["head"]
-        misses.append(f"{record['head'][:12]} read other content of {', '.join(changed[:5])}")
+        misses.append(f"{record['head'][:12]} did not read this change to "
+                      f"{', '.join(changed[:5])}")
     raise NotMergeable("final", "no named final round covers the head: "
                        + "; ".join(misses[:3]) + "; run review --final")
 
@@ -1127,11 +1160,14 @@ def _threads_resolved(number: int) -> None:
 
 
 def _one_identity(base: str, head: str) -> None:
-    """Q29: author AND committer of every commit is the repository's user.email, a
-    GitHub no-reply address. The reason names the commit, never the address."""
+    """Q29: author AND committer of every commit is the repository's user.email, the
+    no-reply address of the GitHub account gh merges as, not merely some no-reply
+    address. The reason names the commit, never the address."""
+    account = _gh("api", "user", "--jq", '"\\(.id)+\\(.login)"').strip()
     email = _git("config", "--local", "--get", "user.email").strip()
-    if not email.endswith(NOREPLY_DOMAIN):
-        raise ValueError("the repository's user.email is not a GitHub no-reply address")
+    if email != account + NOREPLY_DOMAIN:
+        raise ValueError("the repository's user.email is not the no-reply address of "
+                         "the GitHub account gh uses")
     rows = _git("--no-replace-objects", "log", "--no-show-signature",
                 "--format=%H%x00%ae%x00%ce", f"{base}..{head}").splitlines()
     if not rows:
@@ -1155,13 +1191,13 @@ def merge_gate(number: int, base: str, *, merge: bool) -> dict:
     with _condition("head"):
         _have_head(number, head)
     with _condition("ci"):
-        _ci_green(head)
+        _ci_green(head, pr["headRefName"])
     with _condition("tier"):
         tier, head_paths = _tier(base, head)
     final = None
     if tier == 2:
         with _condition("final"):
-            final = _covering_final(_state_dir(), head, head_paths, pr["body"])
+            final = _covering_final(_state_dir(), base, head, head_paths, pr["body"])
     with _condition("threads"):
         _threads_resolved(number)
     with _condition("identity"):
