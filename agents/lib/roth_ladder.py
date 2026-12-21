@@ -54,6 +54,7 @@ from agents.lib.scenario import (  # noqa: E402
     extract_baseline_inputs,
     medical_floor_caveat,
     reprice_outcomes,
+    signed_agi,
     schedule_a_caveat,
     medical_floor_may_move,
     read_tax_year,
@@ -94,7 +95,7 @@ class RothLadderError(Exception):
 class LadderRung:
     amount: float           # gross conversion modeled at this rung
     taxable_conversion: float  # taxable portion after Form 8606 pro-rata (== amount when no basis)
-    agi: float              # keystone AGI: off line 11 by non-SE adjustments, right as a change
+    agi: float              # keystone AGI before its 0 floor: off line 11 by non-SE adjustments, right as a change
     taxable_income: float
     fed_tax_anchored: float  # line 24 + keystone marginal effect (ex-NIIT)
     niit_addon: float        # incremental NIIT vs the $0 rung
@@ -438,8 +439,9 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
     other_adjustments = (0.0 if raw_line_10 is None
                          else _num(raw_line_10, "Form 1040 line 10") - base_out["adjustments"])
     # Before the keystone's floor at 0, as the frame reads it: a loss year's
-    # placeholder 0 would carry the loss into every rung's MAGI.
-    unfloored_agi = base_out["gross_income"] - base_out["adjustments"]
+    # placeholder 0 would carry the loss into every rung's MAGI. Cent-rounded
+    # as each rung's is, or a $0 rung reads float residue as an AGI move.
+    unfloored_agi = signed_agi(base_out)
     if line_11 == 0 and abs(unfloored_agi - other_adjustments) >= 1:
         raise RothLadderError(
             "Form 1040 line 11 is 0, the template's placeholder, although the return has "
@@ -516,12 +518,12 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
     # AA23: every rung priced on Schedule A at its own AGI where the return
     # recorded what a re-run needs, or all held.
     scens, repriced, held_notes = reprice_outcomes(
-        result, rate_kwargs, base_out["agi"], runs,
+        result, rate_kwargs, unfloored_agi, runs,
         [compute_scenario(i, d, **rate_kwargs) for i, d in runs])
     # Before the keystone's floor at 0: in a loss year the first dollars of
     # conversion move AGI from below 0, and the floored AGI drops that move.
-    _, framed = _return_frame(result, unfloored_agi,
-                              [scen["gross_income"] - scen["adjustments"] for scen in scens])
+    priced = [signed_agi(scen) for scen in scens]
+    _, framed = _return_frame(result, unfloored_agi, priced)
     return_agis = [round(agi, 2) for agi in framed]
     irmaa_tiers = medicare.tiers
     irmaa_kwargs = {"separate": medicare.separate, "premium_year": premium_year}
@@ -626,7 +628,9 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
             prev_combined = combined_cost
         rungs.append(LadderRung(
             amount=amt, taxable_conversion=round(taxable_conv, 2),
-            agi=scen["agi"], taxable_income=scen["taxable_income"],
+            # The return's level, as IRMAA and NIIT read it: the keystone's own
+            # can sit up to $0.99 off line 11 and still pass the gap check.
+            agi=return_agis[index], taxable_income=scen["taxable_income"],
             fed_tax_anchored=fed_anchored, niit_addon=niit_addon, total_tax=total,
             cumulative_cost=round(total - line24, 2), marginal_rate=marginal, flags=flags,
             state_local_tax=state_tax, state_local_cost=state_cost,
@@ -635,8 +639,7 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
         prev_total = total
         prev_amount = amt
 
-    priced = [x.agi for x in rungs]
-    refuse_where_the_charity_cap_moves(result, base_out["agi"], priced, repriced=repriced)
+    refuse_where_the_charity_cap_moves(result, unfloored_agi, priced, repriced=repriced)
     return LadderReport(
         schema=SCHEMA, name=name, tax_year=year, created=today.isoformat(),
         filing_status=filing_status, max_amount=round(float(amounts[-1]), 2),
@@ -646,9 +649,9 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
         niit_threshold=niit_threshold, niit_modeled=(niit_threshold is not None),
         irmaa_modeled=bool(irmaa_tiers), premium_year=premium_year, rungs=rungs, crossings=crossings,
         salt_cap_may_move=(not repriced and salt_cap_may_move(
-            result, tax_law, year, filing_status, base_out["agi"], priced)),
+            result, tax_law, year, filing_status, unfloored_agi, priced)),
         medical_floor_may_move=(not repriced and medical_floor_may_move(
-            result, base_out["agi"], priced)),
+            result, unfloored_agi, priced)),
         schedule_a_repriced=repriced, schedule_a_held=held_notes, state_effect=state_effect,
         ira_owner=ira_owner or ("primary" if basis_modeled else None),
         irmaa_note=medicare.note,

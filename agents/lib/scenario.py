@@ -394,7 +394,7 @@ def _rate_kwargs(profile: dict, tax_law: dict, filing_status: "str | None",
 
 def _outcome(d: dict) -> Outcome:
     return Outcome(
-        gross_income=d["gross_income"], adjustments=d["adjustments"], agi=d["agi"],
+        gross_income=d["gross_income"], adjustments=d["adjustments"], agi=signed_agi(d),
         taxable_income=d["taxable_income"], tax_before_credits=d["tax_before_credits"],
         ctc=d["ctc"], se_tax=d["se_tax"], additional_medicare=d["additional_medicare"],
         total_federal_tax=d["total_federal_tax"], used_qdcg=d["used_qdcg"],
@@ -534,9 +534,9 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     scen_out = compute_scenario(base_inputs, deltas, **rate_kwargs)
     # The keystone's AGI for the return itself: the frame every held-deduction
     # check is measured in, which a stacked base has already moved away from.
-    return_agi = compute_scenario(
-        extract_baseline_inputs(result), {}, **rate_kwargs)["agi"]
-    priced = [base_out["agi"], scen_out["agi"]]
+    return_agi = signed_agi(compute_scenario(
+        extract_baseline_inputs(result), {}, **rate_kwargs))
+    priced = [signed_agi(base_out), signed_agi(scen_out)]
     # AA23: Schedule A re-priced at each AGI where the return recorded what a
     # re-run needs. AGI does not depend on the deduction, so each side is
     # priced again at the AGI it already has; anywhere the re-run refuses,
@@ -584,7 +584,7 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     delta_tax = round(scen_out["total_federal_tax"] - base_out["total_federal_tax"], 2)
     diff = ScenarioDiff(
         delta_income=delta_income,
-        delta_agi=round(scen_out["agi"] - base_out["agi"], 2),
+        delta_agi=round(signed_agi(scen_out) - signed_agi(base_out), 2),
         delta_taxable_income=round(scen_out["taxable_income"] - base_out["taxable_income"], 2),
         delta_total_tax=delta_tax,
         marginal_rate=(round(delta_tax / delta_income, 4) if delta_income else None),
@@ -672,6 +672,11 @@ def line_13c_claimed(result: dict) -> bool:
     return amount is not None and amount > 0
 
 
+def signed_agi(outcome: dict) -> float:
+    """Preserve losses when carrying an income change to Form 1040 line 11."""
+    return round(outcome["gross_income"] - outcome["adjustments"], 2)
+
+
 def _return_frame(result: dict, keystone_agi: float,
                   priced_agis: "list[float]") -> "tuple[float, list[float]]":
     """The return's own AGI, and each priced keystone AGI carried to it.
@@ -685,13 +690,15 @@ def _return_frame(result: dict, keystone_agi: float,
     """
     line_11 = _known_amount((result.get("form_1040", {}) or {}).get("line_11_agi"))
     anchor = keystone_agi if line_11 is None else line_11
-    return anchor, [anchor + (a - keystone_agi) for a in priced_agis]
+    # Kept to the cent: float residue (-60,000 + 60,000.000000000007) would
+    # otherwise read as an AGI above zero at the gates that floor it there.
+    return round(anchor, 2), [round(anchor + (a - keystone_agi), 2) for a in priced_agis]
 
 
 def _held_deduction_may_move(result: dict, keystone_agi: float,
                              priced_agis: "list[float]",
                              deduction_at: "Callable[[float], float] | None",
-                             ) -> bool:
+                             *, floor_at_zero: bool = False) -> bool:
     """Whether a deduction the keystone holds at the return's can move anywhere
     a report prices: the shape both gates below share, each passing only
     `deduction_at`, the deduction at an AGI in the return's frame, or None
@@ -707,6 +714,10 @@ def _held_deduction_may_move(result: dict, keystone_agi: float,
     - an itemizer: wherever the deduction differs from the return's.
     """
     return_agi, in_play = _return_frame(result, keystone_agi, priced_agis)
+    if floor_at_zero:
+        # A deduction measured on max(0, AGI) sees no move that stays at or
+        # below zero, even where the return does not record enough to price it.
+        return_agi, in_play = max(0.0, return_agi), [max(0.0, a) for a in in_play]
     lower = any(a < return_agi for a in in_play)
     sched = result.get("schedule_a")
     if not isinstance(sched, dict):
@@ -777,7 +788,8 @@ def medical_floor_may_move(result: dict, keystone_agi: float,
         def medical_deduction(agi: float) -> float:
             return _medical_deductible(gross, agi)
         deduction_at = medical_deduction
-    return _held_deduction_may_move(result, keystone_agi, priced_agis, deduction_at)
+    return _held_deduction_may_move(result, keystone_agi, priced_agis, deduction_at,
+                                    floor_at_zero=True)
 
 
 def reprice_outcomes(result: dict, rate_kwargs: dict, keystone_agi: float,
@@ -829,7 +841,9 @@ def reprice_outcomes(result: dict, rate_kwargs: dict, keystone_agi: float,
 
     def at(income: dict, delta: dict, raw: dict, offset: float = 0.0,
            regime: "bool | None" = None) -> tuple[dict, dict, float]:
-        agi = return_agi + raw["agi"] - keystone_agi
+        # The same cent-rounded frame the report and its gates use: float
+        # residue here could buy a one-cent medical deduction and flip the election.
+        agi = _return_frame(result, keystone_agi, [signed_agi(raw)])[1][0]
         unreduced = rerun_schedule_a(inputs, agi, top_bracket_income=0.0,
                                     non_itemizer_charitable=charity)
         if (unreduced["charitable_carryforward"]
@@ -892,9 +906,9 @@ def refuse_where_the_charity_cap_moves(result: dict, keystone_agi: float,
     """Refuse wherever a charitable deduction capped at a share of AGI moves.
 
     §170(b) caps a gift at a share of AGI, and a carryforward above zero is the
-    cap binding. Any priced AGI other than the return's moves that cap, and the
-    keystone holds the deduction, so the figure reads high whichever way AGI
-    goes: a lower AGI allows less of the gift, so a saving is smaller than
+    cap binding. Any priced AGI other than the return's moves that cap, unless
+    both sit at or below 0, where every cap is 0. The keystone holds the
+    deduction, so the figure reads high whichever way AGI goes: a lower AGI allows less of the gift, so a saving is smaller than
     shown, and a higher one allows more, so a cost is. Over-stating is
     AGENTS.md §4's hard error, which no caveat may stand in for, and pricing it
     needs the split between cash and appreciated gifts that the return does
@@ -912,7 +926,9 @@ def refuse_where_the_charity_cap_moves(result: dict, keystone_agi: float,
     if carry == 0 or (repriced and sched.get("charitable_limits_confirmed") is True):
         return
     return_agi, in_play = _return_frame(result, keystone_agi, priced_agis)
-    if any(a != return_agi for a in in_play):
+    # compute_schedule_a caps on max(0, AGI): at or below 0 every cap is 0,
+    # so a change that stays there moves nothing.
+    if any(max(0.0, a) != max(0.0, return_agi) for a in in_play):
         raise ScenarioError(
             "The return's charitable deduction is capped at a share of AGI "
             "(schedule_a.charitable_carryforward is above zero), and this change "

@@ -950,3 +950,41 @@ def test_a_template_shaped_legacy_record_floors_at_all_of_line_1():
     prof["prior_year"] = {"ira_basis": 0}
     with pytest.raises(P.PlanError, match="below"):
         build(p, r=r, prof=prof)
+
+
+def _loss_year_with_exempt_interest(index, **target):
+    """Wages 40,000 less a 100,000 loss: AGI -60,000, with 100,000 of
+    tax-exempt interest added back to IRMAA MAGI. Tier 1 starts above 50,000."""
+    p = plan()
+    p["ira"].update(traditional_balance=500000, basis=0)
+    prof = profile()
+    prof["prior_year"]["ira_basis_by_taxpayer"]["primary"] = 0
+    r = result()
+    if index == 0:
+        p["years"] = p["years"][:1]
+        p["years"][0]["other_ordinary_income"] = -100000
+        r["form_1040"].update(line_8_schedule1_other=-100000, line_11_agi=-60000,
+                              line_2a_tax_exempt_interest=100000, line_24_total_tax=0)
+    else:
+        p["years"][0]["conversion"] = 0
+        p["years"][1]["adjustments"] = 100000  # a forecast loss is entered here
+    row = p["years"][index]
+    row.update(irmaa_magi_addbacks=100000, premium_law={"mode": "fetched"},
+               medicare_enrollees_two_years_later=1, medicare_months_two_years_later=[12],
+               medicare_parts_b_and_d_confirmed=True, **target)
+    if "fill_to" in target:
+        del row["conversion"]
+    laws = {2025: law(), 2025 + index + 2: law(2025 + index + 2)}
+    return build(p, r, prof, laws=laws)["years"][index]
+
+
+@pytest.mark.parametrize("index", [0, 1], ids=["filing_year", "forecast_year"])
+def test_loss_year_irmaa_magi_counts_the_conversion_from_below_zero(index):
+    # Baseline MAGI -60,000 + 100,000 = 40,000, under tier 1. A 55,000
+    # conversion: -60,000 + 55,000 + 100,000 = 95,000, in tier 1 (1,000 for
+    # 12 of 12 months). AGI floored at 0 would read 100,000 at both points.
+    fixed = _loss_year_with_exempt_interest(index, conversion=55000)
+    assert (fixed["magi"], fixed["irmaa_cost"]) == (95000, 1000)
+    # Filling to tier 1's 50,000 edge leaves room for 10,000.
+    fill = _loss_year_with_exempt_interest(index, fill_to={"kind": "irmaa", "tier": 1})
+    assert (fill["conversion"], fill["magi"]) == (10000, 50000)

@@ -79,6 +79,7 @@ from agents.lib.scenario import (  # noqa: E402
     read_tax_year,
     refuse_where_the_charity_cap_moves,
     reprice_outcomes,
+    signed_agi,
     schedule_a_caveat,
     salt_cap_may_move,
     salt_phasedown_caveat,
@@ -2234,6 +2235,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
     # there's nothing to harvest).
     niit_threshold, niit_rate = _niit_params(tax_law, filing_status)
     baseline_nii = _net_investment_income(base_inputs)
+    return_agi = signed_agi(base_out)
     baseline_niit = compute_niit(base_out["agi"], baseline_nii,
                                  niit_threshold, rate=niit_rate)
     niit_modeled = niit_threshold is not None
@@ -2243,7 +2245,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         # and harvested NIIT are the same (no marginal effect to add).
         harvested_anchored = line24
         harvested_niit = baseline_niit
-        harvested_agi = base_out["agi"]
+        harvested_agi = return_agi
         harv_held = base_out
         harv_out = base_out
         repriced, held_notes = False, []
@@ -2254,9 +2256,9 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         # below keeps the held figure: it prices a federal taxable-income
         # change at a STATE rate, and the federal deduction is not the state's.
         (harv_out,), repriced, held_notes = reprice_outcomes(
-            result, rate_kwargs, base_out["agi"], [(base_inputs, delta)],
+            result, rate_kwargs, return_agi, [(base_inputs, delta)],
             [harv_held])
-        harvested_agi = harv_out["agi"]
+        harvested_agi = signed_agi(harv_out)
         # Layer NIIT OUTSIDE the keystone (which omits it). The DELTA is what
         # the anchored figure consumes; we don't subtract baseline_niit (which
         # would double-count, since line_24 already carries the real baseline
@@ -2290,7 +2292,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
     else:
         state_savings = 0.0
 
-    refuse_where_the_charity_cap_moves(result, base_out["agi"], [harvested_agi], repriced=repriced)
+    refuse_where_the_charity_cap_moves(result, return_agi, [harvested_agi], repriced=repriced)
     taxable = (base_out["taxable_income"], harv_out["taxable_income"])
     carryforward = _carryforward_effects(
         (base_st, base_lt), (new_st, new_lt), loss_cap, taxable,
@@ -2354,10 +2356,10 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
             _NONRESIDENT_INCOME_WARNING if _nonresident_income_flag(profile)
             else None),
         salt_cap_may_move=(not repriced and salt_cap_may_move(
-            result, tax_law, year, filing_status, base_out["agi"],
+            result, tax_law, year, filing_status, return_agi,
             [harvested_agi])),
         medical_floor_may_move=(not repriced and medical_floor_may_move(
-            result, base_out["agi"], [harvested_agi])),
+            result, return_agi, [harvested_agi])),
         schedule_a_repriced=repriced, schedule_a_held=held_notes,
         replacement_basis_by_order=basis_floor is not None,
         purchase_order_matters=priced.order_matters,

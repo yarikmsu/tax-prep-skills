@@ -529,16 +529,31 @@ def test_build_report_negative_delta_marginal_rate_sign():
 
 
 def test_build_report_job_loss_agi_zero_renders():
-    # A large wage loss drives scenario AGI to 0: effective rate is None (undefined),
+    # A large wage loss drives scenario AGI below 0 (167,000 - 200,000; line 11
+    # keeps the loss) and taxable income to 0: effective rate is None (undefined),
     # and the report still renders without ZeroDivisionError. Also exercises the
     # Form 8959 negative-wage floor via the fixture's additional_medicare threshold.
     r = _build(["wages=-200000"])
-    assert r.scenario_outcome.agi == 0.0
+    assert r.scenario_outcome.agi == -33000.0
+    assert r.scenario_outcome.taxable_income == 0.0
     assert r.diff.scenario_effective_rate is None
     md = sc.render_markdown(r)
     assert "Bottom line" in md
     # Codex round-4 P2: the Schedule 1-A second-order caveat is user-facing.
     assert "Schedule 1-A" in md and "phase OUT" in md
+
+
+def test_loss_year_agi_row_counts_the_whole_change():
+    # Fixture gross 167,000 less a 227,000 Schedule 1 loss: line 11 is -60,000.
+    # A 200,000 distribution takes it to 140,000; the keystone, floored at 0,
+    # would read 0 -> 140,000 and a 140,000 change.
+    result = json.loads((FIX / "result.json").read_text())
+    result["form_1040"].update(line_8_schedule1_other=-227000, line_11_agi=-60000)
+    r = sc.build_report(result, json.loads((FIX / "taxpayer_profile.json").read_text()),
+                        json.loads((FIX / "tax_law_2026.json").read_text()), 2026, "t",
+                        {"ira_distribution": 200000}, None, datetime.date(2026, 5, 26))
+    assert (r.base_outcome.agi, r.scenario_outcome.agi, r.diff.delta_agi) == (-60000, 140000, 200000)
+    assert "| AGI | ($60,000) | $140,000 | $200,000 |" in sc.render_markdown(r)
 
 
 def test_the_salt_phasedown_caveat_is_owed_only_while_the_phasedown_runs():
@@ -1185,6 +1200,51 @@ def test_a_capped_charitable_deduction_refuses_where_agi_moves():
         sc.build_report(result, json.loads((FIX / "taxpayer_profile.json").read_text()),
                         json.loads((FIX / "tax_law_2026.json").read_text()), 2026,
                         "t", sc.parse_deltas(["wages=1000"]), None,
+                        datetime.date(2026, 5, 26))
+
+
+def test_a_move_to_exactly_zero_leaves_no_float_residue_in_the_frame():
+    """-60,000 plus a keystone move of 100,000.02 - 40,000.02 is 7.3e-12 in
+    floating point: read as an AGI above zero it opened the charitable cap
+    and the medical floor. The frame is a dollar amount, kept to the cent."""
+    result = {"form_1040": {"line_11_agi": -60000},
+              "schedule_a": {"use_itemized": True, "charitable_carryforward": 5000}}
+    sc.refuse_where_the_charity_cap_moves(result, 40000.02, [100000.02])
+    assert sc.medical_floor_may_move(result, 40000.02, [100000.02]) is False
+
+
+def test_a_capped_charitable_deduction_holds_while_agi_stays_at_or_below_zero():
+    """compute_schedule_a caps each gift at a share of max(0, AGI), so at or
+    below 0 every cap is 0 and the whole gift carries forward: a change that
+    stays there moves no cap. One that crosses 0 opens a cap and refuses."""
+    refuse = sc.refuse_where_the_charity_cap_moves
+    capped = {"form_1040": {"line_11_agi": -60000},
+              "schedule_a": {"charitable_carryforward": 5000}}
+    refuse(capped, -60000, [-40000])
+    refuse(capped, -60000, [0])
+    with pytest.raises(sc.ScenarioError, match="capped at a share of AGI"):
+        refuse(capped, -60000, [5000])
+    crossing = {"form_1040": {"line_11_agi": -10000},
+                "schedule_a": {"charitable_carryforward": 5000}}
+    with pytest.raises(sc.ScenarioError, match="capped at a share of AGI"):
+        refuse(crossing, -10000, [5000])
+    # Falling to 0 from above closes a cap that was open.
+    above = {"form_1040": {"line_11_agi": 5000},
+             "schedule_a": {"charitable_carryforward": 5000}}
+    with pytest.raises(sc.ScenarioError, match="capped at a share of AGI"):
+        refuse(above, 5000, [-10000])
+    # The report: line 11 at -60,000, a 20,000 distribution leaves it at
+    # -40,000 and prices; 70,000 takes it to 10,000 and refuses.
+    result = json.loads((FIX / "result.json").read_text())
+    result["form_1040"].update(line_8_schedule1_other=-227000, line_11_agi=-60000)
+    result["schedule_a"] = {"use_itemized": True, "charitable_carryforward": 5000}
+    args = (json.loads((FIX / "taxpayer_profile.json").read_text()),
+            json.loads((FIX / "tax_law_2026.json").read_text()), 2026, "t")
+    r = sc.build_report(result, *args, {"ira_distribution": 20000}, None,
+                        datetime.date(2026, 5, 26))
+    assert (r.base_outcome.agi, r.scenario_outcome.agi) == (-60000, -40000)
+    with pytest.raises(sc.ScenarioError, match="capped at a share of AGI"):
+        sc.build_report(result, *args, {"ira_distribution": 70000}, None,
                         datetime.date(2026, 5, 26))
 
 

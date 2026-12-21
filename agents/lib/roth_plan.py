@@ -23,6 +23,7 @@ from agents.lib import roth_ladder  # noqa: E402
 from agents.lib.projection import _canonical_status, _full_status_key, _validate_tax_law_year  # noqa: E402
 from agents.lib.scenario import (  # noqa: E402
     _rate_kwargs, extract_baseline_inputs, read_tax_year, return_deduction, save_scenario,
+    signed_agi,
 )
 from agents.lib.secure_fs import first_non_finite, secure_path, write_secure  # noqa: E402
 from agents.lib.tax_computations import (  # noqa: E402
@@ -620,6 +621,9 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
                     notes.extend(ladder.state_effect.get("limitations", []))
             else:
                 out = compute_scenario(inputs, {"ira_distribution": taxable}, **kwargs)
+                # The keystone floors AGI at 0; MAGI and the state start from
+                # the loss a conversion first absorbs.
+                out["agi"] = signed_agi(out)
                 out["total_federal_tax"] += compute_niit(out["agi"] + row["niit_magi_addbacks"],
                     row["net_investment_income"], threshold, rate=niit_rate)
                 state_tax, state_note = _forecast_state(row, law, out)

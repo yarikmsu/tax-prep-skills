@@ -652,7 +652,9 @@ def test_non_numeric_line_10_refuses():
 
 def test_line_11_of_zero_after_adjustments_is_not_a_placeholder():
     report = _build(result=_with_adjustments(adjustments=200000))
-    assert report.recompute_agi_gap == 200000 and report.rungs[0].agi == 200000
+    # The rung reports the return's own AGI; the keystone's level, $200,000
+    # higher, is the gap the banner names.
+    assert report.recompute_agi_gap == 200000 and report.rungs[0].agi == 0
 
 
 def test_loss_year_frame_counts_the_conversion_from_below_zero():
@@ -1200,6 +1202,45 @@ def test_the_ladder_refuses_a_capped_charitable_deduction():
                         step=10000, name="roth-ladder", today=TODAY)
 
 
+def test_a_zero_only_ladder_does_not_move_a_capped_charitable_deduction():
+    """Rung AGIs are cent-rounded, so the baseline they are measured from must
+    be too: gross 201,000.01 less adjustments 70.65 is 200,929.36000000002
+    unrounded, and that residue read as an AGI move at a $0 conversion."""
+    result = _load("result.json")
+    result["schedule_c"] = {"line_31_net": 1000.01}
+    result["form_1040"]["line_11_agi"] = 200929.36
+    result["schedule_a"] = {"use_itemized": True, "charitable_carryforward": 5000}
+    report = _build(max_amount=0, result=result)
+    assert [rung.agi for rung in report.rungs] == [200929.36]
+    assert report.medical_floor_may_move is False
+
+
+@pytest.mark.parametrize("max_amount, moves", [(20000, False), (80000, True)])
+def test_a_loss_year_medical_floor_holds_while_agi_stays_at_or_below_zero(max_amount, moves):
+    """The medical floor is 7.5% of max(0, AGI): at or below zero it is 0
+    whatever the unrecorded expenses, so a $20,000 conversion from -$60,000
+    cannot move it. An $80,000 one ends at +$20,000, where it can."""
+    result = _load("result.json")
+    result["form_1040"].update(line_8_schedule1_other=-260000, line_11_agi=-60000,
+                               line_2a_tax_exempt_interest=0)
+    result["schedule_a"] = {"use_itemized": True}
+    report = _build(max_amount=max_amount, step=max_amount, result=result)
+    assert report.medical_floor_may_move is moves
+
+
+def test_a_rung_reports_its_agi_in_the_returns_frame():
+    """A recompute within $1 of line 11 is accepted, so a rung's AGI must be
+    line 11 plus the conversion's move, the level IRMAA and NIIT read; the
+    keystone's own level can sit up to $0.99 off and cross a premium tier."""
+    result = _load("result.json")
+    keystone = _build(max_amount=0, result=result).rungs[0].agi
+    result["form_1040"]["line_11_agi"] = round(keystone - 0.40, 2)
+    report = _build(max_amount=20000, step=10000, result=result)
+    assert report.recompute_agi_gap is None
+    assert [rung.agi for rung in report.rungs] == [
+        round(keystone - 0.40 + move, 2) for move in (0, 10000, 20000)]
+
+
 def test_an_itemizer_with_recorded_inputs_is_repriced_per_rung():
     """AA23: each rung priced on Schedule A at its own AGI. Hand-computed,
     TY2026 MFJ at the fixture's AGI of $200,000: medical $30,000 over a 7.5%
@@ -1257,3 +1298,45 @@ def test_an_indexed_joint_top_tier_may_be_a_half_thousand_from_2028():
     rows[-1]["magi_threshold"]=769501
     with pytest.raises(rl.RothLadderError,match="first-dollar"):
         rl._irmaa_tiers(law,"MFJ")
+
+
+def test_schedule_a_is_repriced_at_the_cent_rounded_return_agi(monkeypatch):
+    """Schedule A reprices at the report's own cent-rounded AGI: a move from
+    -1,000,000 to 200,000.60 is 200,000.59999999998 in floating point, and
+    that residue can buy a one-cent medical deduction and flip the election."""
+    from agents.lib import scenario
+    from agents.lib.tax_computations import compute_schedule_a
+
+    result = _load("result.json")
+    sched = compute_schedule_a(-1000000, "MFJ", 2026, 30000, 40400,
+                               medical_expenses=60000, mortgage_interest=20000,
+                               top_bracket_income=0)
+    result["schedule_a"] = sched
+    result["form_1040"].update(line_8_schedule1_other=-1200000, line_11_agi=-1000000,
+                               line_12_standard_deduction=sched["itemized_total"])
+    seen = []
+    real = scenario.rerun_schedule_a
+
+    def spy(inputs, agi, **kwargs):
+        seen.append(agi)
+        return real(inputs, agi, **kwargs)
+    monkeypatch.setattr(scenario, "rerun_schedule_a", spy)
+    _build(max_amount=1200000.6, step=1200000.6, result=result)
+    assert seen and all(agi == round(agi, 2) for agi in seen)
+
+
+def test_loss_year_schedule_a_uses_full_conversion():
+    from agents.lib.tax_computations import compute_schedule_a
+
+    result = _load("result.json")
+    sched = compute_schedule_a(-60000, "MFJ", 2026, 30000, 40400,
+                               medical_expenses=60000, mortgage_interest=20000,
+                               top_bracket_income=0)
+    result["schedule_a"] = sched
+    result["form_1040"].update(line_8_schedule1_other=-260000, line_11_agi=-60000,
+                               line_12_standard_deduction=sched["itemized_total"])
+    report = _build(max_amount=200000, step=200000, result=result)
+    # $140k AGI less $20k interest and $49,500 medical after the $10,500 floor.
+    assert report.schedule_a_repriced
+    assert report.rungs[-1].taxable_income == 70500
+    assert report.rungs[-1].cumulative_cost == 4623

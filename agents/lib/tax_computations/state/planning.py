@@ -422,8 +422,13 @@ def price_state_points(result: dict, tax_law: dict, year: int, status: str | Non
                 if recorded < 0:
                     raise StatePlanningError("IT-201 use tax exceeds the recorded total")
         fagi = _amount(result.get("form_1040", {}).get("line_11_agi"), "return federal AGI", allow_negative=True)
+        def signed(outcome: dict) -> float:
+            # The keystone floors AGI at 0; line 11 keeps a loss, so a change
+            # that starts below 0 moves it in full.
+            return outcome["gross_income"] - outcome["adjustments"]
+
         def at(inputs: dict, outcome: dict) -> dict:
-            actual_agi = round(fagi + outcome["agi"] - original_outcome["agi"], 2)
+            actual_agi = round(fagi + signed(outcome) - signed(original_outcome), 2)
             ss = outcome["taxable_ss"]
             if code == "CA":
                 return _ca(actual_agi, ss, plan, cfg, status, year)
