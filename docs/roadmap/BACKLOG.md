@@ -124,6 +124,7 @@ Trigger and range behavior is documented in
 
 | When | What | Why |
 |---|---|---|
+| **Alongside 0 and 1** | **AA159** steps 2–4, in order. | The owner's 2026-12-20 rulings (Q26–Q29) hand the queue to agents; step 2 is what makes an agent's merge safe, and step 3 is what runs the queue. |
 | **0. Year-end planning through 2026-12-31** | **AA144**, **AA145**, **AA146** in order. **AA84** when the remaining FTB inputs are available. | A zero-change scenario can shift a proprietor's AGI before any harvest or conversion. Under Q18 these go ahead of tier 1: their value ends on 2026-12-31, and the TY2026 filing fixes cannot be used before January. |
 | **1. Filing quality for California joint returns** | **AA115** two-earner joint fixture first, then **AA152** capital losses, **AA153** CA schedules, **AA157** retirement contributions, **AA158** health insurance, **AA154** QBI, **AA155** broker basis. | All four errors survived final validation on synthetic TY2025 joint returns. Each fix must reject the bad return even after rebuilding and refreshing the gates. |
 | **2. Filing quality: as FTB and the IRS publish** | **AA83** — the TY2026 Form 540. **AA80** — the TY2026 part-year return. **AA48** — the TY2026 Form 8949 boxes. **Y8** — the 2027 §6621 quarters, the 2026 exchange rates and the TY2026 state tables. | AA83 decides whether any CA resident can file a TY2026 return here. AA48 blocks every TY2026 crypto import. AA80 serves fewer filers. Since AA58, Form 2210 leaves a quarter the cache does not hold uncomputed, so Y8 is the reminder to fetch it. The blocked table dates each check. |
@@ -1260,6 +1261,29 @@ AA156 extends coverage after these fixes.
   Form 8962 when applicable. Test midyear eligibility, limited business
   earnings and a premium also claimed on Schedule A.
 
+### Autonomous develop, review and merge — 2026-12-20
+
+- **AA159 (P1, M) — Let agents take the queue to merged pull requests.** The owner's
+  rulings Q26–Q29 let an agent push, review with local Codex inside a usage reserve,
+  and merge. The contract is `docs/contributing/autonomous-pipeline.md`.
+  - **Step 1:** the budget, reviewer choice and merge tier in
+    `scripts/agent_pipeline.py`, chosen by a known-answer replay; the contract; the
+    instruction files.
+  - **Step 2:** make the merge safe without the owner. A ruleset on `main` that
+    requires CI and refuses force pushes (an owner settings change), and a merge gate
+    that checks the contract's conditions before `gh pr merge`: CI on the head SHA, a
+    tier-2 final round that covers the head, the no-reply identity. Then close the
+    three gaps step 1's last final round left open (owner, 2026-12-21), which keep
+    `review` to an agent's own branch: a PR's `.agents/skills/` still reach Codex; the
+    reviewer reads the whole shared `.git`, a refused PR's objects included; a headless
+    `claude -p` session refreshes no Claude reading.
+  - **Step 3:** a driver that runs the loop: starts a fresh session for each item so
+    no item pays for another's context, calls `decide` before each step, sleeps until
+    `until`, and parks what the contract says to park. Then take the open queue,
+    #229–#254, through it in the plan's order.
+  - **Step 4:** measure Claude's step costs as Codex's are measured, replacing the
+    estimates.
+
 ### Recovered design follow-ups — reviewed against the engine on 2026-10-03
 
 These are extensions, not unfinished portions of the shipped v1 deliveries.
@@ -1400,6 +1424,10 @@ for the PR that carried them.
 | Q18 | How is work ordered within California-first? | Filing quality, then after-tax outcome, then ease of use. A small planning fix whose value ends on a fixed date goes ahead of filing work that cannot be used before that date. | 2026-11-18 |
 | Q19 | AA121: should filed returns use the federal Tax Table rather than exact brackets? | Yes, at P2. Line 16 and the capital-gain worksheet's ordinary-tax lines follow the table the form requires; planning keeps exact brackets. | 2026-11-20 |
 | Q24 | AA127 step 4: what if an added purchase redirects a larger loss into a later sale and increases the allowed loss? | Use the sale-order result and document the exception. A cap at the result without basis passing into a later sale was declined: it would cut a harvest the regulation allows. | 2026-12-02 |
+| Q26 | AA159: may agents push, and merge their own pull requests, without the owner? | Yes, in this repository and for both merge tiers. Never `main`. | 2026-12-20 |
+| Q27 | AA159: may local Codex review again, after the 2026-09-07 ruling? | Yes, within the owner's reserve: 10% of each 5-hour window and 20% of each week stay free on Codex and on Claude. Claude reviews when Codex is at the reserve; the GitHub bot stays off. | 2026-12-20 |
+| Q28 | AA159: must a tier-2 pull request's final review round come from Codex? | Wait for Codex where possible; the owner may relax this. | 2026-12-20 |
+| Q29 | AA159: whose identity do agents commit under? | The owner's GitHub user with its no-reply address, as author and committer. | 2026-12-20 |
 
 **Open, awaiting the owner.** Each is recorded rather than asked mid-flight, as
 above; the queue proceeds on the default shown until a ruling replaces it.

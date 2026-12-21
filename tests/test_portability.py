@@ -2331,7 +2331,10 @@ class TestInstructionFiles:
         # §9's criterion. This class's docstring credits it as the control that
         # makes the cap safe, and deleting it used to leave every test green.
         ("AGENTS.md", "This file carries the ALARMS; these carry the ANSWERS"),
-        ("CLAUDE.md", "Never run `git push` yourself"),
+        # Was "Never run `git push` yourself" until the owner let agents push and
+        # merge their own branches (BACKLOG Q26, 2026-12-20). What must still never
+        # move is the line that keeps them off `main`.
+        ("CLAUDE.md", "Never push or commit to `main`"),
         ("CLAUDE.md", "**or `Bash`**"),
     )
 

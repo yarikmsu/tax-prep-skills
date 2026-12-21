@@ -426,12 +426,13 @@ in full, so a new file in either goes in this table.
 | CA NR | `docs/contributing/state-module-ca-part-year.md` |
 | NC contract | `docs/contributing/state-module-nc.md` |
 | WA contract | `docs/contributing/state-module-wa.md` |
-| What the PII gate matches and how it fails | `docs/contributing/pii-gate.md` |
-| Key paths and per-status keying of the tax-law cache | `docs/contributing/tax-law-cache.md` |
-| The delegated-parse boundary and its degrade path | `docs/contributing/parse-boundary.md` |
-| Why residency is asserted, not inferred from the address | `docs/contributing/residency-guardrails.md` |
-| CI triggers, the three locks, and why they are separate | `docs/contributing/ci-and-locks.md` |
+| PII gate: what it matches, how it fails | `docs/contributing/pii-gate.md` |
+| Tax-law cache key paths and keying | `docs/contributing/tax-law-cache.md` |
+| Delegated-parse boundary | `docs/contributing/parse-boundary.md` |
+| Residency: asserted, not inferred | `docs/contributing/residency-guardrails.md` |
+| CI triggers and the three locks | `docs/contributing/ci-and-locks.md` |
 | Claude Code hooks and subagents, in depth | `docs/contributing/claude-automation.md` |
+| Autonomous develop, review and merge | `docs/contributing/autonomous-pipeline.md` |
 | Review subagent acceptance | `docs/ops/review-subagent-acceptance.md` |
 | Opening a filing season | `docs/ops/season-open-runbook.md` |
 | Per-epic implementation history | `docs/changelog/` |
