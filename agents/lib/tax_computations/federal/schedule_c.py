@@ -7,6 +7,13 @@ from agents.lib.tax_computations._shared import _amount, _normalize_filing_statu
 FORM_8959 = "form_8959_additional_medicare"
 
 
+def has_business_activity(section: dict) -> bool:
+    """Recognize a populated Schedule C even when the business breaks even."""
+    return any(section.get(field) for field in (
+        "line_1_gross_receipts", "line_7_gross_income", "line_28_total_expenses", "line_30_home_office",
+        "line_31_net", "line_31_net_profit", "line_31_net_loss", "se_tax", "activities"))
+
+
 def schedule_c_net(result: dict, profile: dict) -> float | None:
     """The Schedule 1 line 3 input, or None when Schedule C is inapplicable."""
     if not isinstance(result.get("form_1040"), dict):
@@ -15,10 +22,7 @@ def schedule_c_net(result: dict, profile: dict) -> float | None:
     if section is not None and not isinstance(section, dict):
         raise ValueError("schedule_c must be an object")
     section = section or {}
-    active = any(section.get(field) for field in (
-        "line_1_gross_receipts", "line_7_gross_income", "line_28_total_expenses", "line_30_home_office",
-        "line_31_net", "line_31_net_profit", "line_31_net_loss", "se_tax", "activities"))
-    if not active and (profile.get("flags") or {}).get("has_self_employment") is not True:
+    if not has_business_activity(section) and (profile.get("flags") or {}).get("has_self_employment") is not True:
         return None
     return _tied_line_31(section)
 

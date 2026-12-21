@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from agents.lib import roth_ladder  # noqa: E402
 from agents.lib.projection import _canonical_status, _full_status_key, _validate_tax_law_year  # noqa: E402
 from agents.lib.scenario import (  # noqa: E402
-    _rate_kwargs, extract_baseline_inputs, read_tax_year, return_deduction, save_scenario,
+    ScenarioError, _rate_kwargs, extract_baseline_inputs, read_tax_year, return_deduction, save_scenario,
     signed_agi,
 )
 from agents.lib.secure_fs import first_non_finite, secure_path, write_secure  # noqa: E402
@@ -384,7 +384,11 @@ def _anchor_checks(row: dict, result: dict, profile: dict, law: dict) -> None:
     if (_canonical_status(profile.get("filing_status"), "Roth plan") != status
             or _canonical_status(result.get("meta", {}).get("filing_status"), "Roth plan") != status):
         raise PlanError("The filing-year plan status must match the computed return and profile")
-    inputs = extract_baseline_inputs(result)
+    try:
+        inputs = extract_baseline_inputs(result)
+    except ScenarioError as exc:
+        # Its messages name fields and the /tax-compute fix, never a value.
+        raise PlanError(str(exc)) from None
     form = result["form_1040"]
     half_se = (compute_se_tax(inputs["self_employment_net"],
                ss_wage_base=law.get("federal", {}).get("social_security", {}).get("wage_base"),

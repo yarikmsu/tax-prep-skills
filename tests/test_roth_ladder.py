@@ -605,10 +605,17 @@ def test_a_recompute_off_line_11_raises_a_banner_either_way():
     result = _load("result.json")
     result["form_1040"]["line_10_adjustments"] = 0
     assert _build(result=result).recompute_agi_gap is None
-    # Income read differently moves the level with line 10 in agreement:
-    # line 8 already holds Schedule C line 31, which the recompute adds again.
+    # Line 8 already includes the loss. A separate unexplained gap still warns.
     result["form_1040"].update(line_8_schedule1_other=-40000, line_11_agi=160000)
     result["schedule_c"] = {"line_31_net": -40000}
+    result["schedule_1_other_income"] = {
+        "computed_tax_year": result["meta"]["tax_year"], "schedule_c_excluded_from_remaining": True,
+        "remaining_income_confirmed": True,
+        "remaining_income": 0, "miscellaneous_other_income": 0, "gambling_income": 0,
+        "schedule_1_line_3_business_income": -40000, "total": -40000,
+    }
+    assert _build(result=result).recompute_agi_gap is None
+    result["form_1040"]["line_11_agi"] = 200000
     report = _build(result=result)
     assert report.recompute_agi_gap == -40000 and report.held_adjustments is None
     md = rl.render_markdown(report)
@@ -630,12 +637,17 @@ def test_held_line_10_reads_the_returns_own_record_when_schedule_se_has_one():
 
 
 def test_held_line_10_is_named_even_when_the_level_gap_cancels():
-    # A $7,000 IRA deduction beside a $7,000 Schedule C loss read twice: no
-    # level gap, but the deduction is still held fixed at every rung.
+    # A held deduction remains visible even with an offsetting line 11 discrepancy.
     result = _load("result.json")
     result["form_1040"].update(line_8_schedule1_other=-7000, line_10_adjustments=7000,
-                               line_11_agi=186000)
+                               line_11_agi=193000)
     result["schedule_c"] = {"line_31_net": -7000}
+    result["schedule_1_other_income"] = {
+        "computed_tax_year": result["meta"]["tax_year"], "schedule_c_excluded_from_remaining": True,
+        "remaining_income_confirmed": True,
+        "remaining_income": 0, "miscellaneous_other_income": 0, "gambling_income": 0,
+        "schedule_1_line_3_business_income": -7000, "total": -7000,
+    }
     report = _build(result=result)
     assert report.recompute_agi_gap is None and report.held_adjustments == 7000
     md = rl.render_markdown(report)

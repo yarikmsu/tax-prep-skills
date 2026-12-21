@@ -797,6 +797,20 @@ def test_a_tampered_closing_8606_is_not_a_basis_source():
         build(p, r=r)
 
 
+def test_cli_tells_the_user_to_recompute_an_unverified_schedule_c(tmp_path, monkeypatch, capsys):
+    # Without a builder Schedule 1 workpaper, line 8 may not hold the business.
+    root = workspace(tmp_path)
+    r = result()
+    r["schedule_c"] = {"line_1_gross_receipts": 20000, "line_31_net": 20000}
+    r["form_1040"]["line_8_schedule1_other"] = 20000
+    write_secure(root / "result.json", json.dumps(r))
+    monkeypatch.setattr("agents.lib.tax_law_fetcher.check_freshness", lambda *a: {"status": "FRESH"})
+    assert P._main(["--workspace", str(root), "--name", "reviewed"]) == 2
+    assert "Run /tax-compute" in capsys.readouterr().err
+    with pytest.raises(P.PlanError, match="Run /tax-compute"):
+        build(r=r)
+
+
 def test_cli_refuses_a_name_its_input_does_not_carry(tmp_path, monkeypatch):
     root = workspace(tmp_path)
     renamed = plan()
