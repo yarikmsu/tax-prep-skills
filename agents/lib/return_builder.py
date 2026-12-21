@@ -1287,8 +1287,16 @@ def _check_line_7_against_schedule_d(result: dict, combined: float, status: str 
     except ProjectionError as exc:
         raise Blocked("Schedule D line 21 requires a valid filing status") from exc
     value = _section(result, "form_1040").get("line_7_capital_gain")
-    if _num(0 if value is None else value, "Form 1040 line 7") != expected:
-        raise Blocked("Form 1040 line 7 must equal the Schedule D gain or filing-status-limited loss")
+    line_7 = _num(0 if value is None else value, "Form 1040 line 7")
+    if abs(line_7 - expected) >= CENT:
+        raise Blocked(
+            f"Form 1040 line 7 reads {line_7:,.2f}, and Schedule D lines 7 and 15 "
+            f"(part_i_short_term.line_7_net_short_term, part_ii_long_term."
+            f"line_15_net_long_term) net {combined:,.2f}, so line 7 must be "
+            f"{expected:,.2f}: a net gain whole, a net loss capped by §1211(b) at "
+            "the filing-status-limited loss (3,000; 1,500 MFS). Correct whichever "
+            "side is wrong; capital gain distributions reported without Schedule D "
+            "still need their Schedule D nets here.")
 
 
 def _section_151_add_back(result: dict) -> float:
@@ -3022,8 +3030,14 @@ def _main(argv: list) -> int:
         rate_lines = schedule_d_printed_lines(result, ledger, profile)
         rate_changes = schedule_d_differences(original_result, rate_lines)
         if args.check:
-            if _loss_update(original_result, derived):
-                raise Blocked("Schedule D loss or carryover disagrees with the Capital Loss Carryover Worksheet")
+            loss_update = _loss_update(original_result, derived)
+            if loss_update:
+                recorded = _section(original_result, "schedule_d")
+                stale = "; ".join(f"schedule_d.{key} reads {recorded.get(key)!r}, the worksheet gives {value!r}"
+                                  for key, value in loss_update.items() if recorded.get(key) != value)
+                raise Blocked(
+                    "Schedule D loss or carryover disagrees with the Capital Loss Carryover "
+                    f"Worksheet: {stale}. Run the builder without --check to write them.")
             if rate_changes:
                 print("BLOCKED: Schedule D lines 18 and 19 are derived from the 28% Rate Gain and "
                       "Unrecaptured Section 1250 Gain Worksheets and disagree: " + ", ".join(rate_changes),

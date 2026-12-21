@@ -3179,3 +3179,32 @@ def test_the_builder_derives_line_16_and_check_refuses_a_stale_one(
     assert schedule["line_16_combined"] == sum(nets)
     assert schedule["loss_carryforward_to_next_year"] == carryover
     assert RB._main(["--workspace", str(ws), "--check"]) == 0
+
+
+@pytest.mark.parametrize("nets", [(1000.1, 0.2), (-0.1, -0.2), (-1000.1, -0.2)])
+def test_a_line_7_right_to_the_cent_builds_despite_a_float_tail(tmp_path, nets):
+    # An agent that writes line 7 as the nets' sum in floats carries a tail
+    # (1000.3000000000001); the return is right to the cent, as on main.
+    ws = _loss_ws(tmp_path, nets[0] + nets[1], nets)
+    assert RB._main(["--workspace", str(ws)]) == 0
+    assert RB._main(["--workspace", str(ws), "--check"]) == 0
+
+
+def test_line_7_and_worksheet_refusals_name_the_figures_and_the_remedy(tmp_path, capsys):
+    ws = _loss_ws(tmp_path, -2500, (-2000, -7000), name="line_7")
+    assert RB._main(["--workspace", str(ws)]) == 2
+    err = capsys.readouterr().err
+    assert "reads -2,500.00" in err and "net -9,000.00" in err and "must be -3,000.00" in err
+    # A loss year built before line 21 was recorded: the carryover is right,
+    # line_21_loss is missing, and --check says which field and what to run.
+    ws = _loss_ws(tmp_path, -3000, (-2000, -7000), name="pre_line_21")
+    assert RB._main(["--workspace", str(ws)]) == 0
+    path = _edit_schedule_d(ws)
+    result = json.loads(path.read_text())
+    del result["schedule_d"]["line_21_loss"]
+    path.write_text(json.dumps(result))
+    assert RB._main(["--workspace", str(ws), "--check"]) == 2
+    err = capsys.readouterr().err
+    assert "schedule_d.line_21_loss reads None, the worksheet gives -3000" in err
+    assert "Run the builder without --check" in err
+    assert "loss_carryforward_to_next_year" not in err
