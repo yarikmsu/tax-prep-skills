@@ -2018,6 +2018,19 @@ def test_schedule_c_refusal_echoes_no_value(field, value):
     assert not any(part in message for part in ("Jane", "4471", "98765", "98,765", "1000000"))
 
 
+def test_a_recorded_line_3_ties_schedule_c_beyond_its_activity_fields():
+    # Line 6 is income has_business_activity does not read: with stale zeros on
+    # lines 7 and 31 and a zero line 3, Schedule 1 reconciles and the $40,000
+    # and its SE tax would drop out. The builder ties before writing line 3.
+    result = _schedule_c_result(0, {}, 500)
+    result["schedule_c"] = {"line_1_gross_receipts": 0, "line_6_other_income": 40000,
+                            "line_7_gross_income": 0, "line_28_total_expenses": 0, "line_31_net": 0}
+    result["schedule_1_other_income"].update(
+        remaining_income=500, schedule_1_line_3_business_income=0, total=500)
+    with pytest.raises(sc.ScenarioError, match="Schedule C .*Run /tax-compute"):
+        sc.extract_baseline_inputs(result)
+
+
 def test_a_builder_produced_schedule_c_return_still_plans(tmp_path):
     from tests.test_return_builder import RB, _schedule_c_workspace
 

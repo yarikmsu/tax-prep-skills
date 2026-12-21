@@ -360,11 +360,16 @@ def extract_baseline_inputs(result: dict) -> dict:
         net_ltcg = _num(f.get("line_7_capital_gain"), "capital_gains")
     se_net = 0.0
     sc = result.get("schedule_c")
-    if isinstance(sc, dict):
-        se_net = _business_line_31(sc) if has_business_activity(sc) else _num(
-            sc.get("line_31_net"), "self_employment_net")
     raw_line_8 = f.get("line_8_schedule1_other")
     other = result.get("schedule_1_other_income")
+    # The builder writes Schedule 1 line 3 only from a Schedule C it tied, so
+    # a recorded line 3, zero included, ties here too: has_business_activity
+    # does not read every line the tie does (line 6, for one).
+    records_business = (isinstance(other, dict) and not schedule1_other_is_scaffold(other)
+                        and other.get("schedule_1_line_3_business_income") is not None)
+    if isinstance(sc, dict):
+        se_net = _business_line_31(sc) if has_business_activity(sc) or records_business else _num(
+            sc.get("line_31_net"), "self_employment_net")
     # The builder publishes line 3 even for a break-even business. Its flag
     # alone still counts, except on an untouched scaffold: with no business
     # activity the builder leaves that scaffold as it is, line 31 0 or null.
