@@ -1282,6 +1282,32 @@ class TestStep2aRoundThreeFindings:
             assert (clone / "code.py").exists()
 
 
+class TestStep2aRoundFiveFindings:
+    """Codex round 5 on step 2a's own PR (2026-12-21)."""
+
+    def test_the_tier_reads_the_objects_codex_reviews(self, tmp_path, monkeypatch):
+        """The clone fetches the real commits; a replace ref in the source would give
+        the tier another diff, and a tier-2 change could pass as tier 1."""
+        git, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"docs__roadmap__BACKLOG.md": "1\n"})
+        ap.subprocess.run([*git, "checkout", "-qb", "decoy"], check=True)
+        decoy = commit("decoy", **{"docs__roadmap__BACKLOG.md": "2\n"})
+        ap.subprocess.run([*git, "checkout", "-q", "main"], check=True)
+        head = commit("head", **{"agents__lib__engine.py": "x = 1\n"})
+        ap.subprocess.run([*git, "replace", head, decoy], check=True)
+        assert ap._tier(base, head)[0] == 2
+
+    def test_a_repository_with_grafts_is_not_classified(self, tmp_path, monkeypatch):
+        """Grafts rewrite history too, and --no-replace-objects leaves them on."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"docs__roadmap__BACKLOG.md": "1\n"})
+        head = commit("head", **{"docs__roadmap__BACKLOG.md": "2\n"})
+        (Path.cwd() / ".git" / "info").mkdir(exist_ok=True)
+        (Path.cwd() / ".git" / "info" / "grafts").write_text(f"{base}\n")
+        with pytest.raises(ValueError, match="grafts"):
+            ap._tier(base, head)
+
+
 class TestThirdFinalRoundFindings:
     """The astra-high final round on 9bf38b68 (2026-12-21)."""
 
