@@ -124,7 +124,7 @@ Trigger and range behavior is documented in
 
 | When | What | Why |
 |---|---|---|
-| **Alongside 0 and 1** | **AA159** steps 2–4, in order. | The owner's 2026-12-20 rulings (Q26–Q29) hand the queue to agents; step 2 is what makes an agent's merge safe, and step 3 is what runs the queue. |
+| **Alongside 0 and 1** | **AA159** step 2, then **AA160**, then AA159 steps 3–4. | The owner's 2026-12-20 rulings (Q26–Q29) hand the queue to agents; step 2 is what makes an agent's merge safe, and step 3 is what runs the queue. |
 | **0. Year-end planning through 2026-12-31** | **AA144**, **AA145**, **AA146** in order. **AA84** when the remaining FTB inputs are available. | A zero-change scenario can shift a proprietor's AGI before any harvest or conversion. Under Q18 these go ahead of tier 1: their value ends on 2026-12-31, and the TY2026 filing fixes cannot be used before January. |
 | **1. Filing quality for California joint returns** | **AA115** two-earner joint fixture first, then **AA152** capital losses, **AA153** CA schedules, **AA157** retirement contributions, **AA158** health insurance, **AA154** QBI, **AA155** broker basis. | All four errors survived final validation on synthetic TY2025 joint returns. Each fix must reject the bad return even after rebuilding and refreshing the gates. |
 | **2. Filing quality: as FTB and the IRS publish** | **AA83** — the TY2026 Form 540. **AA80** — the TY2026 part-year return. **AA48** — the TY2026 Form 8949 boxes. **Y8** — the 2027 §6621 quarters, the 2026 exchange rates and the TY2026 state tables. | AA83 decides whether any CA resident can file a TY2026 return here. AA48 blocks every TY2026 crypto import. AA80 serves fewer filers. Since AA58, Form 2210 leaves a quarter the cache does not hold uncomputed, so Y8 is the reminder to fetch it. The blocked table dates each check. |
@@ -1269,20 +1269,32 @@ AA156 extends coverage after these fixes.
   - **Step 1:** the budget, reviewer choice and merge tier in
     `scripts/agent_pipeline.py`, chosen by a known-answer replay; the contract; the
     instruction files.
-  - **Step 2:** make the merge safe without the owner. A ruleset on `main` that
-    requires CI and refuses force pushes (an owner settings change), and a merge gate
-    that checks the contract's conditions before `gh pr merge`: CI on the head SHA, a
-    tier-2 final round that covers the head, the no-reply identity. Then close the
-    three gaps step 1's last final round left open (owner, 2026-12-21), which keep
-    `review` to an agent's own branch: a PR's `.agents/skills/` still reach Codex; the
-    reviewer reads the whole shared `.git`, a refused PR's objects included; a headless
-    `claude -p` session refreshes no Claude reading.
+  - **Step 2:** make the merge safe without the owner, in three PRs (owner,
+    2026-12-20). **2a** (this step's first PR): `review` runs Codex in a fresh clone
+    of the pinned base and head with `.agents/` off the disk, proven absent from
+    Codex's prompt, which closes two of the three gaps step 1's last final round left
+    open (owner, 2026-12-21); it records each Codex review for the gate; and
+    `review --claude` gives Claude round 1 of a PR the owner's Codex prepared.
+    **2b:** a merge gate that checks the contract's conditions before `gh pr merge`
+    (CI on the head SHA, a tier-2 final round that still covers the head, no open
+    thread, the no-reply identity), with the ruleset on `main` that requires CI and
+    refuses force pushes drafted for the owner to apply. **2c:** a headless
+    `claude -p` session refreshes no Claude reading; save one from its stream, and
+    count granted steps until it arrives.
   - **Step 3:** a driver that runs the loop: starts a fresh session for each item so
     no item pays for another's context, calls `decide` before each step, sleeps until
     `until`, and parks what the contract says to park. Then take the open queue,
     #229–#254, through it in the plan's order.
   - **Step 4:** measure Claude's step costs as Codex's are measured, replacing the
     estimates.
+- **AA160 (P2, M) — One pipeline for every project.** The owner, 2026-12-20, wants
+  other projects developed the same way. After AA159 step 2 and before step 3, move
+  `agent_pipeline.py` out of this repository into a tool on the owner's machine,
+  shipped as a Claude Code plugin with the loop as a skill. Each project keeps a small
+  config, read from the BASE commit as the PII scanner is: its tier-1 paths, its
+  pre-review gate, the environment variables to strip, its CI workflow. Usage limits
+  belong to the owner's accounts, not to a repository, so the cost log becomes one
+  per machine. Step 3's driver is then built in the shared tool.
 
 ### Recovered design follow-ups — reviewed against the engine on 2026-10-03
 

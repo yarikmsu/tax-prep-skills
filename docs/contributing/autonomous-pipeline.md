@@ -35,7 +35,9 @@ holds for Codex here: it reviews in a read-only sandbox and the orchestrator fix
    each green step.
 3. **Review**, one round at a time. Before each round run the BASE's copy of
    `agent_pipeline.py review --base origin/main`, never the PR's, and do what it
-   prints (see "Commands").
+   prints (see "Commands"). Round 1 of a PR the owner's Codex prepared is Claude's,
+   a reviewer from another vendor: `review --claude` (the owner, 2026-12-20). Later
+   rounds choose as usual, and a tier-2 PR still ends with Codex's final round.
 4. **Triage** every finding yourself. The reviewer's P1/P2 label is not the priority:
    in the 2026-12-20 replay, a setting that found both known bugs rated both P2.
    Reproduce a finding before believing it, sweep its siblings, and refute what does
@@ -95,8 +97,13 @@ above were verified on. GitHub refuses the merge if the head has moved since; ch
 the new head from the top. Then delete the branch and sync `main`.
 
 `review` pins the base and `HEAD` to commit ids, classifies that diff (submodules
-included, whatever git's config hides), and runs Codex in a fresh detached worktree of
-that `HEAD`, made with hooks off and removed afterwards. The model is pinned twice
+included, whatever git's config hides), and runs Codex in a fresh private clone that
+holds only those two commits, fetched by id, made with hooks off and removed
+afterwards. The shared `.git` is not readable to it: it keeps the objects of every PR,
+refused ones included. `.agents/` is left off the clone's disk, since Codex loads a
+checkout's `.agents/skills` as skills and no setting stops that; the files stay in the
+reviewed diff. Before any usage is spent, the review stops if the prompt Codex built
+names a skill inside the clone, or if any `SKILL.md`, in any case, is on its disk. The model is pinned twice
 (`model` and `review_model`, which a config could otherwise set apart) and web search
 is off. The reviewer reads
 its working directory and a read-only sandbox does not stop reads, so it gets the
@@ -234,20 +241,22 @@ refuted under the stop rule.
 
 ## What this does not protect
 
-**Open, so `review` is for an agent's OWN branch until they close** (BACKLOG AA159
-step 2; the owner, 2026-12-21). Another agent's PR waits for the owner or for them:
+**Open, so `review` is for an agent's OWN branch until it closes** (BACKLOG AA159
+step 2; the owner, 2026-12-21). Another agent's PR waits for the owner or for it:
 
-- **Codex still lists a PR's `.agents/skills/`** and can open one. `project_doc_max_bytes`
-  stops `AGENTS.md`, not skills, and no switch was found that stops project skills.
-- **The reviewer reads the whole shared `.git`,** so objects of a PR the PII gate
-  refused earlier stay readable during a later review. A clean clone per review, holding
-  only the pinned range, would close it.
 - **A headless `claude -p` session renders no status line,** so its Claude reading is not
   refreshed between steps. The driver has to refresh it or count estimates until one
   arrives.
 
+Step 2a closed the other two: the review clone keeps the PR's skills from Codex and
+holds no object outside the pinned commits.
+
+**Accepted by the owner (2026-12-20): a Claude reviewer may review any PR.** Its `Read`
+is not confined to a folder, so a PR's text could steer it to read a file elsewhere on
+the disk into its findings. The clone and the allowlist below bind Codex only.
+
 - The reviewer's commands read an ALLOWLIST: system paths, Codex's binary and the
-  developer tools, the snapshot and the repository's `.git`, with no network and no
+  developer tools and the review clone, with no network and no
   writes, through a Codex permission profile. The home folder, `/Volumes` and the
   temp folders are unreadable, so a return kept anywhere on the disk is too. Before
   each review, at no usage cost, Codex must start under the list, read a file in the
@@ -291,9 +300,11 @@ object.
 | `budget` | Each tool's effective usage against the caps | 0 |
 | `decide --step review\|implement\|fix [--tier 1\|2] [--final]` | Who does the step, or until when to wait | 0 go, 4 wait or defer, 2 stop |
 | `tier [--base REF] [--head REF]` | The diff's tier and the tier-2 paths | 0, or 2 on an empty diff |
-| `review [--base REF] [--head REF] [--final]` | `decide`, then the Codex review and its cost record | 0 Codex ran, 3 Claude reviews instead, 4 wait or defer, 2 stop |
+| `review [--base REF] [--head REF] [--final \| --claude]` | `decide`, then the Codex review and its cost record; `--claude` hands the round to Claude on purpose | 0 Codex ran, 3 Claude reviews instead, 4 wait or defer, 2 stop |
 
 `wait` gives `until`, a Unix time: sleep until then rather than polling. `defer` means
 this item waits for Codex while the loop takes another. Each Codex review writes its
 findings to `.git/agent-pipeline/reviews/<head>-<kind>-<UTC time>.txt` and its
-transcript to the `.log` beside it; read the `.txt`.
+transcript to the `.log` beside it; read the `.txt`. Once Codex has finished, a
+`.json` beside them records the full base and head ids, the kind and the model: the
+merge gate reads it to find the final round that covers a PR's head.
