@@ -19,10 +19,13 @@ import json
 import math
 import os
 import re
+import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -372,16 +375,31 @@ def _readings() -> tuple[Reading | None, Reading | None]:
     return read_codex(_codex_sessions()), read_claude(_claude_snapshot())
 
 
-def _tier(base: str) -> tuple[int, list[str]]:
-    return classify(parse_raw(_git("diff", "--raw", "-M", "--no-abbrev", f"{base}...HEAD")))
+def _tier(base: str, head: str = "HEAD") -> tuple[int, list[str]]:
+    return classify(parse_raw(_git("diff", "--raw", "-M", "--no-abbrev", f"{base}...{head}")))
 
 
-def _require_clean() -> None:
-    """Codex diffs the WORKING TREE against the base, while the tier and the findings
-    file name HEAD: a local edit would be reviewed in the commit's name."""
-    if _git("status", "--porcelain", "--untracked-files=no").strip():
-        raise ValueError("uncommitted changes to tracked files: commit or stash them "
-                         "so the review sees exactly HEAD")
+def _pin(base: str) -> tuple[str, str]:
+    """The base and HEAD as commit ids, so the tier and the review see one diff."""
+    return (_git("rev-parse", "--verify", f"{base}^{{commit}}").strip(),
+            _git("rev-parse", "--verify", "HEAD^{commit}").strip())
+
+
+@contextmanager
+def _snapshot(head: str):
+    """HEAD's tracked files alone, in a fresh detached worktree.
+
+    The reviewer reads its working directory, and a read-only sandbox does not stop
+    reads: a checkout that also holds a return keeps it in gitignored files, which
+    this copy does not have. Nothing edited elsewhere changes it mid-review either.
+    """
+    path = Path(tempfile.mkdtemp(prefix="agent-review-"))
+    try:
+        _git("worktree", "add", "--detach", "--quiet", str(path), head)
+        yield path
+    finally:
+        _git("worktree", "remove", "--force", str(path))
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def _record_cost(log: Path, kind: str, before: Reading | None, after: Reading | None):
@@ -408,27 +426,20 @@ def _reviewer_env() -> dict:
     return {k: v for k, v in os.environ.items() if k != "TAX_WORKSPACE"}
 
 
-def _run_codex_review(base: str, verdict: dict, state: Path) -> Path:
-    """Findings (stdout) to the .txt the session reads; the transcript to a .log.
-
-    The base is pinned to a commit first, and HEAD is checked afterwards, so the
-    findings file names the diff that was actually reviewed.
-    """
-    head = _git("rev-parse", "HEAD").strip()
-    base = _git("rev-parse", "--verify", f"{base}^{{commit}}").strip()
+def _run_codex_review(base: str, head: str, verdict: dict, state: Path) -> Path:
+    """Review the pinned commits in a snapshot. Findings (stdout) go to the .txt the
+    session reads, the transcript to a .log beside it."""
     before, start = read_codex(_codex_sessions()), time.time()
     out = _artifact(state, head[:12], verdict["kind"], start)
     out.parent.mkdir(mode=0o700, exist_ok=True)
-    with out.open("w", encoding="utf-8") as fh, \
+    with _snapshot(head) as checkout, out.open("w", encoding="utf-8") as fh, \
             out.with_suffix(".log").open("w", encoding="utf-8") as log:
         subprocess.run(["codex", "review", "--base", base,
                         "-c", f"model={verdict['model']}",
                         "-c", f"model_reasoning_effort={verdict['effort']}",
                         *CODEX_REVIEW_FLAGS],
-                       stdin=subprocess.DEVNULL, stdout=fh, stderr=log, check=True,
-                       env=_reviewer_env())
-    if _git("rev-parse", "HEAD").strip() != head:
-        raise ValueError(f"HEAD moved during the review; {out.name} does not describe it")
+                       cwd=checkout, stdin=subprocess.DEVNULL, stdout=fh, stderr=log,
+                       check=True, env=_reviewer_env())
     after = read_codex(_codex_sessions(), since=start)
     _record_cost(state / "costs.jsonl", verdict["kind"], before, after)
     return out
@@ -482,15 +493,17 @@ def _dispatch(args: argparse.Namespace) -> int:
         tier, reasons = _tier(args.base)
         print(json.dumps({"tier": tier, "tier_two_paths": reasons}))
         return 0
-    if args.cmd == "review":
-        _require_clean()
     state = _state_dir()
     costs = load_costs(state / "costs.jsonl")
-    tier = args.tier if args.cmd == "decide" else _tier(args.base)[0]
-    step = args.step if args.cmd == "decide" else "review"
-    verdict = decide(step, tier, args.final, codex, claude, costs, now)
-    if args.cmd == "review" and verdict["action"] == "codex":
-        verdict["output"] = str(_run_codex_review(args.base, verdict, state))
+    if args.cmd == "decide":
+        verdict = decide(args.step, args.tier, args.final, codex, claude, costs, now)
+    else:
+        base, head = _pin(args.base)
+        verdict = decide("review", _tier(base, head)[0], args.final, codex, claude,
+                         costs, now)
+        if verdict["action"] == "codex":
+            verdict["head"] = head
+            verdict["output"] = str(_run_codex_review(base, head, verdict, state))
     print(json.dumps(verdict))
     return _exit_code(args.cmd, verdict)
 

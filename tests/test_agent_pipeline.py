@@ -341,7 +341,7 @@ class TestReviewRoundOneFindings:
 
     def test_a_codex_that_cannot_launch_stops_cleanly(self, tmp_path, monkeypatch, capsys):
         monkeypatch.setattr(ap, "_readings", lambda: (reading(), reading()))
-        monkeypatch.setattr(ap, "_tier", lambda base: (1, []))
+        monkeypatch.setattr(ap, "_tier", lambda *a: (1, []))
         monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
         monkeypatch.setattr(ap, "_git", lambda *a: "abc\n")
 
@@ -350,23 +350,6 @@ class TestReviewRoundOneFindings:
         monkeypatch.setattr(ap.subprocess, "run", missing)
         assert ap.main(["review", "--base", "main"]) == 2
         assert json.loads(capsys.readouterr().out)["action"] == "stop"
-
-
-class TestReviewRoundTwoFindings:
-    """Codex round 2 on this module's own PR (2026-12-20)."""
-
-    def test_a_dirty_checkout_is_not_reviewed(self, tmp_path, monkeypatch, capsys):
-        def git(*args):
-            return " M scripts/agent_pipeline.py\n" if args[0] == "status" else "abc\n"
-        monkeypatch.setattr(ap, "_readings", lambda: (reading(), reading()))
-        monkeypatch.setattr(ap, "_tier", lambda base: (1, []))
-        monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
-        monkeypatch.setattr(ap, "_git", git)
-        ran = []
-        monkeypatch.setattr(ap.subprocess, "run", lambda *a, **k: ran.append(a))
-        assert ap.main(["review", "--base", "main"]) == 2
-        assert "uncommitted" in json.loads(capsys.readouterr().out)["reason"]
-        assert not ran
 
 
 class TestReviewRoundThreeFindings:
@@ -400,16 +383,40 @@ class TestReviewRoundThreeFindings:
         env = ap._reviewer_env()
         assert "TAX_WORKSPACE" not in env and env["HOME"] == "/home/x"
 
-    def test_a_head_that_moves_during_the_review_is_refused(self, tmp_path, monkeypatch):
-        heads = iter(["a" * 40, "b" * 40])
 
-        def git(*args):
-            if args[:2] == ("rev-parse", "HEAD"):
-                return next(heads) + "\n"
-            return "c" * 40 + "\n" if args[0] == "rev-parse" else ""
-        monkeypatch.setattr(ap, "_git", git)
+class TestTheReviewSnapshot:
+    """Codex rounds 2-4: the reviewer reads its working directory, and a read-only
+    sandbox does not stop reads. It gets the pinned commit's tracked files alone."""
+
+    def test_the_reviewer_sees_the_commit_and_no_ignored_file(self, tmp_path, monkeypatch):
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        monkeypatch.chdir(repo)
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        ap.subprocess.run([*git, "init", "-q"], check=True)
+        (repo / ".gitignore").write_text("taxpayer_profile.json\n")
+        (repo / "code.py").write_text("committed\n")
+        ap.subprocess.run([*git, "add", "."], check=True)
+        ap.subprocess.run([*git, "commit", "-qm", "c"], check=True)
+        (repo / "taxpayer_profile.json").write_text("{}")
+        (repo / "code.py").write_text("edited after the commit\n")
+
+        seen = {}
+        real_run = ap.subprocess.run
+
+        def run(argv, **kw):
+            if argv[0] != "codex":
+                return real_run(argv, **kw)
+            where = Path(kw["cwd"])
+            seen.update(where=where, code=(where / "code.py").read_text(),
+                        ignored=(where / "taxpayer_profile.json").exists())
+        monkeypatch.setattr(ap.subprocess, "run", run)
         monkeypatch.setattr(ap, "read_codex", lambda *a, **k: None)
-        monkeypatch.setattr(ap.subprocess, "run", lambda *a, **k: None)
+        base, head = ap._pin("HEAD")
         verdict = {"kind": "codex-round", "model": "m", "effort": "e"}
-        with pytest.raises(ValueError, match="moved"):
-            ap._run_codex_review("origin/main", verdict, tmp_path)
+        (tmp_path / "state").mkdir()
+        ap._run_codex_review(base, head, verdict, tmp_path / "state")
+
+        assert seen["code"] == "committed\n" and not seen["ignored"]
+        assert not seen["where"].exists()
+        assert str(seen["where"]) not in ap._git("worktree", "list")

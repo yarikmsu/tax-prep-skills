@@ -27,8 +27,10 @@ holds for Codex here: it reviews in a read-only sandbox and the orchestrator fix
 1. **Pick** the first unblocked item in "The plan, in order". An item that needs an
    owner ruling gets a question in the Rulings table, with the default the queue uses,
    and the loop takes the next item. An open PR another agent prepared enters at step 3.
-2. **Implement** on a feature branch in its own worktree: a failing test first, then
-   the change, then the suite, ruff and mypy. Commit after each green step.
+2. **Implement** once `agent_pipeline.py decide --step implement` answers `claude`
+   (otherwise wait or take another item), on a feature branch in its own worktree: a
+   failing test first, then the change, then the suite, ruff and mypy. Commit after
+   each green step.
 3. **Review**, one round at a time. Before each round run
    `python3 scripts/agent_pipeline.py review --base origin/main` and do what it prints
    (see "Commands").
@@ -36,7 +38,8 @@ holds for Codex here: it reviews in a read-only sandbox and the orchestrator fix
    in the 2026-12-20 replay, a setting that found both known bugs rated both P2.
    Reproduce a finding before believing it, sweep its siblings, and refute what does
    not hold by citing the code.
-5. **Fix**, with a mutation check for each fix, then go back to step 3.
+5. **Fix** once `decide --step fix` answers `claude`, with a mutation check for each
+   fix, then go back to step 3.
 6. **Stop reviewing** after two rounds in a row in which every finding was refuted.
    A tier-2 PR then gets one more round, the final one, from Codex (`--final`).
    Triage it like any other round: a finding that holds goes back through steps 5
@@ -84,11 +87,13 @@ The agent merges **both tiers** (Q26), and only the head it checked:
 above were verified on. GitHub refuses the merge if the head has moved since; check
 the new head from the top. Then delete the branch and sync `main`.
 
-`review` refuses a checkout with uncommitted changes to tracked files: Codex diffs the
-working tree, while the findings file names `HEAD`. A path that is or was not a plain
-file (a symlink, a submodule, an executable, any type change) is tier 2 whatever its
-name. The base is pinned to a commit before the review starts, and a `HEAD` that moves
-during it voids the round. The reviewer never inherits `TAX_WORKSPACE`.
+`review` pins the base and `HEAD` to commit ids, classifies that diff, and runs Codex
+in a fresh detached worktree of that `HEAD`, removed afterwards. The reviewer reads
+its working directory and a read-only sandbox does not stop reads, so it gets the
+commit's tracked files alone: no gitignored taxpayer file from the checkout, no
+uncommitted edit, nothing that changes mid-review. It never inherits `TAX_WORKSPACE`.
+A path that is or was not a plain file (a symlink, a submodule, an executable, any
+type change) is tier 2 whatever its name.
 
 ## Merge tiers
 
