@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 import pytest
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 
 REPO = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location(
@@ -470,6 +470,11 @@ class TestTheReviewClone:
 
     @staticmethod
     def _repo(tmp_path, monkeypatch):
+        # A hook or a shell can export GIT_INDEX_FILE, GIT_DIR and their kin, which
+        # `cd` does not override: the fixture would write the CALLER's repository.
+        # A test that exercises one sets it again after this.
+        for var in ap._local_git_vars():
+            monkeypatch.delenv(var, raising=False)
         repo = tmp_path / "repo"
         repo.mkdir()
         monkeypatch.chdir(repo)
@@ -1194,7 +1199,7 @@ class TestStep2aRoundOneFindings:
             assert "GIT_INDEX_FILE" not in ap._reviewer_env()
         monkeypatch.delenv("GIT_DIR")
         monkeypatch.delenv("GIT_INDEX_FILE")
-        hooks = ap.subprocess.run(["git", "config", "--get", "core.hooksPath"],
+        hooks = ap.subprocess.run(["git", "config", "--local", "--get", "core.hooksPath"],
                                   capture_output=True, text=True).stdout
         assert hooks == "" and not (source / "info" / "sparse-checkout").exists()
 
@@ -1497,6 +1502,46 @@ class TestStep2aRoundTwelveFindings:
         (Path.cwd() / ".git" / "shallow").write_text(f"{base}\n{head}\n")
         with pytest.raises(ValueError, match="shallow"):
             ap._tier(base, head)
+
+
+class TestStep2aFinalRoundFindings:
+    """The tier-2 final round (gpt-6.3-astra high) on step 2a's own PR (2026-12-21)."""
+
+    def _run(self, tmp_path, monkeypatch, snapshot):
+        monkeypatch.setattr(ap, "read_codex", lambda *a, **k: None)
+        monkeypatch.setattr(ap, "_snapshot", snapshot)
+        monkeypatch.setattr(ap, "_gate", lambda *a: None)
+        monkeypatch.setattr(ap, "_review_flags", lambda checkout: ())
+        monkeypatch.setattr(ap, "_boundary", lambda checkout, flags=(): ())
+        monkeypatch.setattr(ap.subprocess, "run",
+                            lambda argv, **kw: ap.subprocess.CompletedProcess(argv, 0))
+        return ap._run_codex_review("b" * 40, "h" * 40, {
+            "kind": "codex-final", "model": "gpt-6.3-astra", "effort": "high"}, tmp_path)
+
+    def test_a_failed_cleanup_leaves_no_record(self, tmp_path, monkeypatch):
+        @contextmanager
+        def stuck(base, head):
+            yield tmp_path
+            raise ValueError("could not remove the review clone")
+        with pytest.raises(ValueError, match="could not remove"):
+            self._run(tmp_path, monkeypatch, stuck)
+        assert not list((tmp_path / "reviews").glob("*.json"))
+
+    def test_a_failed_cost_log_leaves_no_record(self, tmp_path, monkeypatch):
+        def broken(*a, **k):
+            raise OSError("cost log not writable")
+        monkeypatch.setattr(ap, "_record_cost", broken)
+        with pytest.raises(OSError):
+            self._run(tmp_path, monkeypatch, lambda base, head: nullcontext(tmp_path))
+        assert not list((tmp_path / "reviews").glob("*.json"))
+
+    def test_the_fixture_never_touches_the_callers_repository(self, tmp_path, monkeypatch):
+        """Run from a hook, git exports GIT_INDEX_FILE: the fixture must not write it."""
+        caller_index = tmp_path / "caller-index"
+        monkeypatch.setenv("GIT_INDEX_FILE", str(caller_index))
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        commit("base", **{"code.py": "1\n"})
+        assert not caller_index.exists()
 
 
 class TestThirdFinalRoundFindings:

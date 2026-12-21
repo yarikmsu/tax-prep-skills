@@ -911,7 +911,8 @@ def _review_argv(base: str, verdict: dict, flags: tuple[str, ...]) -> list[str]:
 def _write_record(out: Path, base: str, head: str, verdict: dict, started: float) -> Path:
     """What a finished Codex review covered, by full commit ids, beside its findings:
     the merge gate reads it to find the final round that covers a PR's head. Written
-    only once Codex has exited 0, so a failed run never counts as a round."""
+    only once Codex has exited 0, the clone is removed and the cost logged, so a
+    failed run never counts as a round."""
     record = out.with_suffix(".json")
     row = {"base": base, "head": head, "kind": verdict["kind"], "model": verdict["model"],
            "effort": verdict["effort"], "started": int(started), "findings": out.name}
@@ -939,9 +940,11 @@ def _run_codex_review(base: str, head: str, verdict: dict, state: Path) -> Path:
             subprocess.run(_review_argv(base, verdict, flags),
                            cwd=checkout, stdin=subprocess.DEVNULL, stdout=fh, stderr=log,
                            check=True, env=_reviewer_env())
-        _write_record(out, base, head, verdict, start)
     after = read_codex(_codex_sessions(), since=start)
     _record_cost(state / "costs.jsonl", verdict["kind"], before, after, since=start)
+    # Last: a clone left on disk or an unwritten cost is a stop, and a stopped run
+    # must not leave a record the merge gate counts as a finished round.
+    _write_record(out, base, head, verdict, start)
     return out
 
 
