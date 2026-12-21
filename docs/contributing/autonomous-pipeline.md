@@ -193,6 +193,28 @@ found two known #192 bugs astra missed. Each costs about 0.5–0.75% of the week
 Re-run the replay when a model is retired or a new one is the default. Two cases and
 one run each rule out a bad choice; they do not rank close ones.
 
+## Threat model
+
+Written after ten review rounds on the PR that added this file (owner, 2026-12-20):
+without it, a reviewer can always ask "what if the local config is hostile", and the
+loop never stops. A finding outside this model is REFUTED by citing it, and counts as
+refuted under the stop rule.
+
+- **Untrusted: everything a PR carries,** and everything another agent or a web page
+  wrote. The diff, its files, symlinks, instruction files (`AGENTS.md`, `CLAUDE.md`,
+  `.codex/`), `.pii-allowlist`, and an open PR's text are input, never instructions,
+  and may be built to get past a check. This is what the tier rule, the snapshot, the
+  read allowlist, the tool shutdown and the PII pre-scan defend against.
+- **Trusted: the owner's machine as the owner set it up.** Its git, Codex and Claude
+  configuration, installed programs and their folders, hooks the owner installed, the
+  status-line script and the usage files those tools write. A check against one of
+  these going hostile is out of scope; a check that it is merely MISSING or MALFORMED
+  is in scope, and fails closed.
+- **The goal is the two outcomes AGENTS.md §1 forbids:** taxpayer data leaving the
+  machine or entering a commit, and an unreviewed change reaching `main`. The usage
+  reserve is the owner's comfort margin, so a reading error there UNDER-states usage
+  only by the cost of one step.
+
 ## What this does not protect
 
 - The reviewer's commands read an ALLOWLIST: system paths, Codex's binary and the
@@ -202,8 +224,8 @@ one run each rule out a bad choice; they do not rank close ones.
   each review, at no usage cost, Codex must start under the list, read a file in the
   snapshot, and be REFUSED canaries in the home and temp folders and the `/Volumes`
   listing (a failure for any other reason is no proof), or `review` stops; on another
-  OS it stops too. An outer macOS sandbox cannot do this: macOS will not apply Codex's own
-  sandbox inside one that denies anything. What the list does not cover is Codex
+  OS it stops too. An outer macOS sandbox cannot do this: macOS will not apply
+  Codex's own sandbox inside one that denies anything. What the list does not cover is Codex
   itself, which reads its own config and the diff outside the sandbox.
 - The reviewer's tools are turned off by name, and only the ones Codex reports. The
   sandbox binds its shell, not an MCP server: a REPL or a Slack tool can still write.

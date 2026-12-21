@@ -634,8 +634,8 @@ class TestReviewRoundNineFindings:
         (snap / ".claude" / "a").symlink_to("../skills/a")  # how .claude/skills links
         ap._no_links_out(snap)
 
-    def _gate(self, monkeypatch, script, code):
-        monkeypatch.setattr(ap, "_git", lambda *a: script)
+    def _gate(self, monkeypatch, script, code, allowlist_changed=""):
+        monkeypatch.setattr(ap, "_git", lambda *a: allowlist_changed if "diff" in a else script)
         ran = []
 
         def run(argv, **kw):
@@ -654,6 +654,12 @@ class TestReviewRoundNineFindings:
         with pytest.raises(ValueError, match="refused") as err:
             ap._pii_gate("b", "h", tmp_path)
         assert "CAUGHT-VALUE-MARKER" not in str(err.value)
+
+    def test_a_range_that_edits_the_allowlist_is_not_sent(self, tmp_path, monkeypatch):
+        ran = self._gate(monkeypatch, "#!/bin/bash\n", 0, allowlist_changed=".pii-allowlist\n")
+        with pytest.raises(ValueError, match="pii-allowlist"):
+            ap._pii_gate("b", "h", tmp_path)
+        assert not ran
 
     def test_an_empty_scanner_is_no_gate(self, tmp_path, monkeypatch):
         self._gate(monkeypatch, "  \n", 0)

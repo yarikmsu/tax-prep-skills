@@ -597,6 +597,11 @@ def _pii_gate(base: str, head: str, checkout: Path) -> None:
     model: an open PR another agent prepared may not have passed it yet. The BASE's
     copy of the scanner runs, so a PR cannot weaken the gate that judges it. Its
     output is not repeated: it can quote what it caught."""
+    # The scanner reads .pii-allowlist from each scanned commit, so a PR could
+    # exempt the very value it adds: one that touches it is reviewed by a human.
+    if _git("diff", "--name-only", "--no-relative", f"{base}...{head}", "--",
+            ".pii-allowlist").strip():
+        raise ValueError("the range changes .pii-allowlist; review by hand")
     script = _git("show", f"{base}:scripts/pre-commit-pii-scan.sh")
     if not script.strip():
         raise ValueError("the base has no PII gate to run; review by hand")
