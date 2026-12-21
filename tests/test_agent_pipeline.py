@@ -10,6 +10,7 @@ import json
 import math
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -23,7 +24,10 @@ ap = importlib.util.module_from_spec(_spec)
 sys.modules["agent_pipeline"] = ap
 _spec.loader.exec_module(ap)
 
-NOW = 1_800_000_000.0
+# The real clock, not a fixed date: a fixed one is a test that expires. Files these
+# tests write carry real mtimes, and the CLI reads time.time(), so resets placed
+# relative to NOW must stay ahead of both on any day the suite runs.
+NOW = float(int(time.time()))
 LATER = NOW + 3600
 MUCH_LATER = NOW + 5 * 86400
 
@@ -964,6 +968,34 @@ class TestThirdFinalRoundFindings:
                                              "effort": "e"}, tmp_path)
         long_ago = ap.Reading(ap.Window(0, LATER), ap.Window(0, MUCH_LATER), 1.0)
         assert ap._measured(long_ago, tmp_path) is None
+
+    def test_a_review_that_fails_is_marked_too(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(ap, "read_codex", lambda *a, **k: None)
+        monkeypatch.setattr(ap, "_snapshot", lambda head: nullcontext(tmp_path))
+        monkeypatch.setattr(ap, "_gate", lambda *a: None)
+        monkeypatch.setattr(ap, "_review_flags", lambda checkout: ())
+        monkeypatch.setattr(ap, "_boundary", lambda checkout, flags=(): ())
+
+        def spent_then_failed(argv, **kw):
+            raise ap.subprocess.CalledProcessError(1, argv)
+        monkeypatch.setattr(ap.subprocess, "run", spent_then_failed)
+        with pytest.raises(ap.subprocess.CalledProcessError):
+            ap._run_codex_review("b", "h" * 40, {"kind": "codex-round", "model": "m",
+                                                 "effort": "e"}, tmp_path)
+        long_ago = ap.Reading(ap.Window(0, LATER), ap.Window(0, MUCH_LATER), 1.0)
+        assert ap._measured(long_ago, tmp_path) is None
+
+    def test_a_refusal_before_the_launch_marks_nothing(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(ap, "read_codex", lambda *a, **k: None)
+        monkeypatch.setattr(ap, "_snapshot", lambda head: nullcontext(tmp_path))
+
+        def refuse(*a):
+            raise ValueError("the PII gate refused the range")
+        monkeypatch.setattr(ap, "_gate", refuse)
+        with pytest.raises(ValueError):
+            ap._run_codex_review("b", "h" * 40, {"kind": "codex-round", "model": "m",
+                                                 "effort": "e"}, tmp_path)
+        assert not (tmp_path / ap.UNMEASURED).exists()  # nothing was spent
 
     @pytest.mark.parametrize("reset", [0, NOW - 1])
     def test_a_reset_before_the_reading_is_malformed(self, tmp_path, reset):

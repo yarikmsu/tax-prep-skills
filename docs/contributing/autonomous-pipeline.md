@@ -26,7 +26,9 @@ holds for Codex here: it reviews in a read-only sandbox and the orchestrator fix
 
 1. **Pick** the first unblocked item in "The plan, in order". An item that needs an
    owner ruling gets a question in the Rulings table, with the default the queue uses,
-   and the loop takes the next item. An open PR another agent prepared enters at step 3.
+   and the loop takes the next item. An open PR another agent prepared enters at step 3
+   once the gaps that open "What this does not protect" are closed; until then the
+   owner takes it.
 2. **Implement** once `agent_pipeline.py decide --step implement` answers `claude`
    (otherwise wait or take another item), on a feature branch in its own worktree: a
    failing test first, then the change, then the suite, ruff and mypy. Commit after
@@ -231,6 +233,18 @@ refuted under the stop rule.
   only by the cost of one step.
 
 ## What this does not protect
+
+**Open, so `review` is for an agent's OWN branch until they close** (BACKLOG AA159
+step 2; the owner, 2026-12-21). Another agent's PR waits for the owner or for them:
+
+- **Codex still lists a PR's `.agents/skills/`** and can open one. `project_doc_max_bytes`
+  stops `AGENTS.md`, not skills, and no switch was found that stops project skills.
+- **The reviewer reads the whole shared `.git`,** so objects of a PR the PII gate
+  refused earlier stay readable during a later review. A clean clone per review, holding
+  only the pinned range, would close it.
+- **A headless `claude -p` session renders no status line,** so its Claude reading is not
+  refreshed between steps. The driver has to refresh it or count estimates until one
+  arrives.
 
 - The reviewer's commands read an ALLOWLIST: system paths, Codex's binary and the
   developer tools, the snapshot and the repository's `.git`, with no network and no

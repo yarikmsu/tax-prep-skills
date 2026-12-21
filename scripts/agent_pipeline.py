@@ -759,6 +759,9 @@ def _run_codex_review(base: str, head: str, verdict: dict, state: Path) -> Path:
         _gate(base, head, checkout)
         review_flags = _review_flags(checkout)
         flags = review_flags + _boundary(checkout, review_flags)
+        # Marked BEFORE the launch: a review that fails, or a cleanup that fails after
+        # it, may have spent usage too. A newer reading lifts the mark by itself.
+        _mark_unmeasured(state, start)
         with out.open("w", encoding="utf-8") as fh, \
                 out.with_suffix(".log").open("w", encoding="utf-8") as log:
             subprocess.run(_review_argv(base, verdict, flags),
@@ -766,8 +769,6 @@ def _run_codex_review(base: str, head: str, verdict: dict, state: Path) -> Path:
                            check=True, env=_reviewer_env())
     after = read_codex(_codex_sessions(), since=start)
     _record_cost(state / "costs.jsonl", verdict["kind"], before, after, since=start)
-    if after is None or after.observed_at < start:
-        _mark_unmeasured(state, start)
     return out
 
 

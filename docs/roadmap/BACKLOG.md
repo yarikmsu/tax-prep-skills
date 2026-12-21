@@ -1272,7 +1272,11 @@ AA156 extends coverage after these fixes.
   - **Step 2:** make the merge safe without the owner. A ruleset on `main` that
     requires CI and refuses force pushes (an owner settings change), and a merge gate
     that checks the contract's conditions before `gh pr merge`: CI on the head SHA, a
-    tier-2 final round that covers the head, the no-reply identity.
+    tier-2 final round that covers the head, the no-reply identity. Then close the
+    three gaps step 1's last final round left open (owner, 2026-12-21), which keep
+    `review` to an agent's own branch: a PR's `.agents/skills/` still reach Codex; the
+    reviewer reads the whole shared `.git`, a refused PR's objects included; a headless
+    `claude -p` session refreshes no Claude reading.
   - **Step 3:** a driver that runs the loop: starts a fresh session for each item so
     no item pays for another's context, calls `decide` before each step, sleeps until
     `until`, and parks what the contract says to park. Then take the open queue,
