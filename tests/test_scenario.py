@@ -529,16 +529,31 @@ def test_build_report_negative_delta_marginal_rate_sign():
 
 
 def test_build_report_job_loss_agi_zero_renders():
-    # A large wage loss drives scenario AGI to 0: effective rate is None (undefined),
+    # A large wage loss drives scenario AGI below 0 (167,000 - 200,000; line 11
+    # keeps the loss) and taxable income to 0: effective rate is None (undefined),
     # and the report still renders without ZeroDivisionError. Also exercises the
     # Form 8959 negative-wage floor via the fixture's additional_medicare threshold.
     r = _build(["wages=-200000"])
-    assert r.scenario_outcome.agi == 0.0
+    assert r.scenario_outcome.agi == -33000.0
+    assert r.scenario_outcome.taxable_income == 0.0
     assert r.diff.scenario_effective_rate is None
     md = sc.render_markdown(r)
     assert "Bottom line" in md
     # Codex round-4 P2: the Schedule 1-A second-order caveat is user-facing.
     assert "Schedule 1-A" in md and "phase OUT" in md
+
+
+def test_loss_year_agi_row_counts_the_whole_change():
+    # Fixture gross 167,000 less a 227,000 Schedule 1 loss: line 11 is -60,000.
+    # A 200,000 distribution takes it to 140,000; the keystone, floored at 0,
+    # would read 0 -> 140,000 and a 140,000 change.
+    result = json.loads((FIX / "result.json").read_text())
+    result["form_1040"].update(line_8_schedule1_other=-227000, line_11_agi=-60000)
+    r = sc.build_report(result, json.loads((FIX / "taxpayer_profile.json").read_text()),
+                        json.loads((FIX / "tax_law_2026.json").read_text()), 2026, "t",
+                        {"ira_distribution": 200000}, None, datetime.date(2026, 5, 26))
+    assert (r.base_outcome.agi, r.scenario_outcome.agi, r.diff.delta_agi) == (-60000, 140000, 200000)
+    assert "| AGI | ($60,000) | $140,000 | $200,000 |" in sc.render_markdown(r)
 
 
 def test_the_salt_phasedown_caveat_is_owed_only_while_the_phasedown_runs():

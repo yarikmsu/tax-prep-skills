@@ -394,7 +394,7 @@ def _rate_kwargs(profile: dict, tax_law: dict, filing_status: "str | None",
 
 def _outcome(d: dict) -> Outcome:
     return Outcome(
-        gross_income=d["gross_income"], adjustments=d["adjustments"], agi=d["agi"],
+        gross_income=d["gross_income"], adjustments=d["adjustments"], agi=signed_agi(d),
         taxable_income=d["taxable_income"], tax_before_credits=d["tax_before_credits"],
         ctc=d["ctc"], se_tax=d["se_tax"], additional_medicare=d["additional_medicare"],
         total_federal_tax=d["total_federal_tax"], used_qdcg=d["used_qdcg"],
@@ -584,7 +584,7 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     delta_tax = round(scen_out["total_federal_tax"] - base_out["total_federal_tax"], 2)
     diff = ScenarioDiff(
         delta_income=delta_income,
-        delta_agi=round(scen_out["agi"] - base_out["agi"], 2),
+        delta_agi=round(signed_agi(scen_out) - signed_agi(base_out), 2),
         delta_taxable_income=round(scen_out["taxable_income"] - base_out["taxable_income"], 2),
         delta_total_tax=delta_tax,
         marginal_rate=(round(delta_tax / delta_income, 4) if delta_income else None),

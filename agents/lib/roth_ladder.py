@@ -95,7 +95,7 @@ class RothLadderError(Exception):
 class LadderRung:
     amount: float           # gross conversion modeled at this rung
     taxable_conversion: float  # taxable portion after Form 8606 pro-rata (== amount when no basis)
-    agi: float              # keystone AGI: off line 11 by non-SE adjustments, right as a change
+    agi: float              # keystone AGI before its 0 floor: off line 11 by non-SE adjustments, right as a change
     taxable_income: float
     fed_tax_anchored: float  # line 24 + keystone marginal effect (ex-NIIT)
     niit_addon: float        # incremental NIIT vs the $0 rung
@@ -627,7 +627,7 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
             prev_combined = combined_cost
         rungs.append(LadderRung(
             amount=amt, taxable_conversion=round(taxable_conv, 2),
-            agi=scen["agi"], taxable_income=scen["taxable_income"],
+            agi=priced[index], taxable_income=scen["taxable_income"],
             fed_tax_anchored=fed_anchored, niit_addon=niit_addon, total_tax=total,
             cumulative_cost=round(total - line24, 2), marginal_rate=marginal, flags=flags,
             state_local_tax=state_tax, state_local_cost=state_cost,

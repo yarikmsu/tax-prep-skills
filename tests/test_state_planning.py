@@ -451,3 +451,24 @@ def test_ca_qss_above_box_c_ceiling_uses_the_joint_amt_amounts():
                            "phaseout_rate": 0.25, "tmt_rate": 0.02}
     effect = report(result, law).state_effect
     assert effect["modeled"], effect["limitations"]
+
+
+def test_loss_year_state_frame_counts_the_whole_change():
+    # Line 11 is -60,000 (a Schedule 1 loss); a 200,000 distribution takes it
+    # to 140,000. The keystone floors its AGI at 0 and moves only 140,000 of
+    # it, which would price the state at 80,000.
+    result, law = case("CA")
+    result["form_1040"].update(line_1z_total_wages=0, line_8_schedule1_other=-60000,
+                               line_11_agi=-60000)
+    result["california_540"] = {"ca_total_tax": 0}
+    r = report(result, law, {"ira_distribution": 200000})
+    assert r.state_effect["modeled"], r.state_effect
+    assert [p["agi"] for p in r.state_effect["points"]] == [-60000, 140000]
+    # Synthetic CA at 140,000: (140,000 - 10,000) x 10% = 13,000. Forty 1,000
+    # phaseout steps at 10 x 2 heads take 800, more than the 2 x 200 credit.
+    assert r.state_effect["delta_total_tax"] == 13000
+    ladder = roth_ladder.build_ladder(result, PROFILE, law, 2025, max_amount=200000, step=200000,
+                                      name="state", today=TODAY, ira_basis=0, ira_value=500000,
+                                      ira_owner="primary")
+    assert ladder.state_effect["modeled"], ladder.state_effect
+    assert [p.state_local_cost for p in ladder.rungs] == [0, 13000]
