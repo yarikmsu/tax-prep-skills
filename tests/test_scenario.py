@@ -1203,6 +1203,16 @@ def test_a_capped_charitable_deduction_refuses_where_agi_moves():
                         datetime.date(2026, 5, 26))
 
 
+def test_a_move_to_exactly_zero_leaves_no_float_residue_in_the_frame():
+    """-60,000 plus a keystone move of 100,000.02 - 40,000.02 is 7.3e-12 in
+    floating point: read as an AGI above zero it opened the charitable cap
+    and the medical floor. The frame is a dollar amount, kept to the cent."""
+    result = {"form_1040": {"line_11_agi": -60000},
+              "schedule_a": {"use_itemized": True, "charitable_carryforward": 5000}}
+    sc.refuse_where_the_charity_cap_moves(result, 40000.02, [100000.02])
+    assert sc.medical_floor_may_move(result, 40000.02, [100000.02]) is False
+
+
 def test_a_capped_charitable_deduction_holds_while_agi_stays_at_or_below_zero():
     """compute_schedule_a caps each gift at a share of max(0, AGI), so at or
     below 0 every cap is 0 and the whole gift carries forward: a change that

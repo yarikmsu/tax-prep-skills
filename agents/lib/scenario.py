@@ -690,7 +690,9 @@ def _return_frame(result: dict, keystone_agi: float,
     """
     line_11 = _known_amount((result.get("form_1040", {}) or {}).get("line_11_agi"))
     anchor = keystone_agi if line_11 is None else line_11
-    return anchor, [anchor + (a - keystone_agi) for a in priced_agis]
+    # Kept to the cent: float residue (-60,000 + 60,000.000000000007) would
+    # otherwise read as an AGI above zero at the gates that floor it there.
+    return round(anchor, 2), [round(anchor + (a - keystone_agi), 2) for a in priced_agis]
 
 
 def _held_deduction_may_move(result: dict, keystone_agi: float,
