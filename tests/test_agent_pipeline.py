@@ -362,7 +362,7 @@ class TestReviewRoundOneFindings:
         assert first != second and first.suffix == ".txt"
 
     def test_a_codex_that_cannot_launch_stops_cleanly(self, tmp_path, monkeypatch, capsys):
-        monkeypatch.setattr(ap, "_readings", lambda: (reading(), reading()))
+        monkeypatch.setattr(ap, "_readings", lambda **k: (reading(), reading()))
         monkeypatch.setattr(ap, "_tier", lambda *a: (1, []))
         monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
         monkeypatch.setattr(ap, "_pin", lambda base, head="HEAD": ("b" * 40, "h" * 40))
@@ -926,7 +926,7 @@ class TestFinalRoundFindings:
     def test_the_claude_fallback_is_gated_too(self, tmp_path, monkeypatch, capsys):
         from contextlib import nullcontext
         monkeypatch.setattr(ap, "_runs_the_base_copy", lambda base: None)
-        monkeypatch.setattr(ap, "_readings", lambda: (None, None))
+        monkeypatch.setattr(ap, "_readings", lambda **k: (None, None))
         monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
         monkeypatch.setattr(ap, "_pin", lambda base, head="HEAD": ("b" * 40, "h" * 40))
         monkeypatch.setattr(ap, "_tier", lambda *a: (2, []))
@@ -997,7 +997,7 @@ class TestSecondFinalRoundFindings:
         assert "project_doc_max_bytes=0" in started
 
     def test_the_claude_fallback_refuses_a_link_out(self, tmp_path, monkeypatch, capsys):
-        monkeypatch.setattr(ap, "_readings", lambda: (None, None))
+        monkeypatch.setattr(ap, "_readings", lambda **k: (None, None))
         monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
         monkeypatch.setattr(ap, "_pin", lambda base, head="HEAD": ("b" * 40, "h" * 40))
         monkeypatch.setattr(ap, "_tier", lambda *a: (2, []))
@@ -1133,7 +1133,7 @@ class TestClaudeFirst:
     Claude, a reviewer from another vendor; later rounds go back to the usual choice."""
 
     def _main(self, tmp_path, monkeypatch, *argv, claude=None, codex=None, gate=None):
-        monkeypatch.setattr(ap, "_readings", lambda: (codex or reading(), claude or reading()))
+        monkeypatch.setattr(ap, "_readings", lambda **k: (codex or reading(), claude or reading()))
         monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
         monkeypatch.setattr(ap, "_pin", lambda base, head="HEAD": ("b" * 40, "h" * 40))
         monkeypatch.setattr(ap, "_tier", lambda *a: (2, []))
@@ -1257,7 +1257,7 @@ class TestStep2aRoundTwoFindings:
                 pass
 
     def test_budget_needs_no_git(self, monkeypatch, capsys):
-        monkeypatch.setattr(ap, "_readings", lambda: (None, None))
+        monkeypatch.setattr(ap, "_readings", lambda **k: (None, None))
         ap._local_git_vars.cache_clear()
         try:
             def no_git(argv, **kw):
@@ -1350,6 +1350,34 @@ class TestStep2aRoundSixFindings:
         with pytest.raises(ValueError, match="complete clone"):
             with ap._snapshot(base, "f" * 40):
                 pass
+
+
+class TestStep2aRoundSevenFindings:
+    """Codex round 7 on step 2a's own PR (2026-12-21)."""
+
+    def test_a_shallow_file_named_in_the_environment_is_seen(self, tmp_path, monkeypatch):
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"docs__roadmap__BACKLOG.md": "1\n"})
+        head = commit("head", **{"docs__roadmap__BACKLOG.md": "2\n"})
+        boundary = tmp_path / "boundary"
+        boundary.write_text(f"{base}\n")
+        monkeypatch.setenv("GIT_SHALLOW_FILE", str(boundary))
+        with pytest.raises(ValueError, match="shallow"):
+            ap._tier(base, head)
+
+    def test_a_claude_round_reads_no_codex_usage(self, tmp_path, monkeypatch, capsys):
+        """A broken Codex session file must not stop a round Codex takes no part in."""
+        def broken(*a, **k):
+            raise ValueError("cannot read an archived Codex session")
+        monkeypatch.setattr(ap, "read_codex", broken)
+        monkeypatch.setattr(ap, "read_claude", lambda path: reading())
+        monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
+        monkeypatch.setattr(ap, "_pin", lambda base, head="HEAD": ("b" * 40, "h" * 40))
+        monkeypatch.setattr(ap, "_tier", lambda *a: (2, []))
+        monkeypatch.setattr(ap, "_snapshot", lambda base, head: nullcontext(tmp_path))
+        monkeypatch.setattr(ap, "_gate", lambda *a: None)
+        assert ap.main(["review", "--claude"]) == ap.EXIT_CLAUDE
+        assert json.loads(capsys.readouterr().out)["action"] == "claude"
 
 
 class TestThirdFinalRoundFindings:
@@ -1445,7 +1473,7 @@ class TestThirdFinalRoundFindings:
     def test_decide_sets_aside_a_reading_from_before_an_unmeasured_review(
             self, tmp_path, monkeypatch, capsys):
         long_ago = ap.Reading(ap.Window(0, LATER), ap.Window(0, MUCH_LATER), 1.0)
-        monkeypatch.setattr(ap, "_readings", lambda: (long_ago, reading()))
+        monkeypatch.setattr(ap, "_readings", lambda **k: (long_ago, reading()))
         monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
         assert ap.main(["decide", "--step", "review"]) == 0
         assert json.loads(capsys.readouterr().out)["action"] == "codex"

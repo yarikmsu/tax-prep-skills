@@ -424,8 +424,11 @@ def _state_dir() -> Path:
     return state
 
 
-def _readings() -> tuple[Reading | None, Reading | None]:
-    return read_codex(_codex_sessions()), read_claude(_claude_snapshot())
+def _readings(codex: bool = True) -> tuple[Reading | None, Reading | None]:
+    """`codex=False` for a round Claude takes on purpose: a Codex session file that
+    cannot be read must not stop a round Codex takes no part in."""
+    return (read_codex(_codex_sessions()) if codex else None,
+            read_claude(_claude_snapshot()))
 
 
 def _tier(base: str, head: str = "HEAD") -> tuple[int, list[str]]:
@@ -434,11 +437,14 @@ def _tier(base: str, head: str = "HEAD") -> tuple[int, list[str]]:
     classify another diff, and a tier-2 change could pass as tier 1."""
     raw = _git("--no-replace-objects", "diff", "--raw", "-M", "--no-abbrev", "--no-relative",
                "--ignore-submodules=none", f"{base}...{head}")
-    for name, what in (("info/grafts", "grafts"), ("shallow", "a shallow boundary")):
-        # A regular file: GIT_GRAFT_FILE=/dev/null is grafts turned off.
-        if Path(_git("rev-parse", "--git-path", name).strip()).is_file():
-            raise ValueError(f"this repository's history is rewritten by {what}; "
-                             "review by hand")
+    # A regular file: GIT_GRAFT_FILE=/dev/null is grafts turned off. Shallow as git
+    # itself sees it, GIT_SHALLOW_FILE included.
+    grafts = Path(_git("rev-parse", "--git-path", "info/grafts").strip()).is_file()
+    shallow = _git("rev-parse", "--is-shallow-repository").strip() == "true"
+    if grafts or shallow:
+        what = "grafts" if grafts else "a shallow boundary"
+        raise ValueError(f"this repository's history is rewritten by {what}; "
+                         "review by hand")
     return classify(parse_raw(raw))
 
 
@@ -946,7 +952,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         print(json.dumps({"tier": tier, "tier_two_paths": reasons}))
         return 0
     now = time.time()
-    codex, claude = _readings()
+    codex, claude = _readings(codex=not getattr(args, "claude", False))
     if args.cmd == "budget":
         print(json.dumps({"caps": {"five_hour": CAP_FIVE_HOUR, "week": CAP_WEEK},
                           "codex": _show(codex, now), "claude": _show(claude, now)}))
