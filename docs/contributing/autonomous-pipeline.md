@@ -101,7 +101,9 @@ Before either reviewer sees anything, the base commit's copy of the PII gate sca
 pinned range (a PR cannot weaken the gate that judges it). A range in which any commit
 touches `.pii-allowlist` is refused, since the gate reads that file per commit. A
 snapshot holding a symlink that leaves it is refused too: Codex reads `AGENTS.md`
-itself, outside its sandbox.
+itself, outside its sandbox. Codex takes no project instructions at all
+(`project_doc_max_bytes=0`), so a PR's `AGENTS.md` cannot tell its own reviewer what to
+report; it stays readable as a file under review.
 A path that is or was not a plain file (a symlink, a submodule, an executable, any
 type change) is tier 2 whatever its name.
 
@@ -207,7 +209,9 @@ refuted under the stop rule.
   wrote. The diff, its files, symlinks, instruction files (`AGENTS.md`, `CLAUDE.md`,
   `.codex/`), `.pii-allowlist`, and an open PR's text are input, never instructions,
   and may be built to get past a check. This is what the tier rule, the snapshot, the
-  read allowlist, the tool shutdown and the PII pre-scan defend against.
+  read allowlist, the tool shutdown and the PII pre-scan defend against. A PR's file
+  NAMES are not in this class: the orchestrating session reads them however it opens
+  the PR, so `tier` printing them adds no reader.
 - **Trusted: the owner's machine as the owner set it up.** Its git, Codex and Claude
   configuration, installed programs and their folders, hooks the owner installed, the
   status-line script and the usage files those tools write. A check against one of
@@ -229,7 +233,9 @@ refuted under the stop rule.
   listing (a failure for any other reason is no proof), or `review` stops; on another
   OS it stops too. An outer macOS sandbox cannot do this: macOS will not apply
   Codex's own sandbox inside one that denies anything. What the list does not cover is Codex
-  itself, which reads its own config and the diff outside the sandbox.
+  itself, which reads its own config and the diff outside the sandbox. That Codex
+  loads no `AGENTS.md` is proven on `debug prompt-input` with the review's own flags,
+  not on `review`, whose prompt nothing prints.
 - The reviewer's tools are turned off by name, and only the ones Codex reports. The
   sandbox binds its shell, not an MCP server: a REPL or a Slack tool can still write.
   So `review` disables plugins and every enabled server, lists the servers again, and

@@ -229,7 +229,7 @@ def _open_rollout(path: Path):
 def _last_limits(path: Path) -> tuple[float, Reading | None] | None:
     """A file's last limits event: its time and reading, the reading None when the
     event is malformed; None when the file records no limits."""
-    last = None
+    last: tuple[float, Reading | None] | None = None
     mtime = path.stat().st_mtime
     with _open_rollout(path) as fh:
         for line in fh:
@@ -238,6 +238,8 @@ def _last_limits(path: Path) -> tuple[float, Reading | None] | None:
             try:
                 event = json.loads(line)
             except json.JSONDecodeError:
+                # Dated by the file, so no older event in it outranks this one.
+                last = (mtime, None)
                 continue
             report = _limits_report(event)
             if report is None:
@@ -377,7 +379,10 @@ CODEX_REVIEW_FLAGS = ("-c", "sandbox_mode=read-only", "-c", "web_search=disabled
                       "--disable", "plugins",
                       "--disable", "browser_use", "--disable", "browser_use_external",
                       "--disable", "browser_use_full_cdp_access",
-                      "--disable", "computer_use", "--disable", "apps")
+                      "--disable", "computer_use", "--disable", "apps",
+                      # No AGENTS.md as INSTRUCTIONS: the PR's copy could tell its own
+                      # reviewer to report nothing. It stays readable as a file.
+                      "-c", "project_doc_max_bytes=0")
 
 
 def _codex_sessions() -> Path:
@@ -570,10 +575,25 @@ def _in_sandbox(flags: tuple[str, ...], snapshot: Path, *argv: str):
                           capture_output=True, text=True, env=_reviewer_env())
 
 
-def _boundary(snapshot: Path) -> tuple[str, ...]:
+def _no_project_instructions(snapshot: Path, prompt: str) -> None:
+    """The prompt Codex built holds no line of the PR's AGENTS.md: proof the setting
+    that stops loading it still works, should a Codex release rename it."""
+    try:
+        lines = (snapshot / "AGENTS.md").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return
+    # The prompt is JSON: a line with a quote or backslash would print escaped.
+    plain = [ln.strip() for ln in lines if '"' not in ln and "\\" not in ln]
+    probe = max(plain, key=len, default="")
+    if len(probe) >= 20 and probe in prompt:
+        raise ValueError("Codex still takes the PR's AGENTS.md as instructions; "
+                         "review by hand")
+
+
+def _boundary(snapshot: Path, review_flags: tuple[str, ...] = ()) -> tuple[str, ...]:
     """The allowlist, proven before any usage is spent, or the review stops:
-    - Codex starts under it (`debug prompt-input` loads AGENTS.md through the
-      sandbox, with no model call);
+    - Codex starts under it with the review's own flags (`debug prompt-input`, no
+      model call), and its prompt holds none of the PR's AGENTS.md;
     - a file inside it is read: a flag or parse error would refuse everything, and
       must not pass as a boundary;
     - canaries in the home folder and the temp folder, and the /Volumes listing,
@@ -584,11 +604,13 @@ def _boundary(snapshot: Path) -> tuple[str, ...]:
                          "review by hand")
     git_dir = Path(_git("rev-parse", "--git-common-dir").strip()).resolve()
     flags = read_allowlist(snapshot.resolve(), git_dir, _tools())
-    started = subprocess.run([_codex_bin(), *flags, "debug", "prompt-input"], cwd=snapshot,
-                             capture_output=True, text=True, env=_reviewer_env())
+    started = subprocess.run([_codex_bin(), *review_flags, *flags, "debug", "prompt-input"],
+                             cwd=snapshot, capture_output=True, text=True,
+                             env=_reviewer_env())
     if started.returncode != 0:
         raise ValueError("Codex cannot start under the read allowlist: "
                          + started.stderr.strip()[-300:])
+    _no_project_instructions(snapshot, started.stdout)
     inside = _in_sandbox(flags, snapshot, "cat", str(snapshot / ".git"))
     if inside.returncode != 0 or not inside.stdout.startswith("gitdir:"):
         raise ValueError("the sandbox cannot read the snapshot; review by hand")
@@ -659,6 +681,12 @@ def _no_links_out(checkout: Path) -> None:
                              "review by hand")
 
 
+def _gate(base: str, head: str, checkout: Path) -> None:
+    """What every reviewer, Codex or Claude, waits on."""
+    _pii_gate(base, head, checkout)
+    _no_links_out(checkout)
+
+
 def _review_argv(base: str, verdict: dict, flags: tuple[str, ...]) -> list[str]:
     """`review_model` too: a configured one would otherwise win over `model`."""
     model = verdict["model"]
@@ -674,9 +702,9 @@ def _run_codex_review(base: str, head: str, verdict: dict, state: Path) -> Path:
     out = _artifact(state, head[:12], verdict["kind"], start)
     out.parent.mkdir(mode=0o700, exist_ok=True)
     with _snapshot(head) as checkout:
-        _pii_gate(base, head, checkout)
-        _no_links_out(checkout)
-        flags = _review_flags(checkout) + _boundary(checkout)
+        _gate(base, head, checkout)
+        review_flags = _review_flags(checkout)
+        flags = review_flags + _boundary(checkout, review_flags)
         with out.open("w", encoding="utf-8") as fh, \
                 out.with_suffix(".log").open("w", encoding="utf-8") as log:
             subprocess.run(_review_argv(base, verdict, flags),
@@ -750,7 +778,7 @@ def _dispatch(args: argparse.Namespace) -> int:
             verdict["output"] = str(_run_codex_review(base, head, verdict, state))
         elif verdict["action"] == "claude":  # no reviewer reads an ungated range
             with _snapshot(head) as checkout:
-                _pii_gate(base, head, checkout)
+                _gate(base, head, checkout)
             verdict["head"] = head
     print(json.dumps(verdict))
     return _exit_code(args.cmd, verdict)
