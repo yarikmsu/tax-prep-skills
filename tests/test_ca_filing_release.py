@@ -64,8 +64,10 @@ def _pdf_lines(workspace, name="release.pdf"):
 
 def _assert_refused(workspace, reason):
     assert reason in _package(workspace, expected=2)
+    # Every export refuses on its own: the package PDF and the summary PDF too.
+    assert reason in _package(workspace, "--pdf", "--out", "denied-package.pdf", expected=2)
     assert reason in release.run(workspace, "pdf_render", "--result", "result.json", "--out", "denied.pdf", expected=2)
-    assert not (workspace / "denied.pdf").exists()
+    assert not (workspace / "denied.pdf").exists() and not (workspace / "denied-package.pdf").exists()
 
 
 def test_w2_and_brokerage_release(workspace):
