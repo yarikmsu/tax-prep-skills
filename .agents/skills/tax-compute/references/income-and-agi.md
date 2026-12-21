@@ -298,6 +298,10 @@ filing-status limit and writes `schedule_d.line_21_loss` and
 `schedule_d.loss_carryforward_to_next_year`. The Capital Loss Carryover
 Worksheet uses taxable income before the line 15 floor. Run the builder
 again after changing income or deductions so both carryovers reconcile.
+Where the builder refuses the return as out of scope, it writes neither:
+fill `schedule_d.loss_carryforward_to_next_year` by hand from that
+worksheet's lines 8 and 13. `/tax-rollover` carries the block into next
+year, and the template's zero block silently loses the carryforward.
 
 **Employer-stock basis adjustment — Form 8949 code B (J1):** Brokers report the
 1099-B cost basis for RSU/ESPP/NQSO shares EXCLUDING the compensation already in
