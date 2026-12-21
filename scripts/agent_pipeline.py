@@ -15,6 +15,7 @@ Q26-Q29.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import math
 import os
@@ -110,8 +111,11 @@ def released_at(r: Reading, cost: Cost, now: float) -> float:
 
 
 def decide(step: str, tier: int, final: bool, codex: Reading | None,
-           claude: Reading | None, costs: dict, now: float) -> dict:
-    """Who does the next step, or how long to wait. Pure: readings in, verdict out."""
+           claude: Reading | None, costs: dict, now: float, *,
+           claude_first: bool = False) -> dict:
+    """Who does the next step, or how long to wait. Pure: readings in, verdict out.
+    `claude_first`: a review round Claude takes on purpose, whatever Codex has left
+    (round 1 of a PR the owner's Codex prepared, the owner's ruling of 2026-12-20)."""
     if step not in STEPS:
         raise ValueError(f"unknown step {step!r}; expected one of {STEPS}")
     if claude is None:
@@ -124,6 +128,11 @@ def decide(step: str, tier: int, final: bool, codex: Reading | None,
                 "reset; check the status line still saves its input"}
     if step != "review":
         return _claude_or_wait(claude, costs["claude-step"], now)
+    if claude_first:
+        if final:
+            raise ValueError("a final round is Codex's (Q28); drop --claude")
+        return {**_claude_or_wait(claude, costs["claude-review"], now),
+                "kind": "claude-review"}
     if tier == 2 and final:
         return _final_round(codex, costs["codex-final"], now)
     return _ordinary_round(codex, claude, costs, now)
@@ -415,13 +424,38 @@ def _state_dir() -> Path:
     return state
 
 
-def _readings() -> tuple[Reading | None, Reading | None]:
-    return read_codex(_codex_sessions()), read_claude(_claude_snapshot())
+def _readings(codex: bool = True) -> tuple[Reading | None, Reading | None]:
+    """`codex=False` for a round Claude takes on purpose: a Codex session file that
+    cannot be read must not stop a round Codex takes no part in."""
+    return (read_codex(_codex_sessions()) if codex else None,
+            read_claude(_claude_snapshot()))
+
+
+def _refuse_rewritten_history() -> None:
+    """Grafts or a shallow boundary, asked twice: as this shell's git sees the
+    repository, and as the clone's fetch does, its variables stripped.
+    GIT_GRAFT_FILE or GIT_SHALLOW_FILE can hide a file on disk from the first that
+    the second still meets, or point the first at one the second never reads."""
+    source = ["--git-dir", str(_source_git_dir())]
+    for ask in (_git, lambda *a: _clone_git(Path.cwd(), *source, *a)):
+        # A regular file: GIT_GRAFT_FILE=/dev/null is grafts turned off.
+        grafts = Path(ask("rev-parse", "--git-path", "info/grafts").strip()).is_file()
+        shallow = ask("rev-parse", "--is-shallow-repository").strip() == "true"
+        if grafts or shallow:
+            what = "grafts" if grafts else "a shallow boundary"
+            raise ValueError(f"this repository's history is rewritten by {what}; "
+                             "review by hand")
 
 
 def _tier(base: str, head: str = "HEAD") -> tuple[int, list[str]]:
-    return classify(parse_raw(_git("diff", "--raw", "-M", "--no-abbrev", "--no-relative",
-                                  "--ignore-submodules=none", f"{base}...{head}")))
+    """The tier of the real objects, the ones the review clone fetches and Codex
+    reviews: a replace ref, a graft or a shallow boundary in this repository would
+    classify another diff, and a tier-2 change could pass as tier 1."""
+    # First: in a shallow repository the diff can fail on a merge base it cut off.
+    _refuse_rewritten_history()
+    raw = _git("--no-replace-objects", "diff", "--raw", "-M", "--no-abbrev", "--no-relative",
+               "--ignore-submodules=none", f"{base}...{head}")
+    return classify(parse_raw(raw))
 
 
 SELF = "scripts/agent_pipeline.py"
@@ -430,10 +464,13 @@ SELF = "scripts/agent_pipeline.py"
 def _runs_the_base_copy(base: str) -> None:
     """A PR's own copy of this script would run the gates that judge it, so `tier`
     and `review` run the BASE's copy (see Commands). This check catches an honest
-    slip only: a PR's copy can drop it, which is why the command fetches the base's."""
-    if not _git("ls-tree", "--full-tree", "--name-only", base, "--", SELF).strip():
+    slip only: a PR's copy can drop it, which is why the command fetches the base's.
+    The real base, as the review clone reads it, whatever a replace ref says."""
+    if not _git("--no-replace-objects", "ls-tree", "--full-tree", "--name-only", base,
+                "--", SELF).strip():
         return  # the base predates this script: the PR adding it runs its own
-    if Path(__file__).read_text(encoding="utf-8") != _git("show", f"{base}:{SELF}"):
+    if (Path(__file__).read_text(encoding="utf-8")
+            != _git("--no-replace-objects", "show", f"{base}:{SELF}")):
         raise ValueError("this is not the base's copy of agent_pipeline.py; run that "
                          "one, as Commands in docs/contributing/autonomous-pipeline.md says")
 
@@ -452,28 +489,109 @@ def _pin(base: str, head: str = "HEAD") -> tuple[str, str]:
             _git("rev-parse", "--verify", f"{head}^{{commit}}").strip())
 
 
+@functools.cache
+def _local_git_vars() -> frozenset[str]:
+    """git's own list of its repository-local variables; refused if it lacks GIT_DIR,
+    since then it is no list of them. Asked on first use: `budget` needs no git."""
+    names = frozenset(subprocess.run(["git", "rev-parse", "--local-env-vars"], check=True,
+                                     capture_output=True, text=True).stdout.split())
+    if "GIT_DIR" not in names:
+        raise ValueError("git rev-parse --local-env-vars did not list GIT_DIR")
+    return names
+
+
+
+def _git_env() -> dict:
+    """The environment without git's repository-local variables. `git -C` does not
+    override GIT_DIR and its kin: inherited, they would aim a clone's commands at the
+    SOURCE repository, writing its config and index."""
+    local = _local_git_vars()
+    return {k: v for k, v in os.environ.items() if k not in local}
+
+
+def _isolated_env() -> dict:
+    """What every process that reads the review clone runs with: no repository
+    variables and no global or system git config. The clone's git, the PII scanner
+    and the reviewer then see one history and one diff; a global setting could
+    fetch objects outside the pinned commits (fetch.bundleURI) or hide paths from
+    the scanner alone (diff.ignoreSubmodules)."""
+    return {**_git_env(), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+
+
+def _clone_git(path: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(path), *args], check=True,
+                          capture_output=True, text=True, env=_isolated_env()).stdout
+
+
+def _source_git_dir() -> Path:
+    return Path(_git("rev-parse", "--git-common-dir").strip()).resolve()
+
+
+# Codex lists a checkout's .agents/skills as skills it may load, and no setting turns
+# that off: the reviewer's copy leaves the folder off the disk. Its files stay in the
+# reviewed diff, and `git show` still reads them. Without the slash too: a
+# directory pattern misses a `.agents` committed as a symlink.
+SPARSE = ("/*", "!/.agents/", "!/.agents")
+
+
 @contextmanager
-def _snapshot(head: str):
-    """HEAD's tracked files alone, in a fresh detached worktree.
+def _snapshot(base: str, head: str):
+    """The pinned commits alone, in a fresh private clone with HEAD checked out.
 
     The reviewer reads its working directory, and a read-only sandbox does not stop
     reads: a checkout that also holds a return keeps it in gitignored files, which
     this copy does not have. Nothing edited elsewhere changes it mid-review either.
+    A clone, not a worktree: the shared .git still holds the objects of every PR the
+    PII gate refused, and the reviewer reads the repository it runs in. Fetching the
+    two commits by id brings only what they reach, with no link back.
     """
+    # The source reads objects from these and the clone's fetch, which must not
+    # inherit them, cannot: say so instead of failing at the fetch.
+    for var in ("GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"):
+        if os.environ.get(var):
+            raise ValueError(f"{var} is set: the review clone cannot fetch objects "
+                             "kept there; unset it, or review by hand")
     path = Path(tempfile.mkdtemp(prefix="agent-review-"))
-    added = False
+    done = False
     try:
+        source = _source_git_dir()
+        form = _git("rev-parse", "--show-object-format").strip()
+        # An empty template: a configured one would copy its files into the .git the
+        # reviewer reads in full. The source's object format, or the fetch fails.
+        _clone_git(path, "init", "-q", "--template=", f"--object-format={form}")
         # No hooks: a post-checkout hook would write untracked files into the copy.
-        _git("-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", "--quiet",
-             str(path), head)
-        added = True
-        yield path
-    finally:
+        _clone_git(path, "config", "core.hooksPath", "/dev/null")
         try:
-            if added:  # removing one never added would hide why the add failed
-                _git("worktree", "remove", "--force", str(path))
-        finally:
-            shutil.rmtree(path, ignore_errors=True)
+            _clone_git(path, "fetch", "-q", "--no-tags", "--no-write-fetch-head",
+                       str(source), base, head)
+        except subprocess.CalledProcessError as err:
+            raise ValueError(
+                "cannot copy the pinned commits into the review clone (fetched? a "
+                "partial clone cannot serve its history; use a complete clone): "
+                + (err.stderr or "").strip()[-300:]) from None
+        _clone_git(path, "checkout", "-q", "--detach", head)
+        # Links are checked on the FULL tree: a Claude reviewer reads the PR outside
+        # this copy and would meet a link under .agents/ that the sparse one hides.
+        _no_links_out(path, name=False)
+        _clone_git(path, "sparse-checkout", "set", "--no-cone", *SPARSE)
+        yield path
+        done = True
+    finally:
+        _remove_clone(path, report=done)
+
+
+def _remove_clone(path: Path, report: bool) -> None:
+    """A private copy of the PR left on disk is said, never swallowed. After a
+    refusal or a failure the first error stands and this one goes to stderr."""
+    try:
+        shutil.rmtree(path)
+    except FileNotFoundError:
+        return
+    except OSError as err:
+        message = f"could not remove the review clone {path}: {err}"
+        if report:
+            raise ValueError(message) from None
+        print(message, file=sys.stderr)
 
 
 def _record_cost(log: Path, kind: str, before: Reading | None, after: Reading | None,
@@ -502,7 +620,10 @@ def _mark_unmeasured(state: Path, since: float) -> None:
 
 def _measured(r: Reading | None, state: Path) -> Reading | None:
     """No reading older than the last review that left none: it would let rounds
-    spend again and again against a balance that never moves."""
+    spend again and again against a balance that never moves. No reading, nothing
+    to set aside: a Claude round does not depend on this Codex-only marker."""
+    if r is None:
+        return None
     try:
         text = (state / UNMEASURED).read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -511,13 +632,18 @@ def _measured(r: Reading | None, state: Path) -> Reading | None:
         since = float(text)
     except ValueError:
         return None
-    return None if r is not None and r.observed_at < since else r
+    return None if r.observed_at < since else r
 
 
 def _artifact(state: Path, head: str, kind: str, now: float) -> Path:
-    """One file per review, so a second round on the same head keeps the first."""
+    """One file per review, so a second round on the same head keeps the first.
+    Created here, owner-only, under a name no other run has: two reviews started in
+    the same second would otherwise share findings, log and record."""
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now))
-    return state / "reviews" / f"{head}-{kind}-{stamp}.txt"
+    fd, name = tempfile.mkstemp(prefix=f"{head}-{kind}-{stamp}-", suffix=".txt",
+                                dir=state / "reviews")
+    os.close(fd)
+    return Path(name)
 
 
 def _mcp_servers(flags: tuple[str, ...], cwd: Path) -> list:
@@ -557,11 +683,12 @@ PROFILE = "agentreview"
 TEMP_ROOTS = ("/private/tmp", "/private/var/folders")
 
 
-def read_allowlist(snapshot: Path, git_dir: Path, tools: list[Path]) -> tuple[str, ...]:
+def read_allowlist(snapshot: Path, tools: list[Path]) -> tuple[str, ...]:
     """Codex permission-profile flags: the reviewer's commands read the system's
     minimal paths, the tools (Codex's own binary, which its sandbox helper re-runs,
-    and the developer tools), the snapshot and the repository's .git, and nothing
-    else, with no network and no writes.
+    and the developer tools) and the review clone, its own .git inside it, and
+    nothing else, with no network and no writes. Not the shared .git: it holds the
+    objects of every PR, refused ones included.
 
     `sandbox_mode=read-only` binds writes only: without this, a diff carrying an
     instruction could have the reviewer read a return anywhere on the disk into its
@@ -569,7 +696,7 @@ def read_allowlist(snapshot: Path, git_dir: Path, tools: list[Path]) -> tuple[st
     not apply a sandbox inside a sandbox that denies anything.
     """
     table = {":minimal": "read", **{root: "none" for root in TEMP_ROOTS},
-             str(snapshot): "read", str(git_dir): "read"}
+             str(snapshot): "read"}
     table.update({str(tool): "read" for tool in tools})
     entries = ",".join(f"{json.dumps(k)}={json.dumps(v)}" for k, v in table.items())
     return ("-c", f"default_permissions={PROFILE}",
@@ -645,10 +772,40 @@ def _no_project_instructions(snapshot: Path, prompt: str) -> None:
                              "review by hand")
 
 
+SKILL_ROOT = re.compile(r"^- `r\d+` = `(.+)`$", re.MULTILINE)
+SKILL_FILE = re.compile(r"\(file: (/[^)]+)\)")
+
+
+def _prompt_skill_paths(prompt: str) -> list[Path]:
+    """Every skill root and absolute skill file the prompt Codex built names."""
+    try:
+        text = "\n".join(_strings(json.loads(prompt)))
+    except json.JSONDecodeError:
+        raise ValueError("cannot read the prompt Codex built; review by hand") from None
+    return [Path(p) for p in SKILL_ROOT.findall(text) + SKILL_FILE.findall(text)]
+
+
+def _no_project_skills(snapshot: Path, prompt: str) -> None:
+    """No skill of the PR's reaches the reviewer. The prompt names no skill inside the
+    clone, should a Codex release add another project skill folder; and no SKILL.md
+    is on its disk in any case, since a case-insensitive disk serves `.AGENTS/` as
+    `.agents/` past the sparse pattern. Paths are compared resolved: a temp folder
+    is /var/... to Python and /private/var/... to Codex."""
+    root = snapshot.resolve()
+    for path in _prompt_skill_paths(prompt):
+        if path.resolve().is_relative_to(root):
+            raise ValueError(f"Codex lists a skill from the PR ({path}); review by hand")
+    found = next(snapshot.rglob("SKILL.md", case_sensitive=False), None)
+    if found is not None:
+        raise ValueError(f"the reviewed commit has a skill file on disk "
+                         f"({found.relative_to(snapshot)}); review by hand")
+
+
 def _boundary(snapshot: Path, review_flags: tuple[str, ...] = ()) -> tuple[str, ...]:
     """The allowlist, proven before any usage is spent, or the review stops:
     - Codex starts under it with the review's own flags (`debug prompt-input`, no
-      model call), and its prompt holds none of the PR's AGENTS.md;
+      model call), and its prompt holds none of the PR's AGENTS.md and none of its
+      skills;
     - a file inside it is read: a flag or parse error would refuse everything, and
       must not pass as a boundary;
     - canaries in the home folder and the temp folder, and the /Volumes listing,
@@ -657,8 +814,7 @@ def _boundary(snapshot: Path, review_flags: tuple[str, ...] = ()) -> tuple[str, 
     if sys.platform != "darwin":
         raise ValueError("the reviewer's read allowlist is tested on macOS only; "
                          "review by hand")
-    git_dir = Path(_git("rev-parse", "--git-common-dir").strip()).resolve()
-    flags = read_allowlist(snapshot.resolve(), git_dir, _tools())
+    flags = read_allowlist(snapshot.resolve(), _tools())
     started = subprocess.run([_codex_bin(), *review_flags, *flags, "debug", "prompt-input"],
                              cwd=snapshot, capture_output=True, text=True,
                              env=_reviewer_env())
@@ -666,8 +822,9 @@ def _boundary(snapshot: Path, review_flags: tuple[str, ...] = ()) -> tuple[str, 
         raise ValueError("Codex cannot start under the read allowlist: "
                          + started.stderr.strip()[-300:])
     _no_project_instructions(snapshot, started.stdout)
-    inside = _in_sandbox(flags, snapshot, "cat", str(snapshot / ".git"))
-    if inside.returncode != 0 or not inside.stdout.startswith("gitdir:"):
+    _no_project_skills(snapshot, started.stdout)
+    inside = _in_sandbox(flags, snapshot, "cat", str(snapshot / ".git" / "HEAD"))
+    if inside.returncode != 0 or not inside.stdout.strip():
         raise ValueError("the sandbox cannot read the snapshot; review by hand")
     refused = []
     for parent in (Path.home(), Path(tempfile.gettempdir())):
@@ -684,24 +841,24 @@ def _boundary(snapshot: Path, review_flags: tuple[str, ...] = ()) -> tuple[str, 
 
 
 def _reviewer_env() -> dict:
-    """The reviewer's environment, without the path to a taxpayer workspace. git
-    reads no global config: the allowlist leaves the home folder unreadable."""
-    env = {k: v for k, v in os.environ.items() if k != "TAX_WORKSPACE"}
-    return {**env, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+    """The reviewer's environment, without the path to a taxpayer workspace."""
+    return {k: v for k, v in _isolated_env().items() if k != "TAX_WORKSPACE"}
 
 
-def _allowlist_blob(rev: str) -> str:
-    return _git("ls-tree", "--full-tree", rev, "--", ".pii-allowlist").strip()
+def _allowlist_blob(rev: str, repo: Path) -> str:
+    return _clone_git(repo, "ls-tree", "--full-tree", rev, "--", ".pii-allowlist").strip()
 
 
-def _allowlist_moved(base: str, head: str) -> bool:
+def _allowlist_moved(base: str, head: str, repo: Path) -> bool:
     """Any commit in the range whose .pii-allowlist differs from the base's. Every
     commit, not the net diff (an exemption added and later removed nets to nothing,
     and the first commit is still scanned with it), and not a path-limited log,
-    which at a merge skips a side branch the merge result matches."""
-    at_base = _allowlist_blob(base)
-    return any(_allowlist_blob(rev) != at_base
-               for rev in _git("rev-list", f"{base}..{head}").split())
+    which at a merge skips a side branch the merge result matches. Read in the
+    review clone, the history the scanner and the reviewer read: a replace ref in
+    the source could hide a change there."""
+    at_base = _allowlist_blob(base, repo)
+    return any(_allowlist_blob(rev, repo) != at_base
+               for rev in _clone_git(repo, "rev-list", f"{base}..{head}").split())
 
 
 def _pii_gate(base: str, head: str, checkout: Path) -> None:
@@ -711,29 +868,30 @@ def _pii_gate(base: str, head: str, checkout: Path) -> None:
     output is not repeated: it can quote what it caught."""
     # The scanner reads .pii-allowlist from each scanned commit, so a PR could
     # exempt the very value it adds: one that touches it is reviewed by a human.
-    if _allowlist_moved(base, head):
+    if _allowlist_moved(base, head, checkout):
         raise ValueError("the range changes .pii-allowlist; review by hand")
-    script = _git("show", f"{base}:scripts/pre-commit-pii-scan.sh")
+    script = _clone_git(checkout, "show", f"{base}:scripts/pre-commit-pii-scan.sh")
     if not script.strip():
         raise ValueError("the base has no PII gate to run; review by hand")
     with tempfile.TemporaryDirectory(prefix="agent-pii-") as tmp:
         gate = Path(tmp) / "pii-scan.sh"
         gate.write_text(script, encoding="utf-8")
         scanned = subprocess.run(["bash", str(gate), f"{base}...{head}"], cwd=checkout,
-                                 capture_output=True, text=True)
+                                 capture_output=True, text=True, env=_isolated_env())
     if scanned.returncode != 0:
         raise ValueError("the PII gate refused the range; run "
                          "scripts/pre-commit-pii-scan.sh on it to see why")
 
 
-def _no_links_out(checkout: Path) -> None:
+def _no_links_out(checkout: Path, *, name: bool = True) -> None:
     """No symlink in the snapshot may leave it. Codex reads AGENTS.md and the other
-    instruction files itself, outside the command sandbox, and would follow one."""
+    instruction files itself, outside the command sandbox, and would follow one.
+    `name=False` before the PII gate has run: a file name can be what it refuses."""
     root = checkout.resolve()
     for path in checkout.rglob("*"):
         if path.is_symlink() and not path.resolve().is_relative_to(root):
-            raise ValueError(f"{path.relative_to(checkout)} links outside the snapshot; "
-                             "review by hand")
+            where = f"{path.relative_to(checkout)} " if name else "a path "
+            raise ValueError(f"{where}links outside the snapshot; review by hand")
 
 
 def _gate(base: str, head: str, checkout: Path) -> None:
@@ -750,13 +908,27 @@ def _review_argv(base: str, verdict: dict, flags: tuple[str, ...]) -> list[str]:
             "-c", f"model_reasoning_effort={verdict['effort']}", *flags]
 
 
+def _write_record(out: Path, base: str, head: str, verdict: dict, started: float) -> Path:
+    """What a finished Codex review covered, by full commit ids, beside its findings:
+    the merge gate reads it to find the final round that covers a PR's head. Written
+    only once Codex has exited 0, the clone is removed and the cost logged, so a
+    failed run never counts as a round."""
+    record = out.with_suffix(".json")
+    row = {"base": base, "head": head, "kind": verdict["kind"], "model": verdict["model"],
+           "effort": verdict["effort"], "started": int(started), "findings": out.name}
+    fd = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(row, fh)
+    return record
+
+
 def _run_codex_review(base: str, head: str, verdict: dict, state: Path) -> Path:
     """Review the pinned commits in a snapshot. Findings (stdout) go to the .txt the
     session reads, the transcript to a .log beside it."""
     before, start = read_codex(_codex_sessions()), time.time()
+    (state / "reviews").mkdir(mode=0o700, exist_ok=True)
     out = _artifact(state, head[:12], verdict["kind"], start)
-    out.parent.mkdir(mode=0o700, exist_ok=True)
-    with _snapshot(head) as checkout:
+    with _snapshot(base, head) as checkout:
         _gate(base, head, checkout)
         review_flags = _review_flags(checkout)
         flags = review_flags + _boundary(checkout, review_flags)
@@ -770,6 +942,9 @@ def _run_codex_review(base: str, head: str, verdict: dict, state: Path) -> Path:
                            check=True, env=_reviewer_env())
     after = read_codex(_codex_sessions(), since=start)
     _record_cost(state / "costs.jsonl", verdict["kind"], before, after, since=start)
+    # Last: a clone left on disk or an unwritten cost is a stop, and a stopped run
+    # must not leave a record the merge gate counts as a finished round.
+    _write_record(out, base, head, verdict, start)
     return out
 
 
@@ -804,6 +979,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--base", default="origin/main")
     p.add_argument("--head", default="HEAD")
     p.add_argument("--final", action="store_true")
+    p.add_argument("--claude", action="store_true",
+                   help="Claude reviews this round on purpose (a Codex-prepared PR's first)")
     args = parser.parse_args(argv)
     try:
         return _dispatch(args)
@@ -820,7 +997,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         print(json.dumps({"tier": tier, "tier_two_paths": reasons}))
         return 0
     now = time.time()
-    codex, claude = _readings()
+    codex, claude = _readings(codex=not getattr(args, "claude", False))
     if args.cmd == "budget":
         print(json.dumps({"caps": {"five_hour": CAP_FIVE_HOUR, "week": CAP_WEEK},
                           "codex": _show(codex, now), "claude": _show(claude, now)}))
@@ -833,12 +1010,12 @@ def _dispatch(args: argparse.Namespace) -> int:
     else:
         base, head = _pin(args.base, args.head)
         verdict = decide("review", _tier(base, head)[0], args.final, codex, claude,
-                         costs, now)
+                         costs, now, claude_first=args.claude)
         if verdict["action"] == "codex":
             verdict["head"] = head
             verdict["output"] = str(_run_codex_review(base, head, verdict, state))
         elif verdict["action"] == "claude":  # no reviewer reads an ungated range
-            with _snapshot(head) as checkout:
+            with _snapshot(base, head) as checkout:
                 _gate(base, head, checkout)
             verdict["head"] = head
     print(json.dumps(verdict))

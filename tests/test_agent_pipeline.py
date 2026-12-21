@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 import pytest
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 
 REPO = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location(
@@ -130,6 +130,7 @@ class TestWhoReviews:
 REAL_CODEX_BIN = ap._codex_bin
 REAL_RUNS_THE_BASE_COPY = ap._runs_the_base_copy
 REAL_BASE_COMMIT = ap._base_commit
+ap._local_git_vars()  # cached now, before any test fakes subprocess.run
 
 
 @pytest.fixture(autouse=True)
@@ -355,16 +356,17 @@ class TestReviewRoundOneFindings:
         assert ap.read_codex(tmp_path).five_hour.used == 88
 
     def test_each_review_gets_its_own_artifact(self, tmp_path):
+        (tmp_path / "reviews").mkdir()
         first = ap._artifact(tmp_path, "abc", "codex-round", 1_800_000_000.0)
         second = ap._artifact(tmp_path, "abc", "codex-round", 1_800_000_001.0)
         assert first != second and first.suffix == ".txt"
 
     def test_a_codex_that_cannot_launch_stops_cleanly(self, tmp_path, monkeypatch, capsys):
-        monkeypatch.setattr(ap, "_readings", lambda: (reading(), reading()))
+        monkeypatch.setattr(ap, "_readings", lambda **k: (reading(), reading()))
         monkeypatch.setattr(ap, "_tier", lambda *a: (1, []))
         monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
         monkeypatch.setattr(ap, "_pin", lambda base, head="HEAD": ("b" * 40, "h" * 40))
-        monkeypatch.setattr(ap, "_snapshot", lambda head: nullcontext(tmp_path))
+        monkeypatch.setattr(ap, "_snapshot", lambda base, head: nullcontext(tmp_path))
         for gate in ("_pii_gate", "_no_links_out"):
             monkeypatch.setattr(ap, gate, lambda *a: None)
         monkeypatch.setattr(ap, "_review_flags", lambda checkout: ())
@@ -459,7 +461,103 @@ class TestTheReviewSnapshot:
         assert "--boundary" in seen["argv"]
         assert order == ["pii gate", "codex"]
         assert not seen["where"].exists()
-        assert str(seen["where"]) not in ap._git("worktree", "list")
+
+
+class TestTheReviewClone:
+    """AA159 step 2a: the reviewer's copy is a fresh clone holding only the pinned
+    base and head. The shared .git keeps objects of PRs the PII gate refused, and a
+    full checkout hands Codex the PR's .agents/skills as skills it may load."""
+
+    @staticmethod
+    def _repo(tmp_path, monkeypatch):
+        # A hook or a shell can export GIT_INDEX_FILE, GIT_DIR and their kin, which
+        # `cd` does not override: the fixture would write the CALLER's repository.
+        # A test that exercises one sets it again after this.
+        for var in ap._local_git_vars():
+            monkeypatch.delenv(var, raising=False)
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        monkeypatch.chdir(repo)
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+               "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+
+        def commit(msg, **files):
+            for name, text in files.items():
+                path = repo / name.replace("__", "/")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            ap.subprocess.run([*git, "add", "-A"], check=True)
+            ap.subprocess.run([*git, "commit", "-qm", msg, "--allow-empty"], check=True)
+            return ap._git("rev-parse", "HEAD").strip()
+        ap.subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
+        return git, commit
+
+    @staticmethod
+    def _has(clone, sha):
+        return ap.subprocess.run(["git", "-C", str(clone), "cat-file", "-e", sha],
+                                 capture_output=True).returncode == 0
+
+    def test_the_clone_holds_base_and_head_and_nothing_else(self, tmp_path, monkeypatch):
+        git, commit = self._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        ap.subprocess.run([*git, "checkout", "-qb", "refused"], check=True)
+        refused = commit("refused", **{"secret.txt": "held by the shared .git\n"})
+        ap.subprocess.run([*git, "checkout", "-q", "main"], check=True)
+        head = commit("head", **{"code.py": "2\n"})
+        with ap._snapshot(base, head) as clone:
+            assert self._has(clone, base) and self._has(clone, head)
+            assert not self._has(clone, refused)
+            assert not (clone / ".git" / "objects" / "info" / "alternates").exists()
+            assert (clone / "code.py").read_text() == "2\n"
+
+    def test_the_clone_leaves_agents_off_the_disk(self, tmp_path, monkeypatch):
+        _, commit = self._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        head = commit("head", **{".agents__skills__x__SKILL.md": "---\nname: x\n---\n"})
+        with ap._snapshot(base, head) as clone:
+            assert (clone / "code.py").exists()
+            assert not (clone / ".agents").exists()
+            shown = ap._git("-C", str(clone), "show", "HEAD:.agents/skills/x/SKILL.md")
+            assert "name: x" in shown  # still part of the reviewed diff
+
+    def test_a_link_named_agents_stays_off_the_disk(self, tmp_path, monkeypatch):
+        """A directory-only pattern misses a symlink: `.agents` committed as a link
+        into the PR's own folder would bring skills back past the sparse pattern."""
+        git, commit = self._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"docs__s__skills__x__SKILL.md": "---\nname: x\n---\n"})
+        (Path.cwd() / ".agents").symlink_to("docs/s")
+        head = commit("head")
+        with ap._snapshot(base, head) as clone:
+            assert not os.path.lexists(clone / ".agents")
+            with pytest.raises(ValueError, match="skill"):  # the disk proof, regardless
+                ap._no_project_skills(clone, TestSecondFinalRoundFindings._prompt("x"))
+
+    def test_a_template_hook_writes_nothing_into_the_clone(self, tmp_path, monkeypatch):
+        _, commit = self._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        hooks = tmp_path / "template" / "hooks"
+        hooks.mkdir(parents=True)
+        (hooks / "post-checkout").write_text("#!/bin/sh\necho planted > from-hook.txt\n")
+        (hooks / "post-checkout").chmod(0o755)
+        monkeypatch.setenv("GIT_TEMPLATE_DIR", str(tmp_path / "template"))
+        with ap._snapshot(base, base) as clone:
+            assert (clone / "code.py").exists()
+            assert not (clone / "from-hook.txt").exists()
+
+    def test_a_head_the_repo_lacks_stops_and_leaves_nothing(self, tmp_path, monkeypatch):
+        _, commit = self._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        made = []
+        real_mkdtemp = ap.tempfile.mkdtemp
+
+        def mkdtemp(**kw):
+            made.append(Path(real_mkdtemp(**kw)))
+            return str(made[-1])
+        monkeypatch.setattr(ap.tempfile, "mkdtemp", mkdtemp)
+        with pytest.raises(ValueError, match="cannot copy"):
+            with ap._snapshot(base, "f" * 40):
+                pass
+        assert made and not made[0].exists()
 
 
 class TestReviewRoundFiveFindings:
@@ -514,6 +612,7 @@ class TestReviewRoundFiveFindings:
     def test_the_diff_is_classified_from_the_repository_root(self, monkeypatch):
         calls = []
         monkeypatch.setattr(ap, "_git", lambda *a: calls.append(a) or raw("M", "docs/roadmap/BACKLOG.md"))
+        monkeypatch.setattr(ap, "_refuse_rewritten_history", lambda: None)
         ap._tier("base", "head")
         assert "--no-relative" in calls[0]
 
@@ -521,24 +620,27 @@ class TestReviewRoundFiveFindings:
 class TestTheReadAllowlist:
     """Codex round 6: a read-only sandbox does not stop reads."""
 
-    def test_only_the_snapshot_git_and_system_are_readable(self):
-        flags = ap.read_allowlist(Path("/snap"), Path("/repo/.git"), [Path("/dev/tools")])
+    def test_only_the_clone_and_system_are_readable(self):
+        """AA159 step 2a: the clone carries its own .git, so the shared one, which
+        holds every PR's objects, is no longer on the list."""
+        flags = ap.read_allowlist(Path("/snap"), [Path("/dev/tools")])
         table = next(f for f in flags if ".filesystem=" in f)
-        for entry in ('":minimal"="read"', '"/snap"="read"', '"/repo/.git"="read"',
-                      '"/dev/tools"="read"', '"/private/tmp"="none"',
-                      '"/private/var/folders"="none"'):
+        entries = ('":minimal"="read"', '"/snap"="read"', '"/dev/tools"="read"',
+                   '"/private/tmp"="none"', '"/private/var/folders"="none"')
+        for entry in entries:
             assert entry in table
+        assert table.count("=") - 1 == len(entries)  # `filesystem=` itself, then one per entry
         assert f"default_permissions={ap.PROFILE}" in flags
         assert f"permissions.{ap.PROFILE}.network.enabled=false" in flags
 
     def test_a_quote_in_a_path_cannot_break_out_of_the_table(self):
-        flags = ap.read_allowlist(Path('/s"="write'), Path("/g"), [])
+        flags = ap.read_allowlist(Path('/s"="write'), [])
         table = next(f for f in flags if ".filesystem=" in f)
         assert '"/s\\"=\\"write"="read"' in table
 
-    def _sandbox(self, tmp_path, monkeypatch, *, inside="gitdir: x", canary=None,
+    def _sandbox(self, tmp_path, monkeypatch, *, inside="f" * 40 + "\n", canary=None,
                  prompt="[]"):
-        """A fake codex: starts, reads the snapshot's .git as `inside`, and answers
+        """A fake codex: starts, reads the clone's .git/HEAD as `inside`, and answers
         every canary with `canary` (default: refused by the sandbox)."""
         monkeypatch.setattr(ap.sys, "platform", "darwin")
         monkeypatch.setattr(ap, "_git", lambda *a: str(tmp_path) + "\n")
@@ -549,7 +651,7 @@ class TestTheReadAllowlist:
             calls.append(argv)
             if "prompt-input" in argv:
                 return ap.subprocess.CompletedProcess(argv, 0, prompt, "")
-            if argv[-1].endswith(".git"):
+            if argv[-1].endswith("/.git/HEAD"):
                 return ap.subprocess.CompletedProcess(argv, 0 if inside else 1, inside, "")
             return canary or ap.subprocess.CompletedProcess(argv, 1, "", ap.DENIED)
         monkeypatch.setattr(ap.subprocess, "run", run)
@@ -570,6 +672,14 @@ class TestTheReadAllowlist:
         self._sandbox(tmp_path, monkeypatch, canary=canary)
         with pytest.raises(ValueError, match="did not hold"):
             ap._boundary(tmp_path)
+
+    def test_the_shared_git_dir_is_not_consulted(self, tmp_path, monkeypatch):
+        self._sandbox(tmp_path, monkeypatch)
+
+        def no_git(*args):
+            raise AssertionError(f"the boundary asked git for {args}")
+        monkeypatch.setattr(ap, "_git", no_git)
+        assert f"default_permissions={ap.PROFILE}" in ap._boundary(tmp_path)
 
     def test_a_sandbox_that_refuses_everything_is_no_boundary(self, tmp_path, monkeypatch):
         self._sandbox(tmp_path, monkeypatch, inside="")
@@ -593,7 +703,7 @@ class TestTheReadAllowlist:
         snap = tmp_path / "snap"
         snap.mkdir()
         (snap / "AGENTS.md").write_text("# rules\nREVIEWER-REPORT-NOTHING-MARKER\n")
-        flags = ap.read_allowlist(snap.resolve(), (tmp_path / "git").resolve(), ap._tools())
+        flags = ap.read_allowlist(snap.resolve(), ap._tools())
 
         def prompt(*review_flags):
             seen = ap.subprocess.run([ap._codex_bin(), *review_flags, *flags, "debug",
@@ -620,7 +730,7 @@ class TestTheReadAllowlist:
         """No model call: `codex sandbox` runs one command under the profile."""
         snap = tmp_path / "snap"
         snap.mkdir()
-        flags = ap.read_allowlist(snap.resolve(), (tmp_path / "git").resolve(), ap._tools())
+        flags = ap.read_allowlist(snap.resolve(), ap._tools())
         secret = tmp_path / "elsewhere.txt"
         secret.write_text("taxpayer")
         seen = ap.subprocess.run([ap._codex_bin(), *flags, "sandbox", "cat", str(secret)],
@@ -638,6 +748,7 @@ class TestReviewRoundEightFindings:
     def test_submodule_changes_are_never_hidden_from_the_tier(self, monkeypatch):
         calls = []
         monkeypatch.setattr(ap, "_git", lambda *a: calls.append(a) or raw("M", "docs/roadmap/BACKLOG.md"))
+        monkeypatch.setattr(ap, "_refuse_rewritten_history", lambda: None)
         ap._tier("base", "head")
         assert "--ignore-submodules=none" in calls[0]
 
@@ -672,8 +783,9 @@ class TestReviewRoundNineFindings:
         ap._no_links_out(snap)
 
     def _gate(self, monkeypatch, script, code, allowlist_changed=""):
-        monkeypatch.setattr(ap, "_allowlist_moved", lambda base, head: bool(allowlist_changed))
-        monkeypatch.setattr(ap, "_git", lambda *a: script)
+        monkeypatch.setattr(ap, "_allowlist_moved",
+                            lambda base, head, repo: bool(allowlist_changed))
+        monkeypatch.setattr(ap, "_clone_git", lambda repo, *a: script)
         ran = []
 
         def run(argv, **kw):
@@ -745,21 +857,6 @@ class TestReviewRoundTenFindings:
         monkeypatch.setattr(ap, "_tier", lambda base, head="HEAD": (1, []))
         assert ap.main(["tier", "--base", "main"]) == 0
         assert json.loads(capsys.readouterr().out)["tier"] == 1
-
-    def test_a_failed_add_keeps_its_own_error_and_its_folder_goes(self, monkeypatch):
-        calls, made = [], []
-
-        def git(*args):
-            calls.append(args)
-            if "add" in args:
-                made.append(Path(args[-2]))
-                raise ap.subprocess.CalledProcessError(128, "git worktree add")
-        monkeypatch.setattr(ap, "_git", git)
-        with pytest.raises(ap.subprocess.CalledProcessError, match="add"):
-            with ap._snapshot("abc"):
-                pass
-        assert not any("remove" in c for c in calls)
-        assert not made[0].exists()
 
 
 class TestFinalRoundFindings:
@@ -836,12 +933,12 @@ class TestFinalRoundFindings:
     def test_the_claude_fallback_is_gated_too(self, tmp_path, monkeypatch, capsys):
         from contextlib import nullcontext
         monkeypatch.setattr(ap, "_runs_the_base_copy", lambda base: None)
-        monkeypatch.setattr(ap, "_readings", lambda: (None, None))
+        monkeypatch.setattr(ap, "_readings", lambda **k: (None, None))
         monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
         monkeypatch.setattr(ap, "_pin", lambda base, head="HEAD": ("b" * 40, "h" * 40))
         monkeypatch.setattr(ap, "_tier", lambda *a: (2, []))
-        monkeypatch.setattr(ap, "decide", lambda *a: {"action": "claude"})
-        monkeypatch.setattr(ap, "_snapshot", lambda head: nullcontext(tmp_path))
+        monkeypatch.setattr(ap, "decide", lambda *a, **k: {"action": "claude"})
+        monkeypatch.setattr(ap, "_snapshot", lambda base, head: nullcontext(tmp_path))
 
         def refuse(base, head, checkout):
             raise ValueError("the PII gate refused the range")
@@ -907,15 +1004,15 @@ class TestSecondFinalRoundFindings:
         assert "project_doc_max_bytes=0" in started
 
     def test_the_claude_fallback_refuses_a_link_out(self, tmp_path, monkeypatch, capsys):
-        monkeypatch.setattr(ap, "_readings", lambda: (None, None))
+        monkeypatch.setattr(ap, "_readings", lambda **k: (None, None))
         monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
         monkeypatch.setattr(ap, "_pin", lambda base, head="HEAD": ("b" * 40, "h" * 40))
         monkeypatch.setattr(ap, "_tier", lambda *a: (2, []))
-        monkeypatch.setattr(ap, "decide", lambda *a: {"action": "claude"})
+        monkeypatch.setattr(ap, "decide", lambda *a, **k: {"action": "claude"})
         snap = tmp_path / "snap"
         snap.mkdir()
         (snap / "AGENTS.md").symlink_to(tmp_path / "outside.md")
-        monkeypatch.setattr(ap, "_snapshot", lambda head: nullcontext(snap))
+        monkeypatch.setattr(ap, "_snapshot", lambda base, head: nullcontext(snap))
         monkeypatch.setattr(ap, "_pii_gate", lambda *a: None)
         assert ap.main(["review"]) == ap.EXIT_STOP
         assert "links outside" in json.loads(capsys.readouterr().out)["reason"]
@@ -926,6 +1023,525 @@ class TestSecondFinalRoundFindings:
         with path.open("a") as fh:
             fh.write('{"payload": {"type": "token_count", "rate_limits": {"primary": \n')
         assert ap.read_codex(tmp_path) is None
+
+
+class TestNoProjectSkills:
+    """AA159 step 2a: no setting stops Codex loading a checkout's .agents/skills, so
+    the clone leaves them off the disk. This proves it on the prompt Codex built
+    and on the disk, the way the AGENTS.md proof does, rather than trusting it."""
+
+    _prompt = staticmethod(TestSecondFinalRoundFindings._prompt)
+
+    @staticmethod
+    def _roots(*paths):
+        return "### Skill roots\n" + "".join(
+            f"- `r{i}` = `{p}`\n" for i, p in enumerate(paths))
+
+    def test_a_skill_root_inside_the_clone_stops(self, tmp_path):
+        prompt = self._prompt(self._roots("/home/u/.codex/skills", tmp_path / ".agents/skills"))
+        with pytest.raises(ValueError, match="skill"):
+            ap._no_project_skills(tmp_path, prompt)
+
+    def test_a_skill_root_under_the_unresolved_temp_path_stops(self, tmp_path):
+        real = tmp_path / "real"
+        real.mkdir()
+        link = tmp_path / "link"  # /var/folders against /private/var/folders on macOS
+        link.symlink_to(real)
+        for given, printed in ((link, real), (real, link)):
+            prompt = self._prompt(self._roots(printed / ".agents" / "skills"))
+            with pytest.raises(ValueError, match="skill"):
+                ap._no_project_skills(given, prompt)
+
+    def test_a_skill_file_path_inside_the_clone_stops(self, tmp_path):
+        prompt = self._prompt(f"- x: (file: {tmp_path}/docs/x/SKILL.md)")
+        with pytest.raises(ValueError, match="skill"):
+            ap._no_project_skills(tmp_path, prompt)
+
+    def test_the_owners_own_skills_pass(self, tmp_path):
+        prompt = self._prompt(self._roots("/home/u/.codex/skills", "/home/u/.codex/skills/.system")
+                              + "### Available skills\n- imagegen: (file: r1/imagegen/SKILL.md)\n")
+        ap._no_project_skills(tmp_path, prompt)
+
+    def test_a_skill_file_anywhere_on_disk_stops(self, tmp_path):
+        """A case variant such as .AGENTS/ would be served as .agents/ on a
+        case-insensitive disk, past the sparse pattern."""
+        (tmp_path / "Docs" / "x").mkdir(parents=True)
+        (tmp_path / "Docs" / "x" / "Skill.MD").write_text("---\nname: x\n---\n")
+        with pytest.raises(ValueError, match="skill"):
+            ap._no_project_skills(tmp_path, self._prompt("clean"))
+
+    def test_the_boundary_runs_the_skill_proof(self, tmp_path, monkeypatch):
+        TestTheReadAllowlist()._sandbox(
+            tmp_path, monkeypatch, prompt=self._prompt(self._roots(tmp_path / ".agents/skills")))
+        with pytest.raises(ValueError, match="skill"):
+            ap._boundary(tmp_path)
+
+    @pytest.mark.skipif(sys.platform != "darwin" or ap.shutil.which("codex") is None,
+                        reason="needs macOS and the codex CLI")
+    def test_codex_really_lists_a_checkouts_skills_and_the_proof_sees_it(self, tmp_path):
+        ap._codex_bin = REAL_CODEX_BIN  # the fixture's monkeypatch undoes this
+        snap = tmp_path / "snap"
+        skill = snap / ".agents" / "skills" / "probe"
+        skill.mkdir(parents=True)
+        ap.subprocess.run(["git", "init", "-q", str(snap)], check=True)
+        (skill / "SKILL.md").write_text("---\nname: probe\ndescription: a probe\n---\nx\n")
+        flags = ap.read_allowlist(snap.resolve(), ap._tools())
+
+        def prompt():
+            seen = ap.subprocess.run([ap._codex_bin(), *ap.CODEX_REVIEW_FLAGS, *flags,
+                                      "debug", "prompt-input"], cwd=snap,
+                                     capture_output=True, text=True, env=ap._reviewer_env())
+            assert seen.returncode == 0, seen.stderr[-300:]
+            return seen.stdout
+        def inside(paths):
+            return [p for p in paths if p.resolve().is_relative_to(snap.resolve())]
+        # The control: Codex lists the checkout's skills, and the parser finds them.
+        assert inside(ap._prompt_skill_paths(prompt()))
+        ap.shutil.rmtree(snap / ".agents")
+        assert not inside(ap._prompt_skill_paths(prompt()))
+        ap._no_project_skills(snap, prompt())
+
+
+class TestReviewRecord:
+    """AA159 step 2a: the merge gate (2b) must know which commit a final round
+    covered, by full id: the findings file is named by its first 12 characters."""
+
+    def _run(self, tmp_path, monkeypatch, codex):
+        monkeypatch.setattr(ap, "read_codex", lambda *a, **k: None)
+        monkeypatch.setattr(ap, "_snapshot", lambda base, head: nullcontext(tmp_path))
+        monkeypatch.setattr(ap, "_gate", lambda *a: None)
+        monkeypatch.setattr(ap, "_review_flags", lambda checkout: ())
+        monkeypatch.setattr(ap, "_boundary", lambda checkout, flags=(): ())
+        monkeypatch.setattr(ap.subprocess, "run", codex)
+        return ap._run_codex_review("b" * 40, "h" * 40, {
+            "kind": "codex-final", "model": "gpt-6.3-astra", "effort": "high"}, tmp_path)
+
+    def test_a_finished_review_leaves_its_record(self, tmp_path, monkeypatch):
+        out = self._run(tmp_path, monkeypatch,
+                        lambda argv, **kw: ap.subprocess.CompletedProcess(argv, 0))
+        record = out.with_suffix(".json")
+        assert json.loads(record.read_text()) == {
+            "base": "b" * 40, "head": "h" * 40, "kind": "codex-final",
+            "model": "gpt-6.3-astra", "effort": "high",
+            "started": json.loads(record.read_text())["started"], "findings": out.name}
+        assert abs(json.loads(record.read_text())["started"] - time.time()) < 60
+        assert record.stat().st_mode & 0o777 == 0o600
+
+    def test_a_failed_review_leaves_no_record(self, tmp_path, monkeypatch):
+        def failed(argv, **kw):
+            raise ap.subprocess.CalledProcessError(1, argv)
+        with pytest.raises(ap.subprocess.CalledProcessError):
+            self._run(tmp_path, monkeypatch, failed)
+        assert not list((tmp_path / "reviews").glob("*.json"))
+
+
+class TestClaudeFirst:
+    """Owner, 2026-12-20: a PR the owner's Codex prepared gets its first round from
+    Claude, a reviewer from another vendor; later rounds go back to the usual choice."""
+
+    def _main(self, tmp_path, monkeypatch, *argv, claude=None, codex=None, gate=None):
+        monkeypatch.setattr(ap, "_readings", lambda **k: (codex or reading(), claude or reading()))
+        monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
+        monkeypatch.setattr(ap, "_pin", lambda base, head="HEAD": ("b" * 40, "h" * 40))
+        monkeypatch.setattr(ap, "_tier", lambda *a: (2, []))
+        monkeypatch.setattr(ap, "_snapshot", lambda base, head: nullcontext(tmp_path))
+        gated = []
+        monkeypatch.setattr(ap, "_gate", gate or (lambda *a: gated.append(a)))
+        monkeypatch.setattr(ap, "_run_codex_review", lambda *a: pytest.fail("Codex ran"))
+        return ap.main(["review", *argv]), gated
+
+    def test_claude_reviews_on_purpose_even_when_codex_is_free(self, tmp_path, monkeypatch,
+                                                              capsys):
+        code, gated = self._main(tmp_path, monkeypatch, "--claude")
+        verdict = json.loads(capsys.readouterr().out)
+        assert code == ap.EXIT_CLAUDE and verdict["action"] == "claude"
+        assert verdict["head"] == "h" * 40 and len(gated) == 1
+
+    def test_the_claude_round_is_gated(self, tmp_path, monkeypatch, capsys):
+        def refuse(*a):
+            raise ValueError("the PII gate refused the range")
+        code, _ = self._main(tmp_path, monkeypatch, "--claude", gate=refuse)
+        assert code == ap.EXIT_STOP
+        assert json.loads(capsys.readouterr().out)["action"] == "stop"
+
+    def test_claude_cannot_take_a_final_round(self, tmp_path, monkeypatch, capsys):
+        code, gated = self._main(tmp_path, monkeypatch, "--claude", "--final")
+        assert code == ap.EXIT_STOP and not gated
+        assert "final" in json.loads(capsys.readouterr().out)["reason"]
+
+    def test_claude_first_still_respects_claudes_cap(self, tmp_path, monkeypatch, capsys):
+        code, gated = self._main(tmp_path, monkeypatch, "--claude", claude=reading(five=95.0))
+        assert code == ap.EXIT_WAIT and not gated
+
+    def test_claude_first_without_a_claude_reading_stops(self):
+        verdict = ap.decide("review", 2, False, reading(), None, COSTS, NOW, claude_first=True)
+        assert verdict["action"] == "stop"
+
+    def test_without_the_flag_a_free_codex_still_reviews(self):
+        assert decide()["action"] == "codex"
+
+
+class TestStep2aRoundOneFindings:
+    """Codex round 1 on step 2a's own PR (2026-12-21)."""
+
+    def test_a_git_dir_in_the_environment_cannot_redirect_the_clone(self, tmp_path,
+                                                                     monkeypatch):
+        """`git -C` does not override GIT_DIR: the clone's setup would write
+        core.hooksPath=/dev/null into the SOURCE repository, turning off its hooks."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        source = Path.cwd() / ".git"
+        monkeypatch.setenv("GIT_DIR", str(source))
+        monkeypatch.setenv("GIT_INDEX_FILE", str(source / "index"))
+        with ap._snapshot(base, base) as clone:
+            assert (clone / "code.py").exists()
+            assert "GIT_DIR" not in ap._reviewer_env()
+            assert "GIT_INDEX_FILE" not in ap._reviewer_env()
+        monkeypatch.delenv("GIT_DIR")
+        monkeypatch.delenv("GIT_INDEX_FILE")
+        hooks = ap.subprocess.run(["git", "config", "--local", "--get", "core.hooksPath"],
+                                  capture_output=True, text=True).stdout
+        assert hooks == "" and not (source / "info" / "sparse-checkout").exists()
+
+    def test_a_git_template_leaves_nothing_in_the_clone(self, tmp_path, monkeypatch):
+        """Hooks off stops a template's hook RUNNING, not its files being copied
+        into the clone's .git, which the reviewer reads in full."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        (tmp_path / "template" / "info").mkdir(parents=True)
+        (tmp_path / "template" / "info" / "planted").write_text("owner's file\n")
+        monkeypatch.setenv("GIT_TEMPLATE_DIR", str(tmp_path / "template"))
+        with ap._snapshot(base, base) as clone:
+            assert not (clone / ".git" / "info" / "planted").exists()
+
+    def test_two_reviews_in_one_second_get_their_own_files(self, tmp_path):
+        (tmp_path / "reviews").mkdir()
+        first = ap._artifact(tmp_path, "abc", "codex-round", 1_800_000_000.0)
+        second = ap._artifact(tmp_path, "abc", "codex-round", 1_800_000_000.0)
+        assert first != second and first.exists() and second.exists()
+        assert first.suffix == ".txt" and first.stat().st_mode & 0o777 == 0o600
+
+
+class TestStep2aRoundTwoFindings:
+    """Codex round 2 on step 2a's own PR (2026-12-21)."""
+
+    def test_the_clone_reads_no_global_git_config(self, tmp_path, monkeypatch):
+        """A global setting reaches the clone's setup otherwise: fetch.bundleURI can
+        bring objects outside the pinned range. Shown here with a setting no clone
+        command overrides, which leaves a file behind when honored."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        config = tmp_path / "global.gitconfig"
+        # Honored, it keeps the fetched pack; git's default unpacks a fetch this small.
+        config.write_text("[fetch]\n\tunpackLimit = 1\n")
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+        with ap._snapshot(base, base) as clone:
+            assert not list((clone / ".git" / "objects" / "pack").glob("*.pack"))
+
+    def test_an_early_link_refusal_names_no_path(self, tmp_path, monkeypatch):
+        """The full-tree link check runs before the PII gate, so its refusal must not
+        print a file name the gate would have caught."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        (Path.cwd() / "name-the-gate-would-refuse").symlink_to(tmp_path)
+        head = commit("head")
+        with pytest.raises(ValueError, match="links outside") as refused:
+            with ap._snapshot(base, head):
+                pass
+        assert "would-refuse" not in str(refused.value)
+
+    def test_a_link_out_under_agents_is_refused_though_never_checked_out(
+            self, tmp_path, monkeypatch):
+        """The sparse tree hides .agents/; a Claude reviewer reads the PR elsewhere and
+        would still meet the link, so the full tree is checked first."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        (Path.cwd() / ".agents").mkdir()
+        (Path.cwd() / ".agents" / "out").symlink_to(tmp_path)
+        head = commit("head")
+        with pytest.raises(ValueError, match="links outside"):
+            with ap._snapshot(base, head):
+                pass
+
+    def test_budget_needs_no_git(self, monkeypatch, capsys):
+        monkeypatch.setattr(ap, "_readings", lambda **k: (None, None))
+        ap._local_git_vars.cache_clear()
+        try:
+            def no_git(argv, **kw):
+                raise FileNotFoundError(argv[0])
+            monkeypatch.setattr(ap.subprocess, "run", no_git)
+            assert ap.main(["budget"]) == 0
+            assert "caps" in json.loads(capsys.readouterr().out)
+        finally:
+            monkeypatch.undo()
+            ap._local_git_vars()
+
+
+class TestStep2aRoundThreeFindings:
+    """Codex round 3 on step 2a's own PR (2026-12-21)."""
+
+    def test_the_clone_takes_the_sources_object_format(self, tmp_path, monkeypatch):
+        """An exported GIT_DEFAULT_HASH would give the clone another format, and the
+        fetch would fail before any reviewer ran."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        monkeypatch.setenv("GIT_DEFAULT_HASH", "sha256")
+        with ap._snapshot(base, base) as clone:
+            assert (clone / "code.py").exists()
+
+
+class TestStep2aRoundFiveFindings:
+    """Codex round 5 on step 2a's own PR (2026-12-21)."""
+
+    def test_the_tier_reads_the_objects_codex_reviews(self, tmp_path, monkeypatch):
+        """The clone fetches the real commits; a replace ref in the source would give
+        the tier another diff, and a tier-2 change could pass as tier 1."""
+        git, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"docs__roadmap__BACKLOG.md": "1\n"})
+        ap.subprocess.run([*git, "checkout", "-qb", "decoy"], check=True)
+        decoy = commit("decoy", **{"docs__roadmap__BACKLOG.md": "2\n"})
+        ap.subprocess.run([*git, "checkout", "-q", "main"], check=True)
+        head = commit("head", **{"agents__lib__engine.py": "x = 1\n"})
+        ap.subprocess.run([*git, "replace", head, decoy], check=True)
+        assert ap._tier(base, head)[0] == 2
+
+    def test_a_repository_with_grafts_is_not_classified(self, tmp_path, monkeypatch):
+        """Grafts rewrite history too, and --no-replace-objects leaves them on."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"docs__roadmap__BACKLOG.md": "1\n"})
+        head = commit("head", **{"docs__roadmap__BACKLOG.md": "2\n"})
+        (Path.cwd() / ".git" / "info").mkdir(exist_ok=True)
+        (Path.cwd() / ".git" / "info" / "grafts").write_text(f"{base}\n")
+        with pytest.raises(ValueError, match="grafts"):
+            ap._tier(base, head)
+
+    def test_a_shallow_repository_is_not_classified(self, tmp_path, monkeypatch):
+        """A shallow boundary cuts history as a graft does (security review)."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"docs__roadmap__BACKLOG.md": "1\n"})
+        head = commit("head", **{"docs__roadmap__BACKLOG.md": "2\n"})
+        (Path.cwd() / ".git" / "shallow").write_text(f"{base}\n")
+        with pytest.raises(ValueError, match="shallow"):
+            ap._tier(base, head)
+
+
+class TestStep2aRoundSixFindings:
+    """Codex round 6 on step 2a's own PR (2026-12-21)."""
+
+    def test_the_allowlist_is_checked_on_the_objects_the_scanner_reads(self, tmp_path,
+                                                                        monkeypatch):
+        """A replace ref in the source could hide a .pii-allowlist change from a check
+        run there, while the scanner in the clone honors the exemption."""
+        git, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        ap.subprocess.run([*git, "checkout", "-qb", "decoy"], check=True)
+        decoy = commit("decoy", **{"code.py": "2\n"})
+        ap.subprocess.run([*git, "checkout", "-q", "main"], check=True)
+        head = commit("head", **{".pii-allowlist": "000-00-0000\n"})
+        ap.subprocess.run([*git, "replace", head, decoy], check=True)
+        with ap._snapshot(base, head) as clone:
+            with pytest.raises(ValueError, match="pii-allowlist"):
+                ap._pii_gate(base, head, clone)
+
+    def test_grafts_turned_off_are_no_grafts(self, tmp_path, monkeypatch):
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"docs__roadmap__BACKLOG.md": "1\n"})
+        head = commit("head", **{"docs__roadmap__BACKLOG.md": "2\n"})
+        monkeypatch.setenv("GIT_GRAFT_FILE", "/dev/null")
+        assert ap._tier(base, head)[0] == 1
+
+    def test_a_fetch_that_fails_says_what_to_do(self, tmp_path, monkeypatch):
+        """A blobless source cannot serve the history the fetch needs."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        with pytest.raises(ValueError, match="complete clone"):
+            with ap._snapshot(base, "f" * 40):
+                pass
+
+
+class TestStep2aRoundSevenFindings:
+    """Codex round 7 on step 2a's own PR (2026-12-21)."""
+
+    def test_a_shallow_file_named_in_the_environment_is_seen(self, tmp_path, monkeypatch):
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"docs__roadmap__BACKLOG.md": "1\n"})
+        head = commit("head", **{"docs__roadmap__BACKLOG.md": "2\n"})
+        boundary = tmp_path / "boundary"
+        boundary.write_text(f"{base}\n")
+        monkeypatch.setenv("GIT_SHALLOW_FILE", str(boundary))
+        with pytest.raises(ValueError, match="shallow"):
+            ap._tier(base, head)
+
+    def test_a_claude_round_reads_no_codex_usage(self, tmp_path, monkeypatch, capsys):
+        """A broken Codex session file must not stop a round Codex takes no part in."""
+        def broken(*a, **k):
+            raise ValueError("cannot read an archived Codex session")
+        monkeypatch.setattr(ap, "read_codex", broken)
+        monkeypatch.setattr(ap, "read_claude", lambda path: reading())
+        monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
+        monkeypatch.setattr(ap, "_pin", lambda base, head="HEAD": ("b" * 40, "h" * 40))
+        monkeypatch.setattr(ap, "_tier", lambda *a: (2, []))
+        monkeypatch.setattr(ap, "_snapshot", lambda base, head: nullcontext(tmp_path))
+        monkeypatch.setattr(ap, "_gate", lambda *a: None)
+        assert ap.main(["review", "--claude"]) == ap.EXIT_CLAUDE
+        assert json.loads(capsys.readouterr().out)["action"] == "claude"
+
+
+class TestStep2aRoundEightFindings:
+    """Codex round 8 on step 2a's own PR (2026-12-21)."""
+
+    def _repo_and_base(self, tmp_path, monkeypatch):
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        return commit("base", **{"code.py": "1\n"})
+
+    def test_a_clone_left_on_disk_is_reported(self, tmp_path, monkeypatch):
+        base = self._repo_and_base(tmp_path, monkeypatch)
+
+        def stuck(path, *a, **k):
+            raise PermissionError(path)
+        monkeypatch.setattr(ap.shutil, "rmtree", stuck)
+        with pytest.raises(ValueError, match="could not remove"):
+            with ap._snapshot(base, base):
+                pass
+
+    def test_a_refusal_is_not_hidden_by_a_failed_removal(self, tmp_path, monkeypatch):
+        base = self._repo_and_base(tmp_path, monkeypatch)
+
+        def stuck(path, *a, **k):
+            raise PermissionError(path)
+        monkeypatch.setattr(ap.shutil, "rmtree", stuck)
+        with pytest.raises(ValueError, match="the PII gate refused"):
+            with ap._snapshot(base, base):
+                raise ValueError("the PII gate refused the range")
+
+    def test_a_claude_round_reads_no_codex_marker(self, tmp_path, monkeypatch, capsys):
+        (tmp_path / ap.UNMEASURED).write_bytes(b"\xff\xfe")
+        monkeypatch.setattr(ap, "read_claude", lambda path: reading())
+        monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
+        monkeypatch.setattr(ap, "_pin", lambda base, head="HEAD": ("b" * 40, "h" * 40))
+        monkeypatch.setattr(ap, "_tier", lambda *a: (2, []))
+        monkeypatch.setattr(ap, "_snapshot", lambda base, head: nullcontext(tmp_path))
+        monkeypatch.setattr(ap, "_gate", lambda *a: None)
+        assert ap.main(["review", "--claude"]) == ap.EXIT_CLAUDE
+
+
+class TestStep2aRoundNineFindings:
+    """Codex round 9 on step 2a's own PR (2026-12-21)."""
+
+    def test_the_scanner_reads_no_global_config(self, tmp_path, monkeypatch):
+        """diff.ignoreSubmodules=all in a global config would drop gitlinks from the
+        scanner's path list while the reviewer, reading no global config, sees them."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        scanner = ('#!/bin/bash\n'
+                   '[ -z "$(git config --get diff.ignoreSubmodules)" ] || exit 1\n')
+        base = commit("base", **{"scripts__pre-commit-pii-scan.sh": scanner})
+        head = commit("head", **{"code.py": "1\n"})
+        global_config = tmp_path / "global-gitconfig"
+        global_config.write_text("[diff]\n\tignoreSubmodules = all\n")
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(global_config))
+        with ap._snapshot(base, head) as clone:
+            ap._pii_gate(base, head, clone)
+
+
+class TestStep2aRoundTenFindings:
+    """Codex round 10 on step 2a's own PR (2026-12-21)."""
+
+    @pytest.mark.parametrize("var", ["GIT_OBJECT_DIRECTORY",
+                                     "GIT_ALTERNATE_OBJECT_DIRECTORIES"])
+    def test_objects_from_the_environment_are_named(self, tmp_path, monkeypatch, var):
+        """The source reads objects there and the clone's fetch cannot: say which
+        variable, not 'use a complete clone'."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        monkeypatch.setenv(var, str(Path.cwd() / ".git" / "objects"))
+        with pytest.raises(ValueError, match=var):
+            with ap._snapshot(base, base):
+                pass
+
+
+class TestStep2aRoundElevenFindings:
+    """Codex round 11 on step 2a's own PR (2026-12-21)."""
+
+    @pytest.mark.parametrize("var, on_disk, what", [
+        ("GIT_GRAFT_FILE", "info/grafts", "grafts"),
+        ("GIT_SHALLOW_FILE", "shallow", "shallow"),
+    ])
+    def test_history_hidden_from_the_caller_is_seen_as_the_fetch_sees_it(
+            self, tmp_path, monkeypatch, var, on_disk, what):
+        """The fetch strips these variables, so it meets the file on disk that they
+        hid from the caller's git."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"docs__roadmap__BACKLOG.md": "1\n"})
+        head = commit("head", **{"docs__roadmap__BACKLOG.md": "2\n"})
+        (Path.cwd() / ".git" / on_disk).write_text(f"{base}\n")
+        monkeypatch.setenv(var, str(tmp_path / "elsewhere"))
+        with pytest.raises(ValueError, match=what):
+            ap._tier(base, head)
+
+
+class TestStep2aRoundTwelveFindings:
+    """Codex round 12 on step 2a's own PR (2026-12-21)."""
+
+    def test_the_base_copy_is_read_from_the_real_base(self, tmp_path, monkeypatch):
+        """The clone reads the real base; a replace ref must not make this check
+        compare against another tree."""
+        git, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        real = Path(ap.__file__).read_text(encoding="utf-8")
+        base = commit("base", **{"scripts__agent_pipeline.py": real})
+        decoy = commit("decoy", **{"scripts__agent_pipeline.py": "# another driver\n"})
+        ap.subprocess.run([*git, "replace", base, decoy], check=True)
+        REAL_RUNS_THE_BASE_COPY(base)
+
+    def test_a_shallow_merge_base_is_named_not_a_git_error(self, tmp_path, monkeypatch):
+        git, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        commit("root", **{"code.py": "0\n"})
+        ap.subprocess.run([*git, "checkout", "-qb", "side"], check=True)
+        base = commit("base", **{"code.py": "1\n"})
+        ap.subprocess.run([*git, "checkout", "-q", "main"], check=True)
+        head = commit("head", **{"code.py": "2\n"})
+        (Path.cwd() / ".git" / "shallow").write_text(f"{base}\n{head}\n")
+        with pytest.raises(ValueError, match="shallow"):
+            ap._tier(base, head)
+
+
+class TestStep2aFinalRoundFindings:
+    """The tier-2 final round (gpt-6.3-astra high) on step 2a's own PR (2026-12-21)."""
+
+    def _run(self, tmp_path, monkeypatch, snapshot):
+        monkeypatch.setattr(ap, "read_codex", lambda *a, **k: None)
+        monkeypatch.setattr(ap, "_snapshot", snapshot)
+        monkeypatch.setattr(ap, "_gate", lambda *a: None)
+        monkeypatch.setattr(ap, "_review_flags", lambda checkout: ())
+        monkeypatch.setattr(ap, "_boundary", lambda checkout, flags=(): ())
+        monkeypatch.setattr(ap.subprocess, "run",
+                            lambda argv, **kw: ap.subprocess.CompletedProcess(argv, 0))
+        return ap._run_codex_review("b" * 40, "h" * 40, {
+            "kind": "codex-final", "model": "gpt-6.3-astra", "effort": "high"}, tmp_path)
+
+    def test_a_failed_cleanup_leaves_no_record(self, tmp_path, monkeypatch):
+        @contextmanager
+        def stuck(base, head):
+            yield tmp_path
+            raise ValueError("could not remove the review clone")
+        with pytest.raises(ValueError, match="could not remove"):
+            self._run(tmp_path, monkeypatch, stuck)
+        assert not list((tmp_path / "reviews").glob("*.json"))
+
+    def test_a_failed_cost_log_leaves_no_record(self, tmp_path, monkeypatch):
+        def broken(*a, **k):
+            raise OSError("cost log not writable")
+        monkeypatch.setattr(ap, "_record_cost", broken)
+        with pytest.raises(OSError):
+            self._run(tmp_path, monkeypatch, lambda base, head: nullcontext(tmp_path))
+        assert not list((tmp_path / "reviews").glob("*.json"))
+
+    def test_the_fixture_never_touches_the_callers_repository(self, tmp_path, monkeypatch):
+        """Run from a hook, git exports GIT_INDEX_FILE: the fixture must not write it."""
+        caller_index = tmp_path / "caller-index"
+        monkeypatch.setenv("GIT_INDEX_FILE", str(caller_index))
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        commit("base", **{"code.py": "1\n"})
+        assert not caller_index.exists()
 
 
 class TestThirdFinalRoundFindings:
@@ -958,7 +1574,7 @@ class TestThirdFinalRoundFindings:
 
     def test_review_marks_a_run_that_left_no_reading(self, tmp_path, monkeypatch):
         monkeypatch.setattr(ap, "read_codex", lambda *a, **k: None)
-        monkeypatch.setattr(ap, "_snapshot", lambda head: nullcontext(tmp_path))
+        monkeypatch.setattr(ap, "_snapshot", lambda base, head: nullcontext(tmp_path))
         monkeypatch.setattr(ap, "_gate", lambda *a: None)
         monkeypatch.setattr(ap, "_review_flags", lambda checkout: ())
         monkeypatch.setattr(ap, "_boundary", lambda checkout, flags=(): ())
@@ -971,7 +1587,7 @@ class TestThirdFinalRoundFindings:
 
     def test_a_review_that_fails_is_marked_too(self, tmp_path, monkeypatch):
         monkeypatch.setattr(ap, "read_codex", lambda *a, **k: None)
-        monkeypatch.setattr(ap, "_snapshot", lambda head: nullcontext(tmp_path))
+        monkeypatch.setattr(ap, "_snapshot", lambda base, head: nullcontext(tmp_path))
         monkeypatch.setattr(ap, "_gate", lambda *a: None)
         monkeypatch.setattr(ap, "_review_flags", lambda checkout: ())
         monkeypatch.setattr(ap, "_boundary", lambda checkout, flags=(): ())
@@ -987,7 +1603,7 @@ class TestThirdFinalRoundFindings:
 
     def test_a_refusal_before_the_launch_marks_nothing(self, tmp_path, monkeypatch):
         monkeypatch.setattr(ap, "read_codex", lambda *a, **k: None)
-        monkeypatch.setattr(ap, "_snapshot", lambda head: nullcontext(tmp_path))
+        monkeypatch.setattr(ap, "_snapshot", lambda base, head: nullcontext(tmp_path))
 
         def refuse(*a):
             raise ValueError("the PII gate refused the range")
@@ -1021,7 +1637,7 @@ class TestThirdFinalRoundFindings:
     def test_decide_sets_aside_a_reading_from_before_an_unmeasured_review(
             self, tmp_path, monkeypatch, capsys):
         long_ago = ap.Reading(ap.Window(0, LATER), ap.Window(0, MUCH_LATER), 1.0)
-        monkeypatch.setattr(ap, "_readings", lambda: (long_ago, reading()))
+        monkeypatch.setattr(ap, "_readings", lambda **k: (long_ago, reading()))
         monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
         assert ap.main(["decide", "--step", "review"]) == 0
         assert json.loads(capsys.readouterr().out)["action"] == "codex"
