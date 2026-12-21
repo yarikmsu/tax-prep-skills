@@ -1220,7 +1220,14 @@ def test_a_zero_only_ladder_does_not_move_a_capped_charitable_deduction():
     unrounded, and that residue read as an AGI move at a $0 conversion."""
     result = _load("result.json")
     result["schedule_c"] = {"line_31_net": 1000.01}
-    result["form_1040"]["line_11_agi"] = 200929.36
+    # Built as the builder writes it: line 8 carries the profit once, on line 3.
+    result["schedule_1_other_income"] = {
+        "computed_tax_year": result["meta"]["tax_year"], "schedule_c_excluded_from_remaining": True,
+        "remaining_income_confirmed": True,
+        "remaining_income": 0, "miscellaneous_other_income": 0, "gambling_income": 0,
+        "schedule_1_line_3_business_income": 1000.01, "total": 1000.01,
+    }
+    result["form_1040"].update(line_8_schedule1_other=1000.01, line_11_agi=200929.36)
     result["schedule_a"] = {"use_itemized": True, "charitable_carryforward": 5000}
     report = _build(max_amount=0, result=result)
     assert [rung.agi for rung in report.rungs] == [200929.36]
