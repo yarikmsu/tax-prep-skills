@@ -1031,6 +1031,17 @@ def _has_commit(commit: str) -> bool:
                            f"{commit}^{{commit}}"], capture_output=True).returncode == 0
 
 
+def _up_to_date(base: str, head: str) -> None:
+    """The head contains the base, so GitHub's squash is the head's tree and the diff
+    the gate classified is the one that merges. Behind main, a three-way merge can
+    move the PR's edits (a rename main made carries them to another path) or combine
+    them with main's in a file no round read."""
+    if subprocess.run(["git", "--no-replace-objects", "merge-base", "--is-ancestor",
+                       base, head], capture_output=True).returncode != 0:
+        raise ValueError(f"the branch does not contain {MERGE_TARGET}'s tip {base[:12]}; "
+                         "update it locally (rebase or merge), push, and wait for CI")
+
+
 def _have_head(number: int, head: str) -> None:
     """The head the gate checks is here, by its id: fetched when it is not."""
     if not _has_commit(head):
@@ -1108,21 +1119,10 @@ def _changed_since(record: dict, base: str, head: str, head_paths: list[str]) ->
     return sorted(start | end)
 
 
-def _main_moved(base: str, head: str, head_paths: list[str]) -> list[str]:
-    """The PR's tier-2 paths main changed after the PR's base. GitHub would squash
-    main's change and the PR's into content no round read, while the head still
-    equals the reviewed commit; the branch must be updated and reviewed again."""
-    return sorted(_differ(_merge_base(base, head), base) & set(head_paths))
-
-
 def _covering_final(state: Path, base: str, head: str, head_paths: list[str],
                     body: str) -> str:
     """The final round that covers the head and whose commit the PR body names, so
     the round whose findings were triaged is on record. Its commit id."""
-    moved = _main_moved(base, head, head_paths)
-    if moved:
-        raise NotMergeable("final", f"main changed {', '.join(moved[:5])} after the "
-                           "PR's base; update the branch, then run review --final")
     records = _final_records(state)
     if not records:
         raise NotMergeable("final", "no finished final Codex round is recorded; run "
@@ -1190,6 +1190,8 @@ def merge_gate(number: int, base: str, *, merge: bool) -> dict:
         _base_is_main(base)
     with _condition("head"):
         _have_head(number, head)
+    with _condition("base"):
+        _up_to_date(base, head)
     with _condition("ci"):
         _ci_green(head, pr["headRefName"])
     with _condition("tier"):
@@ -1259,7 +1261,10 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _dispatch(args: argparse.Namespace) -> int:
-    if args.cmd in ("tier", "review", "merge"):
+    if args.cmd == "merge":
+        with _condition("base"):
+            args.base = _base_commit(args.base)
+    if args.cmd in ("tier", "review"):
         args.base = _base_commit(args.base)
     if args.cmd == "merge":  # git and GitHub alone, like tier
         print(json.dumps(merge_gate(args.pr, args.base, merge=not args.check)))

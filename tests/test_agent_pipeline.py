@@ -1958,21 +1958,34 @@ class TestMergeGateRoundOneFindings:
         new_main = repo.commit("elsewhere", **{"agents__lib__x.py": lines + "main\n"})
         code, verdict = _merge(monkeypatch, capsys,
                                FakeGitHub(reviewed, new_main, body=reviewed), new_main)
-        assert code == ap.EXIT_STOP and verdict["condition"] == "final"
-        assert "agents/lib/x.py" in verdict["reason"] and "main" in verdict["reason"]
+        assert code == ap.EXIT_STOP and verdict["condition"] == "base"
 
-    def test_main_changing_another_file_keeps_the_round(self, tmp_path, monkeypatch,
-                                                         capsys):
+    def test_a_branch_without_mains_tip_stops(self, tmp_path, monkeypatch, capsys):
+        """Codex round 2: GitHub's three-way merge can move a PR's edit, here through
+        a rename main made, so the merged diff is not the one the gate classified.
+        Only a branch that contains main's tip merges as checked."""
         repo = MergeRepo(tmp_path, monkeypatch)
-        base = repo.commit("base", **{"agents__lib__x.py": "1\n", "agents__lib__y.py": "1\n"})
+        repo.commit("base", **{"docs__changelog__epic-A.md": "history\n"})
         repo.switch("pr", new=True)
-        reviewed = repo.commit("engine", **{"agents__lib__x.py": "2\n"})
-        repo.record(base, reviewed)
+        head = repo.commit("record", **{"docs__changelog__epic-A.md": "history\nmore\n"})
         repo.switch("main")
-        new_main = repo.commit("elsewhere", **{"agents__lib__y.py": "2\n"})
-        code, verdict = _merge(monkeypatch, capsys,
-                               FakeGitHub(reviewed, new_main, body=reviewed), new_main)
-        assert code == 0 and verdict["final"] == reviewed
+        (repo.root / "agents" / "lib").mkdir(parents=True)
+        repo.run("mv", "docs/changelog/epic-A.md", "agents/lib/moved.md")
+        new_main = repo.commit("move")
+        code, verdict = _merge(monkeypatch, capsys, FakeGitHub(head, new_main), new_main)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "base"
+        assert "update" in verdict["reason"]
+
+    def test_a_base_that_does_not_resolve_stops_as_the_base(self, tmp_path, monkeypatch,
+                                                            capsys):
+        """Codex round 2: before the gate runs, the base is resolved and the script
+        checked against its copy; a failure there is the base condition too."""
+        repo = MergeRepo(tmp_path, monkeypatch)
+        repo.commit("base", **{"code.py": "1\n"})
+        monkeypatch.setattr(ap, "_base_commit", REAL_BASE_COMMIT)
+        code, verdict = _merge(monkeypatch, capsys, FakeGitHub("a" * 40, "b" * 40),
+                               "origin/missing")
+        assert code == ap.EXIT_STOP and verdict["condition"] == "base"
 
     def test_a_change_the_round_did_not_review_stops(self, tmp_path, monkeypatch, capsys):
         """A stacked PR's round, reviewed against its parent, never read the parent's
