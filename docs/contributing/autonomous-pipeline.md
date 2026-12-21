@@ -126,12 +126,13 @@ condition), and merges nothing it could not check:
    the head, not the base, so without it a merge landing between the check and this
    one would have GitHub squash onto a `main` the gate never checked. It costs no CI
    run the gate does not already demand. Until the owner applies the ruleset the
-   AA159 step 2b PR drafts, no agent merge goes ahead. A merge queue on `main` stops
-   it too: `gh pr merge` would succeed on enqueueing, and the queue merges later onto
+   AA159 step 2b PR drafts, no agent merge goes ahead. A merge queue on `main`, from
+   a ruleset or from classic branch protection, stops it too: `gh pr merge` would succeed on enqueueing, and the queue merges later onto
    a `main` nobody checked.
 
 Then it runs `gh pr merge <n> --squash --match-head-commit <full SHA>` with the head it
-checked: GitHub refuses the merge if the head has moved since, and the ruleset (8)
+checked, after reading the PR once more: one retargeted or moved during the checks
+stops. GitHub refuses the merge if the head has moved since, and the ruleset (8)
 refuses it if `main` has; the gate then starts again from the top. `--check` runs
 1-8 and merges nothing. Deleting
 the branch and syncing `main` stay with the loop.

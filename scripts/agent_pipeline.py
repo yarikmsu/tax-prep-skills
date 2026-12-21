@@ -960,7 +960,8 @@ CI_WORKFLOW = "CI"
 CI_RUN_LIMIT = 100
 NOREPLY_DOMAIN = "@users.noreply.github.com"
 THREADS_QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,"
-                 "name:$name){pullRequest(number:$number){reviewThreads(first:100){"
+                 "name:$name){pullRequest(number:$number){isMergeQueueEnabled "
+                 "reviewThreads(first:100){"
                  "nodes{isResolved} pageInfo{hasNextPage}}}}}")
 
 
@@ -1154,16 +1155,20 @@ def _covering_final(state: Path, base: str, head: str, head_paths: list[str],
                        + "; ".join(misses[:3]) + "; run review --final")
 
 
-def _threads_resolved(number: int) -> None:
+def _threads_resolved(number: int) -> dict:
+    """No open review thread. Returns the PR as GraphQL reports it, for the ruleset
+    condition's merge-queue answer."""
     data = json.loads(_gh("api", "graphql", "-F", "owner={owner}", "-F", "name={repo}",
                           "-F", f"number={number}", "-f", f"query={THREADS_QUERY}"))
-    threads = data["data"]["repository"]["pullRequest"]["reviewThreads"]
+    pr = data["data"]["repository"]["pullRequest"]
+    threads = pr["reviewThreads"]
     nodes = threads["nodes"]
     if threads["pageInfo"]["hasNextPage"] is not False or not isinstance(nodes, list):
         raise ValueError("cannot read every review thread (more than one page, or "
                          "none listed); check them by hand")
     if not all(isinstance(n, dict) and n.get("isResolved") is True for n in nodes):
         raise ValueError("a review thread is open")
+    return pr
 
 
 def _one_identity(base: str, head: str) -> None:
@@ -1186,7 +1191,7 @@ def _one_identity(base: str, head: str) -> None:
                              "repository's user.email")
 
 
-def _main_kept_up_to_date() -> None:
+def _main_kept_up_to_date(pr: dict) -> None:
     """`--match-head-commit` pins the head, not the base: a merge landing between the
     check and this one would have GitHub squash onto a main the gate never checked.
     Only the server closes that, so the owner's ruling (2026-12-21) makes it a
@@ -1196,7 +1201,10 @@ def _main_kept_up_to_date() -> None:
     if not isinstance(rules, list):
         raise ValueError(f"cannot read {MERGE_TARGET}'s rules")
     # A queue merges later, onto a main nobody checked, while `gh pr merge` succeeds.
-    if any(isinstance(rule, dict) and rule.get("type") == "merge_queue" for rule in rules):
+    # GitHub's answer for the PR covers classic branch protection; the rules, rulesets.
+    queued = any(isinstance(rule, dict) and rule.get("type") == "merge_queue"
+                 for rule in rules)
+    if queued or pr.get("isMergeQueueEnabled") is not False:
         raise ValueError(f"{MERGE_TARGET} merges through a queue; the gate cannot check "
                          "what the queue merges")
     ids: set[int] = {rule["ruleset_id"] for rule in rules
@@ -1237,14 +1245,18 @@ def merge_gate(number: int, base: str, *, merge: bool) -> dict:
         with _condition("final"):
             final = _covering_final(_state_dir(), base, head, head_paths, pr["body"])
     with _condition("threads"):
-        _threads_resolved(number)
+        review_state = _threads_resolved(number)
     with _condition("identity"):
         _one_identity(base, head)
     with _condition("ruleset"):
-        _main_kept_up_to_date()
+        _main_kept_up_to_date(review_state)
     verdict = {"action": "ready", "pr": number, "head": head, "tier": tier, "final": final}
     if merge:
         with _condition("merge"):
+            # Read again: a PR retargeted or moved during the checks is not the one
+            # checked, and --match-head-commit pins the head alone.
+            if _open_pr(number)["headRefOid"] != head:
+                raise ValueError("the PR's head moved during the checks")
             _gh("pr", "merge", str(number), "--squash", "--match-head-commit", head)
         verdict["action"] = "merged"
     return verdict

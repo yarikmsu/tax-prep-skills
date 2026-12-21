@@ -1670,8 +1670,11 @@ class FakeGitHub:
                    "body": body}
         self.runs = [{"status": "completed", "conclusion": "success", "headSha": head,
                       "headBranch": "pr"}]
-        self.threads = {"data": {"repository": {"pullRequest": {"reviewThreads": {
-            "nodes": [{"isResolved": True}], "pageInfo": {"hasNextPage": False}}}}}}
+        self.threads = {"data": {"repository": {"pullRequest": {
+            "isMergeQueueEnabled": False, "reviewThreads": {
+                "nodes": [{"isResolved": True}], "pageInfo": {"hasNextPage": False}}}}}}
+        self.views = 0
+        self.retarget = None
         self.main = main
         self.rules = [{"type": "deletion", "ruleset_id": 24},
                       {"type": "required_status_checks", "ruleset_id": 24, "parameters": {
@@ -1683,6 +1686,9 @@ class FakeGitHub:
 
     def __call__(self, *args):
         if args[:2] == ("pr", "view"):
+            self.views += 1
+            if self.views > 1 and self.retarget:
+                return json.dumps({**self.pr, **self.retarget})
             return json.dumps(self.pr)
         if args[:2] == ("run", "list"):
             assert args[args.index("--commit") + 1] == self.pr["headRefOid"]
@@ -2097,6 +2103,39 @@ class TestMergeGateRoundThreeFindings:
         github, base = ready
         code, verdict = _merge(monkeypatch, capsys, github, base)
         assert code == 0 and verdict["action"] == "merged"
+
+
+class TestMergeGateFinalRoundFindings:
+    """The tier-2 final round (gpt-6.3-astra high) on step 2b's own PR (2026-12-21)."""
+
+    @pytest.fixture
+    def ready(self, tmp_path, monkeypatch):
+        repo = MergeRepo(tmp_path, monkeypatch)
+        base = repo.commit("base", **{"code.py": "1\n"})
+        repo.switch("pr", new=True)
+        head = repo.commit("pr", **{"tests__test_new.py": "def test(): pass\n"})
+        return FakeGitHub(head, base), base
+
+    @pytest.mark.parametrize("queue", [True, None])
+    def test_a_merge_queue_from_branch_protection_stops(self, ready, monkeypatch, capsys,
+                                                        queue):
+        """The rules endpoint shows rulesets only; GitHub reports the PR's effective
+        queue requirement, classic branch protection included."""
+        github, base = ready
+        github.threads["data"]["repository"]["pullRequest"]["isMergeQueueEnabled"] = queue
+        code, verdict = _merge(monkeypatch, capsys, github, base)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "ruleset"
+        assert not github.merged
+
+    @pytest.mark.parametrize("change", [{"baseRefName": "release"}, {"state": "CLOSED"},
+                                        {"headRefOid": "c" * 40}])
+    def test_a_pr_that_changed_during_the_checks_stops(self, ready, monkeypatch, capsys,
+                                                       change):
+        github, base = ready
+        github.retarget = change
+        code, verdict = _merge(monkeypatch, capsys, github, base)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "merge"
+        assert not github.merged
 
 
 class TestTheMergeGateFinalRound:
