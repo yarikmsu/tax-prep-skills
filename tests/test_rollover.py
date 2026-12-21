@@ -115,6 +115,23 @@ def test_capital_loss_explicit_block_keeps_its_character():
     assert _split(raw) == {"short_term": 0, "long_term": 9000}
 
 
+def test_capital_loss_block_on_a_bound_in_cents_keeps_its_character():
+    """The builder's worksheet result sits ON a bound: the cap fully used
+    (loss - 3,000) or none of it (the whole loss). Summed in floats, cent
+    amounts land one ulp outside — 6,347.73 + 18,596.92 is 24,944.6499...
+    against 27,944.65 - 3,000 — and a correct split was demoted to a
+    combined lower bound, 3,000 short on the upper side. A cent past a
+    bound is still a contradiction."""
+    raw = {"line_16_combined": -27944.65,
+           "loss_carryforward_to_next_year": {"short_term": 6347.73, "long_term": 18596.92}}
+    assert _split(raw) == {"short_term": 6347.73, "long_term": 18596.92}
+    raw = {"line_16_combined": -37501.88,
+           "loss_carryforward_to_next_year": {"short_term": 17919.15, "long_term": 19582.73}}
+    assert _split(raw) == {"short_term": 17919.15, "long_term": 19582.73}
+    raw["loss_carryforward_to_next_year"] = {"short_term": 17919.16, "long_term": 19582.73}
+    assert _split(raw)["unresolved"] == "contradiction"
+
+
 def test_capital_loss_block_totalling_less_than_the_bound_is_a_contradiction():
     """A correct worksheet total is never below abs(line 16) − cap, so a block
     below it is the template's scaffolding (all zero), a half-filled one, or

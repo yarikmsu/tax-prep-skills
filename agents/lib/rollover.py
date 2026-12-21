@@ -436,7 +436,10 @@ def _capital_loss_carryforward(raw, filing_status=None) -> dict:
     cap, cap_assumed = _capital_loss_cap(filing_status)
     lower_bound = max(abs(line16) - cap, 0) if line16 < 0 else 0
     upper_bound = abs(line16) if line16 < 0 else 0
-    if answered and (st > 0 or lt > 0) and lower_bound <= st + lt <= upper_bound:
+    # In cents: the worksheet's own result sits ON a bound (the cap fully
+    # used, or none of it), and float sums of cent amounts land one ulp off.
+    total = round(st + lt, 2)
+    if answered and (st > 0 or lt > 0) and round(lower_bound, 2) <= total <= round(upper_bound, 2):
         return {"short_term": st, "long_term": lt}
     if answered and st == lt == 0 and lower_bound == 0:
         return dict(zeros)            # a computed zero beside a loss inside the cap
