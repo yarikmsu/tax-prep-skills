@@ -55,9 +55,10 @@ def _assert_lines(actual, expected):
     assert {key: actual[key] for key in expected} == expected
 
 
-def _pdf_lines(workspace):
-    release.run(workspace, "pdf_render", "--result", "result.json", "--out", "release.pdf")
-    pages = parse_utils.extract_pdf_text(str(workspace / "release.pdf"), workspace=str(workspace))
+def _pdf_lines(workspace, name="release.pdf"):
+    if name == "release.pdf":
+        release.run(workspace, "pdf_render", "--result", "result.json", "--out", name)
+    pages = parse_utils.extract_pdf_text(str(workspace / name), workspace=str(workspace))
     return set(line for text in pages.values() for line in text.splitlines())
 
 
@@ -965,3 +966,10 @@ def test_joint_employees_release(workspace):
     _assert_ready(workspace)
     _package(workspace, "--pdf", "--out", "joint-package.pdf")
     assert (workspace / "joint-package.pdf").read_bytes().startswith(b"%PDF")
+    # Both exports print the hand-worked joint figures, so a renderer that drops
+    # the spouse's withholding or prints another refund cannot pass.
+    printed = {"Line 25a — w2 withholding $16,000.00", "Line 33 — total payments $16,000.00",
+               "Line 35a — refund $2,067.00", "Ca withholding box17 $5,800.00", "Ca refund $850.86"}
+    assert printed <= _pdf_lines(workspace, "joint-package.pdf")
+    # The summary also prints the 540 lines one by one.
+    assert printed | {"Line 71 $5,800.00", "Line 115 $850.86"} <= _pdf_lines(workspace)
