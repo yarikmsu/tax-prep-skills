@@ -973,7 +973,8 @@ def test_joint_employees_release(workspace):
     # Both exports print the hand-worked joint figures, so a renderer that drops
     # the spouse's withholding or prints another refund cannot pass.
     printed = {"Line 25a — w2 withholding $16,000.00", "Line 33 — total payments $16,000.00",
-               "Line 35a — refund $2,067.00", "Ca withholding box17 $5,800.00", "Ca refund $850.86"}
+               "Line 35a — refund $2,067.00", "Ca withholding box17 $5,800.00", "Ca refund $850.86",
+               "Ca filing status MFJ"}
     assert printed <= _pdf_lines(workspace, "joint-package.pdf")
-    # The summary also prints the 540 lines one by one.
-    assert printed | {"Line 71 $5,800.00", "Line 115 $850.86"} <= _pdf_lines(workspace)
+    # The summary also prints the federal status and the 540 lines one by one.
+    assert printed | {"Filing status: MFJ", "Line 71 $5,800.00", "Line 115 $850.86"} <= _pdf_lines(workspace)
