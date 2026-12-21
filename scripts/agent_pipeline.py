@@ -575,19 +575,34 @@ def _in_sandbox(flags: tuple[str, ...], snapshot: Path, *argv: str):
                           capture_output=True, text=True, env=_reviewer_env())
 
 
+INSTRUCTION_FILES = ("AGENTS.md", "AGENTS.override.md")  # Codex runs at the root
+
+
+def _strings(node) -> list[str]:
+    if isinstance(node, str):
+        return [node]
+    if isinstance(node, dict):
+        node = list(node.values())
+    return [s for item in node for s in _strings(item)] if isinstance(node, list) else []
+
+
 def _no_project_instructions(snapshot: Path, prompt: str) -> None:
-    """The prompt Codex built holds no line of the PR's AGENTS.md: proof the setting
-    that stops loading it still works, should a Codex release rename it."""
+    """The prompt Codex built holds no line of the PR's instruction files: proof the
+    setting that stops loading them still works, should a Codex release rename it.
+    The prompt is DECODED first, since JSON escapes some characters, and every line
+    long enough to be telling is looked for, not only one."""
     try:
-        lines = (snapshot / "AGENTS.md").read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return
-    # The prompt is JSON: a line with a quote or backslash would print escaped.
-    plain = [ln.strip() for ln in lines if '"' not in ln and "\\" not in ln]
-    probe = max(plain, key=len, default="")
-    if len(probe) >= 20 and probe in prompt:
-        raise ValueError("Codex still takes the PR's AGENTS.md as instructions; "
-                         "review by hand")
+        text = "\n".join(_strings(json.loads(prompt)))
+    except json.JSONDecodeError:
+        raise ValueError("cannot read the prompt Codex built; review by hand") from None
+    for name in INSTRUCTION_FILES:
+        try:
+            lines = (snapshot / name).read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            continue
+        if any(len(ln.strip()) >= 20 and ln.strip() in text for ln in lines):
+            raise ValueError(f"Codex still takes the PR's {name} as instructions; "
+                             "review by hand")
 
 
 def _boundary(snapshot: Path, review_flags: tuple[str, ...] = ()) -> tuple[str, ...]:
