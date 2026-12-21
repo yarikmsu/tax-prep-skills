@@ -1,0 +1,189 @@
+# Autonomous develop, review and merge
+
+How agents take a backlog item from `docs/roadmap/BACKLOG.md` to a merged pull request
+without waiting on the owner, and why each rule is what it is. The owner's rulings
+behind it are Q26–Q29 in the backlog (2026-12-20). The numbers live in
+`scripts/agent_pipeline.py`; this file names them only where the reason needs them.
+
+This is contributor tooling. It runs in a clone that holds **no taxpayer data**, with
+any real workspace elsewhere (`TAX_WORKSPACE`, AGENTS.md §6). Nothing here reads a
+workspace, and nothing here may be pointed at one.
+
+## Roles
+
+| Role | Who | May write? |
+|---|---|---|
+| Orchestrator | One Claude Code session. It picks the item, runs the loop below and merges. | Branches and PRs |
+| Implementer | The same session, or a subagent it starts, one item at a time | Yes |
+| Reviewer from another vendor | Local Codex through `agent_pipeline.py review`, read-only sandbox | **No** |
+| Claude-side reviewer | `/code-review high`, plus `bias-direction-reviewer` for `agents/lib/` | **No** |
+
+A reviewer that can change what it reviews can make its own findings go away, which is
+the reasoning `claude-automation.md` gives for the two reviewer subagents. The same
+holds for Codex here: it reviews in a read-only sandbox and the orchestrator fixes.
+
+## The loop for one item
+
+1. **Pick** the first unblocked item in "The plan, in order". An item that needs an
+   owner ruling gets a question in the Rulings table, with the default the queue uses,
+   and the loop takes the next item. An open PR another agent prepared enters at step 3.
+2. **Implement** on a feature branch in its own worktree: a failing test first, then
+   the change, then the suite, ruff and mypy. Commit after each green step.
+3. **Review**, one round at a time. Before each round run
+   `python3 scripts/agent_pipeline.py review --base origin/main` and do what it prints
+   (see "Commands").
+4. **Triage** every finding yourself. The reviewer's P1/P2 label is not the priority:
+   in the 2026-12-20 replay, a setting that found both known bugs rated both P2.
+   Reproduce a finding before believing it, sweep its siblings, and refute what does
+   not hold by citing the code.
+5. **Fix**, with a mutation check for each fix, then go back to step 3.
+6. **Stop reviewing** after two rounds in a row in which every finding was refuted.
+   A tier-2 PR then gets one more round, the final one, from Codex (`--final`).
+7. **Merge** when all of "Merge conditions" hold, then file the shipped narrative and
+   any follow-ups the review left, and take the next item.
+
+**Park the item, do not push through,** when any of these happen: four review rounds
+without meeting the stop rule, or each fix making the diff larger; a tax figure that
+cannot be confirmed live (AGENTS.md §2); the PII gate firing; CI failing twice on the
+same cause. Write down why in the PR and move on.
+
+## Context: a fresh start per item
+
+Every turn re-sends the whole conversation, so an orchestrator that carries one item's
+file dumps and review text into the next item pays for them again on each turn, and
+the clutter competes with what the new item needs (the owner's rule, 2026-12-20). A
+session cannot clear or compact its own context, so the loop gets the same effect by
+how it is built:
+
+- **One fresh session per item.** The driver starts a new session for each item (a
+  headless `claude -p` in the item's worktree, or a subagent). The orchestrator keeps
+  only the queue and one line per finished item: the PR, the merge commit, or why the
+  item was parked.
+- **Reviews never enter the implementer's context whole.** Codex writes its findings to
+  a file; a Claude review runs as a subagent. The session reads the findings, not the
+  reviewer's transcript.
+- **State lives in files, never only in a conversation.** After every round the PR body
+  records what was fixed, what was refuted and why, and what comes next. With the
+  backlog entry, the branch and `.git/agent-pipeline/`, that is everything a fresh
+  session needs to continue an item, so a session that ends early loses nothing.
+
+## Merge conditions
+
+- CI is green on the **exact head commit**, polled by full SHA as CLAUDE.md says.
+- The review loop stopped by the rule above, and tier 2 had its final Codex round on
+  a commit whose later changes touch no tier-2 path.
+- No open review thread, and the PR body records the design, the rounds and what was
+  refuted.
+- Every commit carries the owner's GitHub no-reply identity (Q29).
+
+The agent merges **both tiers** (Q26). Squash-merge, delete the branch, sync `main`.
+
+## Merge tiers
+
+`agent_pipeline.py tier` classifies the diff against the base.
+
+- **Tier 1:** every changed path is `docs/roadmap/BACKLOG.md` or a changelog file by
+  its exact name (`README.md`, `pre-epic.md`, `epic-<letters>.md`), or is a `test_*.py`
+  module or non-Python `tests/fixtures/` data that the PR **adds**. The changelog names
+  are an allowlist because agents load an `AGENTS.md`, a `CLAUDE.md` or an agent's
+  override file wherever it sits, and a list of those names always misses a spelling.
+  pytest loads a `conftest.py` even under `tests/fixtures/`.
+- **Tier 2:** anything else, so an unknown path fails closed. That covers the engine,
+  templates, skill text, the PII gate, hooks, CI, locks, the instruction files, the
+  README, and the rest of `docs/`, which holds the contracts agents follow (AGENTS.md §9).
+
+Editing or removing an existing test is tier 2: a changed expectation can certify the
+bug it should catch, and a removed one is a check nobody re-reviews. A new `conftest.py`
+or helper module is tier 2 as well, because it changes how other tests run. A rename
+counts as removing the old path, so moving an engine file under `docs/` stays tier 2.
+Tier decides how much review a PR needs, not who merges it, so a wrong tier 2 costs one
+stronger review round and a wrong tier 1 skips it.
+
+**One GitHub identity is a known gap.** Every commit, push and merge comes from the
+owner's account, so GitHub cannot tell the agent from the owner, and a required
+review cannot be met by the person who opened the PR. The tiers are therefore enforced
+by this loop, not by branch protection. Branch protection can still require CI on
+`main`, which stops a merge before checks pass whoever runs it; AA159 step 2.
+
+## The usage budget
+
+The owner keeps **10% of each 5-hour window and 20% of each week** free on Codex and
+on Claude (Q27). `decide` and `review` let a step start only when the tool's current
+usage plus that step's cost stays within 90% and 80%. A step is never cut off midway,
+so the cost of one step is the most the loop can overshoot by.
+
+- **Where the readings come from.** Codex records its limits in its session files under
+  `$CODEX_HOME/sessions` (default `~/.codex/sessions`). Claude Code passes its limits
+  to the status-line command, which must save its input for the loop to read: add
+  `printf '%s' "$input" > ~/.claude/statusline-last.json` to that script, or point
+  `AGENT_CLAUDE_LIMITS` at the file it writes.
+- **Freshness.** A window whose reset time has passed counts as unused. A Codex reading
+  is only as fresh as the last Codex run on this machine, so use on another machine is
+  invisible until the next run here. That is why a step's cost is the margin and the
+  caps are not raised.
+- **No reading stops.** Without a Claude reading nothing runs, because the
+  orchestrator is itself Claude. Without a Codex reading an ordinary round falls back to
+  Claude and a tier-2 final round stops.
+- **Costs are measured.** Each Codex review appends its before-and-after difference to
+  `.git/agent-pipeline/costs.jsonl`, shared by every worktree and never tracked. After
+  three samples of a kind, the median replaces the default. Claude step costs are
+  estimates until a measurement path exists for them.
+- **The weekly window does not reset with the 5-hour one.** A Codex week at its cap
+  means Claude reviews ordinary rounds until the week resets, and tier-2 final rounds
+  wait, as Q28 asks, while other items proceed.
+
+## Choosing the reviewer
+
+The settings in `REVIEWERS` come from a known-answer replay on 2026-12-20, the method
+`docs/ops/review-subagent-acceptance.md` uses for the review subagents: plausibility
+is not evidence about a reviewer.
+
+- **Cases:** the commits as opened, before review fixed them, of #188 (a per-term
+  carryforward split under a "lower bound" banner) and #192 (a 529 allocation not tied
+  to the credit the return claims).
+- **Isolation:** a clone holding only history up to the buggy commit, with no remote;
+  Codex with web search, its browser and app features, and its configured MCP servers
+  off. The session logs showed only `git`, `rg`, `sed` and local Python.
+- **Criteria,** written before any run: each case's main bug must be found; known
+  secondary bugs and false findings are counted; one run each, no re-runs.
+
+| Reviewer | #188 main bug | #192 main bug | 5-hour cost |
+|---|---|---|---|
+| `gpt-6.2-sol` medium | found | found | 2–4% |
+| `gpt-6.2-sol` high | found | found | 4–5% |
+| `gpt-6.3-astra` high | found, rated P1, proved by running code | found | 5–8% |
+| Claude `/code-review high` | missed: the symptom, by another cause | found | — |
+
+Under the rule set beforehand, the cheapest setting that found both bugs,
+`gpt-6.2-sol` at medium reviews every round. `gpt-6.3-astra` at high takes a tier-2
+PR's final round: it rated the over-statement correctly and reproduced its findings,
+and that round is the last check before an engine change reaches `main`. The two
+vendors found different things: Codex named the #188 cause Claude missed, and Claude
+found two known #192 bugs astra missed. Each costs about 0.5–0.75% of the week.
+
+Re-run the replay when a model is retired or a new one is the default. Two cases and
+one run each rule out a bad choice; they do not rank close ones.
+
+## What this does not protect
+
+- Codex servers that a plugin adds are not turned off by the review flags. On the
+  owner's machine one such server offers browser access. The reviewer is given the
+  repository and a read-only sandbox, never a workspace.
+- The loop cannot see the owner's own use as it happens, only the next reading.
+- Nothing but this loop keeps an agent from merging tier 2 early. See "One GitHub
+  identity".
+
+## Commands
+
+All print one JSON object.
+
+| Command | Does | Exit |
+|---|---|---|
+| `budget` | Each tool's effective usage against the caps | 0 |
+| `decide --step review\|implement\|fix [--tier 1\|2] [--final]` | Who does the step, or until when to wait | 0 go, 4 wait or defer, 2 stop |
+| `tier [--base REF]` | The diff's tier and the tier-2 paths | 0, or 2 on an empty diff |
+| `review [--base REF] [--final]` | `decide`, then the Codex review and its cost record | 0 Codex ran, 3 Claude reviews instead, 4 wait or defer, 2 stop |
+
+`wait` gives `until`, a Unix time: sleep until then rather than polling. `defer` means
+this item waits for Codex while the loop takes another. A Codex review writes its
+findings to `.git/agent-pipeline/reviews/<head>-<kind>.txt`.

@@ -90,9 +90,10 @@ Shipped history belongs in `docs/changelog/`; trivial edits can go inline.
 
 AGENTS.md gives the push command; this is the per-agent convention it defers to.
 
-- **Never run `git push` yourself.** Print the command and let the user run it; once they
-  confirm, open the PR with `gh pr create`. Never commit to `main` — the user
-  squash-merges. Delete a remote branch with `git push origin --delete <branch>`.
+- **Push your branch and merge your PR yourself** (owner, 2026-12-20, Q26): open it with
+  `gh pr create`, squash-merge once `docs/contributing/autonomous-pipeline.md`'s merge
+  conditions hold. Never push or commit to `main`; commit only as the owner's GitHub
+  no-reply identity (Q29). Delete a remote branch with `git push origin --delete <branch>`.
 - **Waiting on CI: bind the poll to the commit** — `gh run list --commit "$SHA"`. Three ways to
   exit on an unmeasured green: `gh pr checks` reads the PREVIOUS commit's runs; an empty check
   list is "nothing pending"; MCP `get_status` reads STATUSES, not CHECK RUNS: `total_count: 0`.
@@ -103,8 +104,11 @@ AGENTS.md gives the push command; this is the per-agent convention it defers to.
 
 ## Reviewing a PR
 
-**The bot review is OFF** (owner, 2026-09-07: its budget is spent). Driving a change to a
-clean pass is still part of shipping it; what does it now is `/simplify` — four review
+**The GitHub bot review stays OFF** (owner, 2026-09-07); **local Codex reviews again**
+(Q27). Before each round, `python3 scripts/agent_pipeline.py review` picks Codex or Claude
+within the owner's reserve — never past 90% of a 5-hour window or 80% of a week, on
+either tool — and the pipeline doc above gives the loop. The Claude-side pass is
+`/simplify` — four review
 agents over the diff in parallel, one angle each, plus a fourth angle chosen for the
 change (a PRIVACY pass over anything that spawns a process or writes a file) — followed by
 a read of your own diff before their results land.
