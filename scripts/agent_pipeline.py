@@ -10,6 +10,7 @@ Q26-Q29.
     python3 scripts/agent_pipeline.py decide --step review --tier 2 --final
     python3 scripts/agent_pipeline.py tier --base origin/main
     python3 scripts/agent_pipeline.py review --base origin/main [--final]
+    python3 scripts/agent_pipeline.py merge --pr 123 --base origin/main [--check]
 """
 
 from __future__ import annotations
@@ -948,6 +949,319 @@ def _run_codex_review(base: str, head: str, verdict: dict, state: Path) -> Path:
     return out
 
 
+# --- the merge gate ----------------------------------------------------------------
+
+COMMIT_ID = re.compile(r"[0-9a-f]{40}")
+# A commit id the PR body names: 12 characters at least, so it names one commit.
+NAMED_ID = re.compile(r"(?<![0-9a-f])[0-9a-f]{12,40}(?![0-9a-f])")
+MERGE_TARGET = "main"
+CI_WORKFLOW = "CI"
+# Runs asked for at once; a full page may hide one, so it stops.
+CI_RUN_LIMIT = 100
+NOREPLY_DOMAIN = "@users.noreply.github.com"
+THREADS_QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,"
+                 "name:$name){pullRequest(number:$number){isMergeQueueEnabled "
+                 "reviewThreads(first:100){"
+                 "nodes{isResolved} pageInfo{hasNextPage}}}}}")
+
+
+class NotMergeable(ValueError):
+    """A merge condition that does not hold, or that could not be checked."""
+
+    def __init__(self, condition: str, reason: str):
+        super().__init__(reason)
+        self.condition = condition
+
+
+@contextmanager
+def _condition(name: str):
+    """Any failure inside stops the merge under this condition's name: an input the
+    gate cannot read is a stop, never a pass."""
+    try:
+        yield
+    except NotMergeable:
+        raise
+    except subprocess.CalledProcessError as err:
+        command = " ".join(str(part) for part in err.cmd[:3])
+        raise NotMergeable(name, f"{command} failed: "
+                           + (err.stderr or "").strip()[-300:]) from None
+    except (ValueError, OSError, KeyError, TypeError) as err:
+        raise NotMergeable(name, str(err) or type(err).__name__) from None
+
+
+def _gh(*args: str) -> str:
+    """`gh`, for the repository of the current checkout; its hints go to stderr."""
+    return subprocess.run(["gh", *args], check=True, capture_output=True,
+                          text=True).stdout
+
+
+def _open_pr(number: int) -> dict:
+    """The PR as GitHub would merge it: open, ready, onto main, from this repository."""
+    pr = json.loads(_gh("pr", "view", str(number), "--json",
+                        "number,state,isDraft,baseRefName,headRefOid,headRefName,"
+                        "isCrossRepository,body"))
+    if not isinstance(pr, dict) or pr.get("number") != number:
+        raise ValueError(f"gh did not describe PR {number}")
+    if pr.get("state") != "OPEN" or pr.get("isDraft") is not False:
+        raise ValueError(f"the PR is {pr.get('state')}, draft {pr.get('isDraft')}: "
+                         "only an open, ready PR merges")
+    if pr.get("baseRefName") != MERGE_TARGET or pr.get("isCrossRepository") is not False:
+        raise ValueError(f"the PR must target {MERGE_TARGET} from this repository")
+    head = pr.get("headRefOid")
+    if not isinstance(head, str) or not COMMIT_ID.fullmatch(head):
+        raise ValueError("the PR's head is not a full commit id")
+    if not isinstance(pr.get("headRefName"), str) or not pr["headRefName"]:
+        raise ValueError("the PR names no head branch")
+    if not isinstance(pr.get("body"), str):
+        raise ValueError("the PR has no readable body")
+    return pr
+
+
+def _base_is_main(base: str) -> None:
+    """The tier and the identity are read against the base, and GitHub merges onto
+    main's tip: a stale base would judge another diff."""
+    tip = _gh("api", f"repos/{{owner}}/{{repo}}/git/ref/heads/{MERGE_TARGET}",
+              "--jq", ".object.sha").strip()
+    if not COMMIT_ID.fullmatch(tip):
+        raise ValueError(f"cannot read {MERGE_TARGET}'s tip on GitHub")
+    if tip != base:
+        raise ValueError(f"the base {base[:12]} is not {MERGE_TARGET}'s tip on GitHub "
+                         f"({tip[:12]}); fetch origin and run its copy again")
+
+
+def _has_commit(commit: str) -> bool:
+    return subprocess.run(["git", "--no-replace-objects", "cat-file", "-e",
+                           f"{commit}^{{commit}}"], capture_output=True).returncode == 0
+
+
+def _up_to_date(base: str, head: str) -> None:
+    """The head contains the base, so GitHub's squash is the head's tree and the diff
+    the gate classified is the one that merges. Behind main, a three-way merge can
+    move the PR's edits (a rename main made carries them to another path) or combine
+    them with main's in a file no round read."""
+    if subprocess.run(["git", "--no-replace-objects", "merge-base", "--is-ancestor",
+                       base, head], capture_output=True).returncode != 0:
+        raise ValueError(f"the branch does not contain {MERGE_TARGET}'s tip {base[:12]}; "
+                         "update it locally (rebase or merge), push, and wait for CI")
+
+
+def _have_head(number: int, head: str) -> None:
+    """The head the gate checks is here, by its id: fetched when it is not."""
+    if not _has_commit(head):
+        _git("fetch", "-q", "--no-tags", "--no-write-fetch-head", "origin",
+             f"refs/pull/{number}/head")
+    if not _has_commit(head):
+        raise ValueError(f"the PR's head {head[:12]} is not here after a fetch; it moved")
+
+
+def _ci_green(head: str, branch: str) -> None:
+    """The PR's own CI run on the exact head: a manual or scheduled run on the same
+    commit does not scan the PR's range for PII, and neither does the run of another
+    PR whose branch points at it. No run is a stop, never "nothing pending"."""
+    runs = json.loads(_gh("run", "list", "--commit", head, "--event", "pull_request",
+                          "--workflow", CI_WORKFLOW, "--limit", str(CI_RUN_LIMIT),
+                          "--json", "status,conclusion,headSha,headBranch"))
+    if not isinstance(runs, list) or not all(isinstance(run, dict) for run in runs):
+        raise ValueError(f"cannot read the {CI_WORKFLOW} runs on {head[:12]}")
+    if len(runs) >= CI_RUN_LIMIT:
+        raise ValueError(f"{CI_RUN_LIMIT} or more {CI_WORKFLOW} runs on {head[:12]}: the "
+                         "list may be cut off; check them by hand")
+    if any(run.get("headSha") != head for run in runs):
+        raise ValueError(f"gh listed a {CI_WORKFLOW} run that is not on {head[:12]}")
+    # Another branch at the same commit is another PR's run: it neither counts nor stops.
+    ours = [run for run in runs if run.get("headBranch") == branch]
+    if not ours:
+        raise ValueError(f"no {CI_WORKFLOW} run for the PR on {head[:12]}")
+    for run in ours:
+        if run.get("status") != "completed" or run.get("conclusion") != "success":
+            raise ValueError(f"{CI_WORKFLOW} on {head[:12]} is {run.get('status')}, "
+                             f"{run.get('conclusion') or 'no conclusion'}")
+
+
+def _final_records(state: Path) -> list[dict]:
+    """Finished final rounds by the reviewer the rule names, each beside its findings.
+    One that is unreadable or does not qualify is skipped: it vouches for nothing."""
+    model, effort = REVIEWERS["final"]
+    found = []
+    for path in sorted((state / "reviews").glob("*.json")):
+        try:
+            row = json.loads(path.read_text(encoding="utf-8"))
+            findings = path.with_suffix(".txt").read_text(encoding="utf-8")
+        except (OSError, ValueError):
+            continue
+        if (isinstance(row, dict) and row.get("kind") == "codex-final"
+                and (row.get("model"), row.get("effort")) == (model, effort)
+                and row.get("findings") == path.with_suffix(".txt").name
+                and all(isinstance(row.get(k), str) and COMMIT_ID.fullmatch(row[k])
+                        for k in ("base", "head"))
+                and findings.strip()):
+            found.append(row)
+    return found
+
+
+def _differ(old: str, new: str) -> set[str]:
+    """Every path whose content or mode differs between two commits, as the
+    `git diff --raw` that `_tier` runs renders it: a quoted name matches its own
+    quoting, and none is passed back to git as a pathspec."""
+    return {path for _, path in parse_raw(_git(
+        "--no-replace-objects", "diff", "--raw", "--no-renames", "--no-abbrev",
+        "--no-relative", "--ignore-submodules=none", old, new))}
+
+
+def _merge_base(a: str, b: str) -> str:
+    return _git("--no-replace-objects", "merge-base", a, b).strip()
+
+
+def _changed_since(record: dict, base: str, head: str, head_paths: list[str]) -> list[str]:
+    """The PR's tier-2 paths whose change at the head is not the one the final round
+    read: it starts from other content (a stacked PR's round, reviewed against its
+    parent, never read the parent's change) or ends in other content. A path of the
+    reviewed diff the PR later dropped counts too. A change missing from the reviewed
+    diff is always one of the two. Ancestry is not required: a rebase that leaves
+    these paths alone keeps the round."""
+    reviewed, reviewed_base = record["head"], record["base"]
+    _, reviewed_paths = _tier(reviewed_base, reviewed)
+    ours = set(head_paths)
+    start = _differ(_merge_base(reviewed_base, reviewed), _merge_base(base, head)) & ours
+    end = _differ(reviewed, head) & (ours | set(reviewed_paths))
+    return sorted(start | end)
+
+
+def _covering_final(state: Path, base: str, head: str, head_paths: list[str],
+                    body: str) -> str:
+    """The final round that covers the head and whose commit the PR body names, so
+    the round whose findings were triaged is on record. Its commit id."""
+    records = _final_records(state)
+    if not records:
+        raise NotMergeable("final", "no finished final Codex round is recorded; run "
+                           "review --final")
+    named_ids = NAMED_ID.findall(body)
+    named = [r for r in records if any(r["head"].startswith(n) for n in named_ids)]
+    if not named:
+        raise NotMergeable("triage", "the PR body names no recorded final round's commit "
+                           "(12 characters at least); record the triage there")
+    misses = []
+    for record in sorted(named, key=lambda r: _number(r.get("started")) or 0, reverse=True):
+        try:
+            changed = _changed_since(record, base, head, head_paths)
+        except (ValueError, subprocess.CalledProcessError):
+            misses.append(f"{record['head'][:12]} cannot be read here")
+            continue
+        if not changed:
+            return record["head"]
+        misses.append(f"{record['head'][:12]} did not read this change to "
+                      f"{', '.join(changed[:5])}")
+    raise NotMergeable("final", "no named final round covers the head: "
+                       + "; ".join(misses[:3]) + "; run review --final")
+
+
+def _threads_resolved(number: int) -> dict:
+    """No open review thread. Returns the PR as GraphQL reports it, for the ruleset
+    condition's merge-queue answer."""
+    data = json.loads(_gh("api", "graphql", "-F", "owner={owner}", "-F", "name={repo}",
+                          "-F", f"number={number}", "-f", f"query={THREADS_QUERY}"))
+    pr = data["data"]["repository"]["pullRequest"]
+    threads = pr["reviewThreads"]
+    nodes = threads["nodes"]
+    if threads["pageInfo"]["hasNextPage"] is not False or not isinstance(nodes, list):
+        raise ValueError("cannot read every review thread (more than one page, or "
+                         "none listed); check them by hand")
+    if not all(isinstance(n, dict) and n.get("isResolved") is True for n in nodes):
+        raise ValueError("a review thread is open")
+    return pr
+
+
+def _one_identity(base: str, head: str) -> None:
+    """Q29: author AND committer of every commit is the repository's user.email, the
+    no-reply address of the GitHub account gh merges as, not merely some no-reply
+    address. The reason names the commit, never the address."""
+    account = _gh("api", "user", "--jq", '"\\(.id)+\\(.login)"').strip()
+    email = _git("config", "--local", "--get", "user.email").strip()
+    if email != account + NOREPLY_DOMAIN:
+        raise ValueError("the repository's user.email is not the no-reply address of "
+                         "the GitHub account gh uses")
+    rows = _git("--no-replace-objects", "log", "--no-show-signature",
+                "--format=%H%x00%ae%x00%ce", f"{base}..{head}").splitlines()
+    if not rows:
+        raise ValueError("no commit between the base and the head")
+    for row in rows:
+        commit, author, committer = row.split("\0")
+        if author != email or committer != email:
+            raise ValueError(f"commit {commit[:12]} is not authored and committed as the "
+                             "repository's user.email")
+
+
+def _main_kept_up_to_date(pr: dict) -> None:
+    """`--match-head-commit` pins the head, not the base: a merge landing between the
+    check and this one would have GitHub squash onto a main the gate never checked.
+    Only the server closes that, so the owner's ruling (2026-12-21) makes it a
+    condition: an active ruleset nobody bypasses requires CI on main with branches up
+    to date."""
+    rules = json.loads(_gh("api", f"repos/{{owner}}/{{repo}}/rules/branches/{MERGE_TARGET}"))
+    if not isinstance(rules, list):
+        raise ValueError(f"cannot read {MERGE_TARGET}'s rules")
+    # A queue merges later, onto a main nobody checked, while `gh pr merge` succeeds.
+    # GitHub's answer for the PR covers classic branch protection; the rules, rulesets.
+    queued = any(isinstance(rule, dict) and rule.get("type") == "merge_queue"
+                 for rule in rules)
+    if queued or pr.get("isMergeQueueEnabled") is not False:
+        raise ValueError(f"{MERGE_TARGET} merges through a queue; the gate cannot check "
+                         "what the queue merges")
+    ids: set[int] = {rule["ruleset_id"] for rule in rules
+           if isinstance(rule, dict) and rule.get("type") == "required_status_checks"
+           and isinstance(rule.get("parameters"), dict)
+           and rule["parameters"].get("strict_required_status_checks_policy") is True
+           and rule["parameters"].get("required_status_checks")
+           and isinstance(rule.get("ruleset_id"), int)}
+    for ruleset_id in sorted(ids):
+        ruleset = json.loads(_gh("api", f"repos/{{owner}}/{{repo}}/rulesets/{ruleset_id}"))
+        if (isinstance(ruleset, dict) and ruleset.get("enforcement") == "active"
+                and ruleset.get("bypass_actors") == []):
+            return
+    raise ValueError(f"no active ruleset that nobody bypasses requires CI on "
+                     f"{MERGE_TARGET} with branches up to date; the owner applies the one "
+                     "AA159 step 2b's PR drafts")
+
+
+def merge_gate(number: int, base: str, *, merge: bool) -> dict:
+    """Merge PR `number` onto `base` only when every machine-checkable condition in
+    docs/contributing/autonomous-pipeline.md holds, on the head it checked: GitHub
+    refuses the merge if the head moved since. The first condition that fails stops."""
+    with _condition("pr"):
+        pr = _open_pr(number)
+    head = pr["headRefOid"]
+    with _condition("base"):
+        _base_is_main(base)
+    with _condition("head"):
+        _have_head(number, head)
+    with _condition("base"):
+        _up_to_date(base, head)
+    with _condition("ci"):
+        _ci_green(head, pr["headRefName"])
+    with _condition("tier"):
+        tier, head_paths = _tier(base, head)
+    final = None
+    if tier == 2:
+        with _condition("final"):
+            final = _covering_final(_state_dir(), base, head, head_paths, pr["body"])
+    with _condition("threads"):
+        review_state = _threads_resolved(number)
+    with _condition("identity"):
+        _one_identity(base, head)
+    with _condition("ruleset"):
+        _main_kept_up_to_date(review_state)
+    verdict = {"action": "ready", "pr": number, "head": head, "tier": tier, "final": final}
+    if merge:
+        with _condition("merge"):
+            # Read again: a PR retargeted or moved during the checks is not the one
+            # checked, and --match-head-commit pins the head alone.
+            if _open_pr(number)["headRefOid"] != head:
+                raise ValueError("the PR's head moved during the checks")
+            _gh("pr", "merge", str(number), "--squash", "--match-head-commit", head)
+        verdict["action"] = "merged"
+    return verdict
+
+
 def _exit_code(cmd: str, verdict: dict) -> int:
     """0: go ahead as `action` says. `review` exits 3 when Claude, not Codex, reviews."""
     if verdict["action"] == "claude" and cmd == "review":
@@ -981,17 +1295,30 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--final", action="store_true")
     p.add_argument("--claude", action="store_true",
                    help="Claude reviews this round on purpose (a Codex-prepared PR's first)")
+    p = sub.add_parser("merge", help="squash-merge a PR once every merge condition holds")
+    p.add_argument("--pr", type=int, required=True)
+    p.add_argument("--base", default="origin/main")
+    p.add_argument("--check", action="store_true", help="check the conditions, merge nothing")
     args = parser.parse_args(argv)
     try:
         return _dispatch(args)
     except (ValueError, OSError, subprocess.CalledProcessError) as err:
-        print(json.dumps({"action": "stop", "reason": str(err)}))
+        verdict = {"action": "stop", "reason": str(err)}
+        if isinstance(err, NotMergeable):
+            verdict["condition"] = err.condition
+        print(json.dumps(verdict))
         return EXIT_STOP
 
 
 def _dispatch(args: argparse.Namespace) -> int:
+    if args.cmd == "merge":
+        with _condition("base"):
+            args.base = _base_commit(args.base)
     if args.cmd in ("tier", "review"):
         args.base = _base_commit(args.base)
+    if args.cmd == "merge":  # git and GitHub alone, like tier
+        print(json.dumps(merge_gate(args.pr, args.base, merge=not args.check)))
+        return 0
     if args.cmd == "tier":  # git alone: a broken usage log must not block it
         tier, reasons = _tier(args.base, args.head)
         print(json.dumps({"tier": tier, "tier_two_paths": reasons}))

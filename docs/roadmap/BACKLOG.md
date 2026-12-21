@@ -1270,12 +1270,12 @@ AA156 extends coverage after these fixes.
     `scripts/agent_pipeline.py`, chosen by a known-answer replay; the contract; the
     instruction files.
   - **Step 2:** make the merge safe without the owner, in three PRs (owner,
-    2026-12-20). **2a** (this step's first PR): `review` runs Codex in a fresh clone
+    2026-12-20). **2a** (#256, merged 2026-12-21): `review` runs Codex in a fresh clone
     of the pinned base and head with `.agents/` off the disk, proven absent from
     Codex's prompt, which closes two of the three gaps step 1's last final round left
     open (owner, 2026-12-21); it records each Codex review for the gate; and
     `review --claude` gives Claude round 1 of a PR the owner's Codex prepared.
-    **2b:** a merge gate that checks the contract's conditions before `gh pr merge`
+    **2b** (this step's second PR): `merge --pr N`, a gate that checks the contract's conditions before `gh pr merge`
     (CI on the head SHA, a tier-2 final round that still covers the head, no open
     thread, the no-reply identity), with the ruleset on `main` that requires CI and
     refuses force pushes drafted for the owner to apply. **2c:** a headless
