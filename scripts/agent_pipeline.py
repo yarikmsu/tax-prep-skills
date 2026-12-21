@@ -266,18 +266,29 @@ def load_costs(log: Path) -> dict:
     return costs
 
 
-def parse_name_status(text: str) -> list[tuple[str, str]]:
-    """`git diff --name-status -M` lines. A rename is the old path's removal plus the
-    new path: judged by the new path alone, moving an engine file under docs/ would
-    read as prose."""
+REGULAR_FILE = "100644"
+
+
+def parse_raw(text: str) -> list[tuple[str, str]]:
+    """`git diff --raw -M --no-abbrev` lines as (status, path).
+
+    A rename is the old path's removal plus the new path: judged by the new path
+    alone, moving an engine file under docs/ would read as prose. A path whose new
+    side is not a plain file (a symlink, a submodule, an executable) is reported as
+    a type change, "T", whatever its name says.
+    """
     entries = []
     for line in text.splitlines():
-        parts = line.split("\t")
-        if len(parts) < 2:
+        meta, _, paths = line.partition("\t")
+        fields, names = meta.lstrip(":").split(), paths.split("\t")
+        if len(fields) < 5 or not names[0]:
             continue
-        if parts[0].startswith("R") and len(parts) == 3:
-            entries.append(("D", parts[1]))
-        entries.append((parts[0], parts[-1]))
+        new_mode, status = fields[1], fields[4]
+        if status.startswith("R") and len(names) == 2:
+            entries.append(("D", names[0]))
+        if not status.startswith("D") and new_mode != REGULAR_FILE:
+            status = "T"
+        entries.append((status, names[-1]))
     return entries
 
 
@@ -308,7 +319,7 @@ def classify(entries: list[tuple[str, str]]) -> tuple[int, list[str]]:
         raise ValueError("no changed files: nothing to classify")
     reasons = []
     for status, path in entries:
-        if _prose(path) or _new_test(status, path):
+        if not status.startswith("T") and (_prose(path) or _new_test(status, path)):
             continue
         reasons.append(path)
     return (2 if reasons else 1), reasons
@@ -352,7 +363,15 @@ def _readings() -> tuple[Reading | None, Reading | None]:
 
 
 def _tier(base: str) -> tuple[int, list[str]]:
-    return classify(parse_name_status(_git("diff", "--name-status", "-M", f"{base}...HEAD")))
+    return classify(parse_raw(_git("diff", "--raw", "-M", "--no-abbrev", f"{base}...HEAD")))
+
+
+def _require_clean() -> None:
+    """Codex diffs the WORKING TREE against the base, while the tier and the findings
+    file name HEAD: a local edit would be reviewed in the commit's name."""
+    if _git("status", "--porcelain", "--untracked-files=no").strip():
+        raise ValueError("uncommitted changes to tracked files: commit or stash them "
+                         "so the review sees exactly HEAD")
 
 
 def _record_cost(log: Path, kind: str, before: Reading | None, after: Reading | None):
@@ -440,6 +459,8 @@ def _dispatch(args: argparse.Namespace) -> int:
         tier, reasons = _tier(args.base)
         print(json.dumps({"tier": tier, "tier_two_paths": reasons}))
         return 0
+    if args.cmd == "review":
+        _require_clean()
     state = _state_dir()
     costs = load_costs(state / "costs.jsonl")
     tier = args.tier if args.cmd == "decide" else _tier(args.base)[0]

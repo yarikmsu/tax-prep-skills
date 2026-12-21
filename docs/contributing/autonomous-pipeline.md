@@ -79,7 +79,14 @@ how it is built:
   refuted.
 - Every commit carries the owner's GitHub no-reply identity (Q29).
 
-The agent merges **both tiers** (Q26). Squash-merge, delete the branch, sync `main`.
+The agent merges **both tiers** (Q26), and only the head it checked:
+`gh pr merge <n> --squash --match-head-commit <full SHA>`, with the SHA the conditions
+above were verified on. GitHub refuses the merge if the head has moved since; check
+the new head from the top. Then delete the branch and sync `main`.
+
+`review` refuses a checkout with uncommitted changes to tracked files: Codex diffs the
+working tree, while the findings file names `HEAD`. A path that is not a plain file
+(a symlink, a submodule, an executable, any type change) is tier 2 whatever its name.
 
 ## Merge tiers
 

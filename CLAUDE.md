@@ -108,10 +108,10 @@ AGENTS.md gives the push command; this is the per-agent convention it defers to.
 (Q27). Before each round, `python3 scripts/agent_pipeline.py review` picks Codex or Claude
 within the owner's reserve — never past 90% of a 5-hour window or 80% of a week, on
 either tool — and the pipeline doc above gives the loop, including Claude's review when
-Codex is at the reserve. Beside either reviewer runs `/simplify` — four review
-agents over the diff in parallel, one angle each, plus a fourth angle chosen for the
-change (a PRIVACY pass over anything that spawns a process or writes a file) — followed by
-a read of your own diff before their results land.
+Codex is at the reserve. `/simplify` — four review agents over the diff in parallel, one
+angle each, plus a fourth chosen for the change (a PRIVACY pass over anything that spawns
+a process or writes a file) — spends Claude's reserve too: run it only when `decide --step
+fix` answers `claude`, and read your own diff before its results land.
 
 - **Never take a reuse recommendation on faith.** "Same code" is not "same question":
   importing `pdf_render._is_amount` into the eval comparator was recommended, plausible

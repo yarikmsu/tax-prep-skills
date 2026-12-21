@@ -248,19 +248,34 @@ class TestMergeTier:
         assert entry[1] in reasons
 
     def test_a_rename_is_the_old_paths_removal_and_the_new_path(self):
-        text = "M\tdocs/a.md\nR087\ttests/old.py\ttests/new.py\nA\ttests/t.py\n"
-        assert ap.parse_name_status(text) == [
+        text = (raw("M", "docs/a.md") + raw("R087", "tests/old.py", "tests/new.py")
+                + raw("A", "tests/t.py", old_mode="000000"))
+        assert ap.parse_raw(text) == [
             ("M", "docs/a.md"), ("D", "tests/old.py"), ("R087", "tests/new.py"),
             ("A", "tests/t.py")]
 
     def test_moving_an_engine_file_under_docs_is_tier_two(self):
-        text = "R100\tagents/lib/tie_out.py\tdocs/changelog/epic-AB.md\n"
-        tier, reasons = ap.classify(ap.parse_name_status(text))
+        text = raw("R100", "agents/lib/tie_out.py", "docs/changelog/epic-AB.md")
+        tier, reasons = ap.classify(ap.parse_raw(text))
         assert (tier, reasons) == (2, ["agents/lib/tie_out.py"])
 
     def test_a_copy_keeps_its_source_and_is_judged_by_the_new_path(self):
-        assert ap.parse_name_status("C100\tdocs/a.md\tdocs/b.md\n") == [
-            ("C100", "docs/b.md")]
+        assert ap.parse_raw(raw("C100", "docs/a.md", "docs/b.md")) == [("C100", "docs/b.md")]
+
+    @pytest.mark.parametrize("status, path, mode", [
+        ("A", "tests/fixtures/case.json", "120000"),     # a symlink named as data
+        ("M", "docs/changelog/epic-AA.md", "120000"),    # prose turned into a link
+        ("T", "docs/changelog/epic-AA.md", "100644"),    # any type change
+        ("A", "docs/changelog/epic-AB.md", "160000"),    # a submodule
+        ("A", "tests/test_new.py", "100755"),            # an executable
+    ])
+    def test_only_a_regular_file_can_be_tier_one(self, status, path, mode):
+        old = "000000" if status == "A" else "100644"
+        assert ap.classify(ap.parse_raw(raw(status, path, old_mode=old, mode=mode)))[0] == 2
+
+    def test_a_deleted_changelog_stays_tier_one(self):
+        text = raw("D", "docs/changelog/epic-AB.md", mode="000000")
+        assert ap.classify(ap.parse_raw(text))[0] == 1
 
     def test_an_empty_diff_is_refused(self):
         with pytest.raises(ValueError, match="no changed"):
@@ -286,6 +301,12 @@ class TestExitCodes:
             ap.subprocess.run(["git", *args], check=True)
         assert ap.main(["tier", "--base", "main"]) == 2
         assert json.loads(capsys.readouterr().out)["action"] == "stop"
+
+
+def raw(status, path, new_path=None, *, old_mode="100644", mode="100644"):
+    """One `git diff --raw --no-abbrev` line."""
+    paths = path if new_path is None else f"{path}\t{new_path}"
+    return f":{old_mode} {mode} {'a' * 40} {'b' * 40} {status}\t{paths}\n"
 
 
 class TestReviewRoundOneFindings:
@@ -329,3 +350,20 @@ class TestReviewRoundOneFindings:
         monkeypatch.setattr(ap.subprocess, "run", missing)
         assert ap.main(["review", "--base", "main"]) == 2
         assert json.loads(capsys.readouterr().out)["action"] == "stop"
+
+
+class TestReviewRoundTwoFindings:
+    """Codex round 2 on this module's own PR (2026-12-20)."""
+
+    def test_a_dirty_checkout_is_not_reviewed(self, tmp_path, monkeypatch, capsys):
+        def git(*args):
+            return " M scripts/agent_pipeline.py\n" if args[0] == "status" else "abc\n"
+        monkeypatch.setattr(ap, "_readings", lambda: (reading(), reading()))
+        monkeypatch.setattr(ap, "_tier", lambda base: (1, []))
+        monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
+        monkeypatch.setattr(ap, "_git", git)
+        ran = []
+        monkeypatch.setattr(ap.subprocess, "run", lambda *a, **k: ran.append(a))
+        assert ap.main(["review", "--base", "main"]) == 2
+        assert "uncommitted" in json.loads(capsys.readouterr().out)["reason"]
+        assert not ran
