@@ -956,6 +956,8 @@ def test_joint_employees_release(workspace):
     kwargs = scenario._rate_kwargs(profile, law, "MFJ", result)
     baseline = scenario.compute_scenario(scenario.extract_baseline_inputs(result), {}, **kwargs)
     assert baseline["agi"] == result["form_1040"]["line_11_agi"]
+    # AGI comes before the brackets; the joint rate path shows only past them.
+    assert (baseline["taxable_income"], baseline["total_federal_tax"]) == (111000, 13933)
     # QDCG ordinary $106,500 gives $11,157 + 22% of $9,550. Add 15% of $4,500.
     _assert_lines(result["form_1040"], FEDERAL | {
         "line_12_standard_deduction": 31500, "line_15_taxable_income": 111000,
