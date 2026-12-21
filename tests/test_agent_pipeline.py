@@ -125,6 +125,7 @@ class TestWhoReviews:
 
 REAL_CODEX_BIN = ap._codex_bin
 REAL_RUNS_THE_BASE_COPY = ap._runs_the_base_copy
+REAL_BASE_COMMIT = ap._base_commit
 
 
 @pytest.fixture(autouse=True)
@@ -134,6 +135,7 @@ def _no_codex_install(monkeypatch):
     tests call the real one."""
     monkeypatch.setattr(ap, "_codex_bin", lambda: "codex")
     monkeypatch.setattr(ap, "_runs_the_base_copy", lambda base: None)
+    monkeypatch.setattr(ap, "_base_commit", lambda base: base)
 
 
 def _rollout(path, *lines, mtime):
@@ -357,7 +359,7 @@ class TestReviewRoundOneFindings:
         monkeypatch.setattr(ap, "_readings", lambda: (reading(), reading()))
         monkeypatch.setattr(ap, "_tier", lambda *a: (1, []))
         monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
-        monkeypatch.setattr(ap, "_pin", lambda base: ("b" * 40, "h" * 40))
+        monkeypatch.setattr(ap, "_pin", lambda base, head="HEAD": ("b" * 40, "h" * 40))
         monkeypatch.setattr(ap, "_snapshot", lambda head: nullcontext(tmp_path))
         for gate in ("_pii_gate", "_no_links_out"):
             monkeypatch.setattr(ap, gate, lambda *a: None)
@@ -736,7 +738,7 @@ class TestReviewRoundTenFindings:
         def broken():
             raise ValueError("unreadable usage log")
         monkeypatch.setattr(ap, "_readings", broken)
-        monkeypatch.setattr(ap, "_tier", lambda base: (1, []))
+        monkeypatch.setattr(ap, "_tier", lambda base, head="HEAD": (1, []))
         assert ap.main(["tier", "--base", "main"]) == 0
         assert json.loads(capsys.readouterr().out)["tier"] == 1
 
@@ -821,9 +823,9 @@ class TestFinalRoundFindings:
     def test_tier_and_review_check_the_copy_first(self, monkeypatch, capsys):
         def refuse(base):
             raise ValueError("not the base's copy")
-        monkeypatch.setattr(ap, "_runs_the_base_copy", refuse)
+        monkeypatch.setattr(ap, "_base_commit", refuse)
         monkeypatch.setattr(ap, "_tier", lambda *a: pytest.fail("ran the PR's tier rule"))
-        monkeypatch.setattr(ap, "_pin", lambda base: pytest.fail("reviewed with it"))
+        monkeypatch.setattr(ap, "_pin", lambda base, head="HEAD": pytest.fail("reviewed with it"))
         assert ap.main(["tier"]) == ap.EXIT_STOP
         assert ap.main(["review"]) == ap.EXIT_STOP
 
@@ -832,7 +834,7 @@ class TestFinalRoundFindings:
         monkeypatch.setattr(ap, "_runs_the_base_copy", lambda base: None)
         monkeypatch.setattr(ap, "_readings", lambda: (None, None))
         monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
-        monkeypatch.setattr(ap, "_pin", lambda base: ("b" * 40, "h" * 40))
+        monkeypatch.setattr(ap, "_pin", lambda base, head="HEAD": ("b" * 40, "h" * 40))
         monkeypatch.setattr(ap, "_tier", lambda *a: (2, []))
         monkeypatch.setattr(ap, "decide", lambda *a: {"action": "claude"})
         monkeypatch.setattr(ap, "_snapshot", lambda head: nullcontext(tmp_path))
@@ -903,7 +905,7 @@ class TestSecondFinalRoundFindings:
     def test_the_claude_fallback_refuses_a_link_out(self, tmp_path, monkeypatch, capsys):
         monkeypatch.setattr(ap, "_readings", lambda: (None, None))
         monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
-        monkeypatch.setattr(ap, "_pin", lambda base: ("b" * 40, "h" * 40))
+        monkeypatch.setattr(ap, "_pin", lambda base, head="HEAD": ("b" * 40, "h" * 40))
         monkeypatch.setattr(ap, "_tier", lambda *a: (2, []))
         monkeypatch.setattr(ap, "decide", lambda *a: {"action": "claude"})
         snap = tmp_path / "snap"
@@ -920,3 +922,77 @@ class TestSecondFinalRoundFindings:
         with path.open("a") as fh:
             fh.write('{"payload": {"type": "token_count", "rate_limits": {"primary": \n')
         assert ap.read_codex(tmp_path) is None
+
+
+class TestThirdFinalRoundFindings:
+    """The astra-high final round on 9bf38b68 (2026-12-21)."""
+
+    def test_the_base_is_resolved_once_and_that_commit_checked(self, monkeypatch):
+        seen = []
+        monkeypatch.setattr(ap, "_git", lambda *a: "c" * 40 + "\n")
+        monkeypatch.setattr(ap, "_runs_the_base_copy", seen.append)
+        assert REAL_BASE_COMMIT("origin/main") == "c" * 40
+        assert seen == ["c" * 40]  # the commit, never the moving ref
+
+    def test_review_and_tier_take_the_prs_head(self, monkeypatch, capsys):
+        seen = []
+        monkeypatch.setattr(ap, "_tier", lambda base, head: seen.append(head) or (1, []))
+        assert ap.main(["tier", "--base", "b", "--head", "pr-head"]) == 0
+        monkeypatch.setattr(ap, "_git", lambda *a: a[-1].split("^")[0] + "\n")
+        assert ap._pin("b", "pr-head") == ("b", "pr-head")
+        assert seen == ["pr-head"]
+
+    def test_an_unmeasured_review_sets_its_reading_aside(self, tmp_path):
+        before = reading()
+        assert not ap._record_cost(tmp_path / "costs.jsonl", "codex-round", before, None,
+                                   since=NOW + 10)
+        ap._mark_unmeasured(tmp_path, NOW + 10)
+        assert ap._measured(before, tmp_path) is None  # observed before that review
+        newer = ap.Reading(before.five_hour, before.week, NOW + 20)
+        assert ap._measured(newer, tmp_path) is newer
+        assert ap._measured(before, tmp_path / "fresh") is before
+
+    def test_review_marks_a_run_that_left_no_reading(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(ap, "read_codex", lambda *a, **k: None)
+        monkeypatch.setattr(ap, "_snapshot", lambda head: nullcontext(tmp_path))
+        monkeypatch.setattr(ap, "_gate", lambda *a: None)
+        monkeypatch.setattr(ap, "_review_flags", lambda checkout: ())
+        monkeypatch.setattr(ap, "_boundary", lambda checkout, flags=(): ())
+        monkeypatch.setattr(ap.subprocess, "run",
+                            lambda argv, **kw: ap.subprocess.CompletedProcess(argv, 0))
+        ap._run_codex_review("b", "h" * 40, {"kind": "codex-round", "model": "m",
+                                             "effort": "e"}, tmp_path)
+        long_ago = ap.Reading(ap.Window(0, LATER), ap.Window(0, MUCH_LATER), 1.0)
+        assert ap._measured(long_ago, tmp_path) is None
+
+    @pytest.mark.parametrize("reset", [0, NOW - 1])
+    def test_a_reset_before_the_reading_is_malformed(self, tmp_path, reset):
+        snap = tmp_path / "status.json"
+        snap.write_text(json.dumps({"rate_limits": {
+            "five_hour": {"used_percentage": 90, "resets_at": reset},
+            "seven_day": {"used_percentage": 80, "resets_at": MUCH_LATER}}}))
+        os.utime(snap, (NOW, NOW))
+        assert ap.read_claude(snap) is None
+        bad = {"payload": {"type": "token_count", "rate_limits": {
+            "primary": {"used_percent": 90, "window_minutes": 300, "resets_at": reset},
+            "secondary": {"used_percent": 80, "window_minutes": 10080,
+                          "resets_at": MUCH_LATER}}}}
+        _rollout(tmp_path / "s/2026/12/20/rollout-a.jsonl", bad, mtime=NOW)
+        assert ap.read_codex(tmp_path / "s") is None
+
+    @pytest.mark.parametrize("row", ["null", "[]", '"text"', '{"kind": ["x"]}'])
+    def test_a_cost_record_that_is_not_an_object_is_skipped(self, tmp_path, row):
+        log = tmp_path / "costs.jsonl"
+        log.write_text(row + "\n")
+        assert ap.load_costs(log) == ap.DEFAULT_COSTS
+
+    def test_decide_sets_aside_a_reading_from_before_an_unmeasured_review(
+            self, tmp_path, monkeypatch, capsys):
+        long_ago = ap.Reading(ap.Window(0, LATER), ap.Window(0, MUCH_LATER), 1.0)
+        monkeypatch.setattr(ap, "_readings", lambda: (long_ago, reading()))
+        monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
+        assert ap.main(["decide", "--step", "review"]) == 0
+        assert json.loads(capsys.readouterr().out)["action"] == "codex"
+        ap._mark_unmeasured(tmp_path, 10.0)
+        ap.main(["decide", "--step", "review"])
+        assert json.loads(capsys.readouterr().out)["action"] == "claude"

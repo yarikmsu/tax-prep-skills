@@ -205,13 +205,21 @@ def _limits_report(event) -> dict | None:
     return None
 
 
+def _reading(five: Window | None, week: Window | None, observed_at: float) -> Reading | None:
+    """None unless both windows reset AFTER the reading: a reset at or before it is
+    malformed, and would read as a window already emptied."""
+    if five is None or week is None or min(five.resets_at, week.resets_at) <= observed_at:
+        return None
+    return Reading(five, week, observed_at)
+
+
 def _codex_limits(report: dict, observed_at: float) -> Reading | None:
     """One limits report, matched by window length rather than name; None if malformed."""
     by_minutes = {w["window_minutes"]: w for w in report.values()
                   if isinstance(w, dict) and isinstance(w.get("window_minutes"), int)}
     five = _window(by_minutes.get(300), "used_percent")
     week = _window(by_minutes.get(10080), "used_percent")
-    return Reading(five, week, observed_at) if five and week else None
+    return _reading(five, week, observed_at)
 
 
 def _open_rollout(path: Path):
@@ -283,9 +291,7 @@ def read_claude(snapshot: Path) -> Reading | None:
         return None
     five = _window(limits.get("five_hour"), "used_percentage")
     week = _window(limits.get("seven_day"), "used_percentage")
-    if five is None or week is None:
-        return None
-    return Reading(five, week, snapshot.stat().st_mtime)
+    return _reading(five, week, snapshot.stat().st_mtime)
 
 
 def load_costs(log: Path) -> dict:
@@ -299,6 +305,8 @@ def load_costs(log: Path) -> dict:
         try:
             row = json.loads(line)
         except json.JSONDecodeError:
+            continue
+        if not isinstance(row, dict) or not isinstance(row.get("kind"), str):
             continue
         five, week = _number(row.get("five_hour")), _number(row.get("week"))
         if row.get("kind") in DEFAULT_COSTS and five is not None and week is not None:
@@ -430,10 +438,18 @@ def _runs_the_base_copy(base: str) -> None:
                          "one, as Commands in docs/contributing/autonomous-pipeline.md says")
 
 
-def _pin(base: str) -> tuple[str, str]:
-    """The base and HEAD as commit ids, so the tier and the review see one diff."""
+def _base_commit(base: str) -> str:
+    """The base as one commit id, resolved once: a fetch that moves the ref mid-run
+    would otherwise check one base's script and gate against another's."""
+    commit = _git("rev-parse", "--verify", f"{base}^{{commit}}").strip()
+    _runs_the_base_copy(commit)
+    return commit
+
+
+def _pin(base: str, head: str = "HEAD") -> tuple[str, str]:
+    """The base and the head as commit ids, so the tier and the review see one diff."""
     return (_git("rev-parse", "--verify", f"{base}^{{commit}}").strip(),
-            _git("rev-parse", "--verify", "HEAD^{commit}").strip())
+            _git("rev-parse", "--verify", f"{head}^{{commit}}").strip())
 
 
 @contextmanager
@@ -461,18 +477,41 @@ def _snapshot(head: str):
 
 
 def _record_cost(log: Path, kind: str, before: Reading | None, after: Reading | None,
-                 since: float):
+                 since: float) -> bool:
     """Append one measured cost. Skip it without a reading the run itself produced
     (a stale "after" would log zero), or when a window reset hides the delta."""
     if before is None or after is None or after.observed_at < since:
-        return
+        return False
     pairs = ((before.five_hour, after.five_hour), (before.week, after.week))
     if any(b.resets_at != a.resets_at or a.used < b.used for b, a in pairs):
-        return
+        return False
     row = {"kind": kind, "five_hour": after.five_hour.used - before.five_hour.used,
            "week": after.week.used - before.week.used, "at": int(time.time())}
     with log.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(row) + "\n")
+    return True
+
+
+UNMEASURED = "unmeasured"
+
+
+def _mark_unmeasured(state: Path, since: float) -> None:
+    """A review that left no newer reading spent what nothing shows yet."""
+    (state / UNMEASURED).write_text(str(since), encoding="utf-8")
+
+
+def _measured(r: Reading | None, state: Path) -> Reading | None:
+    """No reading older than the last review that left none: it would let rounds
+    spend again and again against a balance that never moves."""
+    try:
+        text = (state / UNMEASURED).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return r
+    try:
+        since = float(text)
+    except ValueError:
+        return None
+    return None if r is not None and r.observed_at < since else r
 
 
 def _artifact(state: Path, head: str, kind: str, now: float) -> Path:
@@ -727,6 +766,8 @@ def _run_codex_review(base: str, head: str, verdict: dict, state: Path) -> Path:
                            check=True, env=_reviewer_env())
     after = read_codex(_codex_sessions(), since=start)
     _record_cost(state / "costs.jsonl", verdict["kind"], before, after, since=start)
+    if after is None or after.observed_at < start:
+        _mark_unmeasured(state, start)
     return out
 
 
@@ -754,10 +795,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--step", choices=STEPS, required=True)
     p.add_argument("--tier", type=int, choices=(1, 2), default=2)
     p.add_argument("--final", action="store_true")
-    p = sub.add_parser("tier", help="the merge tier of HEAD against a base")
+    p = sub.add_parser("tier", help="the merge tier of a head against a base")
     p.add_argument("--base", default="origin/main")
+    p.add_argument("--head", default="HEAD")
     p = sub.add_parser("review", help="run the chosen Codex review and log its cost")
     p.add_argument("--base", default="origin/main")
+    p.add_argument("--head", default="HEAD")
     p.add_argument("--final", action="store_true")
     args = parser.parse_args(argv)
     try:
@@ -769,9 +812,9 @@ def main(argv: list[str] | None = None) -> int:
 
 def _dispatch(args: argparse.Namespace) -> int:
     if args.cmd in ("tier", "review"):
-        _runs_the_base_copy(args.base)
+        args.base = _base_commit(args.base)
     if args.cmd == "tier":  # git alone: a broken usage log must not block it
-        tier, reasons = _tier(args.base)
+        tier, reasons = _tier(args.base, args.head)
         print(json.dumps({"tier": tier, "tier_two_paths": reasons}))
         return 0
     now = time.time()
@@ -781,11 +824,12 @@ def _dispatch(args: argparse.Namespace) -> int:
                           "codex": _show(codex, now), "claude": _show(claude, now)}))
         return 0
     state = _state_dir()
+    codex = _measured(codex, state)
     costs = load_costs(state / "costs.jsonl")
     if args.cmd == "decide":
         verdict = decide(args.step, args.tier, args.final, codex, claude, costs, now)
     else:
-        base, head = _pin(args.base)
+        base, head = _pin(args.base, args.head)
         verdict = decide("review", _tier(base, head)[0], args.final, codex, claude,
                          costs, now)
         if verdict["action"] == "codex":

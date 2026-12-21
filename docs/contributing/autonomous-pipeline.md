@@ -61,7 +61,10 @@ session cannot clear or compact its own context, so the loop gets the same effec
 how it is built:
 
 - **One fresh session per item.** The driver starts a new session for each item (a
-  headless `claude -p` in the item's worktree, or a subagent). The orchestrator keeps
+  headless `claude -p`, or a subagent) in a checkout of the BASE, never in a PR's
+  worktree: a PR's `CLAUDE.md`, `AGENTS.md` and `.claude/settings.json` hooks load at
+  session start, before any gate has judged them. The session works on the item's
+  worktree by path. The orchestrator keeps
   only the queue and one line per finished item: the PR, the merge commit, or why the
   item was parked.
 - **Reviews never enter the implementer's context whole.** Codex writes its findings to
@@ -162,6 +165,11 @@ so the cost of one step is the most the loop can overshoot by.
   three samples of a kind, the median replaces the default, never below one point: a
   reading is whole points, so a measured 0 is "under one". Claude step costs are
   estimates until a measurement path exists for them.
+- **A review that leaves no newer reading** is recorded in
+  `.git/agent-pipeline/unmeasured`, and every Codex reading older than that review is
+  set aside: without it, rounds would spend again and again against a balance that
+  never moves. A reading whose window resets at or before the moment it was taken is
+  malformed, never an emptied window.
 - **The weekly window does not reset with the 5-hour one.** A Codex week at its cap
   means Claude reviews ordinary rounds until the week resets, and tier-2 final rounds
   wait, as Q28 asks, while other items proceed.
@@ -248,12 +256,16 @@ refuted under the stop rule.
 ## Commands
 
 Run `tier` and `review` from the BASE's copy of the script, fetched fresh, with the
-PR's worktree as the working directory:
+base resolved to one commit and the PR's head named:
 
 ```bash
-git show origin/main:scripts/agent_pipeline.py > "$TMPDIR/agent_pipeline.py"
-python3 -I "$TMPDIR/agent_pipeline.py" review --base origin/main
+b=$(git rev-parse --verify origin/main) && f=$(mktemp) &&
+  git show "$b:scripts/agent_pipeline.py" > "$f" &&
+  python3 -I "$f" review --base "$b" --head "$PR_HEAD"
 ```
+
+Each step runs only if the one before it succeeded. No JSON verdict on stdout is a
+stop, never a finished round.
 
 The PR's own copy would run the gates that judge it. Each refuses to run when it
 differs from the base's copy, which catches a slip, not a PR that removes the check.
@@ -264,8 +276,8 @@ object.
 |---|---|---|
 | `budget` | Each tool's effective usage against the caps | 0 |
 | `decide --step review\|implement\|fix [--tier 1\|2] [--final]` | Who does the step, or until when to wait | 0 go, 4 wait or defer, 2 stop |
-| `tier [--base REF]` | The diff's tier and the tier-2 paths | 0, or 2 on an empty diff |
-| `review [--base REF] [--final]` | `decide`, then the Codex review and its cost record | 0 Codex ran, 3 Claude reviews instead, 4 wait or defer, 2 stop |
+| `tier [--base REF] [--head REF]` | The diff's tier and the tier-2 paths | 0, or 2 on an empty diff |
+| `review [--base REF] [--head REF] [--final]` | `decide`, then the Codex review and its cost record | 0 Codex ran, 3 Claude reviews instead, 4 wait or defer, 2 stop |
 
 `wait` gives `until`, a Unix time: sleep until then rather than polling. `defer` means
 this item waits for Codex while the loop takes another. Each Codex review writes its
