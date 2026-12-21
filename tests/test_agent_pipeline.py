@@ -122,6 +122,15 @@ class TestWhoReviews:
             decide(step="merge")
 
 
+REAL_CODEX_BIN = ap._codex_bin
+
+
+@pytest.fixture(autouse=True)
+def _no_codex_install(monkeypatch):
+    """CI installs no Codex CLI: unit tests must not need one. Live tests restore it."""
+    monkeypatch.setattr(ap, "_codex_bin", lambda: "codex")
+
+
 def _rollout(path, *lines, mtime):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(json.dumps(line) + "\n" for line in lines))
@@ -560,6 +569,7 @@ class TestTheReadAllowlist:
     @pytest.mark.skipif(sys.platform != "darwin" or ap.shutil.which("codex") is None,
                         reason="needs macOS and the codex CLI")
     def test_codex_really_starts_under_it(self, tmp_path):
+        ap._codex_bin = REAL_CODEX_BIN  # the fixture's monkeypatch undoes this
         snap = tmp_path / "snap"
         snap.mkdir()
         (snap / "AGENTS.md").write_text("# rules\n")
@@ -580,6 +590,7 @@ class TestTheReadAllowlist:
     @pytest.mark.skipif(sys.platform != "darwin" or ap.shutil.which("codex") is None,
                         reason="needs macOS and the codex CLI")
     def test_codex_really_refuses_the_canary(self, tmp_path):
+        ap._codex_bin = REAL_CODEX_BIN  # the fixture's monkeypatch undoes this
         """No model call: `codex sandbox` runs one command under the profile."""
         snap = tmp_path / "snap"
         snap.mkdir()
@@ -635,7 +646,7 @@ class TestReviewRoundNineFindings:
         ap._no_links_out(snap)
 
     def _gate(self, monkeypatch, script, code, allowlist_changed=""):
-        monkeypatch.setattr(ap, "_git", lambda *a: allowlist_changed if "diff" in a else script)
+        monkeypatch.setattr(ap, "_git", lambda *a: allowlist_changed if "log" in a else script)
         ran = []
 
         def run(argv, **kw):
@@ -722,3 +733,86 @@ class TestReviewRoundTenFindings:
                 pass
         assert not any("remove" in c for c in calls)
         assert not made[0].exists()
+
+
+class TestFinalRoundFindings:
+    """The astra-high final round on this module's own PR (2026-12-21)."""
+
+    def _repo(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        for args in (["init", "-q"], ["config", "user.email", "t@example.invalid"],
+                     ["config", "user.name", "t"], ["config", "commit.gpgsign", "false"]):
+            ap.subprocess.run(["git", *args], check=True)
+
+        def commit(msg):
+            ap.subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "-q",
+                               "--allow-empty", "-am", msg], check=True)
+            return ap._git("rev-parse", "HEAD").strip()
+        return commit
+
+    def test_an_allowlist_added_then_reverted_is_still_refused(self, tmp_path, monkeypatch):
+        commit = self._repo(tmp_path, monkeypatch)
+        (tmp_path / "a.txt").write_text("a\n")
+        ap.subprocess.run(["git", "add", "a.txt"], check=True)
+        base = commit("base")
+        (tmp_path / ".pii-allowlist").write_text("CAUGHT-VALUE-MARKER\n")
+        ap.subprocess.run(["git", "add", ".pii-allowlist"], check=True)
+        commit("exempt")
+        ap.subprocess.run(["git", "rm", "-q", ".pii-allowlist"], check=True)
+        head = commit("revert")
+        assert not ap._git("diff", "--name-only", f"{base}...{head}").strip()
+        with pytest.raises(ValueError, match="pii-allowlist"):
+            ap._pii_gate(base, head, tmp_path)
+
+    def test_a_copy_other_than_the_bases_refuses(self, monkeypatch):
+        mine = Path(ap.__file__).read_text(encoding="utf-8")
+        monkeypatch.setattr(ap, "_git", lambda *a: ap.SELF + "\n" if "ls-tree" in a
+                            else mine + "# changed by the PR\n")
+        with pytest.raises(ValueError, match="base's copy"):
+            ap._runs_the_base_copy("b")
+        monkeypatch.setattr(ap, "_git", lambda *a: ap.SELF + "\n" if "ls-tree" in a else mine)
+        ap._runs_the_base_copy("b")
+        monkeypatch.setattr(ap, "_git", lambda *a: "")
+        ap._runs_the_base_copy("b")  # the base predates the script: the PR adding it
+
+    def test_tier_and_review_check_the_copy_first(self, monkeypatch, capsys):
+        def refuse(base):
+            raise ValueError("not the base's copy")
+        monkeypatch.setattr(ap, "_runs_the_base_copy", refuse)
+        monkeypatch.setattr(ap, "_tier", lambda *a: pytest.fail("ran the PR's tier rule"))
+        monkeypatch.setattr(ap, "_pin", lambda base: pytest.fail("reviewed with it"))
+        assert ap.main(["tier"]) == ap.EXIT_STOP
+        assert ap.main(["review"]) == ap.EXIT_STOP
+
+    def test_the_claude_fallback_is_gated_too(self, tmp_path, monkeypatch, capsys):
+        from contextlib import nullcontext
+        monkeypatch.setattr(ap, "_runs_the_base_copy", lambda base: None)
+        monkeypatch.setattr(ap, "_readings", lambda: (None, None))
+        monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
+        monkeypatch.setattr(ap, "_pin", lambda base: ("b" * 40, "h" * 40))
+        monkeypatch.setattr(ap, "_tier", lambda *a: (2, []))
+        monkeypatch.setattr(ap, "decide", lambda *a: {"action": "claude"})
+        monkeypatch.setattr(ap, "_snapshot", lambda head: nullcontext(tmp_path))
+
+        def refuse(base, head, checkout):
+            raise ValueError("the PII gate refused the range")
+        monkeypatch.setattr(ap, "_pii_gate", refuse)
+        assert ap.main(["review"]) == ap.EXIT_STOP
+        assert json.loads(capsys.readouterr().out)["action"] == "stop"
+
+    def test_a_malformed_newest_report_is_no_reading(self, tmp_path):
+        bad = {"payload": {"type": "token_count", "rate_limits": [1, 2]}}
+        _rollout(tmp_path / "2026/12/20/rollout-a.jsonl", _limits(10, 10), bad, mtime=NOW)
+        assert ap.read_codex(tmp_path) is None
+        empty = {"payload": {"type": "token_count", "rate_limits": None}}
+        _rollout(tmp_path / "2026/12/20/rollout-a.jsonl", _limits(10, 10), empty, mtime=NOW)
+        assert ap.read_codex(tmp_path) is not None
+
+    def test_a_measured_zero_cost_still_costs_a_point(self, tmp_path):
+        log = tmp_path / "costs.jsonl"
+        log.write_text("".join(json.dumps({"kind": "codex-round", "five_hour": 1,
+                                           "week": w}) + "\n" for w in (0, 0, 1)))
+        cost = ap.load_costs(log)["codex-round"]
+        assert cost.week == ap.MIN_COST
+        at_cap = ap.Reading(ap.Window(10, LATER), ap.Window(ap.CAP_WEEK, MUCH_LATER), NOW)
+        assert not ap.affordable(at_cap, cost, NOW)

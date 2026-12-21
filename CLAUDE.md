@@ -105,7 +105,7 @@ AGENTS.md gives the push command; this is the per-agent convention it defers to.
 ## Reviewing a PR
 
 **The GitHub bot review stays OFF** (owner, 2026-09-07); **local Codex reviews again**
-(Q27). Before each round, `python3 scripts/agent_pipeline.py review` picks Codex or Claude
+(Q27). Before each round, the base's copy of `agent_pipeline.py review` picks Codex or Claude
 within the owner's reserve — never past 90% of a 5-hour window or 80% of a week, on
 either tool — and the pipeline doc above gives the loop, including Claude's review when
 Codex is at the reserve. `/simplify` — four review agents over the diff in parallel, one

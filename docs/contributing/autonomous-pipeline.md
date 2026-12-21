@@ -31,9 +31,9 @@ holds for Codex here: it reviews in a read-only sandbox and the orchestrator fix
    (otherwise wait or take another item), on a feature branch in its own worktree: a
    failing test first, then the change, then the suite, ruff and mypy. Commit after
    each green step.
-3. **Review**, one round at a time. Before each round run
-   `python3 scripts/agent_pipeline.py review --base origin/main` and do what it prints
-   (see "Commands").
+3. **Review**, one round at a time. Before each round run the BASE's copy of
+   `agent_pipeline.py review --base origin/main`, never the PR's, and do what it
+   prints (see "Commands").
 4. **Triage** every finding yourself. The reviewer's P1/P2 label is not the priority:
    in the 2026-12-20 replay, a setting that found both known bugs rated both P2.
    Reproduce a finding before believing it, sweep its siblings, and refute what does
@@ -97,9 +97,11 @@ is off. The reviewer reads
 its working directory and a read-only sandbox does not stop reads, so it gets the
 commit's tracked files alone: no gitignored taxpayer file from the checkout, no
 uncommitted edit, nothing that changes mid-review. It never inherits `TAX_WORKSPACE`.
-Before Codex sees anything, the base commit's copy of the PII gate scans the pinned
-range (a PR cannot weaken the gate that judges it), and a snapshot holding a symlink
-that leaves it is refused: Codex reads `AGENTS.md` itself, outside its sandbox.
+Before either reviewer sees anything, the base commit's copy of the PII gate scans the
+pinned range (a PR cannot weaken the gate that judges it). A range in which any commit
+touches `.pii-allowlist` is refused, since the gate reads that file per commit. A
+snapshot holding a symlink that leaves it is refused too: Codex reads `AGENTS.md`
+itself, outside its sandbox.
 A path that is or was not a plain file (a symlink, a submodule, an executable, any
 type change) is tier 2 whatever its name.
 
@@ -155,7 +157,8 @@ so the cost of one step is the most the loop can overshoot by.
   Claude and a tier-2 final round stops.
 - **Costs are measured.** Each Codex review appends its before-and-after difference to
   `.git/agent-pipeline/costs.jsonl`, shared by every worktree and never tracked. After
-  three samples of a kind, the median replaces the default. Claude step costs are
+  three samples of a kind, the median replaces the default, never below one point: a
+  reading is whole points, so a measured 0 is "under one". Claude step costs are
   estimates until a measurement path exists for them.
 - **The weekly window does not reset with the 5-hour one.** A Codex week at its cap
   means Claude reviews ordinary rounds until the week resets, and tier-2 final rounds
@@ -238,7 +241,18 @@ refuted under the stop rule.
 
 ## Commands
 
-All print one JSON object.
+Run `tier` and `review` from the BASE's copy of the script, fetched fresh, with the
+PR's worktree as the working directory:
+
+```bash
+git show origin/main:scripts/agent_pipeline.py > "$TMPDIR/agent_pipeline.py"
+python3 -I "$TMPDIR/agent_pipeline.py" review --base origin/main
+```
+
+The PR's own copy would run the gates that judge it. Each refuses to run when it
+differs from the base's copy, which catches a slip, not a PR that removes the check.
+The PR that adds the script has no base copy and runs its own. All print one JSON
+object.
 
 | Command | Does | Exit |
 |---|---|---|

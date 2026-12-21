@@ -55,6 +55,9 @@ DEFAULT_COSTS = {
     "claude-step": Cost(10, 2),
 }
 MIN_SAMPLES = 3
+# Readings are whole percent points, so a measured 0 means "under one point", never free:
+# a free step would be affordable at exactly the cap.
+MIN_COST = 1.0
 STEPS = ("review", "implement", "fix")
 
 # Tier two is everything NOT named here: an unknown path fails closed. The rest of
@@ -185,13 +188,17 @@ def _event_time(event, fallback: float) -> float:
 
 
 def _limits_report(event) -> dict | None:
-    """The event's limits report; None when it carries none (rate_limits: null)."""
+    """The event's limits report; None when it carries none (rate_limits: null), and
+    an empty one, so a malformed reading, when it carries something else."""
     stack = [event]
     while stack:
         node = stack.pop()
         if isinstance(node, dict):
-            if isinstance(node.get("rate_limits"), dict):
-                return node["rate_limits"]
+            report = node.get("rate_limits")
+            if isinstance(report, dict):
+                return report
+            if report is not None:
+                return {}
             stack.extend(node.values())
         elif isinstance(node, list):
             stack.extend(node)
@@ -250,11 +257,11 @@ def read_codex(sessions: Path, since: float = 0.0) -> Reading | None:
     reading at all, never a fall back to an older one.
     """
     # Archiving moves a session, compressed, out of sessions/: its report still counts.
-    found = [*sessions.glob("*/*/*/rollout-*.jsonl"),
-             *(sessions.parent / "archived_sessions").glob("rollout-*.jsonl*")]
-    files = sorted((p for p in found if p.stat().st_mtime >= since),
+    rollouts = [*sessions.glob("*/*/*/rollout-*.jsonl"),
+                *(sessions.parent / "archived_sessions").glob("rollout-*.jsonl*")]
+    files = sorted((p for p in rollouts if p.stat().st_mtime >= since),
                    key=os.path.getmtime, reverse=True)
-    best = None
+    best: tuple[float, Reading | None] | None = None
     for path in files:
         if best is not None and path.stat().st_mtime < best[0]:
             break  # written before the best event, so it cannot hold a later one
@@ -297,8 +304,8 @@ def load_costs(log: Path) -> dict:
     costs = dict(DEFAULT_COSTS)
     for kind, rows in samples.items():
         if len(rows) >= MIN_SAMPLES:
-            costs[kind] = Cost(statistics.median(c.five_hour for c in rows),
-                               statistics.median(c.week for c in rows))
+            costs[kind] = Cost(max(MIN_COST, statistics.median(c.five_hour for c in rows)),
+                               max(MIN_COST, statistics.median(c.week for c in rows)))
     return costs
 
 
@@ -404,6 +411,20 @@ def _tier(base: str, head: str = "HEAD") -> tuple[int, list[str]]:
                                   "--ignore-submodules=none", f"{base}...{head}")))
 
 
+SELF = "scripts/agent_pipeline.py"
+
+
+def _runs_the_base_copy(base: str) -> None:
+    """A PR's own copy of this script would run the gates that judge it, so `tier`
+    and `review` run the BASE's copy (see Commands). This check catches an honest
+    slip only: a PR's copy can drop it, which is why the command fetches the base's."""
+    if not _git("ls-tree", "--full-tree", "--name-only", base, "--", SELF).strip():
+        return  # the base predates this script: the PR adding it runs its own
+    if Path(__file__).read_text(encoding="utf-8") != _git("show", f"{base}:{SELF}"):
+        raise ValueError("this is not the base's copy of agent_pipeline.py; run that "
+                         "one, as Commands in docs/contributing/autonomous-pipeline.md says")
+
+
 def _pin(base: str) -> tuple[str, str]:
     """The base and HEAD as commit ids, so the tier and the review see one diff."""
     return (_git("rev-parse", "--verify", f"{base}^{{commit}}").strip(),
@@ -475,7 +496,7 @@ def _review_flags(checkout: Path) -> tuple[str, ...]:
     if next(checkout.rglob(".codex"), None) is not None:
         raise ValueError("the reviewed commit has a .codex/ entry: its config could give "
                          "the reviewer tools; review it by hand")
-    flags = CODEX_REVIEW_FLAGS
+    flags: tuple[str, ...] = CODEX_REVIEW_FLAGS
     for server in _mcp_servers(flags, checkout):
         if server.get("enabled") is not False:
             flags += ("-c", f"mcp_servers.{server.get('name')}.enabled=false")
@@ -599,8 +620,9 @@ def _pii_gate(base: str, head: str, checkout: Path) -> None:
     output is not repeated: it can quote what it caught."""
     # The scanner reads .pii-allowlist from each scanned commit, so a PR could
     # exempt the very value it adds: one that touches it is reviewed by a human.
-    if _git("diff", "--name-only", "--no-relative", f"{base}...{head}", "--",
-            ".pii-allowlist").strip():
+    # Every commit, not the net diff: one that adds an exemption and a later one that
+    # removes it leave no net change, and the first is still scanned with it.
+    if _git("log", "--format=%H", f"{base}..{head}", "--", ":(top).pii-allowlist").strip():
         raise ValueError("the range changes .pii-allowlist; review by hand")
     script = _git("show", f"{base}:scripts/pre-commit-pii-scan.sh")
     if not script.strip():
@@ -691,6 +713,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _dispatch(args: argparse.Namespace) -> int:
+    if args.cmd in ("tier", "review"):
+        _runs_the_base_copy(args.base)
     if args.cmd == "tier":  # git alone: a broken usage log must not block it
         tier, reasons = _tier(args.base)
         print(json.dumps({"tier": tier, "tier_two_paths": reasons}))
@@ -712,6 +736,10 @@ def _dispatch(args: argparse.Namespace) -> int:
         if verdict["action"] == "codex":
             verdict["head"] = head
             verdict["output"] = str(_run_codex_review(base, head, verdict, state))
+        elif verdict["action"] == "claude":  # no reviewer reads an ungated range
+            with _snapshot(head) as checkout:
+                _pii_gate(base, head, checkout)
+            verdict["head"] = head
     print(json.dumps(verdict))
     return _exit_code(args.cmd, verdict)
 
