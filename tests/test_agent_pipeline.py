@@ -1654,3 +1654,425 @@ class TestPushSecurityReviewFindings:
         monkeypatch.setattr(ap, "_mcp_servers", lambda *a: pytest.fail("got past it"))
         with pytest.raises(ValueError, match="codex"):
             ap._review_flags(tmp_path)
+
+
+# --- AA159 step 2b: the merge gate ------------------------------------------------
+
+NOREPLY = "1+agent@users.noreply.github.com"
+
+
+class FakeGitHub:
+    """What `gh` answers about one open PR, numbered 7, that every condition passes."""
+
+    def __init__(self, head, main, body=""):
+        self.pr = {"number": 7, "state": "OPEN", "isDraft": False, "baseRefName": "main",
+                   "headRefOid": head, "isCrossRepository": False, "body": body}
+        self.runs = [{"status": "completed", "conclusion": "success", "headSha": head}]
+        self.threads = {"data": {"repository": {"pullRequest": {"reviewThreads": {
+            "nodes": [{"isResolved": True}], "pageInfo": {"hasNextPage": False}}}}}}
+        self.main = main
+        self.merged = []
+        self.refuse_merge = False
+
+    def __call__(self, *args):
+        if args[:2] == ("pr", "view"):
+            return json.dumps(self.pr)
+        if args[:2] == ("run", "list"):
+            assert args[args.index("--commit") + 1] == self.pr["headRefOid"]
+            assert args[args.index("--event") + 1] == "pull_request"
+            assert args[args.index("--workflow") + 1] == "CI"
+            return json.dumps(self.runs)
+        if args[:2] == ("api", "graphql"):
+            assert "number=7" in args
+            return json.dumps(self.threads)
+        if args[:2] == ("api", "repos/{owner}/{repo}/git/ref/heads/main"):
+            return self.main + "\n"
+        if args[:2] == ("pr", "merge"):
+            if self.refuse_merge:
+                raise ap.subprocess.CalledProcessError(
+                    1, ["gh", *args], stderr="Head branch was modified. Review and try again.")
+            self.merged.append(args)
+            return ""
+        pytest.fail(f"unexpected gh call {args}")
+
+
+class MergeRepo:
+    """A real repository: main, a PR branch, and the review records the gate reads."""
+
+    def __init__(self, tmp_path, monkeypatch):
+        for var in ap._local_git_vars():
+            monkeypatch.delenv(var, raising=False)
+        self.root = tmp_path / "repo"
+        self.root.mkdir()
+        monkeypatch.chdir(self.root)
+        self.git = ["git", "-c", "user.name=t", "-c", "commit.gpgsign=false",
+                    "-c", "core.hooksPath=/dev/null"]
+        self.run("init", "-q", "-b", "main")
+        self.run("config", "--local", "user.email", NOREPLY)
+
+    def run(self, *args, env=None):
+        return ap.subprocess.run([*self.git, *args], check=True, capture_output=True,
+                                 text=True, env=env).stdout
+
+    def commit(self, msg, author=NOREPLY, committer=NOREPLY, **files):
+        for name, text in files.items():
+            path = self.root / name.replace("__", "/")
+            if text is None:
+                path.unlink()
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        env = {**os.environ, "GIT_AUTHOR_EMAIL": author, "GIT_COMMITTER_EMAIL": committer}
+        self.run("add", "-A")
+        self.run("commit", "-qm", msg, "--allow-empty", env=env)
+        return self.run("rev-parse", "HEAD").strip()
+
+    def switch(self, branch, new=False):
+        self.run("checkout", "-q", *(["-b"] if new else []), branch)
+
+    def record(self, base, head, *, kind="codex-final", findings="P2: something\n",
+               **fields):
+        model, effort = ap.REVIEWERS["final"]
+        reviews = ap._state_dir() / "reviews"
+        reviews.mkdir(mode=0o700, exist_ok=True)
+        out = reviews / f"{head[:12]}-{kind}-{len(list(reviews.glob('*.json')))}.txt"
+        if findings is not None:
+            out.write_text(findings)
+        row = {"base": base, "head": head, "kind": kind, "model": model, "effort": effort,
+               "started": int(NOW), "findings": out.name, **fields}
+        out.with_suffix(".json").write_text(json.dumps(row))
+        return out.with_suffix(".json")
+
+
+def _merge(monkeypatch, capsys, github, base, *extra):
+    monkeypatch.setattr(ap, "_gh", github)
+    code = ap.main(["merge", "--pr", "7", "--base", base, *extra])
+    return code, json.loads(capsys.readouterr().out)
+
+
+class TestTheMergeGate:
+    """AA159 step 2b (design approved 2026-12-20): `merge --pr N` merges only when every
+    machine-checkable merge condition holds, on the exact head it checked. Every input
+    it cannot read stops; the verdict names the condition that failed."""
+
+    @pytest.fixture
+    def tier_one(self, tmp_path, monkeypatch):
+        """A tier-1 PR: one new test module on top of main."""
+        repo = MergeRepo(tmp_path, monkeypatch)
+        base = repo.commit("base", **{"code.py": "1\n"})
+        repo.switch("pr", new=True)
+        head = repo.commit("pr", **{"tests__test_new.py": "def test(): pass\n"})
+        return repo, base, head
+
+    def test_a_tier_one_pr_whose_conditions_hold_merges_on_its_head(
+            self, tier_one, monkeypatch, capsys):
+        _, base, head = tier_one
+        github = FakeGitHub(head, base)
+        code, verdict = _merge(monkeypatch, capsys, github, base)
+        assert code == 0 and verdict["action"] == "merged" and verdict["tier"] == 1
+        assert verdict["head"] == head
+        (args,) = github.merged
+        assert args[args.index("--match-head-commit") + 1] == head
+        assert "--squash" in args
+
+    def test_check_merges_nothing(self, tier_one, monkeypatch, capsys):
+        _, base, head = tier_one
+        github = FakeGitHub(head, base)
+        code, verdict = _merge(monkeypatch, capsys, github, base, "--check")
+        assert code == 0 and verdict["action"] == "ready" and not github.merged
+
+    @pytest.mark.parametrize("field, value", [
+        ("state", "CLOSED"), ("state", "MERGED"), ("isDraft", True), ("isDraft", None),
+        ("baseRefName", "release"), ("isCrossRepository", True),
+        ("isCrossRepository", None), ("headRefOid", "abc123"), ("headRefOid", None),
+        ("number", 8), ("body", None),
+    ])
+    def test_a_pr_github_would_not_merge_as_checked_stops(
+            self, tier_one, monkeypatch, capsys, field, value):
+        _, base, head = tier_one
+        github = FakeGitHub(head, base)
+        github.pr[field] = value
+        code, verdict = _merge(monkeypatch, capsys, github, base)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "pr" and not github.merged
+
+    def test_a_stale_base_stops(self, tier_one, monkeypatch, capsys):
+        """The tier and the identity are read against the base: a stale one judges
+        another diff, and GitHub merges onto main's real tip."""
+        _, base, head = tier_one
+        github = FakeGitHub(head, "e" * 40)
+        code, verdict = _merge(monkeypatch, capsys, github, base)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "base"
+
+    def test_a_head_that_is_not_here_and_cannot_be_fetched_stops(
+            self, tier_one, monkeypatch, capsys):
+        _, base, _ = tier_one
+        github = FakeGitHub("d" * 40, base)
+        code, verdict = _merge(monkeypatch, capsys, github, base)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "head"
+
+    def test_a_fetch_that_does_not_bring_the_head_stops(self, tier_one, monkeypatch,
+                                                         capsys):
+        """The PR moved between GitHub's answer and the fetch: the commit checked
+        must be the one here."""
+        _, base, _ = tier_one
+        real_git = ap._git
+        monkeypatch.setattr(ap, "_git", lambda *a: "" if a[0] == "fetch" else real_git(*a))
+        code, verdict = _merge(monkeypatch, capsys, FakeGitHub("d" * 40, base), base)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "head"
+        assert "moved" in verdict["reason"]
+
+    @pytest.mark.parametrize("runs", [
+        [],
+        [{"status": "in_progress", "conclusion": "", "headSha": "HEAD"}],
+        [{"status": "queued", "conclusion": "success", "headSha": "HEAD"}],
+        [{"status": "completed", "conclusion": "failure", "headSha": "HEAD"}],
+        [{"status": "completed", "conclusion": "success", "headSha": "HEAD"},
+         {"status": "completed", "conclusion": "cancelled", "headSha": "HEAD"}],
+        [{"status": "completed", "conclusion": "success", "headSha": "f" * 40}],
+        [{"status": "completed", "conclusion": "success"}],
+        {"status": "completed"},
+    ])
+    def test_ci_that_is_not_green_on_the_exact_head_stops(
+            self, tier_one, monkeypatch, capsys, runs):
+        """No run is a stop, never "nothing pending" (CLAUDE.md, waiting on CI)."""
+        _, base, head = tier_one
+        github = FakeGitHub(head, base)
+        github.runs = json.loads(json.dumps(runs).replace('"HEAD"', f'"{head}"'))
+        code, verdict = _merge(monkeypatch, capsys, github, base)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "ci" and not github.merged
+
+    @pytest.mark.parametrize("threads", [
+        {"nodes": [{"isResolved": True}, {"isResolved": False}],
+         "pageInfo": {"hasNextPage": False}},
+        {"nodes": [{"isResolved": True}], "pageInfo": {"hasNextPage": True}},
+        {"nodes": [{}], "pageInfo": {"hasNextPage": False}},
+        {"nodes": None, "pageInfo": {"hasNextPage": False}},
+        {"nodes": []},
+    ])
+    def test_an_open_or_unreadable_review_thread_stops(
+            self, tier_one, monkeypatch, capsys, threads):
+        _, base, head = tier_one
+        github = FakeGitHub(head, base)
+        github.threads["data"]["repository"]["pullRequest"]["reviewThreads"] = threads
+        code, verdict = _merge(monkeypatch, capsys, github, base)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "threads"
+
+    def test_threads_github_did_not_return_stop(self, tier_one, monkeypatch, capsys):
+        _, base, head = tier_one
+        github = FakeGitHub(head, base)
+        github.threads = {"data": {"repository": None}}
+        code, verdict = _merge(monkeypatch, capsys, github, base)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "threads"
+
+    def test_a_gh_failure_stops_naming_the_condition(self, tier_one, monkeypatch, capsys):
+        _, base, head = tier_one
+        github = FakeGitHub(head, base)
+
+        def offline(*args):
+            if args[:2] == ("run", "list"):
+                raise ap.subprocess.CalledProcessError(1, ["gh", *args], stderr="offline")
+            return github(*args)
+        code, verdict = _merge(monkeypatch, capsys, offline, base)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "ci"
+        assert "offline" in verdict["reason"]
+
+    def test_a_merge_github_refuses_stops(self, tier_one, monkeypatch, capsys):
+        _, base, head = tier_one
+        github = FakeGitHub(head, base)
+        github.refuse_merge = True
+        code, verdict = _merge(monkeypatch, capsys, github, base)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "merge"
+
+
+class TestTheMergeGateIdentity:
+    """Q29: every commit carries the owner's GitHub no-reply identity, author AND
+    committer, and the repository is set up to write it."""
+
+    def _pr(self, tmp_path, monkeypatch, **who):
+        repo = MergeRepo(tmp_path, monkeypatch)
+        base = repo.commit("base", **{"code.py": "1\n"})
+        repo.switch("pr", new=True)
+        repo.commit("one", **{"tests__test_a.py": "def test(): pass\n"})
+        head = repo.commit("two", **who, **{"tests__test_b.py": "def test(): pass\n"})
+        return repo, base, head
+
+    @pytest.mark.parametrize("who", [{"author": "me@example.com"},
+                                     {"committer": "noreply@github.com"}])
+    def test_a_commit_under_another_identity_stops(self, tmp_path, monkeypatch, capsys, who):
+        _, base, head = self._pr(tmp_path, monkeypatch, **who)
+        code, verdict = _merge(monkeypatch, capsys, FakeGitHub(head, base), base)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "identity"
+        assert "@" not in verdict["reason"]  # names the commit, not the address
+
+    def test_a_repository_not_set_to_the_no_reply_address_stops(
+            self, tmp_path, monkeypatch, capsys):
+        """Every commit matching the repository's address is not enough: the address
+        itself must be GitHub's no-reply one."""
+        me = "me@example.com"
+        repo = MergeRepo(tmp_path, monkeypatch)
+        repo.run("config", "--local", "user.email", me)
+        base = repo.commit("base", author=me, committer=me, **{"code.py": "1\n"})
+        repo.switch("pr", new=True)
+        head = repo.commit("pr", author=me, committer=me,
+                           **{"tests__test_a.py": "def test(): pass\n"})
+        code, verdict = _merge(monkeypatch, capsys, FakeGitHub(head, base), base)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "identity"
+
+
+class TestTheMergeGateFinalRound:
+    """Tier 2 needs a finished final Codex round whose reviewed content is still what
+    the head carries on every tier-2 path of the PR, and the PR body names it."""
+
+    @pytest.fixture
+    def pr(self, tmp_path, monkeypatch):
+        """main, then a PR changing the engine; its final round reviewed `reviewed`."""
+        repo = MergeRepo(tmp_path, monkeypatch)
+        base = repo.commit("base", **{"code.py": "1\n", "agents__lib__x.py": "1\n",
+                                      "agents__lib__y.py": "1\n"})
+        repo.switch("pr", new=True)
+        reviewed = repo.commit("engine", **{"agents__lib__x.py": "2\n"})
+        repo.record(base, reviewed)
+        return repo, base, reviewed
+
+    def _merge(self, monkeypatch, capsys, base, head, body):
+        return _merge(monkeypatch, capsys, FakeGitHub(head, base, body=body), base)
+
+    def test_the_reviewed_head_merges(self, pr, monkeypatch, capsys):
+        _, base, reviewed = pr
+        code, verdict = self._merge(monkeypatch, capsys, base, reviewed,
+                                    f"Final round on `{reviewed[:12]}`: refuted.")
+        assert code == 0 and verdict["tier"] == 2 and verdict["final"] == reviewed
+
+    def test_a_later_tier_one_change_keeps_the_round(self, pr, monkeypatch, capsys):
+        repo, base, reviewed = pr
+        head = repo.commit("record", **{"docs__roadmap__BACKLOG.md": "done\n"})
+        code, verdict = self._merge(monkeypatch, capsys, base, head, reviewed)
+        assert code == 0 and verdict["final"] == reviewed
+
+    def test_a_later_tier_two_change_needs_a_new_round(self, pr, monkeypatch, capsys):
+        repo, base, reviewed = pr
+        head = repo.commit("after", **{"agents__lib__x.py": "3\n"})
+        code, verdict = self._merge(monkeypatch, capsys, base, head, reviewed)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "final"
+        assert "agents/lib/x.py" in verdict["reason"]
+
+    def test_a_new_tier_two_path_after_the_round_needs_a_new_round(
+            self, pr, monkeypatch, capsys):
+        repo, base, reviewed = pr
+        head = repo.commit("after", **{"agents__lib__z.py": "new\n"})
+        code, verdict = self._merge(monkeypatch, capsys, base, head, reviewed)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "final"
+
+    def test_a_reviewed_path_the_pr_later_drops_needs_a_new_round(
+            self, tmp_path, monkeypatch, capsys):
+        """Tier-2 paths are taken from the reviewed diff too: one the PR added, the
+        round read, and the PR then removed is in neither the head's diff nor main."""
+        repo = MergeRepo(tmp_path, monkeypatch)
+        base = repo.commit("base", **{"code.py": "1\n"})
+        repo.switch("pr", new=True)
+        repo.commit("engine", **{"agents__lib__x.py": "2\n"})
+        reviewed = repo.commit("guard", **{"agents__lib__guard.py": "check()\n"})
+        repo.record(base, reviewed)
+        head = repo.commit("drop the guard", **{"agents__lib__guard.py": None})
+        code, verdict = self._merge(monkeypatch, capsys, base, head, reviewed)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "final"
+        assert "agents/lib/guard.py" in verdict["reason"]
+
+    def test_an_update_from_main_that_leaves_the_pr_alone_keeps_the_round(
+            self, pr, monkeypatch, capsys):
+        """Ancestry is not required: a rebase onto a newer main is the same work."""
+        repo, base, reviewed = pr
+        repo.switch("main")
+        new_main = repo.commit("elsewhere", **{"agents__lib__y.py": "main moved\n"})
+        repo.switch("pr")
+        repo.run("rebase", "-q", "main")
+        head = repo.run("rev-parse", "HEAD").strip()
+        assert head != reviewed
+        code, verdict = self._merge(monkeypatch, capsys, new_main, head, reviewed)
+        assert code == 0 and verdict["final"] == reviewed
+
+    def test_main_changing_a_file_the_pr_changes_needs_a_new_round(
+            self, tmp_path, monkeypatch, capsys):
+        """The blobs differ, so the merged result gets its own round: over-strict,
+        the safe side."""
+        repo = MergeRepo(tmp_path, monkeypatch)
+        lines = "".join(f"{n}\n" for n in range(9))
+        base = repo.commit("base", **{"agents__lib__x.py": lines})
+        repo.switch("pr", new=True)
+        reviewed = repo.commit("engine", **{"agents__lib__x.py": "PR\n" + lines[2:]})
+        repo.record(base, reviewed)
+        repo.switch("main")
+        new_main = repo.commit("elsewhere", **{"agents__lib__x.py": lines + "main\n"})
+        repo.switch("pr")
+        repo.run("rebase", "-q", "main")
+        head = repo.run("rev-parse", "HEAD").strip()
+        assert repo.run("show", f"{head}:agents/lib/x.py") == "PR\n" + lines[2:] + "main\n"
+        code, verdict = self._merge(monkeypatch, capsys, new_main, head, reviewed)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "final"
+
+    def test_no_final_round_stops(self, tmp_path, monkeypatch, capsys):
+        repo = MergeRepo(tmp_path, monkeypatch)
+        base = repo.commit("base", **{"code.py": "1\n"})
+        repo.switch("pr", new=True)
+        head = repo.commit("engine", **{"agents__lib__x.py": "2\n"})
+        code, verdict = self._merge(monkeypatch, capsys, base, head, head)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "final"
+
+    @pytest.mark.parametrize("change", [
+        {"kind": "codex-round"},
+        {"model": "gpt-6.2-sol"},
+        {"effort": "medium"},
+        {"findings": "another.txt"},
+        {"head": "short"},
+        {"base": None},
+    ])
+    def test_a_record_that_is_not_a_finished_final_round_does_not_count(
+            self, pr, monkeypatch, capsys, change):
+        repo, base, reviewed = pr
+        for record in (ap._state_dir() / "reviews").glob("*.json"):
+            row = {**json.loads(record.read_text()), **change}
+            record.write_text(json.dumps(row))
+        code, verdict = self._merge(monkeypatch, capsys, base, reviewed, reviewed)
+        assert code == ap.EXIT_STOP and verdict["condition"] in ("final", "triage")
+
+    @pytest.mark.parametrize("findings", [None, "", "  \n"])
+    def test_a_record_without_findings_does_not_count(self, tmp_path, monkeypatch,
+                                                      capsys, findings):
+        """FOLLOW-UP from #256: a record is trusted only beside its findings."""
+        repo = MergeRepo(tmp_path, monkeypatch)
+        base = repo.commit("base", **{"code.py": "1\n"})
+        repo.switch("pr", new=True)
+        head = repo.commit("engine", **{"agents__lib__x.py": "2\n"})
+        repo.record(base, head, findings=findings)
+        code, verdict = self._merge(monkeypatch, capsys, base, head, head)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "final"
+
+    def test_an_unreadable_record_is_skipped_not_trusted(self, pr, monkeypatch, capsys):
+        repo, base, reviewed = pr
+        (ap._state_dir() / "reviews" / "broken.json").write_text("{not json")
+        code, _ = self._merge(monkeypatch, capsys, base, reviewed, reviewed)
+        assert code == 0
+
+    @pytest.mark.parametrize("body", ["", "Final round refuted.", "PREFIX"])
+    def test_a_body_that_does_not_name_the_round_stops(self, pr, monkeypatch, capsys,
+                                                       body):
+        _, base, reviewed = pr
+        body = body.replace("PREFIX", reviewed[:11])  # shorter than 12 characters
+        code, verdict = self._merge(monkeypatch, capsys, base, reviewed, body)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "triage"
+
+    def test_the_body_may_name_an_earlier_round_too(self, pr, monkeypatch, capsys):
+        repo, base, reviewed = pr
+        head = repo.commit("fix", **{"agents__lib__x.py": "3\n"})
+        repo.record(base, head)
+        body = f"Final round on {reviewed[:12]}: one fix. Again on {head}: refuted."
+        code, verdict = self._merge(monkeypatch, capsys, base, head, body)
+        assert code == 0 and verdict["final"] == head
+
+    def test_a_tier_one_pr_needs_no_final_round(self, tmp_path, monkeypatch, capsys):
+        repo = MergeRepo(tmp_path, monkeypatch)
+        base = repo.commit("base", **{"code.py": "1\n"})
+        repo.switch("pr", new=True)
+        head = repo.commit("record", **{"docs__roadmap__BACKLOG.md": "done\n"})
+        code, verdict = self._merge(monkeypatch, capsys, base, head, "")
+        assert code == 0 and verdict["tier"] == 1 and verdict["final"] is None

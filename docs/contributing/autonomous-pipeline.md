@@ -48,8 +48,9 @@ holds for Codex here: it reviews in a read-only sandbox and the orchestrator fix
    A tier-2 PR then gets one more round, the final one, from Codex (`--final`).
    Triage it like any other round: a finding that holds goes back through steps 5
    and 3, and the final round runs again on the new head.
-7. **Merge** when all of "Merge conditions" hold, then file the shipped narrative and
-   any follow-ups the review left, and take the next item.
+7. **Merge** with the BASE's copy of `agent_pipeline.py merge --pr <n>`, which merges
+   only when "Merge conditions" hold. Then file the shipped narrative and any
+   follow-ups the review left, and take the next item.
 
 **Park the item, do not push through,** when any of these happen: four review rounds
 without meeting the stop rule, or each fix making the diff larger; a tax figure that
@@ -81,20 +82,42 @@ how it is built:
 
 ## Merge conditions
 
-- CI is green on the **exact head commit**, polled by full SHA as CLAUDE.md says, in
-  the PR's own run: `gh run list --commit <SHA> --event pull_request --workflow CI`.
-  A manual or scheduled run on the same SHA does not scan the PR's range for PII.
-- The review loop stopped by the rule above, and tier 2 had its final Codex round on
-  a commit whose later changes touch no tier-2 path, with each of its findings fixed or
-  refuted.
-- No open review thread, and the PR body records the design, the rounds and what was
-  refuted.
-- Every commit carries the owner's GitHub no-reply identity (Q29).
+The agent merges **both tiers** (Q26), always through `merge --pr <n>` (step 2b), which
+checks these in order, stops at the first that fails (exit 2, JSON naming the
+condition), and merges nothing it could not check:
 
-The agent merges **both tiers** (Q26), and only the head it checked:
-`gh pr merge <n> --squash --match-head-commit <full SHA>`, with the SHA the conditions
-above were verified on. GitHub refuses the merge if the head has moved since; check
-the new head from the top. Then delete the branch and sync `main`.
+1. **pr:** the PR is open, not a draft, targets `main` from this repository, and its
+   head is a full commit id. **base:** the base the command was given is `main`'s tip on
+   GitHub, since the tier and the identity are read against it. **head:** that commit
+   is here, fetched if it is not.
+2. **ci:** CI is green on the **exact head commit** in the PR's own run:
+   `gh run list --commit <SHA> --event pull_request --workflow CI`. At least one run,
+   and every run listed `completed` with `success`; none is a stop, never "nothing
+   pending". A manual or scheduled run on the same SHA does not scan the PR's range
+   for PII.
+3. **tier:** as `tier` computes it.
+4. **final** (tier 2 only): a finished final Codex round, recorded by the base's
+   `review --final` in `.git/agent-pipeline/reviews/` beside a findings file that is
+   not empty, by the reviewer `REVIEWERS` names for it, still covers the head. Every
+   tier-2 path of the PR's diff, at the head or at the reviewed commit, must hold at
+   the head exactly what the round read. Ancestry is not required: a rebase onto a
+   newer `main` that leaves those paths alone keeps the round. A path `main` also
+   changed differs, so the merged result gets its own round (over-strict, the safe
+   side). A later tier-1 change (the backlog, a changelog, a new test) keeps it.
+5. **triage:** the PR body names that round's commit, 12 characters at least, so the
+   round whose findings were triaged is on record. The body also records the design,
+   the rounds and what was refuted; that, and "the loop stopped by the rule above",
+   stay judgements the gate does not check.
+6. **threads:** no review thread is open; more than one page of them is a stop.
+7. **identity:** author AND committer of every commit in `base..head` is the
+   repository's `user.email`, a GitHub no-reply address (Q29). A commit GitHub writes
+   as itself fails it, so update a branch locally, by rebase or merge. A Dependabot
+   PR fails it too: supersede it with a branch of the agent's own.
+
+Then it runs `gh pr merge <n> --squash --match-head-commit <full SHA>` with the head it
+checked: GitHub refuses the merge if the head has moved since, and the gate starts
+again from the top on the new head. `--check` runs 1-7 and merges nothing. Deleting
+the branch and syncing `main` stay with the loop.
 
 `review` pins the base and `HEAD` to commit ids, classifies that diff (submodules
 included, whatever git's config hides), and runs Codex in a fresh private clone. The
@@ -148,8 +171,11 @@ stronger review round and a wrong tier 1 skips it.
 **One GitHub identity is a known gap.** Every commit, push and merge comes from the
 owner's account, so GitHub cannot tell the agent from the owner, and a required
 review cannot be met by the person who opened the PR. The tiers are therefore enforced
-by this loop, not by branch protection. Branch protection can still require CI on
-`main`, which stops a merge before checks pass whoever runs it; AA159 step 2.
+by this loop, not by branch protection. A ruleset on `main` can still require CI,
+which stops a merge before checks pass whoever runs it; applying it is the owner's
+settings change (drafted in the AA159 step 2b PR). For the same reason `merge` catches
+an honest agent's slip, not a steered one: a session running as the owner can write a
+review record, or run `gh pr merge` itself.
 
 ## The usage budget
 
@@ -279,12 +305,12 @@ the disk into its findings. The clone and the allowlist below bind Codex only.
   stops if any is still on. A tool Codex adds that is neither a plugin nor a listed
   server would pass; the reviewer still gets a snapshot, never a workspace.
 - The loop cannot see the owner's own use as it happens, only the next reading.
-- Nothing but this loop keeps an agent from merging tier 2 early. See "One GitHub
-  identity".
+- Nothing but this loop and its `merge` gate keeps an agent from merging tier 2 early.
+  See "One GitHub identity".
 
 ## Commands
 
-Run `tier` and `review` from the BASE's copy of the script, fetched fresh, with the
+Run `tier`, `review` and `merge` from the BASE's copy of the script, fetched fresh, with the
 base resolved to one commit and the PR's head named:
 
 ```bash
@@ -307,10 +333,12 @@ object.
 | `decide --step review\|implement\|fix [--tier 1\|2] [--final]` | Who does the step, or until when to wait | 0 go, 4 wait or defer, 2 stop |
 | `tier [--base REF] [--head REF]` | The diff's tier and the tier-2 paths | 0, or 2 on an empty diff |
 | `review [--base REF] [--head REF] [--final \| --claude]` | `decide`, then the Codex review and its cost record; `--claude` hands the round to Claude on purpose | 0 Codex ran, 3 Claude reviews instead, 4 wait or defer, 2 stop |
+| `merge --pr N [--base REF] [--check]` | "Merge conditions", then the squash merge of the head it checked; `--check` merges nothing | 0 merged or ready, 2 stop (`condition` names the one that failed) |
 
 `wait` gives `until`, a Unix time: sleep until then rather than polling. `defer` means
 this item waits for Codex while the loop takes another. Each Codex review writes its
 findings to `.git/agent-pipeline/reviews/<head>-<kind>-<UTC time>.txt` and its
 transcript to the `.log` beside it; read the `.txt`. Once Codex has finished, a
 `.json` beside them records the full base and head ids, the kind and the model: the
-merge gate reads it to find the final round that covers a PR's head.
+merge gate reads it to find the final round that covers a PR's head. `merge` takes
+`--pr` in place of `--head`: the head is the one GitHub reports for the PR.
