@@ -294,8 +294,8 @@ next run's required-answer check reads it, write the split fields, and never div
 figure by guess — short-term loss offsets ordinary income first, so a wrong split
 changes the tax. For a net loss, enter the signed deduction from the covered
 year's Schedule D line 21 on Form 1040 line 7. The builder verifies the
-filing-status limit and writes `schedule_d.line_21_loss` and
-`schedule_d.loss_carryforward_to_next_year`. The Capital Loss Carryover
+filing-status limit and writes `schedule_d.line_16_combined` (in every
+year), `schedule_d.line_21_loss` and `schedule_d.loss_carryforward_to_next_year`. The Capital Loss Carryover
 Worksheet uses taxable income before the line 15 floor, plus the senior
 deduction inside line 13b: it is a section 151 deduction, which IRC
 §1212(b)(2)(B) adds back, so the builder reads `schedule_1a.senior.allowed`

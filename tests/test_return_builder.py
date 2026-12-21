@@ -3159,10 +3159,23 @@ def test_an_unreadable_senior_deduction_refuses_the_carryover(tmp_path, capsys, 
     assert "senior deduction" in capsys.readouterr().err
 
 
-def test_a_line_16_that_disagrees_with_the_nets_refuses(tmp_path, capsys):
-    # Line 16 = line 7 + line 15 = 0 + 500; a recorded 9,999 is read by
-    # rollover and the planners, so it is refused rather than trusted.
-    ws = _loss_ws(tmp_path, 500, (0, 500))
-    _edit_schedule_d(ws, line_16_combined=9999)
-    assert RB._main(["--workspace", str(ws)]) == 2
-    assert "Schedule D line 16 disagrees with lines 7 and 15" in capsys.readouterr().err
+@pytest.mark.parametrize("line_7, nets, carryover", [
+    (500, (0, 500), {"short_term": 0, "long_term": 0}),
+    # -9,000 less the 3,000 deducted; wages 50,000 absorb the deduction.
+    (-3000, (-2000, -7000), {"short_term": 0, "long_term": 6000}),
+])
+@pytest.mark.parametrize("recorded", [0, 9999])
+def test_the_builder_derives_line_16_and_check_refuses_a_stale_one(
+        tmp_path, capsys, line_7, nets, carryover, recorded):
+    # Line 16 = line 7 + line 15. The template seeds it at 0 and no step asks
+    # for it, so the builder writes it in a gain year as in a loss year;
+    # rollover and the planners read it, so --check refuses a stale figure.
+    ws = _loss_ws(tmp_path, line_7, nets)
+    _edit_schedule_d(ws, line_16_combined=recorded)
+    assert RB._main(["--workspace", str(ws), "--check"]) == 2
+    assert "Capital Loss Carryover Worksheet" in capsys.readouterr().err
+    assert RB._main(["--workspace", str(ws)]) == 0
+    schedule = json.loads((ws / "result.json").read_text())["schedule_d"]
+    assert schedule["line_16_combined"] == sum(nets)
+    assert schedule["loss_carryforward_to_next_year"] == carryover
+    assert RB._main(["--workspace", str(ws), "--check"]) == 0

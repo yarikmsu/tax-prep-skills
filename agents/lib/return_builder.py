@@ -1282,9 +1282,6 @@ def _check_line_7_against_schedule_d(result: dict, combined: float, status: str 
     """Schedule D line 16 for a gain, signed line 21 for a net loss."""
     from agents.lib.projection import ProjectionError, _capital_loss_limit
 
-    schedule = _section(result, "schedule_d")
-    if "line_16_combined" in schedule and _maybe_num(schedule["line_16_combined"]) != combined:
-        raise Blocked("Schedule D line 16 disagrees with lines 7 and 15")
     try:
         expected = max(combined, -_capital_loss_limit(status)) if combined < 0 else combined
     except ProjectionError as exc:
@@ -1328,7 +1325,12 @@ def _loss_update(result: dict, derived: dict) -> dict:
     short, long = _schedule_d_nets(result)
     combined = round(short + long, 2)
     carry = schedule.get("loss_carryforward_to_next_year")
-    if combined >= 0 and carry is None and schedule.get("line_21_loss") is None:
+    # Line 16 is derived here in every year: the template seeds it at 0 and no
+    # step asks for it, and rollover and the planners read it, so a stale or
+    # unfilled figure is rewritten, and --check refuses it.
+    line_16_holds = (_maybe_num(schedule.get("line_16_combined")) == combined
+                     if "line_16_combined" in schedule else combined >= 0)
+    if combined >= 0 and carry is None and schedule.get("line_21_loss") is None and line_16_holds:
         return {}
     # Line 7 was validated against the statutory limit before building line 11.
     loss = result["form_1040"]["line_7_capital_gain"] if combined < 0 else None
@@ -1340,7 +1342,7 @@ def _loss_update(result: dict, derived: dict) -> dict:
     expected = {"short_term": st, "long_term": lt}
     if (schedule.get("line_21_loss") == loss and isinstance(carry, dict)
             and all(_maybe_num(carry.get(k)) == v and carry[k] == v for k, v in expected.items())
-            and (combined >= 0 or "line_16_combined" in schedule)):
+            and line_16_holds):
         return {}
     return {"line_16_combined": combined, "line_21_loss": loss,
             "loss_carryforward_to_next_year": expected}
