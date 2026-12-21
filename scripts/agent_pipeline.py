@@ -613,6 +613,20 @@ def _reviewer_env() -> dict:
     return {**env, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
+def _allowlist_blob(rev: str) -> str:
+    return _git("ls-tree", "--full-tree", rev, "--", ".pii-allowlist").strip()
+
+
+def _allowlist_moved(base: str, head: str) -> bool:
+    """Any commit in the range whose .pii-allowlist differs from the base's. Every
+    commit, not the net diff (an exemption added and later removed nets to nothing,
+    and the first commit is still scanned with it), and not a path-limited log,
+    which at a merge skips a side branch the merge result matches."""
+    at_base = _allowlist_blob(base)
+    return any(_allowlist_blob(rev) != at_base
+               for rev in _git("rev-list", f"{base}..{head}").split())
+
+
 def _pii_gate(base: str, head: str, checkout: Path) -> None:
     """The PII gate over the pinned range, before Codex sends any of it to a vendor
     model: an open PR another agent prepared may not have passed it yet. The BASE's
@@ -620,9 +634,7 @@ def _pii_gate(base: str, head: str, checkout: Path) -> None:
     output is not repeated: it can quote what it caught."""
     # The scanner reads .pii-allowlist from each scanned commit, so a PR could
     # exempt the very value it adds: one that touches it is reviewed by a human.
-    # Every commit, not the net diff: one that adds an exemption and a later one that
-    # removes it leave no net change, and the first is still scanned with it.
-    if _git("log", "--format=%H", f"{base}..{head}", "--", ":(top).pii-allowlist").strip():
+    if _allowlist_moved(base, head):
         raise ValueError("the range changes .pii-allowlist; review by hand")
     script = _git("show", f"{base}:scripts/pre-commit-pii-scan.sh")
     if not script.strip():

@@ -646,7 +646,8 @@ class TestReviewRoundNineFindings:
         ap._no_links_out(snap)
 
     def _gate(self, monkeypatch, script, code, allowlist_changed=""):
-        monkeypatch.setattr(ap, "_git", lambda *a: allowlist_changed if "log" in a else script)
+        monkeypatch.setattr(ap, "_allowlist_moved", lambda base, head: bool(allowlist_changed))
+        monkeypatch.setattr(ap, "_git", lambda *a: script)
         ran = []
 
         def run(argv, **kw):
@@ -761,6 +762,28 @@ class TestFinalRoundFindings:
         ap.subprocess.run(["git", "rm", "-q", ".pii-allowlist"], check=True)
         head = commit("revert")
         assert not ap._git("diff", "--name-only", f"{base}...{head}").strip()
+        with pytest.raises(ValueError, match="pii-allowlist"):
+            ap._pii_gate(base, head, tmp_path)
+
+    def test_an_allowlist_on_a_merged_side_branch_is_refused(self, tmp_path, monkeypatch):
+        """Path-limited git log simplifies history: at a merge that matches its first
+        parent it never walks the side branch that added and removed an exemption."""
+        commit = self._repo(tmp_path, monkeypatch)
+        (tmp_path / "a.txt").write_text("a\n")
+        ap.subprocess.run(["git", "add", "a.txt"], check=True)
+        base = commit("base")
+        ap.subprocess.run(["git", "checkout", "-q", "-b", "side"], check=True)
+        (tmp_path / ".pii-allowlist").write_text("CAUGHT-VALUE-MARKER\n")
+        ap.subprocess.run(["git", "add", ".pii-allowlist"], check=True)
+        commit("exempt")
+        ap.subprocess.run(["git", "rm", "-q", ".pii-allowlist"], check=True)
+        commit("revert")
+        ap.subprocess.run(["git", "checkout", "-q", "-"], check=True)
+        (tmp_path / "a.txt").write_text("b\n")
+        commit("main line")
+        ap.subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "merge", "-q",
+                           "--no-ff", "--no-edit", "side"], check=True)
+        head = ap._git("rev-parse", "HEAD").strip()
         with pytest.raises(ValueError, match="pii-allowlist"):
             ap._pii_gate(base, head, tmp_path)
 
