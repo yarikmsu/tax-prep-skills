@@ -2094,3 +2094,83 @@ def test_schedule_c_requires_a_confirmed_remainder(confirmed):
         other["remaining_income_confirmed"] = confirmed
     with pytest.raises(sc.ScenarioError, match="Cannot verify"):
         sc.extract_baseline_inputs(result)
+
+
+@pytest.mark.parametrize("schedule_c", ["absent", None, [], "schedule c", 0])
+def test_a_recorded_line_3_needs_the_schedule_c_it_came_from(schedule_c):
+    # The builder writes line 3 only from schedule_c_net, which ties a
+    # Schedule C object. Without one, a stale zero line 3 matched the default
+    # profit of zero and passed as a verified break-even business.
+    result = _schedule_c_result(0, {}, 500)
+    result["schedule_1_other_income"].update(
+        remaining_income=500, schedule_1_line_3_business_income=0, total=500)
+    sc.extract_baseline_inputs(result)
+    if schedule_c == "absent":
+        del result["schedule_c"]
+    else:
+        result["schedule_c"] = schedule_c
+    with pytest.raises(sc.ScenarioError, match="Run /tax-compute before modeling this return") as raised:
+        sc.extract_baseline_inputs(result)
+    assert not any(ch.isdigit() for ch in str(raised.value).replace("Schedule 1", ""))
+
+
+def test_a_builder_produced_break_even_business_still_plans(tmp_path):
+    from tests.test_return_builder import RB, _schedule_c_workspace
+
+    ws = _schedule_c_workspace(tmp_path, net=0)
+    assert RB._main(["--workspace", str(ws)]) == 0
+    built = json.loads((ws / "result.json").read_text(encoding="utf-8"))
+    assert built["schedule_1_other_income"]["schedule_1_line_3_business_income"] == 0
+    inputs = sc.extract_baseline_inputs(built)
+    assert (inputs["self_employment_net"], inputs["other_income"]) == (0, 500)
+
+
+def _zero_worksheet_w2g_case(excluded):
+    # A reviewed gambling worksheet whose W-2G contributes nothing: every
+    # gambling total is zero, but the remainder may still hold the winnings
+    # the worksheet removed. The builder demands the exclusion all the same.
+    from agents.lib import tie_out
+    from agents.lib.tax_computations.federal.gambling_income import classify_w2g_income
+    from tests.test_return_builder import _schedule_c_lines
+    from tests.test_tie_out import _ledger, _record
+    from tests.test_w2g_intake import source
+
+    # Only withholding reaches the ledger, which refuses an empty parse.
+    raw = source(box_1=0, schedule_1_income=0, income_method="reviewed_worksheet",
+                 worksheet_id="session_alpha", worksheet_confirmed=True)
+    w2g = {**_record(doc_id="w2g", file="documents/w2g.pdf", form_type="W-2G",
+                     key_boxes=classify_w2g_income(raw)), "w2g_income": raw}
+    result = {"meta": {"tax_year": 2025}, "form_1040": {}, "schedule_c": _schedule_c_lines(40000),
+              "schedule_1_other_income": {
+                  "remaining_income": 500, "remaining_income_confirmed": True,
+                  "schedule_c_excluded_from_remaining": True, "w2g_excluded_from_remaining": excluded}}
+    return tie_out.derive_schedule1_other_workpaper(_ledger(w2g), result, {}), result
+
+
+def test_builder_zero_amount_gambling_worksheet_with_a_business_plans_once():
+    from agents.lib.tax_computations.federal.gambling_income import WORKSHEET_NOTE
+
+    with pytest.raises(ValueError, match="W-2G"):
+        _zero_worksheet_w2g_case(False)
+    sheet, result = _zero_worksheet_w2g_case(True)
+    assert sheet["source_note"] == WORKSHEET_NOTE
+    assert (sheet["gambling_winnings"], sheet["gambling_income"], sheet["gambling_business_gross"]) == (0, 0, 0)
+    result["schedule_1_other_income"] = sheet
+    result["form_1040"]["line_8_schedule1_other"] = sheet["total"]
+    inputs = sc.extract_baseline_inputs(result)
+    assert (inputs["self_employment_net"], inputs["other_income"]) == (40000, 500)
+
+
+@pytest.mark.parametrize("state", ["absent", False, None, "true"])
+def test_a_zero_amount_gambling_worksheet_still_needs_the_w2g_exclusion(state):
+    # Zero totals cannot double count by themselves, but the flag is what says
+    # the remainder no longer holds the winnings the worksheet took out.
+    sheet, result = _zero_worksheet_w2g_case(True)
+    if state == "absent":
+        del sheet["w2g_excluded_from_remaining"]
+    else:
+        sheet["w2g_excluded_from_remaining"] = state
+    result["schedule_1_other_income"] = sheet
+    result["form_1040"]["line_8_schedule1_other"] = sheet["total"]
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(result)

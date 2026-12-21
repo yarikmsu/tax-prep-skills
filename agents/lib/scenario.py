@@ -49,6 +49,7 @@ from agents.lib.tax_computations import (  # noqa: E402
     rerun_schedule_a,
 )
 from agents.lib.tax_computations.federal import salt  # noqa: E402
+from agents.lib.tax_computations.federal.gambling_income import WORKSHEET_NOTE  # noqa: E402
 from agents.lib.tax_computations.federal.schedule_c import (  # noqa: E402
     has_business_activity,
     tied_line_31,
@@ -285,9 +286,12 @@ def _verify_schedule_c_in_line_8(result: dict, se_net: float, line_8: float | No
         return round(subtotal, 2)
 
     # The builder refuses each separate component unless the remainder was
-    # confirmed without it; an older remainder may still hold it.
-    gambling_active = any(other.get(key) for key in
-                          ("gambling_winnings", "gambling_income", "gambling_business_gross"))
+    # confirmed without it; an older remainder may still hold it. A reviewed
+    # gambling worksheet counts even at zero totals: the remainder may still
+    # hold the winnings it took out. The builder marks it with WORKSHEET_NOTE.
+    gambling_active = (any(other.get(key) for key in
+                           ("gambling_winnings", "gambling_income", "gambling_business_gross"))
+                       or other.get("source_note") == WORKSHEET_NOTE)
     if ((gambling_active and other.get("w2g_excluded_from_remaining") is not True)
             or ("qtp_taxable_earnings_on_return" in other
                 and other.get("qtp_earnings_excluded_from_remaining") is not True)
@@ -367,6 +371,11 @@ def extract_baseline_inputs(result: dict) -> dict:
     # does not read every line the tie does (line 6, for one).
     records_business = (isinstance(other, dict) and not schedule1_other_is_scaffold(other)
                         and other.get("schedule_1_line_3_business_income") is not None)
+    if records_business and not isinstance(sc, dict):
+        # schedule_c_net ties a Schedule C object before line 3 is written.
+        # Without one, a stale line 3 of 0 matches the default profit below.
+        raise ScenarioError("Schedule 1 records business income but no Schedule C. "
+                            "Run /tax-compute before modeling this return.")
     if isinstance(sc, dict):
         se_net = _business_line_31(sc) if has_business_activity(sc) or records_business else _num(
             sc.get("line_31_net"), "self_employment_net")
