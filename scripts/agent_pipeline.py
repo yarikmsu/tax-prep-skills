@@ -1058,13 +1058,15 @@ def _ci_green(head: str, branch: str) -> None:
     runs = json.loads(_gh("run", "list", "--commit", head, "--event", "pull_request",
                           "--workflow", CI_WORKFLOW, "--json",
                           "status,conclusion,headSha,headBranch"))
-    if not isinstance(runs, list) or not runs:
+    if not isinstance(runs, list) or not all(isinstance(run, dict) for run in runs):
+        raise ValueError(f"cannot read the {CI_WORKFLOW} runs on {head[:12]}")
+    if any(run.get("headSha") != head for run in runs):
+        raise ValueError(f"gh listed a {CI_WORKFLOW} run that is not on {head[:12]}")
+    # Another branch at the same commit is another PR's run: it neither counts nor stops.
+    ours = [run for run in runs if run.get("headBranch") == branch]
+    if not ours:
         raise ValueError(f"no {CI_WORKFLOW} run for the PR on {head[:12]}")
-    for run in runs:
-        if (not isinstance(run, dict) or run.get("headSha") != head
-                or run.get("headBranch") != branch):
-            raise ValueError(f"gh listed a {CI_WORKFLOW} run that is not this PR's on "
-                             f"{head[:12]}")
+    for run in ours:
         if run.get("status") != "completed" or run.get("conclusion") != "success":
             raise ValueError(f"{CI_WORKFLOW} on {head[:12]} is {run.get('status')}, "
                              f"{run.get('conclusion') or 'no conclusion'}")
@@ -1179,6 +1181,31 @@ def _one_identity(base: str, head: str) -> None:
                              "repository's user.email")
 
 
+def _main_kept_up_to_date() -> None:
+    """`--match-head-commit` pins the head, not the base: a merge landing between the
+    check and this one would have GitHub squash onto a main the gate never checked.
+    Only the server closes that, so the owner's ruling (2026-12-21) makes it a
+    condition: an active ruleset nobody bypasses requires CI on main with branches up
+    to date."""
+    rules = json.loads(_gh("api", f"repos/{{owner}}/{{repo}}/rules/branches/{MERGE_TARGET}"))
+    if not isinstance(rules, list):
+        raise ValueError(f"cannot read {MERGE_TARGET}'s rules")
+    ids: set[int] = {rule["ruleset_id"] for rule in rules
+           if isinstance(rule, dict) and rule.get("type") == "required_status_checks"
+           and isinstance(rule.get("parameters"), dict)
+           and rule["parameters"].get("strict_required_status_checks_policy") is True
+           and rule["parameters"].get("required_status_checks")
+           and isinstance(rule.get("ruleset_id"), int)}
+    for ruleset_id in sorted(ids):
+        ruleset = json.loads(_gh("api", f"repos/{{owner}}/{{repo}}/rulesets/{ruleset_id}"))
+        if (isinstance(ruleset, dict) and ruleset.get("enforcement") == "active"
+                and ruleset.get("bypass_actors") == []):
+            return
+    raise ValueError(f"no active ruleset that nobody bypasses requires CI on "
+                     f"{MERGE_TARGET} with branches up to date; the owner applies the one "
+                     "AA159 step 2b's PR drafts")
+
+
 def merge_gate(number: int, base: str, *, merge: bool) -> dict:
     """Merge PR `number` onto `base` only when every machine-checkable condition in
     docs/contributing/autonomous-pipeline.md holds, on the head it checked: GitHub
@@ -1204,6 +1231,8 @@ def merge_gate(number: int, base: str, *, merge: bool) -> dict:
         _threads_resolved(number)
     with _condition("identity"):
         _one_identity(base, head)
+    with _condition("ruleset"):
+        _main_kept_up_to_date()
     verdict = {"action": "ready", "pr": number, "head": head, "tier": tier, "final": final}
     if merge:
         with _condition("merge"):

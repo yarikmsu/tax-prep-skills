@@ -94,8 +94,9 @@ condition), and merges nothing it could not check:
    no round read, so the diff that merges is not the one classified; update the
    branch first. **head:** that commit is here, fetched if it is not.
 2. **ci:** CI is green on the **exact head commit** in the PR's own run (its branch):
-   `gh run list --commit <SHA> --event pull_request --workflow CI`. At least one run,
-   and every run listed `completed` with `success`; none is a stop, never "nothing
+   `gh run list --commit <SHA> --event pull_request --workflow CI`. At least one run
+   of the PR's branch, and every such run `completed` with `success` (another branch
+   at the same commit is another PR's run, and neither counts nor stops); none is a stop, never "nothing
    pending". A manual or scheduled run on the same SHA does not scan the PR's range
    for PII.
 3. **tier:** as `tier` computes it.
@@ -119,13 +120,17 @@ condition), and merges nothing it could not check:
    (Q29), not merely some no-reply address. A commit GitHub writes
    as itself fails it, so update a branch locally, by rebase or merge. A Dependabot
    PR fails it too: supersede it with a branch of the agent's own.
+8. **ruleset:** an active ruleset that nobody bypasses requires CI on `main` with
+   branches up to date (the owner's ruling, 2026-12-21). `--match-head-commit` pins
+   the head, not the base, so without it a merge landing between the check and this
+   one would have GitHub squash onto a `main` the gate never checked. It costs no CI
+   run the gate does not already demand. Until the owner applies the ruleset the
+   AA159 step 2b PR drafts, no agent merge goes ahead.
 
 Then it runs `gh pr merge <n> --squash --match-head-commit <full SHA>` with the head it
-checked: GitHub refuses the merge if the head has moved since, and the gate starts
-again from the top on the new head. It does not pin the base: if `main` moves in the
-seconds between the check and the merge, GitHub merges onto the new tip. The
-ruleset's "branch must be up to date" policy closes that on the server, at no cost
-the gate does not already pay. `--check` runs 1-7 and merges nothing. Deleting
+checked: GitHub refuses the merge if the head has moved since, and the ruleset (8)
+refuses it if `main` has; the gate then starts again from the top. `--check` runs
+1-8 and merges nothing. Deleting
 the branch and syncing `main` stay with the loop.
 
 `review` pins the base and `HEAD` to commit ids, classifies that diff (submodules
@@ -180,9 +185,10 @@ stronger review round and a wrong tier 1 skips it.
 **One GitHub identity is a known gap.** Every commit, push and merge comes from the
 owner's account, so GitHub cannot tell the agent from the owner, and a required
 review cannot be met by the person who opened the PR. The tiers are therefore enforced
-by this loop, not by branch protection. A ruleset on `main` can still require CI,
-which stops a merge before checks pass whoever runs it; applying it is the owner's
-settings change (drafted in the AA159 step 2b PR). For the same reason `merge` catches
+by this loop, not by branch protection. A ruleset on `main` still requires CI with
+branches up to date, which stops a merge before checks pass whoever runs it;
+applying it is the owner's settings change (drafted in the AA159 step 2b PR), and
+`merge` refuses to run without it. For the same reason `merge` catches
 an honest agent's slip, not a steered one: a session running as the owner can write a
 review record, or run `gh pr merge` itself.
 

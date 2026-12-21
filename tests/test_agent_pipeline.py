@@ -1673,6 +1673,11 @@ class FakeGitHub:
         self.threads = {"data": {"repository": {"pullRequest": {"reviewThreads": {
             "nodes": [{"isResolved": True}], "pageInfo": {"hasNextPage": False}}}}}}
         self.main = main
+        self.rules = [{"type": "deletion", "ruleset_id": 24},
+                      {"type": "required_status_checks", "ruleset_id": 24, "parameters": {
+                          "strict_required_status_checks_policy": True,
+                          "required_status_checks": [{"context": "Lint and types"}]}}]
+        self.ruleset = {"id": 24, "enforcement": "active", "bypass_actors": []}
         self.merged = []
         self.refuse_merge = False
 
@@ -1687,6 +1692,10 @@ class FakeGitHub:
         if args[:2] == ("api", "graphql"):
             assert "number=7" in args
             return json.dumps(self.threads)
+        if args[:2] == ("api", "repos/{owner}/{repo}/rules/branches/main"):
+            return json.dumps(self.rules)
+        if args[:2] == ("api", "repos/{owner}/{repo}/rulesets/24"):
+            return json.dumps(self.ruleset)
         if args[:2] == ("api", "user"):
             return "1+agent\n"  # the account gh uses: NOREPLY
         if args[:2] == ("api", "repos/{owner}/{repo}/git/ref/heads/main"):
@@ -1815,6 +1824,17 @@ class TestTheMergeGate:
         code, verdict = _merge(monkeypatch, capsys, github, base)
         assert code == ap.EXIT_STOP and verdict["condition"] == "head"
 
+    def test_another_branchs_run_on_the_same_commit_is_not_this_prs(
+            self, tier_one, monkeypatch, capsys):
+        """Codex round 3: a red run of another branch at the same commit says nothing
+        about this PR, so it neither counts nor stops."""
+        _, base, head = tier_one
+        github = FakeGitHub(head, base)
+        github.runs.append({"status": "completed", "conclusion": "failure",
+                            "headSha": head, "headBranch": "another-pr"})
+        code, verdict = _merge(monkeypatch, capsys, github, base)
+        assert code == 0 and verdict["action"] == "merged"
+
     def test_a_fetch_that_does_not_bring_the_head_stops(self, tier_one, monkeypatch,
                                                          capsys):
         """The PR moved between GitHub's answer and the fetch: the commit checked
@@ -1837,6 +1857,8 @@ class TestTheMergeGate:
         [{"status": "completed", "conclusion": "success"}],
         [{"status": "completed", "conclusion": "success", "headSha": "HEAD",
           "headBranch": "another-pr"}],
+        [{"status": "completed", "conclusion": "success", "headSha": "HEAD",
+          "headBranch": None}],
         {"status": "completed"},
     ])
     def test_ci_that_is_not_green_on_the_exact_head_stops(
@@ -2017,6 +2039,54 @@ class TestMergeGateRoundOneFindings:
         code, verdict = _merge(monkeypatch, capsys,
                                FakeGitHub(head, base, body=reviewed), base)
         assert code == ap.EXIT_STOP and verdict["condition"] == "final"
+
+
+class TestMergeGateRoundThreeFindings:
+    """Codex round 3 on step 2b's own PR, and the owner's ruling on it (2026-12-21):
+    `--match-head-commit` pins the head, not the base, so only the server's
+    up-to-date policy stops GitHub squashing onto a main the gate never checked. The
+    gate requires that policy in force before it merges."""
+
+    @pytest.fixture
+    def ready(self, tmp_path, monkeypatch):
+        repo = MergeRepo(tmp_path, monkeypatch)
+        base = repo.commit("base", **{"code.py": "1\n"})
+        repo.switch("pr", new=True)
+        head = repo.commit("pr", **{"tests__test_new.py": "def test(): pass\n"})
+        return FakeGitHub(head, base), base
+
+    def _stops(self, monkeypatch, capsys, github, base, *extra):
+        code, verdict = _merge(monkeypatch, capsys, github, base, *extra)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "ruleset"
+        assert not github.merged
+
+    @pytest.mark.parametrize("change", [
+        lambda g: g.rules.pop(),
+        lambda g: g.rules[1]["parameters"].update(strict_required_status_checks_policy=False),
+        lambda g: g.rules[1]["parameters"].update(required_status_checks=[]),
+        lambda g: g.rules[1].pop("parameters"),
+        lambda g: g.rules[1].pop("ruleset_id"),
+        lambda g: g.ruleset.update(enforcement="evaluate"),
+        lambda g: g.ruleset.update(bypass_actors=[{"actor_type": "RepositoryRole"}]),
+        lambda g: g.ruleset.pop("bypass_actors"),
+        lambda g: setattr(g, "rules", {"type": "required_status_checks"}),
+    ])
+    def test_main_without_the_up_to_date_policy_in_force_stops(
+            self, ready, monkeypatch, capsys, change):
+        github, base = ready
+        change(github)
+        self._stops(monkeypatch, capsys, github, base)
+
+    def test_check_reports_it_too(self, ready, monkeypatch, capsys):
+        """"ready" must mean the merge would go ahead."""
+        github, base = ready
+        github.rules.pop()
+        self._stops(monkeypatch, capsys, github, base, "--check")
+
+    def test_the_policy_in_force_lets_the_merge_go_ahead(self, ready, monkeypatch, capsys):
+        github, base = ready
+        code, verdict = _merge(monkeypatch, capsys, github, base)
+        assert code == 0 and verdict["action"] == "merged"
 
 
 class TestTheMergeGateFinalRound:
