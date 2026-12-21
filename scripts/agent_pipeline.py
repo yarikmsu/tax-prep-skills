@@ -18,6 +18,7 @@ import argparse
 import json
 import math
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -54,10 +55,11 @@ STEPS = ("review", "implement", "fix")
 
 # Tier two is everything NOT named here: an unknown path fails closed. The rest of
 # docs/ is contract that agents follow (AGENTS.md section 9), so it is tier two.
-TIER_ONE_PREFIXES = ("docs/changelog/", "docs/roadmap/")
+# The prose is an ALLOWLIST of the names these files actually use: a denylist of
+# instruction files (AGENTS.md, CLAUDE.md, each agent's override) misses a spelling.
+TIER_ONE_PROSE = re.compile(
+    r"docs/roadmap/BACKLOG\.md|docs/changelog/(README|pre-epic|epic-[A-Z]+(-[A-Z]+)?)\.md")
 NEW_TEST_FIXTURES = "tests/fixtures/"
-# Agents load these as instructions wherever they sit, so none is prose.
-INSTRUCTION_FILES = ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md")
 
 
 @dataclass(frozen=True)
@@ -255,10 +257,8 @@ def parse_name_status(text: str) -> list[tuple[str, str]]:
 
 
 def _prose(path: str) -> bool:
-    """History or backlog prose. A nested instruction file there would steer agents."""
-    name = path.rsplit("/", 1)[-1]
-    return (path.startswith(TIER_ONE_PREFIXES) and name.endswith(".md")
-            and name not in INSTRUCTION_FILES)
+    """The backlog or a changelog file, by exact name and case."""
+    return TIER_ONE_PROSE.fullmatch(path) is not None
 
 
 def _new_test(status: str, path: str) -> bool:

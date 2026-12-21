@@ -198,6 +198,7 @@ class TestMergeTier:
     @pytest.mark.parametrize("entries", [
         [("M", "docs/roadmap/BACKLOG.md")],
         [("A", "docs/changelog/epic-AA.md"), ("M", "docs/changelog/README.md")],
+        [("M", "docs/changelog/epic-R-U.md"), ("M", "docs/changelog/pre-epic.md")],
         [("A", "tests/test_new_thing.py")],
         [("A", "tests/sub/test_deeper.py")],
         [("A", "tests/fixtures/new/case.json")],
@@ -229,6 +230,11 @@ class TestMergeTier:
         ("A", "docs/roadmap/AGENTS.md"),
         ("A", "docs/changelog/CLAUDE.md"),
         ("A", "docs/changelog/tool.py"),
+        ("A", "docs/roadmap/agents.md"),
+        ("A", "docs/changelog/AGENTS.override.md"),
+        ("A", "docs/changelog/.codex/notes.md"),
+        ("A", "docs/roadmap/PLAN.md"),
+        ("A", "docs/changelog/sub/epic-AB.md"),
         # Changing what an existing test expects can certify a bug.
         ("M", "tests/test_tie_out.py"),
         ("D", "tests/test_tie_out.py"),
@@ -248,7 +254,7 @@ class TestMergeTier:
             ("A", "tests/t.py")]
 
     def test_moving_an_engine_file_under_docs_is_tier_two(self):
-        text = "R100\tagents/lib/tie_out.py\tdocs/changelog/tie_out.md\n"
+        text = "R100\tagents/lib/tie_out.py\tdocs/changelog/epic-AB.md\n"
         tier, reasons = ap.classify(ap.parse_name_status(text))
         assert (tier, reasons) == (2, ["agents/lib/tie_out.py"])
 
