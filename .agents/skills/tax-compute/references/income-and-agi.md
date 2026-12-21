@@ -296,7 +296,10 @@ changes the tax. For a net loss, enter the signed deduction from the covered
 year's Schedule D line 21 on Form 1040 line 7. The builder verifies the
 filing-status limit and writes `schedule_d.line_21_loss` and
 `schedule_d.loss_carryforward_to_next_year`. The Capital Loss Carryover
-Worksheet uses taxable income before the line 15 floor. Run the builder
+Worksheet uses taxable income before the line 15 floor, plus the senior
+deduction inside line 13b: it is a section 151 deduction, which IRC
+§1212(b)(2)(B) adds back, so the builder reads `schedule_1a.senior.allowed`
+and refuses a positive line 13b without it. Run the builder
 again after changing income or deductions so both carryovers reconcile.
 Where the builder refuses the return as out of scope, it writes neither:
 fill `schedule_d.loss_carryforward_to_next_year` by hand from that

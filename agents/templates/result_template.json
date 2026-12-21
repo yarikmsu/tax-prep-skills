@@ -352,7 +352,7 @@
     "line_16_combined": 0,
     "line_21_loss": null,
     "loss_carryforward_to_next_year": {
-      "_comment": "The return builder derives signed Schedule D line 21 and both positive carryovers from the Capital Loss Carryover Worksheet using taxable income before the line 15 floor.",
+      "_comment": "The return builder derives signed Schedule D line 21 and both positive carryovers from the Capital Loss Carryover Worksheet using taxable income before the line 15 floor plus schedule_1a.senior.allowed, the section 151 deduction IRC 1212(b)(2)(B) adds back.",
       "short_term": 0,
       "long_term": 0
     }

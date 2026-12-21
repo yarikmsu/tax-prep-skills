@@ -1294,8 +1294,34 @@ def _check_line_7_against_schedule_d(result: dict, combined: float, status: str 
         raise Blocked("Form 1040 line 7 must equal the Schedule D gain or filing-status-limited loss")
 
 
+def _section_151_add_back(result: dict) -> float:
+    """The §151 deduction inside line 14, which §1212(b)(2)(B) adds back.
+
+    Adjusted taxable income is taxable income plus the §1211(b) amount plus
+    "the deduction allowed for such year under section 151". Since TY2025 the
+    one §151 deduction on Form 1040 is the senior deduction, §151(d)(5)(C),
+    reaching line 14 through Schedule 1-A and line 13b. Reading it as 0 when
+    it is there leaves the worksheet using too little of the loss and
+    OVER-states the carryover into next year, so a line 13b this cannot
+    split refuses instead.
+    """
+    line_13b = _maybe_num(result["form_1040"].get("line_13b_schedule_1a_deductions")) or 0.0
+    if line_13b <= 0:
+        return 0.0
+    senior = _section(_section(result, "schedule_1a"), "senior")
+    allowed = _maybe_num(senior.get("allowed"))
+    if allowed is None or allowed < 0 or allowed > line_13b:
+        raise Blocked(
+            f"Form 1040 line 13b is {line_13b:,.2f}, and the Capital Loss Carryover "
+            "Worksheet must add back the senior deduction inside it (a section 151 "
+            "deduction, IRC 1212(b)(2)(B)). Record schedule_1a.senior.allowed as an "
+            "amount from 0 to line 13b, as compute_schedule_1a returns it.")
+    return allowed
+
+
 def _loss_update(result: dict, derived: dict) -> dict:
-    """Settle the carryover using signed taxable income before the line 15 floor."""
+    """Settle the carryover from taxable income before the line 15 floor,
+    plus the senior deduction §1212(b)(2)(B) adds back."""
     from agents.lib.tax_computations import capital_loss_carryover
 
     schedule = _section(result, "schedule_d")
@@ -1306,8 +1332,11 @@ def _loss_update(result: dict, derived: dict) -> dict:
         return {}
     # Line 7 was validated against the statutory limit before building line 11.
     loss = result["form_1040"]["line_7_capital_gain"] if combined < 0 else None
-    st, lt = capital_loss_carryover(short, long, -(loss or 0),
-                                   derived["line_11_agi"] - derived["line_14_total_deductions"])
+    # A gain year deducts nothing, so only a loss year needs the add-back.
+    add_back = _section_151_add_back(result) if combined < 0 else 0.0
+    st, lt = capital_loss_carryover(
+        short, long, -(loss or 0),
+        derived["line_11_agi"] - derived["line_14_total_deductions"] + add_back)
     expected = {"short_term": st, "long_term": lt}
     if (schedule.get("line_21_loss") == loss and isinstance(carry, dict)
             and all(_maybe_num(carry.get(k)) == v and carry[k] == v for k, v in expected.items())

@@ -3088,6 +3088,77 @@ def test_a_gain_year_clears_a_stale_carryover(tmp_path, capsys):
     assert RB._main(args + ["--check"]) == 0
 
 
+def _senior_loss_ws(tmp_path, wages, senior, *, name="ws"):
+    """Nets -10,000 / 0 and line 7 -3,000 (the $3,000 limit is the same for
+    Single and MFJ); line 14 = 17,750 on line 12 + the Schedule 1-A senior
+    deduction on line 13b = 23,750 with a 6,000 senior deduction."""
+    ws = _workspace(tmp_path, {"line_7_capital_gain": -3000, "line_12_standard_deduction": 17750,
+                               "line_13b_schedule_1a_deductions": 6000},
+                    schedule_d=(-10000, 0), records=[{"wages": wages}], name=name)
+    path = ws / "result.json"
+    result = json.loads(path.read_text())
+    result["schedule_1a"] = {"senior": senior, "total": 6000}
+    path.write_text(json.dumps(result))
+    return ws
+
+
+def _senior(allowed):
+    return {"raw": 0, "allowed": allowed, "disallowed_by_cap": 0, "disallowed_by_phaseout": 0}
+
+
+def test_the_carryover_worksheet_adds_back_the_senior_deduction(tmp_path, capsys):
+    # IRC 1212(b)(2)(B): adjusted taxable income adds back the section 151
+    # deduction, and the senior deduction is 151(d)(5)(C).
+    # AGI = 20,000 - 3,000 = 17,000; line 14 = 23,750 (6,000 senior).
+    # Taxable income before the floor = 17,000 - 23,750 = -6,750.
+    # Worksheet line 1 = -6,750 + 6,000 = -750; line 2 = 3,000;
+    # line 3 = -750 + 3,000 = 2,250; line 4 = min(2,250, 3,000) = 2,250.
+    # Short-term carryover = 10,000 - 2,250 = 7,750 (10,000 without the add-back).
+    ws = _senior_loss_ws(tmp_path, 20000, _senior(6000))
+    args = ["--workspace", str(ws)]
+    assert RB._main(args) == 0, capsys.readouterr().err
+    schedule = json.loads((ws / "result.json").read_text())["schedule_d"]
+    assert schedule["line_21_loss"] == -3000
+    assert schedule["loss_carryforward_to_next_year"] == {"short_term": 7750, "long_term": 0}
+    assert RB._main(args + ["--check"]) == 0
+    # The over-stated 10,000 that line 14 alone would give is refused.
+    _edit_schedule_d(ws, loss_carryforward_to_next_year={"short_term": 10000, "long_term": 0})
+    assert RB._main(args + ["--check"]) == 2
+
+
+def test_the_senior_add_back_cannot_move_a_carryover_income_already_absorbs(tmp_path):
+    # AGI = 50,000 - 3,000 = 47,000; taxable income before the floor =
+    # 47,000 - 23,750 = 23,250, so line 4 = 3,000 with or without the
+    # 6,000 add-back: short-term carryover = 10,000 - 3,000 = 7,000.
+    ws = _senior_loss_ws(tmp_path, 50000, _senior(6000))
+    assert RB._main(["--workspace", str(ws)]) == 0
+    schedule = json.loads((ws / "result.json").read_text())["schedule_d"]
+    assert schedule["loss_carryforward_to_next_year"] == {"short_term": 7000, "long_term": 0}
+
+
+def test_a_line_13b_without_a_senior_deduction_adds_nothing_back(tmp_path):
+    # Line 13b = 6,000 of tips, senior allowed 0: worksheet line 1 = -6,750,
+    # line 3 = -6,750 + 3,000 < 0, line 4 = 0, so the whole 10,000 carries.
+    ws = _senior_loss_ws(tmp_path, 20000, _senior(0))
+    assert RB._main(["--workspace", str(ws)]) == 0
+    schedule = json.loads((ws / "result.json").read_text())["schedule_d"]
+    assert schedule["loss_carryforward_to_next_year"] == {"short_term": 10000, "long_term": 0}
+
+
+@pytest.mark.parametrize("senior", [None, {}, _senior(None), _senior("6000"), _senior(float("nan")),
+                                    _senior(-1), _senior(6000.01)])
+def test_an_unreadable_senior_deduction_refuses_the_carryover(tmp_path, capsys, senior):
+    # Reading a missing figure as 0 is the 10,000 over-stated carryover above.
+    ws = _senior_loss_ws(tmp_path, 20000, senior)
+    path = ws / "result.json"
+    result = json.loads(path.read_text())
+    if senior is None:
+        del result["schedule_1a"]
+    path.write_text(json.dumps(result))
+    assert RB._main(["--workspace", str(ws)]) == 2
+    assert "senior deduction" in capsys.readouterr().err
+
+
 def test_a_line_16_that_disagrees_with_the_nets_refuses(tmp_path, capsys):
     # Line 16 = line 7 + line 15 = 0 + 500; a recorded 9,999 is read by
     # rollover and the planners, so it is refused rather than trusted.

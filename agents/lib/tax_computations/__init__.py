@@ -1297,7 +1297,9 @@ def capital_loss_carryover(
     """Return positive (short-term, long-term) Schedule D loss carryovers.
 
     Follows the IRS Capital Loss Carryover Worksheet, lines 1–13. Its line 1
-    accepts taxable income before the Form 1040 line 15 floor.
+    accepts taxable income before the Form 1040 line 15 floor, plus any
+    section 151 deduction (the senior deduction, §151(d)(5)(C)), which
+    IRC §1212(b)(2)(B) adds back; the caller adds it.
     https://www.irs.gov/instructions/i1040sd
     """
     if not all(math.isfinite(value) for value in (
