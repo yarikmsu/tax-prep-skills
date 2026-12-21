@@ -131,9 +131,11 @@ so the cost of one step is the most the loop can overshoot by.
 
 - **Where the readings come from.** Codex records its limits in its session files under
   `$CODEX_HOME/sessions` (default `~/.codex/sessions`). Claude Code passes its limits
-  to the status-line command, which must save its input for the loop to read: add
-  `printf '%s' "$input" > ~/.claude/statusline-last.json` to that script, or point
-  `AGENT_CLAUDE_LIMITS` at the file it writes.
+  to the status-line command, which must save them for the loop to read. Save the
+  limits ALONE, owner-only: the input also names the working folder, which may be a
+  taxpayer workspace. Add `(umask 077; printf '%s' "$input" | jq -c '{rate_limits}' >
+  ~/.claude/statusline-last.json)` to that script, or point `AGENT_CLAUDE_LIMITS` at
+  a file holding the same.
 - **Freshness.** A window whose reset time has passed counts as unused, except that a
   Claude reading taken before a reset stops the loop: Claude is running, so its status
   line should have saved a newer one. A Codex reading
@@ -185,6 +187,10 @@ one run each rule out a bad choice; they do not rank close ones.
 
 ## What this does not protect
 
+- The reviewer cannot read the home folder or `/Volumes`: `review` runs Codex inside
+  a macOS sandbox profile that denies those reads, except Codex's own home, the
+  repository's `.git` and git's config. A return kept anywhere else on the disk is
+  outside that boundary. On another OS `review` stops rather than run without one.
 - The reviewer's tools are turned off by name, and only the ones Codex reports. The
   sandbox binds its shell, not an MCP server: a REPL or a Slack tool can still write.
   So `review` disables plugins and every enabled server, lists the servers again, and

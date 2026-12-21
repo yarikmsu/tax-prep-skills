@@ -405,20 +405,21 @@ class TestTheReviewSnapshot:
         real_run = ap.subprocess.run
 
         def run(argv, **kw):
-            if argv[0] != "codex":
+            if "codex" not in argv:
                 return real_run(argv, **kw)
             where = Path(kw["cwd"])
-            seen.update(where=where, code=(where / "code.py").read_text(),
+            seen.update(where=where, argv=argv, code=(where / "code.py").read_text(),
                         ignored=(where / "taxpayer_profile.json").exists())
         monkeypatch.setattr(ap.subprocess, "run", run)
         monkeypatch.setattr(ap, "read_codex", lambda *a, **k: None)
-        monkeypatch.setattr(ap, "_review_flags", lambda: ())
+        monkeypatch.setattr(ap, "_review_flags", lambda checkout: ())
         base, head = ap._pin("HEAD")
         verdict = {"kind": "codex-round", "model": "m", "effort": "e"}
         (tmp_path / "state").mkdir()
         ap._run_codex_review(base, head, verdict, tmp_path / "state")
 
         assert seen["code"] == "committed\n" and not seen["ignored"]
+        assert seen["argv"][0] == "sandbox-exec" or sys.platform != "darwin"
         assert not seen["where"].exists()
         assert str(seen["where"]) not in ap._git("worktree", "list")
 
@@ -447,23 +448,70 @@ class TestReviewRoundFiveFindings:
         ap._record_cost(log, "codex-round", old, new, since=NOW + 1)
         assert json.loads(log.read_text())["five_hour"] == 3.0
 
-    def test_every_enabled_mcp_server_is_turned_off(self, monkeypatch):
-        def servers(flags):
+    def test_every_enabled_mcp_server_is_turned_off(self, tmp_path, monkeypatch):
+        def servers(flags, cwd):
+            assert cwd == tmp_path  # listed where the review runs
             off = {f.split(".")[1] for f in flags if f.startswith("mcp_servers.")}
             return [{"name": n, "enabled": n not in off} for n in ("node_repl", "slack")]
         monkeypatch.setattr(ap, "_mcp_servers", servers)
-        flags = ap._review_flags()
+        flags = ap._review_flags(tmp_path)
         assert "plugins" in flags
         assert {"mcp_servers.node_repl.enabled=false", "mcp_servers.slack.enabled=false"} <= set(flags)
 
-    def test_a_server_that_stays_on_stops_the_review(self, monkeypatch):
+    def test_a_server_that_stays_on_stops_the_review(self, tmp_path, monkeypatch):
         monkeypatch.setattr(ap, "_mcp_servers",
-                            lambda flags: [{"name": "a.b", "enabled": True}])
+                            lambda flags, cwd: [{"name": "a.b", "enabled": True}])
         with pytest.raises(ValueError, match="a.b"):
-            ap._review_flags()
+            ap._review_flags(tmp_path)
+
+    @pytest.mark.parametrize("where", [".codex/config.toml", "docs/.codex"])
+    def test_a_commit_with_its_own_codex_config_is_not_reviewed(self, tmp_path,
+                                                                 monkeypatch, where):
+        (tmp_path / where).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / where).write_text("")
+        monkeypatch.setattr(ap, "_mcp_servers", lambda flags, cwd: [])
+        with pytest.raises(ValueError, match=".codex"):
+            ap._review_flags(tmp_path)
 
     def test_the_diff_is_classified_from_the_repository_root(self, monkeypatch):
         calls = []
         monkeypatch.setattr(ap, "_git", lambda *a: calls.append(a) or raw("M", "docs/roadmap/BACKLOG.md"))
         ap._tier("base", "head")
         assert "--no-relative" in calls[0]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the boundary is macOS sandbox-exec")
+class TestTheReadBoundary:
+    """Codex round 6: a read-only sandbox does not stop reads."""
+
+    def _run(self, profile, *argv):
+        return ap.subprocess.run(["sandbox-exec", "-p", profile, *argv],
+                                 capture_output=True, text=True)
+
+    def test_the_home_folder_is_unreadable_but_codex_and_git_are_not(self, tmp_path):
+        home = (tmp_path / "home").resolve()
+        for d in ("returns", ".codex", "repo/.git"):
+            (home / d).mkdir(parents=True)
+        (home / "returns" / "result.json").write_text("taxpayer")
+        (home / ".codex" / "auth.json").write_text("ok")
+        (home / "repo" / ".git" / "HEAD").write_text("ok")
+        profile = ap.read_boundary(home, home / ".codex", home / "repo" / ".git")
+        assert self._run(profile, "cat", str(home / "returns" / "result.json")).returncode
+        assert self._run(profile, "ls", str(home)).returncode
+        assert self._run(profile, "cat", str(home / ".codex" / "auth.json")).stdout == "ok"
+        assert self._run(profile, "cat", str(home / "repo" / ".git" / "HEAD")).stdout == "ok"
+
+    def test_an_unquotable_path_stops(self, tmp_path):
+        with pytest.raises(ValueError, match="quote"):
+            ap.read_boundary(tmp_path / 'a"b', tmp_path, tmp_path)
+
+    def test_the_review_runs_inside_the_boundary(self, monkeypatch):
+        monkeypatch.setattr(ap, "_git", lambda *a: "/x/.git\n")
+        argv = ap._sandboxed(["codex", "review"])
+        assert argv[:2] == ["sandbox-exec", "-p"] and argv[3:] == ["codex", "review"]
+        assert '(deny file-read* (subpath "' + str(Path.home().resolve()) in argv[2]
+
+    def test_another_os_stops(self, monkeypatch):
+        monkeypatch.setattr(ap.sys, "platform", "linux")
+        with pytest.raises(ValueError, match="OS"):
+            ap._sandboxed(["codex"])

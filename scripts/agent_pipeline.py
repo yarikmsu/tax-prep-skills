@@ -430,8 +430,8 @@ def _artifact(state: Path, head: str, kind: str, now: float) -> Path:
     return state / "reviews" / f"{head}-{kind}-{stamp}.txt"
 
 
-def _mcp_servers(flags: tuple[str, ...]) -> list:
-    out = subprocess.run(["codex", *flags, "mcp", "list", "--json"], check=True,
+def _mcp_servers(flags: tuple[str, ...], cwd: Path) -> list:
+    out = subprocess.run(["codex", *flags, "mcp", "list", "--json"], check=True, cwd=cwd,
                          capture_output=True, text=True, env=_reviewer_env()).stdout
     servers = json.loads(out)
     if not isinstance(servers, list):
@@ -439,18 +439,63 @@ def _mcp_servers(flags: tuple[str, ...]) -> list:
     return servers
 
 
-def _review_flags() -> tuple[str, ...]:
+def _review_flags(checkout: Path) -> tuple[str, ...]:
     """The flags, plus one that turns off each enabled MCP server. A read-only sandbox
     binds the shell, not a server: a REPL or a Slack tool can still write. Fails
-    closed: a server still enabled afterwards stops the review."""
+    closed: a server still enabled afterwards stops the review.
+
+    Listed from the checkout the review runs in, since Codex reads project config
+    from there; and a PR that brings its own .codex/ is not reviewed this way at all.
+    """
+    if next(checkout.rglob(".codex"), None) is not None:
+        raise ValueError("the reviewed commit has a .codex/ entry: its config could give "
+                         "the reviewer tools; review it by hand")
     flags = CODEX_REVIEW_FLAGS
-    for server in _mcp_servers(flags):
+    for server in _mcp_servers(flags, checkout):
         if server.get("enabled") is not False:
             flags += ("-c", f"mcp_servers.{server.get('name')}.enabled=false")
-    still = [s.get("name") for s in _mcp_servers(flags) if s.get("enabled") is not False]
+    still = [s.get("name") for s in _mcp_servers(flags, checkout)
+             if s.get("enabled") is not False]
     if still:
         raise ValueError(f"MCP servers still enabled for the reviewer: {still}")
     return flags
+
+
+# Where a return can sit on this machine: the reviewer may read neither.
+READ_DENIED = ("~", "/Volumes")
+
+
+def read_boundary(home: Path, codex_home: Path, git_dir: Path) -> str:
+    """A macOS sandbox profile that denies reads under the home folder and /Volumes,
+    except Codex's own home, the repository's .git (the snapshot's history) and git's
+    config. The snapshot sits in the system temp folder, outside both.
+
+    `-c sandbox_mode=read-only` binds writes only: without this, a diff carrying an
+    instruction could have the reviewer read a taxpayer workspace into its findings.
+    The .git folder's ancestors get metadata alone, which git needs to resolve it.
+    """
+    denied = [home if d == "~" else Path(d) for d in READ_DENIED]
+    allowed = [codex_home, git_dir, home / ".gitconfig", home / ".config" / "git"]
+    paths = [*denied, *allowed]
+    if any('"' in str(x) or "\\" in str(x) for x in paths):
+        raise ValueError("a path the sandbox profile cannot quote; review by hand")
+
+    def sub(xs):
+        return " ".join(f'(subpath "{x}")' for x in xs)
+    ancestors = " ".join(f'(literal "{a}")' for a in git_dir.parents if a != Path("/"))
+    return ("(version 1)(allow default)"
+            f"(deny file-read* {sub(denied)})"
+            f"(allow file-read* {sub(allowed)})"
+            f"(allow file-read-metadata {ancestors})")
+
+
+def _sandboxed(argv: list[str]) -> list[str]:
+    if sys.platform != "darwin":
+        raise ValueError("no read boundary for the reviewer on this OS; review by hand")
+    git_dir = Path(_git("rev-parse", "--git-common-dir").strip()).resolve()
+    profile = read_boundary(Path.home().resolve(), _codex_sessions().parent.resolve(),
+                            git_dir)
+    return ["sandbox-exec", "-p", profile, *argv]
 
 
 def _reviewer_env() -> dict:
@@ -464,14 +509,16 @@ def _run_codex_review(base: str, head: str, verdict: dict, state: Path) -> Path:
     before, start = read_codex(_codex_sessions()), time.time()
     out = _artifact(state, head[:12], verdict["kind"], start)
     out.parent.mkdir(mode=0o700, exist_ok=True)
-    with _snapshot(head) as checkout, out.open("w", encoding="utf-8") as fh, \
-            out.with_suffix(".log").open("w", encoding="utf-8") as log:
-        subprocess.run(["codex", "review", "--base", base,
-                        "-c", f"model={verdict['model']}",
-                        "-c", f"model_reasoning_effort={verdict['effort']}",
-                        *_review_flags()],
-                       cwd=checkout, stdin=subprocess.DEVNULL, stdout=fh, stderr=log,
-                       check=True, env=_reviewer_env())
+    with _snapshot(head) as checkout:
+        flags = _review_flags(checkout)
+        with out.open("w", encoding="utf-8") as fh, \
+                out.with_suffix(".log").open("w", encoding="utf-8") as log:
+            subprocess.run(_sandboxed(["codex", "review", "--base", base,
+                                       "-c", f"model={verdict['model']}",
+                                       "-c", f"model_reasoning_effort={verdict['effort']}",
+                                       *flags]),
+                           cwd=checkout, stdin=subprocess.DEVNULL, stdout=fh, stderr=log,
+                           check=True, env=_reviewer_env())
     after = read_codex(_codex_sessions(), since=start)
     _record_cost(state / "costs.jsonl", verdict["kind"], before, after, since=start)
     return out
