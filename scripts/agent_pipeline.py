@@ -956,6 +956,8 @@ COMMIT_ID = re.compile(r"[0-9a-f]{40}")
 NAMED_ID = re.compile(r"(?<![0-9a-f])[0-9a-f]{12,40}(?![0-9a-f])")
 MERGE_TARGET = "main"
 CI_WORKFLOW = "CI"
+# Runs asked for at once; a full page may hide one, so it stops.
+CI_RUN_LIMIT = 100
 NOREPLY_DOMAIN = "@users.noreply.github.com"
 THREADS_QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,"
                  "name:$name){pullRequest(number:$number){reviewThreads(first:100){"
@@ -1056,10 +1058,13 @@ def _ci_green(head: str, branch: str) -> None:
     commit does not scan the PR's range for PII, and neither does the run of another
     PR whose branch points at it. No run is a stop, never "nothing pending"."""
     runs = json.loads(_gh("run", "list", "--commit", head, "--event", "pull_request",
-                          "--workflow", CI_WORKFLOW, "--json",
-                          "status,conclusion,headSha,headBranch"))
+                          "--workflow", CI_WORKFLOW, "--limit", str(CI_RUN_LIMIT),
+                          "--json", "status,conclusion,headSha,headBranch"))
     if not isinstance(runs, list) or not all(isinstance(run, dict) for run in runs):
         raise ValueError(f"cannot read the {CI_WORKFLOW} runs on {head[:12]}")
+    if len(runs) >= CI_RUN_LIMIT:
+        raise ValueError(f"{CI_RUN_LIMIT} or more {CI_WORKFLOW} runs on {head[:12]}: the "
+                         "list may be cut off; check them by hand")
     if any(run.get("headSha") != head for run in runs):
         raise ValueError(f"gh listed a {CI_WORKFLOW} run that is not on {head[:12]}")
     # Another branch at the same commit is another PR's run: it neither counts nor stops.
@@ -1190,6 +1195,10 @@ def _main_kept_up_to_date() -> None:
     rules = json.loads(_gh("api", f"repos/{{owner}}/{{repo}}/rules/branches/{MERGE_TARGET}"))
     if not isinstance(rules, list):
         raise ValueError(f"cannot read {MERGE_TARGET}'s rules")
+    # A queue merges later, onto a main nobody checked, while `gh pr merge` succeeds.
+    if any(isinstance(rule, dict) and rule.get("type") == "merge_queue" for rule in rules):
+        raise ValueError(f"{MERGE_TARGET} merges through a queue; the gate cannot check "
+                         "what the queue merges")
     ids: set[int] = {rule["ruleset_id"] for rule in rules
            if isinstance(rule, dict) and rule.get("type") == "required_status_checks"
            and isinstance(rule.get("parameters"), dict)

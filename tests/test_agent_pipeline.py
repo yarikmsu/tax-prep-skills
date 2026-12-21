@@ -1688,6 +1688,7 @@ class FakeGitHub:
             assert args[args.index("--commit") + 1] == self.pr["headRefOid"]
             assert args[args.index("--event") + 1] == "pull_request"
             assert args[args.index("--workflow") + 1] == "CI"
+            assert args[args.index("--limit") + 1] == str(ap.CI_RUN_LIMIT)
             return json.dumps(self.runs)
         if args[:2] == ("api", "graphql"):
             assert "number=7" in args
@@ -2070,12 +2071,21 @@ class TestMergeGateRoundThreeFindings:
         lambda g: g.ruleset.update(bypass_actors=[{"actor_type": "RepositoryRole"}]),
         lambda g: g.ruleset.pop("bypass_actors"),
         lambda g: setattr(g, "rules", {"type": "required_status_checks"}),
+        lambda g: g.rules.append({"type": "merge_queue", "ruleset_id": 24}),
     ])
     def test_main_without_the_up_to_date_policy_in_force_stops(
             self, ready, monkeypatch, capsys, change):
         github, base = ready
         change(github)
         self._stops(monkeypatch, capsys, github, base)
+
+    def test_a_run_list_that_may_be_cut_off_stops(self, ready, monkeypatch, capsys):
+        """Codex round 4: `gh run list` returns 20 runs unless told otherwise; a full
+        page may hide a red run."""
+        github, base = ready
+        github.runs = github.runs * ap.CI_RUN_LIMIT
+        code, verdict = _merge(monkeypatch, capsys, github, base)
+        assert code == ap.EXIT_STOP and verdict["condition"] == "ci"
 
     def test_check_reports_it_too(self, ready, monkeypatch, capsys):
         """"ready" must mean the merge would go ahead."""

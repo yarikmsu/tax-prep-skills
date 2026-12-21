@@ -96,7 +96,8 @@ condition), and merges nothing it could not check:
 2. **ci:** CI is green on the **exact head commit** in the PR's own run (its branch):
    `gh run list --commit <SHA> --event pull_request --workflow CI`. At least one run
    of the PR's branch, and every such run `completed` with `success` (another branch
-   at the same commit is another PR's run, and neither counts nor stops); none is a stop, never "nothing
+   at the same commit is another PR's run, and neither counts nor stops; a list that
+   may be cut off stops); none is a stop, never "nothing
    pending". A manual or scheduled run on the same SHA does not scan the PR's range
    for PII.
 3. **tier:** as `tier` computes it.
@@ -125,7 +126,9 @@ condition), and merges nothing it could not check:
    the head, not the base, so without it a merge landing between the check and this
    one would have GitHub squash onto a `main` the gate never checked. It costs no CI
    run the gate does not already demand. Until the owner applies the ruleset the
-   AA159 step 2b PR drafts, no agent merge goes ahead.
+   AA159 step 2b PR drafts, no agent merge goes ahead. A merge queue on `main` stops
+   it too: `gh pr merge` would succeed on enqueueing, and the queue merges later onto
+   a `main` nobody checked.
 
 Then it runs `gh pr merge <n> --squash --match-head-commit <full SHA>` with the head it
 checked: GitHub refuses the merge if the head has moved since, and the ruleset (8)
