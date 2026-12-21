@@ -537,7 +537,8 @@ def _review_flags(checkout: Path) -> tuple[str, ...]:
     Listed from the checkout the review runs in, since Codex reads project config
     from there; and a PR that brings its own .codex/ is not reviewed this way at all.
     """
-    if next(checkout.rglob(".codex"), None) is not None:
+    # Any case: macOS volumes ignore it, so Codex would open `.CODEX` as `.codex`.
+    if next(checkout.rglob(".codex", case_sensitive=False), None) is not None:
         raise ValueError("the reviewed commit has a .codex/ entry: its config could give "
                          "the reviewer tools; review it by hand")
     flags: tuple[str, ...] = CODEX_REVIEW_FLAGS

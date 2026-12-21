@@ -1028,3 +1028,13 @@ class TestThirdFinalRoundFindings:
         ap._mark_unmeasured(tmp_path, 10.0)
         ap.main(["decide", "--step", "review"])
         assert json.loads(capsys.readouterr().out)["action"] == "claude"
+
+
+class TestPushSecurityReviewFindings:
+    """The security review of the pushed branch (2026-12-21)."""
+
+    def test_a_codex_folder_in_any_case_is_refused(self, tmp_path, monkeypatch):
+        (tmp_path / "a" / ".CoDeX").mkdir(parents=True)
+        monkeypatch.setattr(ap, "_mcp_servers", lambda *a: pytest.fail("got past it"))
+        with pytest.raises(ValueError, match="codex"):
+            ap._review_flags(tmp_path)
