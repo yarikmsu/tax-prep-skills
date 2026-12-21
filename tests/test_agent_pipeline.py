@@ -1474,6 +1474,31 @@ class TestStep2aRoundElevenFindings:
             ap._tier(base, head)
 
 
+class TestStep2aRoundTwelveFindings:
+    """Codex round 12 on step 2a's own PR (2026-12-21)."""
+
+    def test_the_base_copy_is_read_from_the_real_base(self, tmp_path, monkeypatch):
+        """The clone reads the real base; a replace ref must not make this check
+        compare against another tree."""
+        git, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        real = Path(ap.__file__).read_text(encoding="utf-8")
+        base = commit("base", **{"scripts__agent_pipeline.py": real})
+        decoy = commit("decoy", **{"scripts__agent_pipeline.py": "# another driver\n"})
+        ap.subprocess.run([*git, "replace", base, decoy], check=True)
+        REAL_RUNS_THE_BASE_COPY(base)
+
+    def test_a_shallow_merge_base_is_named_not_a_git_error(self, tmp_path, monkeypatch):
+        git, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        commit("root", **{"code.py": "0\n"})
+        ap.subprocess.run([*git, "checkout", "-qb", "side"], check=True)
+        base = commit("base", **{"code.py": "1\n"})
+        ap.subprocess.run([*git, "checkout", "-q", "main"], check=True)
+        head = commit("head", **{"code.py": "2\n"})
+        (Path.cwd() / ".git" / "shallow").write_text(f"{base}\n{head}\n")
+        with pytest.raises(ValueError, match="shallow"):
+            ap._tier(base, head)
+
+
 class TestThirdFinalRoundFindings:
     """The astra-high final round on 9bf38b68 (2026-12-21)."""
 

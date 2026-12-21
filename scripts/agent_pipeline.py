@@ -451,9 +451,10 @@ def _tier(base: str, head: str = "HEAD") -> tuple[int, list[str]]:
     """The tier of the real objects, the ones the review clone fetches and Codex
     reviews: a replace ref, a graft or a shallow boundary in this repository would
     classify another diff, and a tier-2 change could pass as tier 1."""
+    # First: in a shallow repository the diff can fail on a merge base it cut off.
+    _refuse_rewritten_history()
     raw = _git("--no-replace-objects", "diff", "--raw", "-M", "--no-abbrev", "--no-relative",
                "--ignore-submodules=none", f"{base}...{head}")
-    _refuse_rewritten_history()
     return classify(parse_raw(raw))
 
 
@@ -463,10 +464,13 @@ SELF = "scripts/agent_pipeline.py"
 def _runs_the_base_copy(base: str) -> None:
     """A PR's own copy of this script would run the gates that judge it, so `tier`
     and `review` run the BASE's copy (see Commands). This check catches an honest
-    slip only: a PR's copy can drop it, which is why the command fetches the base's."""
-    if not _git("ls-tree", "--full-tree", "--name-only", base, "--", SELF).strip():
+    slip only: a PR's copy can drop it, which is why the command fetches the base's.
+    The real base, as the review clone reads it, whatever a replace ref says."""
+    if not _git("--no-replace-objects", "ls-tree", "--full-tree", "--name-only", base,
+                "--", SELF).strip():
         return  # the base predates this script: the PR adding it runs its own
-    if Path(__file__).read_text(encoding="utf-8") != _git("show", f"{base}:{SELF}"):
+    if (Path(__file__).read_text(encoding="utf-8")
+            != _git("--no-replace-objects", "show", f"{base}:{SELF}")):
         raise ValueError("this is not the base's copy of agent_pipeline.py; run that "
                          "one, as Commands in docs/contributing/autonomous-pipeline.md says")
 

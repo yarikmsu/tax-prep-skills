@@ -289,7 +289,7 @@ base resolved to one commit and the PR's head named:
 
 ```bash
 b=$(git rev-parse --verify origin/main) && f=$(mktemp) &&
-  git show "$b:scripts/agent_pipeline.py" > "$f" &&
+  git --no-replace-objects show "$b:scripts/agent_pipeline.py" > "$f" &&
   python3 -I "$f" review --base "$b" --head "$PR_HEAD"
 ```
 
