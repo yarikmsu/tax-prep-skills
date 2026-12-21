@@ -74,7 +74,9 @@ how it is built:
 
 ## Merge conditions
 
-- CI is green on the **exact head commit**, polled by full SHA as CLAUDE.md says.
+- CI is green on the **exact head commit**, polled by full SHA as CLAUDE.md says, in
+  the PR's own run: `gh run list --commit <SHA> --event pull_request --workflow CI`.
+  A manual or scheduled run on the same SHA does not scan the PR's range for PII.
 - The review loop stopped by the rule above, and tier 2 had its final Codex round on
   a commit whose later changes touch no tier-2 path, with each of its findings fixed or
   refuted.
@@ -95,6 +97,9 @@ is off. The reviewer reads
 its working directory and a read-only sandbox does not stop reads, so it gets the
 commit's tracked files alone: no gitignored taxpayer file from the checkout, no
 uncommitted edit, nothing that changes mid-review. It never inherits `TAX_WORKSPACE`.
+Before Codex sees anything, the base commit's copy of the PII gate scans the pinned
+range (a PR cannot weaken the gate that judges it), and a snapshot holding a symlink
+that leaves it is refused: Codex reads `AGENTS.md` itself, outside its sandbox.
 A path that is or was not a plain file (a symlink, a submodule, an executable, any
 type change) is tier 2 whatever its name.
 

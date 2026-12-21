@@ -207,12 +207,24 @@ def _codex_limits(report: dict, observed_at: float) -> Reading | None:
     return Reading(five, week, observed_at) if five and week else None
 
 
+def _open_rollout(path: Path):
+    """A session file, plain or zstd-compressed as archiving leaves it. One that
+    cannot be read stops the decision: it may hold the newest reading."""
+    if path.suffix != ".zst":
+        return path.open(encoding="utf-8")
+    try:
+        from compression import zstd  # Python 3.14+
+    except ImportError as err:
+        raise ValueError(f"cannot read the archived Codex session {path.name}") from err
+    return zstd.open(path, "rt", encoding="utf-8")
+
+
 def _last_limits(path: Path) -> tuple[float, Reading | None] | None:
     """A file's last limits event: its time and reading, the reading None when the
     event is malformed; None when the file records no limits."""
     last = None
     mtime = path.stat().st_mtime
-    with path.open(encoding="utf-8") as fh:
+    with _open_rollout(path) as fh:
         for line in fh:
             if '"rate_limits"' not in line:
                 continue
@@ -237,8 +249,11 @@ def read_codex(sessions: Path, since: float = 0.0) -> Reading | None:
     lines after a newer one records its limits. A malformed latest event is no
     reading at all, never a fall back to an older one.
     """
-    files = sorted((p for p in sessions.glob("*/*/*/rollout-*.jsonl")
-                    if p.stat().st_mtime >= since), key=os.path.getmtime, reverse=True)
+    # Archiving moves a session, compressed, out of sessions/: its report still counts.
+    found = [*sessions.glob("*/*/*/rollout-*.jsonl"),
+             *(sessions.parent / "archived_sessions").glob("rollout-*.jsonl*")]
+    files = sorted((p for p in found if p.stat().st_mtime >= since),
+                   key=os.path.getmtime, reverse=True)
     best = None
     for path in files:
         if best is not None and path.stat().st_mtime < best[0]:
@@ -404,14 +419,19 @@ def _snapshot(head: str):
     this copy does not have. Nothing edited elsewhere changes it mid-review either.
     """
     path = Path(tempfile.mkdtemp(prefix="agent-review-"))
+    added = False
     try:
         # No hooks: a post-checkout hook would write untracked files into the copy.
         _git("-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", "--quiet",
              str(path), head)
+        added = True
         yield path
     finally:
-        _git("worktree", "remove", "--force", str(path))
-        shutil.rmtree(path, ignore_errors=True)
+        try:
+            if added:  # removing one never added would hide why the add failed
+                _git("worktree", "remove", "--force", str(path))
+        finally:
+            shutil.rmtree(path, ignore_errors=True)
 
 
 def _record_cost(log: Path, kind: str, before: Reading | None, after: Reading | None,
@@ -436,7 +456,7 @@ def _artifact(state: Path, head: str, kind: str, now: float) -> Path:
 
 
 def _mcp_servers(flags: tuple[str, ...], cwd: Path) -> list:
-    out = subprocess.run(["codex", *flags, "mcp", "list", "--json"], check=True, cwd=cwd,
+    out = subprocess.run([_codex_bin(), *flags, "mcp", "list", "--json"], check=True, cwd=cwd,
                          capture_output=True, text=True, env=_reviewer_env()).stdout
     servers = json.loads(out)
     if not isinstance(servers, list):
@@ -491,12 +511,29 @@ def read_allowlist(snapshot: Path, git_dir: Path, tools: list[Path]) -> tuple[st
             "-c", f"permissions.{PROFILE}.network.enabled=false")
 
 
-def _tools() -> list[Path]:
-    """Codex's binary folders, link and target, and where /usr/bin/git really lives."""
-    codex = shutil.which("codex")
-    if codex is None:
+def _codex_bin() -> str:
+    """Codex by its RESOLVED path. Its sandbox helper re-runs the path it was started
+    by, so started this way it needs one folder readable, not a launcher's too."""
+    found = shutil.which("codex")
+    if found is None:
         raise ValueError("codex is not on PATH")
-    tools = [Path(codex).parent, Path(codex).resolve().parent]
+    return str(Path(found).resolve())
+
+
+def _program_folder(path: Path) -> Path:
+    """The folder the reviewer must read to re-run Codex; refused unless it holds
+    nothing but executable files, since all of it becomes readable."""
+    folder = path.parent
+    for entry in folder.iterdir():
+        if not (entry.is_file() and os.access(entry, os.X_OK)):
+            raise ValueError(f"{folder} holds more than programs ({entry.name}); "
+                             "the reviewer would read it; review by hand")
+    return folder
+
+
+def _tools() -> list[Path]:
+    """Codex's own program folder, and where /usr/bin/git really lives."""
+    tools = [_program_folder(Path(_codex_bin()))]
     try:
         found = subprocess.run(["xcode-select", "-p"], capture_output=True, text=True)
     except OSError:
@@ -508,7 +545,7 @@ DENIED = "Operation not permitted"
 
 
 def _in_sandbox(flags: tuple[str, ...], snapshot: Path, *argv: str):
-    return subprocess.run(["codex", *flags, "sandbox", *argv], cwd=snapshot,
+    return subprocess.run([_codex_bin(), *flags, "sandbox", *argv], cwd=snapshot,
                           capture_output=True, text=True, env=_reviewer_env())
 
 
@@ -526,7 +563,7 @@ def _boundary(snapshot: Path) -> tuple[str, ...]:
                          "review by hand")
     git_dir = Path(_git("rev-parse", "--git-common-dir").strip()).resolve()
     flags = read_allowlist(snapshot.resolve(), git_dir, _tools())
-    started = subprocess.run(["codex", *flags, "debug", "prompt-input"], cwd=snapshot,
+    started = subprocess.run([_codex_bin(), *flags, "debug", "prompt-input"], cwd=snapshot,
                              capture_output=True, text=True, env=_reviewer_env())
     if started.returncode != 0:
         raise ValueError("Codex cannot start under the read allowlist: "
@@ -555,10 +592,38 @@ def _reviewer_env() -> dict:
     return {**env, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
+def _pii_gate(base: str, head: str, checkout: Path) -> None:
+    """The PII gate over the pinned range, before Codex sends any of it to a vendor
+    model: an open PR another agent prepared may not have passed it yet. The BASE's
+    copy of the scanner runs, so a PR cannot weaken the gate that judges it. Its
+    output is not repeated: it can quote what it caught."""
+    script = _git("show", f"{base}:scripts/pre-commit-pii-scan.sh")
+    if not script.strip():
+        raise ValueError("the base has no PII gate to run; review by hand")
+    with tempfile.TemporaryDirectory(prefix="agent-pii-") as tmp:
+        gate = Path(tmp) / "pii-scan.sh"
+        gate.write_text(script, encoding="utf-8")
+        scanned = subprocess.run(["bash", str(gate), f"{base}...{head}"], cwd=checkout,
+                                 capture_output=True, text=True)
+    if scanned.returncode != 0:
+        raise ValueError("the PII gate refused the range; run "
+                         "scripts/pre-commit-pii-scan.sh on it to see why")
+
+
+def _no_links_out(checkout: Path) -> None:
+    """No symlink in the snapshot may leave it. Codex reads AGENTS.md and the other
+    instruction files itself, outside the command sandbox, and would follow one."""
+    root = checkout.resolve()
+    for path in checkout.rglob("*"):
+        if path.is_symlink() and not path.resolve().is_relative_to(root):
+            raise ValueError(f"{path.relative_to(checkout)} links outside the snapshot; "
+                             "review by hand")
+
+
 def _review_argv(base: str, verdict: dict, flags: tuple[str, ...]) -> list[str]:
     """`review_model` too: a configured one would otherwise win over `model`."""
     model = verdict["model"]
-    return ["codex", "review", "--base", base, "-c", f"model={model}",
+    return [_codex_bin(), "review", "--base", base, "-c", f"model={model}",
             "-c", f"review_model={model}",
             "-c", f"model_reasoning_effort={verdict['effort']}", *flags]
 
@@ -570,6 +635,8 @@ def _run_codex_review(base: str, head: str, verdict: dict, state: Path) -> Path:
     out = _artifact(state, head[:12], verdict["kind"], start)
     out.parent.mkdir(mode=0o700, exist_ok=True)
     with _snapshot(head) as checkout:
+        _pii_gate(base, head, checkout)
+        _no_links_out(checkout)
         flags = _review_flags(checkout) + _boundary(checkout)
         with out.open("w", encoding="utf-8") as fh, \
                 out.with_suffix(".log").open("w", encoding="utf-8") as log:
@@ -619,15 +686,15 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _dispatch(args: argparse.Namespace) -> int:
+    if args.cmd == "tier":  # git alone: a broken usage log must not block it
+        tier, reasons = _tier(args.base)
+        print(json.dumps({"tier": tier, "tier_two_paths": reasons}))
+        return 0
     now = time.time()
     codex, claude = _readings()
     if args.cmd == "budget":
         print(json.dumps({"caps": {"five_hour": CAP_FIVE_HOUR, "week": CAP_WEEK},
                           "codex": _show(codex, now), "claude": _show(claude, now)}))
-        return 0
-    if args.cmd == "tier":
-        tier, reasons = _tier(args.base)
-        print(json.dumps({"tier": tier, "tier_two_paths": reasons}))
         return 0
     state = _state_dir()
     costs = load_costs(state / "costs.jsonl")

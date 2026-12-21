@@ -408,16 +408,20 @@ class TestTheReviewSnapshot:
         real_run = ap.subprocess.run
 
         def run(argv, **kw):
-            if "codex" not in argv:
+            if argv[0] != "codex":
                 return real_run(argv, **kw)
             where = Path(kw["cwd"])
+            order.append("codex")
             seen.update(where=where, argv=argv, code=(where / "code.py").read_text(),
                         hooked=(where / "from-hook.txt").exists(),
                         ignored=(where / "taxpayer_profile.json").exists())
         monkeypatch.setattr(ap.subprocess, "run", run)
         monkeypatch.setattr(ap, "read_codex", lambda *a, **k: None)
+        monkeypatch.setattr(ap, "_codex_bin", lambda: "codex")
         monkeypatch.setattr(ap, "_review_flags", lambda checkout: ())
         monkeypatch.setattr(ap, "_boundary", lambda checkout: ("--boundary",))
+        order = []
+        monkeypatch.setattr(ap, "_pii_gate", lambda *a: order.append("pii gate"))
         base, head = ap._pin("HEAD")
         verdict = {"kind": "codex-round", "model": "m", "effort": "e"}
         (tmp_path / "state").mkdir()
@@ -425,6 +429,7 @@ class TestTheReviewSnapshot:
 
         assert seen["code"] == "committed\n" and not seen["ignored"] and not seen["hooked"]
         assert "--boundary" in seen["argv"]
+        assert order == ["pii gate", "codex"]
         assert not seen["where"].exists()
         assert str(seen["where"]) not in ap._git("worktree", "list")
 
@@ -559,7 +564,7 @@ class TestTheReadAllowlist:
         snap.mkdir()
         (snap / "AGENTS.md").write_text("# rules\n")
         flags = ap.read_allowlist(snap.resolve(), (tmp_path / "git").resolve(), ap._tools())
-        seen = ap.subprocess.run(["codex", *flags, "debug", "prompt-input"], cwd=snap,
+        seen = ap.subprocess.run([ap._codex_bin(), *flags, "debug", "prompt-input"], cwd=snap,
                                  capture_output=True, text=True, env=ap._reviewer_env())
         assert seen.returncode == 0, seen.stderr[-300:]
 
@@ -581,7 +586,7 @@ class TestTheReadAllowlist:
         flags = ap.read_allowlist(snap.resolve(), (tmp_path / "git").resolve(), ap._tools())
         secret = tmp_path / "elsewhere.txt"
         secret.write_text("taxpayer")
-        seen = ap.subprocess.run(["codex", *flags, "sandbox", "cat", str(secret)],
+        seen = ap.subprocess.run([ap._codex_bin(), *flags, "sandbox", "cat", str(secret)],
                                  cwd=snap, capture_output=True, text=True)
         assert seen.returncode != 0 and "taxpayer" not in seen.stdout
 
@@ -609,3 +614,105 @@ class TestReviewRoundEightFindings:
                   "secondary": {"used_percent": 1, "window_minutes": 10080,
                                 "resets_at": MUCH_LATER}}
         assert ap._codex_limits(report, NOW) is None
+
+
+class TestReviewRoundNineFindings:
+    """Codex round 9 on this module's own PR (2026-12-20)."""
+
+    def test_a_link_out_of_the_snapshot_stops(self, tmp_path):
+        snap = tmp_path / "snap"
+        snap.mkdir()
+        (tmp_path / "return.json").write_text("{}")
+        (snap / "AGENTS.md").symlink_to(tmp_path / "return.json")
+        with pytest.raises(ValueError, match="AGENTS.md links outside"):
+            ap._no_links_out(snap)
+
+    def test_a_link_inside_the_snapshot_is_fine(self, tmp_path):
+        snap = tmp_path / "snap"
+        (snap / "skills" / "a").mkdir(parents=True)
+        (snap / ".claude").mkdir()
+        (snap / ".claude" / "a").symlink_to("../skills/a")  # how .claude/skills links
+        ap._no_links_out(snap)
+
+    def _gate(self, monkeypatch, script, code):
+        monkeypatch.setattr(ap, "_git", lambda *a: script)
+        ran = []
+
+        def run(argv, **kw):
+            ran.append(Path(argv[1]).read_text())
+            return ap.subprocess.CompletedProcess(argv, code, "CAUGHT-VALUE-MARKER", "")
+        monkeypatch.setattr(ap.subprocess, "run", run)
+        return ran
+
+    def test_the_bases_scanner_judges_the_range(self, tmp_path, monkeypatch):
+        ran = self._gate(monkeypatch, "#!/bin/bash\necho base gate\n", 0)
+        ap._pii_gate("b", "h", tmp_path)
+        assert ran == ["#!/bin/bash\necho base gate\n"]
+
+    def test_a_refusal_stops_without_repeating_what_it_caught(self, tmp_path, monkeypatch):
+        self._gate(monkeypatch, "#!/bin/bash\n", 1)
+        with pytest.raises(ValueError, match="refused") as err:
+            ap._pii_gate("b", "h", tmp_path)
+        assert "CAUGHT-VALUE-MARKER" not in str(err.value)
+
+    def test_an_empty_scanner_is_no_gate(self, tmp_path, monkeypatch):
+        self._gate(monkeypatch, "  \n", 0)
+        with pytest.raises(ValueError, match="no PII gate"):
+            ap._pii_gate("b", "h", tmp_path)
+
+    @pytest.mark.skipif(sys.version_info < (3, 14), reason="compression.zstd is 3.14+")
+    def test_an_archived_session_still_counts(self, tmp_path):
+        from compression import zstd
+        sessions = tmp_path / "sessions"
+        _rollout(sessions / "2026" / "12" / "20" / "rollout-a.jsonl", _limits(10, 20),
+                 mtime=NOW - 100)
+        archived = tmp_path / "archived_sessions" / "rollout-b.jsonl.zst"
+        archived.parent.mkdir()
+        with zstd.open(archived, "wt", encoding="utf-8") as fh:
+            fh.write(json.dumps(_limits(85, 30)) + "\n")
+        os.utime(archived, (NOW, NOW))
+        assert ap.read_codex(sessions).five_hour.used == 85
+
+    def test_an_unreadable_archive_stops(self, tmp_path, monkeypatch):
+        archived = tmp_path / "archived_sessions" / "rollout-b.jsonl.zst"
+        archived.parent.mkdir()
+        archived.write_bytes(b"x")
+        monkeypatch.setitem(sys.modules, "compression", None)
+        with pytest.raises(ValueError, match="archived"):
+            ap.read_codex(tmp_path / "sessions")
+
+
+class TestReviewRoundTenFindings:
+    """Codex round 10 on this module's own PR (2026-12-20)."""
+
+    def test_a_program_folder_with_data_in_it_is_refused(self, tmp_path):
+        prog = tmp_path / "codex"
+        prog.write_text("")
+        prog.chmod(0o755)
+        assert ap._program_folder(prog) == tmp_path
+        (tmp_path / "result.json").write_text("{}")
+        with pytest.raises(ValueError, match="result.json"):
+            ap._program_folder(prog)
+
+    def test_tier_needs_no_usage_reading(self, monkeypatch, capsys):
+        def broken():
+            raise ValueError("unreadable usage log")
+        monkeypatch.setattr(ap, "_readings", broken)
+        monkeypatch.setattr(ap, "_tier", lambda base: (1, []))
+        assert ap.main(["tier", "--base", "main"]) == 0
+        assert json.loads(capsys.readouterr().out)["tier"] == 1
+
+    def test_a_failed_add_keeps_its_own_error_and_its_folder_goes(self, monkeypatch):
+        calls, made = [], []
+
+        def git(*args):
+            calls.append(args)
+            if "add" in args:
+                made.append(Path(args[-2]))
+                raise ap.subprocess.CalledProcessError(128, "git worktree add")
+        monkeypatch.setattr(ap, "_git", git)
+        with pytest.raises(ap.subprocess.CalledProcessError, match="add"):
+            with ap._snapshot("abc"):
+                pass
+        assert not any("remove" in c for c in calls)
+        assert not made[0].exists()
