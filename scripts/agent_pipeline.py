@@ -430,13 +430,14 @@ def _readings() -> tuple[Reading | None, Reading | None]:
 
 def _tier(base: str, head: str = "HEAD") -> tuple[int, list[str]]:
     """The tier of the real objects, the ones the review clone fetches and Codex
-    reviews: a replace ref or a graft in this repository would classify another
-    diff, and a tier-2 change could pass as tier 1."""
+    reviews: a replace ref, a graft or a shallow boundary in this repository would
+    classify another diff, and a tier-2 change could pass as tier 1."""
     raw = _git("--no-replace-objects", "diff", "--raw", "-M", "--no-abbrev", "--no-relative",
                "--ignore-submodules=none", f"{base}...{head}")
-    if Path(_git("rev-parse", "--git-path", "info/grafts").strip()).exists():
-        raise ValueError("this repository has grafts, which rewrite its history; "
-                         "review by hand")
+    for name, what in (("info/grafts", "grafts"), ("shallow", "a shallow boundary")):
+        if Path(_git("rev-parse", "--git-path", name).strip()).exists():
+            raise ValueError(f"this repository's history is rewritten by {what}; "
+                             "review by hand")
     return classify(parse_raw(raw))
 
 

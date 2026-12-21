@@ -1307,6 +1307,15 @@ class TestStep2aRoundFiveFindings:
         with pytest.raises(ValueError, match="grafts"):
             ap._tier(base, head)
 
+    def test_a_shallow_repository_is_not_classified(self, tmp_path, monkeypatch):
+        """A shallow boundary cuts history as a graft does (security review)."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"docs__roadmap__BACKLOG.md": "1\n"})
+        head = commit("head", **{"docs__roadmap__BACKLOG.md": "2\n"})
+        (Path.cwd() / ".git" / "shallow").write_text(f"{base}\n")
+        with pytest.raises(ValueError, match="shallow"):
+            ap._tier(base, head)
+
 
 class TestThirdFinalRoundFindings:
     """The astra-high final round on 9bf38b68 (2026-12-21)."""
