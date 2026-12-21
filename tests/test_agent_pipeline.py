@@ -367,3 +367,49 @@ class TestReviewRoundTwoFindings:
         assert ap.main(["review", "--base", "main"]) == 2
         assert "uncommitted" in json.loads(capsys.readouterr().out)["reason"]
         assert not ran
+
+
+class TestReviewRoundThreeFindings:
+    """Codex round 3 on this module's own PR (2026-12-20)."""
+
+    def test_a_claude_reading_from_before_a_reset_stops(self):
+        # Observed at NOW, the 5-hour window reset an hour later, and it is now
+        # two hours on: the status line stopped saving, and 0% would be a guess.
+        stale = reading(five=89.0, five_reset=NOW + 3600)
+        verdict = ap.decide("fix", 2, False, reading(), stale, ap.DEFAULT_COSTS, NOW + 7200)
+        assert verdict["action"] == "stop" and "reset" in verdict["reason"]
+
+    def test_a_codex_reading_from_before_a_reset_still_counts_as_unused(self):
+        stale = reading(five=89.0, five_reset=NOW + 3600)
+        fresh = ap.Reading(ap.Window(0.0, NOW + 9000), ap.Window(0.0, MUCH_LATER), NOW + 7200)
+        verdict = ap.decide("review", 2, False, stale, fresh, ap.DEFAULT_COSTS, NOW + 7200)
+        assert verdict["action"] == "codex"
+
+    @pytest.mark.parametrize("line", [
+        raw("D", "docs/changelog/epic-AB.md", old_mode="120000", mode="000000"),
+        raw("M", "docs/roadmap/BACKLOG.md", old_mode="100755", mode="100644"),
+        raw("R100", "docs/changelog/epic-AB.md", "docs/changelog/epic-AC.md",
+            old_mode="120000", mode="100644"),
+    ])
+    def test_the_old_mode_counts_too(self, line):
+        assert ap.classify(ap.parse_raw(line))[0] == 2
+
+    def test_the_reviewer_does_not_inherit_the_taxpayer_workspace(self, monkeypatch):
+        monkeypatch.setenv("TAX_WORKSPACE", "/somewhere/private")
+        monkeypatch.setenv("HOME", "/home/x")
+        env = ap._reviewer_env()
+        assert "TAX_WORKSPACE" not in env and env["HOME"] == "/home/x"
+
+    def test_a_head_that_moves_during_the_review_is_refused(self, tmp_path, monkeypatch):
+        heads = iter(["a" * 40, "b" * 40])
+
+        def git(*args):
+            if args[:2] == ("rev-parse", "HEAD"):
+                return next(heads) + "\n"
+            return "c" * 40 + "\n" if args[0] == "rev-parse" else ""
+        monkeypatch.setattr(ap, "_git", git)
+        monkeypatch.setattr(ap, "read_codex", lambda *a, **k: None)
+        monkeypatch.setattr(ap.subprocess, "run", lambda *a, **k: None)
+        verdict = {"kind": "codex-round", "model": "m", "effort": "e"}
+        with pytest.raises(ValueError, match="moved"):
+            ap._run_codex_review("origin/main", verdict, tmp_path)

@@ -85,8 +85,10 @@ above were verified on. GitHub refuses the merge if the head has moved since; ch
 the new head from the top. Then delete the branch and sync `main`.
 
 `review` refuses a checkout with uncommitted changes to tracked files: Codex diffs the
-working tree, while the findings file names `HEAD`. A path that is not a plain file
-(a symlink, a submodule, an executable, any type change) is tier 2 whatever its name.
+working tree, while the findings file names `HEAD`. A path that is or was not a plain
+file (a symlink, a submodule, an executable, any type change) is tier 2 whatever its
+name. The base is pinned to a commit before the review starts, and a `HEAD` that moves
+during it voids the round. The reviewer never inherits `TAX_WORKSPACE`.
 
 ## Merge tiers
 
@@ -127,7 +129,9 @@ so the cost of one step is the most the loop can overshoot by.
   to the status-line command, which must save its input for the loop to read: add
   `printf '%s' "$input" > ~/.claude/statusline-last.json` to that script, or point
   `AGENT_CLAUDE_LIMITS` at the file it writes.
-- **Freshness.** A window whose reset time has passed counts as unused. A Codex reading
+- **Freshness.** A window whose reset time has passed counts as unused, except that a
+  Claude reading taken before a reset stops the loop: Claude is running, so its status
+  line should have saved a newer one. A Codex reading
   is only as fresh as the last Codex run on this machine, so use on another machine is
   invisible until the next run here. That is why a step's cost is the margin and the
   caps are not raised.

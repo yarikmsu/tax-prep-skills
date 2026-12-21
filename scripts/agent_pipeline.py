@@ -83,6 +83,11 @@ def _effective(window: Window, now: float) -> float:
     return 0.0 if window.resets_at <= now else window.used
 
 
+def _predates_reset(r: Reading, now: float) -> bool:
+    """A window reset between the reading and now."""
+    return any(r.observed_at < w.resets_at <= now for w in (r.five_hour, r.week))
+
+
 def affordable(r: Reading, cost: Cost, now: float) -> bool:
     return (_effective(r.five_hour, now) + cost.five_hour <= CAP_FIVE_HOUR
             and _effective(r.week, now) + cost.week <= CAP_WEEK)
@@ -106,6 +111,11 @@ def decide(step: str, tier: int, final: bool, codex: Reading | None,
     if claude is None:
         # The orchestrator IS a Claude session: unknown usage could spend the reserve.
         return {"action": "stop", "reason": "no Claude usage reading"}
+    if _predates_reset(claude, now):
+        # Claude is running, so its status line should have saved a newer one: the
+        # reading is stale, and "unused since the reset" would be a guess.
+        return {"action": "stop", "reason": "the Claude reading predates a window "
+                "reset; check the status line still saves its input"}
     if step != "review":
         return _claude_or_wait(claude, costs["claude-step"], now)
     if tier == 2 and final:
@@ -266,16 +276,16 @@ def load_costs(log: Path) -> dict:
     return costs
 
 
-REGULAR_FILE = "100644"
+REGULAR_FILE, ABSENT = "100644", "000000"
 
 
 def parse_raw(text: str) -> list[tuple[str, str]]:
     """`git diff --raw -M --no-abbrev` lines as (status, path).
 
     A rename is the old path's removal plus the new path: judged by the new path
-    alone, moving an engine file under docs/ would read as prose. A path whose new
-    side is not a plain file (a symlink, a submodule, an executable) is reported as
-    a type change, "T", whatever its name says.
+    alone, moving an engine file under docs/ would read as prose. A line where
+    either side is not a plain file (a symlink, a submodule, an executable) is
+    reported as a type change, "T", so the line is tier two whatever its names.
     """
     entries = []
     for line in text.splitlines():
@@ -283,10 +293,10 @@ def parse_raw(text: str) -> list[tuple[str, str]]:
         fields, names = meta.lstrip(":").split(), paths.split("\t")
         if len(fields) < 5 or not names[0]:
             continue
-        new_mode, status = fields[1], fields[4]
+        old_mode, new_mode, status = fields[0], fields[1], fields[4]
         if status.startswith("R") and len(names) == 2:
             entries.append(("D", names[0]))
-        if not status.startswith("D") and new_mode != REGULAR_FILE:
+        if {old_mode, new_mode} - {REGULAR_FILE, ABSENT}:
             status = "T"
         entries.append((status, names[-1]))
     return entries
@@ -393,11 +403,21 @@ def _artifact(state: Path, head: str, kind: str, now: float) -> Path:
     return state / "reviews" / f"{head}-{kind}-{stamp}.txt"
 
 
+def _reviewer_env() -> dict:
+    """The reviewer's environment, without the path to a taxpayer workspace."""
+    return {k: v for k, v in os.environ.items() if k != "TAX_WORKSPACE"}
+
+
 def _run_codex_review(base: str, verdict: dict, state: Path) -> Path:
-    """Findings (stdout) to the .txt the session reads; the transcript to a .log."""
-    head = _git("rev-parse", "--short=12", "HEAD").strip()
+    """Findings (stdout) to the .txt the session reads; the transcript to a .log.
+
+    The base is pinned to a commit first, and HEAD is checked afterwards, so the
+    findings file names the diff that was actually reviewed.
+    """
+    head = _git("rev-parse", "HEAD").strip()
+    base = _git("rev-parse", "--verify", f"{base}^{{commit}}").strip()
     before, start = read_codex(_codex_sessions()), time.time()
-    out = _artifact(state, head, verdict["kind"], start)
+    out = _artifact(state, head[:12], verdict["kind"], start)
     out.parent.mkdir(mode=0o700, exist_ok=True)
     with out.open("w", encoding="utf-8") as fh, \
             out.with_suffix(".log").open("w", encoding="utf-8") as log:
@@ -405,7 +425,10 @@ def _run_codex_review(base: str, verdict: dict, state: Path) -> Path:
                         "-c", f"model={verdict['model']}",
                         "-c", f"model_reasoning_effort={verdict['effort']}",
                         *CODEX_REVIEW_FLAGS],
-                       stdin=subprocess.DEVNULL, stdout=fh, stderr=log, check=True)
+                       stdin=subprocess.DEVNULL, stdout=fh, stderr=log, check=True,
+                       env=_reviewer_env())
+    if _git("rev-parse", "HEAD").strip() != head:
+        raise ValueError(f"HEAD moved during the review; {out.name} does not describe it")
     after = read_codex(_codex_sessions(), since=start)
     _record_cost(state / "costs.jsonl", verdict["kind"], before, after)
     return out
