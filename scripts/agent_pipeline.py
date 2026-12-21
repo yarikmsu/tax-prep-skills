@@ -435,7 +435,8 @@ def _tier(base: str, head: str = "HEAD") -> tuple[int, list[str]]:
     raw = _git("--no-replace-objects", "diff", "--raw", "-M", "--no-abbrev", "--no-relative",
                "--ignore-submodules=none", f"{base}...{head}")
     for name, what in (("info/grafts", "grafts"), ("shallow", "a shallow boundary")):
-        if Path(_git("rev-parse", "--git-path", name).strip()).exists():
+        # A regular file: GIT_GRAFT_FILE=/dev/null is grafts turned off.
+        if Path(_git("rev-parse", "--git-path", name).strip()).is_file():
             raise ValueError(f"this repository's history is rewritten by {what}; "
                              "review by hand")
     return classify(parse_raw(raw))
@@ -528,8 +529,14 @@ def _snapshot(base: str, head: str):
         _clone_git(path, "init", "-q", "--template=", f"--object-format={form}")
         # No hooks: a post-checkout hook would write untracked files into the copy.
         _clone_git(path, "config", "core.hooksPath", "/dev/null")
-        _clone_git(path, "fetch", "-q", "--no-tags", "--no-write-fetch-head",
-                   str(source), base, head)
+        try:
+            _clone_git(path, "fetch", "-q", "--no-tags", "--no-write-fetch-head",
+                       str(source), base, head)
+        except subprocess.CalledProcessError as err:
+            raise ValueError(
+                "cannot copy the pinned commits into the review clone (fetched? a "
+                "partial clone cannot serve its history; use a complete clone): "
+                + (err.stderr or "").strip()[-300:]) from None
         _clone_git(path, "checkout", "-q", "--detach", head)
         # Links are checked on the FULL tree: a Claude reviewer reads the PR outside
         # this copy and would meet a link under .agents/ that the sparse one hides.
@@ -790,18 +797,20 @@ def _reviewer_env() -> dict:
     return {**env, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
-def _allowlist_blob(rev: str) -> str:
-    return _git("ls-tree", "--full-tree", rev, "--", ".pii-allowlist").strip()
+def _allowlist_blob(rev: str, repo: Path) -> str:
+    return _clone_git(repo, "ls-tree", "--full-tree", rev, "--", ".pii-allowlist").strip()
 
 
-def _allowlist_moved(base: str, head: str) -> bool:
+def _allowlist_moved(base: str, head: str, repo: Path) -> bool:
     """Any commit in the range whose .pii-allowlist differs from the base's. Every
     commit, not the net diff (an exemption added and later removed nets to nothing,
     and the first commit is still scanned with it), and not a path-limited log,
-    which at a merge skips a side branch the merge result matches."""
-    at_base = _allowlist_blob(base)
-    return any(_allowlist_blob(rev) != at_base
-               for rev in _git("rev-list", f"{base}..{head}").split())
+    which at a merge skips a side branch the merge result matches. Read in the
+    review clone, the history the scanner and the reviewer read: a replace ref in
+    the source could hide a change there."""
+    at_base = _allowlist_blob(base, repo)
+    return any(_allowlist_blob(rev, repo) != at_base
+               for rev in _clone_git(repo, "rev-list", f"{base}..{head}").split())
 
 
 def _pii_gate(base: str, head: str, checkout: Path) -> None:
@@ -811,9 +820,9 @@ def _pii_gate(base: str, head: str, checkout: Path) -> None:
     output is not repeated: it can quote what it caught."""
     # The scanner reads .pii-allowlist from each scanned commit, so a PR could
     # exempt the very value it adds: one that touches it is reviewed by a human.
-    if _allowlist_moved(base, head):
+    if _allowlist_moved(base, head, checkout):
         raise ValueError("the range changes .pii-allowlist; review by hand")
-    script = _git("show", f"{base}:scripts/pre-commit-pii-scan.sh")
+    script = _clone_git(checkout, "show", f"{base}:scripts/pre-commit-pii-scan.sh")
     if not script.strip():
         raise ValueError("the base has no PII gate to run; review by hand")
     with tempfile.TemporaryDirectory(prefix="agent-pii-") as tmp:

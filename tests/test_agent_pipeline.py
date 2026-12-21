@@ -549,7 +549,7 @@ class TestTheReviewClone:
             made.append(Path(real_mkdtemp(**kw)))
             return str(made[-1])
         monkeypatch.setattr(ap.tempfile, "mkdtemp", mkdtemp)
-        with pytest.raises(ap.subprocess.CalledProcessError):
+        with pytest.raises(ValueError, match="cannot copy"):
             with ap._snapshot(base, "f" * 40):
                 pass
         assert made and not made[0].exists()
@@ -776,8 +776,9 @@ class TestReviewRoundNineFindings:
         ap._no_links_out(snap)
 
     def _gate(self, monkeypatch, script, code, allowlist_changed=""):
-        monkeypatch.setattr(ap, "_allowlist_moved", lambda base, head: bool(allowlist_changed))
-        monkeypatch.setattr(ap, "_git", lambda *a: script)
+        monkeypatch.setattr(ap, "_allowlist_moved",
+                            lambda base, head, repo: bool(allowlist_changed))
+        monkeypatch.setattr(ap, "_clone_git", lambda repo, *a: script)
         ran = []
 
         def run(argv, **kw):
@@ -1315,6 +1316,40 @@ class TestStep2aRoundFiveFindings:
         (Path.cwd() / ".git" / "shallow").write_text(f"{base}\n")
         with pytest.raises(ValueError, match="shallow"):
             ap._tier(base, head)
+
+
+class TestStep2aRoundSixFindings:
+    """Codex round 6 on step 2a's own PR (2026-12-21)."""
+
+    def test_the_allowlist_is_checked_on_the_objects_the_scanner_reads(self, tmp_path,
+                                                                        monkeypatch):
+        """A replace ref in the source could hide a .pii-allowlist change from a check
+        run there, while the scanner in the clone honors the exemption."""
+        git, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        ap.subprocess.run([*git, "checkout", "-qb", "decoy"], check=True)
+        decoy = commit("decoy", **{"code.py": "2\n"})
+        ap.subprocess.run([*git, "checkout", "-q", "main"], check=True)
+        head = commit("head", **{".pii-allowlist": "000-00-0000\n"})
+        ap.subprocess.run([*git, "replace", head, decoy], check=True)
+        with ap._snapshot(base, head) as clone:
+            with pytest.raises(ValueError, match="pii-allowlist"):
+                ap._pii_gate(base, head, clone)
+
+    def test_grafts_turned_off_are_no_grafts(self, tmp_path, monkeypatch):
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"docs__roadmap__BACKLOG.md": "1\n"})
+        head = commit("head", **{"docs__roadmap__BACKLOG.md": "2\n"})
+        monkeypatch.setenv("GIT_GRAFT_FILE", "/dev/null")
+        assert ap._tier(base, head)[0] == 1
+
+    def test_a_fetch_that_fails_says_what_to_do(self, tmp_path, monkeypatch):
+        """A blobless source cannot serve the history the fetch needs."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        with pytest.raises(ValueError, match="complete clone"):
+            with ap._snapshot(base, "f" * 40):
+                pass
 
 
 class TestThirdFinalRoundFindings:
