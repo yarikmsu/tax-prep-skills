@@ -1200,6 +1200,19 @@ def test_the_ladder_refuses_a_capped_charitable_deduction():
                         step=10000, name="roth-ladder", today=TODAY)
 
 
+def test_a_zero_only_ladder_does_not_move_a_capped_charitable_deduction():
+    """Rung AGIs are cent-rounded, so the baseline they are measured from must
+    be too: gross 201,000.01 less adjustments 70.65 is 200,929.36000000002
+    unrounded, and that residue read as an AGI move at a $0 conversion."""
+    result = _load("result.json")
+    result["schedule_c"] = {"line_31_net": 1000.01}
+    result["form_1040"]["line_11_agi"] = 200929.36
+    result["schedule_a"] = {"use_itemized": True, "charitable_carryforward": 5000}
+    report = _build(max_amount=0, result=result)
+    assert [rung.agi for rung in report.rungs] == [200929.36]
+    assert report.medical_floor_may_move is False
+
+
 def test_an_itemizer_with_recorded_inputs_is_repriced_per_rung():
     """AA23: each rung priced on Schedule A at its own AGI. Hand-computed,
     TY2026 MFJ at the fixture's AGI of $200,000: medical $30,000 over a 7.5%

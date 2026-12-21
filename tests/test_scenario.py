@@ -1203,6 +1203,41 @@ def test_a_capped_charitable_deduction_refuses_where_agi_moves():
                         datetime.date(2026, 5, 26))
 
 
+def test_a_capped_charitable_deduction_holds_while_agi_stays_at_or_below_zero():
+    """compute_schedule_a caps each gift at a share of max(0, AGI), so at or
+    below 0 every cap is 0 and the whole gift carries forward: a change that
+    stays there moves no cap. One that crosses 0 opens a cap and refuses."""
+    refuse = sc.refuse_where_the_charity_cap_moves
+    capped = {"form_1040": {"line_11_agi": -60000},
+              "schedule_a": {"charitable_carryforward": 5000}}
+    refuse(capped, -60000, [-40000])
+    refuse(capped, -60000, [0])
+    with pytest.raises(sc.ScenarioError, match="capped at a share of AGI"):
+        refuse(capped, -60000, [5000])
+    crossing = {"form_1040": {"line_11_agi": -10000},
+                "schedule_a": {"charitable_carryforward": 5000}}
+    with pytest.raises(sc.ScenarioError, match="capped at a share of AGI"):
+        refuse(crossing, -10000, [5000])
+    # Falling to 0 from above closes a cap that was open.
+    above = {"form_1040": {"line_11_agi": 5000},
+             "schedule_a": {"charitable_carryforward": 5000}}
+    with pytest.raises(sc.ScenarioError, match="capped at a share of AGI"):
+        refuse(above, 5000, [-10000])
+    # The report: line 11 at -60,000, a 20,000 distribution leaves it at
+    # -40,000 and prices; 70,000 takes it to 10,000 and refuses.
+    result = json.loads((FIX / "result.json").read_text())
+    result["form_1040"].update(line_8_schedule1_other=-227000, line_11_agi=-60000)
+    result["schedule_a"] = {"use_itemized": True, "charitable_carryforward": 5000}
+    args = (json.loads((FIX / "taxpayer_profile.json").read_text()),
+            json.loads((FIX / "tax_law_2026.json").read_text()), 2026, "t")
+    r = sc.build_report(result, *args, {"ira_distribution": 20000}, None,
+                        datetime.date(2026, 5, 26))
+    assert (r.base_outcome.agi, r.scenario_outcome.agi) == (-60000, -40000)
+    with pytest.raises(sc.ScenarioError, match="capped at a share of AGI"):
+        sc.build_report(result, *args, {"ira_distribution": 70000}, None,
+                        datetime.date(2026, 5, 26))
+
+
 def test_a_stacked_report_measures_its_checks_from_the_return():
     """A stacked base has already moved AGI away from the return, and the
     held-deduction checks are measured from the return's own keystone AGI,

@@ -439,8 +439,9 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
     other_adjustments = (0.0 if raw_line_10 is None
                          else _num(raw_line_10, "Form 1040 line 10") - base_out["adjustments"])
     # Before the keystone's floor at 0, as the frame reads it: a loss year's
-    # placeholder 0 would carry the loss into every rung's MAGI.
-    unfloored_agi = base_out["gross_income"] - base_out["adjustments"]
+    # placeholder 0 would carry the loss into every rung's MAGI. Cent-rounded
+    # as each rung's is, or a $0 rung reads float residue as an AGI move.
+    unfloored_agi = signed_agi(base_out)
     if line_11 == 0 and abs(unfloored_agi - other_adjustments) >= 1:
         raise RothLadderError(
             "Form 1040 line 11 is 0, the template's placeholder, although the return has "

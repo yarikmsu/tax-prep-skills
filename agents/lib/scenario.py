@@ -897,9 +897,9 @@ def refuse_where_the_charity_cap_moves(result: dict, keystone_agi: float,
     """Refuse wherever a charitable deduction capped at a share of AGI moves.
 
     §170(b) caps a gift at a share of AGI, and a carryforward above zero is the
-    cap binding. Any priced AGI other than the return's moves that cap, and the
-    keystone holds the deduction, so the figure reads high whichever way AGI
-    goes: a lower AGI allows less of the gift, so a saving is smaller than
+    cap binding. Any priced AGI other than the return's moves that cap, unless
+    both sit at or below 0, where every cap is 0. The keystone holds the
+    deduction, so the figure reads high whichever way AGI goes: a lower AGI allows less of the gift, so a saving is smaller than
     shown, and a higher one allows more, so a cost is. Over-stating is
     AGENTS.md §4's hard error, which no caveat may stand in for, and pricing it
     needs the split between cash and appreciated gifts that the return does
@@ -917,7 +917,9 @@ def refuse_where_the_charity_cap_moves(result: dict, keystone_agi: float,
     if carry == 0 or (repriced and sched.get("charitable_limits_confirmed") is True):
         return
     return_agi, in_play = _return_frame(result, keystone_agi, priced_agis)
-    if any(a != return_agi for a in in_play):
+    # compute_schedule_a caps on max(0, AGI): at or below 0 every cap is 0,
+    # so a change that stays there moves nothing.
+    if any(max(0.0, a) != max(0.0, return_agi) for a in in_play):
         raise ScenarioError(
             "The return's charitable deduction is capped at a share of AGI "
             "(schedule_a.charitable_carryforward is above zero), and this change "
