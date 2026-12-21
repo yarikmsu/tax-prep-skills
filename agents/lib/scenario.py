@@ -247,6 +247,12 @@ def _verify_benefit_routes(sheet: dict, result: dict, error: str) -> None:
         raise ScenarioError(error)
 
 
+# compute_schedule1_other and compute_qtp_coordination write these unsigned;
+# the remainder, the business and rentals may be losses.
+_NONNEGATIVE_SCHEDULE_1_COMPONENTS = frozenset(
+    ("miscellaneous_other_income", "gambling_income", "qtp_taxable_earnings_on_return"))
+
+
 def _verify_schedule_c_in_line_8(result: dict, se_net: float, line_8: float | None) -> None:
     # AGI can reconcile even if the same income was omitted from both lines 8
     # and 11. The builder's Schedule 1 workpaper records the business component.
@@ -266,13 +272,24 @@ def _verify_schedule_c_in_line_8(result: dict, se_net: float, line_8: float | No
     def verified_total(sheet: dict, *components: str) -> float:
         subtotal = 0.0
         for key in components:
-            amount = _known_amount(sheet.get(key))
+            read = _known_non_negative if key in _NONNEGATIVE_SCHEDULE_1_COMPONENTS else _known_amount
+            amount = read(sheet.get(key))
             if amount is None:
                 raise ScenarioError(error)
             subtotal += round(amount, 2)
         if not ca_values_agree(sheet.get("total"), subtotal):
             raise ScenarioError(error)
         return round(subtotal, 2)
+
+    # The builder refuses each separate component unless the remainder was
+    # confirmed without it; an older remainder may still hold it.
+    gambling_active = any(other.get(key) for key in
+                          ("gambling_winnings", "gambling_income", "gambling_business_gross"))
+    if ((gambling_active and other.get("w2g_excluded_from_remaining") is not True)
+            or ("qtp_taxable_earnings_on_return" in other
+                and other.get("qtp_earnings_excluded_from_remaining") is not True)
+            or ("rental_income" in other and other.get("rentals_excluded_from_remaining") is not True)):
+        raise ScenarioError(error)
 
     # Mirror derive_schedule1_other_workpaper. Signed offsets can legitimately
     # make the subtotal smaller than the business profit, even zero.

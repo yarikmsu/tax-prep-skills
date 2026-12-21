@@ -1786,12 +1786,86 @@ def test_schedule_c_reconciles_all_schedule_1_components():
     result = _schedule_c_result(40000, benefits, 1700)
     result["schedule_1_other_income"].update(
         remaining_income=500, miscellaneous_other_income=200, gambling_income=300,
-        qtp_taxable_earnings_on_return=100, rental_income=-40600, total=500)
+        qtp_taxable_earnings_on_return=100, rental_income=-40600, total=500,
+        **_SEPARATE_INCOME_EXCLUSIONS)
     assert sc.extract_baseline_inputs(result)["other_income"] == -38300
 
     benefits["total"] = result["form_1040"]["line_8_schedule1_other"] = 500
     with pytest.raises(sc.ScenarioError, match="Cannot verify"):
         sc.extract_baseline_inputs(result)
+
+
+# What the builder writes beside each separately computed component.
+_SEPARATE_INCOME_EXCLUSIONS = {"w2g_excluded_from_remaining": True,
+                               "qtp_earnings_excluded_from_remaining": True,
+                               "rentals_excluded_from_remaining": True}
+
+
+@pytest.mark.parametrize("key", [
+    "miscellaneous_other_income", "gambling_income", "qtp_taxable_earnings_on_return"])
+def test_schedule_c_refuses_a_negative_component_the_builder_keeps_nonnegative(key):
+    # A negative component can cancel the profit while every total still
+    # matches, pricing a baseline with no gross income.
+    result = _schedule_c_result(40000, {}, 0)
+    result["schedule_1_other_income"].update(
+        {key: -40000, "total": 0}, **_SEPARATE_INCOME_EXCLUSIONS)
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(result)
+
+
+@pytest.mark.parametrize("key, flag", [
+    ("gambling_income", "w2g_excluded_from_remaining"),
+    ("gambling_winnings", "w2g_excluded_from_remaining"),
+    ("gambling_business_gross", "w2g_excluded_from_remaining"),
+    ("qtp_taxable_earnings_on_return", "qtp_earnings_excluded_from_remaining"),
+    ("rental_income", "rentals_excluded_from_remaining"),
+])
+@pytest.mark.parametrize("state", ["absent", False, None, "true"])
+def test_schedule_c_refuses_a_component_the_remainder_may_already_hold(key, flag, state):
+    # The builder refuses each of these unless the remainder was confirmed
+    # without it. An older remainder that still holds $5,000 of it, plus the
+    # separate component, counts it twice while every total matches.
+    result = _schedule_c_result(40000, {}, 50000)
+    other = result["schedule_1_other_income"]
+    counted = key not in ("gambling_winnings", "gambling_business_gross")
+    other.update({key: 5000, "remaining_income": 5000, "total": 50000 if counted else 45000},
+                 **_SEPARATE_INCOME_EXCLUSIONS)
+    result["form_1040"]["line_8_schedule1_other"] = other["total"]
+    sc.extract_baseline_inputs(result)
+    if state == "absent":
+        del other[flag]
+    else:
+        other[flag] = state
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(result)
+
+
+def test_builder_gambling_and_qtp_with_a_business_plan_once():
+    # The builder's own Schedule 1 workpaper, positive gambling and taxable
+    # QTP earnings each excluded from the remainder, still plans.
+    from agents.lib import tie_out
+    from agents.lib.tax_computations.federal.gambling_income import classify_w2g_income
+    from tests.test_return_builder import _schedule_c_lines
+    from tests.test_tie_out import _ledger, _qtp_case, _qtp_record, _record
+    from tests.test_w2g_intake import source
+
+    raw = source()
+    w2g = {**_record(doc_id="w2g", file="documents/w2g.pdf", form_type="W-2G",
+                     key_boxes=classify_w2g_income(raw)), "w2g_income": raw}
+    ledger = _ledger(_qtp_record(), w2g)
+    _, result = _qtp_case()
+    result["schedule_c"] = _schedule_c_lines(40000)
+    result["schedule_1_other_income"] = {
+        "remaining_income": 500, "remaining_income_confirmed": True,
+        "schedule_c_excluded_from_remaining": True, "w2g_excluded_from_remaining": True,
+        "qtp_earnings_excluded_from_remaining": True}
+    sheet = tie_out.derive_schedule1_other_workpaper(ledger, result, {})
+    assert (sheet["gambling_income"], sheet["qtp_taxable_earnings_on_return"]) == (1200, 17.92)
+    result["schedule_1_other_income"] = sheet
+    result["form_1040"]["line_8_schedule1_other"] = sheet["total"]
+    inputs = sc.extract_baseline_inputs(result)
+    # 500 remaining + 1,200 gambling + 17.92 QTP; the profit is priced apart.
+    assert (inputs["self_employment_net"], inputs["other_income"]) == (40000, 1717.92)
 
 
 @pytest.mark.parametrize("changes", [
