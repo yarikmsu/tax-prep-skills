@@ -200,7 +200,8 @@ def _limits_report(event) -> dict | None:
 
 def _codex_limits(report: dict, observed_at: float) -> Reading | None:
     """One limits report, matched by window length rather than name; None if malformed."""
-    by_minutes = {w.get("window_minutes"): w for w in report.values() if isinstance(w, dict)}
+    by_minutes = {w["window_minutes"]: w for w in report.values()
+                  if isinstance(w, dict) and isinstance(w.get("window_minutes"), int)}
     five = _window(by_minutes.get(300), "used_percent")
     week = _window(by_minutes.get(10080), "used_percent")
     return Reading(five, week, observed_at) if five and week else None
@@ -350,7 +351,8 @@ def classify(entries: list[tuple[str, str]]) -> tuple[int, list[str]]:
 EXIT_CLAUDE, EXIT_WAIT, EXIT_STOP = 3, 4, 2
 # Tools that act outside the repository. MCP servers from config.toml are turned off
 # one by one in _review_flags, and checked off.
-CODEX_REVIEW_FLAGS = ("-c", "sandbox_mode=read-only", "--disable", "plugins",
+CODEX_REVIEW_FLAGS = ("-c", "sandbox_mode=read-only", "-c", "web_search=disabled",
+                      "--disable", "plugins",
                       "--disable", "browser_use", "--disable", "browser_use_external",
                       "--disable", "browser_use_full_cdp_access",
                       "--disable", "computer_use", "--disable", "apps")
@@ -383,7 +385,8 @@ def _readings() -> tuple[Reading | None, Reading | None]:
 
 
 def _tier(base: str, head: str = "HEAD") -> tuple[int, list[str]]:
-    return classify(parse_raw(_git("diff", "--raw", "-M", "--no-abbrev", "--no-relative", f"{base}...{head}")))
+    return classify(parse_raw(_git("diff", "--raw", "-M", "--no-abbrev", "--no-relative",
+                                  "--ignore-submodules=none", f"{base}...{head}")))
 
 
 def _pin(base: str) -> tuple[str, str]:
@@ -402,7 +405,9 @@ def _snapshot(head: str):
     """
     path = Path(tempfile.mkdtemp(prefix="agent-review-"))
     try:
-        _git("worktree", "add", "--detach", "--quiet", str(path), head)
+        # No hooks: a post-checkout hook would write untracked files into the copy.
+        _git("-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", "--quiet",
+             str(path), head)
         yield path
     finally:
         _git("worktree", "remove", "--force", str(path))
@@ -550,6 +555,14 @@ def _reviewer_env() -> dict:
     return {**env, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
+def _review_argv(base: str, verdict: dict, flags: tuple[str, ...]) -> list[str]:
+    """`review_model` too: a configured one would otherwise win over `model`."""
+    model = verdict["model"]
+    return ["codex", "review", "--base", base, "-c", f"model={model}",
+            "-c", f"review_model={model}",
+            "-c", f"model_reasoning_effort={verdict['effort']}", *flags]
+
+
 def _run_codex_review(base: str, head: str, verdict: dict, state: Path) -> Path:
     """Review the pinned commits in a snapshot. Findings (stdout) go to the .txt the
     session reads, the transcript to a .log beside it."""
@@ -560,9 +573,7 @@ def _run_codex_review(base: str, head: str, verdict: dict, state: Path) -> Path:
         flags = _review_flags(checkout) + _boundary(checkout)
         with out.open("w", encoding="utf-8") as fh, \
                 out.with_suffix(".log").open("w", encoding="utf-8") as log:
-            subprocess.run(["codex", "review", "--base", base,
-                            "-c", f"model={verdict['model']}",
-                            "-c", f"model_reasoning_effort={verdict['effort']}", *flags],
+            subprocess.run(_review_argv(base, verdict, flags),
                            cwd=checkout, stdin=subprocess.DEVNULL, stdout=fh, stderr=log,
                            check=True, env=_reviewer_env())
     after = read_codex(_codex_sessions(), since=start)

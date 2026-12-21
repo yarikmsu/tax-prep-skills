@@ -398,6 +398,9 @@ class TestTheReviewSnapshot:
         (repo / "code.py").write_text("committed\n")
         ap.subprocess.run([*git, "add", "."], check=True)
         ap.subprocess.run([*git, "commit", "-qm", "c"], check=True)
+        hook = repo / ".git" / "hooks" / "post-checkout"  # would drop a file in the copy
+        hook.write_text("#!/bin/sh\necho planted > from-hook.txt\n")
+        hook.chmod(0o755)
         (repo / "taxpayer_profile.json").write_text("{}")
         (repo / "code.py").write_text("edited after the commit\n")
 
@@ -409,6 +412,7 @@ class TestTheReviewSnapshot:
                 return real_run(argv, **kw)
             where = Path(kw["cwd"])
             seen.update(where=where, argv=argv, code=(where / "code.py").read_text(),
+                        hooked=(where / "from-hook.txt").exists(),
                         ignored=(where / "taxpayer_profile.json").exists())
         monkeypatch.setattr(ap.subprocess, "run", run)
         monkeypatch.setattr(ap, "read_codex", lambda *a, **k: None)
@@ -419,7 +423,7 @@ class TestTheReviewSnapshot:
         (tmp_path / "state").mkdir()
         ap._run_codex_review(base, head, verdict, tmp_path / "state")
 
-        assert seen["code"] == "committed\n" and not seen["ignored"]
+        assert seen["code"] == "committed\n" and not seen["ignored"] and not seen["hooked"]
         assert "--boundary" in seen["argv"]
         assert not seen["where"].exists()
         assert str(seen["where"]) not in ap._git("worktree", "list")
@@ -580,3 +584,28 @@ class TestTheReadAllowlist:
         seen = ap.subprocess.run(["codex", *flags, "sandbox", "cat", str(secret)],
                                  cwd=snap, capture_output=True, text=True)
         assert seen.returncode != 0 and "taxpayer" not in seen.stdout
+
+
+class TestReviewRoundEightFindings:
+    """Codex round 8, the first review run inside the read allowlist (2026-12-20)."""
+
+    def test_web_search_is_off_for_the_reviewer(self):
+        flags = ap.CODEX_REVIEW_FLAGS
+        assert "web_search=disabled" in flags
+
+    def test_submodule_changes_are_never_hidden_from_the_tier(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(ap, "_git", lambda *a: calls.append(a) or raw("M", "docs/roadmap/BACKLOG.md"))
+        ap._tier("base", "head")
+        assert "--ignore-submodules=none" in calls[0]
+
+    def test_the_review_model_is_pinned_too(self):
+        argv = ap._review_argv("base", {"model": "m", "effort": "e"}, ())
+        assert "review_model=m" in argv and "model=m" in argv
+
+    @pytest.mark.parametrize("minutes", [[300], {"a": 1}])
+    def test_an_unhashable_window_length_is_no_reading(self, minutes):
+        report = {"primary": {"used_percent": 1, "window_minutes": minutes, "resets_at": LATER},
+                  "secondary": {"used_percent": 1, "window_minutes": 10080,
+                                "resets_at": MUCH_LATER}}
+        assert ap._codex_limits(report, NOW) is None

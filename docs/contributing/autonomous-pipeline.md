@@ -87,8 +87,11 @@ The agent merges **both tiers** (Q26), and only the head it checked:
 above were verified on. GitHub refuses the merge if the head has moved since; check
 the new head from the top. Then delete the branch and sync `main`.
 
-`review` pins the base and `HEAD` to commit ids, classifies that diff, and runs Codex
-in a fresh detached worktree of that `HEAD`, removed afterwards. The reviewer reads
+`review` pins the base and `HEAD` to commit ids, classifies that diff (submodules
+included, whatever git's config hides), and runs Codex in a fresh detached worktree of
+that `HEAD`, made with hooks off and removed afterwards. The model is pinned twice
+(`model` and `review_model`, which a config could otherwise set apart) and web search
+is off. The reviewer reads
 its working directory and a read-only sandbox does not stop reads, so it gets the
 commit's tracked files alone: no gitignored taxpayer file from the checkout, no
 uncommitted edit, nothing that changes mid-review. It never inherits `TAX_WORKSPACE`.
