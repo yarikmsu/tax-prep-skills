@@ -1219,14 +1219,28 @@ class TestStep2aRoundTwoFindings:
 
     def test_the_clone_reads_no_global_git_config(self, tmp_path, monkeypatch):
         """A global setting reaches the clone's setup otherwise: fetch.bundleURI can
-        bring objects outside the pinned range; here a sha256 default breaks it."""
+        bring objects outside the pinned range. Shown here with a setting no clone
+        command overrides, which leaves a file behind when honored."""
         _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
         base = commit("base", **{"code.py": "1\n"})
         config = tmp_path / "global.gitconfig"
-        config.write_text("[init]\n\tdefaultObjectFormat = sha256\n")
+        # Honored, it keeps the fetched pack; git's default unpacks a fetch this small.
+        config.write_text("[fetch]\n\tunpackLimit = 1\n")
         monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
         with ap._snapshot(base, base) as clone:
-            assert (clone / "code.py").exists()
+            assert not list((clone / ".git" / "objects" / "pack").glob("*.pack"))
+
+    def test_an_early_link_refusal_names_no_path(self, tmp_path, monkeypatch):
+        """The full-tree link check runs before the PII gate, so its refusal must not
+        print a file name the gate would have caught."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        (Path.cwd() / "name-the-gate-would-refuse").symlink_to(tmp_path)
+        head = commit("head")
+        with pytest.raises(ValueError, match="links outside") as refused:
+            with ap._snapshot(base, head):
+                pass
+        assert "would-refuse" not in str(refused.value)
 
     def test_a_link_out_under_agents_is_refused_though_never_checked_out(
             self, tmp_path, monkeypatch):

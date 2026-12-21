@@ -525,7 +525,7 @@ def _snapshot(base: str, head: str):
         _clone_git(path, "checkout", "-q", "--detach", head)
         # Links are checked on the FULL tree: a Claude reviewer reads the PR outside
         # this copy and would meet a link under .agents/ that the sparse one hides.
-        _no_links_out(path)
+        _no_links_out(path, name=False)
         _clone_git(path, "sparse-checkout", "set", "--no-cone", *SPARSE)
         yield path
     finally:
@@ -818,14 +818,15 @@ def _pii_gate(base: str, head: str, checkout: Path) -> None:
                          "scripts/pre-commit-pii-scan.sh on it to see why")
 
 
-def _no_links_out(checkout: Path) -> None:
+def _no_links_out(checkout: Path, *, name: bool = True) -> None:
     """No symlink in the snapshot may leave it. Codex reads AGENTS.md and the other
-    instruction files itself, outside the command sandbox, and would follow one."""
+    instruction files itself, outside the command sandbox, and would follow one.
+    `name=False` before the PII gate has run: a file name can be what it refuses."""
     root = checkout.resolve()
     for path in checkout.rglob("*"):
         if path.is_symlink() and not path.resolve().is_relative_to(root):
-            raise ValueError(f"{path.relative_to(checkout)} links outside the snapshot; "
-                             "review by hand")
+            where = f"{path.relative_to(checkout)} " if name else "a path "
+            raise ValueError(f"{where}links outside the snapshot; review by hand")
 
 
 def _gate(base: str, head: str, checkout: Path) -> None:
