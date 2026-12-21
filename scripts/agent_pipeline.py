@@ -184,22 +184,26 @@ def _event_time(event, fallback: float) -> float:
         return fallback
 
 
-def _codex_limits(event, observed_at: float) -> Reading | None:
-    """One Codex event's limits, matched by window length rather than name."""
+def _limits_report(event) -> dict | None:
+    """The event's limits report; None when it carries none (rate_limits: null)."""
     stack = [event]
     while stack:
         node = stack.pop()
         if isinstance(node, dict):
             if isinstance(node.get("rate_limits"), dict):
-                by_minutes = {w.get("window_minutes"): w
-                              for w in node["rate_limits"].values() if isinstance(w, dict)}
-                five = _window(by_minutes.get(300), "used_percent")
-                week = _window(by_minutes.get(10080), "used_percent")
-                return Reading(five, week, observed_at) if five and week else None
+                return node["rate_limits"]
             stack.extend(node.values())
         elif isinstance(node, list):
             stack.extend(node)
     return None
+
+
+def _codex_limits(report: dict, observed_at: float) -> Reading | None:
+    """One limits report, matched by window length rather than name; None if malformed."""
+    by_minutes = {w.get("window_minutes"): w for w in report.values() if isinstance(w, dict)}
+    five = _window(by_minutes.get(300), "used_percent")
+    week = _window(by_minutes.get(10080), "used_percent")
+    return Reading(five, week, observed_at) if five and week else None
 
 
 def _last_limits(path: Path) -> tuple[float, Reading | None] | None:
@@ -215,8 +219,11 @@ def _last_limits(path: Path) -> tuple[float, Reading | None] | None:
                 event = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            report = _limits_report(event)
+            if report is None:
+                continue
             at = _event_time(event, mtime)
-            last = (at, _codex_limits(event, at))
+            last = (at, _codex_limits(report, at))
     return last
 
 
@@ -341,9 +348,9 @@ def classify(entries: list[tuple[str, str]]) -> tuple[int, list[str]]:
 # --- command line ----------------------------------------------------------------
 
 EXIT_CLAUDE, EXIT_WAIT, EXIT_STOP = 3, 4, 2
-# Tools that act outside the repository. Servers a plugin adds are NOT turned off
-# by these flags; the doc says so.
-CODEX_REVIEW_FLAGS = ("-c", "sandbox_mode=read-only",
+# Tools that act outside the repository. MCP servers from config.toml are turned off
+# one by one in _review_flags, and checked off.
+CODEX_REVIEW_FLAGS = ("-c", "sandbox_mode=read-only", "--disable", "plugins",
                       "--disable", "browser_use", "--disable", "browser_use_external",
                       "--disable", "browser_use_full_cdp_access",
                       "--disable", "computer_use", "--disable", "apps")
@@ -376,7 +383,7 @@ def _readings() -> tuple[Reading | None, Reading | None]:
 
 
 def _tier(base: str, head: str = "HEAD") -> tuple[int, list[str]]:
-    return classify(parse_raw(_git("diff", "--raw", "-M", "--no-abbrev", f"{base}...{head}")))
+    return classify(parse_raw(_git("diff", "--raw", "-M", "--no-abbrev", "--no-relative", f"{base}...{head}")))
 
 
 def _pin(base: str) -> tuple[str, str]:
@@ -402,9 +409,11 @@ def _snapshot(head: str):
         shutil.rmtree(path, ignore_errors=True)
 
 
-def _record_cost(log: Path, kind: str, before: Reading | None, after: Reading | None):
-    """Append one measured cost; skip it when a window reset mid-run hides the delta."""
-    if before is None or after is None:
+def _record_cost(log: Path, kind: str, before: Reading | None, after: Reading | None,
+                 since: float):
+    """Append one measured cost. Skip it without a reading the run itself produced
+    (a stale "after" would log zero), or when a window reset hides the delta."""
+    if before is None or after is None or after.observed_at < since:
         return
     pairs = ((before.five_hour, after.five_hour), (before.week, after.week))
     if any(b.resets_at != a.resets_at or a.used < b.used for b, a in pairs):
@@ -419,6 +428,29 @@ def _artifact(state: Path, head: str, kind: str, now: float) -> Path:
     """One file per review, so a second round on the same head keeps the first."""
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now))
     return state / "reviews" / f"{head}-{kind}-{stamp}.txt"
+
+
+def _mcp_servers(flags: tuple[str, ...]) -> list:
+    out = subprocess.run(["codex", *flags, "mcp", "list", "--json"], check=True,
+                         capture_output=True, text=True, env=_reviewer_env()).stdout
+    servers = json.loads(out)
+    if not isinstance(servers, list):
+        raise ValueError("codex mcp list --json: not a list")
+    return servers
+
+
+def _review_flags() -> tuple[str, ...]:
+    """The flags, plus one that turns off each enabled MCP server. A read-only sandbox
+    binds the shell, not a server: a REPL or a Slack tool can still write. Fails
+    closed: a server still enabled afterwards stops the review."""
+    flags = CODEX_REVIEW_FLAGS
+    for server in _mcp_servers(flags):
+        if server.get("enabled") is not False:
+            flags += ("-c", f"mcp_servers.{server.get('name')}.enabled=false")
+    still = [s.get("name") for s in _mcp_servers(flags) if s.get("enabled") is not False]
+    if still:
+        raise ValueError(f"MCP servers still enabled for the reviewer: {still}")
+    return flags
 
 
 def _reviewer_env() -> dict:
@@ -437,11 +469,11 @@ def _run_codex_review(base: str, head: str, verdict: dict, state: Path) -> Path:
         subprocess.run(["codex", "review", "--base", base,
                         "-c", f"model={verdict['model']}",
                         "-c", f"model_reasoning_effort={verdict['effort']}",
-                        *CODEX_REVIEW_FLAGS],
+                        *_review_flags()],
                        cwd=checkout, stdin=subprocess.DEVNULL, stdout=fh, stderr=log,
                        check=True, env=_reviewer_env())
     after = read_codex(_codex_sessions(), since=start)
-    _record_cost(state / "costs.jsonl", verdict["kind"], before, after)
+    _record_cost(state / "costs.jsonl", verdict["kind"], before, after, since=start)
     return out
 
 

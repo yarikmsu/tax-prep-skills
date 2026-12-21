@@ -412,6 +412,7 @@ class TestTheReviewSnapshot:
                         ignored=(where / "taxpayer_profile.json").exists())
         monkeypatch.setattr(ap.subprocess, "run", run)
         monkeypatch.setattr(ap, "read_codex", lambda *a, **k: None)
+        monkeypatch.setattr(ap, "_review_flags", lambda: ())
         base, head = ap._pin("HEAD")
         verdict = {"kind": "codex-round", "model": "m", "effort": "e"}
         (tmp_path / "state").mkdir()
@@ -420,3 +421,49 @@ class TestTheReviewSnapshot:
         assert seen["code"] == "committed\n" and not seen["ignored"]
         assert not seen["where"].exists()
         assert str(seen["where"]) not in ap._git("worktree", "list")
+
+
+class TestReviewRoundFiveFindings:
+    """Codex round 5 on this module's own PR (2026-12-20)."""
+
+    def test_an_event_without_a_report_does_not_hide_the_last_one(self, tmp_path):
+        day = tmp_path / "2026" / "12" / "20"
+        _rollout(day / "rollout-a.jsonl", _limits(40, 20),
+                 {"payload": {"type": "token_count", "rate_limits": None}}, mtime=NOW)
+        assert ap.read_codex(tmp_path).five_hour.used == 40
+
+    def test_a_malformed_last_report_is_still_no_reading(self, tmp_path):
+        day = tmp_path / "2026" / "12" / "20"
+        _rollout(day / "rollout-a.jsonl", _limits(40, 20),
+                 {"payload": {"rate_limits": {"primary": {"used_percent": "x"}}}}, mtime=NOW)
+        assert ap.read_codex(tmp_path) is None
+
+    def test_no_cost_is_recorded_without_a_reading_from_the_run(self, tmp_path):
+        log = tmp_path / "costs.jsonl"
+        old = reading(five=40.0)  # observed at NOW, before the run started
+        ap._record_cost(log, "codex-round", old, old, since=NOW + 1)
+        assert not log.exists()
+        new = ap.Reading(ap.Window(43.0, LATER), ap.Window(0.0, MUCH_LATER), NOW + 60)
+        ap._record_cost(log, "codex-round", old, new, since=NOW + 1)
+        assert json.loads(log.read_text())["five_hour"] == 3.0
+
+    def test_every_enabled_mcp_server_is_turned_off(self, monkeypatch):
+        def servers(flags):
+            off = {f.split(".")[1] for f in flags if f.startswith("mcp_servers.")}
+            return [{"name": n, "enabled": n not in off} for n in ("node_repl", "slack")]
+        monkeypatch.setattr(ap, "_mcp_servers", servers)
+        flags = ap._review_flags()
+        assert "plugins" in flags
+        assert {"mcp_servers.node_repl.enabled=false", "mcp_servers.slack.enabled=false"} <= set(flags)
+
+    def test_a_server_that_stays_on_stops_the_review(self, monkeypatch):
+        monkeypatch.setattr(ap, "_mcp_servers",
+                            lambda flags: [{"name": "a.b", "enabled": True}])
+        with pytest.raises(ValueError, match="a.b"):
+            ap._review_flags()
+
+    def test_the_diff_is_classified_from_the_repository_root(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(ap, "_git", lambda *a: calls.append(a) or raw("M", "docs/roadmap/BACKLOG.md"))
+        ap._tier("base", "head")
+        assert "--no-relative" in calls[0]

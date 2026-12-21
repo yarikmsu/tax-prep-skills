@@ -185,9 +185,11 @@ one run each rule out a bad choice; they do not rank close ones.
 
 ## What this does not protect
 
-- Codex servers that a plugin adds are not turned off by the review flags. On the
-  owner's machine one such server offers browser access. The reviewer is given the
-  repository and a read-only sandbox, never a workspace.
+- The reviewer's tools are turned off by name, and only the ones Codex reports. The
+  sandbox binds its shell, not an MCP server: a REPL or a Slack tool can still write.
+  So `review` disables plugins and every enabled server, lists the servers again, and
+  stops if any is still on. A tool Codex adds that is neither a plugin nor a listed
+  server would pass; the reviewer still gets a snapshot, never a workspace.
 - The loop cannot see the owner's own use as it happens, only the next reading.
 - Nothing but this loop keeps an agent from merging tier 2 early. See "One GitHub
   identity".
