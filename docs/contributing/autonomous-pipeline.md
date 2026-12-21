@@ -187,10 +187,14 @@ one run each rule out a bad choice; they do not rank close ones.
 
 ## What this does not protect
 
-- The reviewer cannot read the home folder or `/Volumes`: `review` runs Codex inside
-  a macOS sandbox profile that denies those reads, except Codex's own home, the
-  repository's `.git` and git's config. A return kept anywhere else on the disk is
-  outside that boundary. On another OS `review` stops rather than run without one.
+- The reviewer's commands read an ALLOWLIST: system paths, the developer tools, the
+  snapshot and the repository's `.git`, with no network and no writes, through a
+  Codex permission profile. The home folder, `/Volumes` and the temp folders are
+  unreadable, so a return kept anywhere on the disk is too. Before each review a
+  canary file outside the list must be refused, or `review` stops; on another OS it
+  stops too. An outer macOS sandbox cannot do this: macOS will not apply Codex's own
+  sandbox inside one that denies anything. What the list does not cover is Codex
+  itself, which reads its own config and the diff outside the sandbox.
 - The reviewer's tools are turned off by name, and only the ones Codex reports. The
   sandbox binds its shell, not an MCP server: a REPL or a Slack tool can still write.
   So `review` disables plugins and every enabled server, lists the servers again, and

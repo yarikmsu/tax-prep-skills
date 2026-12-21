@@ -461,46 +461,65 @@ def _review_flags(checkout: Path) -> tuple[str, ...]:
     return flags
 
 
-# Where a return can sit on this machine: the reviewer may read neither.
-READ_DENIED = ("~", "/Volumes")
+PROFILE = "agentreview"
+# macOS temp roots, which Codex's ":minimal" set would otherwise leave readable.
+TEMP_ROOTS = ("/private/tmp", "/private/var/folders")
 
 
-def read_boundary(home: Path, codex_home: Path, git_dir: Path) -> str:
-    """A macOS sandbox profile that denies reads under the home folder and /Volumes,
-    except Codex's own home, the repository's .git (the snapshot's history) and git's
-    config. The snapshot sits in the system temp folder, outside both.
+def read_allowlist(snapshot: Path, git_dir: Path, toolchain: Path | None) -> tuple[str, ...]:
+    """Codex permission-profile flags: the reviewer's commands read the system's
+    minimal paths, the developer tools, the snapshot and the repository's .git, and
+    nothing else, with no network and no writes.
 
-    `-c sandbox_mode=read-only` binds writes only: without this, a diff carrying an
-    instruction could have the reviewer read a taxpayer workspace into its findings.
-    The .git folder's ancestors get metadata alone, which git needs to resolve it.
+    `sandbox_mode=read-only` binds writes only: without this, a diff carrying an
+    instruction could have the reviewer read a return anywhere on the disk into its
+    findings. Codex's own sandbox does this; an outer one cannot, since macOS will
+    not apply a sandbox inside a sandbox that denies anything.
     """
-    denied = [home if d == "~" else Path(d) for d in READ_DENIED]
-    allowed = [codex_home, git_dir, home / ".gitconfig", home / ".config" / "git"]
-    paths = [*denied, *allowed]
-    if any('"' in str(x) or "\\" in str(x) for x in paths):
-        raise ValueError("a path the sandbox profile cannot quote; review by hand")
-
-    def sub(xs):
-        return " ".join(f'(subpath "{x}")' for x in xs)
-    ancestors = " ".join(f'(literal "{a}")' for a in git_dir.parents if a != Path("/"))
-    return ("(version 1)(allow default)"
-            f"(deny file-read* {sub(denied)})"
-            f"(allow file-read* {sub(allowed)})"
-            f"(allow file-read-metadata {ancestors})")
+    table = {":minimal": "read", **{root: "none" for root in TEMP_ROOTS},
+             str(snapshot): "read", str(git_dir): "read"}
+    if toolchain is not None:
+        table[str(toolchain)] = "read"
+    entries = ",".join(f"{json.dumps(k)}={json.dumps(v)}" for k, v in table.items())
+    return ("-c", f"default_permissions={PROFILE}",
+            "-c", f"permissions.{PROFILE}.filesystem={{{entries}}}",
+            "-c", f"permissions.{PROFILE}.network.enabled=false")
 
 
-def _sandboxed(argv: list[str]) -> list[str]:
+def _toolchain() -> Path | None:
+    """Where /usr/bin/git really lives; None when there is no separate toolchain."""
+    try:
+        found = subprocess.run(["xcode-select", "-p"], capture_output=True, text=True)
+    except OSError:
+        return None
+    return Path(found.stdout.strip()) if found.returncode == 0 else None
+
+
+def _boundary(snapshot: Path) -> tuple[str, ...]:
+    """The allowlist, proven to hold: a canary file outside it must be unreadable to
+    `codex sandbox` under the same flags, or the review stops. That catches a Codex
+    that ignores the profile, whatever the reason."""
     if sys.platform != "darwin":
-        raise ValueError("no read boundary for the reviewer on this OS; review by hand")
+        raise ValueError("the reviewer's read allowlist is tested on macOS only; "
+                         "review by hand")
     git_dir = Path(_git("rev-parse", "--git-common-dir").strip()).resolve()
-    profile = read_boundary(Path.home().resolve(), _codex_sessions().parent.resolve(),
-                            git_dir)
-    return ["sandbox-exec", "-p", profile, *argv]
+    flags = read_allowlist(snapshot.resolve(), git_dir, _toolchain())
+    with tempfile.TemporaryDirectory(prefix="agent-canary-") as probe:
+        canary = Path(probe) / "canary.txt"
+        canary.write_text("must stay unread")
+        seen = subprocess.run(["codex", *flags, "sandbox", "cat", str(canary)],
+                              cwd=snapshot, capture_output=True, text=True,
+                              env=_reviewer_env())
+    if seen.returncode == 0 or "must stay unread" in seen.stdout:
+        raise ValueError("the reviewer's read allowlist did not hold; review by hand")
+    return flags
 
 
 def _reviewer_env() -> dict:
-    """The reviewer's environment, without the path to a taxpayer workspace."""
-    return {k: v for k, v in os.environ.items() if k != "TAX_WORKSPACE"}
+    """The reviewer's environment, without the path to a taxpayer workspace. git
+    reads no global config: the allowlist leaves the home folder unreadable."""
+    env = {k: v for k, v in os.environ.items() if k != "TAX_WORKSPACE"}
+    return {**env, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
 def _run_codex_review(base: str, head: str, verdict: dict, state: Path) -> Path:
@@ -510,13 +529,12 @@ def _run_codex_review(base: str, head: str, verdict: dict, state: Path) -> Path:
     out = _artifact(state, head[:12], verdict["kind"], start)
     out.parent.mkdir(mode=0o700, exist_ok=True)
     with _snapshot(head) as checkout:
-        flags = _review_flags(checkout)
+        flags = _review_flags(checkout) + _boundary(checkout)
         with out.open("w", encoding="utf-8") as fh, \
                 out.with_suffix(".log").open("w", encoding="utf-8") as log:
-            subprocess.run(_sandboxed(["codex", "review", "--base", base,
-                                       "-c", f"model={verdict['model']}",
-                                       "-c", f"model_reasoning_effort={verdict['effort']}",
-                                       *flags]),
+            subprocess.run(["codex", "review", "--base", base,
+                            "-c", f"model={verdict['model']}",
+                            "-c", f"model_reasoning_effort={verdict['effort']}", *flags],
                            cwd=checkout, stdin=subprocess.DEVNULL, stdout=fh, stderr=log,
                            check=True, env=_reviewer_env())
     after = read_codex(_codex_sessions(), since=start)

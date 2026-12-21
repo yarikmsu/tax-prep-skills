@@ -413,13 +413,14 @@ class TestTheReviewSnapshot:
         monkeypatch.setattr(ap.subprocess, "run", run)
         monkeypatch.setattr(ap, "read_codex", lambda *a, **k: None)
         monkeypatch.setattr(ap, "_review_flags", lambda checkout: ())
+        monkeypatch.setattr(ap, "_boundary", lambda checkout: ("--boundary",))
         base, head = ap._pin("HEAD")
         verdict = {"kind": "codex-round", "model": "m", "effort": "e"}
         (tmp_path / "state").mkdir()
         ap._run_codex_review(base, head, verdict, tmp_path / "state")
 
         assert seen["code"] == "committed\n" and not seen["ignored"]
-        assert seen["argv"][0] == "sandbox-exec" or sys.platform != "darwin"
+        assert "--boundary" in seen["argv"]
         assert not seen["where"].exists()
         assert str(seen["where"]) not in ap._git("worktree", "list")
 
@@ -480,38 +481,59 @@ class TestReviewRoundFiveFindings:
         assert "--no-relative" in calls[0]
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="the boundary is macOS sandbox-exec")
-class TestTheReadBoundary:
+class TestTheReadAllowlist:
     """Codex round 6: a read-only sandbox does not stop reads."""
 
-    def _run(self, profile, *argv):
-        return ap.subprocess.run(["sandbox-exec", "-p", profile, *argv],
-                                 capture_output=True, text=True)
+    def test_only_the_snapshot_git_and_system_are_readable(self):
+        flags = ap.read_allowlist(Path("/snap"), Path("/repo/.git"), Path("/dev/tools"))
+        table = next(f for f in flags if ".filesystem=" in f)
+        for entry in ('":minimal"="read"', '"/snap"="read"', '"/repo/.git"="read"',
+                      '"/dev/tools"="read"', '"/private/tmp"="none"',
+                      '"/private/var/folders"="none"'):
+            assert entry in table
+        assert f"default_permissions={ap.PROFILE}" in flags
+        assert f"permissions.{ap.PROFILE}.network.enabled=false" in flags
 
-    def test_the_home_folder_is_unreadable_but_codex_and_git_are_not(self, tmp_path):
-        home = (tmp_path / "home").resolve()
-        for d in ("returns", ".codex", "repo/.git"):
-            (home / d).mkdir(parents=True)
-        (home / "returns" / "result.json").write_text("taxpayer")
-        (home / ".codex" / "auth.json").write_text("ok")
-        (home / "repo" / ".git" / "HEAD").write_text("ok")
-        profile = ap.read_boundary(home, home / ".codex", home / "repo" / ".git")
-        assert self._run(profile, "cat", str(home / "returns" / "result.json")).returncode
-        assert self._run(profile, "ls", str(home)).returncode
-        assert self._run(profile, "cat", str(home / ".codex" / "auth.json")).stdout == "ok"
-        assert self._run(profile, "cat", str(home / "repo" / ".git" / "HEAD")).stdout == "ok"
+    def test_a_quote_in_a_path_cannot_break_out_of_the_table(self):
+        flags = ap.read_allowlist(Path('/s"="write'), Path("/g"), None)
+        table = next(f for f in flags if ".filesystem=" in f)
+        assert '"/s\\"=\\"write"="read"' in table
 
-    def test_an_unquotable_path_stops(self, tmp_path):
-        with pytest.raises(ValueError, match="quote"):
-            ap.read_boundary(tmp_path / 'a"b', tmp_path, tmp_path)
+    def test_a_canary_that_is_read_stops_the_review(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(ap.sys, "platform", "darwin")
+        monkeypatch.setattr(ap, "_git", lambda *a: str(tmp_path) + "\n")
+        monkeypatch.setattr(ap, "_toolchain", lambda: None)
+        leaked = ap.subprocess.CompletedProcess([], 0, "must stay unread", "")
+        monkeypatch.setattr(ap.subprocess, "run", lambda *a, **k: leaked)
+        with pytest.raises(ValueError, match="did not hold"):
+            ap._boundary(tmp_path)
 
-    def test_the_review_runs_inside_the_boundary(self, monkeypatch):
-        monkeypatch.setattr(ap, "_git", lambda *a: "/x/.git\n")
-        argv = ap._sandboxed(["codex", "review"])
-        assert argv[:2] == ["sandbox-exec", "-p"] and argv[3:] == ["codex", "review"]
-        assert '(deny file-read* (subpath "' + str(Path.home().resolve()) in argv[2]
+    def test_a_canary_that_is_refused_lets_it_run(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(ap.sys, "platform", "darwin")
+        monkeypatch.setattr(ap, "_git", lambda *a: str(tmp_path) + "\n")
+        monkeypatch.setattr(ap, "_toolchain", lambda: None)
+        refused = ap.subprocess.CompletedProcess([], 1, "", "Operation not permitted")
+        monkeypatch.setattr(ap.subprocess, "run", lambda *a, **k: refused)
+        assert f"default_permissions={ap.PROFILE}" in ap._boundary(tmp_path)
 
-    def test_another_os_stops(self, monkeypatch):
+    def test_another_os_stops(self, tmp_path, monkeypatch):
         monkeypatch.setattr(ap.sys, "platform", "linux")
-        with pytest.raises(ValueError, match="OS"):
-            ap._sandboxed(["codex"])
+        with pytest.raises(ValueError, match="macOS"):
+            ap._boundary(tmp_path)
+
+    def test_git_reads_no_global_config(self):
+        env = ap._reviewer_env()
+        assert env["GIT_CONFIG_GLOBAL"] == "/dev/null" and env["GIT_CONFIG_NOSYSTEM"] == "1"
+
+    @pytest.mark.skipif(sys.platform != "darwin" or ap.shutil.which("codex") is None,
+                        reason="needs macOS and the codex CLI")
+    def test_codex_really_refuses_the_canary(self, tmp_path):
+        """No model call: `codex sandbox` runs one command under the profile."""
+        snap = tmp_path / "snap"
+        snap.mkdir()
+        flags = ap.read_allowlist(snap.resolve(), (tmp_path / "git").resolve(), None)
+        secret = tmp_path / "elsewhere.txt"
+        secret.write_text("taxpayer")
+        seen = ap.subprocess.run(["codex", *flags, "sandbox", "cat", str(secret)],
+                                 cwd=snap, capture_output=True, text=True)
+        assert seen.returncode != 0 and "taxpayer" not in seen.stdout
