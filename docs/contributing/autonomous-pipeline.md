@@ -99,7 +99,8 @@ the new head from the top. Then delete the branch and sync `main`.
 `review` pins the base and `HEAD` to commit ids, classifies that diff (submodules
 included, whatever git's config hides), and runs Codex in a fresh private clone that
 holds only those two commits, fetched by id, made with hooks off, no git template
-and none of git's repository variables (`GIT_DIR` and its kin) inherited, and removed
+no global or system git config, and none of git's repository variables (`GIT_DIR`
+and its kin) inherited, and removed
 afterwards. The shared `.git` is not readable to it: it keeps the objects of every PR,
 refused ones included. `.agents/` is left off the clone's disk, since Codex loads a
 checkout's `.agents/skills` as skills and no setting stops that; the files stay in the
@@ -113,8 +114,9 @@ uncommitted edit, nothing that changes mid-review. It never inherits `TAX_WORKSP
 Before either reviewer sees anything, the base commit's copy of the PII gate scans the
 pinned range (a PR cannot weaken the gate that judges it). A range in which any commit
 touches `.pii-allowlist` is refused, since the gate reads that file per commit. A
-snapshot holding a symlink that leaves it is refused too: Codex reads `AGENTS.md`
-itself, outside its sandbox. Codex takes no project instructions at all
+snapshot holding a symlink that leaves it is refused too, checked on the full tree
+before `.agents/` is taken off the disk: Codex reads `AGENTS.md` itself, outside its
+sandbox, and a Claude reviewer reads the PR elsewhere. Codex takes no project instructions at all
 (`project_doc_max_bytes=0`), so a PR's `AGENTS.md` cannot tell its own reviewer what to
 report; it stays readable as a file under review.
 A path that is or was not a plain file (a symlink, a submodule, an executable, any

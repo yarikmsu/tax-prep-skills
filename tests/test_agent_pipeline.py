@@ -130,6 +130,7 @@ class TestWhoReviews:
 REAL_CODEX_BIN = ap._codex_bin
 REAL_RUNS_THE_BASE_COPY = ap._runs_the_base_copy
 REAL_BASE_COMMIT = ap._base_commit
+ap._local_git_vars()  # cached now, before any test fakes subprocess.run
 
 
 @pytest.fixture(autouse=True)
@@ -1211,6 +1212,47 @@ class TestStep2aRoundOneFindings:
         second = ap._artifact(tmp_path, "abc", "codex-round", 1_800_000_000.0)
         assert first != second and first.exists() and second.exists()
         assert first.suffix == ".txt" and first.stat().st_mode & 0o777 == 0o600
+
+
+class TestStep2aRoundTwoFindings:
+    """Codex round 2 on step 2a's own PR (2026-12-21)."""
+
+    def test_the_clone_reads_no_global_git_config(self, tmp_path, monkeypatch):
+        """A global setting reaches the clone's setup otherwise: fetch.bundleURI can
+        bring objects outside the pinned range; here a sha256 default breaks it."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        config = tmp_path / "global.gitconfig"
+        config.write_text("[init]\n\tdefaultObjectFormat = sha256\n")
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+        with ap._snapshot(base, base) as clone:
+            assert (clone / "code.py").exists()
+
+    def test_a_link_out_under_agents_is_refused_though_never_checked_out(
+            self, tmp_path, monkeypatch):
+        """The sparse tree hides .agents/; a Claude reviewer reads the PR elsewhere and
+        would still meet the link, so the full tree is checked first."""
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        (Path.cwd() / ".agents").mkdir()
+        (Path.cwd() / ".agents" / "out").symlink_to(tmp_path)
+        head = commit("head")
+        with pytest.raises(ValueError, match="links outside"):
+            with ap._snapshot(base, head):
+                pass
+
+    def test_budget_needs_no_git(self, monkeypatch, capsys):
+        monkeypatch.setattr(ap, "_readings", lambda: (None, None))
+        ap._local_git_vars.cache_clear()
+        try:
+            def no_git(argv, **kw):
+                raise FileNotFoundError(argv[0])
+            monkeypatch.setattr(ap.subprocess, "run", no_git)
+            assert ap.main(["budget"]) == 0
+            assert "caps" in json.loads(capsys.readouterr().out)
+        finally:
+            monkeypatch.undo()
+            ap._local_git_vars()
 
 
 class TestThirdFinalRoundFindings:

@@ -15,6 +15,7 @@ Q26-Q29.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import math
 import os
@@ -460,9 +461,10 @@ def _pin(base: str, head: str = "HEAD") -> tuple[str, str]:
             _git("rev-parse", "--verify", f"{head}^{{commit}}").strip())
 
 
+@functools.cache
 def _local_git_vars() -> frozenset[str]:
     """git's own list of its repository-local variables; refused if it lacks GIT_DIR,
-    since then it is no list of them."""
+    since then it is no list of them. Asked on first use: `budget` needs no git."""
     names = frozenset(subprocess.run(["git", "rev-parse", "--local-env-vars"], check=True,
                                      capture_output=True, text=True).stdout.split())
     if "GIT_DIR" not in names:
@@ -470,19 +472,21 @@ def _local_git_vars() -> frozenset[str]:
     return names
 
 
-LOCAL_GIT_VARS = _local_git_vars()
-
 
 def _git_env() -> dict:
     """The environment without git's repository-local variables. `git -C` does not
     override GIT_DIR and its kin: inherited, they would aim a clone's commands at the
     SOURCE repository, writing its config and index."""
-    return {k: v for k, v in os.environ.items() if k not in LOCAL_GIT_VARS}
+    local = _local_git_vars()
+    return {k: v for k, v in os.environ.items() if k not in local}
 
 
 def _clone_git(path: Path, *args: str) -> str:
+    """git in the review clone, reading no global or system config: a setting there
+    (fetch.bundleURI, say) could bring objects outside the pinned commits."""
+    env = {**_git_env(), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
     return subprocess.run(["git", "-C", str(path), *args], check=True,
-                          capture_output=True, text=True, env=_git_env()).stdout
+                          capture_output=True, text=True, env=env).stdout
 
 
 def _source_git_dir() -> Path:
@@ -517,8 +521,11 @@ def _snapshot(base: str, head: str):
         _clone_git(path, "config", "core.hooksPath", "/dev/null")
         _clone_git(path, "fetch", "-q", "--no-tags", "--no-write-fetch-head",
                    str(source), base, head)
-        _clone_git(path, "sparse-checkout", "set", "--no-cone", *SPARSE)
         _clone_git(path, "checkout", "-q", "--detach", head)
+        # Links are checked on the FULL tree: a Claude reviewer reads the PR outside
+        # this copy and would meet a link under .agents/ that the sparse one hides.
+        _no_links_out(path)
+        _clone_git(path, "sparse-checkout", "set", "--no-cone", *SPARSE)
         yield path
     finally:
         shutil.rmtree(path, ignore_errors=True)
