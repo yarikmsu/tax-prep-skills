@@ -364,7 +364,7 @@ class TestReviewRoundOneFindings:
         monkeypatch.setattr(ap, "_tier", lambda *a: (1, []))
         monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
         monkeypatch.setattr(ap, "_pin", lambda base, head="HEAD": ("b" * 40, "h" * 40))
-        monkeypatch.setattr(ap, "_snapshot", lambda head: nullcontext(tmp_path))
+        monkeypatch.setattr(ap, "_snapshot", lambda base, head: nullcontext(tmp_path))
         for gate in ("_pii_gate", "_no_links_out"):
             monkeypatch.setattr(ap, gate, lambda *a: None)
         monkeypatch.setattr(ap, "_review_flags", lambda checkout: ())
@@ -459,7 +459,86 @@ class TestTheReviewSnapshot:
         assert "--boundary" in seen["argv"]
         assert order == ["pii gate", "codex"]
         assert not seen["where"].exists()
-        assert str(seen["where"]) not in ap._git("worktree", "list")
+
+
+class TestTheReviewClone:
+    """AA159 step 2a: the reviewer's copy is a fresh clone holding only the pinned
+    base and head. The shared .git keeps objects of PRs the PII gate refused, and a
+    full checkout hands Codex the PR's .agents/skills as skills it may load."""
+
+    @staticmethod
+    def _repo(tmp_path, monkeypatch):
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        monkeypatch.chdir(repo)
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+               "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+
+        def commit(msg, **files):
+            for name, text in files.items():
+                path = repo / name.replace("__", "/")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            ap.subprocess.run([*git, "add", "-A"], check=True)
+            ap.subprocess.run([*git, "commit", "-qm", msg, "--allow-empty"], check=True)
+            return ap._git("rev-parse", "HEAD").strip()
+        ap.subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
+        return git, commit
+
+    @staticmethod
+    def _has(clone, sha):
+        return ap.subprocess.run(["git", "-C", str(clone), "cat-file", "-e", sha],
+                                 capture_output=True).returncode == 0
+
+    def test_the_clone_holds_base_and_head_and_nothing_else(self, tmp_path, monkeypatch):
+        git, commit = self._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        ap.subprocess.run([*git, "checkout", "-qb", "refused"], check=True)
+        refused = commit("refused", **{"secret.txt": "held by the shared .git\n"})
+        ap.subprocess.run([*git, "checkout", "-q", "main"], check=True)
+        head = commit("head", **{"code.py": "2\n"})
+        with ap._snapshot(base, head) as clone:
+            assert self._has(clone, base) and self._has(clone, head)
+            assert not self._has(clone, refused)
+            assert not (clone / ".git" / "objects" / "info" / "alternates").exists()
+            assert (clone / "code.py").read_text() == "2\n"
+
+    def test_the_clone_leaves_agents_off_the_disk(self, tmp_path, monkeypatch):
+        _, commit = self._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        head = commit("head", **{".agents__skills__x__SKILL.md": "---\nname: x\n---\n"})
+        with ap._snapshot(base, head) as clone:
+            assert (clone / "code.py").exists()
+            assert not (clone / ".agents").exists()
+            shown = ap._git("-C", str(clone), "show", "HEAD:.agents/skills/x/SKILL.md")
+            assert "name: x" in shown  # still part of the reviewed diff
+
+    def test_a_template_hook_writes_nothing_into_the_clone(self, tmp_path, monkeypatch):
+        _, commit = self._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        hooks = tmp_path / "template" / "hooks"
+        hooks.mkdir(parents=True)
+        (hooks / "post-checkout").write_text("#!/bin/sh\necho planted > from-hook.txt\n")
+        (hooks / "post-checkout").chmod(0o755)
+        monkeypatch.setenv("GIT_TEMPLATE_DIR", str(tmp_path / "template"))
+        with ap._snapshot(base, base) as clone:
+            assert (clone / "code.py").exists()
+            assert not (clone / "from-hook.txt").exists()
+
+    def test_a_head_the_repo_lacks_stops_and_leaves_nothing(self, tmp_path, monkeypatch):
+        _, commit = self._repo(tmp_path, monkeypatch)
+        base = commit("base", **{"code.py": "1\n"})
+        made = []
+        real_mkdtemp = ap.tempfile.mkdtemp
+
+        def mkdtemp(**kw):
+            made.append(Path(real_mkdtemp(**kw)))
+            return str(made[-1])
+        monkeypatch.setattr(ap.tempfile, "mkdtemp", mkdtemp)
+        with pytest.raises(ap.subprocess.CalledProcessError):
+            with ap._snapshot(base, "f" * 40):
+                pass
+        assert made and not made[0].exists()
 
 
 class TestReviewRoundFiveFindings:
@@ -746,21 +825,6 @@ class TestReviewRoundTenFindings:
         assert ap.main(["tier", "--base", "main"]) == 0
         assert json.loads(capsys.readouterr().out)["tier"] == 1
 
-    def test_a_failed_add_keeps_its_own_error_and_its_folder_goes(self, monkeypatch):
-        calls, made = [], []
-
-        def git(*args):
-            calls.append(args)
-            if "add" in args:
-                made.append(Path(args[-2]))
-                raise ap.subprocess.CalledProcessError(128, "git worktree add")
-        monkeypatch.setattr(ap, "_git", git)
-        with pytest.raises(ap.subprocess.CalledProcessError, match="add"):
-            with ap._snapshot("abc"):
-                pass
-        assert not any("remove" in c for c in calls)
-        assert not made[0].exists()
-
 
 class TestFinalRoundFindings:
     """The astra-high final round on this module's own PR (2026-12-21)."""
@@ -841,7 +905,7 @@ class TestFinalRoundFindings:
         monkeypatch.setattr(ap, "_pin", lambda base, head="HEAD": ("b" * 40, "h" * 40))
         monkeypatch.setattr(ap, "_tier", lambda *a: (2, []))
         monkeypatch.setattr(ap, "decide", lambda *a: {"action": "claude"})
-        monkeypatch.setattr(ap, "_snapshot", lambda head: nullcontext(tmp_path))
+        monkeypatch.setattr(ap, "_snapshot", lambda base, head: nullcontext(tmp_path))
 
         def refuse(base, head, checkout):
             raise ValueError("the PII gate refused the range")
@@ -915,7 +979,7 @@ class TestSecondFinalRoundFindings:
         snap = tmp_path / "snap"
         snap.mkdir()
         (snap / "AGENTS.md").symlink_to(tmp_path / "outside.md")
-        monkeypatch.setattr(ap, "_snapshot", lambda head: nullcontext(snap))
+        monkeypatch.setattr(ap, "_snapshot", lambda base, head: nullcontext(snap))
         monkeypatch.setattr(ap, "_pii_gate", lambda *a: None)
         assert ap.main(["review"]) == ap.EXIT_STOP
         assert "links outside" in json.loads(capsys.readouterr().out)["reason"]
@@ -958,7 +1022,7 @@ class TestThirdFinalRoundFindings:
 
     def test_review_marks_a_run_that_left_no_reading(self, tmp_path, monkeypatch):
         monkeypatch.setattr(ap, "read_codex", lambda *a, **k: None)
-        monkeypatch.setattr(ap, "_snapshot", lambda head: nullcontext(tmp_path))
+        monkeypatch.setattr(ap, "_snapshot", lambda base, head: nullcontext(tmp_path))
         monkeypatch.setattr(ap, "_gate", lambda *a: None)
         monkeypatch.setattr(ap, "_review_flags", lambda checkout: ())
         monkeypatch.setattr(ap, "_boundary", lambda checkout, flags=(): ())
@@ -971,7 +1035,7 @@ class TestThirdFinalRoundFindings:
 
     def test_a_review_that_fails_is_marked_too(self, tmp_path, monkeypatch):
         monkeypatch.setattr(ap, "read_codex", lambda *a, **k: None)
-        monkeypatch.setattr(ap, "_snapshot", lambda head: nullcontext(tmp_path))
+        monkeypatch.setattr(ap, "_snapshot", lambda base, head: nullcontext(tmp_path))
         monkeypatch.setattr(ap, "_gate", lambda *a: None)
         monkeypatch.setattr(ap, "_review_flags", lambda checkout: ())
         monkeypatch.setattr(ap, "_boundary", lambda checkout, flags=(): ())
@@ -987,7 +1051,7 @@ class TestThirdFinalRoundFindings:
 
     def test_a_refusal_before_the_launch_marks_nothing(self, tmp_path, monkeypatch):
         monkeypatch.setattr(ap, "read_codex", lambda *a, **k: None)
-        monkeypatch.setattr(ap, "_snapshot", lambda head: nullcontext(tmp_path))
+        monkeypatch.setattr(ap, "_snapshot", lambda base, head: nullcontext(tmp_path))
 
         def refuse(*a):
             raise ValueError("the PII gate refused the range")

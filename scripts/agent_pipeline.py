@@ -452,28 +452,40 @@ def _pin(base: str, head: str = "HEAD") -> tuple[str, str]:
             _git("rev-parse", "--verify", f"{head}^{{commit}}").strip())
 
 
+def _source_git_dir() -> Path:
+    return Path(_git("rev-parse", "--git-common-dir").strip()).resolve()
+
+
+# Codex lists a checkout's .agents/skills as skills it may load, and no setting turns
+# that off: the reviewer's copy leaves the folder off the disk. Its files stay in the
+# reviewed diff, and `git show` still reads them.
+SPARSE = ("/*", "!/.agents/")
+
+
 @contextmanager
-def _snapshot(head: str):
-    """HEAD's tracked files alone, in a fresh detached worktree.
+def _snapshot(base: str, head: str):
+    """The pinned commits alone, in a fresh private clone with HEAD checked out.
 
     The reviewer reads its working directory, and a read-only sandbox does not stop
     reads: a checkout that also holds a return keeps it in gitignored files, which
     this copy does not have. Nothing edited elsewhere changes it mid-review either.
+    A clone, not a worktree: the shared .git still holds the objects of every PR the
+    PII gate refused, and the reviewer reads the repository it runs in. Fetching the
+    two commits by id brings only what they reach, with no link back.
     """
     path = Path(tempfile.mkdtemp(prefix="agent-review-"))
-    added = False
     try:
+        clone = ("-C", str(path))
+        _git("init", "-q", str(path))
         # No hooks: a post-checkout hook would write untracked files into the copy.
-        _git("-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", "--quiet",
-             str(path), head)
-        added = True
+        _git(*clone, "config", "core.hooksPath", "/dev/null")
+        _git(*clone, "fetch", "-q", "--no-tags", "--no-write-fetch-head",
+             str(_source_git_dir()), base, head)
+        _git(*clone, "sparse-checkout", "set", "--no-cone", *SPARSE)
+        _git(*clone, "checkout", "-q", "--detach", head)
         yield path
     finally:
-        try:
-            if added:  # removing one never added would hide why the add failed
-                _git("worktree", "remove", "--force", str(path))
-        finally:
-            shutil.rmtree(path, ignore_errors=True)
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def _record_cost(log: Path, kind: str, before: Reading | None, after: Reading | None,
@@ -756,7 +768,7 @@ def _run_codex_review(base: str, head: str, verdict: dict, state: Path) -> Path:
     before, start = read_codex(_codex_sessions()), time.time()
     out = _artifact(state, head[:12], verdict["kind"], start)
     out.parent.mkdir(mode=0o700, exist_ok=True)
-    with _snapshot(head) as checkout:
+    with _snapshot(base, head) as checkout:
         _gate(base, head, checkout)
         review_flags = _review_flags(checkout)
         flags = review_flags + _boundary(checkout, review_flags)
@@ -838,7 +850,7 @@ def _dispatch(args: argparse.Namespace) -> int:
             verdict["head"] = head
             verdict["output"] = str(_run_codex_review(base, head, verdict, state))
         elif verdict["action"] == "claude":  # no reviewer reads an ungated range
-            with _snapshot(head) as checkout:
+            with _snapshot(base, head) as checkout:
                 _gate(base, head, checkout)
             verdict["head"] = head
     print(json.dumps(verdict))
