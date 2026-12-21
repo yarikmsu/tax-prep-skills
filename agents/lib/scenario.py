@@ -841,7 +841,9 @@ def reprice_outcomes(result: dict, rate_kwargs: dict, keystone_agi: float,
 
     def at(income: dict, delta: dict, raw: dict, offset: float = 0.0,
            regime: "bool | None" = None) -> tuple[dict, dict, float]:
-        agi = return_agi + signed_agi(raw) - keystone_agi
+        # The same cent-rounded frame the report and its gates use: float
+        # residue here could buy a one-cent medical deduction and flip the election.
+        agi = _return_frame(result, keystone_agi, [signed_agi(raw)])[1][0]
         unreduced = rerun_schedule_a(inputs, agi, top_bracket_income=0.0,
                                     non_itemizer_charitable=charity)
         if (unreduced["charitable_carryforward"]

@@ -1300,6 +1300,31 @@ def test_an_indexed_joint_top_tier_may_be_a_half_thousand_from_2028():
         rl._irmaa_tiers(law,"MFJ")
 
 
+def test_schedule_a_is_repriced_at_the_cent_rounded_return_agi(monkeypatch):
+    """Schedule A reprices at the report's own cent-rounded AGI: a move from
+    -1,000,000 to 200,000.60 is 200,000.59999999998 in floating point, and
+    that residue can buy a one-cent medical deduction and flip the election."""
+    from agents.lib import scenario
+    from agents.lib.tax_computations import compute_schedule_a
+
+    result = _load("result.json")
+    sched = compute_schedule_a(-1000000, "MFJ", 2026, 30000, 40400,
+                               medical_expenses=60000, mortgage_interest=20000,
+                               top_bracket_income=0)
+    result["schedule_a"] = sched
+    result["form_1040"].update(line_8_schedule1_other=-1200000, line_11_agi=-1000000,
+                               line_12_standard_deduction=sched["itemized_total"])
+    seen = []
+    real = scenario.rerun_schedule_a
+
+    def spy(inputs, agi, **kwargs):
+        seen.append(agi)
+        return real(inputs, agi, **kwargs)
+    monkeypatch.setattr(scenario, "rerun_schedule_a", spy)
+    _build(max_amount=1200000.6, step=1200000.6, result=result)
+    assert seen and all(agi == round(agi, 2) for agi in seen)
+
+
 def test_loss_year_schedule_a_uses_full_conversion():
     from agents.lib.tax_computations import compute_schedule_a
 
