@@ -527,6 +527,7 @@ def _snapshot(base: str, head: str):
     two commits by id brings only what they reach, with no link back.
     """
     path = Path(tempfile.mkdtemp(prefix="agent-review-"))
+    done = False
     try:
         source = _source_git_dir()
         form = _git("rev-parse", "--show-object-format").strip()
@@ -549,8 +550,23 @@ def _snapshot(base: str, head: str):
         _no_links_out(path, name=False)
         _clone_git(path, "sparse-checkout", "set", "--no-cone", *SPARSE)
         yield path
+        done = True
     finally:
-        shutil.rmtree(path, ignore_errors=True)
+        _remove_clone(path, report=done)
+
+
+def _remove_clone(path: Path, report: bool) -> None:
+    """A private copy of the PR left on disk is said, never swallowed. After a
+    refusal or a failure the first error stands and this one goes to stderr."""
+    try:
+        shutil.rmtree(path)
+    except FileNotFoundError:
+        return
+    except OSError as err:
+        message = f"could not remove the review clone {path}: {err}"
+        if report:
+            raise ValueError(message) from None
+        print(message, file=sys.stderr)
 
 
 def _record_cost(log: Path, kind: str, before: Reading | None, after: Reading | None,
@@ -579,7 +595,10 @@ def _mark_unmeasured(state: Path, since: float) -> None:
 
 def _measured(r: Reading | None, state: Path) -> Reading | None:
     """No reading older than the last review that left none: it would let rounds
-    spend again and again against a balance that never moves."""
+    spend again and again against a balance that never moves. No reading, nothing
+    to set aside: a Claude round does not depend on this Codex-only marker."""
+    if r is None:
+        return None
     try:
         text = (state / UNMEASURED).read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -588,7 +607,7 @@ def _measured(r: Reading | None, state: Path) -> Reading | None:
         since = float(text)
     except ValueError:
         return None
-    return None if r is not None and r.observed_at < since else r
+    return None if r.observed_at < since else r
 
 
 def _artifact(state: Path, head: str, kind: str, now: float) -> Path:

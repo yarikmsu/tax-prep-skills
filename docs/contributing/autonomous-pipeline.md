@@ -97,10 +97,11 @@ above were verified on. GitHub refuses the merge if the head has moved since; ch
 the new head from the top. Then delete the branch and sync `main`.
 
 `review` pins the base and `HEAD` to commit ids, classifies that diff (submodules
-included, whatever git's config hides), and runs Codex in a fresh private clone that
-holds only those two commits, fetched by id, made with hooks off, no git template
-no global or system git config, and none of git's repository variables (`GIT_DIR`
-and its kin) inherited, and removed
+included, whatever git's config hides), and runs Codex in a fresh private clone. The
+clone is fetched by those two ids, so it holds only what they reach: the base's
+history, already published on `main`, and the range the PII gate scans commit by
+commit. It is made with hooks off, no git template, no global or system git config
+and none of git's repository variables (`GIT_DIR` and its kin), and removed
 afterwards. The shared `.git` is not readable to it: it keeps the objects of every PR,
 refused ones included. `.agents/` is left off the clone's disk, since Codex loads a
 checkout's `.agents/skills` as skills and no setting stops that; the files stay in the

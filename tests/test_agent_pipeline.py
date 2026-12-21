@@ -1380,6 +1380,44 @@ class TestStep2aRoundSevenFindings:
         assert json.loads(capsys.readouterr().out)["action"] == "claude"
 
 
+class TestStep2aRoundEightFindings:
+    """Codex round 8 on step 2a's own PR (2026-12-21)."""
+
+    def _repo_and_base(self, tmp_path, monkeypatch):
+        _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
+        return commit("base", **{"code.py": "1\n"})
+
+    def test_a_clone_left_on_disk_is_reported(self, tmp_path, monkeypatch):
+        base = self._repo_and_base(tmp_path, monkeypatch)
+
+        def stuck(path, *a, **k):
+            raise PermissionError(path)
+        monkeypatch.setattr(ap.shutil, "rmtree", stuck)
+        with pytest.raises(ValueError, match="could not remove"):
+            with ap._snapshot(base, base):
+                pass
+
+    def test_a_refusal_is_not_hidden_by_a_failed_removal(self, tmp_path, monkeypatch):
+        base = self._repo_and_base(tmp_path, monkeypatch)
+
+        def stuck(path, *a, **k):
+            raise PermissionError(path)
+        monkeypatch.setattr(ap.shutil, "rmtree", stuck)
+        with pytest.raises(ValueError, match="the PII gate refused"):
+            with ap._snapshot(base, base):
+                raise ValueError("the PII gate refused the range")
+
+    def test_a_claude_round_reads_no_codex_marker(self, tmp_path, monkeypatch, capsys):
+        (tmp_path / ap.UNMEASURED).write_bytes(b"\xff\xfe")
+        monkeypatch.setattr(ap, "read_claude", lambda path: reading())
+        monkeypatch.setattr(ap, "_state_dir", lambda: tmp_path)
+        monkeypatch.setattr(ap, "_pin", lambda base, head="HEAD": ("b" * 40, "h" * 40))
+        monkeypatch.setattr(ap, "_tier", lambda *a: (2, []))
+        monkeypatch.setattr(ap, "_snapshot", lambda base, head: nullcontext(tmp_path))
+        monkeypatch.setattr(ap, "_gate", lambda *a: None)
+        assert ap.main(["review", "--claude"]) == ap.EXIT_CLAUDE
+
+
 class TestThirdFinalRoundFindings:
     """The astra-high final round on 9bf38b68 (2026-12-21)."""
 
