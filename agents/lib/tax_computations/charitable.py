@@ -123,11 +123,10 @@ def _gifts_behind(result: dict, california: bool) -> tuple[float, float] | None:
 def form_8283_required(result: dict, tax_law: dict, *, california: bool = False) -> bool:
     """Form 8283 for this year's noncash gifts over the threshold, and for
     any carryover year described in section 170(d) (its "When To File")."""
-    itemizing = [result.get(name) for name in ("schedule_a", "schedule_ca_itemized")]
-    federal, state = (section if isinstance(section, dict) and section.get("use_itemized") is True else None
-                      for section in itemizing)
-    schedule = (None if federal else state) if california else federal
-    if schedule and _noncash_carryover_used(schedule):
+    federal, state = (isinstance(section, dict) and section.get("use_itemized") is True
+                      and _noncash_carryover_used(section)
+                      for section in (result.get("schedule_a"), result.get("schedule_ca_itemized")))
+    if state and not federal if california else federal:
         return True
     gifts = _gifts_behind(result, california)
     if gifts is None or gifts[1] <= 0:
@@ -230,13 +229,17 @@ def substantiation_issues(result: dict, law: dict, sources: set[str]) -> list[st
                 issues.append("Fetch the covered-year charitable property limits.")
         elif vehicle:
             try:
-                # A low deduction can also be the donor's low basis, not a low sale price.
+                # The sale price decides, not the deduction, which a low basis can also limit.
                 limit = substantiation_limit(law, PROPERTY_LIMITS["vehicle_at_market_value"])
                 proceeds = row.get("gross_proceeds")
-                if amount <= limit and not (_positive(proceeds) and float(proceeds or 0) > limit):
-                    issues.append(f"Record as gross_proceeds what Form 1098-C says charitable gift #{number} sold for. At the "
-                                  "vehicle threshold or less, record it as noncash vehicle_at_market_value instead: it "
-                                  "deducts the smaller of that threshold and its market value.")
+                proceeds = float(proceeds) if isinstance(proceeds, (int, float)) and _positive(proceeds) else None
+                if proceeds is None:
+                    issues.append(f"Record as gross_proceeds what Form 1098-C says charitable gift #{number} sold for.")
+                elif proceeds <= limit:
+                    issues.append(f"Record charitable gift #{number} as noncash vehicle_at_market_value: a vehicle sold for the "
+                                  "vehicle threshold or less deducts the smaller of that threshold and its market value.")
+                elif amount > proceeds:
+                    issues.append(f"Lower charitable gift #{number} to its gross_proceeds or less.")
             except (ValueError, TypeError, AttributeError, OverflowError):
                 issues.append("Fetch the covered-year charitable property limits.")
         if vehicle:

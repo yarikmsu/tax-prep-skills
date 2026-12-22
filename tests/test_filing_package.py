@@ -2211,21 +2211,22 @@ def test_a_vehicle_sold_by_the_donee_needs_its_1098c_and_no_appraisal():
     contemporaneous written acknowledgment" even over $5,000, and the return
     attaches the Form 1098-C."""
     form_1098c, bank = "reviews/1098-c.json", "reviews/bank.json"
-    vehicle = {"kind": "vehicle_sold_by_donee", "amount": 7000, "acknowledgment_ref": form_1098c}
+    vehicle = {"kind": "vehicle_sold_by_donee", "amount": 7000, "gross_proceeds": 7000,
+               "acknowledgment_ref": form_1098c}
     schedule = _itemized_gifts(0, 7000, [vehicle])
     assert not _gift_issues(schedule, [form_1098c])
     assert any("Bind the Form 1098-C" in issue for issue in _gift_issues(schedule, [bank]))
-    # The acknowledgment is the exemption's condition at any amount, and at the
-    # threshold or less the donor deducts up to it, not the low sale price.
-    for amount, reclassed in ((200, True), (500, True), (500.01, False)):
-        small = {"kind": "vehicle_sold_by_donee", "amount": amount, "source_ref": bank}
-        issues = _gift_issues(_itemized_gifts(0, amount, [small]), [bank])
-        assert any("Bind the Form 1098-C" in issue for issue in issues)
-        assert any("vehicle_at_market_value" in issue for issue in issues) is reclassed
-    # Sold for 900 and limited to a 450 basis: the sale price decides the class.
-    for proceeds, held in ((900, False), (500, True), (None, True), ("900", True)):
-        low = {"kind": "vehicle_sold_by_donee", "amount": 450, "acknowledgment_ref": form_1098c, "gross_proceeds": proceeds}
-        assert bool(_gift_issues(_itemized_gifts(0, 450, [low]), [form_1098c])) is held, proceeds
+    # The acknowledgment is the exemption's condition at any amount. The sale
+    # price decides the class: 900 with a deduction limited to a 450 basis stays,
+    # at the threshold or less the donor deducts up to it, and no more is deductible.
+    for amount, proceeds, issue in (
+            (450, 900, None), (900, 900, None), (900.01, 900, "or less"), (450, 500, "vehicle_at_market_value"),
+            (7000, 300, "vehicle_at_market_value"), (450, None, "Record as gross_proceeds"),
+            (450, "900", "Record as gross_proceeds"), (450, True, "Record as gross_proceeds")):
+        sold = {"kind": "vehicle_sold_by_donee", "amount": amount, "source_ref": bank, "gross_proceeds": proceeds}
+        issues = _gift_issues(_itemized_gifts(0, amount, [sold]), [bank])
+        assert any("Bind the Form 1098-C" in found for found in issues)
+        assert len(issues) == (2 if issue else 1) and (issue is None or any(issue in found for found in issues)), proceeds
     result = _result(schedule_a=schedule)
     assert any(item["sequence"] == "36" for item in FP.assembly_order(result, tax_law=_GIFT_LAW))
     assert any("Form 1098-C" in line for line in FP.attachment_checklist(result, tax_law=_GIFT_LAW))
@@ -2297,14 +2298,18 @@ def test_a_small_gift_may_rest_on_its_acknowledgment():
 
 
 @pytest.mark.parametrize("federal, state, reminded", [
-    # Each return's own ledger, and California's only where it alone deducts.
+    # Each return's own ledger, and California's only where it alone deducts one.
     (True, True, False), (True, False, False), (False, True, True), (False, False, False)])
-def test_a_california_noncash_carryover_keeps_its_form_8283(federal, state, reminded):
+@pytest.mark.parametrize("both_itemize", [True, False])
+def test_a_california_noncash_carryover_keeps_its_form_8283(federal, state, reminded, both_itemize):
     ledger = {"as_of_year": 2025, "entries": [
         {"category": "noncash_other", "origin_year": 2023, "used_this_year": 2000}]}
-    result = _result(schedule_a={"use_itemized": federal, "charitable_ledger": ledger, "inputs": {}},
+    used_up = {"as_of_year": 2025, "entries": []}
+    result = _result(schedule_a={"use_itemized": federal or both_itemize, "inputs": {},
+                                 "charitable_ledger": ledger if federal or not both_itemize else used_up},
                      california_540={"ca_total_tax": 1},
-                     schedule_ca_itemized={"use_itemized": state, "charitable_ledger": ledger})
+                     schedule_ca_itemized={"use_itemized": state or both_itemize,
+                                           "charitable_ledger": ledger if state or not both_itemize else used_up})
     lines = FP.attachment_checklist(result, tax_law=_GIFT_LAW)
     assert any("CA itemized gifts the federal return does not deduct" in line for line in lines) is reminded
     assert FP.form_8283_required(result, _GIFT_LAW) is federal
