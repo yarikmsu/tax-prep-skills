@@ -192,12 +192,13 @@ Q1 rate also covers April 1-15 (IRC §6621(b)(2)(B); Form 2210 instructions,
 Rate Period 4). `compute_form_2210` does not apply that rule yet: it leaves
 a penalty still accruing after March 31 uncomputed until a Q2 row is cached,
 then prices those days at the Q2 rate. Check line 38 against the Form 2210
-worksheet. Where they differ the gate refuses a corrected line 38: set
-`federal_2210.method` to `irs_calculates` with line 38 at 0 and let the IRS
-bill the penalty, unless Form 2210 Part II box B, C or D applies, where the
-filer must figure it. Never cache the Q1 rate as a Q2 row: interest reads
-the same list. Check the [IRS annual currency
-table](https://www.irs.gov/individuals/international-taxpayers/yearly-average-currency-exchange-rates)
+worksheet. Where they differ the gate refuses a corrected line 38: if the
+taxpayer agrees, set `estimated_payments.federal_2210.method` in
+`taxpayer_profile.json` to `irs_calculates` and rebuild, which leaves line
+38 at 0 for the IRS to bill (`tax-compute` step 9.5). It is not allowed where Form 2210
+Part II box B, C or D applies: the filer must figure the penalty. Never
+cache the Q1 rate as a Q2 row: interest reads the same list. Check the
+[IRS annual currency table](https://www.irs.gov/individuals/international-taxpayers/yearly-average-currency-exchange-rates)
 and the state tables independently as they publish.
 
 One nuance for whoever reads IRMAA next: CMS's lower tiers begin at "greater
