@@ -2887,6 +2887,7 @@ def _legacy_schedule_c(result):
 def test_a_new_joint_business_prices_where_its_owner_moves_nothing(wages, recorded, deltas, se_tax):
     inputs = _baseline({
         "meta": {"filing_status": "MFJ"}, "schedule_c": {"line_31_net": recorded},
+        "w2_summary": {"box_3_ss_wages": wages},
         "form_1040": {"line_1z_total_wages": wages, "line_8_schedule1_other": recorded}})
     if se_tax is None:
         with pytest.raises(ValueError, match="owner allocation.*/tax-compute"):
@@ -2898,7 +2899,7 @@ def test_a_new_joint_business_prices_where_its_owner_moves_nothing(wages, record
 @pytest.mark.parametrize(("wages", "box_5", "deltas", "se_tax"), [
     # A 23,500 deferral: box 3 is 173,500, so its earner has 2,600 of room for
     # 18,470 of earnings and the spouse has all of it. Box 1 alone shows 26,100.
-    (150000, 173500, {"self_employment_net": 20000}, None), (150000, None, {"self_employment_net": 20000}, 2825.91),
+    (150000, 173500, {"self_employment_net": 20000}, None), (150000, 150000, {"self_employment_net": 20000}, 2825.91),
     # Box 3 100,000 leaves 76,100, and a 60,000 raise 16,100.
     (90000, 100000, {"self_employment_net": 20000}, 2825.91),
     (90000, 100000, {"self_employment_net": 20000, "wages": 60000}, None),
@@ -2906,16 +2907,28 @@ def test_a_new_joint_business_prices_where_its_owner_moves_nothing(wages, record
     # 277,050, and two spouses at 138,525 each owe 12,519 more than one.
     (0, None, {"self_employment_net": 190000}, 26846.14), (0, None, {"self_employment_net": 300000}, None),
 ])
-def test_a_new_joint_business_counts_box_3_and_a_split_past_the_wage_base(wages, box_5, deltas, se_tax):
+@pytest.mark.parametrize("source", [{"form_8959_additional_medicare": "line_1_medicare_wages"},
+                                    {"w2_summary": "box_3_ss_wages"}])
+def test_a_new_joint_business_counts_box_3_and_a_split_past_the_wage_base(wages, box_5, deltas, se_tax, source):
     inputs = _baseline({
         "meta": {"filing_status": "MFJ"}, "schedule_c": {"line_31_net": 0},
-        "form_8959_additional_medicare": {"line_1_medicare_wages": box_5},
+        **{section: {box: box_5} for section, box in source.items()},
         "form_1040": {"line_1z_total_wages": wages}})
     if se_tax is None:
         with pytest.raises(ValueError, match="owner allocation"):
             compute_scenario(inputs, deltas, **_SEP_KW)
     else:
         assert compute_scenario(inputs, deltas, **_SEP_KW)["se_tax"] == pytest.approx(se_tax, abs=0.011)
+
+
+def test_a_new_joint_business_asks_for_box_3_where_none_is_recorded():
+    # The template's zeros record nothing, and box 1 may sit under box 3.
+    inputs = _baseline({
+        "meta": {"filing_status": "MFJ"}, "schedule_c": {"line_31_net": 0}, "w2_summary": {"box_3_ss_wages": 0},
+        "form_1040": {"line_1z_total_wages": 150000}})
+    with pytest.raises(ValueError, match="w2_summary.box_3_ss_wages"):
+        compute_scenario(inputs, {"self_employment_net": 20000}, **_SEP_KW)
+    assert compute_scenario(inputs, {}, **_SEP_KW)["se_tax"] == 0
 
 
 def test_a_joint_break_even_pair_is_not_a_new_business():
@@ -3119,6 +3132,7 @@ def test_a_joint_change_without_owner_rows_refuses(legacy, deltas):
     household's box 1 as line 8d, which spends Social Security room that
     belongs to the other spouse's wages."""
     result, profile, law = _roth_return()
+    result["w2_summary"] = {"box_3_ss_wages": 165000}
     if legacy:
         _legacy_schedule_c(result)
     with pytest.raises(ValueError, match="owner allocation"):
@@ -3129,6 +3143,7 @@ def test_a_new_joint_business_stacked_in_steps_is_priced_whole():
     # 300 + 300: either step alone is 277.05 of earnings, under line 4c's
     # 400, but the stack's 600 x .9235 = 554.10 is not, and owes 84.78.
     result, profile, law = _roth_return()
+    result["w2_summary"] = {"box_3_ss_wages": 165000}
     today, step = datetime.date(2026, 12, 21), {"self_employment_net": 300}
     first = sc.build_report(_booked(result), profile, law, 2026, "a", step, None, today)
     assert first.scenario_outcome.se_tax == 0

@@ -581,9 +581,11 @@ def extract_baseline_inputs(result: dict, filing_status: "str | None" = None) ->
         # spouse's loss can hide the other's profit in the net, so the profits
         # alone and the filed deduction go along.
         profits = sum(max(0.0, _num(row.get("line_31_net"), "Schedule C activity line 31")) for row in activities)
+        w2 = result.get("w2_summary")
+        box_3 = _num(w2.get("box_3_ss_wages"), "W-2 box 3") if isinstance(w2, dict) else 0.0
         inputs["owner_se"] = {"wages": wages, "net": se_net, "rows": {}, "joint": True,
                               "most": max(se_net, profits), "se_deduction": se_deduction,
-                              "covered_most": line_4 or 0.0}
+                              "covered_most": max(box_3, line_4 or 0.0) or None}
     return inputs
 
 

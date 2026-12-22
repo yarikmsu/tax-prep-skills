@@ -62,7 +62,8 @@ joint return, with or without Schedule SE owner rows, a `wages` or `self_employm
 change (and, with owner rows, an `ss_wages` change) needs an owner allocation the grammar cannot give, so it refuses, unless no
 owner can reach Schedule SE's line 4c threshold however it is split (with no owner rows, either
 spouse may hold the whole Schedule C), or the return has no business and a new one owes the same
-SE tax whichever spouse runs it (it prices as one spouse's), or, with owner rows, a change to wages alone leaves each
+SE tax whichever spouse runs it (it prices as one spouse's, and asks for the household's W-2 box 3
+in `w2_summary.box_3_ss_wages` where neither it nor Form 8959 line 4 is recorded), or, with owner rows, a change to wages alone leaves each
 owner's SE tax the same whoever earned it. A single filer with no owner rows keeps box 1 as line 8d.
 
 An IRA deduction cannot exceed earned income, and line 10 does not say how much of it is one. Where

@@ -3648,12 +3648,15 @@ _NEEDS_AN_OWNER = (
 def _one_new_business(evidence, net, wages, se_rates):
     """True where a joint return with no business gains one, and its SE tax is
     the same whichever spouse runs it: with none of the household's wages on
-    that spouse's line 8d and with all of them, box 5 where the return records it
-    (a 401(k) deferral leaves it above box 1). It is priced as one spouse's; two
+    that spouse's line 8d and with all of them, the recorded box 3 or 5 (a 401(k)
+    deferral leaves both above box 1). It is priced as one spouse's; two
     who split it each have a wage base, so past one base they can owe more."""
     if evidence["net"] or evidence.get("most") or evidence.get("se_deduction") or net <= 0:
         return False
-    covered = max(evidence["wages"], evidence.get("covered_most", 0)) + max(0.0, wages - evidence["wages"])
+    if evidence["wages"] > 0 and evidence.get("covered_most") is None:
+        raise ValueError("A new business on a joint return needs the household's W-2 box 3 wages: record "
+                         "w2_summary.box_3_ss_wages, all W-2s together, and re-run")
+    covered = max(evidence["wages"], evidence.get("covered_most") or 0) + max(0.0, wages - evidence["wages"])
     none, whole = (_owner_se_tax(round(net, 2), line_8d, se_rates)["se_tax"]
                    for line_8d in (0, max(0.0, covered)))
     half = _owner_se_tax(round(net / 2, 2), 0, se_rates)["se_tax"]
