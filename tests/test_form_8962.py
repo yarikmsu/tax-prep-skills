@@ -27,6 +27,7 @@ from agents.lib import filing_package as FP  # noqa: E402
 from agents.lib import parse_records as PR  # noqa: E402
 from agents.lib import return_builder as RB  # noqa: E402
 from agents.lib import tie_out as T  # noqa: E402
+from agents.lib.tax_computations.federal import source_reconciliation  # noqa: E402
 from agents.lib.tax_law_fetcher import (  # noqa: E402
     TaxLawSetError,
     cache_schema,
@@ -1379,21 +1380,67 @@ def test_marketplace_answer_must_agree_with_received_form():
     assert report.failed and any("has_marketplace_insurance" in msg for msg in report.missing_result_targets)
 
 
-@pytest.mark.parametrize("filename", ["1095-A.pdf", "other.pdf"])
-def test_misclassified_skipped_marketplace_statement(tmp_path, filename):
+# The blank TY2026 Form 1095-A's own extracted text, and the start of the TY2025 FTB 3895's.
+_PRINTED_1095A = ("1095-A Health Insurance Marketplace Statement VOID OMB No. 1545-2232", "Form", "2026",
+                  "Part I Recipient Information",
+                  "1 Marketplace identifier 2 Marketplace-assigned policy number 3 Policy issuer's name",
+                  "Part II Covered Individuals")
+
+
+def _screen(tmp_path, filename, lines, form_type="Exchange notice"):
     from reportlab.pdfgen.canvas import Canvas
 
     from agents.lib.secure_fs import secure_path
 
-    record = dict(_1095a(None), file=f"documents/{filename}", form_type="Exchange notice",
-                  key_boxes={}, skipped="unrelated")
+    record = dict(_1095a(None), file=f"documents/{filename}", form_type=form_type, key_boxes={}, skipped="unrelated")
     ledger = T.load_ledger({"records": [record]})
     path = tmp_path / ledger[0].file
     path.parent.mkdir()
     secure_path(path.parent)
     pdf = Canvas(str(path))
-    pdf.drawString(36, 720, "Form 1095-A Health Insurance Marketplace Statement")
+    for number, line in enumerate(lines):
+        pdf.drawString(36, 720 - 14 * number, line)
+    pdf.showPage()
     pdf.save()
     secure_path(path)
     report = T.evaluate(ledger, {}, [ledger[0].file], source_workspace=tmp_path)
-    assert report.failed and any("Form 1095-A" in msg for msg in report.missing_result_targets)
+    return ([m for m in report.missing_result_targets if "1095-A" in m],
+            [a for a in report.advisories if "Not screened" in a])
+
+
+@pytest.mark.parametrize("filename, lines, refused", [
+    ("scan3.pdf", _PRINTED_1095A, True),
+    ("1095-A.pdf", ("A letter",), True), ("form_1095a_2025.pdf", ("A letter",), True),
+    ("Health Insurance Marketplace Statement.pdf", ("A letter",), True),
+    # An account number, the B form, and a letter or an organizer that names the form.
+    ("chase-1095.pdf", ("Interest",), False), ("1095-2025-B.pdf", ("Coverage",), False),
+    ("letter.pdf", ("Enclosed is your Form 1095-A, Health Insurance Marketplace Statement",), False),
+    ("8962.pdf", ("Enter the Marketplace-assigned policy number from Form 1095-A, line 2",), False),
+    # A street number is no reason to pass over the form.
+    ("scan4.pdf", (*_PRINTED_1095A, "3895 Main Street"), True),
+    ("state.pdf", ("TAXABLE YEAR California Health Insurance CALIFORNIA FORM", "2025 Marketplace Statement 3895",
+                   "Marketplace identifier Marketplace-assigned policy number Policy issuer's name",
+                   "Part I Covered Individuals", "See federal Form 1095-A"), False)])
+def test_only_the_form_itself_needs_a_form_1095a_record(tmp_path, filename, lines, refused):
+    refusals, unread = _screen(tmp_path, filename, lines)
+    assert bool(refusals) is refused and not unread
+    assert not refusals or all(T.source_display_name(f"documents/{filename}") in m for m in refusals)
+
+
+def test_a_pdf_with_no_readable_text_is_named_for_a_person_to_open(tmp_path):
+    refusals, unread = _screen(tmp_path, "scan3.pdf", ())
+    assert not refusals and len(unread) == 1
+    assert T.source_display_name("documents/scan3.pdf") in unread[0]
+
+
+@pytest.mark.parametrize("pair", [_void_pair, _superseded_pair])
+def test_a_policy_number_may_end_in_letters(pair):
+    records = pair()
+    for record in records:
+        record["source_form"]["account_last4"] = "12AB"
+    assert _skip_refusals(records) == (False, [])
+    records[0]["source_form"]["account_last4"] = "12AC"
+    assert _skip_refusals(records)[0]
+    for form_type, last4 in (("1099-INT", "12AB"), ("1095-A", "12ab"), ("1095-A", "2AB")):
+        with pytest.raises(ValueError, match="account_last4"):
+            source_reconciliation.validate_form({"account_last4": last4}, False, form_type)

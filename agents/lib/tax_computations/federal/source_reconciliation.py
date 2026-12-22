@@ -113,6 +113,11 @@ def _opaque_id(value: object) -> bool:
     return isinstance(value, str) and bool(_IDENTIFIER.fullmatch(value)) and redact(value) == value
 
 
+def _account_shape(form_type: str) -> str:
+    """A Marketplace policy number may end in letters; no other account here does."""
+    return r"[0-9A-Z]{4}" if "1095A" in re.sub(r"[^0-9A-Z]", "", form_type.upper()) else r"[0-9]{4}"
+
+
 def validate_form(value: object, skipped: bool, form_type: str) -> dict:
     if value is None:
         return {}
@@ -130,8 +135,9 @@ def validate_form(value: object, skipped: bool, form_type: str) -> dict:
     if "corrected" in value and type(value["corrected"]) is not bool:
         raise ValueError("source_form.corrected must be true or false")
     if "account_last4" in value and (not isinstance(value["account_last4"], str)
-                                    or not re.fullmatch(r"[0-9]{4}", value["account_last4"])):
-        raise ValueError("source_form.account_last4 must record only four account digits")
+                                    or not re.fullmatch(_account_shape(form_type), value["account_last4"])):
+        raise ValueError("source_form.account_last4 must record only four account digits "
+                         "(capital letters too on a Form 1095-A policy number)")
     if "employer_ein" in value and (not isinstance(value["employer_ein"], str)
                                     or not _EMPLOYER_EIN.fullmatch(value["employer_ein"])):
         raise ValueError("source_form.employer_ein must use the W-2 Box b format NN-NNNNNNN")

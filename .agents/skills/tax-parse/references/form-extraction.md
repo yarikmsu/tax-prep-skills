@@ -205,8 +205,10 @@ month and the line 33 annual totals.
     record's `doc_id`. Give both the covered `tax_year` and the same
     `series_id` (the policy's lineage), and `source_form.corrected: true` on
     the corrected one, as in [source reconciliation](source-reconciliation.md).
-    Record matching `account_last4` from line 2 on both. If unavailable, hold
-    for review. Never substitute a shared series for the policy number.
+    Record matching `account_last4` from line 2 on both, its last four letters
+    or digits, letters in capitals. If unavailable, or if the correction changed
+    the policy number, hold for review: ask the Marketplace for a VOID form for
+    the old number. Never substitute a shared series for the policy number.
 - California's FTB 3895 ("California Health Insurance Marketplace
   Statement") is a state form, not a Form 1095-A: Form 8962 never reads it.
 - The `input.form_8962` review binds every Form 1095-A file, skipped ones

@@ -789,13 +789,25 @@ def _marketplace_title(title: str) -> bool:
     return bare or "MARKETPLACESTATEMENT" in "".join(words) and not california
 
 
+def _names_form_1095a(filename: str) -> bool:
+    """A file NAME says the form outright: a bare 1095 in one may end an account number."""
+    words = _form_words(Path(filename).stem)
+    return _marketplace_title(" ".join(word for word in words if word != "1095")) or any(
+        pair == ("1095", "A") for pair in zip(words, words[1:]))
+
+
+# Part and box labels the form itself prints, spaces dropped. A letter, an
+# organizer or Form 8962's instructions name the form without them, and
+# California's FTB 3895 has no "Recipient Information" part.
+_FORM_1095A_LABELS = ("1095A", "RECIPIENTINFORMATION", "MARKETPLACEASSIGNEDPOLICYNUMBER", "COVEREDINDIVIDUALS")
+
+
 def _check_marketplace_pdfs(workspace: Path, files: set[str], missing: list[str],
                             advisories: list[str]) -> None:
-    """Look for the printed heading even on a misclassified or skipped PDF.
-    A reference to the form in another document's instructions is insufficient.
-    """
+    """Look for the printed form even in a misclassified or skipped PDF."""
     from agents.lib.parse_utils import extract_pdf_text
 
+    unread = []
     for name in sorted(files):
         path = workspace / name
         if path.suffix.lower() != ".pdf":
@@ -803,16 +815,19 @@ def _check_marketplace_pdfs(workspace: Path, files: set[str], missing: list[str]
         try:
             pages = extract_pdf_text(str(path), workspace=str(workspace))
         except Exception:
-            # Never include a parser's message or the source name.
+            # Never include a parser's message: it can quote the document.
             pages = {}
         if not pages or any(not page.strip() for page in pages.values()):
-            advisories.append("Could not screen every PDF page for Form 1095-A. Verify coverage manually.")
+            unread.append(source_display_name(name))
         for page in pages.values():
-            heading = "".join(_form_words(page[:1500]))
-            if "1095A" in heading and ("HEALTHINSURANCEMARKETPLACESTATEMENT" in heading
-                                       or "MARKETPLACEASSIGNEDPOLICYNUMBER" in heading):
-                missing.append("A PDF bearing the Form 1095-A heading needs a Form 1095-A ledger record.")
+            printed = "".join(_form_words(page))
+            if all(label in printed for label in _FORM_1095A_LABELS):
+                missing.append(f"{source_display_name(name)}: this PDF is a Form 1095-A and needs a "
+                               "Form 1095-A ledger record.")
                 break
+    if unread:
+        advisories.append("Not screened for Form 1095-A, because the PDF or a page of it could not be read. Open each and "
+                          f"check that it is not one: {', '.join(unread)}.")
 
 
 _NEGATIONS = {"NOT", "NO", "UNCHECKED", "UNMARKED", "UNTICKED", "BLANK", "EMPTY", "FALSE"}
@@ -3921,8 +3936,8 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
     records_by_id = {rec.doc_id: rec for rec in ledger}
     marketplace_files = {rec.file for rec in ledger if is_form_1095a(rec)}
     unclassified = doc_set - marketplace_files
-    if any(_marketplace_title(Path(name).stem) for name in unclassified):
-        missing_targets.append("A Form 1095-A filename needs a matching ledger classification.")
+    missing_targets.extend(f"{source_display_name(name)}: the filename says Form 1095-A, and no Form 1095-A "
+                           "ledger record names the file." for name in sorted(unclassified) if _names_form_1095a(name))
     if source_workspace is not None:
         _check_marketplace_pdfs(source_workspace, unclassified, missing_targets, advisories)
     if marketplace_files and profile is not None:
