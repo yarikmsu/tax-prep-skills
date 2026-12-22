@@ -1333,7 +1333,8 @@ All shipped: AA44, the last, in #69, #70 and #82.
   time. It does not gate the quarters: since AA58 Form 2210 leaves a penalty
   uncomputed, with a note, where a quarter it accrues in is missing. The Q1
   2027 rate covers the TY2026 penalty through April 15, 2027; an extension's
-  interest window reaches the later quarters. Fetch each through `set` as it
+  interest window reaches the later quarters, and a PFIC §1291 charge the
+  second even without one. Fetch each through `set` as it
   publishes, the quarters included. Filed by the review that recorded Y2 as
   shipped.
 

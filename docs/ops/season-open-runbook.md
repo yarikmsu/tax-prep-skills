@@ -184,11 +184,14 @@ gate reads INCOMPLETE on the last two, and each is fetched when it appears:
 confirms the individual underpayment timeline for all four 2026 quarters
 and 2027 Q1 (page 12). Check the full list against that table when writing
 `federal.underpayment_rates` with `set --year 2026 --applies-to 2027-Q1`.
-A list write replaces the whole timeline and its source. Keep a dated
-January entry even if a future year's rate repeats the December rate.
-For §6601 interest on a late balance the Q1 rate ends March 31: fetch Q2
-and later quarters as needed for extensions. The Form 2210 penalty needs no
-Q2 row: its Q1 rate also covers April 1-15 (IRC §6621(b)(2)(B); Form 2210
+A list write replaces the whole timeline and its source, so carry over every
+earlier quarter the cache holds: a PFIC §1291 charge starts at a prior year's
+due date. Keep a dated January entry even if a future year's rate repeats
+the December rate.
+For interest the Q1 rate ends March 31. Fetch Q2 for a PFIC §1291 charge,
+which runs to the April due date even without an extension, and Q2 and later
+quarters as needed for §6601 interest on a late balance. The Form 2210
+penalty needs no Q2 row: its Q1 rate also covers April 1-15 (IRC §6621(b)(2)(B); Form 2210
 instructions, Rate Period 4), and `compute_form_2210` prices it so.
 Never cache the Q1 rate as a Q2 row: interest reads the same list. Check the
 [IRS annual currency table](https://www.irs.gov/individuals/international-taxpayers/yearly-average-currency-exchange-rates)
