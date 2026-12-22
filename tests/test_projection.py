@@ -2531,14 +2531,23 @@ def test_cli_keeps_the_federal_projection_beside_unfetched_california_schedules(
     assert "Skipped — no prior-year state baseline" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("resident,stops", [("FL", False), ("NY", False), ("CA", True)])
-def test_a_stale_california_list_stops_only_a_california_projection(tmp_path, capsys, resident, stops):
+@pytest.mark.parametrize("resident,stops,identity", [
+    ("FL", False, "code"), ("NY", False, "code"), ("CA", True, "code"),
+    # An older cache holds the name alone: still California's, for both.
+    ("FL", False, "name"), ("CA", True, "name"),
+    # One that names no state is priced as the resident's, and refused as such.
+    ("CA", True, None)])
+def test_a_stale_california_list_stops_only_a_california_projection(tmp_path, capsys, resident, stops, identity):
     ws = tmp_path / "ws"
     shutil.copytree(FIXTURE_WS, ws)
     path = ws / "tax_law_2026.json"
     law = json.loads(path.read_text())
     law["state"]["brackets"] = law["state"]["brackets"]["x"]
     del law["state"]["bracket_schedule_by_status"]
+    for key in {"code", "name"} - ({"code", "name"} if identity == "code" else {identity}):
+        law["state"].pop(key, None)
+    if identity == "name":
+        law["state"]["name"] = "California"
     path.write_text(json.dumps(law))
     path = ws / "taxpayer_profile.json"
     profile = json.loads(path.read_text())
@@ -2550,6 +2559,20 @@ def test_a_stale_california_list_stops_only_a_california_projection(tmp_path, ca
     assert code == (1 if stops else 0)
     assert ("Refresh California rate schedules" in captured.err) is stops
     assert ("State cache mismatch" in captured.out) is not stops
+
+
+def test_a_missing_joint_schedule_stops_a_california_couple(tmp_path, capsys):
+    # X alone was fetched: "not modeled" showed no California tax and no
+    # 540-ES vouchers, as if none were due.
+    ws = tmp_path / "ws"
+    shutil.copytree(FIXTURE_WS, ws)
+    path = ws / "tax_law_2026.json"
+    law = json.loads(path.read_text())
+    law["state"]["brackets"]["y"] = []
+    path.write_text(json.dumps(law))
+    assert P._main(["--inputs", str(ws / "projection_inputs.json"), "--workspace", str(ws),
+                    "--year", "2026", "--as-of", "06-30", "--today", "2026-07-01"]) == 1
+    assert "Refresh California rate schedules" in capsys.readouterr().err
 
 
 def test_cli_defaults_a_closed_year_to_december_31(tmp_path):

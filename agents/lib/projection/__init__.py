@@ -83,6 +83,7 @@ from agents.lib.tax_computations import (  # noqa: E402
 from agents.lib.tax_law_fetcher import (  # noqa: E402
     _TN_HALL_REPEAL_YEAR,
     _none_type_allowed,
+    _state_pin_code,
 )
 from agents.lib.irs_dates import (  # noqa: E402
     next_business_day,
@@ -2078,6 +2079,16 @@ def _prior_tax_agi(completed_line8_tax=None, completed_line8_agi=None,
     return None, None
 
 
+def _cache_state_code(state_cfg: dict) -> "str | None":
+    """The state a cache block declares, by `code` or else by `name`.
+
+    An older cache may hold only the name. Read as no claim at all, a
+    leftover California one passed the resident check and then stopped a
+    Florida projection, since the bracket reader does know the name.
+    """
+    return _normalize_state_code(_state_pin_code(state_cfg))
+
+
 def _normalize_state_code(value: "str | None") -> "str | None":
     """Uppercase/strip to a real 2-letter USPS state code, else None. Shared by
     project_state_tax's resident-state backfill and the cache-vs-resident
@@ -2200,7 +2211,7 @@ def _resolve_state_no_income_tax(tax_law: dict, resident_code: "str | None",
                     f"skipped")
         return False, mismatch, None
 
-    cache_code = _normalize_state_code(state_cfg.get("code"))
+    cache_code = _cache_state_code(state_cfg)
     cache_says_none = state_cfg.get("type") == "none"
 
     if resident_code is None:
@@ -2470,7 +2481,7 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
     # inverse contradiction and gets its mismatch note instead.
     state_unsupported_note = None
     _st_cfg = tax_law.get("state") or {}
-    _tn_resolved = _normalize_state_code(_st_cfg.get("code")) or resident_code
+    _tn_resolved = _cache_state_code(_st_cfg) or resident_code
     # Codex round-27 P2: the Hall label additionally requires the year to
     # actually BE pre-repeal — a TY2021+ TN resident with a legacy
     # code-less cache reaches here (resident backfill resolves TN, the
@@ -3861,7 +3872,7 @@ def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
         return None
     if _cache_state_code_present_but_invalid(state_cfg):
         return None
-    _regime_code = _normalize_state_code(state_cfg.get("code"))
+    _regime_code = _cache_state_code(state_cfg)
     if (_regime_code or _normalize_state_code(resident_state)) == "NC":
         return None
     if _regime_code is not None and _none_type_allowed(
@@ -3873,7 +3884,7 @@ def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
     # refuses whichever state the cache turns out to hold.
     status_key = _full_status_key(filing_status, "state projection")
     resident = _normalize_state_code(resident_state)
-    cache_code = _normalize_state_code(state_cfg.get("code"))
+    cache_code = _cache_state_code(state_cfg)
     # A known cache-vs-resident mismatch is disqualifying regardless of the
     # has_prior_state gate below: an FL resident with an FL prior-year
     # state section (has_prior_state=True) but a stale CA cache left beside
@@ -3933,7 +3944,9 @@ def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
     # compute_bracket_tax and raised `AttributeError: 'str' object has no
     # attribute 'keys'` from inside the bracket loop. One reader resolves
     # both: tax_computations.state_brackets_for_status.
-    brackets = state_brackets_for_status(state_cfg, status_key)
+    # Under the RESOLVED code: a cache that names no state is priced as the
+    # resident's, so California's refusal of a flat list must see it too.
+    brackets = state_brackets_for_status(dict(state_cfg, code=code), status_key)
     if not brackets:
         return None
     if proj.state_modification_amounts is not None and "modifications" not in state_cfg:

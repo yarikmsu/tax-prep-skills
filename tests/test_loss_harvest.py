@@ -2179,6 +2179,16 @@ def test_an_old_or_half_fetched_california_cache_keeps_the_federal_harvest(stale
     assert "Refresh California" in lh.render_markdown(r)
 
 
+def test_a_flat_list_that_names_no_state_is_not_priced_for_a_californian():
+    # It may be Schedule X, which over-states a couple's state savings.
+    law, profile = _load("tax_law_2026.json"), _load("taxpayer_profile.json")
+    law["state"] = {"type": "graduated_income", "brackets": [{"rate": .093, "min": 0, "max": None}]}
+    profile["address"] = {"state": "CA"}
+    r = lh.build_harvest(_load("result.json"), profile, law, _load("holdings.json"), 2026, name="nameless", today=TODAY)
+    assert (r.state_modeled, r.state_savings) == (False, 0.0)
+    assert "Refresh California" in lh.render_markdown(r)
+
+
 def test_a_corrupt_cache_of_another_state_still_stops_the_harvest():
     law = _load("tax_law_2026.json")
     law["state"] = {"code": "NC", "type": "graduated_income", "brackets": "0.0425"}

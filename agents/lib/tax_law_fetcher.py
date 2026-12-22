@@ -2873,7 +2873,7 @@ def _check_ca_schedules(state) -> None:
     breaks, each above X's in the published schedules, and never Y's.
     """
     schedules = state.get("brackets") if isinstance(state, dict) else None
-    if not isinstance(schedules, dict) or state.get("code") != "CA":
+    if not isinstance(schedules, dict) or _state_pin_code(state) != "CA":
         return
     breaks = {}
     for key in ("x", "y", "z"):
@@ -3128,6 +3128,9 @@ def set_figure(year: int, dotted: str, value, source: str, workspace: str = ".",
     _check_against(dotted, ref, value, year=year)
     if dotted in ("state.modifications", "state.local") and value.get("tax_year") != year:
         raise TaxLawSetError("Optional state rule block must explicitly name this cache year")
+    # A flat list is replaced whole by its first keyed schedule, so the date it
+    # was fetched goes with it; kept, it held the re-fetched block at STALE.
+    replaces_flat = dotted.startswith("state.brackets.") and isinstance(_get_path(data, "state.brackets"), list)
     _set_path(data, dotted, value, year)
     _stamp_rate_year(data, dotted, year)
     if dotted == "state" or dotted == "state.wa_capital_gains":
@@ -3166,7 +3169,7 @@ def set_figure(year: int, dotted: str, value, source: str, workspace: str = ".",
     # from a retrieval this write has just overwritten — a re-fetched block
     # could never clear STALE, which is a gate crying wolf on correct data.
     for superseded in [k for k in provenance if k != key and (
-            k == dotted or k.startswith(f"{dotted}.") or k.startswith(f"{key}."))]:
+            k == dotted or (replaces_flat and k == "state.brackets") or k.startswith(f"{dotted}.") or k.startswith(f"{key}."))]:
         del provenance[superseded]
     provenance[key] = {"retrieved": when, "applies_to": period, "source": source,
                        "figure_digests": _figure_digests(data, dotted)}

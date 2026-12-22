@@ -103,6 +103,9 @@ def state_brackets_for_status(state_cfg: dict,
             return []  # The template before its fetch: not modeled, not corrupt.
         if state_cfg.get("bracket_schedule_by_status") != CA_SCHEDULE_BY_STATUS:
             raise ValueError("Refresh California's filing status map with /tax-setup")
+        if not brackets[CA_SCHEDULE_BY_STATUS[filing_status]]:
+            # Half fetched: "not modeled" here would read as no state tax due.
+            raise ValueError("Refresh California rate schedules X, Y and Z with /tax-setup")
     if isinstance(brackets, list):
         return brackets
     if not isinstance(brackets, dict):
