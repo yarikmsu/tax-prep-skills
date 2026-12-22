@@ -1330,11 +1330,11 @@ All shipped: AA44, the last, in #69, #70 and #82.
   `state.tax_table.table_bases` and `state.nyc_tax.tax_table.table_bases`, per
   the runbook's AA14 section. The freshness gate reads INCOMPLETE on the
   exchange rates and the state figures, so neither can be missed at compute
-  time. It does not gate the quarters: Form 2210 carries the last cached rate
-  through April 15, 2027 with only a note, and an extension's interest window
-  reaches later quarters still. Fetch each through `set` as it publishes, the
-  quarters included; gating them is AA58. Filed by the review that recorded Y2
-  as shipped.
+  time. It does not gate the quarters: since AA58 Form 2210 leaves a penalty
+  uncomputed, with a note, where a quarter it accrues in is missing, and an
+  extension's interest window reaches later quarters still. Fetch each through
+  `set` as it publishes, the quarters included. Filed by the review that
+  recorded Y2 as shipped.
 
 ---
 

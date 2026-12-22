@@ -186,8 +186,14 @@ and 2027 Q1 (page 12). Check the full list against that table when writing
 `federal.underpayment_rates` with `set --year 2026 --applies-to 2027-Q1`.
 A list write replaces the whole timeline and its source. Keep a dated
 January entry even if a future year's rate repeats the December rate.
-Coverage ends March 31. Fetch Q2 before pricing the remaining April days
-and later quarters as needed for extensions. Check the [IRS annual currency
+For §6601 interest on a late balance the Q1 rate ends March 31: fetch Q2
+and later quarters as needed for extensions. For the Form 2210 penalty the
+Q1 rate also covers April 1-15 (IRC §6621(b)(2)(B); Form 2210 instructions,
+Rate Period 4). `compute_form_2210` does not apply that rule yet: it leaves
+a penalty still accruing after March 31 uncomputed until a Q2 row is cached,
+then prices those days at the Q2 rate. Check line 38 against the Form 2210
+worksheet, and never cache the Q1 rate as a Q2 row: interest reads the same
+list. Check the [IRS annual currency
 table](https://www.irs.gov/individuals/international-taxpayers/yearly-average-currency-exchange-rates)
 and the state tables independently as they publish.
 
