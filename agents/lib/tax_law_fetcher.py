@@ -3179,11 +3179,40 @@ def fbar_values(raw: dict, law: dict, year: int) -> dict:
                 aggregate_is_partial=unknown, required=unknown or total > Fraction(str(threshold)))
 
 
-def _fbar_main(workspace: Path, year: int) -> int:
+def _record_fbar(workspace: Path, year: int, required: "bool | None" = None, *, accounts: bool = False) -> None:
+    """Write the FBAR decision into result.json, "pending" until a conversion ends.
+
+    `computed_tax_year` marks a verdict as this command's: older templates
+    shipped a false that nobody computed."""
+    from agents.lib.secure_fs import write_secure
+
+    path = workspace / "result.json"
+    if is_reparse_point(path):
+        raise ValueError
+    if not path.exists():
+        return
+    result = json.loads(path.read_text(encoding="utf-8"))
+    if (result.get("meta") or {}).get("tax_year") not in (None, year):
+        raise ValueError
+    for name in ("fbar_fincen_114", "interest_detail"):
+        if not isinstance(result.get(name), dict):
+            result[name] = {}
+    result["fbar_fincen_114"].update(
+        required="pending" if required is None else required, computed_tax_year=None if required is None else year)
+    if required is not None:
+        result["interest_detail"]["foreign_accounts_yes"] = accounts
+    write_secure(path, json.dumps(result, indent=2))
+
+
+def _fbar_main(workspace: Path, year: int, *, convert: bool = True) -> int:
     from agents.lib.secure_fs import secure_path
 
     try:
         hold_workspace(workspace, "tax_law_fetcher")
+        _record_fbar(workspace, year)
+        if not convert:
+            print("FBAR decision marked pending.")
+            return 0
         folder = workspace / "summaries"
         source = folder / "fbar-input.json"
         if is_reparse_point(folder):
@@ -3198,6 +3227,7 @@ def _fbar_main(workspace: Path, year: int) -> int:
         result = fbar_values(raw, load_tax_law(year, str(workspace)) or {}, year)
         with atomic_write(folder / "fbar-values.json") as handle:
             json.dump(result, handle, allow_nan=False)
+        _record_fbar(workspace, year, result["required"], accounts=bool(result["accounts"]))
     except (ValueError, TypeError, OSError, AttributeError, OverflowError, WorkspaceError):
         print("FBAR blocked. Check the inventory, workspace and dated Treasury rates.", file=sys.stderr)
         return 2
@@ -3394,8 +3424,8 @@ if __name__ == "__main__":
     else:
         year = datetime.now().year - 1
 
-    if cmd == "fbar":
-        sys.exit(_fbar_main(Path(_cli_workspace(3)), year))
+    if cmd in ("fbar", "fbar-open"):
+        sys.exit(_fbar_main(Path(_cli_workspace(3)), year, convert=cmd == "fbar"))
     if cmd == "create":
         data = create_empty_tax_law(year)
         workspace = _cli_workspace(3)

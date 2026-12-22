@@ -3453,6 +3453,46 @@ def test_fbar_cli_writes_only_a_private_workpaper(tmp_path):
     assert not output.exists()  # an earlier run's values answer nothing now
 
 
+def _fbar_command(tmp_path, command, result):
+    import subprocess
+    from agents.lib.secure_fs import write_secure
+
+    path = tmp_path / "result.json"
+    write_secure(path, json.dumps(result))
+    os.chmod(path, 0o644)
+    code = subprocess.run([sys.executable, "-m", "agents.lib.tax_law_fetcher", command, "2025", str(tmp_path)],
+                          capture_output=True).returncode
+    if sys.platform != "win32":
+        assert code == 2 and result["meta"]["tax_year"] != 2025 or not path.stat().st_mode & 0o077
+    return code, json.loads(path.read_text())
+
+
+def test_fbar_records_its_own_verdict(tmp_path):
+    from agents.lib.secure_fs import secure_path, write_secure
+
+    _fresh_cache(tmp_path, 2025)
+    _set(tmp_path, "federal.fbar_threshold", 10000, year=2025)
+    earlier = {"meta": {"tax_year": 2025}, "form_1040": {"line_11_agi": 5},
+               "fbar_fincen_114": {"required": False, "computed_tax_year": 2025, "accounts": [{"x": 1}]}}
+    # No inventory yet: whatever an earlier run decided is open again.
+    for command, expected in (("fbar-open", 0), ("fbar", 2)):
+        code, result = _fbar_command(tmp_path, command, earlier)
+        assert code == expected and result["form_1040"] == {"line_11_agi": 5}
+        assert result["fbar_fincen_114"] == {"required": "pending", "computed_tax_year": None, "accounts": [{"x": 1}]}
+    (tmp_path / "summaries").mkdir()
+    secure_path(tmp_path / "summaries")
+    for accounts, required in (([], False), ([dict(currency="USD", maximum=10000)], False),
+                               ([dict(currency="USD", maximum=10000.01)], True)):
+        write_secure(tmp_path / "summaries" / "fbar-input.json",
+                     json.dumps(dict(tax_year=2025, inventory_confirmed=True, accounts=accounts)))
+        code, result = _fbar_command(tmp_path, "fbar", {"meta": {"tax_year": 2025}})
+        assert code == 0 and result["fbar_fincen_114"] == {"required": required, "computed_tax_year": 2025}
+        assert result["interest_detail"] == {"foreign_accounts_yes": bool(accounts)}
+    # Another year's return is not this command's to change.
+    other = {"meta": {"tax_year": 2024}, "fbar_fincen_114": {"required": False}}
+    assert _fbar_command(tmp_path, "fbar", other) == (2, other)
+
+
 def test_fbar_even_usd_only_requires_verified_threshold(tmp_path):
     from agents.lib.tax_law_fetcher import fbar_values
 

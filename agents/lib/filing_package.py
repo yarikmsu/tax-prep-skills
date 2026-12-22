@@ -711,8 +711,8 @@ def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[lis
             "separately on the BSA e-filing system (see /tax-fbar).")
     elif fbar == "not_required":
         filing_steps(
-            "The FBAR is recorded as not required for the foreign accounts here. If /tax-fbar did not "
-            "compute that, run it before filing: the FBAR files separately on the BSA system.")
+            "FBAR (FinCEN 114): /tax-fbar computed that none is required for the foreign accounts here. "
+            "Run it again if an account or a maximum balance changes (it files separately on the BSA system).")
     elif fbar:
         filing_steps(
             "FOREIGN-ACCOUNT SIGNALS present but no FBAR decision — the "
@@ -853,21 +853,28 @@ def _transfer_rows(order: list[dict]) -> list[tuple[str, str]]:
     return rows
 
 
+def _names_a_foreign_account(result: dict) -> bool:
+    interest, fbar = _section_data(result, "interest_detail"), _section_data(result, "fbar_fincen_114")
+    return (interest.get("foreign_accounts_yes") is True or interest.get("fbar_required") is True
+            or fbar.get("required") is True or bool(fbar.get("accounts"))
+            or _section_present(result, "form_8938_fatca"))
+
+
 def _fbar_state(result: dict) -> "str | None":
     """required, pending, not_required, or None where nothing names a foreign account.
 
-    /tax-fbar writes "pending" before it converts, then the verdict. A null beside
-    account rows, or a flag only an older return keeps, is open too. A false may
-    be an older template's own."""
-    fbar, interest = _section_data(result, "fbar_fincen_114"), _section_data(result, "interest_detail")
+    The converter writes "pending", then the verdict with its year. A false with
+    no year is an older template's own, and decides nothing."""
+    fbar = _section_data(result, "fbar_fincen_114")
     verdict = fbar.get("required")
     if verdict is True:
         return "required"
-    named = (interest.get("foreign_accounts_yes") is True or interest.get("fbar_required") is True or _section_present(result, "fbar_fincen_114")
-             or _section_present(result, "form_8938_fatca"))
-    if verdict is False and named and interest.get("fbar_required") is not True:
-        return "not_required"
-    return "pending" if named or verdict == "pending" else None
+    if verdict == "pending":
+        return "pending"
+    if not _names_a_foreign_account(result):
+        return None
+    year = _section_data(result, "meta").get("tax_year")
+    return "not_required" if verdict is False and year and fbar.get("computed_tax_year") == year else "pending"
 
 
 def _section_data(result: dict, dotted_key: str) -> dict:
@@ -928,8 +935,9 @@ def _derived_page_values(entry: dict, result: dict, year: int | None) -> dict:
             "line_4_taxable_interest_to_form_1040_line_2b": form.get("line_2b_taxable_interest"),
             "line_5_part_ii_ordinary_dividends_by_payer": dividends.get("items"),
             "line_6_ordinary_dividends_to_form_1040_line_3b": form.get("line_3b_ordinary_dividends"),
-            "part_iii_foreign_accounts": (interest.get("foreign_accounts_yes") is True
-                                          or interest.get("fbar_required") is True or fbar == "required"),
+            # An open decision is no answer to line 7a, and neither is a template's false beside it.
+            "part_iii_foreign_accounts": (True if _names_a_foreign_account(result) else
+                                          None if fbar == "pending" else interest.get("foreign_accounts_yes")),
             "fbar_required": {"required": True, "not_required": False}.get(fbar or "", fbar),
         }
     if sequence == "17" and entry["key"] is None:

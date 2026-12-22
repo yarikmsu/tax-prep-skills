@@ -42,6 +42,13 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
 
 ### 0.5. Tax Law Freshness Verification
 
+First mark the decision open, so that a stop below leaves no earlier verdict and
+the filing package says it is pending:
+
+```bash
+sh agents/lib/run.sh agents/lib/tax_law_fetcher.py fbar-open {year}
+```
+
 FBAR values depend on exchange rates from `tax_law_{year}.json`. Verify data is current:
 
 1. **Validate** `{year}` is a 4-digit integer (2000–2099) before using in any command.
@@ -211,20 +218,19 @@ one, or `null` when it cannot be determined). Only for a currency Treasury has
 no rate for, add `other_rate` with `record_date` (`{year}-12-31`),
 `units_per_usd`, `source` and `no_treasury_rate: true`. Include USD accounts. Secure the
 directory on creation and the input immediately on write.
-
-Before each run write `"pending"` to `fbar_fincen_114.required` and
-`interest_detail.fbar_required` in `result.json`, so a run that fails leaves no
-earlier verdict, and set `interest_detail.foreign_accounts_yes` (Schedule B
-line 7a) to true if the inventory holds any account, signature authority
-included, else false. Run:
+ Run:
 
 ```bash
 sh agents/lib/run.sh -m agents.lib.secure_fs summaries summaries/fbar-input.json
 sh agents/lib/run.sh agents/lib/tax_law_fetcher.py fbar {year}
 ```
 
-On any failure stop: the run has removed the earlier output, and the decision
-stays `"pending"`. On success read `summaries/fbar-values.json` locally. By position,
+The run writes the decision into `result.json` and secures it: `"pending"` in
+`fbar_fincen_114.required` first, then the verdict with its year, and
+`interest_detail.foreign_accounts_yes` (Schedule B line 7a), true if the
+inventory holds any account, signature authority included. Never type these.
+On any failure stop: the earlier output is gone and the decision stays
+`"pending"`. On success read `summaries/fbar-values.json` locally. By position,
 `form_value_usd` is Form 114 item 15, each maximum rounded UP to a whole dollar,
 and `maximum_unknown` is item 15a, "amount unknown". `required` tests the
 unrounded `aggregate_usd`; it is true with any unknown maximum, because the
@@ -359,8 +365,7 @@ sh agents/lib/run.sh -m agents.lib.secure_fs FBAR_{year}_Preparation.md
 ### 6. Update result.json
 
 Ensure `fbar_fincen_114` and `form_8938_fatca` sections in result.json are accurate.
-Write the Step 3 verdict to `fbar_fincen_114.required` and `interest_detail.fbar_required`;
-both stay `"pending"` while it is open.
+Step 3 wrote the verdict itself.
 Immediately after writing it, run:
 ```bash
 sh agents/lib/run.sh -m agents.lib.secure_fs result.json

@@ -14,13 +14,13 @@ that produces the opportunities table.
 
 **FBAR check:**
 - Only when the profile's `has_foreign_accounts` or
-  `signature_authority_foreign_accounts` is true (ask if either is unanswered):
+  `signature_authority_foreign_accounts` is true (ask if either is unanswered),
+  or `/tax-fbar` Step 1.6 lists a foreign payer from the ledger (then ask again):
   follow `/tax-fbar` through Step 3, including signature authority and the
   confirmed inventory. Use `sh agents/lib/run.sh agents/lib/tax_law_fetcher.py fbar {year}`
-  with December 31 Treasury rates. Copy its `required` verdict into
-  `fbar_fincen_114.required` and `interest_detail.fbar_required`. Never use the
-  income-tax annual average or decide from rounded amounts. Step 3 writes
-  `"pending"` to both before it converts; after a failure leave that.
+  with December 31 Treasury rates. It writes its verdict into
+  `fbar_fincen_114.required`, or leaves `"pending"` there. Never use the
+  income-tax annual average or decide from rounded amounts.
 
 **Form 8938 check:**
 Use `check_form_8938_required()` from `agents/lib/tax_computations/`:

@@ -273,7 +273,7 @@
     "items": [],
     "total": 0,
     "foreign_accounts_yes": false,
-    "fbar_required": null
+    "fbar_required": false
   },
 
   "dividend_detail": {
@@ -455,8 +455,10 @@
   },
 
   "fbar_fincen_114": {
-    "_include_if": "(has_foreign_accounts OR signature_authority_foreign_accounts flag is true) AND aggregate > $10K — signature-authority-only accounts count toward the aggregate and go on Part IV (31 CFR 1010.350)",
+    "_include_if": "(has_foreign_accounts OR signature_authority_foreign_accounts flag is true) — signature-authority-only accounts count toward the aggregate and go on Part IV (31 CFR 1010.350)",
+    "_note_required": "Written by `tax_law_fetcher.py fbar`, never typed: pending while a decision is open, then true or false with computed_tax_year.",
     "required": null,
+    "computed_tax_year": null,
     "due_date": null,
     "filed_separately": true,
     "note": "Filed electronically at BSA E-Filing, not with tax return",

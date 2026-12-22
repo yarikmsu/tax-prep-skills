@@ -509,7 +509,7 @@ def test_checklist_refund_direct_deposit():
 
 def test_the_template_leaves_the_fbar_decision_open():
     template = json.loads((Path(FP.__file__).parents[1] / "templates" / "result_template.json").read_text())
-    assert template["fbar_fincen_114"]["required"] is None and template["interest_detail"]["fbar_required"] is None
+    assert template["fbar_fincen_114"]["required"] is None
     assert FP._fbar_state(template) is None
 
 
@@ -540,21 +540,32 @@ def test_fbar_three_way_gating():
                      {"fbar_fincen_114": {"required": False}, "interest_detail": {"fbar_required": True}}):
         assert "PENDING" in "\n".join(FP.attachment_checklist(_result(**sections))), sections
         assert any(item["sequence"] == "08" for item in FP.assembly_order(_result(**sections)))
-    # A computed no beside the accounts it was computed for.
-    r6 = _result(fbar_fincen_114={"required": False}, interest_detail={"foreign_accounts_yes": True})
-    assert "recorded as not required" in "\n".join(FP.attachment_checklist(r6))
+    # A computed no beside the accounts it was computed for, and the false an
+    # older template shipped, or another year's, beside the same accounts.
+    for year, shown in ((2025, "computed that none is required"), (None, "PENDING"), (2024, "PENDING")):
+        r6 = _result(fbar_fincen_114={"required": False, "computed_tax_year": year},
+                     interest_detail={"foreign_accounts_yes": True})
+        r6["meta"] = {**r6.get("meta", {}), "tax_year": 2025}
+        assert shown in "\n".join(FP.attachment_checklist(r6))
 
 
 @pytest.mark.parametrize("fbar, yes, part_iii, shown", [
     # Schedule B line 7a asks for the account, whatever its value; a required
     # FBAR means there is one.
     (True, False, True, True), ("pending", True, True, "pending"), (False, True, True, False),
-    (None, False, False, None)])
+    (None, False, False, None), (None, None, None, None),
+    # Nobody has answered yet, whatever the template ships.
+    ("pending", False, None, "pending")])
 def test_schedule_b_part_iii_agrees_with_the_fbar(fbar, yes, part_iii, shown):
-    result = _result(fbar_fincen_114={"required": fbar}, interest_detail={"foreign_accounts_yes": yes})
+    result = _result(fbar_fincen_114={"required": fbar, "computed_tax_year": 2025},
+                     interest_detail={"foreign_accounts_yes": yes})
     result["form_1040"]["line_2b_taxable_interest"] = 2000
+    result["meta"] = {**result.get("meta", {}), "tax_year": 2025}
     (entry,) = (item for item in FP.assembly_order(result) if item["sequence"] == "08")
     data = FP._derived_page_values(entry, result, 2025)
+    for name in ("fbar_fincen_114", "form_8938_fatca"):
+        rows = dict(result, **{name: dict(result.get(name) or {}, accounts=[{"max": 1}])})
+        assert FP._derived_page_values(entry, rows, 2025)["part_iii_foreign_accounts"] is True
     assert (data["part_iii_foreign_accounts"], data["fbar_required"]) == (part_iii, shown)
     # Truly no signals -> neutral wording, no categorical negative.
     lines3 = "\n".join(FP.attachment_checklist(_result()))
