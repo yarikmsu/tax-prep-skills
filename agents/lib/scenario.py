@@ -381,11 +381,13 @@ def extract_baseline_inputs(result: dict) -> dict:
             sc.get("line_31_net"), "self_employment_net")
     # The builder publishes line 3 even for a break-even business. Its flag
     # alone still counts, except on an untouched scaffold: with no business
-    # activity the builder leaves that scaffold as it is, line 31 0 or null.
+    # activity the builder leaves that scaffold as it is, line 31 0 or null
+    # and a line 3 of null included.
     flagged = (isinstance(other, dict) and other.get("schedule_c_excluded_from_remaining") is True
                and not schedule1_other_is_scaffold(other))
     if ((isinstance(sc, dict) and has_business_activity(sc))
-            or (isinstance(other, dict) and "schedule_1_line_3_business_income" in other)
+            or (isinstance(other, dict) and "schedule_1_line_3_business_income" in other
+                and not (other["schedule_1_line_3_business_income"] is None and schedule1_other_is_scaffold(other)))
             or flagged):
         _verify_schedule_c_in_line_8(result, se_net, _known_amount(raw_line_8))
     nonbusiness_income = _num(raw_line_8, "other_income")

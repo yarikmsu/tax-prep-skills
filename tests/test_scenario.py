@@ -1946,6 +1946,29 @@ def test_zero_schedule_c_still_requires_reconciled_subtotal():
     assert sc.extract_baseline_inputs(result)["other_income"] == 40000
 
 
+def test_a_null_line_3_is_a_placeholder_only_on_an_untouched_scaffold():
+    from agents.lib.tie_out import derive_schedule1_other_workpaper
+    template = json.loads((Path(sc.__file__).parents[1] / "templates" / "result_template.json").read_text())
+    result = {"meta": {"tax_year": 2026, "filing_status": "Single"},
+              "form_1040": {"line_1z_total_wages": 90000, "line_8_schedule1_other": 0, "line_11_agi": 90000},
+              "schedule_1_other_income": template["schedule_1_other_income"]}
+    other = result["schedule_1_other_income"]
+    other["schedule_1_line_3_business_income"] = None
+    # The builder has nothing to derive, so /tax-compute never clears the null.
+    assert derive_schedule1_other_workpaper([], result, {"tax_year": 2026}) is None
+    inputs = sc.extract_baseline_inputs(result)
+    assert inputs["wages"] == 90000 and inputs["other_income"] == inputs["self_employment_net"] == 0
+    # A recorded amount is a claim, on a scaffold too, and so is a null on a
+    # workpaper someone filled in.
+    other["schedule_1_line_3_business_income"] = 40000
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(result)
+    other.update(schedule_1_line_3_business_income=None, remaining_income=0, remaining_income_confirmed=True,
+                 computed_tax_year=2026)
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(result)
+
+
 def test_break_even_business_requires_workpaper_even_without_recorded_net():
     result = _schedule_c_result(0, {}, 40000)
     result["schedule_c"].update(line_1_gross_receipts=500, line_7_gross_income=500, line_28_total_expenses=500)
