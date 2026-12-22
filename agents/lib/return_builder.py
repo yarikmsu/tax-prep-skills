@@ -1337,6 +1337,19 @@ def _section_151_add_back(result: dict) -> float:
     return senior
 
 
+def _records_a_loss(schedule: dict) -> bool:
+    """Whether line 16, line 21 or the carryover records a loss.
+
+    An amount that cannot be read counts, and so does a carryover of either
+    sign: the caller is about to overwrite it, and nothing else holds it.
+    """
+    carry = schedule.get("loss_carryforward_to_next_year")
+    line_16 = schedule.get("line_16_combined")
+    amounts = [schedule.get("line_21_loss"), *(carry.values() if isinstance(carry, dict) else (carry,))]
+    return ((line_16 is not None and (_maybe_num(line_16) is None or _maybe_num(line_16) < 0))
+            or any(amount is not None and _maybe_num(amount) != 0 for amount in amounts))
+
+
 def _loss_update(result: dict, derived: dict) -> dict:
     """Settle the carryover from taxable income before the line 15 floor,
     plus the senior deduction §1212(b)(2)(B) adds back."""
@@ -1361,15 +1374,13 @@ def _loss_update(result: dict, derived: dict) -> dict:
             f"Schedule D nets to a loss of {-combined:,.2f}, and {missing[0]} is not recorded, so the "
             "Capital Loss Carryover Worksheet cannot split the carryover. Record that net, 0 when the "
             "return has no such sales or carryover.")
-    recorded = [_maybe_num(schedule.get("line_16_combined")) or 0.0,
-                *(-(_maybe_num(amount) or 0.0) for amount in (carry.values() if isinstance(carry, dict) else ()))]
-    if not short and not long and min(recorded) < 0:
-        # Nets nobody filled read as zero, and deriving from them would erase
+    if (missing or not (short or long)) and _records_a_loss(schedule):
+        # A net nobody filled reads as zero, and deriving from it would erase
         # the only record of the loss and what it carries into next year.
         raise Blocked(
-            "Schedule D records a loss (line 16 or loss_carryforward_to_next_year), but the nets it comes from, "
-            "schedule_d.part_i_short_term.line_7_net_short_term and part_ii_long_term.line_15_net_long_term, are "
-            "both zero or missing. Record the nets, or clear line_16_combined and the carryover if there is no loss.")
+            "Schedule D records a loss (line 16, line_21_loss or loss_carryforward_to_next_year), but a net it comes "
+            "from is missing, or both are zero: schedule_d.part_i_short_term.line_7_net_short_term and "
+            "part_ii_long_term.line_15_net_long_term. Record both nets, or clear those three fields if there is no loss.")
     # Line 7 was validated against the statutory limit before building line 11.
     loss = result["form_1040"]["line_7_capital_gain"] if combined < 0 else None
     # A gain year deducts nothing, so only a loss year needs the add-back.

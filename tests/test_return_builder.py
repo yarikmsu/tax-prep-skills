@@ -3177,7 +3177,11 @@ def test_the_senior_add_back_needs_the_four_parts_to_make_line_13b(tmp_path, cap
 @pytest.mark.parametrize("nets", [0, None, "absent"])
 @pytest.mark.parametrize("fields", [
     {"line_16_combined": -9000, "loss_carryforward_to_next_year": {"short_term": 0, "long_term": 6000}},
-    {"line_16_combined": -9000}, {"loss_carryforward_to_next_year": {"short_term": 6000, "long_term": 0}}])
+    {"line_16_combined": -9000}, {"loss_carryforward_to_next_year": {"short_term": 6000, "long_term": 0}},
+    # Typed with Schedule D's sign, typed as text, and line 21 alone.
+    {"loss_carryforward_to_next_year": {"short_term": 0, "long_term": -6000}},
+    {"loss_carryforward_to_next_year": {"short_term": 0, "long_term": "6000"}},
+    {"loss_carryforward_to_next_year": 6000}, {"line_16_combined": "-9000"}, {"line_21_loss": -3000}])
 def test_a_recorded_loss_is_not_erased_by_unfilled_nets(tmp_path, capsys, nets, fields):
     # Line 7 is unfilled too, so it agrees with nets of zero. Deriving from
     # them wrote line 16 = 0 and a 0/0 carryover over the 6,000 recorded.
@@ -3189,6 +3193,23 @@ def test_a_recorded_loss_is_not_erased_by_unfilled_nets(tmp_path, capsys, nets, 
             result["schedule_d"].pop(part)
         else:
             result["schedule_d"][part][line] = nets
+    path.write_text(json.dumps(result))
+    before = path.read_bytes()
+    assert RB._main(["--workspace", str(ws)]) == 2
+    assert "Schedule D records a loss" in capsys.readouterr().err
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("part,line", [("part_i_short_term", "line_7_net_short_term"),
+                                       ("part_ii_long_term", "line_15_net_long_term")])
+def test_a_recorded_loss_is_not_erased_by_a_gain_beside_a_blank_net(tmp_path, capsys, part, line):
+    # A 500 gain in the other net agrees with line 7, so the blank one read
+    # as 0 made line 16 = 500 and a 0/0 carryover over the 6,000 recorded.
+    ws = _loss_ws(tmp_path, 500, (500, 500))
+    path = _edit_schedule_d(ws, line_16_combined=-9000, line_21_loss=None,
+                            loss_carryforward_to_next_year={"short_term": 0, "long_term": 6000})
+    result = json.loads(path.read_text())
+    result["schedule_d"][part][line] = None
     path.write_text(json.dumps(result))
     before = path.read_bytes()
     assert RB._main(["--workspace", str(ws)]) == 2
