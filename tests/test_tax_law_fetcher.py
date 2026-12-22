@@ -3311,6 +3311,18 @@ def test_writing_the_california_schedules_clears_a_legacy_table(tmp_path, legacy
     assert not [f for f in check_freshness(2026, str(tmp_path))["null_fields"] if f.startswith("state.bracket")]
 
 
+def test_refreshing_the_status_map_one_status_at_a_time_clears_its_old_date(tmp_path):
+    # The whole map's older entry outlived five newer ones, so the state
+    # stayed STALE however often it was fetched again.
+    _write_cache(tmp_path, 2026)
+    statuses = _read(tmp_path)["state"]["bracket_schedule_by_status"]
+    whole = "state.bracket_schedule_by_status"
+    _set(tmp_path, whole, statuses, source=FTB, now=datetime(2026, 1, 1))
+    for number, (status, letter) in enumerate(statuses.items(), 1):
+        _set(tmp_path, f"{whole}.{status}", letter, source=FTB)
+        assert (whole in _read(tmp_path)["_provenance"]) is (number < len(statuses))
+
+
 def test_ca_flat_schedule_requires_refresh(tmp_path):
     _write_cache(tmp_path, 2025)
     path = tmp_path / "tax_law_2025.json"

@@ -2609,7 +2609,9 @@ def test_a_state_left_out_is_not_an_all_clear(federal_due):
     assert P._w4_lever_note(3, 2025, federal_due, 0.0, state_left_out=True) == P._W4_LEVER_LEAD
 
 
-@pytest.mark.parametrize("cache, unknown", [("complete", False), ("flat", True), ("no tax", False)])
+@pytest.mark.parametrize("cache, unknown", [("complete", False), ("flat", True), ("no tax", False),
+                                            # California's cache left behind by a move to Florida.
+                                            ("another state's", False)])
 def test_the_closed_year_lead_says_when_the_state_balance_is_unknown(tmp_path, capsys, cache, unknown):
     ws = tmp_path / "ws"
     shutil.copytree(FIXTURE_WS, ws)
@@ -2617,8 +2619,9 @@ def test_the_closed_year_lead_says_when_the_state_balance_is_unknown(tmp_path, c
     law = json.loads(path.read_text())
     if cache == "flat":
         law["state"]["brackets"] = law["state"]["brackets"]["x"]
-    elif cache == "no tax":
-        law["state"] = {"code": "FL", "type": "none"}
+    elif cache != "complete":
+        if cache == "no tax":
+            law["state"] = {"code": "FL", "type": "none"}
         profile = json.loads((ws / "taxpayer_profile.json").read_text())
         (ws / "taxpayer_profile.json").write_text(json.dumps(dict(profile, address={"state": "FL"})))
     path.write_text(json.dumps(law))

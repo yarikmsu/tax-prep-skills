@@ -3181,11 +3181,12 @@ def set_figure(year: int, dotted: str, value, source: str, workspace: str = ".",
         del provenance[superseded]
     provenance[key] = {"retrieved": when, "applies_to": period, "source": source,
                        "figure_digests": _figure_digests(data, dotted)}
-    # The same, from below: a write of the whole block drops its schedules'
+    # The same, from below: a write of the whole block drops its members'
     # entries, so once each has one again they are all newer than the block's.
-    if dotted.startswith("state.brackets.") and all(
-            f"state.brackets.{letter}" in provenance for letter in _get_path(data, "state.brackets")):
-        provenance.pop("state.brackets", None)
+    parent = dotted.rpartition(".")[0]
+    if parent in ("state.brackets", "state.bracket_schedule_by_status") and all(
+            f"{parent}.{member}" in provenance for member in _get_path(data, parent)):
+        provenance.pop(parent, None)
     data["_provenance"] = provenance
     save_tax_law(year, data, workspace, stamp_fetched=False)
     return {"dotted": dotted, "pin": pin, "retrieved": when, "applies_to": period}
