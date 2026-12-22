@@ -12,10 +12,11 @@ import sys
 import urllib.request
 
 LOCK = "requirements.txt"
-# (package, version, advisory id) -> why the vulnerable code cannot be reached.
+# (package, version) -> the flaw's CVE and GHSA ids, and why it cannot be reached.
 ACCEPTED = {
-    ("pillow", "13.0.0", "CVE-2026-137940"):
-        "crash in ImageMath integer division; nothing here or in the lock calls ImageMath",
+    ("pillow", "13.0.0"): (
+        {"CVE-2026-137940", "GHSA-rr9w-vmjp-9cg9"},
+        "crash in ImageMath integer division; nothing here or in the lock calls ImageMath"),
 }
 
 
@@ -39,9 +40,10 @@ def failures(report: dict) -> list[str]:
             # pip-audit leads with a PYSEC id once one is published and moves the
             # CVE to the aliases, so the lead id alone would stop matching.
             ids = [advisory["id"], *advisory["aliases"]]
-            # Every CVE it names, so one record covering a second flaw still fails.
-            cves = [name for name in ids if name.startswith("CVE-")]
-            accepted = cves and all((package["name"], package["version"], cve) in ACCEPTED for cve in cves)
+            # Every id but PyPI's own, so one record covering a second flaw still fails.
+            named = {name for name in ids if not name.startswith("PYSEC-")}
+            known, _ = ACCEPTED.get((package["name"], package["version"]), (set(), ""))
+            accepted = named and named <= known
             fixes = set(advisory["fix_versions"])
             if accepted:
                 # pip-audit merges the records of one flaw and keeps the fixes of
@@ -67,8 +69,8 @@ def main() -> int:
         print(run.stderr.strip(), *bad, sep="\n", file=sys.stderr)
         return 1
     print(f"{LOCK}: no advisory outside this accepted list:")
-    for key, reason in ACCEPTED.items():
-        print(f"  {' '.join(key)} ({reason})")
+    for key, (known, reason) in ACCEPTED.items():
+        print(f"  {' '.join(key)} {' '.join(sorted(known))} ({reason})")
     return 0
 
 

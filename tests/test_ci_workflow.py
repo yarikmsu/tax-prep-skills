@@ -798,6 +798,8 @@ class TestAnAcceptedAdvisoryExpires:
         _report({"id": "CVE-2026-1", "aliases": [], "fix_versions": []}),
         _report({"id": "GHSA-1", "aliases": [], "fix_versions": []}),
         _report(dict(RENAMED, aliases=["CVE-2026-137940", "CVE-2026-1"])),
+        _report(dict(RENAMED, aliases=["CVE-2026-137940", "GHSA-1"])),
+        _report({"id": "PYSEC-2026-2", "aliases": [], "fix_versions": []}),
         _report(KNOWN, {"id": "CVE-2026-1", "aliases": ["PYSEC-2026-2"], "fix_versions": []}),
         _report(KNOWN, version="13.0.1"), _report(KNOWN, name="reportlab"),
         {"dependencies": []},
@@ -814,7 +816,8 @@ class TestAnAcceptedAdvisoryExpires:
         assert ("why" in capsys.readouterr().err) is bool(exit_code)
 
     def test_nothing_can_reach_the_vulnerable_module(self):
-        assert set(AUDIT.ACCEPTED) == {("pillow", "13.0.0", "CVE-2026-137940")}, (
+        assert {key: ids for key, (ids, _) in AUDIT.ACCEPTED.items()} == {
+            ("pillow", "13.0.0"): {"CVE-2026-137940", "GHSA-rr9w-vmjp-9cg9"}}, (
             "a new acceptance needs its own reachability check here")
         lock = (REPO / "requirements.txt").read_text(encoding="utf-8")
         packages = set(re.findall(r"^([a-z0-9][\w.-]*)==", lock, re.M))
