@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import urllib.request
+from datetime import UTC, datetime
 from pathlib import Path
 
 LOCK = "requirements.txt"
@@ -34,6 +35,12 @@ def listed(value: object, kind: type) -> list:
     if not isinstance(value, list) or not all(isinstance(item, kind) for item in value):
         raise TypeError(f"advisory data holds {value!r} where a list of {kind.__name__} belongs")
     return value
+
+
+def withdrawn(record: dict) -> bool:
+    """Whether PyPI has withdrawn the record; a date that cannot be read raises."""
+    when = record.get("withdrawn")
+    return when is not None and datetime.fromisoformat(when) <= datetime.now(UTC)
 
 
 def unsound(report: dict, status: int, lock: str) -> list[str]:
@@ -69,8 +76,7 @@ def failures(report: dict) -> list[str]:
             # id, or miss the flaw, so each record PyPI has not withdrawn must
             # pass as well.
             found += [(record["id"], record["aliases"], record["fixed_in"])
-                      for record in listed(pypi_records(*release), dict)
-                      if not (record.get("withdrawn") and isinstance(record["withdrawn"], str))]
+                      for record in listed(pypi_records(*release), dict) if not withdrawn(record)]
         for lead, aliases, fixes in found:
             # PyPI's own id says nothing of which flaw it is; any other must be accepted.
             named = {name for name in listed([lead], str) + listed(aliases, str) if not name.startswith("PYSEC-")}

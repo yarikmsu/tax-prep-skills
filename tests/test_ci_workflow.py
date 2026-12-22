@@ -809,10 +809,18 @@ class TestAnAcceptedAdvisoryExpires:
             a, 1, json.dumps(_whole(self.KNOWN)), ""))
         assert AUDIT.main() == 1
 
-    @pytest.mark.parametrize("withdrawn", [False, "", 0, {}])
-    def test_only_a_withdrawal_date_withdraws_a_record(self, pypi, withdrawn):
+    @pytest.mark.parametrize("withdrawn", [None, "9999-01-01T00:00:00Z"])
+    def test_a_record_not_yet_withdrawn_still_counts(self, pypi, withdrawn):
         pypi.append(dict(pypi[0], fixed_in=["13.0.1"], withdrawn=withdrawn))
         assert "fixed in 13.0.1" in AUDIT.failures(_report(self.KNOWN))[0]
+
+    # The last has no time zone, so it names no moment.
+    @pytest.mark.parametrize("withdrawn", [False, "", 0, {}, "false", "not-a-date", "2026-12-20T00:00:00"])
+    def test_a_malformed_withdrawal_fails(self, pypi, monkeypatch, capsys, withdrawn):
+        pypi.append(dict(pypi[0], fixed_in=["13.0.1"], withdrawn=withdrawn))
+        monkeypatch.setattr(AUDIT.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, json.dumps(_whole()), ""))
+        assert AUDIT.main() == 1
+        assert "unreadable advisory data" in capsys.readouterr().err
 
     @pytest.mark.parametrize("package", [
         {"vulns": {}}, {"vulns": None}, {"vulns": ""}, {"vulns": [dict(KNOWN, fix_versions=None)]},
