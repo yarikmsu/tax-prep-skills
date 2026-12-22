@@ -862,7 +862,7 @@ persona SALT usually exceeds the OBBBA cap by itself):
   (case and spacing do not split a group) and supply `appraisal_ref` for
   each gift in groups over the appraisal threshold. For each `noncash`
   row ask which `property_type` applies. Use `household_or_clothing`
-  for an individual item and ask whether it is in good used condition or
+  for all clothing and household goods, a bag or a set included, and ask whether it is in good used condition or
   better (`good_used_condition`, boolean). If false, remove the deduction
   unless the individual amount exceeds the fetched exception threshold; set
   `individual_item` true only for a row that is one item, never a bag or a set.
@@ -883,7 +883,9 @@ persona SALT usually exceeds the OBBBA cap by itself):
   Use
   `vehicle_sold_by_donee` only for a vehicle sold for more than that threshold
   and so limited to the donee's gross sale proceeds; bind its Form 1098-C (or other
-  contemporaneous written acknowledgment) as `acknowledgment_ref`. It needs
+  contemporaneous written acknowledgment) as `acknowledgment_ref`. Where the
+  deduction itself is at or below the threshold (a low basis), record the sale
+  price as `gross_proceeds`. It needs
   no appraisal, and the package asks for the Form 1098-C to be attached.
   Verify the publicly traded status of securities with market
   records. Use the covered-year Form 8283 instructions for appraisal and

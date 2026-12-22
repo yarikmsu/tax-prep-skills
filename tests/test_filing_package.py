@@ -2222,6 +2222,10 @@ def test_a_vehicle_sold_by_the_donee_needs_its_1098c_and_no_appraisal():
         issues = _gift_issues(_itemized_gifts(0, amount, [small]), [bank])
         assert any("Bind the Form 1098-C" in issue for issue in issues)
         assert any("vehicle_at_market_value" in issue for issue in issues) is reclassed
+    # Sold for 900 and limited to a 450 basis: the sale price decides the class.
+    for proceeds, held in ((900, False), (500, True), (None, True), ("900", True)):
+        low = {"kind": "vehicle_sold_by_donee", "amount": 450, "acknowledgment_ref": form_1098c, "gross_proceeds": proceeds}
+        assert bool(_gift_issues(_itemized_gifts(0, 450, [low]), [form_1098c])) is held, proceeds
     result = _result(schedule_a=schedule)
     assert any(item["sequence"] == "36" for item in FP.assembly_order(result, tax_law=_GIFT_LAW))
     assert any("Form 1098-C" in line for line in FP.attachment_checklist(result, tax_law=_GIFT_LAW))
@@ -2290,6 +2294,20 @@ def test_a_small_gift_may_rest_on_its_acknowledgment():
     schedule = _itemized_gifts(100, 0, [{"kind": "cash", "amount": 100, "acknowledgment_ref": letter}])
     assert not _gift_issues(schedule, [letter])
     assert any("supporting record for charitable gift #1" in issue for issue in _gift_issues(schedule))
+
+
+@pytest.mark.parametrize("federal, state, reminded", [
+    # Each return's own ledger, and California's only where it alone deducts.
+    (True, True, False), (True, False, False), (False, True, True), (False, False, False)])
+def test_a_california_noncash_carryover_keeps_its_form_8283(federal, state, reminded):
+    ledger = {"as_of_year": 2025, "entries": [
+        {"category": "noncash_other", "origin_year": 2023, "used_this_year": 2000}]}
+    result = _result(schedule_a={"use_itemized": federal, "charitable_ledger": ledger, "inputs": {}},
+                     california_540={"ca_total_tax": 1},
+                     schedule_ca_itemized={"use_itemized": state, "charitable_ledger": ledger})
+    lines = FP.attachment_checklist(result, tax_law=_GIFT_LAW)
+    assert any("CA itemized gifts the federal return does not deduct" in line for line in lines) is reminded
+    assert FP.form_8283_required(result, _GIFT_LAW) is federal
 
 
 def test_each_vehicle_row_needs_the_vehicle_threshold():
