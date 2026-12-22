@@ -750,6 +750,13 @@ def _report(*vulns, name="pillow", version="13.0.0", **package):
     return {"dependencies": [{"name": name, "version": version, "vulns": list(vulns), **package}]}
 
 
+def _whole(*vulns):
+    """A report on every pin of the runtime lock, the findings on Pillow."""
+    lock = (REPO / "requirements.txt").read_text(encoding="utf-8")
+    return {"dependencies": [{"name": pin[1], "version": pin[2], "vulns": list(vulns) if pin[1] == "pillow" else []}
+                             for pin in P._LOCK_PIN.finditer(lock)]}
+
+
 class TestAnAcceptedAdvisoryExpires:
     """An accepted advisory must not outlive its two reasons: no fixed release
     exists, and nothing here can reach the vulnerable function."""
@@ -762,6 +769,7 @@ class TestAnAcceptedAdvisoryExpires:
     def pypi(self, monkeypatch):
         records = [{"id": "GHSA-rr9w-vmjp-9cg9", "aliases": ["CVE-2026-137940"], "fixed_in": []}]
         monkeypatch.setattr(AUDIT, "pypi_records", lambda name, version: records)
+        monkeypatch.chdir(REPO)
         return records
 
     def test_a_record_pypi_withdrew_is_ignored(self, pypi):
@@ -791,7 +799,7 @@ class TestAnAcceptedAdvisoryExpires:
             raise OSError("offline")
         monkeypatch.setattr(AUDIT, "pypi_records", offline)
         monkeypatch.setattr(AUDIT.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
-            a, 1, json.dumps(_report(self.KNOWN)), ""))
+            a, 1, json.dumps(_whole(self.KNOWN)), ""))
         assert AUDIT.main() == 1
 
     def test_ci_audits_every_lock_and_hides_nothing(self):
@@ -815,18 +823,33 @@ class TestAnAcceptedAdvisoryExpires:
         _report({"id": "PYSEC-2026-2", "aliases": [], "fix_versions": []}),
         _report(KNOWN, {"id": "CVE-2026-1", "aliases": ["PYSEC-2026-2"], "fix_versions": []}),
         _report(KNOWN, version="13.0.1"), _report(KNOWN, name="reportlab"),
-        {"dependencies": []},
         {"dependencies": [{"name": "pillow", "skip_reason": "not found on PyPI"}]}])
     def test_anything_else_fails(self, report):
         assert AUDIT.failures(report)
 
     @pytest.mark.parametrize("code,stdout,exit_code", [
-        (1, json.dumps(_report(KNOWN)), 0), (0, json.dumps(_report()), 0),
-        (2, json.dumps(_report()), 1), (1, "", 1), (1, "{}", 1), (0, "[]", 1)])
+        (1, json.dumps(_whole(KNOWN)), 0), (0, json.dumps(_whole()), 0),
+        (2, json.dumps(_whole()), 1), (1, "", 1), (1, "{}", 1), (0, "[]", 1),
+        # An exit status the report does not explain, either way round.
+        (1, json.dumps(_whole()), 1), (0, json.dumps(_whole(KNOWN)), 1),
+        # A finding does not excuse a status that means "never finished".
+        (2, json.dumps(_whole(KNOWN)), 1),
+        # Packages missing from the report, all of them included.
+        (1, json.dumps(_report(KNOWN)), 1), (0, json.dumps({"dependencies": []}), 1)])
     def test_an_audit_that_did_not_finish_fails(self, monkeypatch, capsys, code, stdout, exit_code):
         monkeypatch.setattr(AUDIT.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, code, stdout, "why"))
         assert AUDIT.main() == exit_code
         assert ("why" in capsys.readouterr().err) is bool(exit_code)
+
+    @pytest.mark.parametrize("change", [
+        lambda pins: pins[:-1], lambda pins: pins[1:], lambda pins: pins + [{"name": "x", "version": "1", "vulns": []}],
+        lambda pins: [dict(pins[0], version="0")] + pins[1:]])
+    def test_a_report_that_is_not_the_lock_fails(self, change):
+        # Without Pillow in it PyPI is never asked for a fix.
+        lock, pins = (REPO / "requirements.txt").read_text(encoding="utf-8"), _whole()["dependencies"]
+        assert AUDIT.unsound({"dependencies": pins}, 0, lock) == []
+        assert "differ on" in AUDIT.unsound({"dependencies": change(pins)}, 0, lock)[0]
+        assert AUDIT.unsound({"dependencies": []}, 0, "")
 
     def test_the_audit_is_the_one_tool_with_a_network_client(self):
         # SECURITY.md names it as the exception to its promise that nothing here

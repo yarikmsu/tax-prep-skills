@@ -7,11 +7,14 @@ accepted advisory fails again the day a fixed version is listed, and an
 acceptance covers one version of one package only. Rules: docs/contributing/ci-and-locks.md.
 """
 import json
+import re
 import subprocess
 import sys
 import urllib.request
+from pathlib import Path
 
 LOCK = "requirements.txt"
+PIN = re.compile(r"^([A-Za-z0-9][\w.-]*)==([^\s;\\]+)", re.M)
 # (package, version) -> the flaw's CVE and GHSA ids, and why it cannot be reached.
 ACCEPTED = {
     ("pillow", "13.0.0"): (
@@ -26,13 +29,28 @@ def pypi_records(name: str, version: str) -> list[dict]:
         return json.load(response)["vulnerabilities"]
 
 
-def failures(report: dict) -> list[str]:
-    """Every reason the audit fails, empty when it passes."""
+def unsound(report: dict, status: int, lock: str) -> list[str]:
+    """Why the report cannot be believed, whatever it says of any package.
+
+    Accepting an advisory means passing where pip-audit exited 1, so its
+    status no longer speaks for the audit and the report has to.
+    """
     dependencies = report["dependencies"]
-    if not dependencies:
-        return ["pip-audit reported no packages, so nothing was audited"]
+    pins = set(PIN.findall(lock))
+    differ = pins ^ {(package["name"], package.get("version")) for package in dependencies}
+    bad = [f"the report and {LOCK} differ on {name}" for name in sorted({name for name, _ in differ})]
+    if not pins:
+        bad.append(f"no pin was read from {LOCK}")
+    # 0 is clean and 1 is "advisories found"; anything else never finished.
+    if status != int(any(package.get("vulns") for package in dependencies)):
+        bad.append(f"pip-audit exited {status}, which its report does not explain")
+    return bad
+
+
+def failures(report: dict) -> list[str]:
+    """Every advisory or unaudited package that fails the audit."""
     bad = []
-    for package in dependencies:
+    for package in report["dependencies"]:
         if "skip_reason" in package:
             bad.append(f"{package['name']} was not audited: {package['skip_reason']}")
             continue
@@ -57,8 +75,8 @@ def failures(report: dict) -> list[str]:
 def main() -> int:
     run = subprocess.run(["pip-audit", "-r", LOCK, "-f", "json"], capture_output=True, text=True)
     try:
-        # 0 is clean and 1 is "advisories found"; anything else never finished.
-        bad = failures(json.loads(run.stdout)) if run.returncode in (0, 1) else ["pip-audit failed"]
+        report = json.loads(run.stdout)
+        bad = unsound(report, run.returncode, Path(LOCK).read_text(encoding="utf-8")) + failures(report)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         bad = [f"unreadable advisory data: {type(exc).__name__}: {exc}"]
     if bad:

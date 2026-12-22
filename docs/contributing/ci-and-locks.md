@@ -173,7 +173,9 @@ vulnerable function is not reachable from this toolkit. Every other advisory
 still fails.
 
 The script reads pip-audit's report rather than passing `--ignore-vuln`, which
-would go on hiding the advisory after a fix came out. For an accepted package
+would go on hiding the advisory after a fix came out. That means passing where
+pip-audit exited 1, so the report must first prove itself: it lists exactly the
+lock's pins, and a finding explains the exit status. For an accepted package
 it also holds each of PyPI's own records to the same rule, because pip-audit
 merges two records of one flaw and can drop a fix or an id. A listed fix, on an
 older release line too, or an id nobody accepted turns the audit red again, on
