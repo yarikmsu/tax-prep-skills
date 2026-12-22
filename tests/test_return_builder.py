@@ -3088,7 +3088,7 @@ def test_a_gain_year_clears_a_stale_carryover(tmp_path, capsys):
     assert RB._main(args + ["--check"]) == 0
 
 
-def _senior_loss_ws(tmp_path, wages, senior, *, name="ws"):
+def _senior_loss_ws(tmp_path, wages, senior, *, name="ws", **others):
     """Nets -10,000 / 0 and line 7 -3,000 (the $3,000 limit is the same for
     Single and MFJ); line 14 = 17,750 on line 12 + the Schedule 1-A senior
     deduction on line 13b = 23,750 with a 6,000 senior deduction."""
@@ -3097,7 +3097,7 @@ def _senior_loss_ws(tmp_path, wages, senior, *, name="ws"):
                     schedule_d=(-10000, 0), records=[{"wages": wages}], name=name)
     path = ws / "result.json"
     result = json.loads(path.read_text())
-    result["schedule_1a"] = {"senior": senior, "total": 6000}
+    result["schedule_1a"] = {"senior": senior, "total": 6000, **others}
     path.write_text(json.dumps(result))
     return ws
 
@@ -3139,7 +3139,7 @@ def test_the_senior_add_back_cannot_move_a_carryover_income_already_absorbs(tmp_
 def test_a_line_13b_without_a_senior_deduction_adds_nothing_back(tmp_path):
     # Line 13b = 6,000 of tips, senior allowed 0: worksheet line 1 = -6,750,
     # line 3 = -6,750 + 3,000 < 0, line 4 = 0, so the whole 10,000 carries.
-    ws = _senior_loss_ws(tmp_path, 20000, _senior(0))
+    ws = _senior_loss_ws(tmp_path, 20000, _senior(0), tips=_senior(6000))
     assert RB._main(["--workspace", str(ws)]) == 0
     schedule = json.loads((ws / "result.json").read_text())["schedule_d"]
     assert schedule["loss_carryforward_to_next_year"] == {"short_term": 10000, "long_term": 0}
@@ -3157,6 +3157,62 @@ def test_an_unreadable_senior_deduction_refuses_the_carryover(tmp_path, capsys, 
     path.write_text(json.dumps(result))
     assert RB._main(["--workspace", str(ws)]) == 2
     assert "senior deduction" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("senior,others,exit_code", [
+    # The template's untouched zeros beside a 6,000 line 13b nobody split.
+    (0, {}, 2), (0, {"tips": 0, "overtime": 0, "car_loan": 0}, 2),
+    (0, {"tips": 5999.99}, 2), (6000, {"tips": 1}, 2), (6001, {"tips": -1}, 2),
+    (0, {"overtime": None}, 2), (0, {"car_loan": "6000"}, 2),
+    (0, {"overtime": 6000}, 0), (0, {"car_loan": 6000}, 0),
+    (1000.1, {"tips": 2000.2, "overtime": 2999.7}, 0)])
+def test_the_senior_add_back_needs_the_four_parts_to_make_line_13b(tmp_path, capsys, senior, others, exit_code):
+    ws = _senior_loss_ws(tmp_path, 20000, _senior(senior), **{k: _senior(v) for k, v in others.items()})
+    assert RB._main(["--workspace", str(ws)]) == exit_code
+    assert ("adding up to line 13b" in capsys.readouterr().err) is (exit_code == 2)
+
+
+@pytest.mark.parametrize("part,line", [("part_i_short_term", "line_7_net_short_term"),
+                                       ("part_ii_long_term", "line_15_net_long_term")])
+@pytest.mark.parametrize("null", [True, False])
+def test_a_loss_carryover_needs_both_nets_recorded(tmp_path, capsys, part, line, null):
+    # A missing +2,000 beside a -9,000 loss still leaves line 7 at -3,000, but
+    # the carryover is 7,000 - 3,000 = 4,000, not 9,000 - 3,000 = 6,000.
+    ws = _loss_ws(tmp_path, -3000, (-9000, -9000))
+    path = ws / "result.json"
+    result = json.loads(path.read_text())
+    if null:
+        result["schedule_d"][part][line] = None
+    else:
+        del result["schedule_d"][part]
+    path.write_text(json.dumps(result))
+    assert RB._main(["--workspace", str(ws)]) == 2
+    assert f"schedule_d.{part}.{line} is not recorded" in capsys.readouterr().err
+    # Recorded, it enters the worksheet: 0 leaves 6,000, and 2,000 leaves 4,000.
+    for net, carried in ((0, 6000), (2000, 4000)):
+        result["schedule_d"].setdefault(part, {})[line] = net
+        path.write_text(json.dumps(result))
+        assert RB._main(["--workspace", str(ws)]) == 0
+        carry = json.loads(path.read_text())["schedule_d"]["loss_carryforward_to_next_year"]
+        assert carry["short_term"] + carry["long_term"] == carried
+
+
+@pytest.mark.parametrize("line_7,nets", [(7000, (0, 7000)), (0, (500, -500))])
+def test_a_year_without_a_loss_records_a_line_16_that_is_absent(tmp_path, capsys, line_7, nets):
+    ws = _loss_ws(tmp_path, line_7, nets)
+    assert "line_16_combined" not in json.loads((ws / "result.json").read_text())["schedule_d"]
+    assert RB._main(["--workspace", str(ws), "--check"]) == 2
+    assert "schedule_d.line_16_combined reads None" in capsys.readouterr().err
+    assert RB._main(["--workspace", str(ws)]) == 0
+    assert json.loads((ws / "result.json").read_text())["schedule_d"]["line_16_combined"] == line_7
+    # A return with no Schedule D is not given one.
+    path = ws / "result.json"
+    result = json.loads(path.read_text())
+    del result["schedule_d"]
+    result["form_1040"]["line_7_capital_gain"] = 0
+    path.write_text(json.dumps(result))
+    assert RB._main(["--workspace", str(ws)]) == 0
+    assert not (json.loads(path.read_text()).get("schedule_d") or {})
 
 
 @pytest.mark.parametrize("line_7, nets, carryover", [

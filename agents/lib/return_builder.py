@@ -1094,6 +1094,16 @@ def _check_components(lines: dict) -> None:
                 "anywhere else reaches total tax as a refund nobody is owed.")
 
 
+_SCHEDULE_D_NETS = (("part_i_short_term", "line_7_net_short_term"), ("part_ii_long_term", "line_15_net_long_term"))
+
+
+def _missing_schedule_d_nets(result: dict) -> "list[str]":
+    """The nets `_schedule_d_nets` reads as zero because none is recorded."""
+    schedule = _section(result, "schedule_d")
+    return [f"schedule_d.{part}.{line}" for part, line in _SCHEDULE_D_NETS
+            if _section(schedule, part).get(line) is None]
+
+
 def _schedule_d_nets(result: dict) -> "tuple[float, float]":
     """Schedule D's short- and long-term nets — the ONE read of them.
 
@@ -1101,12 +1111,9 @@ def _schedule_d_nets(result: dict) -> "tuple[float, float]":
     reading them twice is how the check and the computation come to disagree
     about what Schedule D says.
     """
-    return (
-        _path_num(result, "schedule_d.part_i_short_term.line_7_net_short_term",
-                  "schedule_d short-term net"),
-        _path_num(result, "schedule_d.part_ii_long_term.line_15_net_long_term",
-                  "schedule_d long-term net"),
-    )
+    short, long = (f"schedule_d.{part}.{line}" for part, line in _SCHEDULE_D_NETS)
+    return (_path_num(result, short, "schedule_d short-term net"),
+            _path_num(result, long, "schedule_d long-term net"))
 
 
 def check(result: dict, profile: "dict | None" = None, *, filing_status: str | None = None,
@@ -1313,15 +1320,21 @@ def _section_151_add_back(result: dict) -> float:
     line_13b = _maybe_num(result["form_1040"].get("line_13b_schedule_1a_deductions")) or 0.0
     if line_13b <= 0:
         return 0.0
-    senior = _section(_section(result, "schedule_1a"), "senior")
-    allowed = _maybe_num(senior.get("allowed"))
-    if allowed is None or allowed < 0 or allowed > line_13b:
+    worksheet = _section(result, "schedule_1a")
+    senior = _maybe_num(_section(worksheet, "senior").get("allowed"))
+    recorded = [senior, *(_maybe_num(_section(worksheet, part).get("allowed", 0))
+                          for part in ("tips", "overtime", "car_loan"))]
+    parts = [amount for amount in recorded if amount is not None and amount >= 0]
+    # The four parts must add up to line 13b: the template's untouched senior
+    # zero beside a positive line 13b is a figure nobody recorded.
+    if senior is None or len(parts) < len(recorded) or abs(round(sum(parts) - line_13b, 2)) >= CENT:
         raise Blocked(
             f"Form 1040 line 13b is {line_13b:,.2f}, and the Capital Loss Carryover "
             "Worksheet must add back the senior deduction inside it (a section 151 "
-            "deduction, IRC 1212(b)(2)(B)). Record schedule_1a.senior.allowed as an "
-            "amount from 0 to line 13b, as compute_schedule_1a returns it.")
-    return allowed
+            "deduction, IRC 1212(b)(2)(B)). Record the allowed amount of all four "
+            "schedule_1a parts (tips, overtime, car_loan, senior) as compute_schedule_1a "
+            "returns them, adding up to line 13b.")
+    return senior
 
 
 def _loss_update(result: dict, derived: dict) -> dict:
@@ -1337,9 +1350,17 @@ def _loss_update(result: dict, derived: dict) -> dict:
     # step asks for it, and rollover and the planners read it, so a stale or
     # unfilled figure is rewritten, and --check refuses it.
     line_16_holds = (_maybe_num(schedule.get("line_16_combined")) == combined
-                     if "line_16_combined" in schedule else combined >= 0)
+                     if "line_16_combined" in schedule else not (short or long))
     if combined >= 0 and carry is None and schedule.get("line_21_loss") is None and line_16_holds:
         return {}
+    missing = _missing_schedule_d_nets(result)
+    if combined < 0 and missing:
+        # Line 7 stops at the limit, so it cannot show a net that is missing
+        # here, and the carryover would be computed as if that net were zero.
+        raise Blocked(
+            f"Schedule D nets to a loss of {-combined:,.2f}, and {missing[0]} is not recorded, so the "
+            "Capital Loss Carryover Worksheet cannot split the carryover. Record that net, 0 when the "
+            "return has no such sales or carryover.")
     # Line 7 was validated against the statutory limit before building line 11.
     loss = result["form_1040"]["line_7_capital_gain"] if combined < 0 else None
     # A gain year deducts nothing, so only a loss year needs the add-back.

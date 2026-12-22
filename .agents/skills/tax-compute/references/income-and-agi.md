@@ -299,12 +299,17 @@ year), `schedule_d.line_21_loss` and `schedule_d.loss_carryforward_to_next_year`
 Worksheet uses taxable income before the line 15 floor, plus the senior
 deduction inside line 13b: it is a section 151 deduction, which IRC
 §1212(b)(2)(B) adds back, so the builder reads `schedule_1a.senior.allowed`
-and refuses a positive line 13b without it. Run the builder
+and refuses a positive line 13b that the four `schedule_1a` parts do not add
+up to. A net loss also needs both nets recorded, 0 included. Run the builder
 again after changing income or deductions so both carryovers reconcile.
-Where the builder refuses the return as out of scope, it writes neither:
-fill `schedule_d.loss_carryforward_to_next_year` by hand from that
-worksheet's lines 8 and 13. `/tax-rollover` carries the block into next
-year, and the template's zero block silently loses the carryforward.
+Where the builder refuses the return as out of scope, it writes none of the
+three fields. Fill them by hand: `schedule_d.line_16_combined` with line 7 plus
+line 15, in a gain year too; `schedule_d.line_21_loss` with the signed limited
+loss on Form 1040 line 7, null for a gain; and
+`schedule_d.loss_carryforward_to_next_year` from that worksheet's lines 8 and
+13. `/tax-rollover` carries the block into next year. The template's zero block
+silently loses the carryforward, and a zero line 16 beside a filled block reads
+as a contradiction.
 
 **Employer-stock basis adjustment — Form 8949 code B (J1):** Brokers report the
 1099-B cost basis for RSU/ESPP/NQSO shares EXCLUDING the compensation already in
