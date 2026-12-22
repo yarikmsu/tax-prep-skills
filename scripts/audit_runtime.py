@@ -47,7 +47,8 @@ def failures(report: dict) -> list[str]:
                 # pip-audit merges the records of one flaw and keeps the fixes of
                 # the first alone, so an acceptance reads every record itself.
                 fixes.update(fix for record in pypi_records(package["name"], package["version"])
-                             if {record["id"], *record["aliases"]} & set(ids) for fix in record["fixed_in"])
+                             if record.get("withdrawn") is None and {record["id"], *record["aliases"]} & set(ids)
+                             for fix in record["fixed_in"])
             fixed = ", ".join(sorted(fixes))
             if not accepted or fixed:
                 bad.append(f"{package['name']} {package['version']} {ids[0]}: "

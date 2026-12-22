@@ -767,6 +767,8 @@ class TestAnAcceptedAdvisoryExpires:
     def test_a_fix_in_a_record_pip_audit_merged_away_fails(self, pypi):
         # Another flaw's fix is not this one's.
         pypi.append({"id": "CVE-2026-1", "aliases": [], "fixed_in": ["13.0.1"]})
+        # Nor is one PyPI took back, which pip-audit skips too.
+        pypi.append(dict(pypi[0], fixed_in=["13.0.1"], withdrawn="2026-12-20T00:00:00Z"))
         assert AUDIT.failures(_report(self.RENAMED)) == []
         pypi[0]["fixed_in"] = ["13.0.1"]
         assert "fixed in 13.0.1" in AUDIT.failures(_report(self.RENAMED))[0]
