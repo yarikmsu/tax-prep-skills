@@ -590,9 +590,10 @@ def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[lis
             "toolkit's returns that is almost always.",
         )
         if (form_1098c_attached(result, tax_law or {}, california=True)
-                or household_appraisal_attached(result, california=True)):
-            lines.append("CA itemized gifts the federal return does not deduct: keep each Form 1098-C and qualified "
-                         "appraisal with the California return, and check the covered-year Schedule CA instructions "
+                or household_appraisal_attached(result, california=True)
+                or form_8283_required(result, tax_law or {}, california=True)):
+            lines.append("CA itemized gifts the federal return does not deduct: keep each Form 1098-C, Form 8283 and "
+                         "qualified appraisal with the California return, and check the covered-year Schedule CA instructions "
                          "for whether to attach them.")
         ca = result.get(ca_key) or {}
         if any(_field_num(ca, line, f"Form {ca_form} {line}") > 0

@@ -864,7 +864,8 @@ persona SALT usually exceeds the OBBBA cap by itself):
   row ask which `property_type` applies. Use `household_or_clothing`
   for an individual item and ask whether it is in good used condition or
   better (`good_used_condition`, boolean). If false, remove the deduction
-  unless the individual amount exceeds the fetched exception threshold.
+  unless the individual amount exceeds the fetched exception threshold; set
+  `individual_item` true only for a row that is one item, never a bag or a set.
   Above it bind a qualified appraisal as `appraisal_ref` and attach the
   appraisal with Form 8283 Section B. Use `vehicle_at_market_value`
   for a car, boat or airplane deducted at fair market value. That is allowed
@@ -873,7 +874,8 @@ persona SALT usually exceeds the OBBBA cap by itself):
   threshold or less (deduct the SMALLER of the threshold and the market value);
   or under an exception its Form 1098-C states: the charity's significant use or
   material improvement, or a gift or a sale well below market value to a needy
-  person. Above the vehicle threshold bind Form 1098-C or equivalent acknowledgment
+  person. Record that exception as `vehicle_exception` (`significant_use`,
+  `material_improvement` or `needy_person`). Above the vehicle threshold bind Form 1098-C or equivalent acknowledgment
   as `acknowledgment_ref` and attach it. Check the group appraisal rule too.
   Use `other` only after ruling out both classes, and never for a car,
   boat or airplane. See the covered year's
