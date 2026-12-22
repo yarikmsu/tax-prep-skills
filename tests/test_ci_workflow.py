@@ -794,6 +794,33 @@ class TestAnAcceptedAdvisoryExpires:
         pypi.append(record)
         assert reason in AUDIT.failures(report)[0]
 
+    @pytest.mark.parametrize("field,value", [
+        ("fixed_in", None), ("fixed_in", {}), ("fixed_in", ""), ("aliases", None), ("aliases", {}),
+        ("aliases", "CVE-2026-137940"), ("id", None)])
+    def test_a_malformed_pypi_record_is_not_read_as_no_fix(self, pypi, field, value):
+        pypi[0][field] = value
+        with pytest.raises(TypeError, match="advisory data"):
+            AUDIT.failures(_report(self.KNOWN))
+
+    @pytest.mark.parametrize("records", [{}, None, "", ["CVE-2026-137940"]])
+    def test_malformed_pypi_records_are_not_read_as_none(self, monkeypatch, records):
+        monkeypatch.setattr(AUDIT, "pypi_records", lambda name, version: records)
+        monkeypatch.setattr(AUDIT.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+            a, 1, json.dumps(_whole(self.KNOWN)), ""))
+        assert AUDIT.main() == 1
+
+    @pytest.mark.parametrize("withdrawn", [False, "", 0, {}])
+    def test_only_a_withdrawal_date_withdraws_a_record(self, pypi, withdrawn):
+        pypi.append(dict(pypi[0], fixed_in=["13.0.1"], withdrawn=withdrawn))
+        assert "fixed in 13.0.1" in AUDIT.failures(_report(self.KNOWN))[0]
+
+    @pytest.mark.parametrize("package", [
+        {"vulns": {}}, {"vulns": None}, {"vulns": ""}, {"vulns": [dict(KNOWN, fix_versions=None)]},
+        {"vulns": [dict(KNOWN, fix_versions={})]}, {"vulns": [dict(KNOWN, aliases=None)]}])
+    def test_a_malformed_pip_audit_finding_is_not_read_as_clean(self, package):
+        with pytest.raises(TypeError, match="advisory data"):
+            AUDIT.failures({"dependencies": [{"name": "pillow", "version": "13.0.0", **package}]})
+
     def test_an_unreachable_pypi_fails(self, monkeypatch):
         def offline(name, version):
             raise OSError("offline")

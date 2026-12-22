@@ -29,6 +29,13 @@ def pypi_records(name: str, version: str) -> list[dict]:
         return json.load(response)["vulnerabilities"]
 
 
+def listed(value: object, kind: type) -> list:
+    """The value, if it is a list of that kind: null or {} would read as "nothing found"."""
+    if not isinstance(value, list) or not all(isinstance(item, kind) for item in value):
+        raise TypeError(f"advisory data holds {value!r} where a list of {kind.__name__} belongs")
+    return value
+
+
 def unsound(report: dict, status: int, lock: str) -> list[str]:
     """Why the report cannot be believed, whatever it says of any package.
 
@@ -56,17 +63,18 @@ def failures(report: dict) -> list[str]:
             continue
         release = (package["name"], package["version"])
         known, _ = ACCEPTED.get(release, (set(), ""))
-        found = [(vuln["id"], vuln["aliases"], vuln["fix_versions"]) for vuln in package["vulns"]]
+        found = [(vuln["id"], vuln["aliases"], vuln["fix_versions"]) for vuln in listed(package["vulns"], dict)]
         if known:
             # pip-audit merges the records of one flaw and can drop a fix or an
             # id, or miss the flaw, so each record PyPI has not withdrawn must
             # pass as well.
             found += [(record["id"], record["aliases"], record["fixed_in"])
-                      for record in pypi_records(*release) if record.get("withdrawn") is None]
+                      for record in listed(pypi_records(*release), dict)
+                      if not (record.get("withdrawn") and isinstance(record["withdrawn"], str))]
         for lead, aliases, fixes in found:
             # PyPI's own id says nothing of which flaw it is; any other must be accepted.
-            named = {name for name in (lead, *aliases) if not name.startswith("PYSEC-")}
-            if fixes or not named or not named <= known:
+            named = {name for name in listed([lead], str) + listed(aliases, str) if not name.startswith("PYSEC-")}
+            if listed(fixes, str) or not named or not named <= known:
                 bad.append(f"{' '.join(release)} {lead}: "
                            + (f"fixed in {', '.join(sorted(fixes))}" if fixes else "no fixed release"))
     return bad
