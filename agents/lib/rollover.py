@@ -375,6 +375,10 @@ def _capital_loss_cap(filing_status) -> "tuple[int, bool]":
     return (CAPITAL_LOSS_LIMIT_MFS if code == "MFS" else CAPITAL_LOSS_LIMIT), False
 
 
+_SCHEDULE_D_NETS = (("part_i_short_term", "line_7_net_short_term"),
+                    ("part_ii_long_term", "line_15_net_long_term"))
+
+
 def _capital_loss_carryforward(raw, filing_status=None) -> dict:
     """The prior return's capital-loss carryforward, BY CHARACTER when known.
 
@@ -406,6 +410,8 @@ def _capital_loss_carryforward(raw, filing_status=None) -> dict:
         taxable income is low, so "inside the cap" is not proof that nothing
         carries. `cap_assumed` is True when the prior filing status could not
         be read and the $3,000 cap — the smaller bound — was taken.
+      {"combined": 0, "unresolved": "one_net"} — one of lines 7 and 15 holds an
+        amount, the other is blank, and nothing states their sum.
       {} — the archive is SILENT: no Schedule D figure at all.
 
     The derivation is a LOWER bound: the worksheet only ever uses less than
@@ -415,11 +421,19 @@ def _capital_loss_carryforward(raw, filing_status=None) -> dict:
     if raw is None:
         return {}
     if isinstance(raw, dict):
-        if "line_16_combined" not in raw and "loss_carryforward_to_next_year" not in raw:
-            return {}
         block = raw.get("loss_carryforward_to_next_year")
-        line16 = _amount(raw.get("line_16_combined"))
         has_block = isinstance(block, dict)
+        blank = not has_block or all(block.get(side) is None for side in ("short_term", "long_term"))
+        line16 = _amount(raw.get("line_16_combined"))
+        if raw.get("line_16_combined") is None and blank:
+            # A return the builder does not govern may record its nets alone.
+            nets = [(raw.get(part) or {}).get(line) for part, line in _SCHEDULE_D_NETS]
+            if not all(_is_amount(net) for net in nets):
+                return {"combined": 0, "unresolved": "one_net", "cap_assumed": False} if any(map(_amount, nets)) else {}
+            line16 = round(sum(nets), 2)
+            has_block = has_block and line16 < 0
+        elif blank and line16 > 0:
+            has_block = False  # The template's nulls beside a gain contradict nothing.
         # An ANSWER needs both sides actually written down. A worksheet block
         # whose amounts are missing is the template's scaffolding, and reading
         # a missing amount as a computed zero turned "nobody filled this in"
@@ -429,10 +443,6 @@ def _capital_loss_carryforward(raw, filing_status=None) -> dict:
         # calls it.
         answered = has_block and all(_is_amount(block.get(side))
                                      for side in ("short_term", "long_term"))
-        # The template's nulls: a section nobody filled in says nothing.
-        if raw.get("line_16_combined") is None and not (has_block and any(
-                block.get(side) is not None for side in ("short_term", "long_term"))):
-            return {}
         st = max(_amount(block.get("short_term")), 0) if answered else 0
         lt = max(_amount(block.get("long_term")), 0) if answered else 0
     else:
@@ -560,6 +570,9 @@ def _capital_loss_changes(prior: "PriorReturn", profile: dict, raw) -> list:
         why = ("the archived worksheet block totals outside the bounds line 16 implies "
                "(a correct carryover is between the loss beyond the cap and the loss)"
                if found["unresolved"] == "contradiction"
+               else "the archived Schedule D records one of its two nets and no line 16, so what "
+               "carries forward is unknown"
+               if found["unresolved"] == "one_net"
                else "the archived return predates the Capital Loss Carryover Worksheet block"
                if found["combined"] else
                "the archived return shows a loss inside the cap and no worksheet block; "

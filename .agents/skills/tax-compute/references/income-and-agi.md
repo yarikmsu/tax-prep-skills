@@ -286,7 +286,11 @@ on Schedule D line 6 (record it in `schedule_d.part_i_short_term.line_6_prior_ye
 inside line 7's net) and `prior_year.capital_loss_carryforward_long_term` on
 line 14 (`schedule_d.part_ii_long_term.line_14_prior_year_carryover`, inside
 line 15's net). The profile fields are POSITIVE magnitudes; lines 6 and 14 take
-the carryover as a NEGATIVE number, so each enters its net as a subtraction. If only the LEGACY combined `prior_year.capital_loss_carryforward`
+the carryover as a NEGATIVE number, so each enters its net as a subtraction.
+On EVERY return record both nets, `line_7_net_short_term` and `line_15_net_long_term`,
+0 for a term with no sales and no carryover: the template ships them null, the
+builder refuses a gain or a loss with one missing, and null means not yet
+answered. If only the LEGACY combined `prior_year.capital_loss_carryforward`
 is non-zero and both split fields are zero, **STOP**: ask the user for the split
 from the prior return's Capital Loss Carryover Worksheet (lines 8 and 13), record
 it in answers.md as `- **[capital_loss_carryforward_split]** the answer` so the
@@ -300,7 +304,7 @@ Worksheet uses taxable income before the line 15 floor, plus the senior
 deduction inside line 13b: it is a section 151 deduction, which IRC
 §1212(b)(2)(B) adds back, so the builder reads `schedule_1a.senior.allowed`
 and refuses a positive line 13b that the four `schedule_1a` parts do not add
-up to. A net loss also needs both nets recorded, 0 included. Run the builder
+up to. Run the builder
 again after changing income or deductions so both carryovers reconcile.
 Where the builder refuses the return as out of scope, it writes none of the
 three fields. Fill them by hand: `schedule_d.line_16_combined` with line 7 plus

@@ -144,6 +144,41 @@ def test_a_schedule_d_nobody_filled_in_is_silent():
         "combined": 6000, "unresolved": "contradiction", "cap_assumed": False}
 
 
+@pytest.mark.parametrize("block", [{}, {"loss_carryforward_to_next_year": {"short_term": None, "long_term": None}}])
+def test_a_schedule_d_with_only_its_nets_is_not_silent(block):
+    # The builder writes none of the three result fields on a return it does
+    # not govern, and a 9,000 loss was dropped with no question.
+    def nets(short, long):
+        return dict(block, line_16_combined=None, part_i_short_term={"line_7_net_short_term": short},
+                    part_ii_long_term={"line_15_net_long_term": long})
+    assert _split(nets(0, -9000))["combined"] == 6000
+    assert _split(nets(2000, -9000))["combined"] == 4000
+    assert _split(nets(None, None)) == {}
+    assert _split(nets(4000, -1000)) == ZEROS
+    assert _split(nets(0, 0)) == ZEROS
+    # The blank net may hold any amount, so no bound is offered.
+    for one in (nets(None, -9000), nets(5000, None)):
+        assert _split(one) == {"combined": 0, "unresolved": "one_net", "cap_assumed": False}
+
+
+def test_a_gain_beside_the_templates_blank_block_retires_a_used_carryforward():
+    blank = {"_comment": "worksheet", "short_term": None, "long_term": None}
+    assert _split({"line_16_combined": 5000, "loss_carryforward_to_next_year": blank}) == ZEROS
+    assert _split({"line_16_combined": 5000, "loss_carryforward_to_next_year": dict(
+        blank, long_term=6000)})["unresolved"] == "contradiction"
+
+
+def test_one_recorded_net_asks_and_lands_nothing(tmp_path):
+    prior = load_prior(FIXTURES / "prior_2024_clean", year=2024)
+    prior.result["schedule_d"] = {"part_ii_long_term": {"line_15_net_long_term": -9000}}
+    current = _load_current("current_2025_empty")
+    current.profile["prior_year"]["capital_loss_carryforward_long_term"] = 6000
+    diff = compute_diff(prior, current, categories={"carryforwards"}, tax_law_new=current.tax_law)
+    (change,) = [c for c in diff["carryforwards"] if "capital_loss" in c.json_path]
+    assert change.action_suggested == "ask" and change.prior_value == change.current_value
+    assert "records one of its two nets" in change.reason
+
+
 def test_capital_loss_block_totalling_less_than_the_bound_is_a_contradiction():
     """A correct worksheet total is never below abs(line 16) − cap, so a block
     below it is the template's scaffolding (all zero), a half-filled one, or
