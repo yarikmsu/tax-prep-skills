@@ -845,11 +845,12 @@ class TestAnAcceptedAdvisoryExpires:
         packages = {pin[1] for pin in P._LOCK_PIN.finditer(lock)
                     if P._marker_applies((pin[3] or "").strip()) is not False}
         assert len(packages) > 5
-        # NUL-separated, or git quotes a name with a non-ASCII letter in it.
-        tracked = subprocess.run(["git", "ls-files", "-z", "*.py"], cwd=REPO, capture_output=True, text=True, check=True)
+        # Every tracked file: skills carry inline Python in their Markdown. NUL-
+        # separated, or git quotes a name with a non-ASCII letter in it.
+        tracked = subprocess.run(["git", "ls-files", "-z"], cwd=REPO, capture_output=True, text=True, check=True)
         # These two name the module to accept it and to look for it.
         sources = [REPO / name for name in tracked.stdout.split("\0")
-                   if name and name not in ("scripts/audit_runtime.py", "tests/test_ci_workflow.py")]
+                   if name and (REPO / name).is_file() and name not in ("scripts/audit_runtime.py", "tests/test_ci_workflow.py")]
         assert len(sources) > 100
         for package in sorted(packages):
             files = [Path(str(entry.locate())) for entry in importlib.metadata.files(package) or ()
