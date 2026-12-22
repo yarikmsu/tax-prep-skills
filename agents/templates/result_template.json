@@ -333,6 +333,8 @@
       "line_1b_digital_assets": {"proceeds": 0, "broker_proceeds": null, "cost": 0, "adjustment": 0, "adjustment_code": null, "gain": 0, "source": null},
       "line_2_digital_assets": {"proceeds": 0, "broker_proceeds": null, "cost": 0, "adjustment": 0, "adjustment_code": null, "gain": 0, "source": null},
       "line_3_digital_assets": {"proceeds": 0, "broker_proceeds": null, "cost": 0, "adjustment": 0, "adjustment_code": null, "gain": 0, "source": null},
+      "line_4_other_forms": 0,
+      "line_5_k1": 0,
       "line_6_prior_year_carryover": 0,
       "line_7_net_short_term": null
     },

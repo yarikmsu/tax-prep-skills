@@ -1554,7 +1554,11 @@ def test_no_term_note_without_a_carryforward():
     assert "not split by term" not in lh.render_markdown(report)
 
 
-@pytest.mark.parametrize("schedule_d, line_7", [({"line_16_combined": 0}, 0), (None, 0)])
+@pytest.mark.parametrize("schedule_d, line_7", [
+    ({"line_16_combined": 0}, 0), (None, 0),
+    # Blank nets over a sale: a PFIC return is one the builder does not check.
+    ({"part_i_short_term": {"line_1a_1099b_box_a": {"proceeds": 1000, "cost": 10000}}}, 0),
+    ({"part_ii_long_term": {"line_14_prior_year_carryover": -9000}}, 0)])
 def test_a_zero_combined_baseline_is_not_split_by_term(schedule_d, line_7):
     # ST +10,000 and LT -10,000 also net to zero, so the split stays unknown.
     report = _carryover_build(schedule_d, line_7)

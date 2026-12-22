@@ -1398,6 +1398,13 @@ def _part_total(part: dict) -> float:
     return total
 
 
+def _other_lines(part: str) -> str:
+    """Where a part holds what no 1099-B row does."""
+    other, k1 = (("line_4_other_forms", "line_5_k1") if part == "part_i_short_term"
+                 else ("line_11_1099b", "line_12_not_reported"))
+    return f"(another form's amount on {other}, a K-1's on {k1})"
+
+
 def _loss_update(result: dict, derived: dict) -> dict:
     """Settle the carryover from taxable income before the line 15 floor,
     plus the senior deduction §1212(b)(2)(B) adds back."""
@@ -1436,21 +1443,22 @@ def _loss_update(result: dict, derived: dict) -> dict:
             f"Schedule D records {combined:,.2f} in one net, and {missing[0]} is not recorded, so line 16 and the "
             "carryover cannot be derived. Record that net, 0 when the return has no such sales or carryover.")
     for part, line in _SCHEDULE_D_NETS:
-        # A whole-dollar net may leave cents; a line the template lacks (4 or 5)
-        # is part of a net, but does not bring one to exactly 0.
+        # A whole-dollar net may leave cents.
         total, net = _part_total(schedule[part]), _maybe_num(schedule[part][line]) or 0.0
         carryover = sum(abs(_maybe_num(value) or 0.0) for key, value in schedule[part].items()
                         if key.endswith("prior_year_carryover"))
         # Off by the carryover itself, or by twice it: left out, or its sign turned.
-        # Any other difference in a net but 0 may be line 4, 5, 11 or 12's.
+        # Any other difference in a net but 0 may be another form's or a K-1's
+        # amount that intake did not record on its own line.
         if net and carryover >= 1 and min(abs(net - total - times * carryover) for times in (1, 2)) < 1:
             raise Blocked(
                 f"schedule_d.{part}.{line} is {net:,.2f}, and that part's own lines come to {total:,.2f} with the "
-                f"prior-year carryover of {carryover:,.2f} subtracted. Take the carryover off that net.")
+                f"prior-year carryover of {carryover:,.2f} subtracted. Take the carryover off that net, or record what else is in it {_other_lines(part)}.")
         if not _maybe_num(schedule[part][line]) and abs(total) >= 1:
             raise Blocked(
                 f"schedule_d.{part}.{line} is 0, but that part's own sales, distributions and prior-year carryover "
-                f"come to {total:,.2f}, and the difference would be lost. Record the net they produce.")
+                f"come to {total:,.2f}, and the difference would be lost. Record the net they produce, or what else is in it "
+                f"{_other_lines(part)}.")
     if combined >= 0 and carry is None and schedule.get("line_21_loss") is None and line_16_holds:
         return {}
     # Line 7 was validated against the statutory limit before building line 11.

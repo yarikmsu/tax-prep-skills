@@ -425,7 +425,8 @@ def _capital_loss_carryforward(raw, filing_status=None) -> dict:
         has_block = isinstance(block, dict)
         blank = not has_block or all(block.get(side) is None for side in ("short_term", "long_term"))
         line16 = _amount(raw.get("line_16_combined"))
-        nets = [(raw.get(part) or {}).get(line) for part, line in _SCHEDULE_D_NETS]
+        parts = [(raw.get(part), line) for part, line in _SCHEDULE_D_NETS]
+        nets = [part.get(line) if isinstance(part, dict) else None for part, line in parts]
         if raw.get("line_16_combined") is None and blank:
             # A return the builder does not govern may record its nets alone.
             if not all(_is_amount(net) for net in nets):

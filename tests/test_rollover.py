@@ -161,6 +161,13 @@ def test_a_schedule_d_with_only_its_nets_is_not_silent(block):
         assert _split(one) == {"combined": 0, "unresolved": "one_net", "cap_assumed": False}
 
 
+def test_an_archived_part_of_another_shape_keeps_the_recorded_split():
+    for part in ([{"gain": -9000}], "see Form 8949"):
+        recorded = {"line_16_combined": -9000, "part_i_short_term": part, "part_ii_long_term": part,
+                    "loss_carryforward_to_next_year": {"short_term": 2000, "long_term": 4000}}
+        assert _split(recorded) == {"short_term": 2000, "long_term": 4000}
+
+
 def test_a_gain_beside_the_templates_blank_block_retires_a_used_carryforward():
     blank = {"_comment": "worksheet", "short_term": None, "long_term": None}
     for line_16 in (5000, 0):

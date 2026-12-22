@@ -3342,6 +3342,22 @@ def test_a_net_that_leaves_out_its_carryover_refuses(tmp_path, capsys, carryover
     assert code == 0 or "Take the carryover off that net" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("line_5, carryover, net, code", [
+    # A 5,000 broker gain: a K-1's 5,000 loss brings line 7 to 0, and its 1,000
+    # gain hides a 1,000 carryover's, so each must be on a line of its own.
+    (-5000, 0, 0, 0), (0, 0, 0, 2), (1000, -1000, 5000, 0), (0, -1000, 5000, 2)])
+def test_a_k1_amount_on_line_5_explains_a_net(tmp_path, capsys, line_5, carryover, net, code):
+    ws = _loss_ws(tmp_path, net, (net, 0))
+    schedule = _template_schedule_d()
+    short = schedule["part_i_short_term"]
+    short["line_1a_1099b_box_a"].update(proceeds=12000, cost=7000, gain=5000)
+    short.update(line_5_k1=line_5, line_6_prior_year_carryover=carryover, line_7_net_short_term=net)
+    schedule["part_ii_long_term"]["line_15_net_long_term"] = 0
+    _edit_schedule_d(ws, **schedule)
+    assert RB._main(["--workspace", str(ws)]) == code
+    assert code == 0 or "a K-1's on line_5_k1" in capsys.readouterr().err
+
+
 def _template_schedule_d():
     template = Path(RB.__file__).parents[1] / "templates" / "result_template.json"
     return json.loads(template.read_text())["schedule_d"]
