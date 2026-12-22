@@ -33,7 +33,9 @@ def failures(report: dict) -> list[str]:
             # CVE to the aliases, so the lead id alone would stop matching.
             ids = [advisory["id"], *advisory["aliases"]]
             fixed = ", ".join(advisory["fix_versions"])
-            accepted = any((package["name"], package["version"], name) in ACCEPTED for name in ids)
+            # Every CVE it names, so one record covering a second flaw still fails.
+            cves = [name for name in ids if name.startswith("CVE-")]
+            accepted = cves and all((package["name"], package["version"], cve) in ACCEPTED for cve in cves)
             if not accepted or fixed:
                 bad.append(f"{package['name']} {package['version']} {ids[0]}: "
                            + (f"fixed in {fixed}" if fixed else "no fixed release"))

@@ -773,6 +773,8 @@ class TestAnAcceptedAdvisoryExpires:
     @pytest.mark.parametrize("report", [
         _report(dict(KNOWN, fix_versions=["13.0.1"])), _report(dict(RENAMED, fix_versions=["13.0.1"])),
         _report({"id": "CVE-2026-1", "aliases": [], "fix_versions": []}),
+        _report({"id": "GHSA-1", "aliases": [], "fix_versions": []}),
+        _report(dict(RENAMED, aliases=["CVE-2026-137940", "CVE-2026-1"])),
         _report(KNOWN, {"id": "CVE-2026-1", "aliases": ["PYSEC-2026-2"], "fix_versions": []}),
         _report(KNOWN, version="13.0.1"), _report(KNOWN, name="reportlab"),
         {"dependencies": []},
