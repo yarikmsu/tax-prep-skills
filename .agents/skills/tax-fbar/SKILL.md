@@ -208,9 +208,15 @@ Create `summaries/fbar-input.json` with integer `tax_year`, a reviewed
 order, `[]` when the confirmed inventory is empty. Each row has `currency`
 (uppercase ISO code) and `maximum` (original-currency amount, 0 for a negative
 one, or `null` when it cannot be determined). Only for a currency Treasury has
-no rate for, add `other_rate` with `units_per_usd`, `source` and
-`no_treasury_rate: true`. Include USD accounts. Secure the
-directory on creation and the input immediately on write. Run:
+no rate for, add `other_rate` with `record_date` (`{year}-12-31`),
+`units_per_usd`, `source` and `no_treasury_rate: true`. Include USD accounts. Secure the
+directory on creation and the input immediately on write.
+
+Before each run write `"pending"` to `fbar_fincen_114.required` and
+`interest_detail.fbar_required` in `result.json`, so a run that fails leaves no
+earlier verdict, and set `interest_detail.foreign_accounts_yes` (Schedule B
+line 7a) to true if the inventory holds any account, signature authority
+included, else false. Run:
 
 ```bash
 sh agents/lib/run.sh -m agents.lib.secure_fs summaries summaries/fbar-input.json
@@ -218,7 +224,7 @@ sh agents/lib/run.sh agents/lib/tax_law_fetcher.py fbar {year}
 ```
 
 On any failure stop: the run has removed the earlier output, and the decision
-stays open. On success read `summaries/fbar-values.json` locally. By position,
+stays `"pending"`. On success read `summaries/fbar-values.json` locally. By position,
 `form_value_usd` is Form 114 item 15, each maximum rounded UP to a whole dollar,
 and `maximum_unknown` is item 15a, "amount unknown". `required` tests the
 unrounded `aggregate_usd`; it is true with any unknown maximum, because the
@@ -354,7 +360,7 @@ sh agents/lib/run.sh -m agents.lib.secure_fs FBAR_{year}_Preparation.md
 
 Ensure `fbar_fincen_114` and `form_8938_fatca` sections in result.json are accurate.
 Write the Step 3 verdict to `fbar_fincen_114.required` and `interest_detail.fbar_required`;
-leave both null while it is open.
+both stay `"pending"` while it is open.
 Immediately after writing it, run:
 ```bash
 sh agents/lib/run.sh -m agents.lib.secure_fs result.json

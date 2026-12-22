@@ -289,14 +289,10 @@ def _derived_schedules(result: dict, *, tax_law: dict | None = None) -> list:
                     None))
     # Schedule B: >$1,500 interest or dividends, or Part III (foreign
     # accounts — mandatory for exactly this toolkit's FBAR audience).
-    interest = _section_data(result, "interest_detail")
     if (_field_num(f1040, "line_2b_taxable_interest", "line_2b") > 1500
             or _field_num(f1040, "line_3b_ordinary_dividends",
                           "line_3b") > 1500
-            or interest.get("foreign_accounts_yes") is True
-            or _fbar_required(result)
-            or _section_present(result, "fbar_fincen_114")
-            or _section_present(result, "form_8938_fatca")):
+            or _fbar_state(result)):
         out.append(("Schedule B (Interest and Ordinary Dividends — incl. "
                     "Part III foreign accounts)", "08", None))
     if type(business_tax.get("computed_tax_year")) is int:
@@ -708,18 +704,18 @@ def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[lis
     # means /tax-fbar hasn't run (review P1: gating on the wrong signal
     # printed 'nothing files outside this package' for a foreign-account
     # return; FBAR nonfiling penalties start ~$10K/violation).
-    interest = result.get("interest_detail") or {}
-    foreign_signals = (interest.get("foreign_accounts_yes") is True
-                       or _fbar_required(result)
-                       or _section_present(result, "form_8938_fatca"))
-    if (_section_present(result, "fbar_fincen_114")
-            or _section_data(result, "fbar_fincen_114").get("required") is True):
+    fbar = _fbar_state(result)
+    if fbar == "required":
         filing_steps(
             "FBAR (FinCEN 114) is NOT part of this package — it files "
             "separately on the BSA e-filing system (see /tax-fbar).")
-    elif foreign_signals:
+    elif fbar == "not_required":
         filing_steps(
-            "FOREIGN-ACCOUNT SIGNALS present but no FBAR section — the "
+            "The FBAR is recorded as not required for the foreign accounts here. If /tax-fbar did not "
+            "compute that, run it before filing: the FBAR files separately on the BSA system.")
+    elif fbar:
+        filing_steps(
+            "FOREIGN-ACCOUNT SIGNALS present but no FBAR decision — the "
             "FBAR determination is PENDING: run /tax-fbar before filing "
             "(it files separately on the BSA system; nonfiling penalties "
             "start around $10K per violation).")
@@ -857,11 +853,21 @@ def _transfer_rows(order: list[dict]) -> list[tuple[str, str]]:
     return rows
 
 
-def _fbar_required(result: dict) -> bool:
-    """/tax-fbar's verdict, or the flag an older return keeps beside the interest.
-    Only a yes says anything: older templates shipped both as false."""
-    return (_section_data(result, "fbar_fincen_114").get("required") is True
-            or _section_data(result, "interest_detail").get("fbar_required") is True)
+def _fbar_state(result: dict) -> "str | None":
+    """required, pending, not_required, or None where nothing names a foreign account.
+
+    /tax-fbar writes "pending" before it converts, then the verdict. A null beside
+    account rows, or a flag only an older return keeps, is open too. A false may
+    be an older template's own."""
+    fbar, interest = _section_data(result, "fbar_fincen_114"), _section_data(result, "interest_detail")
+    verdict = fbar.get("required")
+    if verdict is True:
+        return "required"
+    named = (interest.get("foreign_accounts_yes") is True or interest.get("fbar_required") is True or _section_present(result, "fbar_fincen_114")
+             or _section_present(result, "form_8938_fatca"))
+    if verdict is False and named and interest.get("fbar_required") is not True:
+        return "not_required"
+    return "pending" if named or verdict == "pending" else None
 
 
 def _section_data(result: dict, dotted_key: str) -> dict:
@@ -915,15 +921,16 @@ def _derived_page_values(entry: dict, result: dict, year: int | None) -> dict:
             "line_15_other_payments_and_credits_to_form_1040_line_31": form.get("line_31_schedule3_part2"),
         }
     if sequence == "08":
-        interest = _section_data(result, "interest_detail")
+        interest, fbar = _section_data(result, "interest_detail"), _fbar_state(result)
         dividends = _section_data(result, "dividend_detail")
         return {
             "line_1_part_i_interest_by_payer": interest.get("items"),
             "line_4_taxable_interest_to_form_1040_line_2b": form.get("line_2b_taxable_interest"),
             "line_5_part_ii_ordinary_dividends_by_payer": dividends.get("items"),
             "line_6_ordinary_dividends_to_form_1040_line_3b": form.get("line_3b_ordinary_dividends"),
-            "part_iii_foreign_accounts": interest.get("foreign_accounts_yes"),
-            "fbar_required": _fbar_required(result) or interest.get("fbar_required"),
+            "part_iii_foreign_accounts": (interest.get("foreign_accounts_yes") is True
+                                          or interest.get("fbar_required") is True or fbar == "required"),
+            "fbar_required": {"required": True, "not_required": False}.get(fbar or "", fbar),
         }
     if sequence == "17" and entry["key"] is None:
         return {"line_12_self_employment_tax": _section_data(result, "schedule_c").get("se_tax")}

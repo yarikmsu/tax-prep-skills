@@ -3104,11 +3104,13 @@ def _treasury_source(source: str) -> bool:
         "fiscaldata.treasury.gov", "api.fiscaldata.treasury.gov", "fiscal.treasury.gov"}
 
 
-def _other_year_end_rate(law: dict, path: str, rate) -> float:
+def _other_year_end_rate(law: dict, path: str, rate, year: int) -> float:
     """A currency Treasury gives no year-end rate for: Form 114 takes another
     verifiable rate and its source."""
-    if not isinstance(rate, dict) or set(rate) != {"units_per_usd", "source", "no_treasury_rate"}:
-        raise ValueError("Record the other rate, its source and that Treasury has none")
+    if not isinstance(rate, dict) or set(rate) != {"record_date", "units_per_usd", "source", "no_treasury_rate"}:
+        raise ValueError("Record the other rate, its date and source, and that Treasury has none")
+    if rate["record_date"] != f"{year}-12-31":
+        raise ValueError(f"The other rate must be for December 31, {year}")
     units, source = rate["units_per_usd"], rate["source"]
     if (rate["no_treasury_rate"] is not True or _get_path(law, path) is not None
             or not _is_number(units) or units <= 0 or not isinstance(source, str) or not source.strip()):
@@ -3153,7 +3155,7 @@ def fbar_values(raw: dict, law: dict, year: int) -> dict:
         if "other_rate" in account:
             if code == "USD":
                 raise ValueError("A dollar account needs no rate")
-            units = _other_year_end_rate(law, path, account["other_rate"])
+            units = _other_year_end_rate(law, path, account["other_rate"], year)
         elif code != "USD":
             rate = _get_path(law, path)
             _check_against(path, {}, rate, year=year)

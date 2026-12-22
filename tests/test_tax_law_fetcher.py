@@ -3409,7 +3409,7 @@ def test_fbar_decides_an_empty_or_unknown_inventory(tmp_path, accounts, required
         account["maximum"] is None for account in accounts]
 
 
-_OTHER_RATE = dict(units_per_usd=4, source="Central bank, 2025-12-31", no_treasury_rate=True)
+_OTHER_RATE = dict(record_date="2025-12-31", units_per_usd=4, source="Central bank, 2025-12-31", no_treasury_rate=True)
 
 
 def test_fbar_takes_another_source_only_where_treasury_has_none(tmp_path):
@@ -3420,7 +3420,7 @@ def test_fbar_takes_another_source_only_where_treasury_has_none(tmp_path):
 @pytest.mark.parametrize("code, change", [
     ("EUR", {}), ("USD", {}), ("XYZ", dict(no_treasury_rate=1)), ("XYZ", dict(source=" ")), ("XYZ", dict(source=None)),
     ("XYZ", dict(units_per_usd=0)), ("XYZ", dict(units_per_usd=True)), ("XYZ", dict(units_per_usd=float("nan"))),
-    ("XYZ", dict(note="x"))])
+    ("XYZ", dict(note="x")), ("XYZ", dict(record_date="2024-12-31")), ("XYZ", dict(record_date=None))])
 def test_an_unproven_other_rate_refuses(tmp_path, code, change):
     with pytest.raises(ValueError):
         _fbar_case(tmp_path, dict(currency=code, maximum=10, other_rate=_OTHER_RATE | change))

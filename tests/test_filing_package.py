@@ -485,7 +485,7 @@ def test_checklist_conditional_branches():
                 california_540={"ca_total_tax": 8000,
                                 "ca_withholding_box17": 5000},
                 form_8606={"basis_remaining": 500},
-                fbar_fincen_114={"accounts": [{"max": 1}]})
+                fbar_fincen_114={"accounts": [{"max": 1}], "required": True})
     r["form_1040"]["line_37_amount_owed"] = 1200
     lines = "\n".join(FP.attachment_checklist(r))
     assert "NO 8949 and NO attachment at all" in lines  # 1a/8a exception
@@ -510,15 +510,14 @@ def test_checklist_refund_direct_deposit():
 def test_the_template_leaves_the_fbar_decision_open():
     template = json.loads((Path(FP.__file__).parents[1] / "templates" / "result_template.json").read_text())
     assert template["fbar_fincen_114"]["required"] is None and template["interest_detail"]["fbar_required"] is None
-    assert not FP._fbar_required(template)
+    assert FP._fbar_state(template) is None
 
 
 def test_fbar_three_way_gating():
     """Review P1: absence of the fbar section is NOT an all-clear."""
     # Section present -> files-separately line.
-    r1 = _result(fbar_fincen_114={"accounts": [{"max": 1}]})
-    assert "files \nseparately" in "\n".join(FP.attachment_checklist(r1)) \
-        or "BSA" in "\n".join(FP.attachment_checklist(r1))
+    r1 = _result(fbar_fincen_114={"accounts": [{"max": 1}], "required": True})
+    assert "NOT part of this package" in "\n".join(FP.attachment_checklist(r1))
     # Foreign signals but no section -> PENDING warning, never all-clear.
     r2 = _result(interest_detail={"fbar_required": True, "total": 100})
     lines2 = "\n".join(FP.attachment_checklist(r2))
@@ -533,9 +532,30 @@ def test_fbar_three_way_gating():
     r5 = _result(fbar_fincen_114={"required": False}, interest_detail={"fbar_required": False})
     assert "No foreign-account signals" in "\n".join(FP.attachment_checklist(r5))
     assert not any(item["sequence"] == "08" for item in FP.assembly_order(r5))
-    # An open decision beside a foreign account is pending, not a no.
-    r4 = _result(fbar_fincen_114={"required": None}, interest_detail={"foreign_accounts_yes": True})
-    assert "PENDING" in "\n".join(FP.attachment_checklist(r4))
+    # An open decision is pending, not a no: beside a foreign account, beside
+    # rows, or as /tax-fbar leaves it when the conversion fails.
+    for sections in ({"fbar_fincen_114": {"required": None}, "interest_detail": {"foreign_accounts_yes": True}},
+                     {"fbar_fincen_114": {"required": None, "accounts": [{"max": 1}]}},
+                     {"fbar_fincen_114": {"required": "pending"}},
+                     {"fbar_fincen_114": {"required": False}, "interest_detail": {"fbar_required": True}}):
+        assert "PENDING" in "\n".join(FP.attachment_checklist(_result(**sections))), sections
+        assert any(item["sequence"] == "08" for item in FP.assembly_order(_result(**sections)))
+    # A computed no beside the accounts it was computed for.
+    r6 = _result(fbar_fincen_114={"required": False}, interest_detail={"foreign_accounts_yes": True})
+    assert "recorded as not required" in "\n".join(FP.attachment_checklist(r6))
+
+
+@pytest.mark.parametrize("fbar, yes, part_iii, shown", [
+    # Schedule B line 7a asks for the account, whatever its value; a required
+    # FBAR means there is one.
+    (True, False, True, True), ("pending", True, True, "pending"), (False, True, True, False),
+    (None, False, False, None)])
+def test_schedule_b_part_iii_agrees_with_the_fbar(fbar, yes, part_iii, shown):
+    result = _result(fbar_fincen_114={"required": fbar}, interest_detail={"foreign_accounts_yes": yes})
+    result["form_1040"]["line_2b_taxable_interest"] = 2000
+    (entry,) = (item for item in FP.assembly_order(result) if item["sequence"] == "08")
+    data = FP._derived_page_values(entry, result, 2025)
+    assert (data["part_iii_foreign_accounts"], data["fbar_required"]) == (part_iii, shown)
     # Truly no signals -> neutral wording, no categorical negative.
     lines3 = "\n".join(FP.attachment_checklist(_result()))
     assert "No foreign-account signals" in lines3

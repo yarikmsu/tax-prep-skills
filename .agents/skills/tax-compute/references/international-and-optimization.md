@@ -13,12 +13,14 @@ that produces the opportunities table.
 ### Step 11: International Compliance
 
 **FBAR check:**
-- Follow `/tax-fbar` through Step 3, including signature authority and the
+- Only when the profile's `has_foreign_accounts` or
+  `signature_authority_foreign_accounts` is true (ask if either is unanswered):
+  follow `/tax-fbar` through Step 3, including signature authority and the
   confirmed inventory. Use `sh agents/lib/run.sh agents/lib/tax_law_fetcher.py fbar {year}`
   with December 31 Treasury rates. Copy its `required` verdict into
   `fbar_fincen_114.required` and `interest_detail.fbar_required`. Never use the
-  income-tax annual average or decide from rounded amounts. After a failed
-  conversion leave both null: the decision is open, not a no.
+  income-tax annual average or decide from rounded amounts. Step 3 writes
+  `"pending"` to both before it converts; after a failure leave that.
 
 **Form 8938 check:**
 Use `check_form_8938_required()` from `agents/lib/tax_computations/`:
