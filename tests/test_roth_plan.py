@@ -11,6 +11,7 @@ from agents.lib import roth_plan as P
 from agents.lib import roth_ladder
 from agents.lib.projection import ProjectionError
 from agents.lib.secure_fs import secure_path, write_secure
+from tests.test_return_builder import _tied_schedule_c
 
 
 TODAY = datetime.date(2026, 10, 25)
@@ -795,6 +796,20 @@ def test_a_tampered_closing_8606_is_not_a_basis_source():
     p["ira"].update(basis_source="closing_form_8606", basis=25000, traditional_balance=300000)
     with pytest.raises(ValueError):
         build(p, r=r)
+
+
+def test_cli_tells_the_user_to_recompute_an_unverified_schedule_c(tmp_path, monkeypatch, capsys):
+    # Without a builder Schedule 1 workpaper, line 8 may not hold the business.
+    root = workspace(tmp_path)
+    r = result()
+    r["schedule_c"] = _tied_schedule_c(20000)
+    r["form_1040"]["line_8_schedule1_other"] = 20000
+    write_secure(root / "result.json", json.dumps(r))
+    monkeypatch.setattr("agents.lib.tax_law_fetcher.check_freshness", lambda *a: {"status": "FRESH"})
+    assert P._main(["--workspace", str(root), "--name", "reviewed"]) == 2
+    assert "Run /tax-compute" in capsys.readouterr().err
+    with pytest.raises(P.PlanError, match="Run /tax-compute"):
+        build(r=r)
 
 
 def test_cli_refuses_a_name_its_input_does_not_carry(tmp_path, monkeypatch):

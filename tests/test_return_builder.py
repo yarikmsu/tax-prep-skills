@@ -2628,6 +2628,12 @@ def _schedule_c_lines(net, gross=50000):
             "line_30_home_office": 0, "line_31_net": net}
 
 
+def _tied_schedule_c(net):
+    """The smallest Schedule C the builder ties to a line 31 of `net`: receipts
+    equal to a profit, or expenses equal to a loss."""
+    return _schedule_c_lines(net, gross=max(net, 0))
+
+
 def _schedule_c_workspace(tmp_path, net=40000, *, exempt=False, other_taxes=250, records=()):
     law = _law()
     law["federal"].update({"social_security": {"wage_base": 175000, "employee_rate": 0.062},

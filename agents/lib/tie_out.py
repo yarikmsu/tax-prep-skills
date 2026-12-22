@@ -3130,6 +3130,18 @@ def _qtp_checks(ledger: "list[LedgerRecord]", result: dict, profile: dict) -> li
     return []
 
 
+def schedule1_other_is_scaffold(sheet: object) -> bool:
+    """The Schedule 1 workpaper as tax-setup ships it, with nothing recorded.
+
+    Without a source that makes it active, the builder leaves it untouched,
+    whatever its confirmation flags say."""
+    return (isinstance(sheet, dict) and sheet.get("remaining_income") is None
+            and sheet.get("computed_tax_year") is None
+            # Zeros and nulls are placeholders; an amount is a claim to settle.
+            and not any(sheet.get(k) for k in (MISC_OTHER, GAMBLING_REPORTED, "gambling_income", "gambling_business_gross",
+                                               "schedule_1_line_3_business_income", "total")))
+
+
 def derive_schedule1_other_workpaper(ledger: "list[LedgerRecord]", result: dict, profile: dict, *, include_rentals=True) -> "dict | None":
     """Tracked non-benefit income plus a separately confirmed remainder."""
     records, source_years = [], []
@@ -3154,9 +3166,7 @@ def derive_schedule1_other_workpaper(ledger: "list[LedgerRecord]", result: dict,
     w2g_records, w2g_years = _w2g_sources(ledger, profile)
     source_years.extend(w2g_years)
     sheet = result.get("schedule_1_other_income")
-    scaffold = (isinstance(sheet, dict) and sheet.get("remaining_income") is None
-                and sheet.get("computed_tax_year") is None
-                and not any(sheet.get(k) for k in (MISC_OTHER, GAMBLING_REPORTED, "gambling_income", "gambling_business_gross", "total")))
+    scaffold = schedule1_other_is_scaffold(sheet)
     positive = any(dict(r["key_boxes"]).get(MISC_OTHER, 0) for r in records)
     positive = positive or any(r["w2g_income"]["box_1"] or r["w2g_income"]["schedule_1_income"]
         or r["w2g_income"]["schedule_c_gross"] or r["w2g_income"]["income_method"] == "reviewed_worksheet"
@@ -3238,6 +3248,15 @@ def _schedule1_other_checks(ledger: "list[LedgerRecord]", result: dict, profile)
         return [f"Schedule1 other income: {redact(exc)}"]
 
 
+def government_workpaper_is_scaffold(sheet: object) -> bool:
+    """The government-benefits workpaper as tax-setup ships it: no 1099-G
+    source has made it active, so the builder leaves it untouched and prices
+    line 8 without it, whatever its other fields hold."""
+    return (isinstance(sheet, dict) and sheet.get("other_income") is None
+            and sheet.get("computed_tax_year") is None
+            and not any(sheet.get(k) for k in ("unemployment_gross", "family_leave_gross", "total")))
+
+
 def derive_government_workpaper(ledger: "list[LedgerRecord]", result: dict, profile: dict, *, include_rentals=True) -> "dict | None":
     """The additional Schedule1 source-to-income check; legacy no-benefit path stays manual."""
     records = []
@@ -3255,9 +3274,7 @@ def derive_government_workpaper(ledger: "list[LedgerRecord]", result: dict, prof
     flags = profile.get("flags") or {}
     if not records and flags.get("has_1099g_benefits") is True:
         raise ValueError("government benefits were reported at intake but have no source ledger record")
-    scaffold = (isinstance(sheet, dict) and sheet.get("other_income") is None
-                and sheet.get("computed_tax_year") is None
-                and not any(sheet.get(k) for k in ("unemployment_gross", "family_leave_gross", "total")))
+    scaffold = government_workpaper_is_scaffold(sheet)
     if not records and (sheet is None or scaffold):
         return None
     result_year = (result.get("meta") or {}).get("tax_year")

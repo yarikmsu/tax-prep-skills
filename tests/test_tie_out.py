@@ -5370,3 +5370,16 @@ def test_a_collectibles_count_needs_its_long_term_gain_or_loss():
     boxes["collectibles_transactions"] = -1
     with pytest.raises(T.TieOutError, match="cannot be negative"):
         _ledger(broker)
+
+
+@pytest.mark.parametrize("value", ["Jane Q Sample 4471", 10 ** 400, -98765.43, float("nan")])
+def test_an_unreadable_schedule_c_line_is_a_refusal_that_shows_no_value(value):
+    """No intake flag: the line alone makes the sheet active. The builder prints this
+    message, and `_business_return` runs before the tie-out's own error handling."""
+    from agents.lib.tax_computations.federal.schedule_c import schedule_c_net
+
+    result = {"form_1040": {}, "schedule_c": {"line_1_gross_receipts": 0, "line_6_other_income": value}}
+    with pytest.raises(ValueError, match="line_6_other_income must be a finite") as caught:
+        schedule_c_net(result, {})
+    assert not any(part in str(caught.value) for part in ("Jane", "4471", "98765", "10000", "nan"))
+    assert T._business_return([], result, {}) is True

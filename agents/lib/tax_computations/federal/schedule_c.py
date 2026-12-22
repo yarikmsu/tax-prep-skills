@@ -2,9 +2,33 @@
 
 from typing import Iterable
 
-from agents.lib.tax_computations._shared import _amount, _normalize_filing_status
+from agents.lib.tax_computations import _shared
+from agents.lib.tax_computations._shared import _normalize_filing_status
 
 FORM_8959 = "form_8959_additional_medicare"
+
+
+def _amount(value, what: str, allow_negative: bool = False) -> float:
+    """The shared reader with the value left out of its message: a name typed into an
+    amount line would print in every gate that reports the refusal. An integer too
+    large for a float is refused the same way."""
+    try:
+        return _shared._amount(value, what, allow_negative=allow_negative)
+    except (ValueError, OverflowError):
+        sign = "signed" if allow_negative else "nonnegative"
+        raise ValueError(f"{what} must be a finite {sign} amount") from None
+
+
+def has_business_activity(section: dict) -> bool:
+    """Recognize a populated Schedule C even when the business breaks even.
+
+    Every amount line counts: one left out here lets a sheet holding only that
+    line pass as blank, and its profit or loss is then priced at zero."""
+    return any(section.get(field) for field in (
+        "line_1_gross_receipts", "line_2_returns_allowances", "line_4_cost_of_goods_sold",
+        "line_6_other_income", "line_7_gross_income", "other_expenses_detail", "line_27a_other_expenses",
+        "line_28_total_expenses", "line_29_tentative_profit", "line_30_home_office",
+        "line_31_net", "line_31_net_profit", "line_31_net_loss", "se_tax", "activities"))
 
 
 def schedule_c_net(result: dict, profile: dict) -> float | None:
@@ -15,15 +39,12 @@ def schedule_c_net(result: dict, profile: dict) -> float | None:
     if section is not None and not isinstance(section, dict):
         raise ValueError("schedule_c must be an object")
     section = section or {}
-    active = any(section.get(field) for field in (
-        "line_1_gross_receipts", "line_7_gross_income", "line_28_total_expenses", "line_30_home_office",
-        "line_31_net", "line_31_net_profit", "line_31_net_loss", "se_tax", "activities"))
-    if not active and (profile.get("flags") or {}).get("has_self_employment") is not True:
+    if not has_business_activity(section) and (profile.get("flags") or {}).get("has_self_employment") is not True:
         return None
-    return _tied_line_31(section)
+    return tied_line_31(section)
 
 
-def _tied_line_31(section: dict) -> float:
+def tied_line_31(section: dict) -> float:
     """Line 31 from the form's own arithmetic. The tie-out reaches line 1, so a
     typed line 31 of 0 beside a $40,000 line 1 passed every gate with no
     Schedule 1 income and no SE tax: AA129's symptom, through another line."""

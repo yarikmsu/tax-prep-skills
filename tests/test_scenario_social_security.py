@@ -12,6 +12,7 @@ import pytest
 from agents.lib import roth_ladder, scenario
 from agents.lib.tax_computations import compute_scenario, compute_taxable_ss, compute_se_tax
 from agents.lib.secure_fs import write_secure
+from tests.test_return_builder import _tied_schedule_c
 
 TODAY = datetime.date(2026, 10, 1)
 FIXTURES = Path(__file__).parent / "fixtures/scenario"
@@ -110,7 +111,13 @@ def test_gains_loss_cap_and_qualified_subset_are_not_double_counted():
 def test_se_half_deduction_reprices_the_social_security_worksheet():
     result = baseline()
     half = compute_se_tax(40000, ss_wage_base=100000)["deductible_half"]
-    result["schedule_c"] = {"line_31_net": 40000}
+    result["schedule_c"] = _tied_schedule_c(40000)
+    result["schedule_1_other_income"] = {
+        "computed_tax_year": result["meta"]["tax_year"], "schedule_c_excluded_from_remaining": True,
+        "remaining_income_confirmed": True,
+        "remaining_income": 0, "miscellaneous_other_income": 0, "gambling_income": 0,
+        "schedule_1_line_3_business_income": 40000, "total": 40000,
+    }
     result["form_1040"].update(line_4b_taxable_ira=0, line_8_schedule1_other=40000,
                                line_10_adjustments=half)
     worksheet = result["social_security_worksheet"]["inputs"]

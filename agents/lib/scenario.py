@@ -48,8 +48,18 @@ from agents.lib.tax_computations import (  # noqa: E402
     net_capital_gains,
     rerun_schedule_a,
 )
-from agents.lib.tax_computations.federal import salt  # noqa: E402
+from agents.lib.tax_computations.federal import government_benefits, misc_income, salt  # noqa: E402
+from agents.lib.tax_computations.federal.gambling_income import WORKSHEET_NOTE  # noqa: E402
+from agents.lib.tax_computations.federal.schedule_c import (  # noqa: E402
+    has_business_activity,
+    tied_line_31,
+)
 from agents.lib.tax_computations.state.planning import price_state_points  # noqa: E402
+from agents.lib.tie_out import (  # noqa: E402
+    ca_values_agree,
+    government_workpaper_is_scaffold,
+    schedule1_other_is_scaffold,
+)
 from agents.lib.workspace import (  # noqa: E402
     WorkspaceError,
     add_workspace_argument,
@@ -66,6 +76,9 @@ class ScenarioError(Exception):
 # taxable ordinary income, modeled as an IRA distribution.
 DELTA_ALIASES = {"roth_conversion": "ira_distribution"}
 DELTA_KEYS = set(SCENARIO_INPUT_KEYS) | set(DELTA_ALIASES)
+
+# Earlier anchors may carry Schedule C in both self_employment_net and other_income.
+SCENARIO_INCOME_VERSION = 1
 
 
 @dataclass(frozen=True)
@@ -204,6 +217,129 @@ def _deducted_se_tips(result: dict, se_net: float) -> float:
     return round(deducted, 2)
 
 
+def _workpaper_year(sheet: dict, result: dict, error: str, reviewed: frozenset[int]) -> int:
+    year = sheet.get("computed_tax_year")
+    return_year = _get(result, "meta.tax_year", default=None)
+    if type(year) is not int or type(return_year) is not int or year != return_year:
+        raise ScenarioError(error)
+    if year not in reviewed:
+        # The builder refuses the year too, so /tax-compute is no remedy.
+        raise ScenarioError(f"Schedule 1 has not been reviewed for tax year {year}, "
+                            "so this return cannot be modeled.")
+    return year
+
+
+def _verify_benefit_routes(sheet: dict, result: dict, error: str) -> None:
+    """Reconcile the builder's two reporting routes independently of line 8."""
+    def amount(key: str) -> float:
+        value = _known_non_negative(sheet.get(key))
+        if value is None:
+            raise ScenarioError(error)
+        return round(value, 2)
+
+    year = _workpaper_year(sheet, result, error, government_benefits.REVIEWED_YEARS)
+    schedule_a = result.get("schedule_a") or {}
+    reduction = amount("unemployment_contribution_reduction")
+    if reduction and (not isinstance(schedule_a, dict) or schedule_a.get("use_itemized") is True):
+        raise ScenarioError(error)
+    taxable_ui = round(amount("unemployment_gross") - amount("unemployment_repaid") - reduction, 2)
+    family = amount("family_leave_gross")
+    # Legacy family leave may share line 7 with UI. The balance must
+    # appear as other income, and all taxable UI must stay on line 7.
+    family_on_7 = round(amount("schedule1_line_7") - taxable_ui, 2)
+    if (taxable_ui != amount("unemployment_taxable")
+            or family != amount("family_leave_taxable")
+            or family_on_7 < 0
+            or (year != 2025 and family_on_7 != 0)
+            or round(family_on_7 + amount("family_leave_other_income"), 2) != family):
+        raise ScenarioError(error)
+
+
+# compute_schedule1_other and compute_qtp_coordination write these unsigned;
+# the remainder, the business and rentals may be losses.
+_NONNEGATIVE_SCHEDULE_1_COMPONENTS = frozenset(
+    ("miscellaneous_other_income", "gambling_income", "qtp_taxable_earnings_on_return"))
+
+
+def _verify_schedule_c_in_line_8(result: dict, se_net: float, line_8: float | None) -> None:
+    # AGI can reconcile even if the same income was omitted from both lines 8
+    # and 11. The builder's Schedule 1 workpaper records the business component.
+    error = ("Cannot verify that Form 1040 line 8 includes Schedule C line 31. "
+             "Run /tax-compute before modeling this return.")
+    other = result.get("schedule_1_other_income")
+    if (not isinstance(other, dict)
+            or other.get("schedule_c_excluded_from_remaining") is not True
+            # The builder refuses an unconfirmed remainder, which may still
+            # be an older line 8 that already holds the business.
+            or other.get("remaining_income_confirmed") is not True
+            or not ca_values_agree(other.get("schedule_1_line_3_business_income"), se_net)):
+        raise ScenarioError(error)
+
+    _workpaper_year(other, result, error, misc_income.REVIEWED_YEARS)
+
+    def verified_total(sheet: dict, *components: str) -> float:
+        subtotal = 0.0
+        for key in components:
+            read = _known_non_negative if key in _NONNEGATIVE_SCHEDULE_1_COMPONENTS else _known_amount
+            amount = read(sheet.get(key))
+            if amount is None:
+                raise ScenarioError(error)
+            subtotal += round(amount, 2)
+        if not ca_values_agree(sheet.get("total"), subtotal):
+            raise ScenarioError(error)
+        return round(subtotal, 2)
+
+    # The builder refuses each separate component unless the remainder was
+    # confirmed without it; an older remainder may still hold it. A reviewed
+    # gambling worksheet counts even at zero totals: the remainder may still
+    # hold the winnings it took out. The builder marks it with WORKSHEET_NOTE.
+    gambling_active = (any(other.get(key) for key in
+                           ("gambling_winnings", "gambling_income", "gambling_business_gross"))
+                       or other.get("source_note") == WORKSHEET_NOTE)
+    if ((gambling_active and other.get("w2g_excluded_from_remaining") is not True)
+            or ("qtp_taxable_earnings_on_return" in other
+                and other.get("qtp_earnings_excluded_from_remaining") is not True)
+            or ("rental_income" in other and other.get("rentals_excluded_from_remaining") is not True)):
+        raise ScenarioError(error)
+
+    # Mirror derive_schedule1_other_workpaper. Signed offsets can legitimately
+    # make the subtotal smaller than the business profit, even zero.
+    optional = ("qtp_taxable_earnings_on_return", "rental_income")
+    total = verified_total(
+        other, "remaining_income", "miscellaneous_other_income", "gambling_income",
+        "schedule_1_line_3_business_income", *(key for key in optional if key in other))
+    benefits = result.get("schedule_1_government_benefits")
+    if benefits is not None and not isinstance(benefits, dict):
+        # Skipped as absent, its taxable benefits would drop out of line 8.
+        raise ScenarioError(error)
+    # Active exactly where the builder treats it as active: a scaffold it
+    # leaves untouched prices line 8 without it, whatever else it holds.
+    if isinstance(benefits, dict) and not government_workpaper_is_scaffold(benefits):
+        # When that workpaper is active, it adds benefits to the first total.
+        if not ca_values_agree(benefits.get("other_income"), total):
+            raise ScenarioError(error)
+        _verify_benefit_routes(benefits, result, error)
+        total = verified_total(benefits, "other_income", "schedule1_line_7", "family_leave_other_income")
+    if not ca_values_agree(line_8, total):
+        raise ScenarioError(error)
+
+
+def _business_line_31(section: dict) -> float:
+    """Line 31 only as the builder reads it: tied to lines 1-30. A stale line
+    31 that Schedule 1 repeats would otherwise reconcile and drop the profit
+    and its SE tax from every scenario."""
+    if section.get("line_31_net") is None:
+        # Read as zero, the business and its SE tax would drop out silently.
+        raise ScenarioError("Schedule C shows business activity but no line 31 net profit "
+                            "or loss. Run /tax-compute before modeling this return.")
+    try:
+        return tied_line_31(section)
+    except ValueError:
+        # Planning names the remedy; /tax-compute names the field.
+        raise ScenarioError("Schedule C lines 1-31 do not tie as /tax-compute writes them. "
+                            "Run /tax-compute before modeling this return.") from None
+
+
 def extract_baseline_inputs(result: dict) -> dict:
     """Map a computed result.json into the normalized income input set."""
     f = result.get("form_1040", {}) or {}
@@ -230,8 +366,43 @@ def extract_baseline_inputs(result: dict) -> dict:
         net_ltcg = _num(f.get("line_7_capital_gain"), "capital_gains")
     se_net = 0.0
     sc = result.get("schedule_c")
+    if sc is not None and not isinstance(sc, dict):
+        # schedule_c_net refuses it too. Skipped as absent, a sheet wrapped in
+        # a list planned with no business income and no SE tax.
+        raise ScenarioError("Schedule C is not one object with its lines. "
+                            "Run /tax-compute before modeling this return.")
+    raw_line_8 = f.get("line_8_schedule1_other")
+    other = result.get("schedule_1_other_income")
+    # The builder writes Schedule 1 line 3 only from a Schedule C it tied, so
+    # a line 3 it recorded, zero included, ties here too, whatever lines of
+    # Schedule C has_business_activity reads.
+    records_business = (isinstance(other, dict) and not schedule1_other_is_scaffold(other)
+                        and other.get("schedule_1_line_3_business_income") is not None)
+    if records_business and not isinstance(sc, dict):
+        # schedule_c_net ties a Schedule C object before line 3 is written.
+        # Without one, a stale line 3 of 0 matches the default profit below.
+        raise ScenarioError("Schedule 1 records business income but no Schedule C. "
+                            "Run /tax-compute before modeling this return.")
     if isinstance(sc, dict):
-        se_net = _num(sc.get("line_31_net"), "self_employment_net")
+        se_net = _business_line_31(sc) if has_business_activity(sc) or records_business else _num(
+            sc.get("line_31_net"), "self_employment_net")
+    # The builder publishes line 3 even for a break-even business. Its flag
+    # alone still counts, except on an untouched scaffold: with no business
+    # activity the builder leaves that scaffold as it is, line 31 0 or null
+    # and a line 3 of null or 0 included.
+    flagged = (isinstance(other, dict) and other.get("schedule_c_excluded_from_remaining") is True
+               and not schedule1_other_is_scaffold(other))
+    if ((isinstance(sc, dict) and has_business_activity(sc))
+            or (isinstance(other, dict) and "schedule_1_line_3_business_income" in other
+                and not schedule1_other_is_scaffold(other))
+            or flagged):
+        _verify_schedule_c_in_line_8(result, se_net, _known_amount(raw_line_8))
+    nonbusiness_income = _num(raw_line_8, "other_income")
+    if se_net != 0:
+        # Price and subtract the profit at the cent precision it was verified
+        # at: the return carries that amount to Schedule SE, not a raw float.
+        se_net = round(se_net, 2)
+        nonbusiness_income = round(nonbusiness_income, 2) - se_net
     inputs: dict = {
         "wages": wages,
         "taxable_interest": _num(f.get("line_2b_taxable_interest"), "taxable_interest"),
@@ -242,11 +413,11 @@ def extract_baseline_inputs(result: dict) -> dict:
             _num(f.get("line_4b_taxable_ira"), "line_4b_taxable_ira")
             + _num(f.get("line_5b_taxable_pensions"), "line_5b_taxable_pensions"), 2),
         "self_employment_net": se_net,
-        # other_income is the ordinary catch-all: Schedule 1 + net short-term gain +
+        # other_income is the ordinary catch-all: Schedule 1 excluding Schedule C + net short-term gain +
         # taxable Social Security (line 6b). The keystone replaces its baseline
         # taxable portion with the repriced amount from the recorded worksheet.
         "other_income": round(
-            _num(f.get("line_8_schedule1_other"), "other_income") + ordinary_short
+            nonbusiness_income + ordinary_short
             + _num(f.get("line_6b_taxable_ss"), "taxable_ss"), 2),
         # OBBBA below-AGI deductions the keystone subtracts before QBI so
         # marginal deltas are priced from the correct taxable-income position
@@ -511,15 +682,21 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     base = resolve_base(result, base_scenario, year, filing_status)
     if base["anchor"] is not None:
         _require_the_same_deduction(base["anchor"], rate_kwargs["deduction"])
+        version = base["anchor"].get("income_version")
+        if type(version) is not int or version != SCENARIO_INCOME_VERSION:
+            raise ScenarioError(
+                "--base scenario uses an incompatible income calculation. "
+                "Re-run it from result.json, then stack on the new file.")
     base_inputs = base["inputs"]
+    original_inputs = base_inputs if base_scenario is None else extract_baseline_inputs(result)
     if base_inputs.get("social_security") is not None:
         read_tax_year(result, year)
-    if base_scenario is not None and base_inputs.get("social_security") != extract_baseline_inputs(result).get("social_security"):
+    if base_scenario is not None and base_inputs.get("social_security") != original_inputs.get("social_security"):
         raise ScenarioError("The base scenario used different or missing Social Security evidence; "
                             "re-run it from result.json before stacking")
     if (base_scenario is not None
             and base_inputs.get("schedule_1a_se_tips", 0)
-            != extract_baseline_inputs(result)["schedule_1a_se_tips"]):
+            != original_inputs["schedule_1a_se_tips"]):
         raise ScenarioError("The base scenario used a different deducted SE-tip split; "
                             "re-run it from result.json before stacking")
 
@@ -534,8 +711,8 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     scen_out = compute_scenario(base_inputs, deltas, **rate_kwargs)
     # The keystone's AGI for the return itself: the frame every held-deduction
     # check is measured in, which a stacked base has already moved away from.
-    return_agi = signed_agi(compute_scenario(
-        extract_baseline_inputs(result), {}, **rate_kwargs))
+    original_out = base_out if base_scenario is None else compute_scenario(original_inputs, {}, **rate_kwargs)
+    return_agi = signed_agi(original_out)
     priced = [signed_agi(base_out), signed_agi(scen_out)]
     # AA23: Schedule A re-priced at each AGI where the return recorded what a
     # re-run needs. AGI does not depend on the deduction, so each side is
@@ -553,6 +730,7 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
         line24 = _num(_get(result.get("form_1040", {}) or {}, "line_24_total_tax"), "line_24")
         anchor = {"line_24": round(line24, 2),
                   "baseline_recompute_total": base_out["total_federal_tax"],
+                  "income_version": SCENARIO_INCOME_VERSION,
                   "deduction": rate_kwargs["deduction"],
                   "schedule_a_repriced": repriced}
     else:
@@ -597,8 +775,6 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     applied = list(base["applied_deltas"]) + [
         {"key": k, "amount": v} for k, v in deltas.items()
     ]
-    original_inputs = extract_baseline_inputs(result)
-    original_out = compute_scenario(original_inputs, {}, **rate_kwargs)
     state_effect = price_state_points(
         result, tax_law, year, filing_status, original_inputs, original_out,
         [(base_inputs, base_out), (resolved_inputs, scen_out)], profile=profile)
@@ -651,7 +827,11 @@ def _known_amount(value) -> "float | None":
     """A finite number, or None — for a gate where unknown means say it."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value) if math.isfinite(value) else None
+    try:
+        # A JSON integer past float range raises here rather than reading as inf.
+        return float(value) if math.isfinite(value) else None
+    except OverflowError:
+        return None
 
 
 def _known_non_negative(value) -> "float | None":

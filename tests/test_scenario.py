@@ -12,7 +12,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from agents.lib import scenario as sc
+from agents.lib.secure_fs import write_secure
 from agents.lib.tax_computations import compute_scenario
+from tests.test_return_builder import _tied_schedule_c
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "scenario"
 REPO = Path(__file__).resolve().parent.parent
@@ -1433,7 +1435,14 @@ def test_scenario_haircut_uses_provisional_qbi_and_keeps_its_anchor():
     profile = json.loads((FIX / "taxpayer_profile.json").read_text())
     law = json.loads((FIX / "tax_law_2026.json").read_text())
     law["federal"]["social_security"]["wage_base"] = 1000000
-    result["schedule_c"] = {"line_31_net": 80000}
+    result["schedule_c"] = _tied_schedule_c(80000)
+    result["schedule_1_other_income"] = {
+        "computed_tax_year": result["meta"]["tax_year"], "schedule_c_excluded_from_remaining": True,
+        "remaining_income_confirmed": True,
+        "remaining_income": 0, "miscellaneous_other_income": 0, "gambling_income": 0,
+        "schedule_1_line_3_business_income": 80000, "total": 80000,
+    }
+    result["form_1040"]["line_8_schedule1_other"] = 80000
     # Fixture gross $167k + $80k SE, less $5,651.82 half SE tax.
     # QBI $14,869.64: §68 base $26,478.54, haircut $1,431.27.
     result["form_1040"]["line_11_agi"] = 241348.18
@@ -1502,3 +1511,772 @@ def test_a_stack_prices_its_schedule_a_one_way_throughout():
     saved["anchor"]["schedule_a_repriced"] = False
     with pytest.raises(sc.ScenarioError, match="one way throughout"):
         build(["wages=40000"], saved)
+
+
+@pytest.mark.parametrize("net", [-100, 100])
+def test_builder_schedule_c_counted_once(tmp_path, net):
+    from tests.test_return_builder import RB, _schedule_c_workspace
+
+    # Keep AGI positive and earnings below the SE threshold to isolate line 8.
+    ws = _schedule_c_workspace(tmp_path, net=net)
+    path = ws / "result.json"
+    result = json.loads(path.read_text(encoding="utf-8"))
+    result["schedule_se"]["inputs"]["remaining_adjustments"] = 0
+    path.write_text(json.dumps(result), encoding="utf-8")
+    assert RB._main(["--workspace", str(ws)]) == 0
+    built = json.loads(path.read_text(encoding="utf-8"))
+    inputs = sc.extract_baseline_inputs(built)
+    assert inputs["other_income"] == 500
+    assert compute_scenario(inputs, {}, **RATE_KW)["agi"] == built["form_1040"]["line_11_agi"]
+
+
+def test_schedule_c_stacking_requires_a_current_anchor(tmp_path, capsys):
+    ws = _load_fixture_workspace(tmp_path)
+    path = ws / "result.json"
+    result = json.loads(path.read_text())
+    result["schedule_c"] = _tied_schedule_c(80000)
+    result["schedule_1_other_income"] = {
+        "computed_tax_year": result["meta"]["tax_year"], "schedule_c_excluded_from_remaining": True,
+        "remaining_income_confirmed": True,
+        "remaining_income": 0, "miscellaneous_other_income": 0, "gambling_income": 0,
+        "schedule_1_line_3_business_income": 80000, "total": 80000,
+    }
+    result["form_1040"].update(line_8_schedule1_other=80000, line_11_agi=247000)
+    write_secure(path, json.dumps(result))
+    args = ["--workspace", str(ws), "--result", str(path), "--year", "2026", "--json"]
+
+    assert sc._main([*args, "--name", "first", "wages=1000"]) == 0
+    saved = json.loads(capsys.readouterr().out)
+    first = ws / "scenarios" / "first.json"
+    assert sc._main([*args, "--base", str(first), "--no-save", "ira_distribution=30000"]) == 0
+    stacked = json.loads(capsys.readouterr().out)
+    assert stacked["anchor"] == saved["anchor"]
+    assert sc._main([*args, "--no-save", "wages=1000", "ira_distribution=30000"]) == 0
+    combined = json.loads(capsys.readouterr().out)
+    assert stacked["scenario_outcome"] == combined["scenario_outcome"]
+    assert stacked["diff"]["anchored_scenario_total_tax"] == combined["diff"]["anchored_scenario_total_tax"]
+
+    # Pre-AA144 bases already had the business profit in other_income.
+    saved["anchor"].pop("income_version", None)
+    saved["inputs"]["other_income"] += 80000
+    write_secure(first, json.dumps(saved))
+    assert sc._main([*args, "--base", str(first), "--name", "stacked", "ira_distribution=30000"]) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "Re-run it from result.json" in output.err
+    assert not (ws / "scenarios" / "stacked.json").exists()
+
+
+@pytest.mark.parametrize("net", [80000, -40000])
+@pytest.mark.parametrize("edited", [False, True])
+def test_scenario_refuses_schedule_c_missing_from_line_8(tmp_path, capsys, net, edited):
+    ws = _load_fixture_workspace(tmp_path)
+    path = ws / "result.json"
+    result = json.loads(path.read_text())
+    result["schedule_c"] = _tied_schedule_c(net)
+    if edited:
+        # Both 1040 totals still agree with line 8 after an edit. The
+        # published workpaper shows what is missing.
+        result["form_1040"]["line_9_total_income"] = 167000
+        result["schedule_1_other_income"] = {
+            "computed_tax_year": result["meta"]["tax_year"], "schedule_c_excluded_from_remaining": True,
+            "remaining_income_confirmed": True,
+            "remaining_income": 0, "miscellaneous_other_income": 0, "gambling_income": 0,
+            "schedule_1_line_3_business_income": net, "total": net,
+        }
+    else:
+        result["form_1040"]["line_11_agi"] += net
+    write_secure(path, json.dumps(result))
+
+    assert sc._main(["--workspace", str(ws), "--result", str(path), "--year", "2026",
+                     "ira_distribution=30000"]) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "Schedule C" in output.err and "Run /tax-compute" in output.err
+    assert not (ws / "scenarios").exists()
+
+
+def _benefits_sheet(other_income=40000):
+    return {
+        "computed_tax_year": 2025, "other_income": other_income, "unemployment_gross": 1000,
+        "unemployment_repaid": 0, "unemployment_contribution_reduction": 0,
+        "unemployment_taxable": 1000, "family_leave_gross": 0, "family_leave_taxable": 0,
+        "schedule1_line_7": 1000, "family_leave_other_income": 0, "total": round(other_income + 1000, 2),
+    }
+
+
+@pytest.mark.parametrize("net", [80000, -40000])
+def test_line_8_can_include_schedule_c_and_offsetting_income(net):
+    result = {
+        "meta": {"tax_year": 2025},
+        "form_1040": {"line_8_schedule1_other": 0},
+        "schedule_c": _tied_schedule_c(net),
+        "schedule_1_other_income": {
+            "computed_tax_year": 2025, "schedule_c_excluded_from_remaining": True,
+            "remaining_income_confirmed": True,
+            "remaining_income": -net - 1000, "schedule_1_line_3_business_income": net,
+            "miscellaneous_other_income": 0, "gambling_income": 0,
+            "total": -1000,
+        },
+        "schedule_1_government_benefits": _benefits_sheet(-1000),
+    }
+    inputs = sc.extract_baseline_inputs(result)
+    assert inputs["other_income"] == -net
+    assert inputs["self_employment_net"] == net
+
+
+@pytest.mark.parametrize("net, benefits, line_8", [
+    (39999.99999999999, {}, 40000),
+    (40000.004, {}, 40000),
+    (40000, {"total": None}, 40000),
+    (40000, {"unemployment_gross": 0, "family_leave_gross": 0, "total": None}, 40000),
+    (40000, _benefits_sheet(40000.004), 41000.004),
+])
+def test_schedule_c_workpapers_agree_to_the_cent(net, benefits, line_8):
+    result = _schedule_c_result(net, benefits, line_8)
+    # Agreement is to the cent, and the cent amount is what gets priced.
+    assert sc.extract_baseline_inputs(result)["self_employment_net"] == round(net, 2)
+
+
+@pytest.mark.parametrize("net, other_income, line_8", [
+    (40000.01, 40000, 41000),
+    (40000, 40000.01, 41000),
+    (40000, 40000, 41000.01),
+])
+def test_schedule_c_rejects_one_cent_mismatch(net, other_income, line_8):
+    result = _schedule_c_result(net, {**_benefits_sheet(), "other_income": other_income}, line_8)
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(result)
+
+
+def _schedule_c_result(net, benefits, line_8):
+    return {
+        "meta": {"tax_year": 2025},
+        "form_1040": {"line_8_schedule1_other": line_8},
+        "schedule_c": _tied_schedule_c(net),
+        "schedule_1_other_income": {
+            "computed_tax_year": 2025, "schedule_c_excluded_from_remaining": True,
+            "remaining_income_confirmed": True,
+            "remaining_income": 0, "miscellaneous_other_income": 0, "gambling_income": 0,
+            "schedule_1_line_3_business_income": 40000,
+            "total": 40000,
+        },
+        "schedule_1_government_benefits": benefits,
+    }
+
+
+# The two gross amounts make the workpaper active to the builder too.
+@pytest.mark.parametrize("field", ["unemployment_gross", "family_leave_gross"])
+@pytest.mark.parametrize("scaffold", [
+    {},
+    {"computed_tax_year": None, "other_income": None, "total": None},
+    {"computed_tax_year": None, "other_income": None, "total": 0},
+])
+def test_schedule_c_rejects_incomplete_benefits(field, scaffold):
+    result = _schedule_c_result(40000, {**scaffold, field: 1000}, 40000)
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(result)
+
+
+@pytest.mark.parametrize("field", [
+    "unemployment_repaid", "unemployment_contribution_reduction", "unemployment_taxable",
+    "family_leave_taxable", "schedule1_line_7", "family_leave_other_income"])
+def test_a_benefits_scaffold_the_builder_leaves_plans(tmp_path, field):
+    # With no 1099-G source the builder leaves this sheet untouched and
+    # prices line 8 without it; refusing it would ask for a workpaper that
+    # /tax-compute never writes.
+    from tests.test_return_builder import RB, _schedule_c_workspace
+
+    ws = _schedule_c_workspace(tmp_path, net=40000)
+    path = ws / "result.json"
+    result = json.loads(path.read_text(encoding="utf-8"))
+    sheet = {**_template_section("schedule_1_government_benefits"), field: 100}
+    result["schedule_1_government_benefits"] = sheet
+    path.write_text(json.dumps(result), encoding="utf-8")
+    assert RB._main(["--workspace", str(ws)]) == 0
+    built = json.loads(path.read_text(encoding="utf-8"))
+    assert built["schedule_1_government_benefits"] == sheet
+    inputs = sc.extract_baseline_inputs(built)
+    assert (inputs["self_employment_net"], inputs["other_income"]) == (40000, 500)
+
+
+@pytest.mark.parametrize("net, line_8", [
+    (40000.004, 39999.996),
+    (39999.996, 40000.004),
+])
+def test_schedule_c_subtracts_at_workpaper_precision(net, line_8):
+    # Both operands round to 40000.00, leaving no other income.
+    result = _schedule_c_result(net, {}, line_8)
+    assert sc.extract_baseline_inputs(result)["other_income"] == 0
+
+
+def _template_section(name):
+    template = json.loads((REPO / "agents" / "templates" / "result_template.json").read_text(encoding="utf-8"))
+    return dict(template[name])
+
+
+@pytest.mark.parametrize("flag", [False, True])
+def test_an_inactive_zero_schedule_c_plans_as_the_builder_built_it(tmp_path, flag):
+    # A Schedule C whose line 31 is 0 and nothing else is inactive to the
+    # builder, which then publishes no line 3; demanding one would refuse a
+    # return that /tax-compute cannot change.
+    from tests.test_return_builder import RB, _workspace
+
+    ws = _workspace(tmp_path, form_1040={"line_1a_wages": 100000}, records=({"wages": 100000},),
+                    extra={"schedule_c": {**_template_section("schedule_c"), "line_31_net": 0}})
+    if flag:
+        path = ws / "result.json"
+        result = json.loads(path.read_text(encoding="utf-8"))
+        result["schedule_1_other_income"] = {**_template_section("schedule_1_other_income"),
+                                             "schedule_c_excluded_from_remaining": True}
+        path.write_text(json.dumps(result), encoding="utf-8")
+    assert RB._main(["--workspace", str(ws)]) == 0
+    built = json.loads((ws / "result.json").read_text(encoding="utf-8"))
+    sheet = built.get("schedule_1_other_income") or {}
+    assert "schedule_1_line_3_business_income" not in sheet
+    assert (sheet.get("schedule_c_excluded_from_remaining") is True) is flag
+    inputs = sc.extract_baseline_inputs(built)
+    assert (inputs["wages"], inputs["self_employment_net"], inputs["other_income"]) == (100000, 0, 0)
+
+
+def test_flag_on_an_unused_scaffold_is_not_a_business(tmp_path):
+    # A wage-only return whose untouched Schedule 1 scaffold has the flag set.
+    # The builder accepts it and leaves the scaffold as it is.
+    from tests.test_return_builder import RB, _workspace
+
+    scaffold = {**_template_section("schedule_1_other_income"), "schedule_c_excluded_from_remaining": True}
+    ws = _workspace(tmp_path, form_1040={"line_1a_wages": 100000}, records=({"wages": 100000},),
+                    extra={"schedule_1_other_income": scaffold, "schedule_c": _template_section("schedule_c")})
+    assert RB._main(["--workspace", str(ws)]) == 0
+    built = json.loads((ws / "result.json").read_text(encoding="utf-8"))
+    assert built["schedule_1_other_income"] == scaffold
+    inputs = sc.extract_baseline_inputs(built)
+    assert (inputs["wages"], inputs["self_employment_net"], inputs["other_income"]) == (100000, 0, 0)
+
+
+@pytest.mark.parametrize("sheet, schedule_c", [
+    # A recorded remainder says a business was left out of it.
+    ({"computed_tax_year": 2025, "remaining_income_confirmed": True, "remaining_income": 0, "total": 0}, None),
+    ({"remaining_income": 500, "remaining_income_confirmed": True, "total": 500}, None),
+])
+def test_flag_without_line_3_still_refuses_where_a_business_may_be_missing(sheet, schedule_c):
+    other = {**_template_section("schedule_1_other_income"), **sheet,
+             "schedule_c_excluded_from_remaining": True}
+    result = {"meta": {"tax_year": 2025}, "form_1040": {"line_8_schedule1_other": other["total"]},
+              "schedule_1_other_income": other}
+    if schedule_c is not None:
+        result["schedule_c"] = schedule_c
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(result)
+
+
+@pytest.mark.parametrize("net, remaining", [(40000, 0), (80000, 500), (-40000, 500)])
+def test_schedule_c_rejects_stale_subtotal_matching_line_8(net, remaining):
+    # Both published totals omit the business net.
+    result = _schedule_c_result(net, {}, remaining)
+    result["schedule_1_other_income"].update(
+        remaining_income=remaining, schedule_1_line_3_business_income=net, total=remaining)
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(result)
+
+
+def test_schedule_c_reconciles_all_schedule_1_components():
+    # 40000 + 500 + 200 + 300 + 100 - 40600 = 500 before benefits.
+    benefits = {**_benefits_sheet(500), "family_leave_gross": 200, "family_leave_taxable": 200,
+                "family_leave_other_income": 200, "total": 1700}
+    result = _schedule_c_result(40000, benefits, 1700)
+    result["schedule_1_other_income"].update(
+        remaining_income=500, miscellaneous_other_income=200, gambling_income=300,
+        qtp_taxable_earnings_on_return=100, rental_income=-40600, total=500,
+        **_SEPARATE_INCOME_EXCLUSIONS)
+    assert sc.extract_baseline_inputs(result)["other_income"] == -38300
+
+    benefits["total"] = result["form_1040"]["line_8_schedule1_other"] = 500
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(result)
+
+
+# What the builder writes beside each separately computed component.
+_SEPARATE_INCOME_EXCLUSIONS = {"w2g_excluded_from_remaining": True,
+                               "qtp_earnings_excluded_from_remaining": True,
+                               "rentals_excluded_from_remaining": True}
+
+
+@pytest.mark.parametrize("key", [
+    "miscellaneous_other_income", "gambling_income", "qtp_taxable_earnings_on_return"])
+def test_schedule_c_refuses_a_negative_component_the_builder_keeps_nonnegative(key):
+    # A negative component can cancel the profit while every total still
+    # matches, pricing a baseline with no gross income.
+    result = _schedule_c_result(40000, {}, 0)
+    result["schedule_1_other_income"].update(
+        {key: -40000, "total": 0}, **_SEPARATE_INCOME_EXCLUSIONS)
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(result)
+
+
+@pytest.mark.parametrize("key, flag", [
+    ("gambling_income", "w2g_excluded_from_remaining"),
+    ("gambling_winnings", "w2g_excluded_from_remaining"),
+    ("gambling_business_gross", "w2g_excluded_from_remaining"),
+    ("qtp_taxable_earnings_on_return", "qtp_earnings_excluded_from_remaining"),
+    ("rental_income", "rentals_excluded_from_remaining"),
+])
+@pytest.mark.parametrize("state", ["absent", False, None, "true"])
+def test_schedule_c_refuses_a_component_the_remainder_may_already_hold(key, flag, state):
+    # The builder refuses each of these unless the remainder was confirmed
+    # without it. An older remainder that still holds $5,000 of it, plus the
+    # separate component, counts it twice while every total matches.
+    result = _schedule_c_result(40000, {}, 50000)
+    other = result["schedule_1_other_income"]
+    counted = key not in ("gambling_winnings", "gambling_business_gross")
+    other.update({key: 5000, "remaining_income": 5000, "total": 50000 if counted else 45000},
+                 **_SEPARATE_INCOME_EXCLUSIONS)
+    result["form_1040"]["line_8_schedule1_other"] = other["total"]
+    sc.extract_baseline_inputs(result)
+    if state == "absent":
+        del other[flag]
+    else:
+        other[flag] = state
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(result)
+
+
+def test_builder_gambling_and_qtp_with_a_business_plan_once():
+    # The builder's own Schedule 1 workpaper, positive gambling and taxable
+    # QTP earnings each excluded from the remainder, still plans.
+    from agents.lib import tie_out
+    from agents.lib.tax_computations.federal.gambling_income import classify_w2g_income
+    from tests.test_return_builder import _schedule_c_lines
+    from tests.test_tie_out import _ledger, _qtp_case, _qtp_record, _record
+    from tests.test_w2g_intake import source
+
+    raw = source()
+    w2g = {**_record(doc_id="w2g", file="documents/w2g.pdf", form_type="W-2G",
+                     key_boxes=classify_w2g_income(raw)), "w2g_income": raw}
+    ledger = _ledger(_qtp_record(), w2g)
+    _, result = _qtp_case()
+    result["schedule_c"] = _schedule_c_lines(40000)
+    result["schedule_1_other_income"] = {
+        "remaining_income": 500, "remaining_income_confirmed": True,
+        "schedule_c_excluded_from_remaining": True, "w2g_excluded_from_remaining": True,
+        "qtp_earnings_excluded_from_remaining": True}
+    sheet = tie_out.derive_schedule1_other_workpaper(ledger, result, {})
+    assert (sheet["gambling_income"], sheet["qtp_taxable_earnings_on_return"]) == (1200, 17.92)
+    result["schedule_1_other_income"] = sheet
+    result["form_1040"]["line_8_schedule1_other"] = sheet["total"]
+    inputs = sc.extract_baseline_inputs(result)
+    # 500 remaining + 1,200 gambling + 17.92 QTP; the profit is priced apart.
+    assert (inputs["self_employment_net"], inputs["other_income"]) == (40000, 1717.92)
+
+
+@pytest.mark.parametrize("changes", [
+    {"unemployment_gross": 0, "unemployment_taxable": 0, "family_leave_gross": 1000,
+     "schedule1_line_7": 0, "total": 40000},
+    {"family_leave_gross": 1000, "family_leave_taxable": 1000},
+    {"unemployment_gross": 1200},
+    {"unemployment_repaid": 100, "unemployment_taxable": 900},
+    {"unemployment_contribution_reduction": -100, "unemployment_gross": 900},
+    {"unemployment_repaid": 1001, "unemployment_taxable": 0, "schedule1_line_7": 0, "total": 40000},
+    {"schedule1_line_7": 900, "family_leave_other_income": 100},
+])
+def test_schedule_c_rejects_unreconciled_benefits(changes):
+    sheet = {**_benefits_sheet(), **changes}
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(_schedule_c_result(40000, sheet, sheet["total"]))
+
+
+def test_schedule_c_reconciles_reduced_unemployment_and_split_family_leave():
+    # 1000 - 150 - 50 = 800 UI, plus 100 family on line 7 and 200 elsewhere.
+    sheet = {**_benefits_sheet(), "unemployment_repaid": 150, "unemployment_contribution_reduction": 50,
+             "unemployment_taxable": 800, "family_leave_gross": 300, "family_leave_taxable": 300,
+             "schedule1_line_7": 900, "family_leave_other_income": 200, "total": 41100}
+    result = _schedule_c_result(40000, sheet, 41100)
+    assert sc.extract_baseline_inputs(result)["other_income"] == 1100
+    result["schedule_a"] = {"use_itemized": True}
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(result)
+
+
+@pytest.mark.parametrize("recorded", [40000, -40000])
+def test_zero_schedule_c_rejects_stale_business_income(recorded):
+    result = _schedule_c_result(0, {}, recorded)
+    result["schedule_1_other_income"].update(schedule_1_line_3_business_income=recorded, total=recorded)
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(result)
+
+
+def test_nonbusiness_line_8_needs_no_schedule_c_workpaper():
+    result = {"form_1040": {"line_8_schedule1_other": 500}}
+    assert sc.extract_baseline_inputs(result)["other_income"] == 500
+
+
+@pytest.mark.parametrize("sheet_year, family_on_7", [
+    (2026, 300), (2026, 100), (2025, 0), (None, 0), (2026.0, 0),
+])
+def test_schedule_c_rejects_wrong_benefit_year_or_route(sheet_year, family_on_7):
+    # Balanced totals cannot establish that the reporting route fits the return year.
+    sheet = {**_benefits_sheet(), "computed_tax_year": sheet_year,
+             "family_leave_gross": 300, "family_leave_taxable": 300,
+             "schedule1_line_7": 1000 + family_on_7, "family_leave_other_income": 300 - family_on_7,
+             "total": 41300}
+    result = _schedule_c_result(40000, sheet, 41300)
+    result["meta"]["tax_year"] = result["schedule_1_other_income"]["computed_tax_year"] = 2026
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(result)
+
+    sheet.update(computed_tax_year=2026, schedule1_line_7=1000, family_leave_other_income=300)
+    assert sc.extract_baseline_inputs(result)["other_income"] == 1300
+
+
+@pytest.mark.parametrize("year", [None, 2024, 2025.0])
+def test_schedule_c_requires_current_schedule_1_year(year):
+    result = _schedule_c_result(40000, {}, 40000)
+    result["schedule_1_other_income"]["computed_tax_year"] = year
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(result)
+
+
+@pytest.mark.parametrize("year", [2024, 2027])
+def test_a_schedule_1_year_the_builder_refuses_does_not_plan(year):
+    # Every year on the return agrees, but neither form was reviewed for it.
+    result = _schedule_c_result(40000, _benefits_sheet(), 41000)
+    result["meta"]["tax_year"] = 2026
+    for sheet in ("schedule_1_other_income", "schedule_1_government_benefits"):
+        result[sheet]["computed_tax_year"] = 2026
+    assert sc.extract_baseline_inputs(result)["other_income"] == 1000
+    result["meta"]["tax_year"] = result["schedule_1_other_income"]["computed_tax_year"] = year
+    result["schedule_1_government_benefits"]["computed_tax_year"] = year
+    with pytest.raises(sc.ScenarioError, match=f"not been reviewed for tax year {year}"):
+        sc.extract_baseline_inputs(result)
+    del result["schedule_1_government_benefits"]
+    with pytest.raises(sc.ScenarioError, match=f"not been reviewed for tax year {year}"):
+        sc.extract_baseline_inputs(result)
+    sheet = {**_benefits_sheet(), "computed_tax_year": year}
+    with pytest.raises(sc.ScenarioError, match=f"not been reviewed for tax year {year}"):
+        sc._verify_benefit_routes(sheet, result, "routes")
+
+
+def test_zero_schedule_c_still_requires_reconciled_subtotal():
+    result = _schedule_c_result(0, {}, 40000)
+    other = result["schedule_1_other_income"]
+    other["schedule_1_line_3_business_income"] = 0
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(result)
+    other["remaining_income"] = 40000
+    assert sc.extract_baseline_inputs(result)["other_income"] == 40000
+
+
+@pytest.mark.parametrize("placeholder", [None, 0, 0.0])
+def test_an_empty_line_3_is_a_placeholder_only_on_an_untouched_scaffold(placeholder):
+    from agents.lib.tie_out import derive_schedule1_other_workpaper
+    template = json.loads((Path(sc.__file__).parents[1] / "templates" / "result_template.json").read_text())
+    result = {"meta": {"tax_year": 2026, "filing_status": "Single"},
+              "form_1040": {"line_1z_total_wages": 90000, "line_8_schedule1_other": 0, "line_11_agi": 90000},
+              "schedule_1_other_income": template["schedule_1_other_income"]}
+    other = result["schedule_1_other_income"]
+    other["schedule_1_line_3_business_income"] = placeholder
+    # The builder has nothing to derive, so /tax-compute never clears it.
+    assert derive_schedule1_other_workpaper([], result, {"tax_year": 2026}) is None
+    inputs = sc.extract_baseline_inputs(result)
+    assert inputs["wages"] == 90000 and inputs["other_income"] == inputs["self_employment_net"] == 0
+    # A recorded amount is a claim, on a scaffold too, and so is a null on a
+    # workpaper someone filled in. /tax-compute, named as the remedy, sees the
+    # claim as well and asks for the sheet to be confirmed.
+    other["schedule_1_line_3_business_income"] = 40000
+    with pytest.raises(ValueError, match="confirm remaining Schedule1 income"):
+        derive_schedule1_other_workpaper([], result, {"tax_year": 2026})
+    with pytest.raises(sc.ScenarioError, match="business income but no Schedule C"):
+        sc.extract_baseline_inputs(result)
+    other.update(schedule_1_line_3_business_income=placeholder, remaining_income=0, remaining_income_confirmed=True,
+                 computed_tax_year=2026)
+    with pytest.raises(sc.ScenarioError, match="Cannot verify|no Schedule C"):
+        sc.extract_baseline_inputs(result)
+
+
+@pytest.mark.parametrize("line_3", ["absent", None, 0])
+def test_a_business_with_only_line_6_income_is_never_priced_at_zero(line_3):
+    # 40,000 of Schedule C other income and nothing else filled in. Beside an
+    # untouched Schedule 1 sheet it planned as a wage-only return.
+    template = json.loads((Path(sc.__file__).parents[1] / "templates" / "result_template.json").read_text())
+    result = {"meta": {"tax_year": 2026, "filing_status": "Single"},
+              "form_1040": {"line_1z_total_wages": 90000, "line_8_schedule1_other": 0, "line_11_agi": 90000},
+              "schedule_1_other_income": template["schedule_1_other_income"],
+              "schedule_c": {**template["schedule_c"], "line_6_other_income": 40000}}
+    if line_3 != "absent":
+        result["schedule_1_other_income"]["schedule_1_line_3_business_income"] = line_3
+    with pytest.raises(sc.ScenarioError, match="Schedule C"):
+        sc.extract_baseline_inputs(result)
+    # The builder does not skip it either, flag or no flag.
+    from agents.lib.tax_computations.federal.schedule_c import schedule_c_net
+    with pytest.raises(ValueError, match="line 7 must equal"):
+        schedule_c_net(result, {"flags": {}})
+
+
+def test_every_schedule_c_amount_line_marks_the_sheet_as_filled_in():
+    # Lines 2, 4, 27a and 29 and the expense list were not read as activity:
+    # with one of them alone filled in, the builder and planning both took the
+    # sheet for a blank one and priced the business at zero.
+    from agents.lib.tax_computations.federal.schedule_c import schedule_c_net
+
+    template = json.loads((Path(sc.__file__).parents[1] / "templates" / "result_template.json").read_text())
+    blank = template["schedule_c"]
+    filled = {key: 500 for key in blank if key.startswith("line_")}
+    filled["other_expenses_detail"] = [{"description": "supplies", "amount": 500}]
+    assert {"line_2_returns_allowances", "line_4_cost_of_goods_sold", "line_31_net"} <= filled.keys()
+    result = {"meta": {"tax_year": 2026, "filing_status": "Single"},
+              "form_1040": {"line_1z_total_wages": 90000, "line_8_schedule1_other": 0, "line_11_agi": 90000},
+              "schedule_1_other_income": template["schedule_1_other_income"], "schedule_c": blank}
+    assert sc.extract_baseline_inputs(result)["self_employment_net"] == 0
+    assert schedule_c_net(result, {"flags": {}}) is None
+    for key, value in filled.items():
+        result["schedule_c"] = {**blank, key: value}
+        with pytest.raises(sc.ScenarioError, match="Schedule C"):
+            pytest.fail(f"{key} planned as {sc.extract_baseline_inputs(result)['self_employment_net']}")
+        with pytest.raises(ValueError, match="Schedule C"):
+            pytest.fail(f"{key} built as {schedule_c_net(result, {'flags': {}})}")
+
+
+@pytest.mark.parametrize("wrap", [lambda sheet: [sheet], lambda sheet: [], lambda sheet: "schedule c", lambda sheet: 0])
+@pytest.mark.parametrize("workpaper", [True, False])
+def test_a_schedule_c_that_is_not_an_object_never_plans_as_no_business(wrap, workpaper):
+    # The builder refuses any such sheet. Planning caught it only beside a
+    # Schedule 1 line 3, and otherwise priced $40,000 of profit at zero.
+    result = _schedule_c_result(40000, {}, 0)
+    result["schedule_c"] = wrap(result["schedule_c"])
+    if workpaper:
+        template = json.loads((Path(sc.__file__).parents[1] / "templates" / "result_template.json").read_text())
+        result["schedule_1_other_income"] = template["schedule_1_other_income"]
+    else:
+        del result["schedule_1_other_income"]
+    with pytest.raises(sc.ScenarioError, match="not one object.*Run /tax-compute"):
+        sc.extract_baseline_inputs(result)
+
+
+def test_break_even_business_requires_workpaper_even_without_recorded_net():
+    result = _schedule_c_result(0, {}, 40000)
+    result["schedule_c"].update(line_1_gross_receipts=500, line_7_gross_income=500, line_28_total_expenses=500)
+    del result["schedule_1_other_income"]
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(result)
+
+
+@pytest.mark.parametrize("line_31", ["absent", None])
+def test_active_schedule_c_requires_a_recorded_line_31(line_31):
+    # Receipts with no line 31 would price the business at zero, with no SE
+    # tax, while a workpaper and line 8 that also omit it still reconcile.
+    result = _schedule_c_result(0, {}, 500)
+    result["schedule_c"] = {"line_1_gross_receipts": 40000, "line_7_gross_income": 40000,
+                            "line_28_total_expenses": 0}
+    if line_31 is None:
+        result["schedule_c"]["line_31_net"] = None
+    result["schedule_1_other_income"].update(
+        remaining_income=500, schedule_1_line_3_business_income=0, total=500)
+    with pytest.raises(sc.ScenarioError, match="no line 31"):
+        sc.extract_baseline_inputs(result)
+
+    # A recorded break-even result is still a valid business.
+    result["schedule_c"].update(line_28_total_expenses=40000, line_31_net=0)
+    inputs = sc.extract_baseline_inputs(result)
+    assert inputs["self_employment_net"] == 0 and inputs["other_income"] == 500
+
+
+@pytest.mark.parametrize("schedule_c", [
+    # The finding: $40,000 of receipts and no expenses beside a stale line 31
+    # of 0, which line 3 and line 8 both repeat.
+    {"line_1_gross_receipts": 40000, "line_7_gross_income": 40000,
+     "line_28_total_expenses": 0, "line_31_net": 0},
+    {"line_1_gross_receipts": 40000, "line_7_gross_income": 0,
+     "line_28_total_expenses": 0, "line_31_net": 0},
+    {"line_1_gross_receipts": 40000, "line_7_gross_income": 40000, "line_28_total_expenses": 0,
+     "line_29_tentative_profit": 0, "line_31_net": 0},
+    # Line 31 alone, which line 3 repeats: the builder reads no line 31
+    # without lines 1, 7 and 28.
+    {"line_31_net": 40000},
+    {"line_1_gross_receipts": 40000, "line_31_net": 40000},
+])
+def test_active_schedule_c_refuses_a_line_31_its_lines_do_not_produce(schedule_c):
+    # Planning reads line 31 only through the builder's own tie; otherwise a
+    # stale line 31 that Schedule 1 repeats reconciles and both the profit and
+    # its SE tax drop out of every scenario.
+    net = schedule_c["line_31_net"]
+    result = _schedule_c_result(net, {}, net + 500)
+    result["schedule_c"] = schedule_c
+    result["schedule_1_other_income"].update(
+        remaining_income=500, schedule_1_line_3_business_income=net, total=net + 500)
+    with pytest.raises(sc.ScenarioError, match="Schedule C .*Run /tax-compute"):
+        sc.extract_baseline_inputs(result)
+
+
+@pytest.mark.parametrize("field, value", [
+    ("line_1_gross_receipts", "Jane Q Sample 4471"),
+    ("line_28_total_expenses", -98765.43),
+    ("line_1_gross_receipts", 10 ** 400),
+])
+def test_schedule_c_refusal_echoes_no_value(field, value):
+    # The message reaches planning output: it names the remedy, never the
+    # figure or text that failed, and an amount too large for a float is
+    # the same refusal, not a traceback.
+    result = _schedule_c_result(40000, {}, 40000)
+    result["schedule_c"] = {**_tied_schedule_c(40000), field: value}
+    with pytest.raises(sc.ScenarioError, match="Schedule C .*Run /tax-compute") as caught:
+        sc.extract_baseline_inputs(result)
+    message = str(caught.value)
+    assert not any(part in message for part in ("Jane", "4471", "98765", "98,765", "1000000"))
+
+
+def test_a_recorded_line_3_ties_schedule_c_to_its_line_6_income():
+    # With stale zeros on lines 7 and 31 and a zero line 3, Schedule 1
+    # reconciles and the $40,000 of line 6 income and its SE tax would drop
+    # out. The builder ties before writing line 3.
+    result = _schedule_c_result(0, {}, 500)
+    result["schedule_c"] = {"line_1_gross_receipts": 0, "line_6_other_income": 40000,
+                            "line_7_gross_income": 0, "line_28_total_expenses": 0, "line_31_net": 0}
+    result["schedule_1_other_income"].update(
+        remaining_income=500, schedule_1_line_3_business_income=0, total=500)
+    with pytest.raises(sc.ScenarioError, match="Schedule C .*Run /tax-compute"):
+        sc.extract_baseline_inputs(result)
+
+
+def test_a_builder_produced_schedule_c_return_still_plans(tmp_path):
+    from tests.test_return_builder import RB, _schedule_c_workspace
+
+    ws = _schedule_c_workspace(tmp_path, net=40000)
+    path = ws / "result.json"
+    assert RB._main(["--workspace", str(ws)]) == 0
+    built = json.loads(path.read_text(encoding="utf-8"))
+    assert built["schedule_c"]["line_1_gross_receipts"] == 50000
+    inputs = sc.extract_baseline_inputs(built)
+    assert inputs["self_employment_net"] == 40000
+
+
+@pytest.mark.parametrize("benefits", [[_benefits_sheet()], "benefits", 0, True])
+def test_schedule_c_refuses_a_benefits_workpaper_that_is_not_an_object(benefits):
+    # Skipped as absent, a wrapped workpaper let a line 8 that matches only
+    # the non-benefit subtotal pass, and the taxable benefits dropped out.
+    result = _schedule_c_result(40000, benefits, 40000)
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(result)
+
+
+@pytest.mark.parametrize("where, key", [
+    ("schedule_1_other_income", "remaining_income"),
+    ("schedule_1_other_income", "miscellaneous_other_income"),
+    ("schedule_1_other_income", "rental_income"),
+    ("form_1040", "line_8_schedule1_other"),
+    ("schedule_1_government_benefits", "unemployment_gross"),
+    ("schedule_1_government_benefits", "schedule1_line_7"),
+])
+def test_schedule_c_refuses_an_amount_too_large_for_a_float(where, key):
+    # json.loads keeps a long integer exact; math.isfinite then raises
+    # OverflowError, which the scenario CLI would print as a traceback.
+    result = _schedule_c_result(40000, _benefits_sheet(), 41000)
+    result[where][key] = 10 ** 400
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(result)
+
+
+def test_schedule_c_prices_the_profit_it_verified():
+    # Line 3 is verified to the cent. A raw line 31 of 433.1293 reconciles with
+    # the builder's 433.13, and 433.13 is what the return carries to Schedule SE;
+    # pricing the raw amount would move net SE earnings across the $400 test.
+    result = _schedule_c_result(433.1293, {}, 433.13)
+    result["schedule_1_other_income"].update(
+        schedule_1_line_3_business_income=433.13, total=433.13)
+    inputs = sc.extract_baseline_inputs(result)
+    assert inputs["self_employment_net"] == 433.13
+    assert inputs["other_income"] == 0
+
+
+@pytest.mark.parametrize("confirmed", ["absent", False, None, "true", 1])
+def test_schedule_c_requires_a_confirmed_remainder(confirmed):
+    # An unconfirmed remainder may still be the old line 8, which already
+    # held the business; adding line 3 to it counts the business twice.
+    result = _schedule_c_result(40000, {}, 80500)
+    other = result["schedule_1_other_income"]
+    other.update(remaining_income=40500, total=80500)
+    if confirmed == "absent":
+        del other["remaining_income_confirmed"]
+    else:
+        other["remaining_income_confirmed"] = confirmed
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(result)
+
+
+@pytest.mark.parametrize("schedule_c", ["absent", None, [], "schedule c", 0])
+def test_a_recorded_line_3_needs_the_schedule_c_it_came_from(schedule_c):
+    # The builder writes line 3 only from schedule_c_net, which ties a
+    # Schedule C object. Without one, a stale zero line 3 matched the default
+    # profit of zero and passed as a verified break-even business.
+    result = _schedule_c_result(0, {}, 500)
+    result["schedule_1_other_income"].update(
+        remaining_income=500, schedule_1_line_3_business_income=0, total=500)
+    sc.extract_baseline_inputs(result)
+    if schedule_c == "absent":
+        del result["schedule_c"]
+    else:
+        result["schedule_c"] = schedule_c
+    with pytest.raises(sc.ScenarioError, match="Run /tax-compute before modeling this return") as raised:
+        sc.extract_baseline_inputs(result)
+    assert not any(ch.isdigit() for ch in str(raised.value).replace("Schedule 1", ""))
+
+
+def test_a_builder_produced_break_even_business_still_plans(tmp_path):
+    from tests.test_return_builder import RB, _schedule_c_workspace
+
+    ws = _schedule_c_workspace(tmp_path, net=0)
+    assert RB._main(["--workspace", str(ws)]) == 0
+    built = json.loads((ws / "result.json").read_text(encoding="utf-8"))
+    assert built["schedule_1_other_income"]["schedule_1_line_3_business_income"] == 0
+    inputs = sc.extract_baseline_inputs(built)
+    assert (inputs["self_employment_net"], inputs["other_income"]) == (0, 500)
+
+
+def _zero_worksheet_w2g_case(excluded):
+    # A reviewed gambling worksheet whose W-2G contributes nothing: every
+    # gambling total is zero, but the remainder may still hold the winnings
+    # the worksheet removed. The builder demands the exclusion all the same.
+    from agents.lib import tie_out
+    from agents.lib.tax_computations.federal.gambling_income import classify_w2g_income
+    from tests.test_return_builder import _schedule_c_lines
+    from tests.test_tie_out import _ledger, _record
+    from tests.test_w2g_intake import source
+
+    # Only withholding reaches the ledger, which refuses an empty parse.
+    raw = source(box_1=0, schedule_1_income=0, income_method="reviewed_worksheet",
+                 worksheet_id="session_alpha", worksheet_confirmed=True)
+    w2g = {**_record(doc_id="w2g", file="documents/w2g.pdf", form_type="W-2G",
+                     key_boxes=classify_w2g_income(raw)), "w2g_income": raw}
+    result = {"meta": {"tax_year": 2025}, "form_1040": {}, "schedule_c": _schedule_c_lines(40000),
+              "schedule_1_other_income": {
+                  "remaining_income": 500, "remaining_income_confirmed": True,
+                  "schedule_c_excluded_from_remaining": True, "w2g_excluded_from_remaining": excluded}}
+    return tie_out.derive_schedule1_other_workpaper(_ledger(w2g), result, {}), result
+
+
+def test_builder_zero_amount_gambling_worksheet_with_a_business_plans_once():
+    from agents.lib.tax_computations.federal.gambling_income import WORKSHEET_NOTE
+
+    with pytest.raises(ValueError, match="W-2G"):
+        _zero_worksheet_w2g_case(False)
+    sheet, result = _zero_worksheet_w2g_case(True)
+    assert sheet["source_note"] == WORKSHEET_NOTE
+    assert (sheet["gambling_winnings"], sheet["gambling_income"], sheet["gambling_business_gross"]) == (0, 0, 0)
+    result["schedule_1_other_income"] = sheet
+    result["form_1040"]["line_8_schedule1_other"] = sheet["total"]
+    inputs = sc.extract_baseline_inputs(result)
+    assert (inputs["self_employment_net"], inputs["other_income"]) == (40000, 500)
+
+
+@pytest.mark.parametrize("state", ["absent", False, None, "true"])
+def test_a_zero_amount_gambling_worksheet_still_needs_the_w2g_exclusion(state):
+    # Zero totals cannot double count by themselves, but the flag is what says
+    # the remainder no longer holds the winnings the worksheet took out.
+    sheet, result = _zero_worksheet_w2g_case(True)
+    if state == "absent":
+        del sheet["w2g_excluded_from_remaining"]
+    else:
+        sheet["w2g_excluded_from_remaining"] = state
+    result["schedule_1_other_income"] = sheet
+    result["form_1040"]["line_8_schedule1_other"] = sheet["total"]
+    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+        sc.extract_baseline_inputs(result)

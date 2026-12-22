@@ -201,6 +201,7 @@ from agents.lib.tie_out import (  # noqa: E402
     ca_values_agree,
     derive_government_workpaper,
     government_workpaper_differences,
+    government_workpaper_is_scaffold,
     derive_rental_workpaper,
     rental_workpaper_differences,
     derive_schedule1_other_workpaper,
@@ -2737,9 +2738,7 @@ def write(workspace: Path, result: dict, derived: "dict[str, float]", *, califor
         raise Blocked("publish the active residential-rental workpaper with its derived line8")
     rental_changes = rental_workpaper_differences(result, rental, require_review=False)
     existing = result.get("schedule_1_government_benefits")
-    if government is None and isinstance(existing, dict) and (existing.get("other_income") is not None
-            or existing.get("computed_tax_year") is not None
-            or any(existing.get(k) for k in ("unemployment_gross", "family_leave_gross", "total"))):
+    if government is None and isinstance(existing, dict) and not government_workpaper_is_scaffold(existing):
         raise Blocked("publish the active government-benefits workpaper with its checked line8")
     gov_changes = government_differences(result, government)
     existing_other = result.get("schedule_1_other_income")
