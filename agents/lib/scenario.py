@@ -353,6 +353,23 @@ def _schedule_se(result: dict) -> dict:
     return schedule
 
 
+def unexplained_se_tax(result: dict) -> bool:
+    """Whether a partner's SE tax may be on this return with no Schedule SE recorded.
+
+    It shows as a line 10 deduction beside a line 23 tax that Forms 8959 and 8960
+    do not explain. That tax may also be another one (an early withdrawal's 10%),
+    so Schedule 1 line 15 recorded as 0 rules the partner out. So does a remainder
+    of whole-dollar rounding: the least SE tax there is, on 400 of earnings, is about 61.
+    """
+    form = result.get("form_1040") or {}
+    computed = result.get("federal_tax_computation") or {}
+    explained = ((result.get("form_8959_additional_medicare") or {}).get("line_18_total_additional_tax")
+                 or computed.get("additional_medicare_tax") or 0) + (computed.get("niit") or 0)
+    return ((result.get("schedule_se") or {}).get("schedule_1_line_15_deductible_se_tax") is None
+            and (form.get("line_10_adjustments") or 0) > 0
+            and round((form.get("line_23_other_taxes") or 0) - explained, 2) > 2)
+
+
 def extract_baseline_inputs(result: dict, filing_status: "str | None" = None) -> dict:
     """Map a computed result.json into the normalized income input set.
 
@@ -582,10 +599,16 @@ def extract_baseline_inputs(result: dict, filing_status: "str | None" = None) ->
         # alone and the filed deduction go along.
         profits = sum(max(0.0, _num(row.get("line_31_net"), "Schedule C activity line 31")) for row in activities)
         w2 = result.get("w2_summary")
-        box_3 = _num(w2.get("box_3_ss_wages"), "W-2 box 3") if isinstance(w2, dict) else 0.0
+        w2 = w2 if isinstance(w2, dict) else {}
+        # A box 3 of 0 beside other W-2 boxes is a job Social Security does not
+        # cover; a summary of zeros is the template's and records nothing.
+        w2_recorded = any(_num(w2.get(box), "W-2 " + box) for box in (
+            "box_1_wages", "box_3_ss_wages", "box_5_medicare_wages"))
+        box_3 = _num(w2.get("box_3_ss_wages"), "W-2 box 3")
         inputs["owner_se"] = {"wages": wages, "net": se_net, "rows": {}, "joint": True,
                               "most": max(se_net, profits), "se_deduction": se_deduction,
-                              "covered_most": max(box_3, line_4 or 0.0) or None}
+                              "partner": unexplained_se_tax(result),
+                              "covered_most": max(box_3, line_4 or 0.0) if w2_recorded or line_4 else None}
     return inputs
 
 

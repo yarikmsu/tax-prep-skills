@@ -3653,6 +3653,11 @@ def _one_new_business(evidence, net, wages, se_rates):
     who split it each have a wage base, so past one base they can owe more."""
     if evidence["net"] or evidence.get("most") or evidence.get("se_deduction") or net <= 0:
         return False
+    if evidence.get("partner"):
+        raise ValueError("Line 23 holds a tax that Forms 8959 and 8960 do not explain, beside a line 10 deduction: a "
+                         "partner's self-employment tax would share a wage base with the new business. If Schedule 2 "
+                         "line 4 is blank, record schedule_se.schedule_1_line_15_deductible_se_tax as 0 and re-run; "
+                         "otherwise re-run /tax-compute with the business")
     if evidence["wages"] > 0 and evidence.get("covered_most") is None:
         raise ValueError("A new business on a joint return needs the household's W-2 box 3 wages: record "
                          "w2_summary.box_3_ss_wages, all W-2s together, and re-run")

@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from agents.lib import roth_ladder  # noqa: E402
 from agents.lib.projection import _canonical_status, _full_status_key, _validate_tax_law_year  # noqa: E402
 from agents.lib.scenario import (  # noqa: E402
-    ScenarioError, _rate_kwargs, extract_baseline_inputs, read_tax_year, return_deduction, save_scenario,
+    ScenarioError, _rate_kwargs, extract_baseline_inputs, read_tax_year, return_deduction, unexplained_se_tax, save_scenario,
     signed_agi,
 )
 from agents.lib.secure_fs import first_non_finite, redact, secure_path, write_secure  # noqa: E402
@@ -388,22 +388,12 @@ def _refuse_forecasts_of_a_business(result: dict, profile: dict) -> None:
     two figures cannot show: a spouse's wages, a box 3 above box 1, a second
     owner, or a partnership the household net leaves out.
 
-    A partner without a Schedule C has no Schedule SE recorded here. SE tax
-    still shows as a line 10 deduction beside a line 23 tax that Forms 8959
-    and 8960 do not explain. That tax may also be another one (an early
-    withdrawal's 10%), so no K-1 income, or Schedule 1 line 15 recorded as 0,
-    rules the partner out. So does a remainder of whole-dollar rounding: the
-    least SE tax there is, on 400 of earnings, is about 61.
+    A partner without a Schedule C has no Schedule SE recorded here; no K-1
+    income rules one out.
     """
-    form = result["form_1040"]
-    computed = result.get("federal_tax_computation") or {}
-    explained = ((result.get("form_8959_additional_medicare") or {}).get("line_18_total_additional_tax")
-                 or computed.get("additional_medicare_tax") or 0) + (computed.get("niit") or 0)
     business, schedule = result.get("schedule_c") or {}, result.get("schedule_se") or {}
     half = schedule.get("schedule_1_line_15_deductible_se_tax")
-    partner = (half is None and (profile.get("flags") or {}).get("has_k1_income") is not False
-               and (form.get("line_10_adjustments") or 0) > 0
-               and round((form.get("line_23_other_taxes") or 0) - explained, 2) > 2)
+    partner = (profile.get("flags") or {}).get("has_k1_income") is not False and unexplained_se_tax(result)
     if (partner or business.get("line_31_net") or half or any(
             row.get(key) for row in (schedule.get("by_owner") or {}).values()
             for key in ("schedule_c_net_subject_to_se", "other_net_profit"))):

@@ -2921,6 +2921,32 @@ def test_a_new_joint_business_counts_box_3_and_a_split_past_the_wage_base(wages,
         assert compute_scenario(inputs, deltas, **_SEP_KW)["se_tax"] == pytest.approx(se_tax, abs=0.011)
 
 
+def test_a_job_outside_social_security_records_a_box_3_of_zero():
+    inputs = _baseline({
+        "meta": {"filing_status": "MFJ"}, "schedule_c": {"line_31_net": 0},
+        "w2_summary": {"box_1_wages": 80000, "box_3_ss_wages": 0},
+        "form_1040": {"line_1z_total_wages": 80000}})
+    # 20,000 x .9235 x .153, inside the wage base whoever runs it.
+    assert compute_scenario(inputs, {"self_employment_net": 20000}, **_SEP_KW)["se_tax"] == 2825.91
+
+
+@pytest.mark.parametrize("half", [None, 0])
+def test_a_new_joint_business_beside_a_partners_se_tax_refuses(half):
+    # 150,000 x .9235 x .153 = 21,194.33 of a partner's SE tax on line 23, half
+    # of it on line 10. One spouse running both uses up the wage base.
+    result = {
+        "meta": {"filing_status": "MFJ"}, "schedule_c": {"line_31_net": 0},
+        "schedule_se": {"schedule_1_line_15_deductible_se_tax": half},
+        "form_1040": {"line_1z_total_wages": 0, "line_8_schedule1_other": 150000,
+                      "line_10_adjustments": 10597, "line_23_other_taxes": 21194}}
+    inputs = _baseline(result)
+    if half is None:
+        with pytest.raises(ValueError, match="partner's self-employment tax"):
+            compute_scenario(inputs, {"self_employment_net": 100000}, **_SEP_KW)
+    else:
+        assert compute_scenario(inputs, {"self_employment_net": 100000}, **_SEP_KW)["se_tax"] > 0
+
+
 def test_a_new_joint_business_asks_for_box_3_where_none_is_recorded():
     # The template's zeros record nothing, and box 1 may sit under box 3.
     inputs = _baseline({
