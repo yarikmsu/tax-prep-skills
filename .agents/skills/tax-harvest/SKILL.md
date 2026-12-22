@@ -442,7 +442,7 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
   itemizer's deduction move with AGI and are not re-computed: the medical-expense floor,
   and for TY2025-2029 the SALT cap's phasedown above the §164(b)(7)(B) threshold. A
   harvest lowers AGI, so it can save more than shown; the output says so wherever either
-  can move.
+  can move, and wherever line 10 holds an adjustment beyond half the SE tax, kept fixed too.
 - **Binding charitable caps require confirmed classifications.** Complete
   Schedule A inputs re-price the AGI cap only when
   `schedule_a.charitable_limits_confirmed` is true, confirming public-charity

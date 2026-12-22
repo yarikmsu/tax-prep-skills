@@ -12,7 +12,7 @@ import pytest
 from agents.lib import roth_ladder, scenario
 from agents.lib.tax_computations import compute_scenario, compute_taxable_ss, compute_se_tax
 from agents.lib.secure_fs import write_secure
-from tests.test_return_builder import _tied_schedule_c
+from tests.test_return_builder import _booked, _tied_schedule_c
 
 TODAY = datetime.date(2026, 10, 1)
 FIXTURES = Path(__file__).parent / "fixtures/scenario"
@@ -66,6 +66,22 @@ def test_tax_anchor_and_marginal_denominator_include_full_cost():
     assert r.diff.marginal_rate == .37
 
 
+def test_a_pay_cut_that_loses_line_10_reprices_the_benefits_too():
+    # 20,000 of wages, 20,000 of IRA income and 7,000 on line 10. With no wages
+    # an IRA deduction is gone, so the worksheet is other income 20,000 with
+    # adjustments 0: provisional income 35,000, taxable (35,000 - 32,000) / 2 =
+    # 1,500. Keeping the 7,000 there read 28,000, and no taxable benefits.
+    result = baseline(40000)
+    worksheet = result["social_security_worksheet"]["inputs"]
+    worksheet["adjustments"] = 7000
+    taxable = compute_taxable_ss(**worksheet)["taxable_ss"]
+    result["form_1040"].update(line_1z_total_wages=20000, line_4b_taxable_ira=20000, line_10_adjustments=7000,
+                               line_6b_taxable_ss=taxable, line_11_agi=33000 + taxable)
+    r = report(result, {"wages": -20000})
+    assert r.scenario_outcome.line_10_lost == 7000
+    assert (r.scenario_outcome.taxable_ss, r.scenario_outcome.agi) == (1500, 21500)
+
+
 def test_stacks_and_inverse_preserve_original_evidence():
     first = report()
     stacked = report(delta={"ira_distribution": 1000}, base=dataclasses.asdict(first))
@@ -109,7 +125,12 @@ def test_gains_loss_cap_and_qualified_subset_are_not_double_counted():
 
 
 def test_se_half_deduction_reprices_the_social_security_worksheet():
-    result = baseline()
+    # Single: on a joint return with no Schedule SE owner rows a business
+    # change needs an owner allocation. 36,940 x .153 = 5,651.82, half
+    # 2,825.91; provisional 40,000 + 15,000 - 2,825.91 = 52,174.09, so
+    # .85 x 18,174.09 + 4,500 = 19,947.98; at 41,000 the half is 2,896.56,
+    # provisional 53,103.44, taxable 20,737.92.
+    result = baseline(status="Single")
     half = compute_se_tax(40000, ss_wage_base=100000)["deductible_half"]
     result["schedule_c"] = _tied_schedule_c(40000)
     result["schedule_1_other_income"] = {
@@ -120,13 +141,67 @@ def test_se_half_deduction_reprices_the_social_security_worksheet():
     }
     result["form_1040"].update(line_4b_taxable_ira=0, line_8_schedule1_other=40000,
                                line_10_adjustments=half)
+    result["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": half}
     worksheet = result["social_security_worksheet"]["inputs"]
     worksheet["adjustments"] = half
     result["form_1040"]["line_6b_taxable_ss"] = compute_taxable_ss(**worksheet)["taxable_ss"]
     r = report(result, {"self_employment_net": 1000})
-    # Incremental halfSE=70.65. Rounded worksheet totals12,947.98 and13,737.92
+    # Incremental halfSE=70.65. Rounded worksheet totals19,947.98 and20,737.92
     # differ789.94 (round each worksheet before subtracting, not the raw delta).
     assert round(r.scenario_outcome.taxable_ss - r.base_outcome.taxable_ss, 2) == 789.94
+
+
+@pytest.mark.parametrize("net, ira, line_10", [
+    # 20,137 x .9235 x .153 / 2 = 1,422.64 beside a 7,000 IRA deduction. With
+    # no business both go, and the floats summed to a hair under zero.
+    (20137, 7000, 8422.64),
+    # 1,420.02 of SE deduction alone, on a line 10 kept in whole dollars.
+    (20100, 0, 1420)])
+def test_closing_the_business_that_line_10_rests_on_leaves_a_zero_adjustment(net, ira, line_10):
+    result = baseline(status="Single")
+    half = compute_se_tax(net, ss_wage_base=100000)["deductible_half"]
+    assert abs(half + ira - line_10) < .03
+    result["schedule_c"] = {"line_31_net": net}
+    result["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": half}
+    result["form_8995_qbi"] = {"line_1_schedule_c_total_qbi": round(net - half, 2)}
+    worksheet = result["social_security_worksheet"]["inputs"]
+    worksheet.update(other_income=net, adjustments=line_10)
+    taxable = compute_taxable_ss(**worksheet)["taxable_ss"]
+    result["form_1040"].update(line_4b_taxable_ira=0, line_8_schedule1_other=net, line_10_adjustments=line_10,
+                               line_6b_taxable_ss=taxable, line_11_agi=net + taxable - line_10)
+    r = report(_booked(result), {"self_employment_net": -net})
+    # Provisional income is half the benefits, 15,000: none of them is taxed.
+    assert (r.scenario_outcome.taxable_ss, r.scenario_outcome.agi) == (0, 0)
+
+
+def test_schedule_se_owner_rows_reprice_the_social_security_worksheet():
+    """Single, IRA 25,000 and line 8 15,000: a 5,000 Schedule C loss and
+    20,000 of other Schedule SE earnings on the owner row. SE earnings
+    15,000 x .9235 x .153 = 2,119.43, half 1,059.72; provisional 15,000 +
+    40,000 - 1,059.72 = 53,940.28, .85 x 19,940.28 + 4,500 = 21,449.24.
+    A 3,000 business change makes 18,000: SE tax 2,543.32, half 1,271.66;
+    provisional 56,728.34, taxable 23,819.09. Schedule C alone (a loss
+    either way) moves no half, and read 23,999.24."""
+    law = copy.deepcopy(LAW)
+    law["federal"]["se_tax"] = {"rate": 0.153, "net_earnings_factor": 0.9235}
+    law["federal"]["social_security"]["employee_rate"] = 0.062
+    result = baseline(status="Single")
+    half = compute_se_tax(15000, ss_wage_base=176100)["deductible_half"]
+    result["schedule_c"] = {"line_31_net": -5000}
+    result["form_1040"].update(line_4b_taxable_ira=25000, line_8_schedule1_other=15000,
+                               line_10_adjustments=half)
+    result["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": half, "by_owner": {
+        "primary": {"schedule_c_net_subject_to_se": -5000, "other_net_profit": 20000,
+                    "line_8d_social_security_wages": 0}}}
+    worksheet = result["social_security_worksheet"]["inputs"]
+    worksheet["adjustments"] = half
+    taxable = compute_taxable_ss(**worksheet)["taxable_ss"]
+    result["form_1040"].update(line_6b_taxable_ss=taxable, line_11_agi=40000 + taxable - half)
+    r = scenario.build_report(_booked(result), PROFILE, law, 2026, "ss-test",
+                              {"self_employment_net": 3000}, None, TODAY)
+    assert r.base_outcome.taxable_ss == 21449.24
+    assert r.scenario_outcome.se_tax == 2543.32
+    assert r.scenario_outcome.taxable_ss == 23819.09
 
 
 def test_roth_sweep_shares_recompute_and_keeps_conversion_denominator():

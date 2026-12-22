@@ -11,7 +11,10 @@ from agents.lib import roth_plan as P
 from agents.lib import roth_ladder
 from agents.lib.projection import ProjectionError
 from agents.lib.secure_fs import secure_path, write_secure
-from tests.test_return_builder import _tied_schedule_c
+from tests.test_return_builder import _booked, _tied_schedule_c
+
+
+from agents.lib.tax_computations import compute_se_tax
 
 
 TODAY = datetime.date(2026, 10, 25)
@@ -576,6 +579,18 @@ def test_output_link_cannot_replace_the_reviewed_input(tmp_path, monkeypatch):
     assert not (root / "scenarios/roth_plan_reviewed.md").exists()
 
 
+def test_the_cli_says_which_return_record_to_fix(tmp_path, monkeypatch, capsys):
+    root = workspace(tmp_path)
+    path = root / "result.json"
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    saved["schedule_se"] = {"computed_tax_year": 2025, "inputs": {
+        "adjustments_exclude_se_deduction": True, "remaining_adjustments": 900}}
+    write_secure(path, json.dumps(saved))
+    monkeypatch.setattr("agents.lib.tax_law_fetcher.check_freshness", lambda *a: {"status": "FRESH"})
+    assert P._main(["--workspace", str(root), "--name", "reviewed"]) == 2
+    assert "Schedule SE remaining adjustments plus the SE deduction differ" in capsys.readouterr().err
+
+
 def test_corrupt_cache_is_refused_without_deleting_it(tmp_path):
     root = workspace(tmp_path)
     cache = root / "tax_law_2025.json"
@@ -805,11 +820,15 @@ def test_cli_tells_the_user_to_recompute_an_unverified_schedule_c(tmp_path, monk
     r["schedule_c"] = _tied_schedule_c(20000)
     r["form_1040"]["line_8_schedule1_other"] = 20000
     write_secure(root / "result.json", json.dumps(r))
+    # The filing year alone: a business refuses every later year first.
+    p = plan()
+    p["years"] = p["years"][:1]
+    write_secure(root / "scenarios/roth_plan_reviewed.input.json", json.dumps(p))
     monkeypatch.setattr("agents.lib.tax_law_fetcher.check_freshness", lambda *a: {"status": "FRESH"})
     assert P._main(["--workspace", str(root), "--name", "reviewed"]) == 2
     assert "Run /tax-compute" in capsys.readouterr().err
     with pytest.raises(P.PlanError, match="Run /tax-compute"):
-        build(r=r)
+        build(p, r)
 
 
 def test_cli_refuses_a_name_its_input_does_not_carry(tmp_path, monkeypatch):
@@ -1003,3 +1022,153 @@ def test_loss_year_irmaa_magi_counts_the_conversion_from_below_zero(index):
     # Filling to tier 1's 50,000 edge leaves room for 10,000.
     fill = _loss_year_with_exempt_interest(index, fill_to={"kind": "irmaa", "tier": 1})
     assert (fill["conversion"], fill["magi"]) == (10000, 50000)
+
+
+def _joint_business(wages):
+    """Primary's Schedule C of 100,000 beside the spouse's W-2 of `wages`.
+
+    Primary has no W-2, so line 8d is 0: 100,000 x .9235 = 92,350 x .153 =
+    14,129.55 of SE tax, whatever the spouse earns; half is 7,064.77
+    (compute_se_tax rounds down). The law's wage base is 200,000."""
+    half = compute_se_tax(100000, ss_wage_base=200000)["deductible_half"]
+    assert half == 7064.77
+    r, prof, p = result(), profile(), plan()
+    r["meta"]["filing_status"] = prof["filing_status"] = "MFJ"
+    r["form_1040"].update(line_1z_total_wages=wages, line_8_schedule1_other=100000,
+                          line_10_adjustments=half, line_11_agi=round(wages + 100000 - half, 2))
+    r["schedule_c"] = {"line_31_net": 100000}
+    r["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": half, "by_owner": {
+        "primary": {"schedule_c_net_subject_to_se": 100000, "other_net_profit": 0,
+                    "line_8d_social_security_wages": 0}}}
+    for row in p["years"]:
+        row.update(filing_status="MFJ", wages=wages, self_employment_net=100000)
+    owner_law = law()
+    owner_law["federal"]["se_tax"] = {"rate": .153, "net_earnings_factor": .9235}
+    owner_law["federal"]["social_security"]["employee_rate"] = .062
+    return p, _booked(r), prof, {2025: owner_law}
+
+
+@pytest.mark.parametrize("wages", [50000, 190000])
+@pytest.mark.parametrize("later_net", [100000, 0])
+def test_a_return_with_a_business_plans_only_its_filing_year(wages, later_net):
+    # A plan year has no line 8d by owner. Read as primary's, a spouse's
+    # 190,000 leaves 10,000 of room under the wage base, not 92,350, and a
+    # forecast year's AGI starts 5,105.69 high.
+    p, r, prof, laws = _joint_business(wages)
+    p["years"][1]["self_employment_net"] = later_net
+    with pytest.raises(P.PlanError, match="plan the filing year alone"):
+        build(p, r, prof, laws)
+    # The filing year reads the owner rows, so alone it is priced.
+    p["years"] = p["years"][:1]
+    assert build(p, r, prof, laws)["years"][0]["magi"] == pytest.approx(
+        wages + 100000 - 7064.77 + 8000, abs=0.005)
+
+
+@pytest.mark.parametrize("row", [
+    {"schedule_c_net_subject_to_se": -40000, "other_net_profit": 0},
+    {"schedule_c_net_subject_to_se": 0, "other_net_profit": -40000}])
+def test_a_loss_that_owes_no_se_tax_still_plans_only_its_filing_year(row):
+    # No household profit and no line 10: only the owner row shows a business.
+    p, r, prof, _ = _joint_business(0)
+    r["form_1040"].update(line_1z_total_wages=90000, line_8_schedule1_other=0, line_10_adjustments=0,
+                          line_11_agi=90000)
+    r["schedule_c"]["line_31_net"] = 0
+    _booked(r)
+    r["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": 0, "by_owner": {"spouse": dict(
+        row, line_8d_social_security_wages=0)}}
+    for year in p["years"]:
+        year.update(wages=90000, self_employment_net=0)
+    with pytest.raises(P.PlanError, match="plan the filing year alone"):
+        P._refuse_forecasts_of_a_business(r, prof)
+
+
+@pytest.mark.parametrize("line_10,line_23,k1,refuses", [
+    # A partner's 40,000: 5,651.82 of SE tax on line 23, half on line 10.
+    (2825.91, 5651.82, True, True), (2825.91, 5651.82, None, True),
+    # The same beside 90.00 of Form 8959 and 38.00 of Form 8960.
+    (2825.91, 5779.82, True, True),
+    # An HSA deduction beside those two forms alone, or beside no tax.
+    (4000, 128, True, False), (4000, 0, True, False),
+    # SE tax always leaves a deduction, and no K-1 means no partnership.
+    (0, 5651.82, True, False), (4000, 700, False, False),
+    # Line 23 in whole dollars against forms kept in cents. The least SE tax,
+    # on 400 of earnings, is 61.20.
+    (4000, 129, True, False), (30.60, 61.20, True, True)])
+def test_a_partner_without_a_schedule_c_plans_only_the_filing_year(line_10, line_23, k1, refuses):
+    p, r, prof, laws = plan(), result(), profile(), {2025: law()}
+    p["start_year"], p["ira"]["basis_source"] = 2026, "reviewed_worksheet"
+    p["years"] = p["years"][1:]
+    r["form_1040"].update(line_10_adjustments=line_10, line_23_other_taxes=line_23)
+    if line_23 in (5779.82, 128, 129):
+        r["form_8959_additional_medicare"] = {"line_18_total_additional_tax": 90}
+        r["federal_tax_computation"] = {"niit": 38}
+    prof["flags"] = {**prof.get("flags", {}), "has_k1_income": k1}
+    if refuses:
+        with pytest.raises(P.PlanError, match="cannot carry this return's self-employment"):
+            build(p, r, prof, laws)
+    else:
+        assert build(p, r, prof, laws)["years"]
+
+
+@pytest.mark.parametrize("line_18, computed, refuses", [
+    (None, 90, False), (0, 90, False), (90, 0, False), (None, 0, True)])
+def test_additional_medicare_recorded_either_way_is_not_se_tax(line_18, computed, refuses):
+    r, prof = result(), profile()
+    r["form_1040"].update(line_10_adjustments=4000, line_23_other_taxes=90)
+    r["form_8959_additional_medicare"] = {"line_18_total_additional_tax": line_18}
+    r["federal_tax_computation"] = {"additional_medicare_tax": computed}
+    prof["flags"] = {**prof.get("flags", {}), "has_k1_income": True}
+    if refuses:
+        with pytest.raises(P.PlanError, match="cannot carry"):
+            P._refuse_forecasts_of_a_business(r, prof)
+    else:
+        P._refuse_forecasts_of_a_business(r, prof)
+
+
+def test_a_k1_without_self_employment_plans_later_years_once_recorded():
+    # An S corporation shareholder: a 4,000 HSA deduction beside 700 of tax
+    # on an early withdrawal looks like a partner until line 15 is recorded.
+    p, r, prof, laws = plan(), result(), profile(), {2025: law()}
+    p["start_year"], p["ira"]["basis_source"] = 2026, "reviewed_worksheet"
+    p["years"] = p["years"][1:]
+    r["form_1040"].update(line_10_adjustments=4000, line_23_other_taxes=700)
+    prof["flags"] = {**prof.get("flags", {}), "has_k1_income": True}
+    for unrecorded in ({}, {"schedule_1_line_15_deductible_se_tax": None}):
+        r["schedule_se"] = unrecorded
+        with pytest.raises(P.PlanError, match="record schedule_se.schedule_1_line_15_deductible_se_tax as 0"):
+            build(p, r, prof, laws)
+    r["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": 0}
+    assert build(p, r, prof, laws)["years"]
+    # A recorded deduction is self-employment, and has no such way out.
+    r["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": 350}
+    with pytest.raises(P.PlanError, match="separate reviewed modeling$"):
+        build(p, r, prof, laws)
+
+
+def test_a_plan_starting_after_a_business_return_refuses():
+    # The filing year was the only year checked, so a plan that starts later
+    # read the spouse's 190,000 of wages as the owner's line 8d.
+    p, r, prof, laws = _joint_business(190000)
+    p["start_year"], p["ira"]["basis_source"] = 2026, "reviewed_worksheet"
+    p["years"] = p["years"][1:]
+    with pytest.raises(P.PlanError, match="cannot carry this return's self-employment"):
+        build(p, r, prof, laws)
+
+
+def test_a_legacy_business_without_owner_rows_plans_no_later_year():
+    p, r, prof, laws = _joint_business(50000)
+    del r["schedule_se"]["by_owner"]
+    with pytest.raises(P.PlanError, match="plan the filing year alone"):
+        build(p, r, prof, laws)
+
+
+def test_spouse_rows_without_a_business_keep_the_later_years():
+    p, r, prof, laws = _joint_business(90000)
+    r["form_1040"].update(line_8_schedule1_other=0, line_10_adjustments=0, line_11_agi=90000)
+    r["schedule_c"]["line_31_net"] = 0
+    _booked(r)
+    r["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": 0, "by_owner": {"primary": {
+        "schedule_c_net_subject_to_se": 0, "other_net_profit": 0, "line_8d_social_security_wages": 90000}}}
+    for year in p["years"]:
+        year["self_employment_net"] = 0
+    assert [year["magi"] for year in build(p, r, prof, laws)["years"]] == [98000, 98000]

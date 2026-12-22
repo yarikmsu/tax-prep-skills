@@ -294,7 +294,9 @@ def test_baseline_mismatch_and_unsupported_business_change():
     result["north_carolina_d400"]["line_17"] += 20
     assert "reproduce" in report(result, law).state_effect["limitations"][0]
     result, law = case()
-    assert "business deltas" in report(result, law, {"self_employment_net": 1000}).state_effect["limitations"][0]
+    # 300 x .9235 = 277.05 owes no SE tax whichever spouse earns it, so the
+    # joint return without owner rows prices federally and the state says why it cannot.
+    assert "business deltas" in report(result, law, {"self_employment_net": 300}).state_effect["limitations"][0]
 
 
 def test_ca_amt_boundary_and_ny_mixed_residency_are_unavailable():
@@ -472,3 +474,45 @@ def test_loss_year_state_frame_counts_the_whole_change():
                                       ira_owner="primary")
     assert ladder.state_effect["modeled"], ladder.state_effect
     assert [p.state_local_cost for p in ladder.rungs] == [0, 13000]
+
+
+def test_held_line_10_state_frame_counts_the_whole_change():
+    # Wages 5,000 less 7,000 of line 10: line 11 is -2,000. A 40,000
+    # distribution takes it to 38,000. The keystone holds line 10, reads its
+    # own -2,000 as 0 and moves only 38,000, which priced CA at 36,000.
+    result, law = case("CA", agi=5000)
+    result["form_1040"].update(line_10_adjustments=7000, line_11_agi=-2000)
+    result["california_540"] = {"ca_total_tax": 0}
+    r = report(result, law, {"ira_distribution": 40000})
+    assert r.state_effect["modeled"], r.state_effect
+    assert [p["agi"] for p in r.state_effect["points"]] == [-2000, 38000]
+    # Synthetic CA: (38,000 - 10,000) x 10% = 2,800 less 2 x 200 = 2,400.
+    assert r.state_effect["delta_total_tax"] == 2400
+
+
+@pytest.mark.parametrize("treatment, modeled", [("taxable", True), (None, False)])
+def test_ss_wages_takes_the_wages_verdict(treatment, modeled):
+    # ss_wages is never in the return's inputs, so the guard must still see it;
+    # it states the box 3 side of a wage change, so it is decided as wages is:
+    # priced where wages are, unavailable where a wages change would be.
+    result, law = case()
+    kwargs = scenario._rate_kwargs(PROFILE, law, "MFJ", result)
+    inputs = scenario.extract_baseline_inputs(result)
+    out = scenario.compute_scenario(inputs, {}, **kwargs)
+
+    def effect(delta):
+        point = {**inputs, **{k: (inputs.get(k) or 0) + v for k, v in delta.items()}}
+        return planning.price_state_points(result, law, 2025, "MFJ", inputs, out,
+                                           [(inputs, out), (point, out)], profile=PROFILE)
+
+    if treatment is None:
+        _drop_wages_treatment(result)
+    assert effect({"ss_wages": -5000})["modeled"] is modeled
+    assert effect({"medicare_wages": -5000})["modeled"] is modeled
+    assert effect({"wages": -5000})["modeled"] is modeled
+
+
+def _drop_wages_treatment(result):
+    for value in result.values():
+        if isinstance(value, dict) and isinstance(value.get("income_treatment"), dict):
+            value["income_treatment"].pop("wages", None)

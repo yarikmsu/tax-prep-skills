@@ -177,6 +177,9 @@ _NOT_THE_OFFICIAL_LINE = {
         "qualified medical (Form 8889 line 15)",
     ("form_8889_hsa", "line_15_taxable_distributions"):
         "taxable distributions (Form 8889 line 16)",
+    # Line 1 itself is a table with one row for each business.
+    ("form_8995_qbi", "line_1_schedule_c_total_qbi"):
+        "Schedule C QBI, total (not a form line)",
     # Box A and Box D transactions go to Schedule D lines 1a/8a only when they
     # carry NO adjustment; an adjusted one routes through Form 8949 to 1b/8b.
     # The label is neutral rather than adjustment-aware because the section does

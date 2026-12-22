@@ -505,8 +505,7 @@ def test_mfs_without_lived_apart_answer_refuses_only_when_medicare_is_priced():
 
 
 def _with_adjustments(adjustments=20000):
-    """The fixture with a non-SE line-10 adjustment: line 11 falls, the keystone's
-    AGI (which models only half the SE tax) does not."""
+    """A fixed line 10 adjustment reduces both recorded and recomputed AGI."""
     result = _load("result.json")
     form = result["form_1040"]
     form["line_10_adjustments"] = adjustments
@@ -548,12 +547,11 @@ def test_ltcg_zero_bracket_crossing_reports_magi_from_line_11():
     assert ltcg and all(c.magi == 65000 + c.at_amount for c in ltcg)
 
 
-def test_niit_baseline_reads_line_11_where_the_keystone_is_over_the_threshold():
+def test_niit_baseline_reads_line_11_after_adjustments():
     law = _load("tax_law_2026.json")
     law["federal"]["niit"]["threshold"]["mfj"] = 190000  # synthetic
     report = _build(tax_law=law, max_amount=30000, result=_with_adjustments())
-    # Line 11 $180,000 is under the threshold although the keystone's $200,000 is
-    # over it, so the baseline owes no NIIT and the conversion owes all of it.
+    # Line 11 is $10,000 below the synthetic threshold.
     assert [(c.at_amount, c.magi) for c in report.crossings if c.kind == "niit"] == [(10000, 190000)]
     assert [rung.niit_addon for rung in report.rungs] == [0, 0, 380, 760]
 
@@ -597,7 +595,10 @@ def test_template_zero_line_11_refuses():
 
 
 def test_a_recompute_off_line_11_raises_a_banner_either_way():
-    report = _build(result=_with_adjustments())
+    result = _with_adjustments()
+    assert _build(result=result).recompute_agi_gap is None
+    result["form_1040"]["line_11_agi"] -= 20000
+    report = _build(result=result)
     assert report.recompute_agi_gap == 20000
     md = rl.render_markdown(report)
     assert "The recompute's AGI is $20,000 more than line 11" in md
@@ -625,23 +626,26 @@ def test_a_recompute_off_line_11_raises_a_banner_either_way():
 
 
 def test_held_line_10_reads_the_returns_own_record_when_schedule_se_has_one():
-    # The keystone's half-SE can exceed the return's and hide a held deduction;
-    # Schedule SE records line 10 without its own deduction.
+    # Schedule SE records line 10 without its own deduction. Line 11 is
+    # 200,000 - 700. A record that no longer adds up to line 10 is stale.
     result = _load("result.json")
-    result["schedule_se"] = {"inputs": {"remaining_adjustments": 700,
+    result["form_1040"].update(line_10_adjustments=700, line_11_agi=199300)
+    result["schedule_se"] = {"computed_tax_year": 2026,
+                             "inputs": {"remaining_adjustments": 700,
                                         "adjustments_exclude_se_deduction": True}}
     report = _build(result=result)
     assert report.held_adjustments == 700
     assert "Line 10 holds $700 beyond half the self-employment tax" in rl.render_markdown(report)
-    result["schedule_se"]["inputs"]["adjustments_exclude_se_deduction"] = False
-    assert _build(result=result).held_adjustments is None
+    result["schedule_se"]["inputs"]["remaining_adjustments"] = 900
+    with pytest.raises(rl.ScenarioError, match="run /tax-compute"):
+        _build(result=result)
 
 
 def test_held_line_10_is_named_even_when_the_level_gap_cancels():
-    # A held deduction remains visible even with an offsetting line 11 discrepancy.
+    # A held deduction remains visible when line 11 reconciles.
     result = _load("result.json")
     result["form_1040"].update(line_8_schedule1_other=-7000, line_10_adjustments=7000,
-                               line_11_agi=193000)
+                               line_11_agi=186000)
     result["schedule_c"] = _tied_schedule_c(-7000)
     result["schedule_1_other_income"] = {
         "computed_tax_year": result["meta"]["tax_year"], "schedule_c_excluded_from_remaining": True,
@@ -665,9 +669,9 @@ def test_non_numeric_line_10_refuses():
 
 def test_line_11_of_zero_after_adjustments_is_not_a_placeholder():
     report = _build(result=_with_adjustments(adjustments=200000))
-    # The rung reports the return's own AGI; the keystone's level, $200,000
-    # higher, is the gap the banner names.
-    assert report.recompute_agi_gap == 200000 and report.rungs[0].agi == 0
+    # The keystone holds the $200,000 of line 10, so its AGI is line 11's 0:
+    # no gap for the banner, and the rung reports the return's own AGI.
+    assert report.recompute_agi_gap is None and report.rungs[0].agi == 0
 
 
 def test_loss_year_frame_counts_the_conversion_from_below_zero():
@@ -1229,6 +1233,10 @@ def test_a_zero_only_ladder_does_not_move_a_capped_charitable_deduction():
         "schedule_1_line_3_business_income": 1000.01, "total": 1000.01,
     }
     result["form_1040"].update(line_8_schedule1_other=1000.01, line_11_agi=200929.36)
+    # Its SE deduction is on line 10 and in the Schedule SE workpaper: 1,000.01 x
+    # .9235 x .153 = 141.30, half 70.65. Planning refuses a profit without them.
+    result["form_1040"]["line_10_adjustments"] = 70.65
+    result["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": 70.65}
     result["schedule_a"] = {"use_itemized": True, "charitable_carryforward": 5000}
     report = _build(max_amount=0, result=result)
     assert [rung.agi for rung in report.rungs] == [200929.36]

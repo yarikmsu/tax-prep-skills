@@ -502,6 +502,8 @@
 
   "form_8995_qbi": {
     "_include_if": "has QBI income or REIT dividends",
+    "line_1_schedule_c_total_qbi": null,
+    "_note_line_1_schedule_c_total_qbi": "All Schedule C rows of Form 8995 line 1 added together, 0 included and no pass-through row: their net profit less §224 tips and every deduction attributed to it (half the SE tax, SEP or other self-employed plan, self-employed health). The planners read from it how much of line 10 belongs to the business. Null when not recorded.",
     "line_2_total_qbi": 0,
     "line_5_qbi_component": 0,
     "line_6_reit_dividends": 0,

@@ -74,6 +74,7 @@ from agents.lib.scenario import (  # noqa: E402
     _rate_kwargs,
     _validate_name,
     extract_baseline_inputs,
+    held_adjustments_caveat,
     medical_floor_caveat,
     medical_floor_may_move,
     read_tax_year,
@@ -1780,6 +1781,7 @@ class HarvestReport:
     state_rate_floor_note: "str | None" = None
     salt_cap_may_move: bool = True  # gates salt_phasedown_caveat
     medical_floor_may_move: bool = True  # gates medical_floor_caveat
+    held_adjustments: "float | None" = None  # gates held_adjustments_caveat
     # AA23: Schedule A re-priced at the harvested AGI, and what that still held.
     schedule_a_repriced: bool = False
     # Same-day purchase order changes which replacement takes the loss; the
@@ -2034,7 +2036,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
     filing_status = ((result.get("meta", {}) or {}).get("filing_status")
                      or profile.get("filing_status"))
     rate_kwargs = _rate_kwargs(profile, tax_law, filing_status, result)
-    base_inputs = extract_baseline_inputs(result)
+    base_inputs = extract_baseline_inputs(result, filing_status)
 
     # CG-threshold guard, at the ENTRY point rather than inside the keystone:
     # `compute_scenario` now refuses a missing breakpoint itself (X2), but its
@@ -2360,6 +2362,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
             [harvested_agi])),
         medical_floor_may_move=(not repriced and medical_floor_may_move(
             result, return_agi, [harvested_agi])),
+        held_adjustments=base_inputs.get("held_adjustments"),
         schedule_a_repriced=repriced, schedule_a_held=held_notes,
         replacement_basis_by_order=basis_floor is not None,
         purchase_order_matters=priced.order_matters,
@@ -2422,6 +2425,7 @@ def _report_to_dict(r: HarvestReport) -> dict:
         "nonresident_income_warning": r.nonresident_income_warning,
         "salt_cap_may_move": r.salt_cap_may_move,
         "medical_floor_may_move": r.medical_floor_may_move,
+        "held_adjustments": r.held_adjustments,
         "schedule_a_repriced": r.schedule_a_repriced,
         "replacement_basis_by_order": r.replacement_basis_by_order,
         "purchase_order_matters": r.purchase_order_matters,
@@ -2865,6 +2869,7 @@ def render_markdown(r: HarvestReport) -> str:
         "threshold can save more than shown.")
     lines += medical_floor_caveat(
         r.medical_floor_may_move, "a harvest can save more than shown.")
+    lines += held_adjustments_caveat(r.held_adjustments, "a harvest can save more than shown.")
     lines += ["- This is a planning estimate, not a filed return. Confirm with your broker's "
               "realized lot reports before executing trades.", ""]
     return "\n".join(lines) + "\n"

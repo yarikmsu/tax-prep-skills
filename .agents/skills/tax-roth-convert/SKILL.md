@@ -166,21 +166,22 @@ missing fetched law without the user's explicit plan selection.
   `--ira-basis`/profile basis) are supplied; otherwise the full conversion is taxable. Basis
   aggregates all traditional/SEP/SIMPLE IRAs (per IRS rules) and is per-individual.
 - NIIT and Medicare MAGI start from Form 1040 line 11 and add each rung's change
-  in AGI. The recomputed AGI leaves out every line-10 adjustment except half the
-  SE tax (for example IRA, HSA, SEP or student-loan deductions), so only its
-  change is used. Medicare MAGI also adds line 2a tax-exempt interest. When
+  in AGI. Only the recompute's change in AGI is used, never its level. Medicare
+  MAGI also adds line 2a tax-exempt interest. When
   line 2a is not recorded, the ladder stops if a beneficiary is entered and the
   table is available; otherwise it warns that a tier can come sooner and the
   cost can be higher. Medicare MAGI does not add back excluded savings-bond
   interest (Form 8815), so for a Form 8815 filer it can read low.
   [SSA Medicare MAGI and lookback](https://secure.ssa.gov/POMS.NSF/LNX/0601101010)
-- When the recomputed AGI differs from line 11, a banner says so. The usual
-  cause is a line-10 adjustment other than half the SE tax; income the
-  recompute reads differently is another. Its brackets, long-term-gain rates
-  and credit phase-outs then start from the wrong income, so the federal cost
-  and the long-term-gain crossings can be wrong in either direction.
-- When line 10 holds adjustments beyond half the SE tax, a second banner says
-  they are held fixed. One that phases out as income rises (an IRA deduction,
+- The recompute carries line 10 in full: half the SE tax, recomputed at each
+  rung, and every other adjustment (IRA, HSA, SEP, student-loan) held at its
+  recorded amount. Its AGI therefore starts at line 11. When it differs from
+  line 11, a banner says so: the recompute reads some income differently, its
+  brackets, long-term-gain rates and credit phase-outs start from the wrong
+  income, and the federal cost and the long-term-gain crossings can be wrong
+  in either direction.
+- When line 10 holds adjustments beyond half the SE tax, a banner says they
+  are held fixed. One that phases out as income rises (an IRA deduction,
   student-loan interest) makes the federal cost, MAGI and the Medicare cost
   higher than shown.
 - A return with Marketplace coverage, or one that needs Form 8962 (advance

@@ -33,8 +33,52 @@ model that does not reproduce every credit/schedule of the filed return.
 `KEY=AMOUNT` (signed; a leading `+` on the key or value is allowed). Repeated keys sum.
 Recognized keys: `wages`, `taxable_interest`, `ordinary_dividends`, `qualified_dividends`,
 `capital_gains` (net LTCG), `ira_distribution`, `roth_conversion` (alias → `ira_distribution`),
-`self_employment_net`, `other_income`. (Withholding/estimated-payment deltas are out of scope
+`self_employment_net`, `other_income`, `ss_wages`, `medicare_wages`. (Withholding/estimated-payment deltas are out of scope
 in v1 — this skill reports the tax effect, not the balance due.)
+`ss_wages` is the change to Schedule SE line 8d (W-2 box 3), which `wages` (box 1) cannot
+state: a larger 401(k) deferral lowers box 1 and leaves box 3, and a pay cut lowers both. It
+is not income and needs the return's Schedule SE owner rows: any stated `ss_wages`, `ss_wages=0`
+included, REFUSES without them. Without it, a `wages` raise is
+added to line 8d in full (the caveats say so), and a `wages` cut that could change the SE tax
+REFUSES: re-run with `ss_wages=0` for a deferral or `ss_wages=-AMOUNT` for a pay cut.
+Additional Medicare Tax reads W-2 box 5, priced as the return's Form 8959 line 4 (box 1 itself
+where no line 4 is recorded) raised by a `wages` raise, as pay is (add `medicare_wages=0` where the raise is a smaller deferral). A `wages` cut alone leaves it, as a
+deferral does, and the report says a pay cut can save more: re-run with `medicare_wages=-AMOUNT`,
+the change to box 5, on any return. Where no line 4 is recorded, box 5 can sit above box 1, so the
+report says a raise can cost, and a stated cut save, more than shown. It is not
+income, and once stated box 5 moves by it alone. A stated `ss_wages` with no `medicare_wages` that differs
+from `wages` leaves box 5 open (a deferral holds box 5, pay above the wage base moves box 5
+and not box 3): such a change prices only when box 5 moving by `wages` and by `ss_wages` gives
+the same Form 8959 tax at line 4 (or, with none recorded, at box 1 and at the most box 5 the
+return's Schedule SE earnings leave under the threshold; with no SE earnings either, readings
+that differ refuse), and otherwise REFUSES and asks for `medicare_wages` or the revised W-2.
+**Stacks:** when the base scenario already changes `wages` or states `ss_wages` or
+`medicare_wages`, a step that states `ss_wages` or `medicare_wages` (0 included) or changes `wages`
+REFUSES, as does a `self_employment_net` change on a return with Schedule SE owner rows. The one
+exception: with no owner rows and neither box stated, raises stack on raises and cuts on cuts. Else re-run from `result.json` with all of those changes in ONE
+scenario, where the checks above read the whole change. A step that changes none of them,
+or a stack whose base changes none of those wages, prices as usual. On a
+joint return, with or without Schedule SE owner rows, a `wages` or `self_employment_net`
+change (and, with owner rows, an `ss_wages` change) needs an owner allocation the grammar cannot give, so it refuses, unless no
+owner can reach Schedule SE's line 4c threshold however it is split (with no owner rows, either
+spouse may hold the whole Schedule C), or the return has no business and a new one owes the same
+SE tax whichever spouse runs it (it prices as one spouse's), or, with owner rows, a change to wages alone leaves each
+owner's SE tax the same whoever earned it. A single filer with no owner rows keeps box 1 as line 8d.
+
+An IRA deduction cannot exceed earned income, and line 10 does not say how much of it is one. Where
+a `wages` or `self_employment_net` cut leaves less earned income than line 10 holds, the rest is
+priced as lost, and the report says the cut saves more if it is another deduction.
+
+Beside a business, line 10 amounts beyond half the SE tax may or may not reduce QBI (a SEP
+does, an IRA deduction does not). The total of the Schedule C rows of Form 8995 line 1
+(`form_8995_qbi.line_1_schedule_c_total_qbi`) tells them apart. Without it, or where it
+does not fit the profit and line 10, every change
+REFUSES, here and in every planner that prices one; record the total with `/tax-compute` and
+re-run. A return with no self-employment needs none: its line 10 belongs to no business.
+Where the business does own some of line 10, a `self_employment_net` cut REFUSES, and so does a
+raise where that total is 0 (the deductions used up the profit) or the return does not list
+exactly one business in `schedule_c.activities` (one of several may be capped by its own profit, and the step cannot say whose raise it is): their limit moves with the
+earnings, so price it with `/tax-compute` on a copy.
 
 `qualified_dividends` is the qualified SPLIT of `ordinary_dividends` (1040 line 3a ⊆ 3b): it
 shifts how much of ordinary gets the preferential rate but does not change gross income on its
@@ -81,8 +125,9 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
 
 2. **Pick a name and deltas.** Default name is `scenario`; pass `--name` for a meaningful
    label (a single path segment — letters, digits, `-`, `_`). To stack on a prior scenario,
-   pass `--base scenarios/<other>.json`. A base priced on a different line 12, or saved
-   before the anchor recorded one, is refused: re-run it from `result.json` first. A
+   pass `--base scenarios/<other>.json`. A base priced on a different line 12, saved
+   before the anchor recorded one, or saved before line 10, Schedule C and wage changes were
+   carried as they are now, is refused: re-run it from `result.json` first. A
    return whose charitable deduction hit its AGI limit (`schedule_a.charitable_carryforward`
    above zero) refuses unless complete inputs re-price it and
    `schedule_a.charitable_limits_confirmed` explicitly confirms public-charity

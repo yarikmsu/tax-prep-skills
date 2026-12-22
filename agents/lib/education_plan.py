@@ -441,7 +441,10 @@ def _income_reasons(ret: _Return, screen: dict, report: scenario.ScenarioReport,
         (screen["agi_credits"], "Schedule 3 credits other than the education credits are held at their recorded amounts"),
         (_amount(form, "line_13b_schedule_1a_deductions"),
          "Federal Schedule 1-A deductions are held at the recorded amounts"),
-        (_amount(form, "line_10_adjustments") != report.base_outcome.adjustments,
+        # The keystone carries them (held_adjustments), so its level matches
+        # line 10; what is disclosed is that they stay fixed as AGI moves.
+        (bool(report.inputs.get("held_adjustments"))
+         or _amount(form, "line_10_adjustments") != report.base_outcome.adjustments,
          "Federal Schedule 1 adjustments beyond the modeled self-employment deduction are held"),
         (_amount(form, "line_13a_qbi_deduction"),
          "The federal qualified business income deduction needs a reviewed comparison"),
@@ -573,6 +576,10 @@ def _notes(ret: _Return, candidates: list) -> list[str]:
     return notes
 
 
+class _UnpricedIncomeChange(Exception):
+    """The return's own income prices, and this change to it does not."""
+
+
 def build_education_plan(result: dict, profile: dict, law: dict, year: int, *,
                          name: str, today: datetime.date) -> dict:
     """Price one household product of the reviewed education alternatives."""
@@ -587,14 +594,23 @@ def build_education_plan(result: dict, profile: dict, law: dict, year: int, *,
 
     def price(delta_income: float) -> scenario.ScenarioReport:
         if delta_income not in reports:
-            reports[delta_income] = scenario.build_report(
-                result, profile, law, year, name, {"other_income": delta_income}, None, today)
+            try:
+                reports[delta_income] = scenario.build_report(
+                    result, profile, law, year, name, {"other_income": delta_income}, None, today)
+            except (ValueError, scenario.ScenarioError) as exc:
+                if delta_income:
+                    raise _UnpricedIncomeChange(redact(exc)) from exc
+                raise
         return reports[delta_income]
 
     candidates = []
     for baseline, combination, allocated in _combinations(ret):
-        candidate = _price_candidate(ret, screen, combination, allocated, baseline,
-                                     original_income, other_return, price, reasons)
+        try:
+            candidate = _price_candidate(ret, screen, combination, allocated, baseline,
+                                         original_income, other_return, price, reasons)
+        except _UnpricedIncomeChange as exc:
+            reasons.add(f"Candidates that change income are left out where they cannot be priced: {exc}")
+            continue
         if candidate is not None:
             candidates.append(candidate)
     if not reasons:

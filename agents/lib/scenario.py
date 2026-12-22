@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from agents.lib.projection import (  # noqa: E402
     ProjectionError,
     _binary_status_key,
+    _canonical_status,
     additional_medicare_threshold,
     capital_gains_limits,
     _capital_loss_limit,
@@ -40,6 +41,8 @@ from agents.lib.rollover import (  # noqa: E402
 )
 from agents.lib.secure_fs import atomic_write, redact, secure_path  # noqa: E402
 from agents.lib.tax_computations import (  # noqa: E402
+    SCENARIO_COVERED_WAGES,
+    SCENARIO_MEDICARE_WAGES,
     SCENARIO_INPUT_KEYS,
     _medical_deductible,
     _coerce_numeric,
@@ -75,10 +78,11 @@ class ScenarioError(Exception):
 # Delta keys the user may type. roth_conversion is an alias: a Roth conversion is
 # taxable ordinary income, modeled as an IRA distribution.
 DELTA_ALIASES = {"roth_conversion": "ira_distribution"}
-DELTA_KEYS = set(SCENARIO_INPUT_KEYS) | set(DELTA_ALIASES)
+DELTA_KEYS = set(SCENARIO_INPUT_KEYS) | set(DELTA_ALIASES) | {SCENARIO_COVERED_WAGES, SCENARIO_MEDICARE_WAGES}
 
-# Earlier anchors may carry Schedule C in both self_employment_net and other_income.
-SCENARIO_INCOME_VERSION = 1
+# Anchors saved earlier held Schedule C twice or none of line 10. The other
+# stacking checks compare keys such a base lacks anyway.
+SCENARIO_INCOME_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -94,6 +98,7 @@ class Outcome:
     total_federal_tax: float
     used_qdcg: bool
     taxable_ss: float = 0.0
+    line_10_lost: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -340,10 +345,24 @@ def _business_line_31(section: dict) -> float:
                             "Run /tax-compute before modeling this return.") from None
 
 
-def extract_baseline_inputs(result: dict) -> dict:
-    """Map a computed result.json into the normalized income input set."""
+def _schedule_se(result: dict) -> dict:
+    """The Schedule SE section, refused before any reader calls into it."""
+    schedule = result.get("schedule_se") or {}
+    if not isinstance(schedule, dict):
+        raise ScenarioError("Review Schedule SE before planning")
+    return schedule
+
+
+def extract_baseline_inputs(result: dict, filing_status: "str | None" = None) -> dict:
+    """Map a computed result.json into the normalized income input set.
+
+    `filing_status` is the caller's status for a result.json whose meta has
+    none: the builder settles Schedule SE owners from the profile then.
+    """
     f = result.get("form_1040", {}) or {}
-    wages = _num(f.get("line_1z_total_wages") or f.get("line_1a_wages"), "wages")
+    # In cents, as compute_scenario merges them: a summed 40000.30000000001
+    # would otherwise differ from the same figure priced with no change.
+    wages = round(_num(f.get("line_1z_total_wages") or f.get("line_1a_wages"), "wages"), 2)
     # Capital gains, in order of fidelity:
     #  1. Schedule D with short/long detail → net the two, preserving rate character
     #     (LT gain → preferential QDCG; ST gain → ordinary; net loss → capped in keystone).
@@ -471,6 +490,99 @@ def extract_baseline_inputs(result: dict) -> dict:
         inputs["social_security"] = {"regular_worksheet_confirmed": True,
                                      "worksheet": dict(worksheet),
                                      "origin": {k: inputs[k] for k in SCENARIO_INPUT_KEYS}}
+    schedule = _schedule_se(result)
+    evidence = schedule.get("inputs") or {}
+    if not isinstance(evidence, dict):
+        raise ScenarioError("Review Schedule SE inputs before planning")
+    deduction = schedule.get("schedule_1_line_15_deductible_se_tax")
+    if deduction is None and se_net > 0:
+        # Line 10 already holds this business's SE deduction, and the
+        # keystone adds its own: holding all of line 10 counted it twice.
+        raise ScenarioError("Schedule C profit needs the Schedule SE workpaper; run /tax-compute "
+                            "before planning")
+    line_10 = _num(f.get("line_10_adjustments"), "Form 1040 line 10")
+    se_deduction = _num(deduction, "Schedule SE deduction")
+    if se_deduction < 0:
+        # Half of an SE tax is never negative; subtracting one would hold a
+        # line-10 adjustment the return does not have.
+        raise ScenarioError("Review the Schedule SE deduction: it is below zero")
+    held = line_10 - se_deduction
+    # As the builder's own stale check: with no Schedule SE computed it reads
+    # none of these inputs, so /tax-compute could not clear a leftover one.
+    settled = bool(schedule.get("by_owner")) or schedule.get("computed_tax_year") is not None
+    if settled and evidence.get("adjustments_exclude_se_deduction") is True:
+        if evidence.get("remaining_adjustments") is None:
+            raise ScenarioError("Review remaining Schedule SE adjustments")
+        remaining = _num(evidence.get("remaining_adjustments"), "Schedule SE remaining adjustments")
+        # The builder writes line 10 as exactly this sum. A remainder left
+        # behind or edited since would move AGI off line 11 unnoticed.
+        if round(remaining + se_deduction, 2) != round(line_10, 2):
+            raise ScenarioError("Schedule SE remaining adjustments plus the SE deduction differ from "
+                                "Form 1040 line 10; run /tax-compute before planning")
+    if held < -1:
+        raise ScenarioError("Review line 10 and the Schedule SE deduction")
+    if held <= 1:
+        held = 0.0  # Line 10 kept in whole dollars, not a deduction of its own.
+    owners = schedule.get("by_owner")
+    listed = (result.get("schedule_c") or {}).get("activities")
+    activities = [row for row in listed if isinstance(row, dict)] if isinstance(listed, list) else []
+    if not owners and se_net <= 0:
+        # A partner's SE tax with no owner rows: the keystone sees no earnings
+        # to recompute the deduction from, so line 10 is held whole.
+        held = line_10
+    if held:
+        inputs["held_adjustments"] = round(held, 2)
+        qbi_form = result.get("form_8995_qbi")
+        own_qbi = qbi_form.get("line_1_schedule_c_total_qbi") if isinstance(qbi_form, dict) else None
+        # With the profit and wages it goes with: a stacked base has moved
+        # both away from the return's.
+        inputs["recorded_qbi"] = {
+            "schedule_c_qbi": None if own_qbi is None else _num(own_qbi, "Form 8995 line 1, Schedule C"),
+            "net": se_net, "wages": wages, "se_deduction": se_deduction,
+            "businesses": len(activities)}
+    status = (result.get("meta") or {}).get("filing_status") or filing_status
+    # Form 8959 line 4, the return's box 5: a stated ss_wages reads box 5 from
+    # it, since box 1 can sit on the other side of the threshold.
+    medicare = result.get("form_8959_additional_medicare")
+    medicare = medicare if isinstance(medicare, dict) else {}
+    line_4, parts = medicare.get("line_4_total_medicare_wages"), []
+    verified = medicare.get("computed_tax_year") is not None or isinstance(owners, dict) and any(
+        _num(row.get("net_earnings"), "Schedule SE net earnings") > 0 for row in owners.values() if isinstance(row, dict))
+    if not isinstance(line_4, bool) and line_4 == 0 and not verified:
+        # The builder checks line 4 against the W-2s only where an owner has
+        # earnings or it computes the form. A 0 typed on another return hid
+        # the tax on a raise over the threshold.
+        line_4 = None
+    if line_4 is None:
+        # The builder writes line 4 beside a Schedule C only. Lines 1-3 add up
+        # to it, and the template's zeros record nothing.
+        parts = [medicare.get(key) or 0 for key in (
+            "line_1_medicare_wages", "line_2_unreported_tips", "line_3_form_8919_wages")]
+    for amount in (parts if line_4 is None else [line_4]):
+        if (isinstance(amount, bool) or not isinstance(amount, (int, float))
+                or not math.isfinite(amount) or amount < 0):
+            raise ScenarioError("Review Form 8959 line 4, and lines 1-3 it adds up, before planning")
+    if parts and parts[0]:
+        line_4 = round(sum(parts), 2)
+    box_5 = {} if line_4 is None else {"medicare_wages": line_4}
+    if owners:
+        if not isinstance(owners, dict) or set(owners) - {"primary", "spouse"}:
+            raise ScenarioError("Review Schedule SE owners")
+        inputs["owner_se"] = {
+            "wages": wages, "net": se_net, "rows": owners,
+            "joint": _canonical_status(status, "Schedule SE") == "MFJ", **box_5,
+        }
+        return inputs
+    inputs["return_medicare"] = {"wages": wages, "net": se_net, **box_5}
+    if status is not None and _canonical_status(status, "Schedule SE") == "MFJ":
+        # No owner rows on a joint return: box 1 is the household's, not one
+        # earner's line 8d, so the keystone must know whose change it cannot
+        # tell. Empty rows say so; the single filer keeps main's proxy. One
+        # spouse's loss can hide the other's profit in the net, so the profits
+        # alone and the filed deduction go along.
+        profits = sum(max(0.0, _num(row.get("line_31_net"), "Schedule C activity line 31")) for row in activities)
+        inputs["owner_se"] = {"wages": wages, "net": se_net, "rows": {}, "joint": True,
+                              "most": max(se_net, profits), "se_deduction": se_deduction}
     return inputs
 
 
@@ -547,7 +659,18 @@ def _rate_kwargs(profile: dict, tax_law: dict, filing_status: "str | None",
     cg_zero, cg_fifteen = capital_gains_limits(tax_law, filing_status, "scenario")
     ctc_cfg = fed.get("child_tax_credit", {}) or {}
     addl_cfg = fed.get("additional_medicare_tax", {}) or {}
+    owner_rates: dict = {}
+    if _schedule_se(result).get("by_owner"):
+        from agents.lib.tax_computations import DeferredSERates
+        from agents.lib.tax_computations.federal.schedule_c import _rates
+        try:
+            owner_rates["se_rates"] = _rates(tax_law)
+        except ValueError as exc:
+            # A loss-only business builds without the SE rate cache; its
+            # refusal waits for an owner with earnings to price.
+            owner_rates["se_rates"] = DeferredSERates(exc)
     return {
+        **owner_rates,
         "brackets": brackets,
         "cg_zero_limit": cg_zero,
         "cg_fifteen_limit": cg_fifteen,
@@ -569,7 +692,7 @@ def _outcome(d: dict) -> Outcome:
         taxable_income=d["taxable_income"], tax_before_credits=d["tax_before_credits"],
         ctc=d["ctc"], se_tax=d["se_tax"], additional_medicare=d["additional_medicare"],
         total_federal_tax=d["total_federal_tax"], used_qdcg=d["used_qdcg"],
-        taxable_ss=d.get("taxable_ss", 0.0),
+        taxable_ss=d.get("taxable_ss", 0.0), line_10_lost=d.get("line_10_lost", 0.0),
     )
 
 
@@ -611,7 +734,7 @@ def resolve_base(result: dict, base_scenario: "dict | None", year: int,
     """
     if base_scenario is None:
         return {
-            "inputs": extract_baseline_inputs(result),
+            "inputs": extract_baseline_inputs(result, filing_status),
             "anchor": None,  # filled by build_report after the zero-delta recompute
             "applied_deltas": [],
             "base_label": "result.json",
@@ -684,20 +807,27 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
         _require_the_same_deduction(base["anchor"], rate_kwargs["deduction"])
         version = base["anchor"].get("income_version")
         if type(version) is not int or version != SCENARIO_INCOME_VERSION:
-            raise ScenarioError(
-                "--base scenario uses an incompatible income calculation. "
-                "Re-run it from result.json, then stack on the new file.")
+            raise ScenarioError("--base scenario was saved before line 10, Schedule C and wage changes "
+                                "were carried as they are now; re-run it from result.json, then stack "
+                                "on the new file")
     base_inputs = base["inputs"]
-    original_inputs = base_inputs if base_scenario is None else extract_baseline_inputs(result)
+    return_inputs = base_inputs if base_scenario is None else extract_baseline_inputs(result, filing_status)
     if base_inputs.get("social_security") is not None:
         read_tax_year(result, year)
-    if base_scenario is not None and base_inputs.get("social_security") != original_inputs.get("social_security"):
+    if base_scenario is not None and base_inputs.get("social_security") != return_inputs.get("social_security"):
         raise ScenarioError("The base scenario used different or missing Social Security evidence; "
                             "re-run it from result.json before stacking")
     if (base_scenario is not None
             and base_inputs.get("schedule_1a_se_tips", 0)
-            != original_inputs["schedule_1a_se_tips"]):
+            != return_inputs["schedule_1a_se_tips"]):
         raise ScenarioError("The base scenario used a different deducted SE-tip split; "
+                            "re-run it from result.json before stacking")
+    # A base saved before line 10 was carried holds none of it, so its AGI
+    # sits off the return's frame by the held adjustments.
+    if base_scenario is not None and any(
+            base_inputs.get(key) != return_inputs.get(key)
+            for key in ("held_adjustments", "owner_se", "recorded_qbi", "return_medicare")):
+        raise ScenarioError("The base scenario used different line 10 or Schedule SE inputs; "
                             "re-run it from result.json before stacking")
 
     # Deltas are applied verbatim (no derived adjustments), so every delta is exactly
@@ -711,7 +841,7 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     scen_out = compute_scenario(base_inputs, deltas, **rate_kwargs)
     # The keystone's AGI for the return itself: the frame every held-deduction
     # check is measured in, which a stacked base has already moved away from.
-    original_out = base_out if base_scenario is None else compute_scenario(original_inputs, {}, **rate_kwargs)
+    original_out = base_out if base_scenario is None else compute_scenario(return_inputs, {}, **rate_kwargs)
     return_agi = signed_agi(original_out)
     priced = [signed_agi(base_out), signed_agi(scen_out)]
     # AA23: Schedule A re-priced at each AGI where the return recorded what a
@@ -776,7 +906,7 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
         {"key": k, "amount": v} for k, v in deltas.items()
     ]
     state_effect = price_state_points(
-        result, tax_law, year, filing_status, original_inputs, original_out,
+        result, tax_law, year, filing_status, return_inputs, original_out,
         [(base_inputs, base_out), (resolved_inputs, scen_out)], profile=profile)
     if base_scenario is not None:
         prior = base_scenario.get("state_effect") or {}
@@ -861,12 +991,8 @@ def _return_frame(result: dict, keystone_agi: float,
                   priced_agis: "list[float]") -> "tuple[float, list[float]]":
     """The return's own AGI, and each priced keystone AGI carried to it.
 
-    The keystone models half the SE tax as its only adjustment, so its AGI
-    sits off line 11 by every other line-10 adjustment — an IRA deduction, an
-    HSA, student-loan interest. Its DIFFERENCES are right and its levels are
-    not, so a priced AGI is line 11 plus how far the keystone moved from its
-    recompute of the return itself, `keystone_agi`. Comparing levels dropped
-    the caveat where it applied and showed it where it did not.
+    Carry differences from the recomputed baseline to recorded line 11
+    even when the simplified income model leaves a level difference.
     """
     line_11 = _known_amount((result.get("form_1040", {}) or {}).get("line_11_agi"))
     anchor = keystone_agi if line_11 is None else line_11
@@ -1133,6 +1259,15 @@ def medical_floor_caveat(may_move: bool, effect: str) -> "list[str]":
     return [f"- {medical_floor_sentence(effect)}"] if may_move else []
 
 
+def held_adjustments_caveat(held: "float | None", effect: str) -> "list[str]":
+    """The caveat a report owes wherever line 10 holds more than half the SE
+    tax. The keystone keeps the rest fixed, which under-states a change that
+    moves an income-limited deduction in it."""
+    return [f"- **⚠ Line 10 holds ${held:,.0f} beyond half the self-employment tax, held fixed "
+            "here.** Where that includes a deduction that phases out as income rises (an IRA "
+            f"deduction, student-loan interest), {effect}"] if held else []
+
+
 def salt_phasedown_caveat(may_move: bool, effect: str) -> "list[str]":
     """The caveat a `compute_scenario` report owes wherever §164(b)(7)(B) can
     move the SALT cap; `salt_cap_may_move` decides where.
@@ -1214,6 +1349,43 @@ def render_markdown(r: ScenarioReport) -> str:
               "threshold may read slightly off. The filed /tax-compute return handles "
               "them exactly.",
               "- NIIT, IRMAA, and AMT thresholds are not flagged in v1 (see backlog #6)."]
+    lines += held_adjustments_caveat(
+        r.inputs.get("held_adjustments"),
+        "added income can cost more than shown, and less income can save more.")
+    if r.scenario_outcome.line_10_lost:
+        lines += [f"- **⚠ ${r.scenario_outcome.line_10_lost:,.2f} of line 10 is priced as lost.** An IRA deduction "
+                  "cannot exceed the year's earned income, and this scenario leaves less of it than line 10 "
+                  "holds. Where that amount is another deduction (student-loan interest, HSA), or a K-1 "
+                  "partner's self-employment earnings that the return does not record still cover it, it "
+                  "stays, and the cut saves more than shown."]
+    owner_se = r.inputs.get("owner_se")
+    if (isinstance(owner_se, dict) and owner_se.get("rows") and SCENARIO_COVERED_WAGES not in r.inputs
+            and _coerce_numeric(r.inputs.get("wages"), default=0) > _coerce_numeric(owner_se.get("wages"), default=0)):
+        lines += [f"- The `wages` raise is added to Schedule SE line 8d (W-2 box 3) in full. "
+                  "If box 3 counts less of it, as with a smaller 401(k) deferral, the "
+                  "self-employment tax can be higher than shown; give "
+                  f"`{SCENARIO_COVERED_WAGES}` with the box 3 change to price it."]
+    of_return = owner_se if isinstance(owner_se, dict) and owner_se.get("rows") else r.inputs.get("return_medicare")
+    if (isinstance(of_return, dict) and not {SCENARIO_COVERED_WAGES, SCENARIO_MEDICARE_WAGES} & set(r.inputs)
+            and r.scenario_outcome.additional_medicare > 0
+            and _coerce_numeric(r.inputs.get("wages"), default=0) < _coerce_numeric(of_return.get("wages"), default=0)):
+        lines += ["- The `wages` cut leaves Medicare wages (W-2 box 5) as they were, as a larger 401(k) "
+                  "deferral does, so no Additional Medicare Tax saving is shown. A pay cut or a lost job can "
+                  f"save more; give `{SCENARIO_MEDICARE_WAGES}` with the box 5 change to price one."]
+    if (isinstance(of_return, dict) and SCENARIO_MEDICARE_WAGES not in r.inputs
+            and r.scenario_outcome.additional_medicare > r.base_outcome.additional_medicare
+            and _coerce_numeric(r.inputs.get("wages"), default=0) > _coerce_numeric(of_return.get("wages"), default=0)):
+        lines += ["- The `wages` raise is added to Medicare wages (W-2 box 5) too, as a pay raise is, so its cost "
+                  "includes Additional Medicare Tax. A smaller 401(k) deferral leaves box 5 as it was and costs "
+                  f"less; give `{SCENARIO_MEDICARE_WAGES}=0` to price one."]
+    if (isinstance(of_return, dict) and "medicare_wages" not in of_return
+            and (r.inputs.get(SCENARIO_MEDICARE_WAGES)
+                 or any(_coerce_numeric(r.inputs.get(key), default=0) > _coerce_numeric(of_return.get(name), default=0)
+                        for key, name in (("wages", "wages"), ("self_employment_net", "net"))))):
+        lines += ["- The return records no Form 8959 line 4, so Medicare wages (W-2 box 5) are read from box 1, "
+                  "and a 401(k) deferral makes them higher. If box 5, any raise and any self-employment "
+                  "earnings together pass the Additional Medicare Tax threshold, a raise can cost, and a stated "
+                  "cut can save, up to 0.9% more than shown."]
     lines += schedule_a_caveat(r.schedule_a_repriced, r.schedule_a_held)
     lines += salt_phasedown_caveat(
         r.salt_cap_may_move, "a delta that raises modified AGI above the threshold can "

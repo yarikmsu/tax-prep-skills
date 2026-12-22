@@ -95,7 +95,7 @@ class RothLadderError(Exception):
 class LadderRung:
     amount: float           # gross conversion modeled at this rung
     taxable_conversion: float  # taxable portion after Form 8606 pro-rata (== amount when no basis)
-    agi: float              # keystone AGI before its 0 floor: off line 11 by non-SE adjustments, right as a change
+    agi: float              # line 11 plus this rung's keystone AGI move, before the 0 floor
     taxable_income: float
     fed_tax_anchored: float  # line 24 + keystone marginal effect (ex-NIIT)
     niit_addon: float        # incremental NIIT vs the $0 rung
@@ -414,7 +414,7 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
     enrollment_years = None if medicare.months is None else sum(medicare.months) / 12
 
     rate_kwargs = _rate_kwargs(profile, tax_law, filing_status, result)
-    base_inputs = extract_baseline_inputs(result)
+    base_inputs = extract_baseline_inputs(result, filing_status)
     if base_inputs.get("social_security") is not None:
         read_tax_year(result, year)
     basis_modeled, basis, value = _resolve_basis(profile, ira_basis, ira_value, ira_owner)
@@ -424,45 +424,26 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
     base_out = compute_scenario(base_inputs, {}, **rate_kwargs)
     baseline_recompute = base_out["total_federal_tax"]
     anchor = {"line_24": line24, "baseline_recompute_total": baseline_recompute}
-    # The keystone's only line-10 adjustment is half the SE tax, so its AGI
-    # sits off line 11 by any other adjustment; only its differences are
-    # right (scenario._return_frame). NIIT and IRMAA compare an AGI level, so
-    # they read line 11 plus each rung's move. The brackets, the LTCG
-    # breakpoints and the credit phase-outs still read the keystone's level,
-    # which the recompute-gap banner names.
+    # Preserve the return anchor even when the recompute differs.
     form = result.get("form_1040") or {}
     line_11 = _known_amount(form.get("line_11_agi"))
     if line_11 is None:
         raise RothLadderError("Form 1040 line 11 AGI must be recorded: NIIT and Medicare MAGI "
                               "are measured from it. Run /tax-compute.")
-    raw_line_10 = form.get("line_10_adjustments")
-    other_adjustments = (0.0 if raw_line_10 is None
-                         else _num(raw_line_10, "Form 1040 line 10") - base_out["adjustments"])
     # Before the keystone's floor at 0, as the frame reads it: a loss year's
     # placeholder 0 would carry the loss into every rung's MAGI. Cent-rounded
     # as each rung's is, or a $0 rung reads float residue as an AGI move.
     unfloored_agi = signed_agi(base_out)
-    if line_11 == 0 and abs(unfloored_agi - other_adjustments) >= 1:
+    if line_11 == 0 and abs(unfloored_agi) >= 1:
         raise RothLadderError(
             "Form 1040 line 11 is 0, the template's placeholder, although the return has "
             "income. Run /tax-compute. If line 11 is right, the recompute reads the income "
-            "differently (for example a Schedule C counted in line 8 and again as "
-            "self-employment income), and the ladder cannot price this return.")
+            "differently and the ladder cannot price this return.")
     # Measured, not inferred from line 10: income the keystone reads
     # differently moves its level too.
     agi_gap = unfloored_agi - line_11
     recompute_agi_gap = None if abs(agi_gap) < 1 else round(agi_gap, 2)
-    # What line 10 holds fixed, apart from any level gap that could cancel
-    # it: the return's own record when Schedule SE confirmed one, since the
-    # keystone's half-SE reads box 1 wages where Schedule SE reads box 3.
-    schedule_se = result.get("schedule_se")
-    se_inputs = schedule_se.get("inputs") if isinstance(schedule_se, dict) else None
-    recorded = (se_inputs.get("remaining_adjustments")
-                if isinstance(se_inputs, dict)
-                and se_inputs.get("adjustments_exclude_se_deduction") is True else None)
-    held = (other_adjustments if recorded is None
-            else _num(recorded, "Schedule SE remaining adjustments"))
-    held_adjustments = round(held, 2) if held > 0.01 else None
+    held_adjustments = base_inputs.get("held_adjustments")
 
     nii = _net_investment_income(base_inputs)
     niit_threshold, niit_rate = _niit_params(tax_law, filing_status)
@@ -726,9 +707,7 @@ def render_markdown(r: LadderReport) -> str:
     if r.recompute_agi_gap is not None:
         side = "more" if r.recompute_agi_gap > 0 else "less"
         lines += [f"> **⚠ The recompute's AGI is {_money(abs(r.recompute_agi_gap))} {side} "
-                  "than line 11.** It models only half the self-employment tax in line 10 "
-                  "(not, for example, IRA, HSA, SEP or student-loan deductions), and it can read "
-                  "income differently from the return. Its brackets, long-term-gain rates and "
+                  "than line 11.** Its brackets, long-term-gain rates and "
                   "credit phase-outs start from the wrong income, so the federal cost and the "
                   "long-term-gain crossings can be wrong in either direction. NIIT and Medicare "
                   "MAGI start from line 11.", ""]

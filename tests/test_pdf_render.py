@@ -400,9 +400,12 @@ class TestTheCodexRoundRules:
         says so, and this is that list in code."""
         text = " ".join(_text(_render(tmp_path, _result(
             schedule_d={"line_1c_1099b_box_c": 4200.0},
-            form_8889_hsa={"line_14c_qualified_medical": 900.0}))).split())
+            form_8889_hsa={"line_14c_qualified_medical": 900.0},
+            form_8995_qbi={"line_1_schedule_c_total_qbi": 74935.22}))).split())
         assert "Schedule D line 3" in text and "Form 8889 line 15" in text
         assert "Line 1c" not in text and "Line 14c" not in text
+        # Form 8995 line 1 has one row for each business, not their total.
+        assert "Schedule C QBI, total (not a form line)" in text and "Line 1 — schedule c" not in text
 
     def test_a_local_currency_amount_is_not_printed_as_dollars(self, tmp_path):
         """`form_1116_ftc` carries the payer's own currency beside the converted

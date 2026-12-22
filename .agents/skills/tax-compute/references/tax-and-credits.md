@@ -1035,7 +1035,8 @@ pay, and at the scholarship inclusion that reaches each tier. Show the
 report's notes with the table: an amount between two tiers can cost less
 where a bracket boundary or the credit's phase-out falls between them, the
 Tax Table can reorder close settlements, and an AOTC uses one of the
-student's four years. Where a named limitation leaves the candidates unranked,
+student's four years. A candidate whose income change the return cannot price is
+left out, with the reason among the limitations. Where a named limitation leaves the candidates unranked,
 review the affected worksheets before comparing settlements. If the user
 selects an election, record it through the education worksheet in step 1 and
 recompute the full return and its filing checks.

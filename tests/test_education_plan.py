@@ -186,6 +186,22 @@ def test_llc_pool_applies_once_to_two_students():
     assert best["nonrefundable_education_credit"] == 2000
 
 
+def test_held_schedule_1_adjustments_leave_an_income_change_unranked():
+    # Student-loan interest (§221) and an IRA deduction (§219(g)) phase out as
+    # MAGI rises, and the keystone holds them fixed. The keystone now carries
+    # them, so its line 10 matches the return's and only held_adjustments
+    # still shows they are there.
+    row = _student(expenses=5600, assistance=5600, scholarship={
+        "flexible_total": 4400, "included": 0, "recipient_on_return": True})
+    result, profile, law = _case([row], wages=41750)
+    result["form_1040"]["line_10_adjustments"] = 2500
+    result["form_1040"]["line_11_agi"] -= 2500
+    plan = _compare(result, profile, law)
+    assert not plan["ranked"]
+    assert ("Federal Schedule 1 adjustments beyond the modeled self-employment "
+            "deduction are held") in plan["limitations"]
+
+
 def test_qtp_income_changes_on_separate_return_unranked():
     row = _student(distribution=(5300, 950), on_return=False)
     plan = _compare(*_case([row]))
@@ -696,3 +712,35 @@ def test_unranked_table_lists_the_lowest_estimated_settlements():
     table = [line for line in education_plan.render_markdown(plan).splitlines()
              if line.startswith("| ") and "---" not in line][1:]
     assert table[0].endswith(f"| ${lowest:,.2f} |")
+
+
+def test_an_income_change_nothing_prices_leaves_the_other_candidates():
+    # What the pricing does where line 10 holds deductions beside a Schedule C
+    # and the return never recorded that schedule's QBI: only a change refuses.
+    row = _student(expenses=4000, assistance=3000,
+                   scholarship={"flexible_total": 3000, "included": 0, "recipient_on_return": True})
+    result, profile, law = _case([row], wages=39250)
+    prices = education_plan.scenario.build_report
+
+    def refuse(*args):
+        if args[5]["other_income"]:
+            raise education_plan.scenario.ScenarioError("nothing records how much; run /tax-compute")
+        return prices(*args)
+    everything = _compare(result, profile, law)
+    assert any(c["income_change"] for c in everything["candidates"])
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(education_plan.scenario, "build_report", refuse)
+        plan = _compare(result, profile, law)
+    assert not plan["ranked"] and "nothing records how much" in " ".join(plan["limitations"])
+    kept = [c["students"] for c in everything["candidates"] if not c["income_change"]]
+    assert len(plan["candidates"]) == len(kept) > 1
+    assert all(c["students"] in kept for c in plan["candidates"])
+    assert "nothing records how much; run /tax-compute." in education_plan.render_markdown(plan)
+
+
+def test_a_return_that_does_not_price_still_stops_the_comparison(monkeypatch):
+    def refuse(*args):
+        raise education_plan.scenario.ScenarioError("no baseline")
+    monkeypatch.setattr(education_plan.scenario, "build_report", refuse)
+    with pytest.raises(education_plan.scenario.ScenarioError, match="no baseline"):
+        _compare(*_case([_student()]))

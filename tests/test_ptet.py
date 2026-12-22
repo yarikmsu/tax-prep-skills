@@ -121,6 +121,15 @@ def test_analyze_ca_full_benefit_when_cap_exhausted():
     assert r.total_net_fed_savings == 5580.0
 
 
+def test_analyze_names_the_line_10_deductions_it_holds():
+    def notes(**held):
+        r = analyze(baseline_inputs={**BASELINE, **held}, rate_kwargs=RATE_KW,
+                    state_incomes={"CA": 200000}, tax_year=2026, filing_status="MFJ")
+        return [n for n in r.notes if "beyond half the self-employment tax" in n]
+    assert notes() == []
+    assert notes(held_adjustments=2500)[0].startswith("**⚠ Line 10 holds $2,500")
+
+
 def test_analyze_salt_room_reduces_benefit():
     # $10k of unused SALT cap at a 30% marginal rate was deductible anyway →
     # net benefit = 5,580 − (0.30 × 10,000) = 2,580.

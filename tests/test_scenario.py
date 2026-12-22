@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from agents.lib import scenario as sc
 from agents.lib.secure_fs import write_secure
 from agents.lib.tax_computations import compute_scenario
-from tests.test_return_builder import _tied_schedule_c
+from tests.test_return_builder import _booked, _tied_schedule_c
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "scenario"
 REPO = Path(__file__).resolve().parent.parent
@@ -528,6 +528,13 @@ def test_build_report_negative_delta_marginal_rate_sign():
     assert r.diff.delta_total_tax < 0
     assert r.diff.marginal_rate is not None and r.diff.marginal_rate > 0
     assert r.diff.anchored_scenario_total_tax < r.anchor["line_24"]
+
+
+def test_the_report_names_the_line_10_deductions_it_holds():
+    r = _build(["wages=10000"])
+    assert "beyond half the self-employment tax" not in sc.render_markdown(r)
+    held = dataclasses.replace(r, inputs=dict(r.inputs, held_adjustments=2500))
+    assert "Line 10 holds $2,500 beyond half the self-employment tax" in sc.render_markdown(held)
 
 
 def test_build_report_job_loss_agi_zero_renders():
@@ -1443,6 +1450,8 @@ def test_scenario_haircut_uses_provisional_qbi_and_keeps_its_anchor():
         "schedule_1_line_3_business_income": 80000, "total": 80000,
     }
     result["form_1040"]["line_8_schedule1_other"] = 80000
+    result["form_1040"]["line_10_adjustments"] = 5651.82
+    result["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": 5651.82}
     # Fixture gross $167k + $80k SE, less $5,651.82 half SE tax.
     # QBI $14,869.64: §68 base $26,478.54, haircut $1,431.27.
     result["form_1040"]["line_11_agi"] = 241348.18
@@ -1451,7 +1460,10 @@ def test_scenario_haircut_uses_provisional_qbi_and_keeps_its_anchor():
     assert sched["itemized_total"] == 43568.73
     result["schedule_a"] = sched
     result["form_1040"]["line_12_standard_deduction"] = 43568.73
-    r = sc.build_report(result, profile, law, 2026, "t", {"wages": 10000}, None,
+    # Interest, not wages: this joint return records no Schedule SE owner,
+    # and a wages change there needs one (either spouse may own the 80,000).
+    # Both are 10,000 of ordinary income with no QBI or SE effect here.
+    r = sc.build_report(result, profile, law, 2026, "t", {"taxable_interest": 10000}, None,
                         datetime.date(2026, 5, 26))
     # The extra $10k §68 base takes $540.54 more off the deduction.
     assert r.schedule_a_repriced
@@ -1542,16 +1554,17 @@ def test_schedule_c_stacking_requires_a_current_anchor(tmp_path, capsys):
         "schedule_1_line_3_business_income": 80000, "total": 80000,
     }
     result["form_1040"].update(line_8_schedule1_other=80000, line_11_agi=247000)
+    result["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": 0}
     write_secure(path, json.dumps(result))
     args = ["--workspace", str(ws), "--result", str(path), "--year", "2026", "--json"]
 
-    assert sc._main([*args, "--name", "first", "wages=1000"]) == 0
+    assert sc._main([*args, "--name", "first", "taxable_interest=1000"]) == 0
     saved = json.loads(capsys.readouterr().out)
     first = ws / "scenarios" / "first.json"
     assert sc._main([*args, "--base", str(first), "--no-save", "ira_distribution=30000"]) == 0
     stacked = json.loads(capsys.readouterr().out)
     assert stacked["anchor"] == saved["anchor"]
-    assert sc._main([*args, "--no-save", "wages=1000", "ira_distribution=30000"]) == 0
+    assert sc._main([*args, "--no-save", "taxable_interest=1000", "ira_distribution=30000"]) == 0
     combined = json.loads(capsys.readouterr().out)
     assert stacked["scenario_outcome"] == combined["scenario_outcome"]
     assert stacked["diff"]["anchored_scenario_total_tax"] == combined["diff"]["anchored_scenario_total_tax"]
@@ -1563,7 +1576,7 @@ def test_schedule_c_stacking_requires_a_current_anchor(tmp_path, capsys):
     assert sc._main([*args, "--base", str(first), "--name", "stacked", "ira_distribution=30000"]) == 1
     output = capsys.readouterr()
     assert output.out == ""
-    assert "Re-run it from result.json" in output.err
+    assert "re-run it from result.json" in output.err
     assert not (ws / "scenarios" / "stacked.json").exists()
 
 
@@ -1620,6 +1633,7 @@ def test_line_8_can_include_schedule_c_and_offsetting_income(net):
         },
         "schedule_1_government_benefits": _benefits_sheet(-1000),
     }
+    result["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": 0}
     inputs = sc.extract_baseline_inputs(result)
     assert inputs["other_income"] == -net
     assert inputs["self_employment_net"] == net
@@ -1662,6 +1676,7 @@ def _schedule_c_result(net, benefits, line_8):
             "total": 40000,
         },
         "schedule_1_government_benefits": benefits,
+        "schedule_se": {"schedule_1_line_15_deductible_se_tax": 0},
     }
 
 
@@ -1864,6 +1879,7 @@ def test_builder_gambling_and_qtp_with_a_business_plan_once():
     assert (sheet["gambling_income"], sheet["qtp_taxable_earnings_on_return"]) == (1200, 17.92)
     result["schedule_1_other_income"] = sheet
     result["form_1040"]["line_8_schedule1_other"] = sheet["total"]
+    result["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": 0}
     inputs = sc.extract_baseline_inputs(result)
     # 500 remaining + 1,200 gambling + 17.92 QTP; the profit is priced apart.
     assert (inputs["self_employment_net"], inputs["other_income"]) == (40000, 1717.92)
@@ -2263,6 +2279,7 @@ def test_builder_zero_amount_gambling_worksheet_with_a_business_plans_once():
     assert (sheet["gambling_winnings"], sheet["gambling_income"], sheet["gambling_business_gross"]) == (0, 0, 0)
     result["schedule_1_other_income"] = sheet
     result["form_1040"]["line_8_schedule1_other"] = sheet["total"]
+    result["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": 0}
     inputs = sc.extract_baseline_inputs(result)
     assert (inputs["self_employment_net"], inputs["other_income"]) == (40000, 500)
 
@@ -2280,3 +2297,1681 @@ def test_a_zero_amount_gambling_worksheet_still_needs_the_w2g_exclusion(state):
     result["form_1040"]["line_8_schedule1_other"] = sheet["total"]
     with pytest.raises(sc.ScenarioError, match="Cannot verify"):
         sc.extract_baseline_inputs(result)
+
+
+def _baseline(result, *status):
+    return sc.extract_baseline_inputs(_booked(result), *status)
+
+
+@pytest.mark.parametrize(("owner", "half"), [("primary", 535.63), ("spouse", 2825.91)])
+def test_joint_schedule_se_reproduces_builder(tmp_path, owner, half):
+    from tests.test_return_builder import RB, _schedule_c_workspace
+
+    # Box 1 differs from covered wages. Only primary has exhausted the wage base.
+    ws = _schedule_c_workspace(tmp_path, records=(
+        {"wages": 155000, "ss_wages": 175000, "medicare_wages": 175000},))
+    path = ws / "result.json"
+    result = json.loads(path.read_text(encoding="utf-8"))
+    result["schedule_c"]["activities"][0]["person"] = owner
+    owners = result["schedule_se"]["inputs"]["by_owner"]
+    owners["primary"]["ss_wages"] = 175000
+    owners["spouse"] = {"confirmed": True, "ss_wages": 0, "other_net_profit": 0}
+    path.write_text(json.dumps(result), encoding="utf-8")
+    assert RB._main(["--workspace", str(ws)]) == 0
+    built = json.loads(path.read_text(encoding="utf-8"))
+    # Line 10 holds 200 besides the SE deduction, none of it the business's.
+    built["form_8995_qbi"] = {"line_1_schedule_c_total_qbi": round(built["schedule_c"]["line_31_net"] - half, 2)}
+    out = compute_scenario(sc.extract_baseline_inputs(built), {}, ss_wage_base=175000, **RATE_KW)
+    assert out["adjustments"] == built["form_1040"]["line_10_adjustments"] == 200 + half
+    assert out["agi"] == built["form_1040"]["line_11_agi"]
+    # Primary's 175,000 already fills the base and the spouse has room for
+    # 1,000 more, so a raise moves neither one's SE tax, whoever earns it.
+    raised = compute_scenario(sc.extract_baseline_inputs(built), {"wages": 1000}, ss_wage_base=175000, **RATE_KW)
+    assert raised["se_tax"] == out["se_tax"]
+    # Business income is taxed apart by owner, so its change still refuses.
+    with pytest.raises(ValueError, match="owner allocation"):
+        compute_scenario(sc.extract_baseline_inputs(built), {"self_employment_net": 1000}, ss_wage_base=175000, **RATE_KW)
+
+
+@pytest.mark.parametrize("bad", [True, float("nan"), float("inf"), -1])
+def test_invalid_held_adjustments_refuse(bad):
+    with pytest.raises(ValueError, match="held adjustments"):
+        compute_scenario({"held_adjustments": bad}, {}, **RATE_KW)
+
+
+def _joint_owner(business, covered=0):
+    result = {"meta": {"filing_status": " mfj "}, "schedule_se": {"by_owner": {
+        "primary": {"schedule_c_net_subject_to_se": business, "other_net_profit": 0,
+                    "line_8d_social_security_wages": covered}}}}
+    return sc.extract_baseline_inputs(result)
+
+
+@pytest.mark.parametrize(("business", "covered", "change"), [
+    # Schedule C 60,000 for primary, box 3 170,000 of a 176,100 base: wages
+    # earned by primary leave 5,100 of room, by the spouse 6,100, so the SE
+    # tax turns on whose they are.
+    (60000, 170000, {"wages": 1000}),
+    # 400 x .9235 = 369.40 is under line 4c's 400, and 500 x .9235 = 461.75
+    # is not: the whole 100 raise to primary owes SE tax, split 50/50 with
+    # the spouse it owes none.
+    (400, 0, {"self_employment_net": 100}),
+    # Primary's loss absorbs a 1,000 gain, but the spouse, with no row, may
+    # be the one earning it: 1,000 x .9235 = 923.50 owes SE tax.
+    (-5000, 0, {"self_employment_net": 1000}),
+])
+def test_a_joint_change_an_allocation_can_move_still_refuses(business, covered, change):
+    with pytest.raises(ValueError, match="owner allocation"):
+        compute_scenario(_joint_owner(business, covered), change, ss_wage_base=176100, **RATE_KW)
+
+
+@pytest.mark.parametrize(("covered", "change", "refuses"), [
+    # Primary's Schedule C 60,000 is 55,410 of SE earnings, so with a
+    # 176,100 base line 8d binds from 120,690 up to 176,100.
+    (0, {"wages": 5000}, False), (0, {"wages": -5000}, False), (0, {"wages": 5000, "ss_wages": 0}, False),
+    (120000, {"wages": 690}, False), (120000, {"wages": 691}, True),
+    (121000, {"wages": -100}, True), (121000, {"wages": -100, "ss_wages": 0}, False),
+    (176100, {"wages": 1000}, False), (177100, {"wages": -1000}, False), (177100, {"wages": -1001}, True),
+    # A spouse's 30,000 pay cut is more than primary's 10,000 of box 3.
+    (10000, {"wages": -30000, "ss_wages": -30000}, False),
+    # Wages beside a business change leave the business without an owner.
+    (0, {"wages": 5000, "self_employment_net": 1000}, True)])
+def test_a_joint_wage_change_prices_where_no_owner_se_tax_moves(covered, change, refuses):
+    inputs = dict(_joint_owner(60000, covered), wages=190000, self_employment_net=60000)
+    inputs["owner_se"] = dict(inputs["owner_se"], wages=190000, net=60000)
+    if refuses:
+        with pytest.raises(ValueError, match="owner allocation"):
+            compute_scenario(inputs, change, ss_wage_base=176100, **RATE_KW)
+        return
+    base = compute_scenario(inputs, {}, ss_wage_base=176100, **RATE_KW)
+    out = compute_scenario(inputs, change, ss_wage_base=176100, **RATE_KW)
+    assert out["se_tax"] == base["se_tax"] > 0
+    assert out["agi"] - base["agi"] == change["wages"]
+
+
+def test_a_joint_wage_change_counts_an_owners_other_se_earnings():
+    # 60,000 of Schedule C and 60,000 of a K-1 are 110,820 of SE earnings, so
+    # line 8d binds from 65,280; the Schedule C alone binds from 120,690.
+    inputs = _joint_owner(60000, 100000)
+    inputs["owner_se"]["rows"]["primary"]["other_net_profit"] = 60000
+    with pytest.raises(ValueError, match="owner allocation"):
+        compute_scenario(inputs, {"wages": 1000}, ss_wage_base=176100, **RATE_KW)
+
+
+@pytest.mark.parametrize(("business", "change"), [
+    (0, {"wages": 1000}),                  # no Schedule SE earnings
+    (-5000, {"wages": 10000}),             # a Schedule C loss
+    (-5000, {"wages": -2000}),
+    (-5000, {"self_employment_net": -1000}),
+    # 400 x .9235 = 369.40, under line 4c's 400 whoever earns the wages.
+    (400, {"wages": 1000}),
+    # 300 + the whole 100 raise is still 400 for whichever owner takes it.
+    (300, {"self_employment_net": 100}),
+])
+def test_a_joint_change_no_allocation_can_move_prices(business, change):
+    """With no owner able to reach line 4c's 400 under any split, even taking
+    the whole change and no box 3, SE tax is 0 every way and the change
+    prices: only AGI moves, by the income change itself."""
+    inputs = {**_joint_owner(business), "taxable_interest": 50000}
+    base = compute_scenario(inputs, {}, ss_wage_base=176100, **RATE_KW)
+    out = compute_scenario(inputs, change, ss_wage_base=176100, **RATE_KW)
+    assert base["se_tax"] == out["se_tax"] == 0
+    assert out["agi"] - base["agi"] == sum(change.values())
+
+
+def test_other_net_profit_alone_can_bring_a_joint_owner_over_line_4c():
+    """MFJ, one owner row: Schedule C 300 and 20,000 of other Schedule SE
+    earnings (a K-1 box 14), box 3 0. The baseline owes 20,300 x .9235 =
+    18,747.05 x .153 = 2,868.30. A wage raise leaves that as it is, whoever
+    earns it; the Schedule C alone (300 x .9235 = 277.05, under line 4c's
+    400) read as "no split can owe SE tax" and dropped it to 0."""
+    rows = {"primary": {"schedule_c_net_subject_to_se": 300, "other_net_profit": 20000,
+                        "line_8d_social_security_wages": 0}}
+    inputs = {"wages": 80000, "self_employment_net": 300,
+              "owner_se": {"wages": 80000, "net": 300, "joint": True, "rows": rows}}
+    for change in ({}, {"wages": 1000}):
+        assert compute_scenario(inputs, change, ss_wage_base=176100, **RATE_KW)["se_tax"] == 2868.30
+
+
+ROTH = FIX.parent / "roth"
+
+
+def test_schedule_c_profit_needs_schedule_se_to_split_line_10():
+    """A Schedule C profit with no schedule_se block: line 10 already holds the
+    SE deduction, and the keystone adds its own half, so held line 10 was
+    counted twice. Roth fixture, TY2026 cache wage base $176,100:
+    SE earnings 80,000 x .9235 = 73,880; SS room 176,100 - 165,000 = 11,100
+    x .124 = 1,376.40; Medicare 73,880 x .029 = 2,142.52; SE tax 3,518.92,
+    half 1,759.46. Line 11 = 200,000 + 80,000 - 1,759.46 = 278,240.54."""
+    result = json.loads((ROTH / "result.json").read_text())
+    profile = json.loads((ROTH / "taxpayer_profile.json").read_text())
+    law = json.loads((ROTH / "tax_law_2026.json").read_text())
+    result["schedule_c"] = {"line_31_net": 80000}
+    result["form_1040"].update(line_8_schedule1_other=80000, line_10_adjustments=1759.46,
+                               line_11_agi=278240.54)
+    with pytest.raises(sc.ScenarioError, match="Schedule SE workpaper"):
+        _baseline(result)
+    result["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": 1759.46}
+    out = compute_scenario(_baseline(result), {},
+                           **sc._rate_kwargs(profile, law, "MFJ", result))
+    assert out["adjustments"] == 1759.46
+    assert out["agi"] == 278240.54
+
+
+@pytest.mark.parametrize("stale_key", ["held_adjustments", "owner_se", "recorded_qbi"])
+def test_a_base_saved_without_line_10_refuses_to_stack(stale_key):
+    """A base saved before line 10 was carried has neither key. Stacked as
+    is, a $7,000 IRA deduction left its AGI $7,000 above the return's frame,
+    and Schedule A was priced there with no note."""
+    result = json.loads((ROTH / "result.json").read_text())
+    profile = json.loads((ROTH / "taxpayer_profile.json").read_text())
+    law = json.loads((ROTH / "tax_law_2026.json").read_text())
+    # Line 11 200,000 plus a 3,000 Schedule C, less a $7,000 IRA deduction and
+    # half of 3,000 x .9235 x .153 = 211.95.
+    result["schedule_c"] = {"line_31_net": 3000}
+    result["form_1040"].update(line_8_schedule1_other=3000, line_10_adjustments=7211.95, line_11_agi=195788.05)
+    owners = {"primary": {"schedule_c_net_subject_to_se": 3000, "other_net_profit": 0,
+                          "line_8d_social_security_wages": 165000}}
+    result["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": 211.95, "by_owner": owners}
+    result["form_8995_qbi"] = {"line_1_schedule_c_total_qbi": 2788.05}
+    law["federal"]["se_tax"] = {"rate": .153, "net_earnings_factor": .9235}
+    law["federal"]["social_security"]["employee_rate"] = .062
+    today = datetime.date(2026, 12, 21)
+    first = sc.build_report(_booked(result), profile, law, 2026, "a", {"ira_distribution": 1000}, None, today)
+    saved = json.loads(json.dumps(sc._report_to_dict(first)))
+    assert saved["inputs"]["held_adjustments"] == 7000
+    sc.build_report(_booked(result), profile, law, 2026, "b", {"ira_distribution": 1000}, saved, today)
+    saved["inputs"].pop(stale_key)
+    with pytest.raises(sc.ScenarioError, match="line 10 or Schedule SE"):
+        sc.build_report(_booked(result), profile, law, 2026, "b", {"ira_distribution": 1000}, saved, today)
+
+
+def test_a_base_saved_without_the_returns_box_5_refuses_to_stack():
+    result, profile, law = _roth_return("Single")
+    first = _stack(result, profile, law, {"wages": -1000})
+    saved = json.loads(json.dumps(sc._report_to_dict(first)))
+    today = datetime.date(2026, 12, 21)
+    sc.build_report(_booked(result), profile, law, 2026, "b", {"wages": -1000}, saved, today)
+    del saved["inputs"]["return_medicare"]
+    with pytest.raises(sc.ScenarioError, match="re-run it from result.json"):
+        sc.build_report(_booked(result), profile, law, 2026, "b", {"wages": -1000}, saved, today)
+
+
+def test_a_base_saved_before_schedule_c_was_counted_once_refuses_to_stack():
+    """A pre-#230 save of a legacy Schedule C loss (no schedule_se block) held
+    all of line 8 in other_income, so the loss was counted there AND in
+    self_employment_net. Line 8 -3,000; line 11 200,000 - 3,000 = 197,000.
+    Fresh other_income = -3,000 - (-3,000) = 0; the old save kept -3,000, so
+    its AGI sat 3,000 below the return's frame and passed every key check."""
+    result = json.loads((ROTH / "result.json").read_text())
+    profile = json.loads((ROTH / "taxpayer_profile.json").read_text())
+    law = json.loads((ROTH / "tax_law_2026.json").read_text())
+    result["schedule_c"] = {"line_31_net": -3000}
+    result["form_1040"].update(line_8_schedule1_other=-3000, line_11_agi=197000)
+    today = datetime.date(2026, 12, 21)
+    first = sc.build_report(_booked(result), profile, law, 2026, "a", {"ira_distribution": 1000}, None, today)
+    saved = json.loads(json.dumps(sc._report_to_dict(first)))
+    assert saved["inputs"]["other_income"] == 0
+    sc.build_report(_booked(result), profile, law, 2026, "b", {"ira_distribution": 1000}, saved, today)
+    saved["anchor"].pop("income_version")
+    saved["inputs"]["other_income"] = -3000
+    with pytest.raises(sc.ScenarioError, match="saved before line 10"):
+        sc.build_report(_booked(result), profile, law, 2026, "b", {"ira_distribution": 1000}, saved, today)
+
+
+@pytest.mark.parametrize(("line_10", "deduction", "remaining", "held"), [
+    # No Schedule SE computed: the builder reads no remainder either, so
+    # line 10 stands and /tax-compute has nothing to clear.
+    (0, None, 7000, 0), (6000, None, 5000, 6000),
+    (1959.46, 1759.46, 7000, None),   # remainder edited after the build
+    (7000, None, 7000, 7000),         # 7,000 + 0 = line 10
+    (8759.46, 1759.46, 7000, 7000),   # 7,000 + 1,759.46 = line 10
+])
+def test_confirmed_schedule_se_remainder_must_reconcile_with_line_10(line_10, deduction, remaining, held):
+    """The builder writes line 10 = remaining adjustments + the Schedule SE
+    deduction (schedule_c.py _settle). A remainder that no longer adds up to
+    line 10 lowered the planning AGI by the stale figure instead."""
+    result = json.loads((ROTH / "result.json").read_text())
+    result["form_1040"].update(line_10_adjustments=line_10)
+    result["schedule_se"] = {"inputs": {"adjustments_exclude_se_deduction": True,
+                                        "remaining_adjustments": remaining}}
+    if deduction is not None:
+        # The builder writes the owner row the deduction is computed from.
+        result["schedule_se"].update(schedule_1_line_15_deductible_se_tax=deduction, by_owner={"primary": {
+            "schedule_c_net_subject_to_se": 0, "other_net_profit": 24904.45, "line_8d_social_security_wages": 0}})
+    if held is None:
+        with pytest.raises(sc.ScenarioError, match="run /tax-compute"):
+            sc.extract_baseline_inputs(result)
+    else:
+        assert sc.extract_baseline_inputs(result).get("held_adjustments", 0) == held
+    # A workpaper the builder dated is computed even with no owner in it.
+    result["schedule_se"] = {"inputs": result["schedule_se"]["inputs"], "computed_tax_year": 2026}
+    result["form_1040"]["line_10_adjustments"] = remaining + 1
+    with pytest.raises(sc.ScenarioError, match="run /tax-compute"):
+        sc.extract_baseline_inputs(result)
+
+
+def test_schedule_se_owner_uses_the_profile_status_the_builder_used(tmp_path):
+    """The builder takes the filing status from the profile when result.json
+    meta has none (schedule_c.py schedule_se_workpaper), and build_report
+    resolves it the same way; the owner lookup read meta alone and refused."""
+    from tests.test_return_builder import RB, _schedule_c_workspace
+
+    ws = _schedule_c_workspace(tmp_path)
+    path = ws / "result.json"
+    result = json.loads(path.read_text(encoding="utf-8"))
+    result["meta"].pop("filing_status")
+    result["form_1040"]["line_12_standard_deduction"] = 32200
+    path.write_text(json.dumps(result), encoding="utf-8")
+    assert RB._main(["--workspace", str(ws)]) == 0
+    built = json.loads(path.read_text(encoding="utf-8"))
+    profile = json.loads((ws / "taxpayer_profile.json").read_text(encoding="utf-8"))
+    law = json.loads((ws / "tax_law_2026.json").read_text(encoding="utf-8"))
+    assert "filing_status" not in built["meta"] and built["schedule_se"]["by_owner"]
+    assert sc.extract_baseline_inputs(built, profile["filing_status"])["owner_se"]["joint"] is True
+    half = built["schedule_se"]["schedule_1_line_15_deductible_se_tax"]
+    built["form_8995_qbi"] = {"line_1_schedule_c_total_qbi": round(built["schedule_c"]["line_31_net"] - half, 2)}
+    report = sc.build_report(built, profile, law, 2026, "a", {"ira_distribution": 1000}, None,
+                             datetime.date(2026, 12, 21))
+    assert report.diff.delta_agi == 1000
+
+
+def _loss_only_schedule_c_without_se_rates(tmp_path):
+    """A built return whose one Schedule C loses $5,000 and whose cache has no
+    SE rates: the builder prices no rates at or below zero earnings
+    (schedule_c.py _settle), so it builds with an owner row."""
+    from tests.test_return_builder import RB, _schedule_c_workspace
+
+    ws = _schedule_c_workspace(tmp_path, net=-5000)
+    law_path = ws / "tax_law_2026.json"
+    law = json.loads(law_path.read_text(encoding="utf-8"))
+    del law["federal"]["se_tax"]
+    law_path.write_text(json.dumps(law), encoding="utf-8")
+    path = ws / "result.json"
+    result = json.loads(path.read_text(encoding="utf-8"))
+    result["form_1040"]["line_12_standard_deduction"] = 32200
+    path.write_text(json.dumps(result), encoding="utf-8")
+    assert RB._main(["--workspace", str(ws)]) == 0
+    built = json.loads((ws / "result.json").read_text(encoding="utf-8"))
+    assert built["schedule_se"]["by_owner"]["primary"]["schedule_c_net_subject_to_se"] == -5000
+    profile = json.loads((ws / "taxpayer_profile.json").read_text(encoding="utf-8"))
+    return built, profile, law
+
+
+def test_a_loss_only_schedule_c_plans_without_se_rates(tmp_path):
+    """No owner has SE earnings to price, so the missing SE rate cache moves
+    nothing; requiring it whenever owner rows exist refused every planner."""
+    built, profile, law = _loss_only_schedule_c_without_se_rates(tmp_path)
+    report = sc.build_report(built, profile, law, 2026, "a", {"ira_distribution": 1000}, None,
+                             datetime.date(2026, 12, 21))
+    assert report.diff.delta_agi == 1000
+
+
+def test_a_business_turned_to_profit_still_needs_se_rates(tmp_path):
+    """Moving the loss to a $5,000 profit gives an owner SE earnings, and
+    those are priced only from the cache's rates."""
+    built, profile, law = _loss_only_schedule_c_without_se_rates(tmp_path)
+    with pytest.raises(ValueError, match="self-employment tax cache is required"):
+        sc.build_report(built, profile, law, 2026, "a", {"self_employment_net": 10000}, None,
+                        datetime.date(2026, 12, 21))
+
+
+def _single_owner(wages, covered, business, other=0.0):
+    return {"wages": wages, "net": business, "joint": False, "rows": {"primary": {
+        "schedule_c_net_subject_to_se": business, "other_net_profit": other,
+        "line_8d_social_security_wages": covered}}}
+
+
+@pytest.mark.parametrize(("wages", "covered", "change", "se_tax"), [
+    # Schedule C 60,000: SE earnings x .9235 = 55,410; Medicare x .029 = 1,606.89.
+    # Box 3 at the $176,100 base. A deferral leaves it there: room 0.
+    (250000, 176100, {"wages": -20000, "ss_wages": 0}, 1606.89),
+    # A pay cut takes box 3 to 156,100: room 20,000 x .124 = 2,480 + 1,606.89.
+    (250000, 176100, {"wages": -20000, "ss_wages": -20000}, 4086.89),
+    # Below the base, a deferral keeps 150,000: room 26,100 x .124 = 3,236.40.
+    (150000, 150000, {"wages": -20000, "ss_wages": 0}, 4843.29),
+    # A pay cut there: 130,000, room 46,100 x .124 = 5,716.40 + 1,606.89.
+    (150000, 150000, {"wages": -20000, "ss_wages": -20000}, 7323.29),
+    # A raise box 3 counts in full: 170,000, room 6,100 x .124 = 756.40.
+    (150000, 150000, {"wages": 20000}, 2363.29),
+    # A raise box 3 does not count (a smaller deferral): room stays 26,100.
+    (150000, 150000, {"wages": 20000, "ss_wages": 0}, 4843.29),
+    # Two capped employers: line 8d 300,000 stays above the base after any
+    # 20,000 cut, so no reading changes the SE tax and the cut prices.
+    (300000, 300000, {"wages": -20000}, 1606.89),
+    # Neither reading reaches the business either: 100,000 leaves 76,100 of
+    # room and 80,000 leaves 96,100, both above 55,410 of earnings, so
+    # 55,410 x .153 = 8,477.73 either way.
+    (100000, 100000, {"wages": -20000}, 8477.73),
+])
+def test_ss_wages_prices_schedule_se_line_8d(wages, covered, change, se_tax):
+    """Box 1 cannot say whether box 3 moved, so `ss_wages` states it. A raise
+    without it adds the whole raise to box 3, the least SE tax it can bring."""
+    inputs = {"wages": wages, "self_employment_net": 60000,
+              "owner_se": _single_owner(wages, covered, 60000)}
+    out = compute_scenario(inputs, change, ss_wage_base=176100, **RATE_KW)
+    assert out["se_tax"] == se_tax
+
+
+@pytest.mark.parametrize(("wages", "covered"), [(250000, 176100), (150000, 150000)])
+def test_a_wages_cut_that_can_move_se_tax_needs_ss_wages(wages, covered):
+    """Either single reading of a $20,000 box 1 cut over-states one case: holding
+    box 3 showed a pay cut $2,480 cheaper in SE tax than it is; lowering it
+    showed a deferral that much dearer. So the cut refuses and names the key."""
+    inputs = {"wages": wages, "self_employment_net": 60000,
+              "owner_se": _single_owner(wages, covered, 60000)}
+    with pytest.raises(ValueError, match="ss_wages=0 for a larger 401"):
+        compute_scenario(inputs, {"wages": -20000}, ss_wage_base=176100, **RATE_KW)
+
+
+def test_an_approved_form_4361_refuses_a_business_change():
+    """A minister with an approved Form 4361: Schedule C 40,000, none of it
+    on Schedule SE (line 2 is 0). A 10,000 business change cannot say how
+    much is exempt; priced as SE earnings it owes 10,000 x .9235 = 9,235 x
+    .153 = 1,412.96 of SE tax the exemption rules out."""
+    owner = _single_owner(0, 0, 0)
+    inputs = {"wages": 0, "self_employment_net": 40000,
+              "owner_se": dict(owner, net=40000)}
+    change = {"self_employment_net": 10000}
+    assert compute_scenario(inputs, change, ss_wage_base=176100, **RATE_KW)["se_tax"] == 1412.96
+    owner["rows"]["primary"]["approved_form_4361"] = True
+    assert compute_scenario(inputs, {}, ss_wage_base=176100, **RATE_KW)["se_tax"] == 0
+    with pytest.raises(ValueError, match="Review exempt earnings"):
+        compute_scenario(inputs, change, ss_wage_base=176100, **RATE_KW)
+
+
+def test_a_negative_line_8d_in_an_owner_row_refuses():
+    """The builder never writes a negative line 8d; a hand-edited one was
+    floored at 0 and priced as if the owner had no W-2 wages."""
+    inputs = {"wages": 150000, "self_employment_net": 60000,
+              "owner_se": _single_owner(150000, -1, 60000)}
+    with pytest.raises(ValueError, match="Invalid covered wages"):
+        compute_scenario(inputs, {}, ss_wage_base=176100, **RATE_KW)
+
+
+STACK_REFUSAL = "Re-run from result.json with all of these changes in one scenario"
+
+
+@pytest.mark.parametrize(("base", "step"), [
+    # Round 5: a 15,000 raise, then a 15,000 cut back to box 1 = box 3 =
+    # 160,000. The cut alone reads line 8d at 175,000 (a deferral) or
+    # 160,000 (a pay cut), whose SE tax differs; the stack no longer
+    # tries to keep the readings of each step apart.
+    ({"wages": 175000}, {"wages": -15000}),
+    # Round 8: a stated box 3 change after one the default rule priced.
+    ({"wages": 175000}, {"ss_wages": 0}),
+    ({"wages": 175000}, {"self_employment_net": 10000}),
+    # A base that states box 3 is a wage change even with box 1 unmoved.
+    ({"wages": 160000, "ss_wages": 0}, {"wages": 1000}),
+    ({"wages": 150000, "ss_wages": -10000}, {"self_employment_net": -1000}),
+])
+def test_a_wage_stack_refuses_a_further_schedule_se_change(base, step):
+    inputs = {"self_employment_net": 60000, "owner_se": _single_owner(160000, 160000, 60000),
+              **base}
+    with pytest.raises(ValueError, match=STACK_REFUSAL):
+        compute_scenario(inputs, step, ss_wage_base=176100, **RATE_KW)
+
+
+@pytest.mark.parametrize(("base", "step", "whole"), [
+    # A step that moves no Schedule SE or Form 8959 input prices on a wage
+    # base, as one step with both changes would.
+    ({"wages": 175000}, {"ira_distribution": 1000},
+     {"wages": 15000, "ira_distribution": 1000}),
+    # A base that changed the business, not wages, takes a wages step.
+    ({"self_employment_net": 70000}, {"wages": 5000},
+     {"self_employment_net": 10000, "wages": 5000}),
+])
+def test_a_stack_prices_what_one_step_would(base, step, whole):
+    owner = _single_owner(160000, 160000, 60000)
+    start = {"wages": 160000, "self_employment_net": 60000, "owner_se": owner}
+    kw = dict(RATE_KW, ss_wage_base=176100, addl_medicare_threshold=200000)
+    stacked = compute_scenario({**start, **base}, step, **kw)
+    assert stacked == compute_scenario(start, whole, **kw)
+
+
+def _single_schedule_c(result, wages, business, deduction):
+    """The Roth fixture as a single filer with box 1 = box 3 = `wages` and a
+    Schedule C whose SE deduction (half the SE tax) the caller computes."""
+    f = result["form_1040"]
+    f.update(line_1a_wages=wages, line_1z_total_wages=wages,
+             line_8_schedule1_other=(f.get("line_8_schedule1_other") or 0) + business,
+             line_10_adjustments=deduction)
+    result["schedule_c"] = {"line_31_net": business}
+    result["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": deduction,
+                             "by_owner": _single_owner(wages, wages, business)["rows"]}
+    return result
+
+
+def _stack(result, profile, law, *steps):
+    today = datetime.date(2026, 12, 21)
+    saved = None
+    for deltas in steps:
+        report = sc.build_report(_booked(result), profile, law, 2026, "s", deltas, saved, today)
+        saved = json.loads(json.dumps(sc._report_to_dict(report)))
+    return report
+
+
+def test_a_wage_stack_refuses_end_to_end_until_run_as_one_step():
+    """Box 1 = box 3 = 160,000, Schedule C 60,000: 55,410 of SE earnings,
+    room 16,100 x .124 = 1,996.40 + 1,606.89 = 3,603.29, half 1,801.64
+    (compute_se_tax rounds down). A raise then a cut, the cut stated
+    either way, refuses; a step with no SE input prices on the raise."""
+    result, profile, law = _roth_return("Single")
+    _single_schedule_c(result, 160000, 60000, 1801.64)
+    for second in ({"wages": -15000}, {"wages": -15000, "ss_wages": 0},
+                   {"self_employment_net": 1000}):
+        with pytest.raises(ValueError, match=STACK_REFUSAL):
+            _stack(result, profile, law, {"wages": 15000}, second)
+    stacked = _stack(result, profile, law, {"wages": 15000}, {"ira_distribution": 1000})
+    whole = _stack(result, profile, law, {"wages": 15000, "ira_distribution": 1000})
+    assert (stacked.diff.anchored_scenario_total_tax
+            == whole.diff.anchored_scenario_total_tax)
+
+
+def test_a_stack_on_a_base_that_stated_ss_wages_prices_what_one_step_would():
+    """Single, box 1 = box 3 = 130,000, Schedule C 60,000: 55,410 of SE
+    earnings, room 46,100 x .124 = 5,716.40 + 1,606.89 = 7,323.29, half
+    3,661.64. A 10,000 pay cut takes line 8d to 120,000: room 56,100 covers
+    the earnings, 55,410 x .153 = 8,477.73. A later IRA step must keep that
+    line 8d; read from the return again it is 130,000 and the stacked total
+    sat 1,043.61 under the same changes run in one step."""
+    result, profile, law = _roth_return("Single")
+    _single_schedule_c(result, 130000, 60000, 3661.64)
+    cut = {"wages": -10000, "ss_wages": -10000}
+    stacked = _stack(result, profile, law, cut, {"ira_distribution": 1000})
+    whole = _stack(result, profile, law, {**cut, "ira_distribution": 1000})
+    assert stacked.scenario_outcome.se_tax == whole.scenario_outcome.se_tax == 8477.73
+    assert (stacked.diff.anchored_scenario_total_tax
+            == whole.diff.anchored_scenario_total_tax)
+
+
+@pytest.mark.parametrize(("inputs", "change", "message"), [
+    # A base that stated box 3, or changed box 1, takes no further wage change.
+    ({"wages": 130000, "ss_wages": 0}, {"wages": 5000}, "in one scenario"),
+    ({"wages": 170000}, {"ss_wages": -1000}, "in one scenario"),
+    ({"wages": 150000}, {"ss_wages": -150001}, "below zero"),
+    ({"wages": 150000, "owner_se": None}, {"ss_wages": 1000}, "owner rows"),
+    ({"wages": 150000, "joint": True}, {"ss_wages": 1000}, "owner allocation"),
+    ({"wages": 150000}, {"ss_wages": float("nan")}, "finite"),
+])
+def test_ss_wages_refuses_what_it_cannot_price(inputs, change, message):
+    owner = _single_owner(150000, 150000, 60000)
+    if inputs.pop("joint", False):
+        owner["joint"] = True
+    base = {"self_employment_net": 60000, "owner_se": owner, **inputs}
+    if base["owner_se"] is None:
+        del base["owner_se"]
+    with pytest.raises(ValueError, match=message):
+        compute_scenario(base, change, ss_wage_base=176100, **RATE_KW)
+
+
+def test_a_wage_raise_on_an_owned_schedule_se_names_ss_wages_in_the_report():
+    result = json.loads((ROTH / "result.json").read_text())
+    profile = json.loads((ROTH / "taxpayer_profile.json").read_text())
+    law = json.loads((ROTH / "tax_law_2026.json").read_text())
+    profile["filing_status"] = result["meta"]["filing_status"] = "Single"
+    result["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": 0,
+                             "by_owner": _single_owner(165000, 165000, 0)["rows"]}
+    # Box 5 recorded as box 1: 165,000 or 166,000 stays under Form 8959's
+    # threshold, so the stated ss_wages=0 prices.
+    result["form_8959_additional_medicare"] = {"line_4_total_medicare_wages": 165000}
+    today = datetime.date(2026, 12, 21)
+
+    def render(deltas):
+        return sc.render_markdown(sc.build_report(result, profile, law, 2026, "a", deltas, None, today))
+    assert "`ss_wages`" in render(sc.parse_deltas(["wages=1000"]))
+    assert "`ss_wages`" not in render(sc.parse_deltas(["wages=1000", "ss_wages=0"]))
+    # No business earnings: a cut cannot move SE tax, prices, and owes no caveat.
+    assert "`ss_wages`" not in render({"wages": -1000})
+    # Box 5 over the threshold: a pay cut could save Additional Medicare that
+    # the unexplained cut does not claim, so the report says how to price one.
+    result["form_8959_additional_medicare"] = {"line_4_total_medicare_wages": 250000}
+    assert "no Additional Medicare Tax saving is shown" in render({"wages": -1000})
+    assert "`ss_wages`" not in render({"ira_distribution": 1000})
+
+
+def _roth_return(status=None):
+    """The Roth fixture: box 1 165,000, no Schedule C or Schedule SE, MFJ."""
+    result = json.loads((ROTH / "result.json").read_text())
+    profile = json.loads((ROTH / "taxpayer_profile.json").read_text())
+    law = json.loads((ROTH / "tax_law_2026.json").read_text())
+    if status:
+        profile["filing_status"] = result["meta"]["filing_status"] = status
+    return result, profile, law
+
+
+@pytest.mark.parametrize("covered", [0, -20000, 5000])
+def test_a_stated_ss_wages_without_owner_rows_refuses(covered):
+    """`ss_wages=0` was read as "not given" when there are no owner rows, so
+    it priced the pay-cut reading the user had just ruled out. Box 1 170,000
+    and a new 50,000 business (46,175 of SE earnings, x .029 = 1,339.08):
+    the stated deferral keeps line 8d at 170,000, room 6,100 x .124 = 756.40,
+    SE tax 2,095.47; box 1 less 20,000 opened room of 26,100 x .124 =
+    3,236.40, SE tax 4,575.48, over-stating the cost by 2,480.01."""
+    change = {"self_employment_net": 50000, "wages": -20000, "ss_wages": covered}
+    with pytest.raises(ValueError, match="owner rows"):
+        compute_scenario({"wages": 170000}, change, ss_wage_base=176100, **RATE_KW)
+
+
+def test_a_stated_ss_wages_without_owner_rows_refuses_in_the_report():
+    result, profile, law = _roth_return("Single")
+    deltas = sc.parse_deltas(["self_employment_net=50000", "wages=-20000", "ss_wages=0"])
+    assert deltas["ss_wages"] == 0
+    with pytest.raises(ValueError, match="owner rows"):
+        sc.build_report(_booked(result), profile, law, 2026, "a", deltas, None, datetime.date(2026, 12, 21))
+
+
+def _legacy_schedule_c(result):
+    """A Schedule C 80,000 recorded with the SE deduction and no owner rows:
+    80,000 x .9235 = 73,880; room 176,100 - 165,000 = 11,100 x .124 =
+    1,376.40; Medicare 2,142.52; half of 3,518.92 is 1,759.46."""
+    result["schedule_c"] = {"line_31_net": 80000}
+    result["form_1040"].update(line_8_schedule1_other=80000, line_10_adjustments=1759.46,
+                               line_11_agi=278240.54)
+    result["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": 1759.46}
+    return result
+
+
+@pytest.mark.parametrize(("wages", "recorded", "deltas", "se_tax"), [
+    # 20,000 x .9235 x .153 = 2,825.91 whichever spouse earns it: with all of
+    # the household's 80,000 of box 1 there is still 96,100 of room.
+    (80000, 0, {"self_employment_net": 20000}, 2825.91),
+    # Quitting for the business: line 8d is 0 to 80,000 either way.
+    (80000, 0, {"self_employment_net": 20000, "wages": -80000}, 2825.91),
+    # 170,000 leaves its owner 6,100 of room, and the other spouse all of it,
+    # also where the scenario ends the job that used it.
+    (170000, 0, {"self_employment_net": 20000}, None),
+    (170000, 0, {"self_employment_net": 20000, "wages": -170000}, None),
+    # The return's own loss may be the other spouse's, and does not net.
+    (80000, -5000, {"self_employment_net": 20000}, None),
+])
+def test_a_new_joint_business_prices_where_its_owner_moves_nothing(wages, recorded, deltas, se_tax):
+    inputs = _baseline({
+        "meta": {"filing_status": "MFJ"}, "schedule_c": {"line_31_net": recorded},
+        "form_1040": {"line_1z_total_wages": wages, "line_8_schedule1_other": recorded}})
+    if se_tax is None:
+        with pytest.raises(ValueError, match="owner allocation.*/tax-compute"):
+            compute_scenario(inputs, deltas, **_SEP_KW)
+    else:
+        assert compute_scenario(inputs, deltas, **_SEP_KW)["se_tax"] == se_tax
+
+
+def test_a_joint_break_even_pair_is_not_a_new_business():
+    # One spouse's 10,000 loss hides the other's 10,000 profit in the net.
+    inputs = _baseline({
+        "meta": {"filing_status": "MFJ"}, "form_1040": {"line_1z_total_wages": 80000},
+        "schedule_c": {"line_31_net": 0, "activities": [{"line_31_net": 10000}, {"line_31_net": -10000}]}})
+    with pytest.raises(ValueError, match="owner allocation"):
+        compute_scenario(inputs, {"self_employment_net": 20000}, **_SEP_KW)
+
+
+@pytest.mark.parametrize("deltas, lost, agi", [
+    # 60,000 of wages, 60,000 of pension, line 10 7,000. §219(b)(1): an IRA
+    # deduction is at most the year's compensation, so none of it is left at 0
+    # of wages, 5,000 at 5,000, and all of it at 7,000 or more.
+    ({"wages": -60000}, 7000, 60000), ({"wages": -55000}, 2000, 60000),
+    ({"wages": -53000}, 0, 60000), ({"wages": -50000}, 0, 63000),
+    ({"ira_distribution": -60000}, 0, 53000),
+    # A new business is compensation too: 10,000 less half of 1,412.96.
+    ({"wages": -60000, "self_employment_net": 10000}, 0, 62293.52),
+    ({"wages": -60000, "self_employment_net": 5000}, 2353.24, 60000)])
+def test_a_pay_cut_does_not_keep_a_deduction_pay_no_longer_covers(deltas, lost, agi):
+    inputs = sc.extract_baseline_inputs({
+        "meta": {"filing_status": "Single"},
+        "form_1040": {"line_1z_total_wages": 60000, "line_4b_taxable_ira": 60000, "line_10_adjustments": 7000}})
+    out = compute_scenario(inputs, deltas, **_SEP_KW)
+    assert (out["line_10_lost"], out["agi"]) == (lost, agi)
+    assert compute_scenario(inputs, {}, **_SEP_KW)["agi"] == 113000
+
+
+def test_a_cut_loses_no_more_of_line_10_than_the_pay_it_ends():
+    # 2,000 of wages never covered 7,000: at most 2,000 of it is an IRA
+    # deduction, and the return's own line 10 stands.
+    inputs = sc.extract_baseline_inputs({
+        "meta": {"filing_status": "Single"},
+        "form_1040": {"line_1z_total_wages": 2000, "line_4b_taxable_ira": 60000, "line_10_adjustments": 7000}})
+    assert compute_scenario(inputs, {}, **_SEP_KW)["agi"] == 55000
+    out = compute_scenario(inputs, {"wages": -2000}, **_SEP_KW)
+    assert (out["line_10_lost"], out["agi"]) == (2000, 55000)
+
+
+def test_ending_a_business_loses_the_ira_deduction_it_covered():
+    # 10,000 of profit, half the SE tax 706.48, and a 7,000 line 10 that took
+    # nothing off QBI: 10,000 - 706.48 = 9,293.52.
+    inputs = _baseline({
+        "meta": {"filing_status": "Single"},
+        "schedule_c": {"line_31_net": 10000, "activities": [{"line_31_net": 10000}]},
+        "form_1040": {"line_4b_taxable_ira": 60000, "line_8_schedule1_other": 10000, "line_10_adjustments": 7706.48},
+        "schedule_se": {"schedule_1_line_15_deductible_se_tax": 706.48},
+        "form_8995_qbi": {"line_1_schedule_c_total_qbi": 9293.52}})
+    assert compute_scenario(inputs, {}, **_SEP_KW)["line_10_lost"] == 0
+    out = compute_scenario(inputs, {"self_employment_net": -10000}, **_SEP_KW)
+    assert (out["line_10_lost"], out["agi"]) == (7000, 60000)
+
+
+def test_a_change_that_cuts_no_pay_loses_none_of_line_10():
+    # The return kept the SE deduction in whole dollars, 706 for 706.48, and
+    # line 10 holds all the 9,294 that leaves: the 0.48 is rounding, no cut.
+    inputs = _baseline({
+        "meta": {"filing_status": "Single"},
+        "schedule_c": {"line_31_net": 10000, "activities": [{"line_31_net": 10000}]},
+        "form_1040": {"line_4b_taxable_ira": 60000, "line_8_schedule1_other": 10000, "line_10_adjustments": 10000},
+        "schedule_se": {"schedule_1_line_15_deductible_se_tax": 706},
+        "form_8995_qbi": {"line_1_schedule_c_total_qbi": 9294}})
+    for deltas in ({}, {"ira_distribution": 5000}):
+        assert compute_scenario(inputs, deltas, **_SEP_KW)["line_10_lost"] == 0
+
+
+def _partner_return(wages, half, held, rows=None, business=0, status="Single", qbi=0):
+    """60,000 of pension beside K-1 earnings, on owner rows or as a filed deduction alone."""
+    schedule = {"schedule_1_line_15_deductible_se_tax": half}
+    if rows is not None:
+        schedule["by_owner"] = {owner: {"schedule_c_net_subject_to_se": own, "other_net_profit": other,
+                                        "line_8d_social_security_wages": 0}
+                                for owner, (own, other) in rows.items()}
+    return _baseline({
+        "meta": {"filing_status": status}, "schedule_c": {"line_31_net": business}, "schedule_se": schedule,
+        "form_8995_qbi": {"line_1_schedule_c_total_qbi": qbi},
+        "form_1040": {"line_1z_total_wages": wages, "line_4b_taxable_ira": 60000,
+                      "line_8_schedule1_other": business, "line_10_adjustments": round(half + held, 2)}})
+
+
+@pytest.mark.parametrize("held, lost", [
+    # 706.48 is half the SE tax on 10,000. A dollar of rounding less, it shows
+    # 705.48 / .07064775 = 9,985.88 of earnings, 9,279.40 after the deduction.
+    # Line 10 is held whole, 706.48 included: 7,706.48 stays covered, and
+    # 12,706.48 is 3,427.08 over once the 5,000 of wages is gone.
+    (7000, 0), (12000, 3427.08)])
+def test_a_partners_filed_deduction_shows_pay_that_a_wage_cut_leaves(held, lost):
+    inputs = _partner_return(5000, 706.48, held)
+    out = compute_scenario(inputs, {"wages": -5000}, **_SEP_KW)
+    assert out["line_10_lost"] == lost
+    assert out["agi"] == round(60000 - 706.48 - held + lost, 2)
+
+
+@pytest.mark.parametrize("rows, business, status, deltas, lost", [
+    # A partner's 100,000 still covers the 7,000 when a side job ends.
+    ({"primary": (0, 100000)}, 0, "Single", {"wages": -5000}, 0),
+    # And when the partner's own Schedule C ends.
+    ({"primary": (40000, 100000)}, 40000, "Single", {"self_employment_net": -40000}, 0),
+    # 2,000 less half of 282.59 covers 1,858.70 of it: the return's 6,858.70
+    # of pay falls by the whole 5,000.
+    ({"primary": (0, 2000)}, 0, "Single", {"wages": -5000}, 5000),
+    # One spouse's 50,000 loss does not use up the other's 40,000.
+    ({"primary": (0, -50000), "spouse": (0, 40000)}, 0, "MFJ", {"wages": -5000}, 0),
+    # Ending a 10,000 loss leaves no earnings behind it.
+    ({"primary": (-10000, 0)}, -10000, "Single", {"wages": -60000, "self_employment_net": 10000}, 7000)])
+def test_owner_rows_show_the_pay_a_cut_leaves(rows, business, status, deltas, lost):
+    wages = -deltas.get("wages", 0)
+    half = round(sum(max(0, own + other) for own, other in rows.values()) * .9235 * .153 / 2, 2)
+    # 40,000 of the partner's 140,000: 40,000 less 40/140 of 9,890.69.
+    qbi = 37174.09 if business > 0 else 0
+    out = compute_scenario(_partner_return(wages, half, 7000, rows, business, status, qbi), deltas, **_SEP_KW)
+    assert out["line_10_lost"] == pytest.approx(lost, abs=0.005)
+
+
+@pytest.mark.parametrize("exempt, own, other, lost", [
+    # Exempt ministry profit is compensation, §401(c)(2)(A)(ii): 40,000 covers 7,000.
+    (40000, 0, 0, 0),
+    # 3,000 of it beside a regular 2,000, less half of 282.59: 4,858.70 covers that much.
+    (3000, 2000, 0, 2141.30),
+    # 4,000 of it covers 4,000; a 38,000 loss of the same minister leaves 2,000.
+    (4000, 0, 0, 3000), (40000, 0, -38000, 5000)])
+def test_exempt_ministry_profit_still_covers_line_10_after_a_wage_cut(exempt, own, other, lost):
+    half = 141.30 if own else 0
+    inputs = _partner_return(5000, half, 7000, {"primary": (own, other)}, exempt + own, qbi=exempt + own - half)
+    row = inputs["owner_se"]["rows"]["primary"]
+    assert compute_scenario(inputs, {"wages": -5000}, **_SEP_KW)["line_10_lost"] == 5000
+    row["approved_form_4361"] = True
+    assert compute_scenario(inputs, {"wages": -5000}, **_SEP_KW)["line_10_lost"] == lost
+
+
+def test_a_wage_cut_beside_a_legacy_schedule_c_counts_its_se_deduction_once():
+    # 10,000 less 706.48 covers a line 10 of 9,290 by itself.
+    inputs = _partner_return(5000, 706.48, 9290, business=10000, qbi=9293.52)
+    assert compute_scenario(inputs, {"wages": -5000}, **_SEP_KW)["line_10_lost"] == 0
+
+
+def test_a_gain_first_ends_a_loss_recorded_without_owner_rows():
+    # A 5,000 loss and +10,000 leave a 5,000 profit; half of its 706.48 of SE
+    # tax is 353.24, so 4,646.76 covers that much of 7,000.
+    inputs = _partner_return(60000, 0, 7000, business=-5000)
+    out = compute_scenario(inputs, {"wages": -60000, "self_employment_net": 10000}, **_SEP_KW)
+    assert out["line_10_lost"] == 2353.24
+
+
+def test_a_typed_zero_on_form_8959_line_4_records_no_box_5():
+    # 195,000 + 20,000 is 15,000 over 200,000: 135.00 of tax, priced as 0.
+    result, _, _ = _roth_return("Single")
+    result["form_1040"]["line_1z_total_wages"] = 195000
+    result["form_1040"].pop("line_1a_wages", None)
+    kw = dict(RATE_KW, ss_wage_base=176100, addl_medicare_threshold=200000)
+    for form in ({}, {"line_4_total_medicare_wages": 0}):
+        result["form_8959_additional_medicare"] = form
+        inputs = _baseline(result)
+        assert "medicare_wages" not in inputs["return_medicare"]
+        assert compute_scenario(inputs, {"wages": 20000}, **kw)["additional_medicare"] == 135.0
+    result["form_8959_additional_medicare"] = {"line_4_total_medicare_wages": False}
+    with pytest.raises(sc.ScenarioError, match="Form 8959 line 4"):
+        _baseline(result)
+    result["form_8959_additional_medicare"] = {"line_4_total_medicare_wages": 0}
+    # The builder checks line 4 against the W-2s where an owner has earnings
+    # or it computed the form: there a job Medicare does not cover is a real
+    # 0. A loss leaves the 0 unchecked.
+    rows = _single_owner(195000, 195000, 0)["rows"]
+    result["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": 0, "by_owner": rows}
+    for earnings, computed, box_5 in ((0, None, {}), (None, None, {}), (0, 2025, {"medicare_wages": 0}),
+                                      (4617.5, None, {"medicare_wages": 0})):
+        rows["primary"]["net_earnings"] = earnings
+        result["form_8959_additional_medicare"]["computed_tax_year"] = computed
+        owner_se = _baseline(result)["owner_se"]
+        assert {k: v for k, v in owner_se.items() if k == "medicare_wages"} == box_5
+
+
+@pytest.mark.parametrize("cut, shown", [(-165000, True), (-1000, False)])
+def test_the_report_says_what_line_10_a_cut_lost(cut, shown):
+    result, profile, law = _roth_return("Single")
+    result["form_1040"]["line_10_adjustments"] = 7000
+    today = datetime.date(2026, 12, 21)
+    r = sc.build_report(_booked(result), profile, law, 2026, "a", {"wages": cut}, None, today)
+    text = sc.render_markdown(r)
+    assert ("$7,000.00 of line 10 is priced as lost" in text) is shown
+    # A step stacked on the cut still prices the return's compensation.
+    base = json.loads(json.dumps(sc._report_to_dict(r)))
+    more = sc.build_report(_booked(result), profile, law, 2026, "b", {"ira_distribution": 1000}, base, today)
+    assert more.scenario_outcome.line_10_lost == (7000 if shown else 0)
+    assert more.diff.delta_agi == 1000
+
+
+@pytest.mark.parametrize(("legacy", "deltas"), [
+    # The finding: a 50,000 business the spouse with no W-2 earns has line
+    # 8d 0, so 46,175 x .153 = 7,064.77 of SE tax; the household's 165,000
+    # of box 1 as line 8d priced 2,715.48, 4,349.29 too little.
+    (False, {"self_employment_net": 50000}),
+    # Either spouse may own the business: 1,000 of wages to its owner uses
+    # 1,000 of its owner's 11,100 of room, to the other spouse none.
+    (True, {"wages": 1000}),
+])
+def test_a_joint_change_without_owner_rows_refuses(legacy, deltas):
+    """A joint return with no Schedule SE owner rows kept main's rule, the
+    household's box 1 as line 8d, which spends Social Security room that
+    belongs to the other spouse's wages."""
+    result, profile, law = _roth_return()
+    if legacy:
+        _legacy_schedule_c(result)
+    with pytest.raises(ValueError, match="owner allocation"):
+        sc.build_report(_booked(result), profile, law, 2026, "b", dict(deltas), None, datetime.date(2026, 12, 21))
+
+
+def test_a_new_joint_business_stacked_in_steps_is_priced_whole():
+    # 300 + 300: either step alone is 277.05 of earnings, under line 4c's
+    # 400, but the stack's 600 x .9235 = 554.10 is not, and owes 84.78.
+    result, profile, law = _roth_return()
+    today, step = datetime.date(2026, 12, 21), {"self_employment_net": 300}
+    first = sc.build_report(_booked(result), profile, law, 2026, "a", step, None, today)
+    assert first.scenario_outcome.se_tax == 0
+    base = json.loads(json.dumps(sc._report_to_dict(first)))
+    assert sc.build_report(_booked(result), profile, law, 2026, "b", step, base, today).scenario_outcome.se_tax == 84.78
+
+
+@pytest.mark.parametrize("deltas", [
+    {"wages": 10000}, {"wages": -2000},
+    # 300 x .9235 = 277.05, under line 4c's 400 whichever spouse earns it.
+    {"self_employment_net": 300},
+    {"self_employment_net": -5000},
+])
+def test_a_joint_change_without_owner_rows_no_allocation_can_move_prices(deltas):
+    """With no rows, line 8d may be anything from 0 to the household's box 1,
+    but no owner reaches line 4c's threshold with the whole change, so SE
+    tax is 0 every way and only AGI moves, by the change itself."""
+    result, profile, law = _roth_return()
+    report = sc.build_report(_booked(result), profile, law, 2026, "a", deltas, None,
+                             datetime.date(2026, 12, 21))
+    assert report.base_outcome.se_tax == report.scenario_outcome.se_tax == 0
+    assert report.diff.delta_agi == sum(deltas.values())
+    # No owner rows, so ss_wages would refuse: the raise caveat must not offer it.
+    assert "`ss_wages`" not in sc.render_markdown(report)
+
+
+def test_a_single_return_without_owner_rows_keeps_its_own_box_1():
+    """A single filer's box 1 is their own, so main's proxy stands: line 8d
+    165,000, room 11,100 x .124 = 1,376.40, Medicare 46,175 x .029 =
+    1,339.08, SE tax 2,715.48."""
+    result, profile, law = _roth_return("Single")
+    report = sc.build_report(_booked(result), profile, law, 2026, "a", {"self_employment_net": 50000},
+                             None, datetime.date(2026, 12, 21))
+    assert report.scenario_outcome.se_tax == 2715.48
+
+
+def _medicare_case(wages, covered):
+    # Box 5 = box 1, recorded on Form 8959 line 4: with 55,410 of SE
+    # earnings and no line 4, box 5 could be no more than 144,590.
+    owner_se = dict(_single_owner(wages, covered, 60000), medicare_wages=wages)
+    return {"wages": wages, "self_employment_net": 60000, "owner_se": owner_se}
+
+
+def test_a_stated_ss_wages_that_box_5_could_follow_either_way_refuses():
+    """Form 8959 Part I taxes box 5 over the threshold; Part II taxes SE
+    earnings over what is left of it. Box 1 = box 5 = 260,000, box 3 at the
+    176,100 base, 55,410 of SE earnings, single threshold 200,000. A
+    deferral leaves box 5: (260,000 - 200,000) x .009 = 540 + 55,410 x
+    .009 = 498.69, 1,038.69. Box 5 down with box 1 gives 40,000 x .009 =
+    360 + 498.69 = 858.69, a saving of 180.00 the deferral does not have.
+    A pay cut above the base moves box 5 and not box 3, so neither key says
+    which; it refuses."""
+    kw = dict(RATE_KW, ss_wage_base=176100, addl_medicare_threshold=200000)
+    with pytest.raises(ValueError, match="box 5"):
+        compute_scenario(_medicare_case(260000, 176100), {"wages": -20000, "ss_wages": 0}, **kw)
+
+
+@pytest.mark.parametrize(("wages", "covered", "change", "additional"), [
+    # 80,000 or 100,000 of box 5 plus 55,410 stays under 200,000 either way.
+    (100000, 100000, {"wages": -20000, "ss_wages": 0}, 0.0),
+    # Box 5 260,000 - 20,000 by either key: 40,000 x .009 = 360 + 498.69.
+    (260000, 176100, {"wages": -20000, "ss_wages": -20000}, 858.69),
+    # 280,000 by either key: 80,000 x .009 = 720 + 498.69.
+    (260000, 176100, {"wages": 20000, "ss_wages": 20000}, 1218.69),
+])
+def test_a_stated_ss_wages_no_box_5_reading_can_move_prices(wages, covered, change, additional):
+    kw = dict(RATE_KW, ss_wage_base=176100, addl_medicare_threshold=200000)
+    out = compute_scenario(_medicare_case(wages, covered), change, **kw)
+    assert out["additional_medicare"] == additional
+
+
+def test_offsetting_stacked_wage_changes_cannot_hide_a_cut():
+    """Round 7: box 1 = box 3 = 170,000 and a 10,000 Schedule C loss. A
+    15,000 raise and a 15,000 cut each priced (no SE earnings to move),
+    and a later step making the business a 60,000 profit read line 8d at
+    170,000 (a pay cut, SE tax 2,363.29) where a deferral leaves 185,000
+    (1,606.89). Round 8: after offsetting changes without ss_wages, a
+    stated ss_wages=0 switched the reading. Now the cut, the switch and the
+    profit each refuse on the raise; the profit with the raise in one step
+    reads line 8d 185,000: 55,410 x .029 = 1,606.89."""
+    result, profile, law = _roth_return("Single")
+    _single_schedule_c(result, 170000, -10000, 0)
+    for second in ({"wages": -15000}, {"ss_wages": 0},
+                   {"self_employment_net": 70000, "ss_wages": 0}, {"self_employment_net": 70000}):
+        with pytest.raises(ValueError, match=STACK_REFUSAL):
+            _stack(result, profile, law, {"wages": 15000}, second)
+    whole = _stack(result, profile, law, {"wages": 15000, "self_employment_net": 70000})
+    assert whole.scenario_outcome.se_tax == 1606.89
+
+
+def test_box_5_readings_cannot_cancel_across_a_stack():
+    """Round 8: Medicare wages 180,000 (Form 8959 line 4), box 3 at the
+    176,100 base, no business. A 10,000 raise with ss_wages=0 prices:
+    190,000 or 180,000 of box 5 stays under 200,000. A 10,000 cut with
+    ss_wages=0 on it would bring box 1 back while box 5 is 180,000 or
+    190,000, and a later 35,000 profit (32,322.50 of SE earnings) puts
+    those 22,322.50 x .009 = 200.90 or 12,322.50 x .009 = 110.90 apart.
+    The cut and the profit refuse on the raise."""
+    result, profile, law = _roth_return("Single")
+    result["form_1040"].update(line_1a_wages=180000, line_1z_total_wages=180000)
+    result["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": 0,
+                             "by_owner": _single_owner(180000, 176100, 0)["rows"]}
+    result["form_8959_additional_medicare"] = {"line_4_total_medicare_wages": 180000}
+    raised = _stack(result, profile, law, {"wages": 10000, "ss_wages": 0})
+    assert raised.scenario_outcome.additional_medicare == 0
+    for second in ({"wages": -10000, "ss_wages": 0}, {"self_employment_net": 35000}):
+        with pytest.raises(ValueError, match=STACK_REFUSAL):
+            _stack(result, profile, law, {"wages": 10000, "ss_wages": 0}, second)
+
+
+def test_a_base_saved_by_version_1_refuses_to_stack():
+    """Version 1 stacks could net a raise against a cut, so their wages
+    can hide the change the stack rule reads."""
+    result, profile, law = _roth_return("Single")
+    first = _stack(result, profile, law, {"ira_distribution": 1000})
+    saved = json.loads(json.dumps(sc._report_to_dict(first)))
+    sc.build_report(_booked(result), profile, law, 2026, "b", {"ira_distribution": 1000}, saved,
+                    datetime.date(2026, 12, 21))
+    saved["anchor"]["income_version"] = 1
+    with pytest.raises(sc.ScenarioError, match="wage changes"):
+        sc.build_report(_booked(result), profile, law, 2026, "b", {"ira_distribution": 1000}, saved,
+                        datetime.date(2026, 12, 21))
+
+
+def _recorded_medicare(wages, business, medicare_wages=None):
+    case = {"wages": wages, "self_employment_net": business,
+            "owner_se": _single_owner(wages, min(wages, 176100), business)}
+    if medicare_wages is not None:
+        case["owner_se"]["medicare_wages"] = medicare_wages
+    return case
+
+
+@pytest.mark.parametrize(("wages", "business", "medicare_wages", "change", "outcome"), [
+    # Form 8959 is .009 x (box 5 + SE earnings - 200,000) once that is
+    # positive: Part I taxes box 5 over the threshold, Part II the SE
+    # earnings over what box 5 leaves of it (lines 1-7, 8-13). Box 1
+    # 180,000, Schedule C 20,000 (18,470 of SE earnings), a 5,000 cut with
+    # ss_wages=0. On box 1, 175,000 or 180,000 + 18,470 stays under 200,000
+    # either way. Line 4 records 205,000: a deferral leaves it, 223,470 -
+    # 200,000 = 23,470 x .009 = 211.23; box 5 down with box 1, 200,000 ->
+    # 18,470 x .009 = 166.23. 45.00 apart, so it refuses.
+    (180000, 20000, 205000, {"wages": -5000, "ss_wages": 0}, "box 5"),
+    # Line 4 181,000: 176,000 or 181,000 + 18,470 stays under 200,000.
+    (180000, 20000, 181000, {"wages": -5000, "ss_wages": 0}, 0.0),
+    # No Form 8959 recorded: the builder derives one whenever box 5 + SE
+    # earnings exceed the threshold, so box 5 is at most 200,000 - 55,410
+    # = 144,590 (Schedule C 60,000). A raise box 3 does not count: 154,590
+    # or 144,590 + 55,410 is 210,000 (90.00) or 200,000 (0). On box 1,
+    # 110,000 or 100,000 + 55,410 is under it; the bound refuses.
+    (100000, 60000, None, {"wages": 10000, "ss_wages": 0}, "box 5"),
+    # A 20,000 deferral at that bound: 124,590 or 144,590 + 55,410 is at
+    # most 200,000, 0 every way.
+    (100000, 60000, None, {"wages": -20000, "ss_wages": 0}, 0.0),
+    # A Schedule C loss: no Form 8959 says nothing of box 5 then, and a
+    # change that makes it a 60,000 profit reads box 5 two ways at 260,000:
+    # 240,000 or 260,000 + 55,410, 180.00 apart.
+    (100000, -10000, None, {"wages": -20000, "ss_wages": 0, "self_employment_net": 70000},
+     "box 5"),
+])
+def test_form_8959_readings_start_from_the_recorded_medicare_wages(
+        wages, business, medicare_wages, change, outcome):
+    kw = dict(RATE_KW, ss_wage_base=176100, addl_medicare_threshold=200000)
+    case = _recorded_medicare(wages, business, medicare_wages)
+    if isinstance(outcome, str):
+        with pytest.raises(ValueError, match=outcome):
+            compute_scenario(case, change, **kw)
+    else:
+        assert compute_scenario(case, change, **kw)["additional_medicare"] == outcome
+
+
+@pytest.mark.parametrize(("change", "after"), [
+    # Round 10: box 5 down 30,000 or 40,000 stays under, 0 either way.
+    ({"wages": -30000, "ss_wages": -40000}, 0.0),
+    # A 5,000 raise from that bound: line 10 195,765, line 11 4,235, line
+    # 12 9,235 - 4,235 = 5,000 x .009 = 45.00 (box 1 read 308.11).
+    ({"wages": 5000}, 45.0),
+])
+def test_a_baseline_with_no_form_8959_owes_no_additional_medicare(change, after):
+    """Single, box 1 220,000, Schedule C 10,000: 9,235 of SE earnings, no
+    Form 8959 recorded. The builder derives one whenever box 5 + SE
+    earnings exceed 200,000, so box 5 is at most 190,765: Part I line 6 is
+    0, Part II line 11 is at least 9,235 and line 12 is 0. Box 1 read the
+    baseline as 29,235 x .009 = 263.11 owed, and reported it saved."""
+    kw = dict(RATE_KW, ss_wage_base=176100, addl_medicare_threshold=200000)
+    case = _recorded_medicare(220000, 10000)
+    assert compute_scenario(case, {}, **kw)["additional_medicare"] == 0.0
+    assert compute_scenario(case, change, **kw)["additional_medicare"] == after
+
+
+def test_a_loss_only_owner_row_leaves_box_5_unbounded():
+    """Single, box 1 = box 5 = 260,000, line 8d 176,100, a 5,000 Schedule C
+    loss and no Form 8959 line 4. With no SE earnings the builder derives
+    no Form 8959 at any box 5, so nothing caps box 5 at the threshold:
+    (260,000 - 200,000) x .009 = 540.00, and a 30,000 pay cut leaves 30,000 x
+    .009 = 270.00, saving 270.00. Capped at 200,000 both read 0."""
+    kw = dict(RATE_KW, ss_wage_base=176100, addl_medicare_threshold=200000,
+              addl_medicare_rate=0.009)
+    case = {"wages": 260000, "self_employment_net": -5000,
+            "owner_se": _single_owner(260000, 176100, -5000)}
+    assert compute_scenario(case, {}, **kw)["additional_medicare"] == 540.0
+    assert compute_scenario(case, {"wages": -30000, "ss_wages": -30000}, **kw)["additional_medicare"] == 270.0
+
+
+@pytest.mark.parametrize("line_4", [None, 210000])
+def test_an_unexplained_wages_cut_claims_no_additional_medicare_saving(line_4):
+    """Single, box 1 195,000, box 5 210,000, a 5,000 Schedule C loss: 10,000
+    x .009 = 90.00. A 10,000 larger deferral leaves box 5, so it saves none
+    of the 90; the same cut stated as pay (box 3 too) saves all of it."""
+    kw = dict(RATE_KW, ss_wage_base=176100, addl_medicare_threshold=200000, addl_medicare_rate=0.009)
+    box_1 = 195000 if line_4 else 210000
+    owner = _single_owner(box_1, 176100, -5000)
+    if line_4:
+        owner["medicare_wages"] = line_4
+    case = {"wages": box_1, "self_employment_net": -5000, "owner_se": owner}
+    for delta, tax in (({}, 90.0), ({"wages": -10000}, 90.0), ({"wages": -10000, "ss_wages": -10000}, 0.0),
+                       ({"wages": 10000}, 180.0)):
+        assert compute_scenario(case, delta, **kw)["additional_medicare"] == tax
+
+
+_SEP_KW = dict(deduction=15750, cg_zero_limit=48350, cg_fifteen_limit=533400, ss_wage_base=176100, brackets=[
+    {"min": 0, "max": 11925, "rate": .10}, {"min": 11925, "max": 48475, "rate": .12},
+    {"min": 48475, "max": 103350, "rate": .22}, {"min": 103350, "max": None, "rate": .24}])
+
+
+def _sep_return(own_qbi, held=18000):
+    # Single, Schedule C 100,000, half the SE tax 7,064.77.
+    result = {"meta": {"filing_status": "Single"},
+              "schedule_c": {"line_31_net": 100000, "activities": [{"line_31_net": 100000}]},
+              "form_1040": {"line_8_schedule1_other": 100000, "line_10_adjustments": 7064.77 + held},
+              "schedule_se": {"schedule_1_line_15_deductible_se_tax": 7064.77},
+              "form_8995_qbi": {"line_1_schedule_c_total_qbi": own_qbi}}
+    return _baseline(result)
+
+
+@pytest.mark.parametrize(("own_qbi", "qbi_0", "qbi_40"), [
+    # The whole 18,000 is a SEP: QBI 74,935.23, 20% = 14,987.05. At $0 the
+    # cap binds, (74,935.23 - 15,750) x 20% = 11,837.05; at 40,000 it is
+    # 19,837.05 and QBI binds. The form in whole dollars says the same.
+    (74935.23, 11837.05, 14987.05), (74935, 11837.05, 14987.05),
+    # None of it is (an IRA deduction): 92,935.23 x 20% = 18,587.05.
+    (92935.23, 11837.05, 18587.05),
+    # 8,000 of it is: 84,935.23 x 20% = 16,987.05.
+    (84935.23, 11837.05, 16987.05)])
+def test_added_income_earns_no_qbi_on_a_sep_deduction(own_qbi, qbi_0, qbi_40):
+    inputs = _sep_return(own_qbi)
+    assert compute_scenario(inputs, {}, **_SEP_KW)["qbi_deduction"] == qbi_0
+    after = compute_scenario(inputs, {"ira_distribution": 40000}, **_SEP_KW)
+    assert after["qbi_deduction"] == qbi_40
+    # A stacked base keeps the split of the return, not of its own profit.
+    stacked = dict(inputs, self_employment_net=120000)
+    whole = compute_scenario(inputs, {"self_employment_net": 20000, "ira_distribution": 40000}, **_SEP_KW)
+    assert compute_scenario(stacked, {"ira_distribution": 40000}, **_SEP_KW)["qbi_deduction"] == whole["qbi_deduction"]
+
+
+def test_a_business_cut_refuses_where_line_10_holds_its_own_deduction():
+    # The SEP limit falls with earnings: closing the business while keeping
+    # the 18,000 took it off income that no longer had any.
+    sep = _sep_return(74935.23)
+    for change in (-1000, -100000):
+        with pytest.raises(ValueError, match=r"\$18,000.00 of line 10 is its own"):
+            compute_scenario(sep, {"self_employment_net": change}, **_SEP_KW)
+    # A raise leaves room for it, and a cut on a base raised above the return
+    # stays at or above the earnings it was deducted against.
+    assert compute_scenario(sep, {"self_employment_net": 1000}, **_SEP_KW)
+    assert compute_scenario(dict(sep, self_employment_net=120000), {"self_employment_net": -20000}, **_SEP_KW)
+    # An IRA deduction is not the business's, nor is a whole-dollar rounding.
+    for own_qbi in (92935.23, 92935):
+        closed = compute_scenario(_sep_return(own_qbi), {"self_employment_net": -100000, "wages": 60000}, **_SEP_KW)
+        assert closed["agi"] == 42000
+
+
+@pytest.mark.parametrize(("covered_half", "own_qbi", "held"), [
+    # Box 1 150,000 leaves 26,100 of room under 176,100, so box 1 gives a half
+    # of 1,618.20 + 1,339.08 = 2,957.28. Box 3 of 173,500 leaves 2,600: 161.20
+    # + 1,339.08 = 1,500.28 was filed, and 98,499.72 is all of the QBI.
+    (1500.28, 98499.72, 0),
+    # The same with 5,000 of the business's health premiums on line 10.
+    (1500.28, 93499.72, 5000),
+    # A partner's share in the filed half: box 1's is the Schedule C's own.
+    (4000, 97042.72, 0)])
+def test_the_split_reads_the_filed_se_deduction_without_owner_rows(covered_half, own_qbi, held):
+    from agents.lib.tax_computations import _held_trade_deductions
+    result = {"meta": {"filing_status": "Single"}, "schedule_c": {"line_31_net": 100000},
+              "form_1040": {"line_1z_total_wages": 150000, "line_8_schedule1_other": 100000,
+                            "line_10_adjustments": covered_half + 7500},
+              "schedule_se": {"schedule_1_line_15_deductible_se_tax": covered_half},
+              "form_8995_qbi": {"line_1_schedule_c_total_qbi": own_qbi}}
+    inputs = _baseline(result)
+    assert _held_trade_deductions(inputs, 7500, 0, 176100, None) == pytest.approx(held, abs=0.02)
+    assert compute_scenario(inputs, {"ira_distribution": 1000}, **_SEP_KW)
+
+
+@pytest.mark.parametrize(("own_qbi", "refuses"), [(0, True), (1, True), (400, False)])
+def test_a_raise_refuses_where_the_profit_capped_the_health_deduction(own_qbi, refuses):
+    # Schedule C 8,000, half the SE tax 565.18. 12,000 of premiums are limited
+    # to 7,434.82, which leaves no QBI, and a 4,000 raise would lift that by
+    # 3,717.41. 400 of QBI left says the premiums were paid in full.
+    held = 7434.82 - own_qbi
+    inputs = _baseline({
+        "meta": {"filing_status": "Single"},
+        "schedule_c": {"line_31_net": 8000, "activities": [{"line_31_net": 8000}]},
+        "form_1040": {"line_1z_total_wages": 60000, "line_8_schedule1_other": 8000, "line_10_adjustments": 565.18 + held},
+        "schedule_se": {"schedule_1_line_15_deductible_se_tax": 565.18},
+        "form_8995_qbi": {"line_1_schedule_c_total_qbi": own_qbi}})
+    assert compute_scenario(inputs, {"ira_distribution": 4000}, **_SEP_KW)["agi"] == pytest.approx(64000 + own_qbi, abs=0.01)
+    if refuses:
+        with pytest.raises(ValueError, match="This raises the business"):
+            compute_scenario(inputs, {"self_employment_net": 4000}, **_SEP_KW)
+    else:
+        assert compute_scenario(inputs, {"self_employment_net": 4000}, **_SEP_KW)
+    with pytest.raises(ValueError, match="This cuts the business"):
+        compute_scenario(inputs, {"self_employment_net": -4000}, **_SEP_KW)
+
+
+@pytest.mark.parametrize(("activities", "refuses"), [([5000, 40000], True), ([45000], False), (None, True)])
+def test_a_raise_refuses_where_one_of_two_businesses_may_cap_its_deduction(activities, refuses):
+    # 45,000 of profit, half the SE tax 3,179.15 and 4,600 of premiums leave
+    # 37,220.85 of QBI. With two businesses that total cannot say whether the
+    # 5,000 one capped its own premiums, or which one the raise belongs to.
+    schedule_c = {"line_31_net": 45000}
+    if activities:
+        schedule_c["activities"] = [{"line_31_net": net} for net in activities]
+    inputs = _baseline({
+        "meta": {"filing_status": "Single"}, "schedule_c": schedule_c,
+        "form_1040": {"line_8_schedule1_other": 45000, "line_10_adjustments": 7779.15},
+        "schedule_se": {"schedule_1_line_15_deductible_se_tax": 3179.15},
+        "form_8995_qbi": {"line_1_schedule_c_total_qbi": 37220.85}})
+    assert compute_scenario(inputs, {"ira_distribution": 5000}, **_SEP_KW)
+    if refuses:
+        with pytest.raises(ValueError, match=r"raises the business, and \$4,600.00") as refusal:
+            compute_scenario(inputs, {"self_employment_net": 5000}, **_SEP_KW)
+        # Only a return that lists no business can clear it by listing one.
+        assert ("list it in schedule_c.activities" in str(refusal.value)) is not bool(activities)
+    else:
+        assert compute_scenario(inputs, {"self_employment_net": 5000}, **_SEP_KW)
+
+
+@pytest.mark.parametrize(("deduction", "activities", "refuses"), [
+    # One spouse's 50,000 loss hides the other's 50,000 profit, whose SE tax
+    # is 46,175 x .153 = 7,064.78: the filed half shows it, or the rows do.
+    (3532.39, None, True), (None, [50000, -50000], True),
+    # 400 x .9235 = 369.40 is under line 4c's 400 whoever earned it.
+    (None, [400, -400], False), (None, None, False), (0, None, False)])
+def test_a_joint_loss_does_not_hide_the_other_spouses_se_tax(deduction, activities, refuses):
+    schedule_c = {"line_31_net": 0}
+    if activities:
+        schedule_c["activities"] = [{"line_31_net": net} for net in activities]
+    inputs = _baseline({
+        "meta": {"filing_status": "MFJ"}, "schedule_c": schedule_c,
+        "form_1040": {"line_1z_total_wages": 60000, "line_10_adjustments": deduction or 0},
+        "schedule_se": {"schedule_1_line_15_deductible_se_tax": deduction}})
+    assert compute_scenario(inputs, {"ira_distribution": 1000}, **_SEP_KW)["se_tax"] == 0
+    if refuses:
+        with pytest.raises(ValueError, match="owner allocation"):
+            compute_scenario(inputs, {"wages": 100000}, **_SEP_KW)
+    else:
+        assert compute_scenario(inputs, {"wages": 100000}, **_SEP_KW)["se_tax"] == 0
+
+
+def test_a_small_joint_profit_with_no_business_listed_still_counts():
+    # 300 owes no SE tax, and 300 + 200 = 500 x .9235 = 461.75 does.
+    inputs = _baseline({
+        "meta": {"filing_status": "MFJ"}, "schedule_c": {"line_31_net": 300},
+        "form_1040": {"line_1z_total_wages": 60000, "line_8_schedule1_other": 300},
+        "schedule_se": {"schedule_1_line_15_deductible_se_tax": 0}})
+    assert compute_scenario(inputs, {"self_employment_net": 100}, **_SEP_KW)["se_tax"] == 0
+    with pytest.raises(ValueError, match="owner allocation"):
+        compute_scenario(inputs, {"self_employment_net": 200}, **_SEP_KW)
+
+
+@pytest.mark.parametrize("joint", [False, True])
+def test_a_step_undone_on_a_stack_is_the_return_again(joint):
+    # 98,765.43 + 1,000.37 - 1,000.37 is 98,765.43000000001 in floats, which
+    # read as a business raise nobody could allocate. Half the SE tax is
+    # 91,209.87 x .153 / 2 = 6,977.56, and 5,000 is a SEP.
+    assert 99765.80 - 1000.37 != 98765.43
+    row = {"schedule_c_net_subject_to_se": 98765.43, "other_net_profit": 0, "line_8d_social_security_wages": 0}
+    inputs = _baseline({
+        "meta": {"filing_status": "MFJ" if joint else "Single"},
+        "schedule_c": {"line_31_net": 98765.43, "activities": [{"line_31_net": 98765.43}]},
+        "form_1040": {"line_8_schedule1_other": 98765.43, "line_10_adjustments": 11977.56},
+        "schedule_se": {"schedule_1_line_15_deductible_se_tax": 6977.56, "by_owner": {"primary": row}},
+        "form_8995_qbi": {"line_1_schedule_c_total_qbi": 86787.87}})
+    whole = compute_scenario(inputs, {}, **_SEP_KW)
+    for net, step in ((99765.80, -1000.37), (97765.06, 1000.37)):
+        assert compute_scenario(dict(inputs, self_employment_net=net), {"self_employment_net": step}, **_SEP_KW) == whole
+
+
+@pytest.mark.parametrize("joint", [False, True])
+@pytest.mark.parametrize(("net", "wages"), [
+    (40000.30000000001, 60000), (40000.29999999999, 60000), (40000.30, 60000.10000000001), (40000.30, 60000.09999999999)])
+def test_a_float_residue_on_the_return_is_no_change(joint, net, wages):
+    # A summed line 31 or line 1z may carry one, and the builder compares
+    # cents. Line 8d leaves 26,100 of the wage base, so half the SE tax is
+    # (26,100 x .124 + 36,940.28 x .029) / 2 = 2,153.83.
+    def priced(net, wages):
+        row = {"schedule_c_net_subject_to_se": 40000.30, "other_net_profit": 0, "line_8d_social_security_wages": 150000}
+        inputs = _baseline({
+            "meta": {"filing_status": "MFJ" if joint else "Single"},
+            "schedule_c": {"line_31_net": net, "activities": [{"line_31_net": net}]},
+            "form_1040": {"line_1z_total_wages": wages, "line_8_schedule1_other": 40000.30, "line_10_adjustments": 7153.83},
+            "schedule_se": {"schedule_1_line_15_deductible_se_tax": 2153.83, "by_owner": {"primary": row}},
+            "form_8995_qbi": {"line_1_schedule_c_total_qbi": 32846.47}})
+        return compute_scenario(inputs, {"ira_distribution": 1000}, **_SEP_KW)
+    assert priced(net, wages) == priced(40000.30, round(wages, 2))
+
+
+@pytest.mark.parametrize("wages", [60000.10000000001, 60000.09999999999])
+def test_a_wage_residue_without_owner_rows_is_no_joint_change(wages):
+    inputs = _baseline({
+        "meta": {"filing_status": "MFJ"}, "schedule_c": {"line_31_net": 40000},
+        "form_1040": {"line_1z_total_wages": wages, "line_8_schedule1_other": 40000, "line_10_adjustments": 2825.91},
+        "schedule_se": {"schedule_1_line_15_deductible_se_tax": 2825.91}})
+    assert compute_scenario(inputs, {"ira_distribution": 1000}, **_SEP_KW)["se_tax"] == 5651.82
+
+
+@pytest.mark.parametrize(("line_10", "held"), [(7064, None), (7065, None), (7065.77, None), (7066, 1.23), (7063.77, None)])
+def test_a_line_10_in_whole_dollars_holds_nothing(line_10, held):
+    # Half the SE tax on 100,000 is 7,064.77.
+    result = {"meta": {"filing_status": "Single"}, "schedule_c": {"line_31_net": 100000},
+              "form_1040": {"line_8_schedule1_other": 100000, "line_10_adjustments": line_10},
+              "schedule_se": {"schedule_1_line_15_deductible_se_tax": 7064.77}}
+    inputs = _baseline(result)
+    assert inputs.get("held_adjustments") == held
+    if held is None:
+        assert compute_scenario(inputs, {"ira_distribution": 40000}, **_SEP_KW)
+    result["form_1040"]["line_10_adjustments"] = 7063.76
+    with pytest.raises(sc.ScenarioError, match="Review line 10"):
+        _baseline(result)
+
+
+def test_another_business_in_line_2_changes_nothing():
+    # 8,000 of S corporation QBI beside an 18,000 SEP: the Schedule C row is
+    # still 74,935.23, and line 2 is not read.
+    result = {"meta": {"filing_status": "Single"}, "schedule_c": {"line_31_net": 100000},
+              "form_1040": {"line_8_schedule1_other": 108000, "line_10_adjustments": 25064.77,
+                            "schedule_e_k1_income": 8000},
+              "schedule_se": {"schedule_1_line_15_deductible_se_tax": 7064.77},
+              "form_8995_qbi": {"line_1_schedule_c_total_qbi": 74935.23, "line_2_total_qbi": 82935.23}}
+    inputs = _baseline(result)
+    assert compute_scenario(inputs, {"ira_distribution": 60000}, **_SEP_KW)["qbi_deduction"] == 14987.05
+
+
+def _no_business_return(net, half, rows=None):
+    # Single, box 1 90,000, 2,500 of student-loan interest on line 10.
+    return _baseline({
+        "meta": {"filing_status": "Single"}, "schedule_c": {"line_31_net": net},
+        "form_1040": {"line_1z_total_wages": 90000, "line_8_schedule1_other": net,
+                      "line_10_adjustments": 2500 + half},
+        "schedule_se": {"schedule_1_line_15_deductible_se_tax": half, "by_owner": rows}})
+
+
+@pytest.mark.parametrize("net", [0, -5000])
+def test_a_business_started_in_a_scenario_owes_nothing_to_line_10(net):
+    # A 20,000 profit: half the SE tax is 20,000 x .9235 x .153 / 2 =
+    # 1,412.96, QBI 18,587.04, 20% = 3,717.41. The interest takes none.
+    inputs = _no_business_return(net, 0)
+    assert compute_scenario(inputs, {"self_employment_net": 20000 - net}, **_SEP_KW)["qbi_deduction"] == 3717.41
+
+
+@pytest.mark.parametrize(("half", "rows"), [
+    # Self-employment off Schedule C, with no owner row to say whose.
+    (706.48, None),
+    # A loss hides a spouse's profit, which a SEP may be deducted against.
+    (0, {"primary": {"schedule_c_net_subject_to_se": 9000, "other_net_profit": 0, "line_8d_social_security_wages": 0},
+         "spouse": {"schedule_c_net_subject_to_se": -9000, "other_net_profit": 0, "line_8d_social_security_wages": 0}})])
+def test_a_zero_net_with_earnings_behind_it_leaves_the_split_unknown(half, rows):
+    from agents.lib.tax_computations import _held_trade_deductions
+    assert _held_trade_deductions(_no_business_return(0, half, rows), 2500, 0, 176100, None) is None
+
+
+@pytest.mark.parametrize(("net", "status"), [(0, "Single"), (-5000, "Single"), (0, "MFJ")])
+def test_an_se_deduction_nothing_recomputes_stays_on_line_10(net, status):
+    # A partner's 7,000 half of SE tax, recorded with no owner rows and no
+    # Schedule C profit: nothing prices it again, so taking it out of line 10
+    # put the planning AGI 7,000 above line 11.
+    result = {"meta": {"filing_status": status}, "schedule_c": {"line_31_net": net},
+              "form_1040": {"line_1z_total_wages": 90000, "line_8_schedule1_other": 99000 + net,
+                            "line_10_adjustments": 9500},
+              "schedule_se": {"schedule_1_line_15_deductible_se_tax": 7000}}
+    inputs = _baseline(result)
+    assert compute_scenario(inputs, {}, **_SEP_KW)["agi"] == 90000 + 99000 + net - 9500
+    # Owner rows do price it again.
+    result["schedule_se"]["by_owner"] = {"primary": {
+        "schedule_c_net_subject_to_se": 0, "other_net_profit": 99077.35, "line_8d_social_security_wages": 0}}
+    assert _baseline(result)["held_adjustments"] == 2500
+
+
+def test_health_premiums_that_use_up_the_profit_record_a_true_zero():
+    # Schedule C 10,000, half the SE tax 706.48, premiums limited to
+    # 9,293.52: QBI is 0 before and after a 40,000 conversion.
+    result = {"meta": {"filing_status": "Single"}, "schedule_c": {"line_31_net": 10000},
+              "form_1040": {"line_8_schedule1_other": 70000, "line_10_adjustments": 10000},
+              "schedule_se": {"schedule_1_line_15_deductible_se_tax": 706.48},
+              "form_8995_qbi": {"line_1_schedule_c_total_qbi": 0}}
+    inputs = _baseline(result)
+    for delta in ({}, {"ira_distribution": 40000}):
+        assert compute_scenario(inputs, delta, **_SEP_KW)["qbi_deduction"] == 0
+
+
+@pytest.mark.parametrize("own_qbi", [None, 60000, 95000])  # Unrecorded, and two no split of 18,000 gives.
+@pytest.mark.parametrize("change", [
+    {"ira_distribution": 40000}, {"ira_distribution": 1000},
+    # Closing the business leaves no QBI, and takes away one the split sets.
+    {"self_employment_net": -100000}])
+def test_a_sep_split_nobody_recorded_refuses_every_change(own_qbi, change):
+    inputs = _sep_return(own_qbi)
+    # Asking to record a total that is there would send its owner in a circle.
+    says = "nothing records" if own_qbi is None else "does not fit the return"
+    with pytest.raises(ValueError, match=says) as refusal:
+        compute_scenario(inputs, change, **_SEP_KW)
+    assert "line_1_schedule_c_total_qbi" in str(refusal.value)
+    with pytest.raises(ValueError):
+        compute_scenario(inputs, change, **_SEP_KW)
+    # The return itself is anchored to line 24, so it is no change to refuse.
+    compute_scenario(inputs, {}, **_SEP_KW)
+
+
+def test_an_unknown_split_with_no_business_on_either_side_prices():
+    # A spouse's 9,000 loss offsets 9,000 of profit: no QBI before or after.
+    inputs = _no_business_return(0, 0, {"primary": {
+        "schedule_c_net_subject_to_se": 9000, "other_net_profit": 0, "line_8d_social_security_wages": 90000}})
+    compute_scenario(inputs, {"ira_distribution": 1000}, **_SEP_KW)
+
+
+@pytest.mark.parametrize("held", [7000, 3000])
+def test_a_schedule_c_loss_is_no_deduction_held_on_line_10(held):
+    # -5,000 on Schedule C and on its QBI row leaves nothing of an IRA
+    # deduction to the business, whose loss was read as 5,000 of it.
+    from agents.lib.tax_computations import _held_trade_deductions
+    baseline = _no_business_return(-5000, 2826, {"primary": {
+        "schedule_c_net_subject_to_se": -5000, "other_net_profit": 40000, "line_8d_social_security_wages": 0}})
+    baseline["recorded_qbi"]["schedule_c_qbi"] = -5000
+    assert _held_trade_deductions(baseline, held, 0, 176100, None) == 0.0
+
+
+@pytest.mark.parametrize(("status", "line_4", "change", "saved"), [
+    # Box 1 250,000 and 50,000 over the 200,000 threshold: a cut leaves box
+    # 5, and a 10,000 raise adds 90.
+    ("Single", None, -20000, 0.0), ("Single", None, 10000, 90.0),
+    # 20,000 deferred, so box 5 is 270,000: same 90 on a raise.
+    ("Single", 270000, -20000, 0.0), ("Single", 270000, 10000, 90.0),
+    # Exempt pay puts box 5 at 195,000: 5,000 of the raise is over, 45.
+    ("Single", 195000, 10000, 45.0),
+    # 250,000 is the joint threshold; the whole raise is over it.
+    ("MFJ", None, -20000, 0.0), ("MFJ", None, 10000, 90.0)])
+def test_a_w2_only_wage_cut_claims_no_additional_medicare_saving(status, line_4, change, saved):
+    result, profile, law = _roth_return("Single")
+    profile["filing_status"] = result["meta"]["filing_status"] = status
+    form = result["form_1040"]
+    for key in ("line_1a_wages", "line_1z_total_wages"):
+        if key in form:
+            form[key] = 250000
+    if line_4 is not None:
+        result["form_8959_additional_medicare"] = {"line_4_total_medicare_wages": line_4}
+    inputs = _baseline(result)
+    assert inputs["wages"] == 250000
+    kw = dict(RATE_KW, ss_wage_base=176100, addl_medicare_threshold=200000 if status == "Single" else 250000)
+    before, after = (compute_scenario(inputs, d, **kw)["additional_medicare"] for d in ({}, {"wages": change}))
+    assert round(after - before, 2) == saved
+    # The same change in two steps, and then one the other way: a deferral on
+    # a raise netted to a smaller raise, and showed a saving it does not bring.
+    half = dict(inputs, wages=250000 + change / 2)
+    assert compute_scenario(half, {"wages": change / 2}, **kw)["additional_medicare"] == after
+    with pytest.raises(ValueError, match="Re-run from result.json"):
+        compute_scenario(half, {"wages": -change}, **kw)
+
+
+def test_a_w2_only_wage_cut_says_what_a_pay_cut_could_save():
+    result, profile, law = _roth_return("Single")
+    result["form_8959_additional_medicare"] = {"line_4_total_medicare_wages": 250000}
+
+    def render(deltas):
+        return sc.render_markdown(sc.build_report(_booked(result), profile, law, 2026, "a", deltas, None,
+                                                  datetime.date(2026, 12, 21)))
+    text = render({"wages": -1000})
+    assert "no Additional Medicare Tax saving is shown" in text
+    # ss_wages refuses without owner rows, so the note must not offer it.
+    assert "`ss_wages`" not in text and "`medicare_wages`" in text
+    # Stated, there is nothing left to note, though 40,000 is still over.
+    assert "no Additional Medicare Tax saving is shown" not in render({"wages": -10000, "medicare_wages": -10000})
+    # A lost job, box 5 with it: 250,000 over the threshold no more.
+    lost = {"wages": -165000, "medicare_wages": -250000}
+    assert "no Additional Medicare Tax saving is shown" not in render(lost)
+    assert _stack(result, profile, law, lost).scenario_outcome.additional_medicare == 0
+    assert "no Additional Medicare Tax saving is shown" not in render({"wages": 1000})
+
+
+@pytest.mark.parametrize(("rows", "change", "after"), [
+    # Box 1 300,000 is box 5; 100,000 over 200,000 is 900. The job lost.
+    (False, {"wages": -300000, "medicare_wages": -300000}, 0.0),
+    # A 50,000 pay cut: 50,000 over, 450. A 50,000 deferral: 900.
+    (False, {"wages": -50000, "medicare_wages": -50000}, 450.0),
+    (False, {"wages": -50000, "medicare_wages": 0}, 900.0),
+    # Owner rows: a 60,000 pay cut stays above the wage base, so box 3 does
+    # not move, box 5 is 240,000, and 40,000 over is 360. The
+    # 18,470 of SE earnings beside it are all over the threshold: 166.23.
+    (True, {"wages": -60000, "ss_wages": 0, "medicare_wages": -60000}, 526.23)])
+def test_a_stated_box_5_change_is_the_one_priced(rows, change, after):
+    kw = dict(RATE_KW, ss_wage_base=176100, addl_medicare_threshold=200000)
+    if rows:
+        case = _recorded_medicare(300000, 20000, 300000)
+        # Without it the two readings part, and the refusal names the key.
+        with pytest.raises(ValueError, match="medicare_wages"):
+            compute_scenario(case, {"wages": -60000, "ss_wages": 0}, **kw)
+    else:
+        case = {"wages": 300000, "return_medicare": {"wages": 300000}}
+        assert compute_scenario(case, {}, **kw)["additional_medicare"] == 900.0
+    assert compute_scenario(case, change, **kw)["additional_medicare"] == after
+
+
+@pytest.mark.parametrize("owner_rows", [True, False])
+def test_form_8959_lines_1_to_3_stand_in_for_a_blank_line_4(owner_rows):
+    # Box 1 165,000. Lines 1-3 add to 230,000: 30,000 over, 270, and a
+    # 40,000 pay cut saves all of it. From box 1 it saved nothing.
+    result, _, _ = _roth_return("Single")
+    if owner_rows:
+        result["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": 0,
+                                 "by_owner": _single_owner(165000, 165000, 0)["rows"]}
+    form = {"line_1_medicare_wages": 225000, "line_2_unreported_tips": 5000, "line_3_form_8919_wages": 0,
+            "line_4_total_medicare_wages": None}
+    result["form_8959_additional_medicare"] = form
+    kw = dict(RATE_KW, ss_wage_base=176100, addl_medicare_threshold=200000)
+    inputs = _baseline(result)
+    assert compute_scenario(inputs, {}, **kw)["additional_medicare"] == 270.0
+    cut = {"wages": -40000, "medicare_wages": -40000}
+    assert compute_scenario(inputs, cut, **kw)["additional_medicare"] == 0.0
+    # The template's zeros record nothing, and line 4 wins where it is there.
+    source = "owner_se" if owner_rows else "return_medicare"
+    result["form_8959_additional_medicare"] = dict(form, line_1_medicare_wages=0, line_2_unreported_tips=0)
+    assert "medicare_wages" not in _baseline(result)[source]
+    result["form_8959_additional_medicare"] = dict(form, line_4_total_medicare_wages=231000)
+    assert _baseline(result)[source]["medicare_wages"] == 231000
+    for bad in ("225,000", -1, True):
+        result["form_8959_additional_medicare"] = dict(form, line_1_medicare_wages=bad)
+        with pytest.raises(sc.ScenarioError, match="Form 8959 line 4"):
+            _baseline(result)
+
+
+@pytest.mark.parametrize("owner_rows", [True, False])
+def test_a_lost_job_with_a_deferral_and_no_line_4_prices(owner_rows):
+    # Box 1 150,000 and box 5 173,500, which no Form 8959 records: all of it
+    # goes, and the tax is 0 rather than a refusal about line 4.
+    kw = dict(RATE_KW, ss_wage_base=176100, addl_medicare_threshold=200000)
+    case = (_recorded_medicare(150000, 0) if owner_rows else
+            {"wages": 150000, "return_medicare": {"wages": 150000}})
+    out = compute_scenario(case, {"wages": -150000, "medicare_wages": -173500}, **kw)
+    assert out["additional_medicare"] == 0.0
+
+
+@pytest.mark.parametrize(("base", "step"), [
+    ({"wages": 10000}, {"medicare_wages": -5000}), ({"medicare_wages": 0}, {"wages": 5000}),
+    ({"medicare_wages": 0}, {"wages": -5000}),
+    ({"medicare_wages": 0}, {"medicare_wages": 0})])
+def test_a_stated_box_5_does_not_stack_on_another_wage_change(base, step):
+    kw = dict(RATE_KW, ss_wage_base=176100, addl_medicare_threshold=200000)
+    case = {"wages": 300000 + base.pop("wages", 0), "return_medicare": {"wages": 300000}, **base}
+    with pytest.raises(ValueError, match="Re-run from result.json"):
+        compute_scenario(case, step, **kw)
+    compute_scenario(case, {"ira_distribution": 1000}, **kw)
+
+
+@pytest.mark.parametrize(("case", "change", "message"), [
+    ({"wages": 300000, "return_medicare": {"wages": 300000, "medicare_wages": 300000}}, -300001, "below zero"),
+    ({"wages": 300000}, -1000, "own wages"),
+    ({"wages": 300000, "return_medicare": {"wages": 300000}, "no_threshold": True}, -1000, "/tax-setup"),
+    ({"wages": 300000, "return_medicare": {"wages": 300000}}, float("nan"), "finite")])
+def test_a_box_5_change_that_cannot_be_read_refuses(case, change, message):
+    kw = dict(RATE_KW, ss_wage_base=176100, addl_medicare_threshold=200000)
+    if "no_threshold" in case:
+        case = {key: value for key, value in case.items() if key != "no_threshold"}
+        kw["addl_medicare_threshold"] = None
+    with pytest.raises(ValueError, match=message):
+        compute_scenario(case, {"medicare_wages": change}, **kw)
+
+
+@pytest.mark.parametrize("change", [
+    {"wages": 10000}, {"medicare_wages": 10000}, {"wages": 10000, "medicare_wages": 0},
+    # SE earnings fill the threshold that is left over box 5.
+    {"self_employment_net": 20000},
+    # A cut from a box 5 that is too low can save more than shown.
+    {"wages": -10000, "medicare_wages": -10000}])
+@pytest.mark.parametrize("owner_rows", [True, False])
+def test_a_raise_priced_from_box_1_says_box_5_can_be_higher(change, owner_rows):
+    # Box 1 165,000 with a deferral in a higher box 5 can cross the 200,000
+    # threshold where the box 1 reading does not.
+    result, profile, law = _roth_return("Single")
+    if owner_rows:
+        result["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": 0,
+                                 "by_owner": _single_owner(165000, 165000, 0)["rows"]}
+
+    def says(deltas):
+        report = sc.build_report(_booked(result), profile, law, 2026, "a", deltas, None, datetime.date(2026, 12, 21))
+        return "no Form 8959 line 4" in sc.render_markdown(report)
+    assert says(change)
+    assert not says({"ira_distribution": 10000}) and not says({"wages": -10000})
+    assert not says({"self_employment_net": -10000})
+    result["form_8959_additional_medicare"] = {"line_4_total_medicare_wages": 188500}
+    assert not says(change)
+
+
+@pytest.mark.parametrize(("deltas", "says"), [
+    # Box 5 190,000 + 20,000 is 10,000 over the threshold; + 5,000 is under.
+    ({"wages": 20000}, True), ({"wages": 5000}, False), ({"wages": 20000, "medicare_wages": 0}, False),
+    ({"wages": 20000, "medicare_wages": 20000}, False), ({"ira_distribution": 20000}, False)])
+def test_a_raise_taxed_on_box_5_says_a_smaller_deferral_is_not(deltas, says):
+    result, profile, law = _roth_return("Single")
+    result["form_8959_additional_medicare"] = {"line_4_total_medicare_wages": 190000}
+    report = sc.build_report(_booked(result), profile, law, 2026, "a", deltas, None, datetime.date(2026, 12, 21))
+    assert ("give `medicare_wages=0` to price one" in sc.render_markdown(report)) is says
+
+
+def test_a_business_the_scenario_leaves_alone_brings_no_box_5_caveat():
+    result, profile, law = _roth_return("Single")
+    _legacy_schedule_c(result)
+    report = sc.build_report(_booked(result), profile, law, 2026, "a", {"ira_distribution": 1000}, None,
+                             datetime.date(2026, 12, 21))
+    assert "no Form 8959 line 4" not in sc.render_markdown(report)
+
+
+def test_form_8959_line_4_reaches_the_owner_rows():
+    result, _, _ = _roth_return("Single")
+    result["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": 0,
+                             "by_owner": _single_owner(165000, 165000, 0)["rows"]}
+    assert "medicare_wages" not in _baseline(result)["owner_se"]
+    result["form_8959_additional_medicare"] = {"line_4_total_medicare_wages": 205000}
+    assert _baseline(result)["owner_se"]["medicare_wages"] == 205000
+    for bad in ("205,000", True, -1, float("nan")):
+        result["form_8959_additional_medicare"] = {"line_4_total_medicare_wages": bad}
+        with pytest.raises(sc.ScenarioError, match="Form 8959 line 4"):
+            _baseline(result)
+
+
+@pytest.mark.parametrize(("medicare_wages", "change", "before", "after"), [
+    # Single, box 1 = box 3 = 150,000, Schedule C 40,000: 36,940 of SE
+    # earnings. Form 8959 line 4 records 165,000 of box 5: Part I has no
+    # excess, Part II taxes 36,940 - (200,000 - 165,000) = 1,940 x .009 =
+    # 17.46. A 5,000 raise in box 1, 3 and 5: 6,940 x .009 = 62.46, +45.00.
+    (165000, {"wages": 5000, "ss_wages": 5000}, 17.46, 62.46),
+    (165000, {"wages": 5000}, 17.46, 62.46),
+    # No line 4: box 1 is box 5, and 150,000 or 155,000 leaves 50,000 or
+    # 45,000 of threshold over 36,940; nothing either way.
+    (None, {"wages": 5000, "ss_wages": 5000}, 0.0, 0.0),
+])
+def test_additional_medicare_is_priced_from_the_recorded_box_5(
+        medicare_wages, change, before, after):
+    """Round 8: the readings check used line 4 but the tax read box 1, so a
+    raise on a return over the threshold by line 4 reported no increase."""
+    kw = dict(RATE_KW, ss_wage_base=176100, addl_medicare_threshold=200000)
+    case = _recorded_medicare(150000, 40000, medicare_wages)
+    assert compute_scenario(case, {}, **kw)["additional_medicare"] == before
+    assert compute_scenario(case, change, **kw)["additional_medicare"] == after
+
+
+def test_a_recorded_box_5_below_box_1_is_the_one_read():
+    """Box 1 260,000 with box 5 at 150,000 (Medicare-exempt pay): 150,000 +
+    18,470 is under 200,000, so Form 8959 is 0, and a 5,000 deferral (box 5
+    held or down 5,000) leaves it 0. On box 1 it read Part I 60,000 + Part
+    II 18,470 = 78,470 x .009 = 706.23, and the readings 45.00 apart."""
+    kw = dict(RATE_KW, ss_wage_base=176100, addl_medicare_threshold=200000)
+    case = _recorded_medicare(260000, 20000, 150000)
+    assert compute_scenario(case, {}, **kw)["additional_medicare"] == 0.0
+    out = compute_scenario(case, {"wages": -5000, "ss_wages": 0}, **kw)
+    assert out["additional_medicare"] == 0.0
+
+
+def test_additional_medicare_reads_form_8959_line_4_in_the_report():
+    """End to end, the first case above: SE earnings 36,940, room 176,100 -
+    150,000 = 26,100 x .124 = 3,236.40 + 36,940 x .029 = 1,071.26, SE tax
+    4,307.66, half 2,153.83."""
+    result, profile, law = _roth_return("Single")
+    _single_schedule_c(result, 150000, 40000, 2153.83)
+    result["form_8959_additional_medicare"] = {"line_4_total_medicare_wages": 165000}
+    report = _stack(result, profile, law, {"wages": 5000, "ss_wages": 5000})
+    assert report.base_outcome.additional_medicare == 17.46
+    assert report.scenario_outcome.additional_medicare == 62.46
+
+
+def test_qbi_is_reduced_only_by_the_business_share_of_the_se_deduction():
+    """Form 8995 reduces QBI by the SE deduction ATTRIBUTABLE to the trade,
+    on a proportionate basis (Reg. §1.199A-3(b)(1)(vi)). Schedule C 50,000
+    and 30,000 of other SE earnings (not QBI), no covered wages:
+    80,000 x .9235 = 73,880; SS 9,161.12 + Medicare 2,142.52 = 11,303.64;
+    half 5,651.82, of which 50/80 = 3,532.39 is the business's.
+    QBI 20% x (50,000 - 3,532.39) = 9,293.52; the TI cap is 20% x
+    (130,000 - 5,651.82 - 30,000) = 18,869.64. Line 10 keeps the whole half."""
+    inputs = {"self_employment_net": 50000, "other_income": 30000, "taxable_interest": 50000,
+              "owner_se": _single_owner(0, 0, 50000, other=30000)}
+    out = compute_scenario(inputs, {}, ss_wage_base=176100, **RATE_KW)
+    assert out["adjustments"] == 5651.82
+    assert out["qbi_deduction"] == 9293.52
+
+
+@pytest.mark.parametrize("bad", [["by_owner"], "by_owner"])
+def test_a_malformed_schedule_se_refuses_before_rates_are_read(bad):
+    result = json.loads((ROTH / "result.json").read_text())
+    profile = json.loads((ROTH / "taxpayer_profile.json").read_text())
+    law = json.loads((ROTH / "tax_law_2026.json").read_text())
+    result["schedule_se"] = bad
+    with pytest.raises(sc.ScenarioError, match="Review Schedule SE"):
+        sc._rate_kwargs(profile, law, "MFJ", result)
+    with pytest.raises(sc.ScenarioError, match="Review Schedule SE"):
+        sc.build_report(result, profile, law, 2026, "a", {"ira_distribution": 1000}, None,
+                        datetime.date(2026, 12, 21))
+
+
+def test_a_negative_schedule_se_deduction_refuses():
+    """Half an SE tax is never negative. Line 10 of 1,000 less a recorded
+    -600 held 1,600 of adjustments the return does not have, with or without
+    a confirmed remainder (1,600 + -600 = 1,000 passes the reconciliation)."""
+    result = json.loads((ROTH / "result.json").read_text())
+    result["form_1040"].update(line_10_adjustments=1000)
+    result["schedule_se"] = {"schedule_1_line_15_deductible_se_tax": -600}
+    with pytest.raises(sc.ScenarioError, match="below zero"):
+        sc.extract_baseline_inputs(result)
+    result["schedule_se"]["inputs"] = {"adjustments_exclude_se_deduction": True,
+                                       "remaining_adjustments": 1600}
+    with pytest.raises(sc.ScenarioError, match="below zero"):
+        sc.extract_baseline_inputs(result)
+
+
+def _line_10_below_gross():
+    """Wages 5,000 and nothing else; line 10 holds 7,000 (an HSA and an IRA
+    deduction, say), so line 11 = 5,000 - 7,000 = -2,000."""
+    result = json.loads((ROTH / "result.json").read_text())
+    f = result["form_1040"]
+    for key in ("line_2b_taxable_interest", "line_3a_qualified_dividends",
+                "line_3b_ordinary_dividends", "line_7_capital_gain"):
+        f[key] = 0
+    result.pop("schedule_d")
+    f.update(line_1a_wages=5000, line_1z_total_wages=5000, line_10_adjustments=7000,
+             line_11_agi=-2000, line_24_total_tax=0)
+    return result
+
+
+def test_held_line_10_keeps_the_signed_agi():
+    """Main held none of line 10, so its recompute sat at 5,000 and moved in
+    full. Holding line 10 put it at -2,000, which the 0 floor read as 0: a
+    3,000 distribution showed AGI 0 -> 1,000, and every frame carried line 11
+    to -1,000 instead of 1,000. At 1,000 the 7.5% medical floor is 75, so a
+    recorded 10,000 of expenses moves; at -1,000 it read as no move."""
+    result = _line_10_below_gross()
+    profile = json.loads((ROTH / "taxpayer_profile.json").read_text())
+    law = json.loads((ROTH / "tax_law_2026.json").read_text())
+    today = datetime.date(2026, 12, 21)
+    r = sc.build_report(result, profile, law, 2026, "a", {"ira_distribution": 3000}, None, today)
+    assert (r.base_outcome.agi, r.scenario_outcome.agi, r.diff.delta_agi) == (-2000, 1000, 3000)
+    result["schedule_a"] = {"use_itemized": True, "medical_expenses": 10000}
+    r = sc.build_report(result, profile, law, 2026, "a", {"ira_distribution": 3000}, None, today)
+    assert r.medical_floor_may_move is True
+    # Schedule A re-priced from recorded inputs (medical 20,000, mortgage
+    # 20,000, line 12 = 40,000 at -2,000). At 58,000 the floor is 4,350:
+    # 15,650 + 20,000 = 35,650 and taxable income 22,350. The floored frame
+    # priced it at 56,000 (floor 4,200), taxable income 22,200.
+    from agents.lib.tax_computations import compute_schedule_a
+    sched = compute_schedule_a(-2000, "MFJ", 2026, 30000, 40400, medical_expenses=20000,
+                               mortgage_interest=20000, top_bracket_income=0)
+    result["schedule_a"] = sched
+    result["form_1040"]["line_12_standard_deduction"] = sched["itemized_total"]
+    r = sc.build_report(result, profile, law, 2026, "a", {"ira_distribution": 60000}, None, today)
+    assert r.schedule_a_repriced
+    assert r.scenario_outcome.taxable_income == 22350
+    result["form_1040"]["line_12_standard_deduction"] = 30000
+    # A binding charitable cap: -2,000 -> -1,000 keeps every cap at 0 and
+    # prices; -2,000 -> 1,000 opens one and refuses.
+    result["schedule_a"] = {"use_itemized": True, "charitable_carryforward": 500}
+    sc.build_report(result, profile, law, 2026, "a", {"ira_distribution": 1000}, None, today)
+    with pytest.raises(sc.ScenarioError, match="capped at a share of AGI"):
+        sc.build_report(result, profile, law, 2026, "a", {"ira_distribution": 3000}, None, today)

@@ -228,7 +228,8 @@ sh agents/lib/run.sh -m agents.lib.ptet --year 2025
 - **The deduction is the return's own line 12**, held at the baseline, so the
   election is priced from where the return actually sits. Electing lowers AGI, and
   with it an itemizer's medical-expense floor, which is not re-computed: there the
-  benefit reads low, and the output says so.
+  benefit reads low, and the output says so. The same holds for a line 10 adjustment
+  that phases out with income (an IRA deduction, student-loan interest).
 
 - **Federal-only.** State savings is reported as $0: the owner's PTET credit
   generally offsets the entity tax (CA credit nonrefundable, 5-yr carryforward;

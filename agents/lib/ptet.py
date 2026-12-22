@@ -65,6 +65,7 @@ from agents.lib.scenario import (  # noqa: E402
     ScenarioError,
     _rate_kwargs,
     extract_baseline_inputs,
+    held_adjustments_caveat,
     line_13c_claimed,
     medical_floor_may_move,
     medical_floor_sentence,
@@ -782,6 +783,8 @@ def analyze(
         "the entity tax (CA credit nonrefundable, 5-yr carryforward; NJ/NY "
         "refundable). The benefit of PTET is the FEDERAL deduction.",
     ]
+    notes += [line.removeprefix("- ") for line in held_adjustments_caveat(
+        baseline_inputs.get("held_adjustments"), "electing can save more than shown.")]
     # Whether the missing §164(b)(7)(B) MAGI can change anything here. Asking
     # "is there headroom" was the FOURTH condition put on this banner and still
     # the wrong question — a fifth review found it firing where every possible
@@ -1172,7 +1175,9 @@ def _main(argv: list) -> int:
 
         filing_status = (result.get("meta", {}) or {}).get("filing_status") \
             or profile.get("filing_status") or "Single"
-        baseline_inputs = extract_baseline_inputs(result)
+        # Schedule SE owners take the status the builder used, never the default.
+        baseline_inputs = extract_baseline_inputs(
+            result, (result.get("meta", {}) or {}).get("filing_status") or profile.get("filing_status"))
         rate_kwargs = _rate_kwargs(profile, tax_law, filing_status, result)
         # Phantom-income guard bucket (L2): PREFER the dedicated
         # `schedule_e_k1_income` field (the gross positive qualifying K-1

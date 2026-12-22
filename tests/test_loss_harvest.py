@@ -2284,6 +2284,20 @@ def test_the_harvest_report_carries_the_medical_gate():
     assert r.medical_floor_may_move is False
 
 
+def test_the_harvest_names_the_line_10_deductions_it_holds():
+    r = _build()
+    assert r.held_adjustments is None
+    assert "beyond half the self-employment tax" not in lh.render_markdown(r)
+    result = _load("result.json")
+    form = result["form_1040"]
+    form["line_10_adjustments"] = (form.get("line_10_adjustments") or 0) + 2500
+    form["line_11_agi"] -= 2500
+    r = lh.build_harvest(result, _load("taxpayer_profile.json"), _load("tax_law_2026.json"),
+                         _load("holdings.json"), 2026, name="harvest", today=TODAY)
+    assert lh._report_to_dict(r)["held_adjustments"] == 2500
+    assert "Line 10 holds $2,500 beyond half the self-employment tax" in lh.render_markdown(r)
+
+
 def test_the_harvest_refuses_a_capped_charitable_deduction():
     """A harvest lowers AGI, which lowers a binding charitable cap while the
     keystone holds the deduction: the saving would read high."""

@@ -25,7 +25,7 @@ from agents.lib.scenario import (  # noqa: E402
     ScenarioError, _rate_kwargs, extract_baseline_inputs, read_tax_year, return_deduction, save_scenario,
     signed_agi,
 )
-from agents.lib.secure_fs import first_non_finite, secure_path, write_secure  # noqa: E402
+from agents.lib.secure_fs import first_non_finite, redact, secure_path, write_secure  # noqa: E402
 from agents.lib.tax_computations import (  # noqa: E402
     SCENARIO_INPUT_KEYS, compute_form_8606, compute_niit, compute_scenario,
     compute_se_tax, compute_taxable_ss,
@@ -379,6 +379,40 @@ def _year_inputs(row: dict, law: dict) -> tuple[dict, dict, dict]:
     return inputs, kwargs, profile
 
 
+def _refuse_forecasts_of_a_business(result: dict, profile: dict) -> None:
+    """Refuse later years where the return has any self-employment.
+
+    The filing year is priced from Schedule SE's owner rows. A plan year holds
+    one `wages` and one `self_employment_net`, not each owner's earnings and
+    line 8d, so its SE tax, AGI and Medicare tier can be wrong in ways those
+    two figures cannot show: a spouse's wages, a box 3 above box 1, a second
+    owner, or a partnership the household net leaves out.
+
+    A partner without a Schedule C has no Schedule SE recorded here. SE tax
+    still shows as a line 10 deduction beside a line 23 tax that Forms 8959
+    and 8960 do not explain. That tax may also be another one (an early
+    withdrawal's 10%), so no K-1 income, or Schedule 1 line 15 recorded as 0,
+    rules the partner out. So does a remainder of whole-dollar rounding: the
+    least SE tax there is, on 400 of earnings, is about 61.
+    """
+    form = result["form_1040"]
+    computed = result.get("federal_tax_computation") or {}
+    explained = ((result.get("form_8959_additional_medicare") or {}).get("line_18_total_additional_tax")
+                 or computed.get("additional_medicare_tax") or 0) + (computed.get("niit") or 0)
+    business, schedule = result.get("schedule_c") or {}, result.get("schedule_se") or {}
+    half = schedule.get("schedule_1_line_15_deductible_se_tax")
+    partner = (half is None and (profile.get("flags") or {}).get("has_k1_income") is not False
+               and (form.get("line_10_adjustments") or 0) > 0
+               and round((form.get("line_23_other_taxes") or 0) - explained, 2) > 2)
+    if (partner or business.get("line_31_net") or half or any(
+            row.get(key) for row in (schedule.get("by_owner") or {}).values()
+            for key in ("schedule_c_net_subject_to_se", "other_net_profit"))):
+        raise PlanError("Later years cannot carry this return's self-employment by owner; plan the filing year "
+                        "alone and, if that refuses too, use separate reviewed modeling" + (
+                            ". If Schedule 2 line 4 is blank (a K-1 with no self-employment earnings), record "
+                            "schedule_se.schedule_1_line_15_deductible_se_tax as 0 instead" if partner else ""))
+
+
 def _anchor_checks(row: dict, result: dict, profile: dict, law: dict) -> None:
     status = _canonical_status(row["filing_status"], "Roth plan")
     if (_canonical_status(profile.get("filing_status"), "Roth plan") != status
@@ -387,13 +421,10 @@ def _anchor_checks(row: dict, result: dict, profile: dict, law: dict) -> None:
     try:
         inputs = extract_baseline_inputs(result)
     except ScenarioError as exc:
-        # Its messages name fields and the /tax-compute fix, never a value.
-        raise PlanError(str(exc)) from None
+        # The CLI prints a PlanError's own text and hides every other one's.
+        raise PlanError(redact(exc)) from None
     form = result["form_1040"]
-    half_se = (compute_se_tax(inputs["self_employment_net"],
-               ss_wage_base=law.get("federal", {}).get("social_security", {}).get("wage_base"),
-               w2_ss_wages=inputs["wages"])["deductible_half"] if inputs["self_employment_net"] > 0 else 0)
-    if abs((form.get("line_10_adjustments", 0) or 0) - half_se) > 0.01:
+    if inputs.get("held_adjustments"):
         raise PlanError("The anchored ladder does not reprice non-SE above-AGI adjustments; use separate reviewed modeling")
     taxable_ss = form.get("line_6b_taxable_ss", 0) or 0
     aggregate = (inputs["taxable_interest"] + inputs["ordinary_dividends"] - inputs["qualified_dividends"]
@@ -563,6 +594,8 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
     if (result.get("meta") or {}).get("source") == "imported_prior_return":
         raise PlanError("An imported seed is not a computed-return planning baseline")
     _basis_check(plan, result, profile, return_year)
+    if any(row["year"] != return_year for row in plan["years"]):
+        _refuse_forecasts_of_a_business(result, profile)
     balance, roth, basis = (float(plan["ira"][key]) for key in ("traditional_balance", "roth_balance", "basis"))
     rows = []
     for assumptions in plan["years"]:

@@ -2634,6 +2634,25 @@ def _tied_schedule_c(net):
     return _schedule_c_lines(net, gross=max(net, 0))
 
 
+def _booked(result):
+    """The result with its business as the builder writes it: line 31 tied to
+    lines 1-30, and line 8 holding the profit once, on line 3, beside whatever
+    else the test's own line 8 comes to."""
+    business = result.get("schedule_c")
+    if isinstance(business, dict):
+        net = round(business["line_31_net"], 2)
+        year = result.setdefault("meta", {}).setdefault("tax_year", 2026)
+        line_8 = result.setdefault("form_1040", {}).setdefault("line_8_schedule1_other", 0)
+        result["schedule_c"] = {**business, **_tied_schedule_c(net)}
+        result["schedule_1_other_income"] = {
+            "computed_tax_year": year, "schedule_c_excluded_from_remaining": True,
+            "remaining_income_confirmed": True,
+            "remaining_income": round(line_8 - net, 2), "miscellaneous_other_income": 0, "gambling_income": 0,
+            "schedule_1_line_3_business_income": net, "total": line_8,
+        }
+    return result
+
+
 def _schedule_c_workspace(tmp_path, net=40000, *, exempt=False, other_taxes=250, records=()):
     law = _law()
     law["federal"].update({"social_security": {"wage_base": 175000, "employee_rate": 0.062},

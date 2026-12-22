@@ -3526,9 +3526,368 @@ SCENARIO_INPUT_KEYS = (
     "wages", "taxable_interest", "ordinary_dividends", "qualified_dividends",
     "capital_gains", "ira_distribution", "self_employment_net", "other_income",
 )
+# The change to Schedule SE line 8d (W-2 box 3), stated where box 1 cannot
+# say it: a larger 401(k) deferral leaves box 3 alone, and a pay cut lowers
+# it. Not income, so it never enters gross; it only moves the SE wage base.
+SCENARIO_COVERED_WAGES = "ss_wages"
+# The change to Form 8959 line 4 (W-2 box 5), stated where neither box 1 nor
+# box 3 can: a job lost at pay above the wage base moves all three apart. Not
+# income either; it moves Additional Medicare Tax alone.
+SCENARIO_MEDICARE_WAGES = "medicare_wages"
 
 
-def _scenario_social_security(evidence, merged_inputs, *, ss_wage_base, capital_loss_limit):
+def _refuse_a_step_on_a_wage_stack(baseline, delta):
+    """Refuse a Schedule SE or Form 8959 change on a base that changed wages.
+
+    Each check on a wages change reads box 1 against boxes 3 and 5 once,
+    over the whole change. A stack prices step by step, so readings left
+    open in one step could cancel on paper in the next, and per-step
+    bookkeeping kept missing one way they did. One step with every change
+    is checked whole. Without Schedule SE owner rows line 8d is read from
+    box 1 (or a joint change refuses unless no split can owe SE tax), and
+    raises, or cuts, add up however they were stacked. But a raise moves box
+    5 and an unexplained cut does not, so one must not net against the other.
+    """
+    stated = {SCENARIO_COVERED_WAGES, SCENARIO_MEDICARE_WAGES}
+    evidence = baseline.get("owner_se")
+    owner_rows = isinstance(evidence, dict) and bool(evidence.get("rows"))
+    if not owner_rows:
+        evidence = baseline.get("return_medicare")
+        if evidence is None:
+            return
+    recorded = evidence.get("wages")
+    if isinstance(recorded, bool) or not isinstance(recorded, (int, float)) or not math.isfinite(recorded):
+        raise ValueError("Invalid Schedule SE amount")
+    # compute_scenario's merged() has already refused a non-numeric base.
+    base_wages = _coerce_numeric(baseline.get("wages", 0), default=0)
+    base_change = round(base_wages - recorded, 2)
+    base_changed_wages = bool(stated & set(baseline)) or base_change != 0
+    if owner_rows:
+        moves = any(delta.get(key) for key in ("wages", "self_employment_net"))
+    else:
+        step = _coerce_numeric(delta.get("wages", 0), default=0)
+        moves = step != 0 and (bool(stated & set(baseline)) or (step > 0) != (base_change > 0))
+    # Key presence for the stated boxes: a stated 0 is a reading too.
+    if base_changed_wages and (moves or stated & set(delta)):
+        raise ValueError(
+            "This stack already changes wages, so a further change to wages, ss_wages, medicare_wages or "
+            "self-employment income cannot be priced on top of it without guessing how W-2 "
+            "box 3 and box 5 moved. Re-run from result.json with all of these changes in one "
+            "scenario.")
+
+
+def _scenario_stated_change(baseline, delta, key):
+    """The stated cumulative change to one W-2 box, or None where nothing states one."""
+    if key not in baseline and key not in delta:
+        return None
+    total = 0.0
+    for source in (baseline, delta):
+        value = source.get(key, 0)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError(f"scenario input {key!r} must be a finite number")
+        total += value
+    return total
+
+
+class DeferredSERates:
+    """The SE rate cache's refusal, held until an owner has earnings to price.
+
+    The builder reads no SE rates for an owner at or below zero earnings
+    (schedule_c.py _settle), so a loss-only Schedule C builds without them,
+    and a plan that leaves the loss in place must not refuse for them either.
+    """
+
+    def __init__(self, error: ValueError):
+        self.error = error
+
+
+def _owner_se_tax(earnings, line_8d, se_rates):
+    """compute_se_tax at an owner's earnings; rates are read only where positive."""
+    if isinstance(se_rates, DeferredSERates):
+        if earnings > 0:
+            raise se_rates.error
+        se_rates = {}  # No earnings: no rate moves the zero SE tax.
+    return compute_se_tax(earnings, w2_ss_wages=line_8d, **se_rates)
+
+
+def _no_owner_can_owe_se_tax(rows, change, se_rates, amount):
+    """True where every split of a joint change leaves each owner's SE tax at 0.
+
+    Each owner is tested with the whole of a business gain and no covered
+    wages, the most SE tax any split can bring; an owner with no row starts
+    from 0, since the change may be theirs.
+    """
+    gain = max(0.0, change)
+    earnings = [amount(row, "schedule_c_net_subject_to_se") + amount(row, "other_net_profit")
+                for row in rows.values()] + [0.0]
+    return all(_owner_se_tax(round(e + gain, 2), 0, se_rates)["se_tax"] == 0
+               for e in earnings)
+
+
+def _no_owner_moves_on_wages(rows, moved, se_rates, amount):
+    """True where a joint wage change leaves each owner's SE tax as it is.
+
+    SE tax only falls as line 8d rises, so an owner whose tax is the same
+    with none of the change and with all of it has it at every split.
+    """
+    for row in rows.values():
+        earnings = round(amount(row, "schedule_c_net_subject_to_se") + amount(row, "other_net_profit"), 2)
+        covered = amount(row, "line_8d_social_security_wages")
+        none, whole = (_owner_se_tax(earnings, max(0.0, line_8d), se_rates)["se_tax"]
+                       for line_8d in (covered, covered + moved))
+        if none != whole:
+            return False
+    return True
+
+
+_NEEDS_AN_OWNER = (
+    "Joint wage and business changes require an owner allocation, which a scenario cannot state: "
+    "price the change with /tax-compute on a copy of the return")
+
+
+def _one_new_business(evidence, net, wages, se_rates):
+    """True where a joint return with no business gains one, and its SE tax is
+    the same whichever spouse runs it: with none of the household's box 1 on
+    that spouse's line 8d and with all of it. It is priced as one spouse's; two
+    who split it owe the same or, under line 4c's $400 each, less."""
+    if evidence["net"] or evidence.get("most") or evidence.get("se_deduction") or net <= 0:
+        return False
+    none, whole = (_owner_se_tax(round(net, 2), line_8d, se_rates)["se_tax"]
+                   for line_8d in (0, max(0.0, wages, evidence["wages"])))
+    return none == whole
+
+
+def _scenario_se(evidence, net, wages, wage_base, rates, covered_change=None):
+    """Use the builder's owner split even if one loss offsets another owner's profit.
+
+    `wages` is the cumulative box 1 total; _refuse_a_step_on_a_wage_stack
+    leaves at most one step that changed it, so the change is read whole.
+    """
+    def amount(row, key):
+        value = row.get(key) if isinstance(row, dict) else None
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError("Invalid Schedule SE amount")
+        return value
+
+    se_rates = rates or {"ss_wage_base": wage_base}
+    rows = evidence.get("rows") if isinstance(evidence, dict) else None
+    unowned = evidence is None or (rows == {} and evidence.get("joint") is True)
+    if unowned and covered_change is not None:
+        # Key presence, not truth: a stated ss_wages=0 (a deferral) is a
+        # reading too, and dropping it priced the pay cut it ruled out.
+        raise ValueError(f"{SCENARIO_COVERED_WAGES} needs the return's Schedule SE owner rows; "
+                         "run /tax-compute")
+    if unowned:
+        if evidence is not None:
+            # A joint return with no owner rows: whoever earns the business
+            # or the wages, line 8d may be anything from 0 (a spouse with no
+            # W-2) to the household's box 1, and either spouse may hold the
+            # whole Schedule C. Only where no owner reaches line 4c with all
+            # of it does the split move nothing, and SE tax is 0 every way.
+            change = net - amount(evidence, "net")
+            # A filed SE deduction says someone already owes it.
+            whole = {"household": {"schedule_c_net_subject_to_se": evidence.get("most", evidence["net"]),
+                                   "other_net_profit": 0.0}}
+            if ((change or wages - amount(evidence, "wages"))
+                    and (evidence.get("se_deduction")
+                         or not _no_owner_can_owe_se_tax(whole, change, se_rates, amount))
+                    and not _one_new_business(evidence, net, wages, se_rates)):
+                raise ValueError(_NEEDS_AN_OWNER)
+        # A single filer's box 1 is their own, and a joint return reaches
+        # here unchanged or with one SE tax every way: main's line 8d proxy.
+        se = compute_se_tax(net, ss_wage_base=wage_base, w2_ss_wages=max(0.0, wages))
+        return dict(se, business_half=se["deductible_half"])
+
+    if not isinstance(rows, dict) or not rows or set(rows) - {"primary", "spouse"}:
+        raise ValueError("Invalid Schedule SE owners")
+    change = net - amount(evidence, "net")
+    wage_change = wages - amount(evidence, "wages")
+    totals = dict.fromkeys(("se_tax", "deductible_half", "se_earnings", "business_half"), 0.0)
+    if (change or wage_change or covered_change) and (
+            len(rows) > 1 or evidence.get("joint") is not False):
+        # Where no split can bring SE tax, whose change it is moves nothing.
+        if _no_owner_can_owe_se_tax(rows, change, se_rates, amount):
+            return totals
+        moved = wage_change if covered_change is None else covered_change
+        if change or not _no_owner_moves_on_wages(rows, moved, se_rates, amount):
+            raise ValueError(_NEEDS_AN_OWNER)
+        wage_change, covered_change = 0.0, None
+    for row in rows.values():
+        business = amount(row, "schedule_c_net_subject_to_se") + change
+        other = amount(row, "other_net_profit")
+        covered = amount(row, "line_8d_social_security_wages")
+        if covered < 0:
+            raise ValueError("Invalid covered wages")
+        if change and row.get("approved_form_4361"):
+            raise ValueError("Review exempt earnings before changing business income")
+        earnings = round(business + other, 2)
+
+        def at(line_8d):
+            return _owner_se_tax(earnings, max(0.0, line_8d), se_rates)
+        if covered_change is not None:
+            if covered + covered_change < 0:
+                raise ValueError(f"{SCENARIO_COVERED_WAGES} takes Schedule SE line 8d below zero")
+            priced = at(covered + covered_change)
+        else:
+            # A raise is counted in box 3 in full unless the user says less:
+            # the least SE tax it can bring, so its cost is never over-stated.
+            # A cut cannot say whether box 3 fell: a larger deferral leaves
+            # it, a pay cut lowers it, and either single figure over-states
+            # one, so it prices only where both give one SE tax.
+            if wage_change < 0 and at(covered + wage_change)["se_tax"] != at(covered)["se_tax"]:
+                raise ValueError(
+                    "This wages cut can change Schedule SE line 8d (W-2 box 3) and the SE tax. "
+                    f"Add {SCENARIO_COVERED_WAGES}=0 for a larger 401(k)-type deferral, which box 3 "
+                    f"still counts, or {SCENARIO_COVERED_WAGES}=<the box 3 change> for a pay cut")
+            priced = at(covered + max(0.0, wage_change))
+        # QBI loses only the business's share of the deduction, in proportion
+        # to its earnings (Reg. 1.199A-3(b)(1)(vi)); line 10 keeps all of it.
+        earned = max(0.0, business) + max(0.0, other)
+        share = max(0.0, business) / earned if earned else 0.0
+        priced = dict(priced, business_half=priced["deductible_half"] * share)
+        for key in totals:
+            totals[key] = round(totals[key] + priced[key], 2)
+    return totals
+
+
+def _held_trade_deductions(baseline, held, tips, wage_base, rates):
+    """The held line 10 amounts that also reduced this return's QBI, or None.
+
+    A SEP or self-employed health deduction reduces QBI (Reg.
+    1.199A-3(b)(1)(vi)); an IRA or student-loan deduction does not, and line
+    10 does not say which it holds. The Schedule C rows of Form 8995 line
+    1 do: together they are the whole Schedule C profit less every deduction
+    attributed to it. Line 2 is not read, since it adds the pass-throughs.
+    """
+    recorded, evidence = baseline.get("recorded_qbi"), baseline.get("owner_se")
+    rows = ((evidence or {}).get("rows") or {}).values()
+    if recorded is None:
+        return None
+    if (recorded["net"] <= 0 and not recorded["se_deduction"]
+            and not any(row.get("schedule_c_net_subject_to_se", 0) > 0 for row in rows)):
+        return 0.0  # No earnings on the return, so nothing it could have deducted against them.
+    if recorded["schedule_c_qbi"] is None:
+        return None
+    half = _scenario_se(evidence, recorded["net"], recorded["wages"], wage_base, rates)["business_half"]
+    # Without owner rows box 1 stood in for line 8d there. A higher box 3 makes
+    # the filed deduction, which the total was netted by, smaller.
+    half = min(half, recorded["se_deduction"])
+    # Tips come off a profit; a loss has none to exclude.
+    share = recorded["net"] - min(tips, max(0.0, recorded["net"])) - half - recorded["schedule_c_qbi"]
+    # The form may be kept in whole dollars.
+    return min(max(share, 0.0), held) if -1 <= share <= held + 1 else None
+
+
+def _earnings_a_change_leaves(rows, recorded, change):
+    """The return's self-employment earnings, and the least a business change leaves.
+
+    One owner's loss does not reduce another's earnings, and nothing says whose
+    business changes: a gain may only end a loss. With no owner rows, a filed SE
+    deduction shows a partner's earnings, which Schedule C leaves out: it is at
+    most half of 15.3% of 92.35% of them, less a dollar of rounding.
+
+    A minister's profit exempt by Form 4361 is on no owner's Schedule SE and is
+    still compensation: §401(c)(2)(A)(ii) counts it for §219(f)(1).
+    """
+    if rows:
+        earnings = [row["schedule_c_net_subject_to_se"] + row["other_net_profit"] for row in rows.values()]
+        exempt = [i for i, row in enumerate(rows.values()) if row.get("approved_form_4361")]
+        if exempt:
+            earnings[exempt[0]] += recorded["net"] - sum(row["schedule_c_net_subject_to_se"] for row in rows.values())
+    else:
+        most = compute_se_tax(1_000_000)["deductible_half"] / 1_000_000
+        shown = (recorded["se_deduction"] - 1) / most
+        earnings = [max(recorded["net"], shown) if shown > 0 else recorded["net"]]
+    earned = sum(max(0.0, e) for e in earnings)
+    return earned, max(0.0, earned + change) if change < 0 else max(earned, sum(earnings) + change)
+
+
+def _line_10_a_cut_may_lose(baseline, held, trade, wages, net, half):
+    """The part of the held line 10 that a cut in pay or profit may take away.
+
+    §219(b)(1) caps an IRA deduction at the year's compensation, and line 10
+    does not say how much of it is one. What the compensation left no longer
+    covers is priced as lost: held whole, it over-stated the cut's saving;
+    lost, it under-states it where the amount is another deduction. The
+    return's own line 10 stands, so only a fall from its compensation counts.
+    """
+    recorded = baseline.get("recorded_qbi")
+    if recorded is None or (wages >= recorded["wages"] and net >= recorded["net"]):
+        return 0.0
+    rows = (baseline.get("owner_se") or {}).get("rows") or {}
+    earned, earned_left = _earnings_a_change_leaves(rows, recorded, net - recorded["net"])
+    if not rows and recorded["net"] <= 0:
+        half += recorded["se_deduction"]  # A partner's, which nothing here recomputes.
+    before = max(0.0, recorded["wages"]) + max(0.0, earned - recorded["se_deduction"] - trade)
+    left = max(0.0, wages) + max(0.0, earned_left - half - trade)
+    return round(max(0.0, min(held - trade, before) - left), 2)
+
+
+def _recorded_box_5(evidence):
+    """Form 8959 line 4 (the return's W-2 box 5) where recorded, else None."""
+    line_4 = evidence.get("medicare_wages") if isinstance(evidence, dict) else None
+    if line_4 is not None and (isinstance(line_4, bool) or not isinstance(line_4, (int, float))
+                               or not math.isfinite(line_4) or line_4 < 0):
+        raise ValueError("Invalid Form 8959 line 4")
+    return line_4
+
+
+def _unrecorded_box_5_bound(evidence, threshold, wage_base, rates):
+    """The most box 5 can be on a return with SE earnings and no Form 8959, else None.
+
+    schedule_c._medicare_for_se derives Form 8959 unless line 4 plus the
+    Schedule SE earnings is at most the threshold (and Part II is
+    unconfirmed), so no line 4 beside positive earnings puts box 5 at or
+    under the threshold less them. With no earnings it derives nothing at
+    any box 5, and nothing bounds it.
+    """
+    earned = _scenario_se(evidence, evidence["net"], evidence["wages"], wage_base,
+                          rates)["se_earnings"]
+    return round(threshold - earned, 2) if earned > 0 else None
+
+
+def _priced_box_5(evidence, threshold, wage_base, rates):
+    """The return's box 5 that Form 8959 is priced from, or None for box 1.
+
+    Line 4 where recorded; else, on owner rows, box 1 held to the bound
+    above, so a return that owed no Additional Medicare is priced as
+    owing none and a change reports only what it adds.
+    """
+    line_4 = _recorded_box_5(evidence)
+    if line_4 is not None or not isinstance(evidence, dict) or not evidence.get("rows"):
+        return line_4
+    bound = _unrecorded_box_5_bound(evidence, threshold, wage_base, rates)
+    return evidence["wages"] if bound is None else min(evidence["wages"], bound)
+
+
+def _box_5_readings_agree(evidence, wages, covered_change, medicare_at, threshold, wage_base,
+                          rates):
+    """True where box 5 following box 1 or box 3 gives one Form 8959 tax.
+
+    Where the return records line 4, box 5 is known and the readings are
+    compared there, the anchor the tax is priced from. Where it does not,
+    box 5 is priced from box 1 held to a bound: the builder derived no Form 8959, so
+    box 5 plus the return's SE earnings is at most the threshold. Form 8959
+    is the rate on box 5 plus SE earnings over the threshold (Part I's
+    excess plus Part II's), so it rises with box 5 and two readings that
+    agree at box 1 and at that bound agree between them; with no SE
+    earnings nothing bounds box 5, and readings that differ refuse.
+    """
+    by_box_1 = wages - evidence["wages"]
+    line_4 = _recorded_box_5(evidence)
+    if line_4 is not None:
+        points = (line_4,)
+    else:
+        bound = _unrecorded_box_5_bound(evidence, threshold, wage_base, rates)
+        if bound is None:
+            return round(by_box_1, 2) == round(covered_change, 2)
+        points = (evidence["wages"], bound)
+    return all(medicare_at(round(box_5 + by_box_1, 2)) == medicare_at(round(box_5 + covered_change, 2))
+               for box_5 in points)
+
+
+def _scenario_social_security(evidence, merged_inputs, *, owner_se, se_rates, ss_wage_base, capital_loss_limit,
+                              covered_change=None, line_10_lost=0.0):
     """Reprice recorded benefits from the original worksheet and cumulative deltas."""
     if evidence is None:
         return 0.0, 0.0
@@ -3553,7 +3912,7 @@ def _scenario_social_security(evidence, merged_inputs, *, ss_wage_base, capital_
     if worksheet["ss_benefits"] <= 0:
         raise ValueError("Social Security repayment scenarios require separate reviewed worksheets")
 
-    def gross_and_half(values):
+    def gross_and_half(values, covered=None):
         clean = {}
         for key in SCENARIO_INPUT_KEYS:
             try:
@@ -3567,18 +3926,18 @@ def _scenario_social_security(evidence, merged_inputs, *, ss_wage_base, capital_
         gross = sum(clean[k] for k in SCENARIO_INPUT_KEYS
                     if k not in {"qualified_dividends", "capital_gains"})
         gross += capital if capital >= 0 else max(capital, -capital_loss_limit)
-        half = (compute_se_tax(clean["self_employment_net"], ss_wage_base=ss_wage_base,
-                               w2_ss_wages=max(0.0, clean["wages"]))["deductible_half"]
-                if clean["self_employment_net"] > 0 else 0.0)
+        half = _scenario_se(owner_se, clean["self_employment_net"], clean["wages"],
+                            ss_wage_base, se_rates, covered)["deductible_half"]
         return gross, half
 
     original_gross, original_half = gross_and_half(original)
-    changed_gross, changed_half = gross_and_half(merged_inputs)
+    changed_gross, changed_half = gross_and_half(merged_inputs, covered_change)
     revised = dict(worksheet)
     revised["other_income"] += changed_gross - original_gross
-    revised["adjustments"] += changed_half - original_half
-    if revised["adjustments"] < 0:
+    revised["adjustments"] = round(revised["adjustments"] + changed_half - original_half - line_10_lost, 2)
+    if revised["adjustments"] < -1:
         raise ValueError("Social Security adjusted deductions need explicit reconciliation")
+    revised["adjustments"] = max(0.0, revised["adjustments"])  # Line 10 may be kept in whole dollars.
     taxable = compute_taxable_ss(**revised)["taxable_ss"]
     return taxable, round(taxable - baseline["taxable_ss"], 2)
 
@@ -3592,6 +3951,7 @@ def compute_scenario(
     cg_zero_limit: float = None,
     cg_fifteen_limit: float = None,
     ss_wage_base: float = None,
+    se_rates: "dict | DeferredSERates | None" = None,
     qbi_rate: float = 0.20,
     num_ctc_children: int = 0,
     ctc_per_child: float = None,
@@ -3612,7 +3972,9 @@ def compute_scenario(
     Args:
         baseline: Normalized income inputs (keys in SCENARIO_INPUT_KEYS). Missing keys
                   default to 0.
-        delta: Signed additive adjustments (same key space). Applied on top of baseline.
+        delta: Signed additive adjustments (same key space, plus
+                  SCENARIO_COVERED_WAGES on a return with Schedule SE owner
+                  rows, and SCENARIO_MEDICARE_WAGES). Applied on top of baseline.
         brackets: Ordinary-income brackets for the filing status.
         deduction: The return's line 12, standard or itemized, held across
                   the baseline and the scenario. It was the cache's standard
@@ -3653,7 +4015,9 @@ def compute_scenario(
             raise ValueError(f"scenario input {key!r} must be numeric, got bool")
         if b is None or d is None:
             raise ValueError(f"scenario input {key!r} is not numeric")
-        return b + d
+        # In cents, as the return: a step undone on a stack must land on the
+        # return's own figure, or a float residue reads as a change to it.
+        return round(b + d, 2)
 
     wages = merged("wages")
     taxable_interest = merged("taxable_interest")
@@ -3697,14 +4061,10 @@ def compute_scenario(
             "scenario deduction must be a finite non-negative number (the "
             "return's line 12)")
 
-    if se_net > 0:
-        # W-2 wages already consume the Social Security wage base via payroll, so the
-        # SS portion of SE tax only applies to the remaining room. Pass wages as the
-        # W-2 SS-wage figure (a planning proxy for Box 3) — matches projection and
-        # prevents overstating SE SS tax for high-wage taxpayers.
-        se = compute_se_tax(se_net, ss_wage_base=ss_wage_base, w2_ss_wages=max(0.0, wages))
-    else:
-        se = {"se_tax": 0.0, "deductible_half": 0.0, "se_earnings": 0.0}
+    _refuse_a_step_on_a_wage_stack(baseline, delta)
+    covered_change = _scenario_stated_change(baseline, delta, SCENARIO_COVERED_WAGES)
+    medicare_change = _scenario_stated_change(baseline, delta, SCENARIO_MEDICARE_WAGES)
+    se = _scenario_se(baseline.get("owner_se"), se_net, wages, ss_wage_base, se_rates, covered_change)
 
     # A net capital LOSS offsets ordinary income only up to the annual limit
     # ($3,000; $1,500 MFS); the excess carries forward (not modeled here). A net GAIN
@@ -3713,11 +4073,20 @@ def compute_scenario(
                          else max(capital_gains, -capital_loss_limit))
     gross = (wages + taxable_interest + ordinary_dividends + cap_gain_in_gross
              + ira_distribution + other_income + se_net)
+    held = baseline.get("held_adjustments", 0)
+    if (isinstance(held, bool) or not isinstance(held, (int, float))
+            or not math.isfinite(held) or held < 0):
+        raise ValueError("Invalid held adjustments")
+    trade_deductions = _held_trade_deductions(
+        baseline, held, min(se_tips, schedule_1a_deduction), ss_wage_base, se_rates) if held else 0.0
+    line_10_lost = _line_10_a_cut_may_lose(
+        baseline, held, trade_deductions or 0.0, wages, se_net, se["deductible_half"])
     taxable_ss, ss_change = _scenario_social_security(
         baseline.get("social_security"), {k: merged(k) for k in SCENARIO_INPUT_KEYS},
-        ss_wage_base=ss_wage_base, capital_loss_limit=capital_loss_limit)
+        owner_se=baseline.get("owner_se"), se_rates=se_rates, ss_wage_base=ss_wage_base,
+        capital_loss_limit=capital_loss_limit, covered_change=covered_change, line_10_lost=line_10_lost)
     gross += ss_change
-    adjustments = se["deductible_half"]
+    adjustments = round(se["deductible_half"] + held - line_10_lost, 2)
     agi = max(0.0, gross - adjustments)
 
     net_ltcg = max(0.0, capital_gains)
@@ -3733,17 +4102,50 @@ def compute_scenario(
     ti_before_qbi = max(0.0, agi - deduction - schedule_1a_deduction)
     # Form 8995 line 12 and the QDCG worksheet price the same quantity.
     net_capital_gain = eff_qualified + net_ltcg
+    if held:
+        if trade_deductions is None:
+            # The return's own point is anchored to line 24, so only a change
+            # needs the split; one that closes the business does too.
+            if any(delta.values()) and max(se_net, _coerce_numeric(baseline.get("self_employment_net"), default=0)) > 0:
+                if (baseline.get("recorded_qbi") or {}).get("schedule_c_qbi") is not None:
+                    raise ValueError(
+                        "form_8995_qbi.line_1_schedule_c_total_qbi does not fit the return: the Schedule C profit "
+                        "less half the SE tax and less that total is below zero, or more than line 10 holds beyond "
+                        "that half. Review the total with /tax-compute; a trade whose income is not all qualified "
+                        "business income needs separate reviewed modeling")
+                raise ValueError(
+                    "Line 10 holds adjustments beyond half the SE tax, and nothing records how much of them "
+                    "belongs to the business (a SEP or self-employed health deduction reduces QBI, an IRA "
+                    "deduction does not). Record form_8995_qbi.line_1_schedule_c_total_qbi with /tax-compute: "
+                    "every Schedule C row of Form 8995 line 1 added together, 0 included")
+            trade_deductions = held
+        elif trade_deductions > 1:
+            # The plan and health-insurance limits follow these earnings, and
+            # holding the deductions through a cut would over-state its saving.
+            # A raise lifts a health deduction only where the profit capped it,
+            # which leaves no QBI; held there, it would over-state the cost.
+            # Each business caps its own, and the total hides which one did.
+            recorded = baseline["recorded_qbi"]
+            cut = se_net < recorded["net"]
+            businesses = recorded.get("businesses")
+            capped = recorded["schedule_c_qbi"] <= 1 or businesses != 1
+            if cut or (capped and se_net > recorded["net"]):
+                raise ValueError(
+                    f"This {'cuts' if cut else 'raises'} the business, and ${trade_deductions:,.2f} of line 10 is "
+                    "its own (a SEP or self-employed health deduction), whose limit moves with its earnings. "
+                    "Price the change with /tax-compute on a copy of the return, with those deductions re-figured"
+                    + ("" if businesses else ". If the return has one business, list it in "
+                                             "schedule_c.activities with /tax-compute and re-run"))
     if se_net > 0:
         # §199A(c)(4) / Reg. §1.199A-3(b)(1)(vi): net the QBI base by the
-        # deductible half of SE tax (the only trade-attributable SE deduction the
-        # scenario models — SE health insurance / retirement are not scenario
-        # inputs). Omitting it overstates the QBI deduction and understates the
-        # scenario tax for a self-employed filer.
+        # business's share of the deductible half of SE tax and by the held
+        # deductions attributable to it. Omitting either overstates the QBI
+        # deduction, so added income is priced too low.
         qbi = compute_qbi_deduction(
             max(0.0, se_net - min(se_tips, se_net, schedule_1a_deduction)), 0.0, rate=qbi_rate,
             taxable_income_before_qbi=ti_before_qbi,
             net_capital_gain=net_capital_gain,
-            half_se_tax=se["deductible_half"],
+            half_se_tax=se["business_half"], se_retirement=trade_deductions,
         )["total_deduction"]
     else:
         qbi = 0.0
@@ -3766,12 +4168,54 @@ def compute_scenario(
         ctc = 0.0
 
     if addl_medicare_threshold is not None:
-        # Floor wages at 0 (mirrors the SE-tax call): a wage-reducing delta can drive
-        # merged wages negative, and compute_additional_medicare rejects negative wages.
-        addl = compute_additional_medicare(
-            max(0.0, wages), se["se_earnings"], addl_medicare_threshold, 0,
-            rate=addl_medicare_rate,
-        )["additional_tax"]
+        def medicare_at(box_5):
+            # Floor wages at 0 (mirrors the SE-tax call): a wage-reducing delta can drive
+            # merged wages negative, and compute_additional_medicare rejects negative wages.
+            return compute_additional_medicare(
+                max(0.0, box_5), se["se_earnings"], addl_medicare_threshold, 0,
+                rate=addl_medicare_rate,
+            )["additional_tax"]
+        # Box 5 moves with box 1, from Form 8959 line 4 where the return
+        # records it (box 1 can sit on the other side of the threshold from
+        # box 5), else from box 1 held to the bound no Form 8959 sets, else
+        # from box 1 itself. The $0 delta reads the same box 5. With no owner
+        # rows the return's own wages come apart from them.
+        owner_se = baseline.get("owner_se")
+        box_5 = _priced_box_5(owner_se, addl_medicare_threshold, ss_wage_base, se_rates)
+        returned = owner_se if box_5 is not None else baseline.get("return_medicare")
+        if box_5 is None and returned is not None:
+            line_4 = _recorded_box_5(returned)
+            box_5 = returned["wages"] if line_4 is None else line_4
+        # A cut nobody explained leaves box 5: a larger deferral does not
+        # lower it, and the saving a pay cut brings is not claimed for one.
+        moved = 0.0 if box_5 is None else wages - returned["wages"]
+        if medicare_change is not None:
+            if box_5 is None:
+                raise ValueError(f"{SCENARIO_MEDICARE_WAGES} needs the return's own wages")
+            # Box 1 stands in where line 4 is not recorded, and a deferral puts
+            # it below the real box 5: a cut of all of that floors at 0.
+            if _recorded_box_5(returned) is not None and box_5 + medicare_change < 0:
+                raise ValueError(f"{SCENARIO_MEDICARE_WAGES} takes Form 8959 line 4 below zero")
+            moved = medicare_change
+        addl = medicare_at(wages if box_5 is None else round(
+            box_5 + (max(0.0, moved) if covered_change is None and medicare_change is None else moved), 2))
+        # Once ss_wages states box 3 apart from box 1, box 5 may follow
+        # either: a deferral leaves boxes 3 and 5, while pay above the wage
+        # base moves box 5 and not the capped box 3. It prices only where
+        # both readings give one Form 8959 figure; owner rows are certain
+        # here, since _scenario_se refused a stated ss_wages without them.
+        if covered_change is not None and medicare_change is None and not _box_5_readings_agree(
+                baseline["owner_se"], wages, covered_change, medicare_at,
+                addl_medicare_threshold, ss_wage_base, se_rates):
+            raise ValueError(
+                "This change can change Additional Medicare Tax (Form 8959), which reads W-2 "
+                "box 5 (Medicare wages), and neither wages (box 1) nor "
+                f"{SCENARIO_COVERED_WAGES} (box 3) says how box 5 moves. Add "
+                f"{SCENARIO_MEDICARE_WAGES}=<the box 5 change>, or recompute the return with the "
+                "revised W-2 (/tax-compute), Form 8959 line 4 recording every box 5, to price it")
+    elif medicare_change is not None:
+        raise ValueError(f"{SCENARIO_MEDICARE_WAGES} prices Additional Medicare Tax, and the tax-law cache "
+                         "has no threshold for it; fetch federal.additional_medicare_tax with /tax-setup")
     else:
         addl = 0.0
 
@@ -3781,6 +4225,7 @@ def compute_scenario(
         "gross_income": round(gross, 2),
         "taxable_ss": taxable_ss,
         "adjustments": round(adjustments, 2),
+        "line_10_lost": line_10_lost,
         "agi": round(agi, 2),
         "taxable_income": round(taxable_income, 2),
         "tax_before_credits": round(tax_before_credits, 2),

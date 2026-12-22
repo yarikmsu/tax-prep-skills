@@ -956,7 +956,11 @@ Use `compute_qbi_deduction()` from `agents/lib/tax_computations/`:
   tip exclusion above) and the SE deductions separately, or they'd be
   double-counted. Omitting them OVERSTATES QBI and the deduction (understates
   tax). For a W-2-only / no-SE-activity filer these stay 0 (the default). With
-  multiple trades, attribute each deduction to the trade that generated it. The
+  multiple trades, attribute each deduction to the trade that generated it.
+  Record the total of ALL Schedule C rows of Form 8995 line 1 in
+  `form_8995_qbi.line_1_schedule_c_total_qbi`, 0 included: the planners read
+  from it which line 10 deductions belong to a business, and a row left out
+  would count as one. The
   result reports `qbi_income_before_se_deductions` and `se_deductions_attributable`
   for transparency; `qbi_income` is the netted Form 8995 line-1 figure.
 - **ALWAYS pass the overall-cap inputs** — Form 8995 lines 11-14 cap the deduction

@@ -8707,6 +8707,10 @@ class TestEveryEngineEntryPointValidatesItsFilingStatus:
             "conditional: the status picks the 110% factor on the PRIOR-YEAR "
             "prong only; the 90%-of-current-year prong never reads it, and the "
             "function says so in its own comment"),
+        "scenario.py::extract_baseline_inputs": (
+            "conditional: the status is read only when Schedule SE records owner rows, "
+            "where _canonical_status validates it and refuses a missing one; without them "
+            "no baseline input depends on the status"),
         "scenario.py::resolve_base": (
             "conditional: the status is compared only when the base scenario "
             "carries one of its own, which is the only case it can disagree with"),

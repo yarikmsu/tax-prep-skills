@@ -388,7 +388,11 @@ def price_state_points(result: dict, tax_law: dict, year: int, status: str | Non
                               or "new_york_it203" in result):
             raise StatePlanningError("NY IT-203 source allocation cannot use resident state planning")
         treatment = _obj(plan.get("income_treatment"), "state income_treatment")
-        changed = {key for inputs, _ in points for key in original_inputs
+        # A key only the scenario carries changes too. ss_wages and medicare_wages
+        # state boxes 3 and 5 of a wage change, so each takes the wages verdict: the state guard
+        # and treatment that already decide what a wages change may move.
+        changed = {"wages" if key in {"ss_wages", "medicare_wages"} else key
+                   for inputs, _ in points for key in set(original_inputs) | set(inputs)
                    if key != "social_security" and inputs.get(key) != original_inputs.get(key)}
         if changed - _INCOME_KEYS:
             raise StatePlanningError("State adjustment/business deltas require separate conformity and local worksheets")
