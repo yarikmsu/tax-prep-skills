@@ -163,7 +163,8 @@ def test_a_schedule_d_with_only_its_nets_is_not_silent(block):
 
 def test_a_gain_beside_the_templates_blank_block_retires_a_used_carryforward():
     blank = {"_comment": "worksheet", "short_term": None, "long_term": None}
-    assert _split({"line_16_combined": 5000, "loss_carryforward_to_next_year": blank}) == ZEROS
+    for line_16 in (5000, 0):
+        assert _split({"line_16_combined": line_16, "loss_carryforward_to_next_year": blank}) == ZEROS
     assert _split({"line_16_combined": 5000, "loss_carryforward_to_next_year": dict(
         blank, long_term=6000)})["unresolved"] == "contradiction"
 

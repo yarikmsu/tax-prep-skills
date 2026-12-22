@@ -432,8 +432,8 @@ def _capital_loss_carryforward(raw, filing_status=None) -> dict:
                 return {"combined": 0, "unresolved": "one_net", "cap_assumed": False} if any(map(_amount, nets)) else {}
             line16 = round(sum(nets), 2)
             has_block = has_block and line16 < 0
-        elif blank and line16 > 0:
-            has_block = False  # The template's nulls beside a gain contradict nothing.
+        elif blank and line16 >= 0:
+            has_block = False  # The template's nulls beside a gain or a recorded 0 contradict nothing.
         # An ANSWER needs both sides actually written down. A worksheet block
         # whose amounts are missing is the template's scaffolding, and reading
         # a missing amount as a computed zero turned "nobody filled this in"
