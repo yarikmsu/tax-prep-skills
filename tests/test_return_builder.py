@@ -3181,8 +3181,10 @@ def test_the_senior_add_back_needs_the_four_parts_to_make_line_13b(tmp_path, cap
     # Typed with Schedule D's sign, typed as text, and line 21 alone.
     {"loss_carryforward_to_next_year": {"short_term": 0, "long_term": -6000}},
     {"loss_carryforward_to_next_year": {"short_term": 0, "long_term": "6000"}},
-    {"loss_carryforward_to_next_year": 6000}, {"line_16_combined": "-9000"}, {"line_21_loss": -3000}])
-def test_a_recorded_loss_is_not_erased_by_unfilled_nets(tmp_path, capsys, nets, fields):
+    {"loss_carryforward_to_next_year": 6000}, {"line_16_combined": "-9000"}, {"line_21_loss": -3000},
+    # A gain is erased the same way, and income with it.
+    {"line_16_combined": 7000}])
+def test_a_recorded_result_is_not_erased_by_unfilled_nets(tmp_path, capsys, nets, fields):
     # Line 7 is unfilled too, so it agrees with nets of zero. Deriving from
     # them wrote line 16 = 0 and a 0/0 carryover over the 6,000 recorded.
     ws = _loss_ws(tmp_path, 0, (0, 0))
@@ -3196,8 +3198,26 @@ def test_a_recorded_loss_is_not_erased_by_unfilled_nets(tmp_path, capsys, nets, 
     path.write_text(json.dumps(result))
     before = path.read_bytes()
     assert RB._main(["--workspace", str(ws)]) == 2
-    assert "Schedule D records a loss" in capsys.readouterr().err
+    assert "Schedule D records a gain or loss" in capsys.readouterr().err
     assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("block", [True, False])
+def test_a_gain_beside_a_blank_net_needs_the_other_recorded(tmp_path, capsys, block):
+    # The blank may be the loss that turns the total: with -9,000 in it, line
+    # 7 is -3,000 and 5,500 carries, not a 500 gain and a 0/0 carryover.
+    ws = _loss_ws(tmp_path, 500, (500, 0))
+    path = ws / "result.json"
+    result = json.loads(path.read_text())
+    result["schedule_d"]["part_ii_long_term"]["line_15_net_long_term"] = None
+    if block:
+        result["schedule_d"]["loss_carryforward_to_next_year"] = {"short_term": 0, "long_term": 0}
+    else:
+        for field in ("loss_carryforward_to_next_year", "line_16_combined", "line_21_loss"):
+            result["schedule_d"].pop(field, None)
+    path.write_text(json.dumps(result))
+    assert RB._main(["--workspace", str(ws)]) == 2
+    assert "part_ii_long_term.line_15_net_long_term is not recorded" in capsys.readouterr().err
 
 
 def test_the_untouched_template_records_no_loss(tmp_path):
@@ -3222,7 +3242,7 @@ def test_a_recorded_loss_is_not_erased_by_a_gain_beside_a_blank_net(tmp_path, ca
     path.write_text(json.dumps(result))
     before = path.read_bytes()
     assert RB._main(["--workspace", str(ws)]) == 2
-    assert "Schedule D records a loss" in capsys.readouterr().err
+    assert "Schedule D records a gain or loss" in capsys.readouterr().err
     assert path.read_bytes() == before
 
 

@@ -1337,19 +1337,17 @@ def _section_151_add_back(result: dict) -> float:
     return senior
 
 
-def _records_a_loss(schedule: dict) -> bool:
-    """Whether line 16, line 21 or the carryover records a loss.
+def _records_a_result(schedule: dict) -> bool:
+    """Whether line 16, line 21 or the carryover records a gain or a loss.
 
-    An amount that cannot be read counts, and so does a carryover of either
-    sign: the caller is about to overwrite it, and nothing else holds it.
+    Any amount but zero counts, one that cannot be read included: the caller
+    is about to overwrite it, and nothing else holds it.
     """
     carry = schedule.get("loss_carryforward_to_next_year")
-    line_16 = schedule.get("line_16_combined")
     # The template keeps a `_comment` in the block, which is no amount.
-    amounts = [schedule.get("line_21_loss"),
+    amounts = [schedule.get("line_16_combined"), schedule.get("line_21_loss"),
                *([carry[key] for key in carry if not key.startswith("_")] if isinstance(carry, dict) else (carry,))]
-    return ((line_16 is not None and (_maybe_num(line_16) is None or _maybe_num(line_16) < 0))
-            or any(amount is not None and _maybe_num(amount) != 0 for amount in amounts))
+    return any(amount is not None and _maybe_num(amount) != 0 for amount in amounts)
 
 
 def _loss_update(result: dict, derived: dict) -> dict:
@@ -1366,23 +1364,22 @@ def _loss_update(result: dict, derived: dict) -> dict:
     # unfilled figure is rewritten, and --check refuses it.
     line_16_holds = (_maybe_num(schedule.get("line_16_combined")) == combined
                      if "line_16_combined" in schedule else not (short or long))
+    missing = _missing_schedule_d_nets(result)
+    if (missing or not (short or long)) and _records_a_result(schedule):
+        # A net nobody filled reads as zero, and deriving from it would erase
+        # the only record of the gain or loss and what it carries forward.
+        raise Blocked(
+            "Schedule D records a gain or loss (line 16, line_21_loss or loss_carryforward_to_next_year), but a net "
+            "it comes from is missing, or both are zero: schedule_d.part_i_short_term.line_7_net_short_term and "
+            "part_ii_long_term.line_15_net_long_term. Record both nets, or clear those three fields if there is neither.")
+    if (short or long) and missing:
+        # The blank net may be the loss that turns the total: line 7 agrees
+        # with the other one, and a 0/0 carryover would be written as computed.
+        raise Blocked(
+            f"Schedule D records {combined:,.2f} in one net, and {missing[0]} is not recorded, so line 16 and the "
+            "carryover cannot be derived. Record that net, 0 when the return has no such sales or carryover.")
     if combined >= 0 and carry is None and schedule.get("line_21_loss") is None and line_16_holds:
         return {}
-    missing = _missing_schedule_d_nets(result)
-    if combined < 0 and missing:
-        # Line 7 stops at the limit, so it cannot show a net that is missing
-        # here, and the carryover would be computed as if that net were zero.
-        raise Blocked(
-            f"Schedule D nets to a loss of {-combined:,.2f}, and {missing[0]} is not recorded, so the "
-            "Capital Loss Carryover Worksheet cannot split the carryover. Record that net, 0 when the "
-            "return has no such sales or carryover.")
-    if (missing or not (short or long)) and _records_a_loss(schedule):
-        # A net nobody filled reads as zero, and deriving from it would erase
-        # the only record of the loss and what it carries into next year.
-        raise Blocked(
-            "Schedule D records a loss (line 16, line_21_loss or loss_carryforward_to_next_year), but a net it comes "
-            "from is missing, or both are zero: schedule_d.part_i_short_term.line_7_net_short_term and "
-            "part_ii_long_term.line_15_net_long_term. Record both nets, or clear those three fields if there is no loss.")
     # Line 7 was validated against the statutory limit before building line 11.
     loss = result["form_1040"]["line_7_capital_gain"] if combined < 0 else None
     # A gain year deducts nothing, so only a loss year needs the add-back.
