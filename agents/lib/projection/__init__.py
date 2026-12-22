@@ -3867,19 +3867,11 @@ def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
     if _regime_code is not None and _none_type_allowed(
             _regime_code, tax_law.get("tax_year")):
         return None
-    # `state.brackets` has TWO shapes. California's is a flat list of bands;
-    # New York's is a dict keyed by §601 rate SCHEDULE, and a non-empty dict
-    # is truthy, so the old `or []` gate handed the schedule KEYS to
-    # compute_bracket_tax and raised `AttributeError: 'str' object has no
-    # attribute 'keys'` from inside the bracket loop. One reader resolves
-    # both: tax_computations.state_brackets_for_status.
-    # The status is canonicalised HERE, not inside the accessor: `qss` reads
-    # schedule (a) with `mfj` by statute and the collapse is already this
-    # module's, so the engine does not grow a second copy of it.
-    brackets = state_brackets_for_status(
-        state_cfg, _full_status_key(filing_status, "state projection"))
-    if not brackets:
-        return None
+    # The status is canonicalised HERE, not inside the bracket accessor: `qss`
+    # reads schedule (a) with `mfj` by statute and the collapse is already this
+    # module's, so the engine does not grow a second copy of it. A bad status
+    # refuses whichever state the cache turns out to hold.
+    status_key = _full_status_key(filing_status, "state projection")
     resident = _normalize_state_code(resident_state)
     cache_code = _normalize_state_code(state_cfg.get("code"))
     # A known cache-vs-resident mismatch is disqualifying regardless of the
@@ -3932,6 +3924,17 @@ def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
     else:
         has_prior_state = prior_state_code is not None
     if not has_prior_state and (resident is None or resident != code):
+        return None
+    # Read only once the cache is known to be this taxpayer's state: a stale
+    # list raises for California, and must not stop a Florida projection.
+    # `state.brackets` has TWO shapes: a flat list of bands, and a dict keyed
+    # by rate SCHEDULE (New York's §601, California's X/Y/Z). A non-empty dict
+    # is truthy, so the old `or []` gate handed the schedule KEYS to
+    # compute_bracket_tax and raised `AttributeError: 'str' object has no
+    # attribute 'keys'` from inside the bracket loop. One reader resolves
+    # both: tax_computations.state_brackets_for_status.
+    brackets = state_brackets_for_status(state_cfg, status_key)
+    if not brackets:
         return None
     if proj.state_modification_amounts is not None and "modifications" not in state_cfg:
         raise ProjectionError("Fetch state.modifications before using state modification answers")

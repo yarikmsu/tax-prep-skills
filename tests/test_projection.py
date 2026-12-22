@@ -2531,6 +2531,27 @@ def test_cli_keeps_the_federal_projection_beside_unfetched_california_schedules(
     assert "Skipped — no prior-year state baseline" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("resident,stops", [("FL", False), ("NY", False), ("CA", True)])
+def test_a_stale_california_list_stops_only_a_california_projection(tmp_path, capsys, resident, stops):
+    ws = tmp_path / "ws"
+    shutil.copytree(FIXTURE_WS, ws)
+    path = ws / "tax_law_2026.json"
+    law = json.loads(path.read_text())
+    law["state"]["brackets"] = law["state"]["brackets"]["x"]
+    del law["state"]["bracket_schedule_by_status"]
+    path.write_text(json.dumps(law))
+    path = ws / "taxpayer_profile.json"
+    profile = json.loads(path.read_text())
+    profile["address"] = {"state": resident}
+    path.write_text(json.dumps(profile))
+    code = P._main(["--inputs", str(ws / "projection_inputs.json"), "--workspace", str(ws),
+                    "--year", "2026", "--as-of", "06-30", "--today", "2026-07-01"])
+    captured = capsys.readouterr()
+    assert code == (1 if stops else 0)
+    assert ("Refresh California rate schedules" in captured.err) is stops
+    assert ("State cache mismatch" in captured.out) is not stops
+
+
 def test_cli_defaults_a_closed_year_to_december_31(tmp_path):
     """The same default as the withholding CLI, pinned on this one too.
 
