@@ -37,6 +37,9 @@ file that changes a few times a year.
 """
 
 import html
+import importlib.metadata
+import importlib.util
+import json
 import re
 import shlex
 import subprocess
@@ -60,6 +63,9 @@ DEV_IN = REPO / "requirements-dev.in"
 DEV_LOCK = REPO / "requirements-dev.txt"
 TEST_IN = REPO / "requirements-test.in"
 TEST_LOCK = REPO / "requirements-test.txt"
+_AUDIT_SPEC = importlib.util.spec_from_file_location("audit_runtime", REPO / "scripts" / "audit_runtime.py")
+AUDIT = importlib.util.module_from_spec(_AUDIT_SPEC)
+_AUDIT_SPEC.loader.exec_module(AUDIT)
 
 
 WINDOWS_MODULES = ["tests/test_secure_fs.py", "tests/test_host_guard.py", "tests/test_source_inventory.py"]
@@ -738,6 +744,62 @@ class TestTheDevToolingIsLockedLikeTheRuntime:
             "requirements-test.txt carries no platform marker, so it was "
             "resolved for one platform only and the windows job would install "
             "a tree that does not fit it")
+
+
+def _report(*vulns, name="pillow", version="13.0.0", **package):
+    return {"dependencies": [{"name": name, "version": version, "vulns": list(vulns), **package}]}
+
+
+class TestAnAcceptedAdvisoryExpires:
+    """An accepted advisory must not outlive its two reasons: no fixed release
+    exists, and nothing here can reach the vulnerable function."""
+
+    KNOWN = {"id": "CVE-2026-137940", "fix_versions": []}
+
+    def test_ci_audits_every_lock_and_hides_nothing(self):
+        # Raw text for the flag: it is as wrong on a folded line as on one.
+        assert "ignore-vuln" not in _ci()
+        steps = [step.get("run", "") for step in yaml.safe_load(_ci())["jobs"]["security"]["steps"]]
+        assert steps[-3:] == ["python scripts/audit_runtime.py", "pip-audit -r requirements-test.txt",
+                              "pip-audit -r requirements-dev.txt"]
+
+    def test_only_the_accepted_advisory_without_a_fix_passes(self):
+        assert AUDIT.failures(_report(self.KNOWN)) == []
+        assert AUDIT.failures(_report()) == []
+
+    @pytest.mark.parametrize("report", [
+        _report({"id": "CVE-2026-137940", "fix_versions": ["13.0.1"]}),
+        _report({"id": "CVE-2026-1", "fix_versions": []}),
+        _report(KNOWN, {"id": "CVE-2026-1", "fix_versions": []}),
+        _report(KNOWN, version="13.0.1"), _report(KNOWN, name="reportlab"),
+        {"dependencies": []},
+        {"dependencies": [{"name": "pillow", "skip_reason": "not found on PyPI"}]}])
+    def test_anything_else_fails(self, report):
+        assert AUDIT.failures(report)
+
+    @pytest.mark.parametrize("code,stdout,exit_code", [
+        (1, json.dumps(_report(KNOWN)), 0), (0, json.dumps(_report()), 0),
+        (2, json.dumps(_report()), 1), (1, "", 1), (1, "{}", 1), (0, "[]", 1)])
+    def test_an_audit_that_did_not_finish_fails(self, monkeypatch, capsys, code, stdout, exit_code):
+        monkeypatch.setattr(AUDIT.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, code, stdout, "why"))
+        assert AUDIT.main() == exit_code
+        assert ("why" in capsys.readouterr().err) is bool(exit_code)
+
+    def test_nothing_can_reach_the_vulnerable_module(self):
+        assert set(AUDIT.ACCEPTED) == {("pillow", "13.0.0", "CVE-2026-137940")}, (
+            "a new acceptance needs its own reachability check here")
+        lock = (REPO / "requirements.txt").read_text(encoding="utf-8")
+        packages = set(re.findall(r"^([a-z0-9][\w.-]*)==", lock, re.M)) - {"pillow"}
+        assert len(packages) > 5
+        sources = [path for folder in ("agents", "evals") for path in (REPO / folder).rglob("*.py")]
+        for package in sorted(packages):
+            files = [Path(str(entry.locate())) for entry in importlib.metadata.files(package) or ()
+                     if entry.suffix == ".py"]
+            # A package with nothing to read would pass unread.
+            assert files, f"{package} lists no Python files"
+            sources += files
+        assert not [str(path) for path in sources
+                    if "ImageMath" in path.read_text(encoding="utf-8", errors="replace")]
 
 
 class TestCoverageStaysInsideThisRepository:

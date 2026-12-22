@@ -241,8 +241,10 @@ jobs:
       # Every lock, because each installs somewhere: the runtime tree runs a
       # return, the test tree decides whether this code is fit to run, and the
       # dev tree is what lints and audits it.
+      # Through the script, which accepts a named advisory only while the
+      # audit itself reports no fixed release for it (ci-and-locks.md).
       - name: Audit runtime dependencies
-        run: pip-audit -r requirements.txt
+        run: python scripts/audit_runtime.py
       - name: Audit the test lock
         run: pip-audit -r requirements-test.txt
       - name: Audit dev dependencies
