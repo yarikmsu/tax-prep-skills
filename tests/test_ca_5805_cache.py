@@ -192,3 +192,13 @@ def test_schedules_fetched_one_by_one_retire_the_blocks_date(tmp_path, flat):
     for key, kept in (('x', True), ('y', True), ('z', False)):
         F.set_figure(2025, f'state.brackets.{key}', _bands(CA_BREAKS[key]), SOURCE, str(tmp_path), now=NOW)
         assert ('state.brackets' in json.loads(path.read_text())['_provenance']) is kept
+
+
+@pytest.mark.parametrize('bands', [
+    [{'min': 0, 'max': None, 'rate': .093}],  # One open band has no break to compare.
+    [dict(band, rate=.05 if band['rate'] == .04 else band['rate']) for band in _bands(CA_BREAKS['y'])]])
+def test_a_schedule_with_other_rates_refuses(tmp_path, bands):
+    cache(tmp_path)
+    F.set_figure(2025, 'state.brackets.x', _bands(CA_BREAKS['x']), SOURCE, str(tmp_path), now=NOW)
+    with pytest.raises(F.TaxLawSetError, match='same rates'):
+        F.set_figure(2025, 'state.brackets.y', bands, SOURCE, str(tmp_path), now=NOW)
