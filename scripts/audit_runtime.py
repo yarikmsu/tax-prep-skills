@@ -36,26 +36,20 @@ def failures(report: dict) -> list[str]:
         if "skip_reason" in package:
             bad.append(f"{package['name']} was not audited: {package['skip_reason']}")
             continue
-        for advisory in package["vulns"]:
-            # pip-audit leads with a PYSEC id once one is published and moves the
-            # CVE to the aliases, so the lead id alone would stop matching.
-            ids = [advisory["id"], *advisory["aliases"]]
-            # Every id but PyPI's own, so one record covering a second flaw still fails.
-            named = {name for name in ids if not name.startswith("PYSEC-")}
-            known, _ = ACCEPTED.get((package["name"], package["version"]), (set(), ""))
-            accepted = named and named <= known
-            fixes = set(advisory["fix_versions"])
-            if accepted:
-                # pip-audit merges the records of one flaw and keeps the fixes of
-                # the first alone, so an acceptance reads every record itself,
-                # under each id it accepted: the two lists may name different ones.
-                fixes.update(fix for record in pypi_records(package["name"], package["version"])
-                             if record.get("withdrawn") is None and {record["id"], *record["aliases"]} & (known | set(ids))
-                             for fix in record["fixed_in"])
-            fixed = ", ".join(sorted(fixes))
-            if not accepted or fixed:
-                bad.append(f"{package['name']} {package['version']} {ids[0]}: "
-                           + (f"fixed in {fixed}" if fixed else "no fixed release"))
+        release = (package["name"], package["version"])
+        known, _ = ACCEPTED.get(release, (set(), ""))
+        found = [(vuln["id"], vuln["aliases"], vuln["fix_versions"]) for vuln in package["vulns"]]
+        if found and known:
+            # pip-audit merges the records of one flaw and can drop a fix or an
+            # id, so each record PyPI has not withdrawn must pass as well.
+            found += [(record["id"], record["aliases"], record["fixed_in"])
+                      for record in pypi_records(*release) if record.get("withdrawn") is None]
+        for lead, aliases, fixes in found:
+            # PyPI's own id says nothing of which flaw it is; any other must be accepted.
+            named = {name for name in (lead, *aliases) if not name.startswith("PYSEC-")}
+            if fixes or not named or not named <= known:
+                bad.append(f"{' '.join(release)} {lead}: "
+                           + (f"fixed in {', '.join(sorted(fixes))}" if fixes else "no fixed release"))
     return bad
 
 

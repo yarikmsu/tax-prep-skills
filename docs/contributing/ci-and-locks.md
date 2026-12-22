@@ -173,9 +173,11 @@ vulnerable function is not reachable from this toolkit. Every other advisory
 still fails.
 
 The script reads pip-audit's report rather than passing `--ignore-vuln`, which
-would go on hiding the advisory after a fix came out. For an accepted advisory
-it also reads PyPI's records itself, because pip-audit merges two records of one
-flaw and drops the second one's fixes. Here a listed fix turns the audit red again, on the weekly run if no pull request comes first. A test
+would go on hiding the advisory after a fix came out. For an accepted package
+it also holds each of PyPI's own records to the same rule, because pip-audit
+merges two records of one flaw and can drop a fix or an id. A listed fix, on an
+older release line too, or an id nobody accepted turns the audit red again, on
+the weekly run if no pull request comes first. A test
 holds the reachability half: neither this repository nor any installed package
 of the runtime lock may name the vulnerable module.
 

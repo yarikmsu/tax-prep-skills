@@ -764,25 +764,27 @@ class TestAnAcceptedAdvisoryExpires:
         monkeypatch.setattr(AUDIT, "pypi_records", lambda name, version: records)
         return records
 
-    def test_a_fix_in_a_record_pip_audit_merged_away_fails(self, pypi):
-        # Another flaw's fix is not this one's.
-        pypi.append({"id": "CVE-2026-1", "aliases": [], "fixed_in": ["13.0.1"]})
-        # Nor is one PyPI took back, which pip-audit skips too.
+    def test_a_record_pypi_withdrew_is_ignored(self, pypi):
         pypi.append(dict(pypi[0], fixed_in=["13.0.1"], withdrawn="2026-12-20T00:00:00Z"))
         assert AUDIT.failures(_report(self.RENAMED)) == []
-        pypi[0]["fixed_in"] = ["13.0.1"]
-        assert "fixed in 13.0.1" in AUDIT.failures(_report(self.RENAMED))[0]
 
-    @pytest.mark.parametrize("reported,published", [
-        ("CVE-2026-137940", "GHSA-rr9w-vmjp-9cg9"), ("GHSA-rr9w-vmjp-9cg9", "CVE-2026-137940")])
-    def test_a_fix_under_the_id_pip_audit_left_out_fails(self, pypi, reported, published):
-        pypi[:] = [{"id": published, "aliases": [], "fixed_in": ["13.0.1"]}]
+    @pytest.mark.parametrize("record,reason", [
+        # A fix, under any id: pip-audit may report the flaw under another one.
+        ({"id": "GHSA-rr9w-vmjp-9cg9", "aliases": ["CVE-2026-137940"], "fixed_in": ["13.0.1"]}, "fixed in 13.0.1"),
+        ({"id": "CVE-2026-137940", "aliases": [], "fixed_in": ["13.0.1"]}, "fixed in 13.0.1"),
+        ({"id": "GHSA-rr9w-vmjp-9cg9", "aliases": [], "fixed_in": ["13.0.1"]}, "fixed in 13.0.1"),
+        ({"id": "PYSEC-2026-1", "aliases": [], "fixed_in": ["13.0.1"]}, "fixed in 13.0.1"),
+        # A second flaw nobody accepted, in the same record or its own.
+        ({"id": "GHSA-rr9w-vmjp-9cg9", "aliases": ["CVE-2026-1"], "fixed_in": []}, "no fixed release"),
+        ({"id": "CVE-2026-137940", "aliases": ["GHSA-1"], "fixed_in": []}, "no fixed release"),
+        ({"id": "PYSEC-2026-2", "aliases": [], "fixed_in": []}, "no fixed release"),
+    ])
+    @pytest.mark.parametrize("reported", ["CVE-2026-137940", "GHSA-rr9w-vmjp-9cg9"])
+    def test_what_pip_audit_left_out_fails(self, pypi, record, reason, reported):
         report = _report({"id": reported, "aliases": [], "fix_versions": []})
-        assert "fixed in 13.0.1" in AUDIT.failures(report)[0]
-
-    def test_a_fix_under_only_a_pypi_id_fails(self, pypi):
-        pypi[:] = [{"id": "PYSEC-2026-1", "aliases": [], "fixed_in": ["13.0.1"]}]
-        assert "fixed in 13.0.1" in AUDIT.failures(_report(self.RENAMED))[0]
+        assert AUDIT.failures(report) == []
+        pypi.append(record)
+        assert reason in AUDIT.failures(report)[0]
 
     def test_an_unreachable_pypi_fails(self, monkeypatch):
         def offline(name, version):
