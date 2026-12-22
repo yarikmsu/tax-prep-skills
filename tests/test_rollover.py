@@ -156,6 +156,11 @@ def test_a_schedule_d_with_only_its_nets_is_not_silent(block):
     assert _split(nets(None, None)) == {}
     assert _split(nets(4000, -1000)) == ZEROS
     assert _split(nets(0, 0)) == ZEROS
+    # Beside an answered block the nets still say what line 16 is.
+    def answered(short, long, carry):
+        return nets(short, long) | {"loss_carryforward_to_next_year": dict(zip(("short_term", "long_term"), carry))}
+    assert _split(answered(0, -10000, (0, 7000))) == {"short_term": 0, "long_term": 7000}
+    assert _split(answered(0, -10000, (0, 0))) == {"combined": 7000, "unresolved": "contradiction", "cap_assumed": False}
     # The blank net may hold any amount, so no bound is offered.
     for one in (nets(None, -9000), nets(5000, None)):
         assert _split(one) == {"combined": 0, "unresolved": "one_net", "cap_assumed": False}

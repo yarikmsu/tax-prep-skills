@@ -1159,25 +1159,27 @@ def check(result: dict, profile: "dict | None" = None, *, filing_status: str | N
 def _check_opening_capital_loss(result: dict, profile: "dict | None") -> None:
     """The profile's capital-loss carryforward must sit on Schedule D lines 6
     and 14. Left off, this year's deduction is lost, and the 0/0 carryover the
-    builder then writes tells next year that nothing was left."""
-    prior = _section(profile or {}, "prior_year")
-    recorded = False
+    builder then writes tells next year that nothing was left. A line the
+    profile does not support deducts a loss nobody carried, or carried twice."""
+    if profile is None:
+        return
+    prior = _section(profile, "prior_year")
+    combined = prior.get("capital_loss_carryforward")
+    if _num(0 if combined is None else combined, "prior_year.capital_loss_carryforward") and not any(
+            _maybe_num(prior.get(f"capital_loss_carryforward_{term}")) for term in ("short_term", "long_term")):
+        raise Blocked(
+            "The profile holds only the combined prior_year.capital_loss_carryforward. Take the split from the prior "
+            "return's Capital Loss Carryover Worksheet (lines 8 and 13) and record both split fields.")
     for (part, _), term, line in zip(_SCHEDULE_D_NETS, ("short_term", "long_term"),
                                      ("line_6_prior_year_carryover", "line_14_prior_year_carryover")):
         field = f"capital_loss_carryforward_{term}"
         opening = abs(_num(0 if prior.get(field) is None else prior[field], f"prior_year.{field}"))
-        recorded = recorded or opening > 0
         entered = _maybe_num(_section(_section(result, "schedule_d"), part).get(line)) or 0.0
-        if opening and abs(entered + opening) >= 1:  # a whole-dollar line may drop cents
+        if abs(entered + opening) >= 1:  # a whole-dollar line may drop cents
             raise Blocked(
                 f"The profile's prior_year.capital_loss_carryforward_{term} is {opening:,.2f}, and "
                 f"schedule_d.{part}.{line} is {entered:,.2f}. Enter the carryforward there as a negative number, "
                 "inside that part's net, or correct the profile.")
-    combined = prior.get("capital_loss_carryforward")
-    if not recorded and _num(0 if combined is None else combined, "prior_year.capital_loss_carryforward"):
-        raise Blocked(
-            "The profile holds only the combined prior_year.capital_loss_carryforward. Take the split from the prior "
-            "return's Capital Loss Carryover Worksheet (lines 8 and 13) and record both split fields.")
 
 
 def _check_charitable_vintages(result, profile):
@@ -1457,7 +1459,8 @@ def _check_schedule_d_parts(result: dict) -> None:
             raise Blocked(
                 f"schedule_d.{part}.{line} is 0, but that part's own sales, distributions and prior-year carryover "
                 f"come to {total:,.2f}, and the difference would be lost. Record the net they produce, or what else is in it "
-                f"{_other_lines(part)}.")
+                f"{_other_lines(part)}." + (" A gain that section 1291 taxes stays off the net: enter it as that row's "
+                                            "negative adjustment." if _pfic_is_in_play(result) else ""))
 
 
 def _loss_update(result: dict, derived: dict) -> dict:

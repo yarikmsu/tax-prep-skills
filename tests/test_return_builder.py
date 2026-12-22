@@ -746,6 +746,7 @@ def test_the_long_term_carryover_nets_through_the_builder():
     boxes = {"collectibles_gain_distributions": 1000, "unrecaptured_section_1250_gain": 2000}
     case = _special_rate_return(220000, boxes, long_term=4500)
     case[0]["schedule_d"]["part_ii_long_term"]["line_14_prior_year_carryover"] = -1500
+    case[2].setdefault("prior_year", {})["capital_loss_carryforward_long_term"] = 1500
     assert RB.schedule_d_rate_lines(*case) == {RB.LINE_18: 0, RB.LINE_19: 1500}
     assert _line_16(case) == 48288
 
@@ -3038,6 +3039,16 @@ def _edit_schedule_d(ws, **fields):
     result = json.loads(path.read_text())
     result["schedule_d"].update(fields)
     path.write_text(json.dumps(result))
+    # The profile carries what lines 6 and 14 take, unless the test says otherwise.
+    profile_path = ws / "taxpayer_profile.json"
+    profile = json.loads(profile_path.read_text())
+    prior = profile.setdefault("prior_year", {})
+    for part, term, line in (("part_i_short_term", "short_term", "line_6_prior_year_carryover"),
+                             ("part_ii_long_term", "long_term", "line_14_prior_year_carryover")):
+        amount = (fields.get(part) or {}).get(line)
+        if isinstance(amount, (int, float)):
+            prior[f"capital_loss_carryforward_{term}"] = abs(amount)
+    profile_path.write_text(json.dumps(profile))
     return path
 
 
@@ -3272,10 +3283,10 @@ def test_a_sale_or_carryover_beside_blank_nets_refuses(tmp_path, capsys, part, l
 @pytest.mark.parametrize("row, carryover, distribution, code", [
     # A sale the carryover uses up exactly, to the cent and to the whole dollar.
     ({"proceeds": 12000, "cost": 3000, "gain": 9000}, -9000, 0, 0),
-    ({"proceeds": 12000, "cost": 3000, "gain": 9000}, 9000.4, 0, 0),
-    ({"proceeds": 12000, "cost": 3100, "adjustment": 100, "gain": 0}, 9000, 0, 0),
-    ({"gain": 8000}, 9000, 1000, 0),
-    ({"gain": 8000}, 9000, 0, 2),
+    ({"proceeds": 12000, "cost": 3000, "gain": 9000}, -9000.4, 0, 0),
+    ({"proceeds": 12000, "cost": 3100, "adjustment": 100, "gain": 0}, -9000, 0, 0),
+    ({"gain": 8000}, -9000, 1000, 0),
+    ({"gain": 8000}, -9000, 0, 2),
     ({"proceeds": 12000, "cost": 3000, "gain": 0}, 0, 0, 2),
 ])
 def test_a_zero_net_must_be_what_its_part_comes_to(tmp_path, capsys, row, carryover, distribution, code):
@@ -3304,8 +3315,10 @@ def test_a_zero_net_must_be_what_its_part_comes_to(tmp_path, capsys, row, carryo
     # The combined figure is never split by guess, and beside a split is spent.
     ({"capital_loss_carryforward": 9000}, 0, -9000, "both split fields"),
     ({"capital_loss_carryforward": 9000, "capital_loss_carryforward_long_term": 9000}, 0, -9000, None),
-    # A profile that records none says nothing about a line that is there.
-    ({"capital_loss_carryforward_long_term": 0}, 0, -9000, None), ({}, 0, -9000, None),
+    # A loss the profile does not support, or counted in both terms.
+    ({"capital_loss_carryforward_long_term": 0}, 0, -9000, "line_14_prior_year_carryover is -9,000.00"),
+    ({}, 0, -9000, "line_14_prior_year_carryover is -9,000.00"),
+    ({"capital_loss_carryforward_short_term": 9000}, -9000, -9000, "line_14_prior_year_carryover is -9,000.00"),
 ])
 def test_the_profile_carryforward_reaches_schedule_d(tmp_path, capsys, prior, line_6, line_14, named):
     net = -9000 if line_14 else 0
@@ -3316,7 +3329,7 @@ def test_the_profile_carryforward_reaches_schedule_d(tmp_path, capsys, prior, li
     _edit_schedule_d(ws, **schedule)
     path = ws / "taxpayer_profile.json"
     profile = json.loads(path.read_text())
-    profile["prior_year"] = {**profile.get("prior_year", {}), **prior}
+    profile["prior_year"] = prior
     path.write_text(json.dumps(profile))
     unreadable = "9000" in prior.values()
     assert RB._main(["--workspace", str(ws)]) == (1 if unreadable else 2 if named else 0)
@@ -3340,6 +3353,20 @@ def test_a_net_that_leaves_out_its_carryover_refuses(tmp_path, capsys, carryover
     _edit_schedule_d(ws, **schedule)
     assert RB._main(["--workspace", str(ws)]) == code, capsys.readouterr().err
     assert code == 0 or "Take the carryover off that net" in capsys.readouterr().err
+
+
+def test_a_section_1291_gain_leaves_its_row_by_an_adjustment(tmp_path, capsys):
+    # The 9,000 is taxed on Form 8621: a typed 0 gain is the template's own.
+    ws = _loss_ws(tmp_path, 0, (0, 0))
+    path = ws / "result.json"
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"form_8621_pfic": {"funds": [{"fund_id": "f1"}]}}))
+    for adjustment, code in ((0, 2), (-9000, 0)):
+        schedule = _template_schedule_d()
+        schedule["part_i_short_term"]["line_7_net_short_term"] = schedule["part_ii_long_term"]["line_15_net_long_term"] = 0
+        schedule["part_ii_long_term"]["line_8a_1099b_box_d"].update(proceeds=12000, cost=3000, adjustment=adjustment)
+        _edit_schedule_d(ws, **schedule)
+        assert RB._main(["--workspace", str(ws), "--check"]) == code
+        assert code == 0 or "section 1291 taxes stays off the net" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("pfic", [False, True])

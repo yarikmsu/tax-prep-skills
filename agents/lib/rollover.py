@@ -433,6 +433,8 @@ def _capital_loss_carryforward(raw, filing_status=None) -> dict:
                 return {"combined": 0, "unresolved": "one_net", "cap_assumed": False} if any(map(_amount, nets)) else {}
             line16 = round(sum(nets), 2)
             has_block = has_block and line16 < 0
+        elif raw.get("line_16_combined") is None and all(_is_amount(net) for net in nets):
+            line16 = round(sum(nets), 2)  # The block is held to the nets, not to a line 16 of 0.
         elif blank and line16 >= 0 and _is_amount(raw.get("line_16_combined")) and (
                 not any(map(_amount, nets)) or round(sum(map(_amount, nets)), 2) == round(line16, 2)):
             has_block = False  # The template's nulls beside a gain or a recorded 0 contradict nothing.

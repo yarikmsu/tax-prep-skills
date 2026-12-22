@@ -1580,10 +1580,12 @@ def _baseline_capital_gains(result: dict) -> 'tuple[float, float, GainsSource]':
         net_st = _num(raw_st or 0, "net_st")
         net_lt = _num(raw_lt or 0, "net_lt")
         combined = _num(sd.get("line_16_combined") or 0, "line_16_combined")
-        # The template's blank Schedule D beside a zero line 7 is no activity.
-        blank = (raw_st is None and sd.get("line_16_combined") is None
-                 and not any(_holds_an_amount(sd.get(part)) for part in ("part_i_short_term", "part_ii_long_term"))
-                 and not (result.get("form_1040") or {}).get("line_7_capital_gain"))
+        # The template's blank Schedule D: line 7 speaks, and a zero there is no activity.
+        blank = raw_st is None and sd.get("line_16_combined") is None
+        line_7 = _num((result.get("form_1040") or {}).get("line_7_capital_gain") or 0, "line_7")
+        if blank and line_7:
+            return 0.0, line_7, "line_7"
+        blank = blank and not any(_holds_an_amount(sd.get(part)) for part in ("part_i_short_term", "part_ii_long_term"))
         if net_st or net_lt or blank or (raw_st is not None and not combined):
             return net_st, net_lt, "by_term"
         # No detail — fall through to combined

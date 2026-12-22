@@ -1574,6 +1574,7 @@ def test_the_blank_template_schedule_d_is_no_activity(line_7, split):
     template = Path(lh.__file__).parents[1] / "templates" / "result_template.json"
     report = _carryover_build(json.loads(template.read_text())["schedule_d"], line_7)
     assert ("not split by term" not in lh.render_markdown(report)) is split
+    assert report.effects["carryforward"]["added"]["total"] == 3250 - line_7
     if split:
         added = report.effects["carryforward"]["added"]
         assert added["short_term"] + added["long_term"] == added["total"] == 3250

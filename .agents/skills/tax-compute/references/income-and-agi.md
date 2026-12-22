@@ -534,8 +534,9 @@ qualified-dividend or LTCG path (that understates):
     `compute_pfic_1291` (ordinary current-year allocation + deferred-tax add-on) —
     it is NOT a Schedule D capital gain. So REMOVE (or zero) that lot's gain from
     Form 8949/Schedule D before finalizing line 7, or it is taxed twice (once as
-    capital gain, once via §1291). Keep the row for disclosure with a $0 gain /
-    code-adjustment if your software needs it, but the gain must not remain in the
+    capital gain, once via §1291). To keep the row for disclosure, enter the gain
+    as that row's NEGATIVE `adjustment`, so proceeds − cost + adjustment is 0: a
+    typed `gain` of 0 beside them is refused. The gain must not remain in the
     Schedule D total. (A LOSS disposition is the opposite — it STAYS on Schedule D;
     §1291 doesn't touch losses.)
 - `historical_top_rate` = `federal.historical_top_rate` (fetched); `underpayment_
