@@ -867,8 +867,11 @@ persona SALT usually exceeds the OBBBA cap by itself):
   unless the individual amount exceeds the fetched exception threshold.
   Above it bind a qualified appraisal as `appraisal_ref` and attach the
   appraisal with Form 8283 Section B. Use `vehicle_at_market_value`
-  for a car, boat or airplane deducted at fair market value, and verify on its
-  Form 1098-C which exception allows that: the charity's significant use or
+  for a car, boat or airplane deducted at fair market value. That is allowed
+  when the market value is at or below the fetched
+  `vehicle_acknowledgment_threshold`; when the charity sold the vehicle for that
+  threshold or less (deduct the SMALLER of the threshold and the market value);
+  or under an exception its Form 1098-C states: the charity's significant use or
   material improvement, or a gift or a sale well below market value to a needy
   person. Above the vehicle threshold bind Form 1098-C or equivalent acknowledgment
   as `acknowledgment_ref` and attach it. Check the group appraisal rule too.
@@ -876,8 +879,8 @@ persona SALT usually exceeds the OBBBA cap by itself):
   boat or airplane. See the covered year's
   Publication 526 ([2025 edition](https://www.irs.gov/pub/irs-prior/p526--2025.pdf)).
   Use
-  `vehicle_sold_by_donee` only for a vehicle whose deduction is limited to
-  the donee's gross sale proceeds; bind its Form 1098-C (or other
+  `vehicle_sold_by_donee` only for a vehicle sold for more than that threshold
+  and so limited to the donee's gross sale proceeds; bind its Form 1098-C (or other
   contemporaneous written acknowledgment) as `acknowledgment_ref`. It needs
   no appraisal, and the package asks for the Form 1098-C to be attached.
   Verify the publicly traded status of securities with market
