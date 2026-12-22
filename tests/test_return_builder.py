@@ -3220,6 +3220,20 @@ def test_a_gain_beside_a_blank_net_needs_the_other_recorded(tmp_path, capsys, bl
     assert "part_ii_long_term.line_15_net_long_term is not recorded" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("part,line", [("part_i_short_term", "line_7_net_short_term"),
+                                       ("part_ii_long_term", "line_15_net_long_term")])
+def test_a_zero_beside_a_blank_net_needs_the_other_recorded(tmp_path, capsys, part, line):
+    # One answered 0 says nothing of the other: -9,000 in it is a 3,000
+    # deduction and a 6,000 carryover.
+    ws = _loss_ws(tmp_path, 0, (0, 0))
+    path = ws / "result.json"
+    result = json.loads(path.read_text())
+    result["schedule_d"][part][line] = None
+    path.write_text(json.dumps(result))
+    assert RB._main(["--workspace", str(ws)]) == 2
+    assert f"schedule_d.{part}.{line} is not recorded" in capsys.readouterr().err
+
+
 def test_an_unanswered_schedule_d_stays_unanswered(tmp_path):
     ws = _loss_ws(tmp_path, 0, (0, 0))
     blank = {"part_i_short_term": {"line_7_net_short_term": None}, "part_ii_long_term": {"line_15_net_long_term": None},
