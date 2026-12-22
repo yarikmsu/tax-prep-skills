@@ -1989,6 +1989,46 @@ def test_a_business_with_only_line_6_income_is_never_priced_at_zero(line_3):
         schedule_c_net(result, {"flags": {}})
 
 
+def test_every_schedule_c_amount_line_marks_the_sheet_as_filled_in():
+    # Lines 2, 4, 27a and 29 and the expense list were not read as activity:
+    # with one of them alone filled in, the builder and planning both took the
+    # sheet for a blank one and priced the business at zero.
+    from agents.lib.tax_computations.federal.schedule_c import schedule_c_net
+
+    template = json.loads((Path(sc.__file__).parents[1] / "templates" / "result_template.json").read_text())
+    blank = template["schedule_c"]
+    filled = {key: 500 for key in blank if key.startswith("line_")}
+    filled["other_expenses_detail"] = [{"description": "supplies", "amount": 500}]
+    assert {"line_2_returns_allowances", "line_4_cost_of_goods_sold", "line_31_net"} <= filled.keys()
+    result = {"meta": {"tax_year": 2026, "filing_status": "Single"},
+              "form_1040": {"line_1z_total_wages": 90000, "line_8_schedule1_other": 0, "line_11_agi": 90000},
+              "schedule_1_other_income": template["schedule_1_other_income"], "schedule_c": blank}
+    assert sc.extract_baseline_inputs(result)["self_employment_net"] == 0
+    assert schedule_c_net(result, {"flags": {}}) is None
+    for key, value in filled.items():
+        result["schedule_c"] = {**blank, key: value}
+        with pytest.raises(sc.ScenarioError, match="Schedule C"):
+            pytest.fail(f"{key} planned as {sc.extract_baseline_inputs(result)['self_employment_net']}")
+        with pytest.raises(ValueError, match="Schedule C"):
+            pytest.fail(f"{key} built as {schedule_c_net(result, {'flags': {}})}")
+
+
+@pytest.mark.parametrize("wrap", [lambda sheet: [sheet], lambda sheet: [], lambda sheet: "schedule c", lambda sheet: 0])
+@pytest.mark.parametrize("workpaper", [True, False])
+def test_a_schedule_c_that_is_not_an_object_never_plans_as_no_business(wrap, workpaper):
+    # The builder refuses any such sheet. Planning caught it only beside a
+    # Schedule 1 line 3, and otherwise priced $40,000 of profit at zero.
+    result = _schedule_c_result(40000, {}, 0)
+    result["schedule_c"] = wrap(result["schedule_c"])
+    if workpaper:
+        template = json.loads((Path(sc.__file__).parents[1] / "templates" / "result_template.json").read_text())
+        result["schedule_1_other_income"] = template["schedule_1_other_income"]
+    else:
+        del result["schedule_1_other_income"]
+    with pytest.raises(sc.ScenarioError, match="not one object.*Run /tax-compute"):
+        sc.extract_baseline_inputs(result)
+
+
 def test_break_even_business_requires_workpaper_even_without_recorded_net():
     result = _schedule_c_result(0, {}, 40000)
     result["schedule_c"].update(line_1_gross_receipts=500, line_7_gross_income=500, line_28_total_expenses=500)

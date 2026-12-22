@@ -364,6 +364,11 @@ def extract_baseline_inputs(result: dict) -> dict:
         net_ltcg = _num(f.get("line_7_capital_gain"), "capital_gains")
     se_net = 0.0
     sc = result.get("schedule_c")
+    if sc is not None and not isinstance(sc, dict):
+        # schedule_c_net refuses it too. Skipped as absent, a sheet wrapped in
+        # a list planned with no business income and no SE tax.
+        raise ScenarioError("Schedule C is not one object with its lines. "
+                            "Run /tax-compute before modeling this return.")
     raw_line_8 = f.get("line_8_schedule1_other")
     other = result.get("schedule_1_other_income")
     # The builder writes Schedule 1 line 3 only from a Schedule C it tied, so

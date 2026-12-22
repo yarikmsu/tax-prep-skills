@@ -8,10 +8,14 @@ FORM_8959 = "form_8959_additional_medicare"
 
 
 def has_business_activity(section: dict) -> bool:
-    """Recognize a populated Schedule C even when the business breaks even."""
+    """Recognize a populated Schedule C even when the business breaks even.
+
+    Every amount line counts: one left out here lets a sheet holding only that
+    line pass as blank, and its profit or loss is then priced at zero."""
     return any(section.get(field) for field in (
-        "line_1_gross_receipts", "line_6_other_income", "line_7_gross_income", "line_28_total_expenses",
-        "line_30_home_office",
+        "line_1_gross_receipts", "line_2_returns_allowances", "line_4_cost_of_goods_sold",
+        "line_6_other_income", "line_7_gross_income", "other_expenses_detail", "line_27a_other_expenses",
+        "line_28_total_expenses", "line_29_tentative_profit", "line_30_home_office",
         "line_31_net", "line_31_net_profit", "line_31_net_loss", "se_tax", "activities"))
 
 
