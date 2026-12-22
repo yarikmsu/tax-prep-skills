@@ -758,6 +758,27 @@ class TestAnAcceptedAdvisoryExpires:
     # What pip-audit reports for the same flaw once PyPI gives it its own id.
     RENAMED = {"id": "PYSEC-2026-1", "aliases": ["GHSA-rr9w-vmjp-9cg9", "CVE-2026-137940"], "fix_versions": []}
 
+    @pytest.fixture(autouse=True)
+    def pypi(self, monkeypatch):
+        records = [{"id": "GHSA-rr9w-vmjp-9cg9", "aliases": ["CVE-2026-137940"], "fixed_in": []}]
+        monkeypatch.setattr(AUDIT, "pypi_records", lambda name, version: records)
+        return records
+
+    def test_a_fix_in_a_record_pip_audit_merged_away_fails(self, pypi):
+        # Another flaw's fix is not this one's.
+        pypi.append({"id": "CVE-2026-1", "aliases": [], "fixed_in": ["13.0.1"]})
+        assert AUDIT.failures(_report(self.RENAMED)) == []
+        pypi[0]["fixed_in"] = ["13.0.1"]
+        assert "fixed in 13.0.1" in AUDIT.failures(_report(self.RENAMED))[0]
+
+    def test_an_unreachable_pypi_fails(self, monkeypatch):
+        def offline(name, version):
+            raise OSError("offline")
+        monkeypatch.setattr(AUDIT, "pypi_records", offline)
+        monkeypatch.setattr(AUDIT.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+            a, 1, json.dumps(_report(self.KNOWN)), ""))
+        assert AUDIT.main() == 1
+
     def test_ci_audits_every_lock_and_hides_nothing(self):
         # Raw text for the flag: it is as wrong on a folded line as on one.
         assert "ignore-vuln" not in _ci()
@@ -794,17 +815,22 @@ class TestAnAcceptedAdvisoryExpires:
         assert set(AUDIT.ACCEPTED) == {("pillow", "13.0.0", "CVE-2026-137940")}, (
             "a new acceptance needs its own reachability check here")
         lock = (REPO / "requirements.txt").read_text(encoding="utf-8")
-        packages = set(re.findall(r"^([a-z0-9][\w.-]*)==", lock, re.M)) - {"pillow"}
+        packages = set(re.findall(r"^([a-z0-9][\w.-]*)==", lock, re.M))
         assert len(packages) > 5
-        sources = [path for folder in ("agents", "evals") for path in (REPO / folder).rglob("*.py")]
+        tracked = subprocess.run(["git", "ls-files", "*.py"], cwd=REPO, capture_output=True, text=True, check=True)
+        # These two name the module to accept it and to look for it.
+        sources = [REPO / name for name in tracked.stdout.splitlines()
+                   if name not in ("scripts/audit_runtime.py", "tests/test_ci_workflow.py")]
+        assert len(sources) > 100
         for package in sorted(packages):
             files = [Path(str(entry.locate())) for entry in importlib.metadata.files(package) or ()
                      if entry.suffix == ".py"]
             # A package with nothing to read would pass unread.
             assert files, f"{package} lists no Python files"
             sources += files
+        # Pillow's own file defines it.
         assert not [str(path) for path in sources
-                    if "ImageMath" in path.read_text(encoding="utf-8", errors="replace")]
+                    if path.parts[-2:] != ("PIL", "ImageMath.py") and "ImageMath" in path.read_text(encoding="utf-8", errors="replace")]
 
 
 class TestCoverageStaysInsideThisRepository:
