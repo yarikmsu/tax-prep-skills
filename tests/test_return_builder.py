@@ -3174,6 +3174,28 @@ def test_the_senior_add_back_needs_the_four_parts_to_make_line_13b(tmp_path, cap
     assert ("adding up to line 13b" in capsys.readouterr().err) is (exit_code == 2)
 
 
+@pytest.mark.parametrize("nets", [0, None, "absent"])
+@pytest.mark.parametrize("fields", [
+    {"line_16_combined": -9000, "loss_carryforward_to_next_year": {"short_term": 0, "long_term": 6000}},
+    {"line_16_combined": -9000}, {"loss_carryforward_to_next_year": {"short_term": 6000, "long_term": 0}}])
+def test_a_recorded_loss_is_not_erased_by_unfilled_nets(tmp_path, capsys, nets, fields):
+    # Line 7 is unfilled too, so it agrees with nets of zero. Deriving from
+    # them wrote line 16 = 0 and a 0/0 carryover over the 6,000 recorded.
+    ws = _loss_ws(tmp_path, 0, (0, 0))
+    path = _edit_schedule_d(ws, **fields)
+    result = json.loads(path.read_text())
+    for part, line in (("part_i_short_term", "line_7_net_short_term"), ("part_ii_long_term", "line_15_net_long_term")):
+        if nets == "absent":
+            result["schedule_d"].pop(part)
+        else:
+            result["schedule_d"][part][line] = nets
+    path.write_text(json.dumps(result))
+    before = path.read_bytes()
+    assert RB._main(["--workspace", str(ws)]) == 2
+    assert "Schedule D records a loss" in capsys.readouterr().err
+    assert path.read_bytes() == before
+
+
 @pytest.mark.parametrize("part,line", [("part_i_short_term", "line_7_net_short_term"),
                                        ("part_ii_long_term", "line_15_net_long_term")])
 @pytest.mark.parametrize("null", [True, False])
