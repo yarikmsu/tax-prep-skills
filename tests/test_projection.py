@@ -2561,14 +2561,21 @@ def test_a_stale_california_list_stops_only_a_california_projection(tmp_path, ca
     assert ("State cache mismatch" in captured.out) is not stops
 
 
-def test_a_missing_joint_schedule_stops_a_california_couple(tmp_path, capsys):
-    # X alone was fetched: "not modeled" showed no California tax and no
-    # 540-ES vouchers, as if none were due.
+def test_a_padded_state_code_still_names_its_state():
+    # Read as no state, California's bands were priced as New York's tax.
+    assert P._cache_state_code({"code": " CA "}) == "CA"
+
+
+@pytest.mark.parametrize("missing", ["x", "y", "z"])
+def test_a_half_fetched_california_cache_stops_a_california_couple(tmp_path, capsys, missing):
+    # Without Y, "not modeled" showed no California tax and no 540-ES
+    # vouchers. Without X or Z, nothing had compared Y with them, so it could
+    # be Schedule X's bands.
     ws = tmp_path / "ws"
     shutil.copytree(FIXTURE_WS, ws)
     path = ws / "tax_law_2026.json"
     law = json.loads(path.read_text())
-    law["state"]["brackets"]["y"] = []
+    law["state"]["brackets"][missing] = []
     path.write_text(json.dumps(law))
     assert P._main(["--inputs", str(ws / "projection_inputs.json"), "--workspace", str(ws),
                     "--year", "2026", "--as-of", "06-30", "--today", "2026-07-01"]) == 1

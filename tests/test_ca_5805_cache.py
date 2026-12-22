@@ -170,28 +170,25 @@ def test_a_schedule_rounded_on_its_own_may_miss_double_by_a_dollar(tmp_path):
         F.set_figure(2025, 'state.brackets.y', _bands([near[0] + 1, *near[1:]]), SOURCE, str(tmp_path), now=NOW)
 
 
-@pytest.mark.parametrize('identity', [{'code': 'ca'}, {'code': None}])
+@pytest.mark.parametrize('identity', [{'code': 'ca'}, {'code': None}, {'code': ' CA ', 'name': None}])
 def test_the_schedules_are_compared_however_california_is_named(tmp_path, identity):
     path = cache(tmp_path)
     data = json.loads(path.read_text())
     data['state'].update(identity, brackets={key: _bands(CA_BREAKS['x']) for key in 'xyz'})
-    assert data['state']['name'] == 'California'
     with pytest.raises(F.TaxLawSetError, match='twice'):
         F._sanity(data)
 
 
-def test_the_first_keyed_schedule_retires_the_flat_lists_date(tmp_path):
-    # A flat list fetched months ago kept its own date after X, Y and Z were
-    # all fetched again, and the block is as old as its oldest entry.
+@pytest.mark.parametrize('flat', [True, False])
+def test_schedules_fetched_one_by_one_retire_the_blocks_date(tmp_path, flat):
+    # The block's own entry, from a flat list or from saving all three at
+    # once, outlived every schedule under it and held the state at STALE.
     path = cache(tmp_path)
     data = json.loads(path.read_text())
-    data['state']['brackets'] = _bands(CA_BREAKS['x'])
+    data['state']['brackets'] = _bands(CA_BREAKS['x']) if flat else {key: _bands(CA_BREAKS[key]) for key in 'xyz'}
     old = {'retrieved': '2025-01-01T00:00:00', 'applies_to': 2025, 'source': SOURCE, 'figure_digests': {}}
     data['_provenance'] = {'state.brackets': old}
     path.write_text(json.dumps(data))
-    F.set_figure(2025, 'state.brackets.x', _bands(CA_BREAKS['x']), SOURCE, str(tmp_path), now=NOW)
-    assert 'state.brackets' not in json.loads(path.read_text())['_provenance']
-    # A keyed block's own date stands: one letter does not re-fetch the others.
-    F.set_figure(2025, 'state.brackets', {key: _bands(CA_BREAKS[key]) for key in 'xyz'}, SOURCE, str(tmp_path), now=NOW)
-    F.set_figure(2025, 'state.brackets.x', _bands(CA_BREAKS['x']), SOURCE, str(tmp_path), now=NOW)
-    assert 'state.brackets' in json.loads(path.read_text())['_provenance']
+    for key, kept in (('x', True), ('y', True), ('z', False)):
+        F.set_figure(2025, f'state.brackets.{key}', _bands(CA_BREAKS[key]), SOURCE, str(tmp_path), now=NOW)
+        assert ('state.brackets' in json.loads(path.read_text())['_provenance']) is kept

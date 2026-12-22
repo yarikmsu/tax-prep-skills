@@ -1115,7 +1115,8 @@ def _state_pin_code(state: dict) -> str:
     display `name`, else 'state' (bare) so an unrecognized legacy block never
     emits a display-name advisory that a real code pin can't satisfy."""
     code = state.get("code")
-    if isinstance(code, str) and len(code) == 2 and code.isalpha():
+    code = code.strip() if isinstance(code, str) else ""
+    if len(code) == 2 and code.isalpha():
         return code.upper()
     name = state.get("name")
     if isinstance(name, str):
@@ -3128,9 +3129,6 @@ def set_figure(year: int, dotted: str, value, source: str, workspace: str = ".",
     _check_against(dotted, ref, value, year=year)
     if dotted in ("state.modifications", "state.local") and value.get("tax_year") != year:
         raise TaxLawSetError("Optional state rule block must explicitly name this cache year")
-    # A flat list is replaced whole by its first keyed schedule, so the date it
-    # was fetched goes with it; kept, it held the re-fetched block at STALE.
-    replaces_flat = dotted.startswith("state.brackets.") and isinstance(_get_path(data, "state.brackets"), list)
     _set_path(data, dotted, value, year)
     _stamp_rate_year(data, dotted, year)
     if dotted == "state" or dotted == "state.wa_capital_gains":
@@ -3169,10 +3167,15 @@ def set_figure(year: int, dotted: str, value, source: str, workspace: str = ".",
     # from a retrieval this write has just overwritten — a re-fetched block
     # could never clear STALE, which is a gate crying wolf on correct data.
     for superseded in [k for k in provenance if k != key and (
-            k == dotted or (replaces_flat and k == "state.brackets") or k.startswith(f"{dotted}.") or k.startswith(f"{key}."))]:
+            k == dotted or k.startswith(f"{dotted}.") or k.startswith(f"{key}."))]:
         del provenance[superseded]
     provenance[key] = {"retrieved": when, "applies_to": period, "source": source,
                        "figure_digests": _figure_digests(data, dotted)}
+    # The same, from below: a write of the whole block drops its schedules'
+    # entries, so once each has one again they are all newer than the block's.
+    if dotted.startswith("state.brackets.") and all(
+            f"state.brackets.{letter}" in provenance for letter in _get_path(data, "state.brackets")):
+        provenance.pop("state.brackets", None)
     data["_provenance"] = provenance
     save_tax_law(year, data, workspace, stamp_fetched=False)
     return {"dotted": dotted, "pin": pin, "retrieved": when, "applies_to": period}
