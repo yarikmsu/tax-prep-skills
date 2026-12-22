@@ -499,6 +499,12 @@ def test_forecast_ca_uses_reviewed_contract_when_year_and_inputs_exist():
     assert row["calculation"] == "forecast" and row["state_cost"] == 800
     p["years"][0]["state_inputs"]["retirement_basis_matches_federal"] = False
     assert build(p, r=result(2024), prof=profile(2024), laws={2025: synthetic})["years"][0]["state_cost"] is None
+    # A cache fetched before the X, Y and Z schedules says how to refresh it.
+    p["years"][0]["state_inputs"]["retirement_basis_matches_federal"] = True
+    synthetic["state"]["brackets"] = synthetic["state"]["brackets"]["x"]
+    row = build(p, r=result(2024), prof=profile(2024), laws={2025: synthetic})["years"][0]
+    assert row["state_cost"] is None
+    assert any("Refresh California rate schedules" in note and "/tax-setup" in note for note in row["notes"])
 
 
 def test_mfs_election_and_individual_owner_cannot_be_assumed():

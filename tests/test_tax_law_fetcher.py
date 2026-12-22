@@ -2637,6 +2637,19 @@ class TestEveryGateCliUsesOneExitContract:
 # docs/contributing/state-module-ny.md
 
 
+def test_the_california_status_map_takes_only_the_ftb_pairings(tmp_path):
+    cache = create_empty_tax_law(2026)
+    cache["state"] = create_state_template("CA", 2026)
+    save_tax_law(2026, cache, str(tmp_path))
+    for status, schedule in {"single": "x", "mfs": "x", "mfj": "y", "qss": "y", "hoh": "z"}.items():
+        path = f"state.bracket_schedule_by_status.{status}"
+        for wrong in {"x", "y", "z"} - {schedule}:
+            with pytest.raises(TaxLawSetError, match="does not match the California schedule heading"):
+                _set(tmp_path, path, wrong, source=FTB)
+        _set(tmp_path, path, schedule, source=FTB)
+        assert _read(tmp_path)["state"]["bracket_schedule_by_status"][status] == schedule
+
+
 class TestTheNewYorkBlock:
 
     STATUSES = ("single", "mfj", "mfs", "hoh", "qss")

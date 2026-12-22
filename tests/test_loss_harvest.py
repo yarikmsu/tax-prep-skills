@@ -2149,6 +2149,16 @@ def test_state_no_income_tax_known_resident_codeless_cache_stays_unaffirmed():
     assert "State savings not modeled" in md
 
 
+def test_an_unfetched_california_cache_keeps_the_federal_harvest():
+    from agents.lib.tax_law_fetcher import create_state_template
+    law = _load("tax_law_2026.json")
+    law["state"] = create_state_template("CA", 2026)
+    r = lh.build_harvest(_load("result.json"), _load("taxpayer_profile.json"), law,
+                         _load("holdings.json"), 2026, name="unfetched", today=TODAY)
+    assert r.state_modeled is False and r.state_savings == 0.0
+    assert "State savings not modeled" in lh.render_markdown(r)
+
+
 def test_state_marginal_rate_refuses_tn_hall_cache():
     # Codex round-23 P2 (projection.project_state_tax's twin): a pre-2021
     # TN cache carries the Hall-tax rate as brackets, but the Hall tax

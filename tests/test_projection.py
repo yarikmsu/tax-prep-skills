@@ -2517,6 +2517,20 @@ def test_load_prior_baseline_year_mismatch_raises(tmp_path):
         P.load_prior_baseline(arch, 2025)
 
 
+def test_cli_keeps_the_federal_projection_beside_unfetched_california_schedules(tmp_path, capsys):
+    from agents.lib.tax_law_fetcher import create_state_template
+    ws = tmp_path / "ws"
+    shutil.copytree(FIXTURE_WS, ws)
+    path = ws / "tax_law_2026.json"
+    law = json.loads(path.read_text())
+    deduction = law["state"]["standard_deduction"]
+    law["state"] = {**create_state_template("CA", 2026), "standard_deduction": deduction}
+    path.write_text(json.dumps(law))
+    assert P._main(["--inputs", str(ws / "projection_inputs.json"), "--workspace", str(ws),
+                    "--year", "2026", "--as-of", "06-30", "--today", "2026-07-01"]) == 0
+    assert "Skipped — no prior-year state baseline" in capsys.readouterr().out
+
+
 def test_cli_defaults_a_closed_year_to_december_31(tmp_path):
     """The same default as the withholding CLI, pinned on this one too.
 

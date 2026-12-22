@@ -95,9 +95,12 @@ def state_brackets_for_status(state_cfg: dict,
     # review). Refusing a bad status must not depend on how one state happens
     # to key its table.
     filing_status = _normalize_filing_status(filing_status).lower()
-    if (state_cfg or {}).get("code") == "CA" or (not state_cfg.get("code") and state_cfg.get("name") == "California"):
+    code, name = (str(state_cfg.get(key) or "").strip().upper() for key in ("code", "name"))
+    if code == "CA" or (not code and name == "CALIFORNIA"):
         if not isinstance(brackets, dict) or set(brackets) != {"x", "y", "z"}:
             raise ValueError("Refresh California rate schedules X, Y and Z with /tax-setup")
+        if not any(brackets.values()):
+            return []  # The template before its fetch: not modeled, not corrupt.
         if state_cfg.get("bracket_schedule_by_status") != CA_SCHEDULE_BY_STATUS:
             raise ValueError("Refresh California's filing status map with /tax-setup")
     if isinstance(brackets, list):

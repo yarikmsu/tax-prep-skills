@@ -535,7 +535,9 @@ def _forecast_state(row: dict, law: dict, outcome: dict) -> tuple[float | None, 
     try:
         priced = _ca(outcome["agi"], outcome["taxable_ss"], p, cfg, row["filing_status"].lower(), row["year"])
         return priced["total_tax"], None
-    except (StatePlanningError, ValueError, TypeError, KeyError):
+    except (StatePlanningError, ValueError, TypeError, KeyError) as exc:
+        if "Refresh California" in str(exc):
+            return None, f"{exc}; state cost excluded"
         return None, "CA forecast worksheet is incomplete or outside reviewed scope; state cost excluded"
 
 
