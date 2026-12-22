@@ -878,7 +878,8 @@ persona SALT usually exceeds the OBBBA cap by itself):
   `material_improvement` or `needy_person`). Above the vehicle threshold bind Form 1098-C or equivalent acknowledgment
   as `acknowledgment_ref` and attach it. Check the group appraisal rule too.
   Use `other` only after ruling out both classes, and never for a car,
-  boat or airplane. See the covered year's
+  boat or airplane, unless the donor held it mainly for sale to customers (a
+  dealer's stock: IRC §170(f)(12)(E) excludes it from the vehicle rules). See the covered year's
   Publication 526 ([2025 edition](https://www.irs.gov/pub/irs-prior/p526--2025.pdf)).
   Use
   `vehicle_sold_by_donee` only for a vehicle sold for more than that threshold
