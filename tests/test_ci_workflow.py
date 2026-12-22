@@ -754,7 +754,9 @@ class TestAnAcceptedAdvisoryExpires:
     """An accepted advisory must not outlive its two reasons: no fixed release
     exists, and nothing here can reach the vulnerable function."""
 
-    KNOWN = {"id": "CVE-2026-137940", "fix_versions": []}
+    KNOWN = {"id": "CVE-2026-137940", "aliases": ["GHSA-rr9w-vmjp-9cg9"], "fix_versions": []}
+    # What pip-audit reports for the same flaw once PyPI gives it its own id.
+    RENAMED = {"id": "PYSEC-2026-1", "aliases": ["GHSA-rr9w-vmjp-9cg9", "CVE-2026-137940"], "fix_versions": []}
 
     def test_ci_audits_every_lock_and_hides_nothing(self):
         # Raw text for the flag: it is as wrong on a folded line as on one.
@@ -765,12 +767,13 @@ class TestAnAcceptedAdvisoryExpires:
 
     def test_only_the_accepted_advisory_without_a_fix_passes(self):
         assert AUDIT.failures(_report(self.KNOWN)) == []
+        assert AUDIT.failures(_report(self.RENAMED)) == []
         assert AUDIT.failures(_report()) == []
 
     @pytest.mark.parametrize("report", [
-        _report({"id": "CVE-2026-137940", "fix_versions": ["13.0.1"]}),
-        _report({"id": "CVE-2026-1", "fix_versions": []}),
-        _report(KNOWN, {"id": "CVE-2026-1", "fix_versions": []}),
+        _report(dict(KNOWN, fix_versions=["13.0.1"])), _report(dict(RENAMED, fix_versions=["13.0.1"])),
+        _report({"id": "CVE-2026-1", "aliases": [], "fix_versions": []}),
+        _report(KNOWN, {"id": "CVE-2026-1", "aliases": ["PYSEC-2026-2"], "fix_versions": []}),
         _report(KNOWN, version="13.0.1"), _report(KNOWN, name="reportlab"),
         {"dependencies": []},
         {"dependencies": [{"name": "pillow", "skip_reason": "not found on PyPI"}]}])

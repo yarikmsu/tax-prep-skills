@@ -29,10 +29,14 @@ def failures(report: dict) -> list[str]:
             bad.append(f"{package['name']} was not audited: {package['skip_reason']}")
             continue
         for advisory in package["vulns"]:
-            key = (package["name"], package["version"], advisory["id"])
+            # pip-audit leads with a PYSEC id once one is published and moves the
+            # CVE to the aliases, so the lead id alone would stop matching.
+            ids = [advisory["id"], *advisory["aliases"]]
             fixed = ", ".join(advisory["fix_versions"])
-            if key not in ACCEPTED or fixed:
-                bad.append(f"{' '.join(key)}: " + (f"fixed in {fixed}" if fixed else "no fixed release"))
+            accepted = any((package["name"], package["version"], name) in ACCEPTED for name in ids)
+            if not accepted or fixed:
+                bad.append(f"{package['name']} {package['version']} {ids[0]}: "
+                           + (f"fixed in {fixed}" if fixed else "no fixed release"))
     return bad
 
 
