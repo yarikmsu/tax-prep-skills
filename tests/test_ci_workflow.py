@@ -773,6 +773,17 @@ class TestAnAcceptedAdvisoryExpires:
         pypi[0]["fixed_in"] = ["13.0.1"]
         assert "fixed in 13.0.1" in AUDIT.failures(_report(self.RENAMED))[0]
 
+    @pytest.mark.parametrize("reported,published", [
+        ("CVE-2026-137940", "GHSA-rr9w-vmjp-9cg9"), ("GHSA-rr9w-vmjp-9cg9", "CVE-2026-137940")])
+    def test_a_fix_under_the_id_pip_audit_left_out_fails(self, pypi, reported, published):
+        pypi[:] = [{"id": published, "aliases": [], "fixed_in": ["13.0.1"]}]
+        report = _report({"id": reported, "aliases": [], "fix_versions": []})
+        assert "fixed in 13.0.1" in AUDIT.failures(report)[0]
+
+    def test_a_fix_under_only_a_pypi_id_fails(self, pypi):
+        pypi[:] = [{"id": "PYSEC-2026-1", "aliases": [], "fixed_in": ["13.0.1"]}]
+        assert "fixed in 13.0.1" in AUDIT.failures(_report(self.RENAMED))[0]
+
     def test_an_unreachable_pypi_fails(self, monkeypatch):
         def offline(name, version):
             raise OSError("offline")
