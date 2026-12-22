@@ -1148,11 +1148,34 @@ def check(result: dict, profile: "dict | None" = None, *, filing_status: str | N
             raise Blocked(f"Individual IRA basis unresolved: {exc}") from exc
     elif (result.get("form_8606") or {}).get("schema"):
         raise Blocked("Individual IRA validation needs the taxpayer profile")
+    _check_opening_capital_loss(result, profile)
     net_st, net_lt = _schedule_d_nets(result)
     _check_line_7_against_schedule_d(result, round(net_st + net_lt, 2), filing_status or
                                      (result.get("meta") or {}).get("filing_status") or
                                      (profile or {}).get("filing_status"))
     return ptc
+
+
+def _check_opening_capital_loss(result: dict, profile: "dict | None") -> None:
+    """The profile's capital-loss carryforward must sit on Schedule D lines 6
+    and 14. Left off, this year's deduction is lost, and the 0/0 carryover the
+    builder then writes tells next year that nothing was left."""
+    prior = _section(profile or {}, "prior_year")
+    recorded = False
+    for (part, _), term, line in zip(_SCHEDULE_D_NETS, ("short_term", "long_term"),
+                                     ("line_6_prior_year_carryover", "line_14_prior_year_carryover")):
+        opening = abs(_maybe_num(prior.get(f"capital_loss_carryforward_{term}")) or 0.0)
+        recorded = recorded or opening > 0
+        entered = _maybe_num(_section(_section(result, "schedule_d"), part).get(line)) or 0.0
+        if opening and abs(abs(entered) - opening) >= 1:  # a whole-dollar line may drop cents
+            raise Blocked(
+                f"The profile's prior_year.capital_loss_carryforward_{term} is {opening:,.2f}, and "
+                f"schedule_d.{part}.{line} is {entered:,.2f}. Enter the carryforward there as a negative number, "
+                "inside that part's net, or correct the profile.")
+    if not recorded and _maybe_num(prior.get("capital_loss_carryforward")):
+        raise Blocked(
+            "The profile holds only the combined prior_year.capital_loss_carryforward. Take the split from the prior "
+            "return's Capital Loss Carryover Worksheet (lines 8 and 13) and record both split fields.")
 
 
 def _check_charitable_vintages(result, profile):
@@ -1333,7 +1356,7 @@ def _section_151_add_back(result: dict) -> float:
             "Worksheet must add back the senior deduction inside it (a section 151 "
             "deduction, IRC 1212(b)(2)(B)). Record the allowed amount of all four "
             "schedule_1a parts (tips, overtime, car_loan, senior) as compute_schedule_1a "
-            "returns them, adding up to line 13b.")
+            "returns them, adding up to line 13b to the cent: correct line 13b if it was rounded.")
     return senior
 
 

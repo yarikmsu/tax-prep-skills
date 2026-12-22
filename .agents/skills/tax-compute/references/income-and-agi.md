@@ -286,7 +286,8 @@ on Schedule D line 6 (record it in `schedule_d.part_i_short_term.line_6_prior_ye
 inside line 7's net) and `prior_year.capital_loss_carryforward_long_term` on
 line 14 (`schedule_d.part_ii_long_term.line_14_prior_year_carryover`, inside
 line 15's net). The profile fields are POSITIVE magnitudes; lines 6 and 14 take
-the carryover as a NEGATIVE number, so each enters its net as a subtraction.
+the carryover as a NEGATIVE number, so each enters its net as a subtraction;
+the builder refuses a line that differs from its profile field.
 On EVERY return record both nets, `line_7_net_short_term` and `line_15_net_long_term`,
 0 for a term with no sales and no carryover: the template ships them null, the
 builder refuses a gain or a loss with one missing, and null means not yet

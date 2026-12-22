@@ -1579,7 +1579,11 @@ def _baseline_capital_gains(result: dict) -> 'tuple[float, float, GainsSource]':
         net_st = _num(raw_st or 0, "net_st")
         net_lt = _num(raw_lt or 0, "net_lt")
         combined = _num(sd.get("line_16_combined") or 0, "line_16_combined")
-        if net_st or net_lt or (raw_st is not None and not combined):
+        # The template's blank Schedule D beside a zero line 7 is no activity: the
+        # builder refuses a sale, a carryover or an amount on line 7 with blank nets.
+        blank = (raw_st is None and sd.get("line_16_combined") is None
+                 and not (result.get("form_1040") or {}).get("line_7_capital_gain"))
+        if net_st or net_lt or blank or (raw_st is not None and not combined):
             return net_st, net_lt, "by_term"
         # No detail — fall through to combined
         return 0.0, combined, "line_16"

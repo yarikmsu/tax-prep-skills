@@ -3290,6 +3290,37 @@ def test_a_zero_net_must_be_what_its_part_comes_to(tmp_path, capsys, row, carryo
     assert RB._main(["--workspace", str(ws)]) == code, capsys.readouterr().err
 
 
+@pytest.mark.parametrize("prior, line_6, line_14, named", [
+    # Lines 6 and 14 left at 0: the 3,000 deduction and the rest of 9,000 were
+    # lost, and the 0/0 carryover written told next year nothing was left.
+    ({"capital_loss_carryforward_long_term": 9000}, 0, 0, "line_14_prior_year_carryover is 0.00"),
+    ({"capital_loss_carryforward_short_term": 9000}, 0, -9000, "line_6_prior_year_carryover is 0.00"),
+    ({"capital_loss_carryforward_long_term": 9000}, 0, -900, "line_14_prior_year_carryover is -900.00"),
+    # Either sign, and a whole-dollar line, are the same carryforward.
+    ({"capital_loss_carryforward_long_term": 9000.4}, 0, -9000, None),
+    ({"capital_loss_carryforward_long_term": 9000}, 0, 9000, None),
+    # The combined figure is never split by guess, and beside a split is spent.
+    ({"capital_loss_carryforward": 9000}, 0, -9000, "both split fields"),
+    ({"capital_loss_carryforward": 9000, "capital_loss_carryforward_long_term": 9000}, 0, -9000, None),
+    # A profile that records none says nothing about a line that is there.
+    ({"capital_loss_carryforward_long_term": 0}, 0, -9000, None), ({}, 0, -9000, None),
+])
+def test_the_profile_carryforward_reaches_schedule_d(tmp_path, capsys, prior, line_6, line_14, named):
+    net = -9000 if line_14 else 0
+    ws = _loss_ws(tmp_path, -3000 if net else 0, (0, net))
+    schedule = _template_schedule_d()
+    schedule["part_i_short_term"].update(line_6_prior_year_carryover=line_6, line_7_net_short_term=0)
+    schedule["part_ii_long_term"].update(line_14_prior_year_carryover=line_14, line_15_net_long_term=net)
+    _edit_schedule_d(ws, **schedule)
+    path = ws / "taxpayer_profile.json"
+    profile = json.loads(path.read_text())
+    profile["prior_year"] = {**profile.get("prior_year", {}), **prior}
+    path.write_text(json.dumps(profile))
+    assert RB._main(["--workspace", str(ws)]) == (2 if named else 0)
+    err = capsys.readouterr().err
+    assert named is None or named in err, err
+
+
 def _template_schedule_d():
     template = Path(RB.__file__).parents[1] / "templates" / "result_template.json"
     return json.loads(template.read_text())["schedule_d"]

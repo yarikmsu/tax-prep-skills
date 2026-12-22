@@ -1563,6 +1563,18 @@ def test_a_zero_combined_baseline_is_not_split_by_term(schedule_d, line_7):
     assert "not split by term" in lh.render_markdown(report)
 
 
+@pytest.mark.parametrize("line_7, split", [(0, True), (-2000, False)])
+def test_the_blank_template_schedule_d_is_no_activity(line_7, split):
+    # The template ships blank nets, and the builder leaves them on a return
+    # with no sale. An amount on line 7 beside them came from somewhere else.
+    template = Path(lh.__file__).parents[1] / "templates" / "result_template.json"
+    report = _carryover_build(json.loads(template.read_text())["schedule_d"], line_7)
+    assert ("not split by term" not in lh.render_markdown(report)) is split
+    if split:
+        added = report.effects["carryforward"]["added"]
+        assert added["short_term"] + added["long_term"] == added["total"] == 3250
+
+
 @pytest.mark.parametrize("part", ["part_i_short_term", "part_ii_long_term"])
 def test_schedule_d_with_one_term_is_refused(part):
     schedule_d = _by_term(-10000, 0)
