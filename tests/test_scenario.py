@@ -1946,15 +1946,16 @@ def test_zero_schedule_c_still_requires_reconciled_subtotal():
     assert sc.extract_baseline_inputs(result)["other_income"] == 40000
 
 
-def test_a_null_line_3_is_a_placeholder_only_on_an_untouched_scaffold():
+@pytest.mark.parametrize("placeholder", [None, 0, 0.0])
+def test_an_empty_line_3_is_a_placeholder_only_on_an_untouched_scaffold(placeholder):
     from agents.lib.tie_out import derive_schedule1_other_workpaper
     template = json.loads((Path(sc.__file__).parents[1] / "templates" / "result_template.json").read_text())
     result = {"meta": {"tax_year": 2026, "filing_status": "Single"},
               "form_1040": {"line_1z_total_wages": 90000, "line_8_schedule1_other": 0, "line_11_agi": 90000},
               "schedule_1_other_income": template["schedule_1_other_income"]}
     other = result["schedule_1_other_income"]
-    other["schedule_1_line_3_business_income"] = None
-    # The builder has nothing to derive, so /tax-compute never clears the null.
+    other["schedule_1_line_3_business_income"] = placeholder
+    # The builder has nothing to derive, so /tax-compute never clears it.
     assert derive_schedule1_other_workpaper([], result, {"tax_year": 2026}) is None
     inputs = sc.extract_baseline_inputs(result)
     assert inputs["wages"] == 90000 and inputs["other_income"] == inputs["self_employment_net"] == 0
@@ -1963,10 +1964,29 @@ def test_a_null_line_3_is_a_placeholder_only_on_an_untouched_scaffold():
     other["schedule_1_line_3_business_income"] = 40000
     with pytest.raises(sc.ScenarioError, match="Cannot verify"):
         sc.extract_baseline_inputs(result)
-    other.update(schedule_1_line_3_business_income=None, remaining_income=0, remaining_income_confirmed=True,
+    other.update(schedule_1_line_3_business_income=placeholder, remaining_income=0, remaining_income_confirmed=True,
                  computed_tax_year=2026)
-    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+    with pytest.raises(sc.ScenarioError, match="Cannot verify|no Schedule C"):
         sc.extract_baseline_inputs(result)
+
+
+@pytest.mark.parametrize("line_3", ["absent", None, 0])
+def test_a_business_with_only_line_6_income_is_never_priced_at_zero(line_3):
+    # 40,000 of Schedule C other income and nothing else filled in. Beside an
+    # untouched Schedule 1 sheet it planned as a wage-only return.
+    template = json.loads((Path(sc.__file__).parents[1] / "templates" / "result_template.json").read_text())
+    result = {"meta": {"tax_year": 2026, "filing_status": "Single"},
+              "form_1040": {"line_1z_total_wages": 90000, "line_8_schedule1_other": 0, "line_11_agi": 90000},
+              "schedule_1_other_income": template["schedule_1_other_income"],
+              "schedule_c": {**template["schedule_c"], "line_6_other_income": 40000}}
+    if line_3 != "absent":
+        result["schedule_1_other_income"]["schedule_1_line_3_business_income"] = line_3
+    with pytest.raises(sc.ScenarioError, match="Schedule C"):
+        sc.extract_baseline_inputs(result)
+    # The builder does not skip it either, flag or no flag.
+    from agents.lib.tax_computations.federal.schedule_c import schedule_c_net
+    with pytest.raises(ValueError, match="line 7 must equal"):
+        schedule_c_net(result, {"flags": {}})
 
 
 def test_break_even_business_requires_workpaper_even_without_recorded_net():
@@ -2041,10 +2061,10 @@ def test_schedule_c_refusal_echoes_no_value(field, value):
     assert not any(part in message for part in ("Jane", "4471", "98765", "98,765", "1000000"))
 
 
-def test_a_recorded_line_3_ties_schedule_c_beyond_its_activity_fields():
-    # Line 6 is income has_business_activity does not read: with stale zeros on
-    # lines 7 and 31 and a zero line 3, Schedule 1 reconciles and the $40,000
-    # and its SE tax would drop out. The builder ties before writing line 3.
+def test_a_recorded_line_3_ties_schedule_c_to_its_line_6_income():
+    # With stale zeros on lines 7 and 31 and a zero line 3, Schedule 1
+    # reconciles and the $40,000 of line 6 income and its SE tax would drop
+    # out. The builder ties before writing line 3.
     result = _schedule_c_result(0, {}, 500)
     result["schedule_c"] = {"line_1_gross_receipts": 0, "line_6_other_income": 40000,
                             "line_7_gross_income": 0, "line_28_total_expenses": 0, "line_31_net": 0}

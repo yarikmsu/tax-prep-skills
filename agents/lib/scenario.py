@@ -367,8 +367,8 @@ def extract_baseline_inputs(result: dict) -> dict:
     raw_line_8 = f.get("line_8_schedule1_other")
     other = result.get("schedule_1_other_income")
     # The builder writes Schedule 1 line 3 only from a Schedule C it tied, so
-    # a recorded line 3, zero included, ties here too: has_business_activity
-    # does not read every line the tie does (line 6, for one).
+    # a line 3 it recorded, zero included, ties here too, whatever lines of
+    # Schedule C has_business_activity reads.
     records_business = (isinstance(other, dict) and not schedule1_other_is_scaffold(other)
                         and other.get("schedule_1_line_3_business_income") is not None)
     if records_business and not isinstance(sc, dict):
@@ -382,12 +382,12 @@ def extract_baseline_inputs(result: dict) -> dict:
     # The builder publishes line 3 even for a break-even business. Its flag
     # alone still counts, except on an untouched scaffold: with no business
     # activity the builder leaves that scaffold as it is, line 31 0 or null
-    # and a line 3 of null included.
+    # and a line 3 of null or 0 included.
     flagged = (isinstance(other, dict) and other.get("schedule_c_excluded_from_remaining") is True
                and not schedule1_other_is_scaffold(other))
     if ((isinstance(sc, dict) and has_business_activity(sc))
             or (isinstance(other, dict) and "schedule_1_line_3_business_income" in other
-                and not (other["schedule_1_line_3_business_income"] is None and schedule1_other_is_scaffold(other)))
+                and not (other["schedule_1_line_3_business_income"] in (None, 0) and schedule1_other_is_scaffold(other)))
             or flagged):
         _verify_schedule_c_in_line_8(result, se_net, _known_amount(raw_line_8))
     nonbusiness_income = _num(raw_line_8, "other_income")
