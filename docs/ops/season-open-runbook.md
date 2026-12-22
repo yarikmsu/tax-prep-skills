@@ -39,27 +39,36 @@ the enacting statute; state figures come from the state tax authority.
 | `charitable_non_itemizer` `{amount, joint_amount}` | §170(p) (OBBBA §70424) | **FAIL-CLOSED** on nonzero cash gift; $1,000/$2,000-MFJ |
 | `qbi_minimum` `{income_threshold, amount}` | §70105 | loud-degrade (taxpayer-favorable) — fetch so the floor applies |
 | `retirement_401k.secure_2_0_high_earner_threshold` | IRC §414(v)(7)(A) indexed | **FAIL-CLOSED for every covered year** — X10 removed the annual default; fetch the indexed threshold whenever the TY2026+ catch-up rule is evaluated |
-| `underpayment_rates` (§6621 quarterly) | IRS quarterly interest-rate news releases | see the two-window note below |
+| `underpayment_rates` (§6621 quarterly) | IRS quarterly interest-rate news releases | see the windows note below |
 | CA `underpayment_screen` + `estimated_tax_safe_harbor` | Covered-year FTB5805/540-ES instructions | Required regular-method parameters: current/prior floors and shares, AGI thresholds, weighted installments, effective due/early-filing/end dates. Ordinary `state.CA` pin stays annual. |
 | CA `caleitc` | Covered-year FTB 3514 instructions, Step 1 and Worksheet 1 | `income_limit` is the FIRST federal AGI that fails Step 1 (TY2025: "less than $32,901" gives 32901, not 32900); `investment_income_limit` is the LARGEST investment income still eligible. Confirm Step 1 still tests federal AGI and Worksheet 1 still adds Form 1040 lines 2a, 2b and 3b in full: the filing gate's screen assumes both, for Form 540 and 540NR. |
 | CA `underpayment_rates` (R&TC19521 half-years) | FTB interest/estimate-penalty rate schedule + covered-year FTB5805 instructions | Separate `state.CA.underpayment_rates` source/provenance pin. Only this CA sub-pin enters `multi_period_pins`; calendar year or `YYYY-H1`/`YYYY-H2`, never federal quarters. Fetch through TY+1 penalty end; a missing half-year never carries forward. Empty is safe only when checked regular-method facts prove no priced days. |
 
-### The `underpayment_rates` two-window rule (M3)
+### The `underpayment_rates` windows (M3)
 
-Two consumers need different spans of the §6621 rate timeline:
+Three consumers need different spans of the §6621 rate timeline:
 
 - **`compute_form_2210`** (estimated-tax penalty) accrues Apr 15 of TY through
-  Apr 15 of TY+1.
+  Apr 15 of TY+1. It needs no TY+1 Q2 row: its Q1 rate also covers April 1-15
+  (IRC §6621(b)(2)(B); Form 2210 instructions, Rate Period 4).
 - **`compute_underpayment_interest`** (§6601/§6622 interest on a late-paid
   balance) accrues from the TY+1 Apr-15 due date FORWARD to the pay date. An
   October extension filer needs the TY+1 Q2/Q3/Q4 quarters — beyond the 2210
   window.
+- **`compute_pfic_1291`** (§1291(c)(3) interest) accrues from each prior year's
+  due date to the TY+1 April due date, extension or not. It needs the TY+1 Q2
+  row and every quarter back to the first of those due dates.
+
+Give each quarter start its own row, even where the rate repeats: a missing one
+reads as unknown. A list write replaces the whole timeline and its source, so
+carry over the earlier rows. Never cache the Q1 rate as a Q2 row for Form 2210's
+April days: interest reads the same list.
 
 When extensions are in play, extend the fetch forward through the quarter
 containing the anticipated pay date. Future quarters aren't published at
-season-open; both consumers refuse to guess (2210 degrades; the interest
-estimator reports PARTIAL-through the last cached quarter), so re-fetch as the
-IRS publishes each quarter.
+season-open; no consumer guesses (2210 degrades; the interest estimator reports
+PARTIAL-through the last cached quarter, and the PFIC charge is incomplete), so
+re-fetch as the IRS publishes each quarter.
 
 ### Statutory constants to re-verify annually (NOT in the cache)
 
@@ -182,18 +191,8 @@ gate reads INCOMPLETE on the last two, and each is fetched when it appears:
 
 **2026-12-12 follow-up (Y8).** [Rev. Rul. 2026-25](https://www.irs.gov/pub/irs-drop/rr-26-25.pdf)
 confirms the individual underpayment timeline for all four 2026 quarters
-and 2027 Q1 (page 12). Check the full list against that table when writing
-`federal.underpayment_rates` with `set --year 2026 --applies-to 2027-Q1`.
-A list write replaces the whole timeline and its source, so carry over every
-earlier quarter the cache holds: a PFIC §1291 charge starts at a prior year's
-due date. Keep a dated January entry even if a future year's rate repeats
-the December rate.
-For interest the Q1 rate ends March 31. Fetch Q2 for a PFIC §1291 charge,
-which runs to the April due date even without an extension, and Q2 and later
-quarters as needed for §6601 interest on a late balance. The Form 2210
-penalty needs no Q2 row: its Q1 rate also covers April 1-15 (IRC §6621(b)(2)(B); Form 2210
-instructions, Rate Period 4), and `compute_form_2210` prices it so.
-Never cache the Q1 rate as a Q2 row: interest reads the same list. Check the
+and 2027 Q1 (page 12). Write `federal.underpayment_rates` from that table with
+`set --year 2026 --applies-to 2027-Q1`, by the windows note above. Check the
 [IRS annual currency table](https://www.irs.gov/individuals/international-taxpayers/yearly-average-currency-exchange-rates)
 and the state tables independently as they publish.
 

@@ -1331,11 +1331,11 @@ All shipped: AA44, the last, in #69, #70 and #82.
   the runbook's AA14 section. The freshness gate reads INCOMPLETE on the
   exchange rates and the state figures, so neither can be missed at compute
   time. It does not gate the quarters: since AA58 Form 2210 leaves a penalty
-  uncomputed, with a note, where a quarter it accrues in is missing. The Q1
-  2027 rate covers the TY2026 penalty through April 15, 2027; an extension's
-  interest window reaches the later quarters, and a PFIC §1291 charge the
-  second even without one. Fetch each through `set` as it
-  publishes, the quarters included. Filed by the review that recorded Y2 as
+  uncomputed, with a note, where a later quarter it accrues in is missing. The
+  Q1 2027 rate, published in Rev. Rul. 2026-25, covers the TY2026 penalty
+  through April 15, 2027; an extension's interest window reaches the later
+  quarters, and a PFIC §1291 charge the second even without one. Fetch each
+  through `set` as it publishes. Filed by the review that recorded Y2 as
   shipped.
 
 ---
@@ -1345,7 +1345,7 @@ All shipped: AA44, the last, in #69, #70 and #82.
 | Item | What it waits on |
 |---|---|
 | **Y1** | The owner enabling Discussions. Verified 2026-10-15: public, Discussions off, 0 stars. |
-| **Y8** | The 2027 §6621 quarters, published one quarter at a time; the IRS's 2026 yearly average exchange rates, in January; and the TY2026 state tables, NY's included. |
+| **Y8** | The 2027 §6621 quarters from Q2, published one at a time (Q1 is out: Rev. Rul. 2026-25); the IRS's 2026 yearly average exchange rates, in January; and the TY2026 state tables, NY's included. |
 | **AA48** | The IRS publishing the TY2026 Form 8949 instructions. The entry dates the last check, and the season-open runbook's Form 8949 step repeats it. |
 | **AA83** | Verify the final FTB resident forms and instructions listed in AA83. The 2026 rate schedules alone do not clear the filing gate. |
 | **AA84** | The remaining TY2026 planner inputs and contract review: tax-table ceiling/rows, AMT screening, exemption phaseout and itemized phaseout. The 2026-10-25 live review found brackets, standard deductions and exemption credit amounts on FTB's current Tax News page; the entry records the missing inputs. |
