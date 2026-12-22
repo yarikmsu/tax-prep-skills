@@ -3104,8 +3104,25 @@ def _treasury_source(source: str) -> bool:
         "fiscaldata.treasury.gov", "api.fiscaldata.treasury.gov", "fiscal.treasury.gov"}
 
 
+def _other_year_end_rate(law: dict, path: str, rate) -> float:
+    """A currency Treasury gives no year-end rate for: Form 114 takes another
+    verifiable rate and its source."""
+    if not isinstance(rate, dict) or set(rate) != {"units_per_usd", "source", "no_treasury_rate"}:
+        raise ValueError("Record the other rate, its source and that Treasury has none")
+    units, source = rate["units_per_usd"], rate["source"]
+    if (rate["no_treasury_rate"] is not True or _get_path(law, path) is not None
+            or not _is_number(units) or units <= 0 or not isinstance(source, str) or not source.strip()):
+        raise ValueError("Another rate stands only where Treasury has none, with its source")
+    return units
+
+
 def fbar_values(raw: dict, law: dict, year: int) -> dict:
-    """Convert original currency maxima without rounding the aggregate filing test."""
+    """Convert original currency maxima without rounding the aggregate filing test.
+
+    A null maximum is one that cannot be determined. Form 114 item 15a reports
+    it as unknown, and an aggregate that may be over the threshold is filed.
+    """
+    import math
     from fractions import Fraction
     from agents.lib.tax_computations.federal.applicable_law import _provenance_problem
 
@@ -3114,7 +3131,7 @@ def fbar_values(raw: dict, law: dict, year: int) -> dict:
             or raw.get("inventory_confirmed") is not True):
         raise ValueError("Confirm the covered-year FBAR inventory")
     accounts = raw.get("accounts")
-    if not isinstance(accounts, list) or not accounts:
+    if not isinstance(accounts, list):
         raise ValueError("Supply the original-currency maximum for each account")
     threshold = _get_path(law, "federal.fbar_threshold")
     if (not _is_number(threshold) or threshold <= 0
@@ -3123,15 +3140,21 @@ def fbar_values(raw: dict, law: dict, year: int) -> dict:
     total = Fraction()
     rows = []
     for account in accounts:
-        if not isinstance(account, dict) or set(account) != {"currency", "maximum"}:
+        if not isinstance(account, dict) or set(account) - {"other_rate"} != {"currency", "maximum"}:
             raise ValueError("Each FBAR input needs just currency and maximum")
         code, maximum = account["currency"], account["maximum"]
         if (not isinstance(code, str) or not re.fullmatch("[A-Z]{3}", code)
-                or not _is_number(maximum) or maximum < 0):
+                or maximum is not None and (not _is_number(maximum) or maximum < 0)):
             raise ValueError("Verify the FBAR currency and maximum")
-        units = 1
-        if code != "USD":
-            path = f"federal.fbar_year_end_rates.{code}"
+        if maximum is None:
+            rows.append(dict(currency=code, maximum_unknown=True, maximum_usd=None, form_value_usd=None))
+            continue
+        units, path = 1, f"federal.fbar_year_end_rates.{code}"
+        if "other_rate" in account:
+            if code == "USD":
+                raise ValueError("A dollar account needs no rate")
+            units = _other_year_end_rate(law, path, account["other_rate"])
+        elif code != "USD":
             rate = _get_path(law, path)
             _check_against(path, {}, rate, year=year)
             entry = (law.get("_provenance") or {}).get(path)
@@ -3143,9 +3166,15 @@ def fbar_values(raw: dict, law: dict, year: int) -> dict:
             units = rate["units_per_usd"]
         maximum_usd = Fraction(str(maximum)) / Fraction(str(units))
         total += maximum_usd
-        rows.append(dict(currency=code, units_per_usd=units, maximum_usd=float(round(maximum_usd, 2))))
+        # Form 114 takes each amount rounded UP to the next whole dollar.
+        row = dict(currency=code, units_per_usd=units, maximum_usd=float(round(maximum_usd, 2)),
+                   form_value_usd=math.ceil(maximum_usd))
+        if "other_rate" in account:
+            row["rate_source"] = account["other_rate"]["source"]
+        rows.append(row)
+    unknown = any(row.get("maximum_unknown") for row in rows)
     return dict(tax_year=year, accounts=rows, aggregate_usd=float(round(total, 2)),
-                required=total > Fraction(str(threshold)))
+                aggregate_is_partial=unknown, required=unknown or total > Fraction(str(threshold)))
 
 
 def _fbar_main(workspace: Path, year: int) -> int:
@@ -3155,7 +3184,11 @@ def _fbar_main(workspace: Path, year: int) -> int:
         hold_workspace(workspace, "tax_law_fetcher")
         folder = workspace / "summaries"
         source = folder / "fbar-input.json"
-        if is_reparse_point(folder) or is_reparse_point(source) or not source.is_file():
+        if is_reparse_point(folder):
+            raise ValueError
+        # A refused run must not leave an earlier year's or list's values behind.
+        (folder / "fbar-values.json").unlink(missing_ok=True)
+        if is_reparse_point(source) or not source.is_file():
             raise ValueError
         secure_path(folder)
         secure_path(source)
@@ -3164,8 +3197,7 @@ def _fbar_main(workspace: Path, year: int) -> int:
         with atomic_write(folder / "fbar-values.json") as handle:
             json.dump(result, handle, allow_nan=False)
     except (ValueError, TypeError, OSError, AttributeError, OverflowError, WorkspaceError):
-        print("FBAR blocked. Check the inventory, workspace and dated Treasury rates. "
-              "Discard any earlier workpaper.", file=sys.stderr)
+        print("FBAR blocked. Check the inventory, workspace and dated Treasury rates.", file=sys.stderr)
         return 2
     print("FBAR workpaper written under summaries.")
     return 0

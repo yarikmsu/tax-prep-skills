@@ -273,7 +273,7 @@
     "items": [],
     "total": 0,
     "foreign_accounts_yes": false,
-    "fbar_required": false
+    "fbar_required": null
   },
 
   "dividend_detail": {
@@ -456,7 +456,7 @@
 
   "fbar_fincen_114": {
     "_include_if": "(has_foreign_accounts OR signature_authority_foreign_accounts flag is true) AND aggregate > $10K — signature-authority-only accounts count toward the aggregate and go on Part IV (31 CFR 1010.350)",
-    "required": false,
+    "required": null,
     "due_date": null,
     "filed_separately": true,
     "note": "Filed electronically at BSA E-Filing, not with tax return",

@@ -507,6 +507,12 @@ def test_checklist_refund_direct_deposit():
     assert "1040-V" not in lines
 
 
+def test_the_template_leaves_the_fbar_decision_open():
+    template = json.loads((Path(FP.__file__).parents[1] / "templates" / "result_template.json").read_text())
+    assert template["fbar_fincen_114"]["required"] is None and template["interest_detail"]["fbar_required"] is None
+    assert not FP._fbar_required(template)
+
+
 def test_fbar_three_way_gating():
     """Review P1: absence of the fbar section is NOT an all-clear."""
     # Section present -> files-separately line.
@@ -518,6 +524,18 @@ def test_fbar_three_way_gating():
     lines2 = "\n".join(FP.attachment_checklist(r2))
     assert "PENDING" in lines2 and "/tax-fbar" in lines2
     assert "No foreign-account signals" not in lines2
+    # /tax-fbar's yes alone, with no account rows and no flag beside the interest.
+    r3 = _result(fbar_fincen_114={"required": True})
+    lines3 = "\n".join(FP.attachment_checklist(r3))
+    assert "NOT part of this package" in lines3 and "No foreign-account signals" not in lines3
+    assert any(item["sequence"] == "08" for item in FP.assembly_order(r3))
+    # A false may be an older template's own, so it says nothing either way.
+    r5 = _result(fbar_fincen_114={"required": False}, interest_detail={"fbar_required": False})
+    assert "No foreign-account signals" in "\n".join(FP.attachment_checklist(r5))
+    assert not any(item["sequence"] == "08" for item in FP.assembly_order(r5))
+    # An open decision beside a foreign account is pending, not a no.
+    r4 = _result(fbar_fincen_114={"required": None}, interest_detail={"foreign_accounts_yes": True})
+    assert "PENDING" in "\n".join(FP.attachment_checklist(r4))
     # Truly no signals -> neutral wording, no categorical negative.
     lines3 = "\n".join(FP.attachment_checklist(_result()))
     assert "No foreign-account signals" in lines3

@@ -3378,6 +3378,54 @@ def test_fbar_rate_has_a_single_dated_source(tmp_path, change):
         _set(tmp_path, _FBAR_PATH, _FBAR_RATE, source=_TREASURY, year=2025, now=datetime(2025, 10, 1))
 
 
+def _fbar_case(tmp_path, *accounts):
+    from agents.lib.tax_law_fetcher import fbar_values
+
+    _fresh_cache(tmp_path, 2025)
+    _set(tmp_path, "federal.fbar_threshold", 10000, year=2025)
+    _set(tmp_path, _FBAR_PATH, _FBAR_RATE, source=_TREASURY, year=2025)
+    return fbar_values(dict(tax_year=2025, inventory_confirmed=True, accounts=list(accounts)),
+                       _read(tmp_path, 2025), 2025)
+
+
+def test_form_114_takes_each_maximum_rounded_up(tmp_path):
+    # The instructions' own example: $15,265.25 is recorded as $15,266.
+    report = _fbar_case(tmp_path, dict(currency="USD", maximum=15265.25), dict(currency="USD", maximum=700),
+                        dict(currency="EUR", maximum=.002))
+    assert [row["form_value_usd"] for row in report["accounts"]] == [15266, 700, 1]
+    assert report["aggregate_usd"] == 15965.25
+
+
+@pytest.mark.parametrize("accounts, required, partial", [
+    ([], False, False),
+    # Item 15a: an aggregate that cannot be determined may be over the threshold.
+    ([dict(currency="JPY", maximum=None)], True, True),
+    ([dict(currency="JPY", maximum=None), dict(currency="USD", maximum=5)], True, True),
+    ([dict(currency="USD", maximum=5)], False, False)])
+def test_fbar_decides_an_empty_or_unknown_inventory(tmp_path, accounts, required, partial):
+    report = _fbar_case(tmp_path, *accounts)
+    assert (report["required"], report["aggregate_is_partial"]) == (required, partial)
+    assert [row.get("maximum_unknown", False) for row in report["accounts"]] == [
+        account["maximum"] is None for account in accounts]
+
+
+_OTHER_RATE = dict(units_per_usd=4, source="Central bank, 2025-12-31", no_treasury_rate=True)
+
+
+def test_fbar_takes_another_source_only_where_treasury_has_none(tmp_path):
+    (row,) = _fbar_case(tmp_path, dict(currency="XYZ", maximum=10, other_rate=_OTHER_RATE))["accounts"]
+    assert (row["maximum_usd"], row["form_value_usd"], row["rate_source"]) == (2.5, 3, _OTHER_RATE["source"])
+
+
+@pytest.mark.parametrize("code, change", [
+    ("EUR", {}), ("USD", {}), ("XYZ", dict(no_treasury_rate=1)), ("XYZ", dict(source=" ")), ("XYZ", dict(source=None)),
+    ("XYZ", dict(units_per_usd=0)), ("XYZ", dict(units_per_usd=True)), ("XYZ", dict(units_per_usd=float("nan"))),
+    ("XYZ", dict(note="x"))])
+def test_an_unproven_other_rate_refuses(tmp_path, code, change):
+    with pytest.raises(ValueError):
+        _fbar_case(tmp_path, dict(currency=code, maximum=10, other_rate=_OTHER_RATE | change))
+
+
 def test_fbar_cli_writes_only_a_private_workpaper(tmp_path):
     import subprocess
     from agents.lib.secure_fs import secure_path, write_secure
@@ -3402,6 +3450,7 @@ def test_fbar_cli_writes_only_a_private_workpaper(tmp_path):
     raw["inventory_confirmed"] = False
     write_secure(source, json.dumps(raw))
     assert subprocess.run(args, capture_output=True).returncode == 2
+    assert not output.exists()  # an earlier run's values answer nothing now
 
 
 def test_fbar_even_usd_only_requires_verified_threshold(tmp_path):

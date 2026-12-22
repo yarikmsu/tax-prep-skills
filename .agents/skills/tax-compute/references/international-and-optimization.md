@@ -16,8 +16,9 @@ that produces the opportunities table.
 - Follow `/tax-fbar` through Step 3, including signature authority and the
   confirmed inventory. Use `sh agents/lib/run.sh agents/lib/tax_law_fetcher.py fbar {year}`
   with December 31 Treasury rates. Copy its `required` verdict into
-  `fbar_fincen_114.required`. Never use the income-tax annual average or
-  decide from rounded amounts. A failed conversion leaves the decision open.
+  `fbar_fincen_114.required` and `interest_detail.fbar_required`. Never use the
+  income-tax annual average or decide from rounded amounts. After a failed
+  conversion leave both null: the decision is open, not a no.
 
 **Form 8938 check:**
 Use `check_form_8938_required()` from `agents/lib/tax_computations/`:

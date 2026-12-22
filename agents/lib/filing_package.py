@@ -289,12 +289,12 @@ def _derived_schedules(result: dict, *, tax_law: dict | None = None) -> list:
                     None))
     # Schedule B: >$1,500 interest or dividends, or Part III (foreign
     # accounts — mandatory for exactly this toolkit's FBAR audience).
-    interest = result.get("interest_detail") or {}
+    interest = _section_data(result, "interest_detail")
     if (_field_num(f1040, "line_2b_taxable_interest", "line_2b") > 1500
             or _field_num(f1040, "line_3b_ordinary_dividends",
                           "line_3b") > 1500
             or interest.get("foreign_accounts_yes") is True
-            or interest.get("fbar_required") is True
+            or _fbar_required(result)
             or _section_present(result, "fbar_fincen_114")
             or _section_present(result, "form_8938_fatca")):
         out.append(("Schedule B (Interest and Ordinary Dividends — incl. "
@@ -710,9 +710,10 @@ def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[lis
     # return; FBAR nonfiling penalties start ~$10K/violation).
     interest = result.get("interest_detail") or {}
     foreign_signals = (interest.get("foreign_accounts_yes") is True
-                       or interest.get("fbar_required") is True
+                       or _fbar_required(result)
                        or _section_present(result, "form_8938_fatca"))
-    if _section_present(result, "fbar_fincen_114"):
+    if (_section_present(result, "fbar_fincen_114")
+            or _section_data(result, "fbar_fincen_114").get("required") is True):
         filing_steps(
             "FBAR (FinCEN 114) is NOT part of this package — it files "
             "separately on the BSA e-filing system (see /tax-fbar).")
@@ -856,6 +857,13 @@ def _transfer_rows(order: list[dict]) -> list[tuple[str, str]]:
     return rows
 
 
+def _fbar_required(result: dict) -> bool:
+    """/tax-fbar's verdict, or the flag an older return keeps beside the interest.
+    Only a yes says anything: older templates shipped both as false."""
+    return (_section_data(result, "fbar_fincen_114").get("required") is True
+            or _section_data(result, "interest_detail").get("fbar_required") is True)
+
+
 def _section_data(result: dict, dotted_key: str) -> dict:
     """Resolve assembly entries that name a workpaper within a dict or list."""
     node = result
@@ -915,7 +923,7 @@ def _derived_page_values(entry: dict, result: dict, year: int | None) -> dict:
             "line_5_part_ii_ordinary_dividends_by_payer": dividends.get("items"),
             "line_6_ordinary_dividends_to_form_1040_line_3b": form.get("line_3b_ordinary_dividends"),
             "part_iii_foreign_accounts": interest.get("foreign_accounts_yes"),
-            "fbar_required": interest.get("fbar_required"),
+            "fbar_required": _fbar_required(result) or interest.get("fbar_required"),
         }
     if sequence == "17" and entry["key"] is None:
         return {"line_12_self_employment_tax": _section_data(result, "schedule_c").get("se_tax")}

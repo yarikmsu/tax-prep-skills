@@ -71,10 +71,10 @@ FBAR values depend on exchange rates from `tax_law_{year}.json`. Verify data is 
    ```
 
    Never substitute the annual average in `exchange_rates`. If live web access is unavailable or cached-only, STOP and ask the user to paste the year-end row and Treasury URL.
-   Stop if the
-   row is unpublished, ambiguous or missing. [IRS Publication 5569, page 5](https://www.irs.gov/pub/irs-pdf/p5569.pdf)
-   permits another verifiable source where Treasury provides no rate.
-   That case needs a separate manual conversion and source disclosure.
+   Stop if the row is unpublished or ambiguous. Where Treasury lists no rate
+   for the currency at all, [IRS Publication 5569, page 5](https://www.irs.gov/pub/irs-pdf/p5569.pdf)
+   permits another verifiable year-end rate with its source: add
+   `other_rate` to that account's row in Step 3, and disclose the source.
 
 ### 1. Check FBAR Requirement
 
@@ -205,8 +205,11 @@ For transit accounts (money passes through briefly): use the conservative maximu
 
 Create `summaries/fbar-input.json` with integer `tax_year`, a reviewed
 `inventory_confirmed: true` after Steps 1.5–1.6, and `accounts` in inventory
-order. Each row has only `currency` (uppercase ISO code) and `maximum`
-(nonnegative original-currency amount). Include USD accounts. Secure the
+order, `[]` when the confirmed inventory is empty. Each row has `currency`
+(uppercase ISO code) and `maximum` (original-currency amount, 0 for a negative
+one, or `null` when it cannot be determined). Only for a currency Treasury has
+no rate for, add `other_rate` with `units_per_usd`, `source` and
+`no_treasury_rate: true`. Include USD accounts. Secure the
 directory on creation and the input immediately on write. Run:
 
 ```bash
@@ -214,10 +217,13 @@ sh agents/lib/run.sh -m agents.lib.secure_fs summaries summaries/fbar-input.json
 sh agents/lib/run.sh agents/lib/tax_law_fetcher.py fbar {year}
 ```
 
-On any failure stop and disregard older outputs. On success read
-`summaries/fbar-values.json` locally. Use each `maximum_usd` by position,
-`aggregate_usd` and the unrounded threshold test `required`. Rerun after any
-correction. Never print the inventory or balances to the terminal.
+On any failure stop: the run has removed the earlier output, and the decision
+stays open. On success read `summaries/fbar-values.json` locally. By position,
+`form_value_usd` is Form 114 item 15, each maximum rounded UP to a whole dollar,
+and `maximum_unknown` is item 15a, "amount unknown". `required` tests the
+unrounded `aggregate_usd`; it is true with any unknown maximum, because the
+aggregate may be over the threshold (then `aggregate_is_partial` is true). Rerun
+after any correction. Never print the inventory or balances to the terminal.
 
 ### 3.5. Value Reconciliation
 
@@ -315,9 +321,9 @@ Create `FBAR_{year}_Preparation.md`:
 - **Account number:** {number}
 - **Account type:** {type}
 - **Currency:** {currency}
-- **Maximum value:** {amount in original currency} = ${USD amount}
+- **Maximum value (item 15):** {amount in original currency} = ${form_value_usd}, or "amount unknown" (item 15a)
 - **Year-end value:** {amount}
-- **Exchange rate used:** {rate} (Treasury, December 31, {year}, currency units per USD)
+- **Exchange rate used:** {rate} ({Treasury, or the other source}, December 31, {year}, currency units per USD)
 - **Income earned:** ${amount} ({interest/dividends/gains})
 
 ### Account 2: ...
@@ -347,6 +353,8 @@ sh agents/lib/run.sh -m agents.lib.secure_fs FBAR_{year}_Preparation.md
 ### 6. Update result.json
 
 Ensure `fbar_fincen_114` and `form_8938_fatca` sections in result.json are accurate.
+Write the Step 3 verdict to `fbar_fincen_114.required` and `interest_detail.fbar_required`;
+leave both null while it is open.
 Immediately after writing it, run:
 ```bash
 sh agents/lib/run.sh -m agents.lib.secure_fs result.json
