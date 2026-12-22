@@ -314,6 +314,7 @@ def filing_issues(result: dict, profile: dict, law: dict, *, now: datetime | Non
     floor = cache._get_path(law, "federal.tax_table.worksheet_min_income")
     if ceiling is not None and floor is not None and ceiling != floor:
         issues.append("Tax Table ceiling disagrees with the first Tax Computation Worksheet row.")
+
     fatca = result.get("form_8938_fatca")
     if isinstance(fatca, dict) and fatca.get("accounts"):
         from .international import filing_8938_screen

@@ -312,12 +312,13 @@ def filing_8938_screen(section: dict, status: str, law: dict, profile: dict | No
         residence, test = flags.get("lives_abroad"), flags.get("form_8938_abroad_test")
         if _normalize_filing_status(profile.get("filing_status")) != _normalize_filing_status(status):
             raise ValueError("Reconcile Form 8938 filing status with the profile.")
-        # One qualifying spouse puts a joint return on the higher row (Treas. Reg.
-        # §1.6038D-2(a)(4)), so there the test may be met while the filer lives here.
-        joint = _normalize_filing_status(status) == "MFJ"
+        # `lives_abroad` answers for either spouse of a joint return: one who qualifies
+        # puts it on the higher row (Treas. Reg. §1.6038D-2(a)(4)), and Form 2555
+        # is screened from the same flag.
         if (type(residence) is not bool or (test is not abroad if residence or test is not None else abroad)
-                or (abroad and not residence and not joint)):
-            raise ValueError("Resolve the Form 8938 residence test against the profile.")
+                or (abroad and not residence)):
+            raise ValueError("Resolve the Form 8938 residence test against the profile. On a joint return "
+                             "flags.lives_abroad is true when either spouse lives abroad.")
     federal = law.get("federal")
     thresholds = federal.get("form_8938_thresholds") if isinstance(federal, dict) else None
     if not isinstance(thresholds, dict):

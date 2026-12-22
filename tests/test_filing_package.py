@@ -191,9 +191,10 @@ def test_a_draft_renders_before_the_form_8938_screen_is_settled(change, law):
     ("Single", False, None, False, True), ("Single", True, True, True, True), ("Single", True, False, False, True),
     ("Single", True, None, False, False), ("Single", True, False, True, False), ("Single", False, True, True, False),
     ("Single", False, None, True, False), ("Single", None, None, False, False),
-    # Treas. Reg. §1.6038D-2(a)(4): a qualified individual and a spouse who file
-    # jointly. The filer lives here and the spouse qualifies.
-    ("MFJ", False, True, True, True), ("MFJ", False, True, False, False), ("MFJ", False, None, True, False),
+    # Treas. Reg. §1.6038D-2(a)(4): one qualifying spouse is enough on a joint
+    # return, and the profile's answer covers both, so Form 2555 is screened too.
+    ("MFJ", True, True, True, True), ("MFJ", False, True, True, False),
+    ("MFJ", False, True, False, False), ("MFJ", False, None, True, False),
     ("MFS", False, True, True, False)])
 def test_the_form_8938_residence_agrees_with_the_profile(status, residence, test, abroad, settled):
     from agents.lib.tax_computations.federal.international import filing_8938_screen
