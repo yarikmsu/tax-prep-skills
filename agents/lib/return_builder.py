@@ -1164,15 +1164,17 @@ def _check_opening_capital_loss(result: dict, profile: "dict | None") -> None:
     recorded = False
     for (part, _), term, line in zip(_SCHEDULE_D_NETS, ("short_term", "long_term"),
                                      ("line_6_prior_year_carryover", "line_14_prior_year_carryover")):
-        opening = abs(_maybe_num(prior.get(f"capital_loss_carryforward_{term}")) or 0.0)
+        field = f"capital_loss_carryforward_{term}"
+        opening = abs(_num(0 if prior.get(field) is None else prior[field], f"prior_year.{field}"))
         recorded = recorded or opening > 0
         entered = _maybe_num(_section(_section(result, "schedule_d"), part).get(line)) or 0.0
-        if opening and abs(abs(entered) - opening) >= 1:  # a whole-dollar line may drop cents
+        if opening and abs(entered + opening) >= 1:  # a whole-dollar line may drop cents
             raise Blocked(
                 f"The profile's prior_year.capital_loss_carryforward_{term} is {opening:,.2f}, and "
                 f"schedule_d.{part}.{line} is {entered:,.2f}. Enter the carryforward there as a negative number, "
                 "inside that part's net, or correct the profile.")
-    if not recorded and _maybe_num(prior.get("capital_loss_carryforward")):
+    combined = prior.get("capital_loss_carryforward")
+    if not recorded and _num(0 if combined is None else combined, "prior_year.capital_loss_carryforward"):
         raise Blocked(
             "The profile holds only the combined prior_year.capital_loss_carryforward. Take the split from the prior "
             "return's Capital Loss Carryover Worksheet (lines 8 and 13) and record both split fields.")
@@ -1436,7 +1438,15 @@ def _loss_update(result: dict, derived: dict) -> dict:
     for part, line in _SCHEDULE_D_NETS:
         # A whole-dollar net may leave cents; a line the template lacks (4 or 5)
         # is part of a net, but does not bring one to exactly 0.
-        total = _part_total(schedule[part])
+        total, net = _part_total(schedule[part]), _maybe_num(schedule[part][line]) or 0.0
+        carryover = sum(abs(_maybe_num(value) or 0.0) for key, value in schedule[part].items()
+                        if key.endswith("prior_year_carryover"))
+        # Off by the carryover itself, or by twice it: left out, or its sign turned.
+        # Any other difference in a net but 0 may be line 4, 5, 11 or 12's.
+        if net and carryover >= 1 and min(abs(net - total - times * carryover) for times in (1, 2)) < 1:
+            raise Blocked(
+                f"schedule_d.{part}.{line} is {net:,.2f}, and that part's own lines come to {total:,.2f} with the "
+                f"prior-year carryover of {carryover:,.2f} subtracted. Take the carryover off that net.")
         if not _maybe_num(schedule[part][line]) and abs(total) >= 1:
             raise Blocked(
                 f"schedule_d.{part}.{line} is 0, but that part's own sales, distributions and prior-year carryover "

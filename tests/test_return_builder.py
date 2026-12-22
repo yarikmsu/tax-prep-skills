@@ -3296,9 +3296,11 @@ def test_a_zero_net_must_be_what_its_part_comes_to(tmp_path, capsys, row, carryo
     ({"capital_loss_carryforward_long_term": 9000}, 0, 0, "line_14_prior_year_carryover is 0.00"),
     ({"capital_loss_carryforward_short_term": 9000}, 0, -9000, "line_6_prior_year_carryover is 0.00"),
     ({"capital_loss_carryforward_long_term": 9000}, 0, -900, "line_14_prior_year_carryover is -900.00"),
-    # Either sign, and a whole-dollar line, are the same carryforward.
-    ({"capital_loss_carryforward_long_term": 9000.4}, 0, -9000, None),
-    ({"capital_loss_carryforward_long_term": 9000}, 0, 9000, None),
+    ({"capital_loss_carryforward_long_term": 9000}, 0, 9000, "line_14_prior_year_carryover is 9,000.00"),
+    ({"capital_loss_carryforward_long_term": "9000"}, 0, 0, "capital_loss_carryforward_long_term"),
+    ({"capital_loss_carryforward": "9000"}, 0, 0, "capital_loss_carryforward"),
+    ({"capital_loss_carryforward_long_term": 9000.4}, 0, -9000, None),  # a whole-dollar line
+    ({"capital_loss_carryforward_long_term": None, "capital_loss_carryforward": None}, 0, 0, None),
     # The combined figure is never split by guess, and beside a split is spent.
     ({"capital_loss_carryforward": 9000}, 0, -9000, "both split fields"),
     ({"capital_loss_carryforward": 9000, "capital_loss_carryforward_long_term": 9000}, 0, -9000, None),
@@ -3316,9 +3318,28 @@ def test_the_profile_carryforward_reaches_schedule_d(tmp_path, capsys, prior, li
     profile = json.loads(path.read_text())
     profile["prior_year"] = {**profile.get("prior_year", {}), **prior}
     path.write_text(json.dumps(profile))
-    assert RB._main(["--workspace", str(ws)]) == (2 if named else 0)
+    unreadable = "9000" in prior.values()
+    assert RB._main(["--workspace", str(ws)]) == (1 if unreadable else 2 if named else 0)
     err = capsys.readouterr().err
     assert named is None or named in err, err
+
+
+@pytest.mark.parametrize("carryover, net, line_7, code", [
+    # A 10,000 gain less 9,000. Left out of the net it taxed 9,000 more, and
+    # added to it 18,000 more; both wrote a 0/0 carryover.
+    (-9000, 1000, 1000, 0), (-9000, 10000, 10000, 2), (-9000, 19000, 19000, 2), (0, 10000, 10000, 0),
+    # 500 from a partnership is on line 12, where this part may hold no row.
+    (-9000, 1500, 1500, 0)])
+def test_a_net_that_leaves_out_its_carryover_refuses(tmp_path, capsys, carryover, net, line_7, code):
+    ws = _loss_ws(tmp_path, line_7, (0, net))
+    schedule = _template_schedule_d()
+    schedule["part_i_short_term"]["line_7_net_short_term"] = 0
+    long = schedule["part_ii_long_term"]
+    long["line_8a_1099b_box_d"].update(proceeds=12000, cost=2000, gain=10000)
+    long.update(line_14_prior_year_carryover=carryover, line_15_net_long_term=net)
+    _edit_schedule_d(ws, **schedule)
+    assert RB._main(["--workspace", str(ws)]) == code, capsys.readouterr().err
+    assert code == 0 or "Take the carryover off that net" in capsys.readouterr().err
 
 
 def _template_schedule_d():
