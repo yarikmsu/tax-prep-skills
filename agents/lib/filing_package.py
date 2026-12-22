@@ -25,6 +25,7 @@ from agents.lib.rollover import (  # noqa: E402
 from agents.lib import pdf_render, receipt  # noqa: E402
 from agents.lib.tax_computations._shared import _normalize_filing_status  # noqa: E402
 from agents.lib.tax_computations.federal.international import (  # noqa: E402
+    check_form_8938_required,
     filing_8938_screen,
 )
 from agents.lib.tax_computations.federal.payments import reviewed_balance_due  # noqa: E402
@@ -344,7 +345,16 @@ def _form_8938(result: dict, tax_law: dict | None) -> dict | None:
         raise FilingPackageError("Form 8938 counts a spouse's and a joint asset by filing status; "
                                  "record meta.filing_status.") from None
     try:
-        screen = filing_8938_screen(fatca, status, tax_law or {})
+        if type(fatca.get("lives_abroad")) is bool and _section_data(tax_law or {}, "federal.form_8938_thresholds"):
+            screen = filing_8938_screen(fatca, status, tax_law or {})
+        else:
+            # Only a draft gets here: the filing checks refuse a return with no
+            # residence answer or no cached thresholds, and name them on page 1.
+            # No filer of a status has a higher threshold than abroad.
+            screen = check_form_8938_required(accounts, status, lives_abroad=True)
+            if screen["required"] and not required:
+                raise ValueError("form_8938_fatca.required is false, but its accounts exceed every Form 8938 "
+                                 "threshold for this filing status. Re-run check_form_8938_required.")
     except ValueError as exc:
         raise FilingPackageError(str(exc)) from None
     if not required:

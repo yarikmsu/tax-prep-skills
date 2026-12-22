@@ -28,6 +28,10 @@ Use `check_form_8938_required()` from `agents/lib/tax_computations/`:
   `source`, the document the values come from. Resolve any missing or unknown
   one before running the screen, which refuses it, and retain the rows if the
   form is required.
+- Set `form_8938_fatca.lives_abroad` to `flags.form_8938_abroad_test`, or to
+  false when that is null and nobody on the return lives abroad (ask if it is
+  null and someone does). Pass it as `lives_abroad`, with the cache's
+  `federal.form_8938_thresholds`; the filing package refuses a null.
 - Write the screen's `required` result, `true` or `false`, to
   `form_8938_fatca.required`. The filing package lists Form 8938 from it and
   refuses any other value.

@@ -161,8 +161,7 @@ def test_form_8938_domestic_verdict_uses_the_filing_cache(status):
     for render in (FP.assembly_order, FP.attachment_checklist, FP.render_markdown):
         with pytest.raises(FP.FilingPackageError, match="applicable Form 8938"):
             render(result, tax_law=_FATCA_LAW)
-        with pytest.raises(FP.FilingPackageError, match="Fetch the covered-year"):
-            render(result)
+        render(result)  # a draft: 120,000 is under every abroad row
         # Synthetic boundary distinct from both the statutory and foreign rows.
         key = "mfj_us" if status == "MFJ" else "single_us"
         row = dict(year_end=120000, any_time=130000)
@@ -171,6 +170,40 @@ def test_form_8938_domestic_verdict_uses_the_filing_cache(status):
         row["year_end"] = float("nan")
         with pytest.raises(FP.FilingPackageError, match="positive finite"):
             render(result, tax_law=law)
+
+
+@pytest.mark.parametrize("change, law", [({}, None), ({}, {"federal": {}}), ({"lives_abroad": None}, _FATCA_LAW)])
+def test_a_draft_renders_before_the_form_8938_screen_is_settled(change, law):
+    # No cache, or an older result with no residence answer: receipt.verify
+    # refuses the final package, and the draft still lists what is recorded.
+    listed = _fatca("Single", required=True, accounts=[_asset(40000, 40000)])
+    listed["form_8938_fatca"].update(change)
+    assert any(e["key"] == "form_8938_fatca" for e in FP.assembly_order(listed, tax_law=law))
+    quiet = _fatca("Single", required=False, accounts=[_asset(200000, 300000)])
+    quiet["form_8938_fatca"].update(change)
+    assert all(e["key"] != "form_8938_fatca" for e in FP.assembly_order(quiet, tax_law=law))
+    quiet["form_8938_fatca"]["accounts"] = [_asset(200000.01, 300000)]
+    with pytest.raises(FP.FilingPackageError, match="exceed every Form 8938 threshold"):
+        FP.assembly_order(quiet, tax_law=law)
+
+
+@pytest.mark.parametrize("status, residence, test, abroad, settled", [
+    ("Single", False, None, False, True), ("Single", True, True, True, True), ("Single", True, False, False, True),
+    ("Single", True, None, False, False), ("Single", True, False, True, False), ("Single", False, True, True, False),
+    ("Single", False, None, True, False), ("Single", None, None, False, False),
+    # Treas. Reg. §1.6038D-2(a)(4): a qualified individual and a spouse who file
+    # jointly. The filer lives here and the spouse qualifies.
+    ("MFJ", False, True, True, True), ("MFJ", False, True, False, False), ("MFJ", False, None, True, False),
+    ("MFS", False, True, True, False)])
+def test_the_form_8938_residence_agrees_with_the_profile(status, residence, test, abroad, settled):
+    from agents.lib.tax_computations.federal.international import filing_8938_screen
+    section = {"required": True, "lives_abroad": abroad, "accounts": [_asset(1, 1)]}
+    profile = {"filing_status": status, "flags": {"lives_abroad": residence, "form_8938_abroad_test": test}}
+    if settled:
+        assert filing_8938_screen(section, status, _FATCA_LAW, profile)["lives_abroad"] is abroad
+    else:
+        with pytest.raises(ValueError, match="residence test"):
+            filing_8938_screen(section, status, _FATCA_LAW, profile)
 
 
 def test_form_8938_abroad_verdict_requires_profile_and_live_source(tmp_path):
