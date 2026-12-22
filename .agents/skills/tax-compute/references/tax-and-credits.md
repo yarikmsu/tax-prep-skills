@@ -1002,7 +1002,9 @@ For the legacy no-payment call, act on the result as follows:
   line 38 and let the IRS bill the penalty. Never guess a rate.
   An unchanged rate still needs its own quarter entry; neither an earlier nor
   a later cached rate covers a missing quarter. Debts paid before a missing
-  quarter do not require that future rate.
+  quarter do not require that future rate. The quarter beginning April 1 after
+  the tax year is never needed: the January quarter's rate also prices April
+  1-15 (IRC §6621(b)(2)(B); Form 2210 instructions, Rate Period 4).
 - Surface the Schedule AI note when income was concentrated late in the year
   (RSU vest, year-end sale) — the annualized method usually reduces the
   penalty but is manual.

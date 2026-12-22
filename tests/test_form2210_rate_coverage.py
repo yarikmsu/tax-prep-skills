@@ -18,19 +18,37 @@ def compute(schedule, payments=None, withholding=8000):
                              estimated_payments=payments, underpayment_rates=schedule)
 
 
-def test_january_tail_never_prices_the_unpublished_april_quarter(monkeypatch):
+def test_january_tail_never_prices_an_unpublished_quarter(monkeypatch):
     from agents.lib.tax_computations.federal import penalties
     def forbidden(*args, **kwargs):
         pytest.fail('A missing quarter must be detected before any priced total')
     monkeypatch.setattr(penalties, '_f2210_accrue', forbidden)
-    result = compute(rates()[:-1])
+    result = compute(rates()[:-2])
     assert result['penalty'] is None and result['penalty_computed'] is False
     assert result['no_penalty'] is False
     assert [row['underpayment'] for row in result['quarters']] == [500, 1000, 1500, 2000]
-    assert any('2026-04-01' in note and 'IRS bill' in note for note in result['notes'])
+    assert any('2026-01-01' in note and 'IRS bill' in note for note in result['notes'])
 
 
-@pytest.mark.parametrize('missing', [1, 2, 3, 4])
+@pytest.mark.parametrize('april', [[], [{'effective_from': '2026-04-01', 'annual_rate': .04}],
+                                   [{'effective_from': '2026-04-01', 'annual_rate': .09},
+                                    {'effective_from': '2026-07-01', 'annual_rate': .09}]])
+def test_the_january_rate_prices_april_1_to_15(april):
+    # Section 6621(b)(2)(B): March's rate also applies to the first 15 days of
+    # April for the section 6654 penalty, so Form 2210's Rate Period 4 is
+    # January 1 to April 15 at one rate. An April row, lower, higher or not
+    # yet published, changes nothing. Interest reads the same list and does
+    # move on April 1.
+    result = compute([*rates()[:4], *april])
+    expected = (500*.08*62 + 1000*(.08*15+.07*76) + 1500*(.07*16+.06*92+.05*14) + 2000*.05*90)/365
+    assert result['penalty_computed'] is True and result['penalty'] == round(expected, 2)
+    if april:
+        interest = compute_underpayment_interest(10000, '2026-04-15', '2026-05-15',
+                                                 underpayment_rates=[*rates()[:4], *april])
+        assert interest == compute_underpayment_interest(10000, '2026-04-15', '2026-05-15', underpayment_rates=april)
+
+
+@pytest.mark.parametrize('missing', [1, 2, 3])
 def test_a_later_rate_does_not_bridge_a_missing_accruing_quarter(missing):
     schedule = rates()
     gap = schedule.pop(missing)['effective_from']
@@ -44,9 +62,9 @@ def test_complete_falling_rate_schedule_prices_only_known_rates():
     # Q1 balance500 accrues Apr15–Jun16=62d; balance1000 Jun16–Sep15=91d;
     # 1500 Sep15–Jan15=122d; 2000 Jan15–Apr15=90d, split at calendar quarters.
     # 500*(.08*62)/365 +1000*(.08*15+.07*76)/365
-    # +1500*(.07*16+.06*92+.05*14)/365 +2000*(.05*76+.04*14)/365.
+    # +1500*(.07*16+.06*92+.05*14)/365 +2000*.05*90/365.
     expected = (500*.08*62 + 1000*(.08*15+.07*76)
-                + 1500*(.07*16+.06*92+.05*14) + 2000*(.05*76+.04*14))/365
+                + 1500*(.07*16+.06*92+.05*14) + 2000*.05*90)/365
     assert result['penalty_computed'] is True
     assert result['penalty'] == round(expected, 2)
 
@@ -76,7 +94,7 @@ def test_missing_quarters_with_no_debt_do_not_block_later_known_accrual():
     # then accrues Jan15–Apr15. July/October2025 have no unpaid balance.
     schedule = [rates()[0], *rates()[3:]]
     result = compute(schedule, [{'date': '2025-06-01', 'amount': 1500}])
-    expected = (500*.08*47 + 500*(.05*76+.04*14))/365
+    expected = (500*.08*47 + 500*.05*90)/365
     assert result['penalty_computed'] is True
     assert result['penalty'] == round(expected, 2)
 
