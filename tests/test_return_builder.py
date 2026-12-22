@@ -3164,6 +3164,8 @@ def test_an_unreadable_senior_deduction_refuses_the_carryover(tmp_path, capsys, 
     (0, {}, 2), (0, {"tips": 0, "overtime": 0, "car_loan": 0}, 2),
     (0, {"tips": 5999.99}, 2), (6000, {"tips": 1}, 2), (6001, {"tips": -1}, 2),
     (0, {"overtime": None}, 2), (0, {"car_loan": "6000"}, 2),
+    # A part nobody can read refuses even where the others make line 13b.
+    (6000, {"overtime": None}, 2), (6000, {"car_loan": "0"}, 2), (6001, {"tips": -1, "car_loan": None}, 2),
     (0, {"overtime": 6000}, 0), (0, {"car_loan": 6000}, 0),
     (1000.1, {"tips": 2000.2, "overtime": 2999.7}, 0)])
 def test_the_senior_add_back_needs_the_four_parts_to_make_line_13b(tmp_path, capsys, senior, others, exit_code):
