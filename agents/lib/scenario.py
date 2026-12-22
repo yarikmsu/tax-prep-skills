@@ -353,8 +353,8 @@ def _schedule_se(result: dict) -> dict:
     return schedule
 
 
-def unexplained_se_tax(result: dict) -> bool:
-    """Whether a partner's SE tax may be on this return with no Schedule SE recorded.
+def unexplained_se_tax(result: dict) -> float:
+    """A partner's SE tax that may be on this return with no Schedule SE recorded, else 0.
 
     It shows as a line 10 deduction beside a line 23 tax that Forms 8959 and 8960
     do not explain. That tax may also be another one (an early withdrawal's 10%),
@@ -365,9 +365,11 @@ def unexplained_se_tax(result: dict) -> bool:
     computed = result.get("federal_tax_computation") or {}
     explained = ((result.get("form_8959_additional_medicare") or {}).get("line_18_total_additional_tax")
                  or computed.get("additional_medicare_tax") or 0) + (computed.get("niit") or 0)
-    return ((result.get("schedule_se") or {}).get("schedule_1_line_15_deductible_se_tax") is None
-            and (form.get("line_10_adjustments") or 0) > 0
-            and round((form.get("line_23_other_taxes") or 0) - explained, 2) > 2)
+    unexplained = round((form.get("line_23_other_taxes") or 0) - explained, 2)
+    if ((result.get("schedule_se") or {}).get("schedule_1_line_15_deductible_se_tax") is not None
+            or (form.get("line_10_adjustments") or 0) <= 0 or unexplained <= 2):
+        return 0.0
+    return unexplained
 
 
 def extract_baseline_inputs(result: dict, filing_status: "str | None" = None) -> dict:
@@ -591,6 +593,11 @@ def extract_baseline_inputs(result: dict, filing_status: "str | None" = None) ->
         }
         return inputs
     inputs["return_medicare"] = {"wages": wages, "net": se_net, **box_5}
+    # SE tax with no Schedule C behind it is a partner's.
+    partner_tax = unexplained_se_tax(result) or (0.0 if se_net or activities else 2 * se_deduction)
+    if partner_tax:
+        inputs["owner_se"] = {"wages": wages, "net": se_net, "rows": {}, "joint": False,
+                              "partner_tax": partner_tax}
     if status is not None and _canonical_status(status, "Schedule SE") == "MFJ":
         # No owner rows on a joint return: box 1 is the household's, not one
         # earner's line 8d, so the keystone must know whose change it cannot
@@ -607,8 +614,11 @@ def extract_baseline_inputs(result: dict, filing_status: "str | None" = None) ->
         box_3 = _num(w2.get("box_3_ss_wages"), "W-2 box 3")
         inputs["owner_se"] = {"wages": wages, "net": se_net, "rows": {}, "joint": True,
                               "most": max(se_net, profits), "se_deduction": se_deduction,
-                              "partner": unexplained_se_tax(result),
-                              "covered_most": max(box_3, line_4 or 0.0) if w2_recorded or line_4 else None}
+                              "partner_tax": unexplained_se_tax(result),
+                              # A summary holding all of line 1z's pay holds all of line 8d too.
+                              "covered_whole": w2_recorded and _num(w2.get("box_1_wages"), "W-2 box 1") >= wages - 1,
+                              "covered_most": max(box_3, line_4 or 0.0) if w2_recorded or line_4 else None,
+                              "box_3": box_3}
     return inputs
 
 

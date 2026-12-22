@@ -2921,13 +2921,49 @@ def test_a_new_joint_business_counts_box_3_and_a_split_past_the_wage_base(wages,
         assert compute_scenario(inputs, deltas, **_SEP_KW)["se_tax"] == pytest.approx(se_tax, abs=0.011)
 
 
-def test_a_job_outside_social_security_records_a_box_3_of_zero():
+@pytest.mark.parametrize("wages", [80000, 180000])
+def test_a_job_outside_social_security_records_a_box_3_of_zero(wages):
+    inputs = _baseline({
+        "meta": {"filing_status": "MFJ"}, "schedule_c": {"line_31_net": 0},
+        "w2_summary": {"box_1_wages": wages, "box_3_ss_wages": 0},
+        "form_1040": {"line_1z_total_wages": wages}})
+    # 20,000 x .9235 x .153, inside the wage base whoever runs it.
+    assert compute_scenario(inputs, {"self_employment_net": 20000}, **_SEP_KW)["se_tax"] == 2825.91
+
+
+def test_a_w2_summary_of_one_job_does_not_speak_for_the_household():
+    # 80,000 of 180,000: the other job's box 3 is unknown and may fill the base.
     inputs = _baseline({
         "meta": {"filing_status": "MFJ"}, "schedule_c": {"line_31_net": 0},
         "w2_summary": {"box_1_wages": 80000, "box_3_ss_wages": 0},
-        "form_1040": {"line_1z_total_wages": 80000}})
-    # 20,000 x .9235 x .153, inside the wage base whoever runs it.
-    assert compute_scenario(inputs, {"self_employment_net": 20000}, **_SEP_KW)["se_tax"] == 2825.91
+        "form_1040": {"line_1z_total_wages": 180000}})
+    with pytest.raises(ValueError, match="owner allocation"):
+        compute_scenario(inputs, {"self_employment_net": 20000}, **_SEP_KW)
+
+
+@pytest.mark.parametrize("status", ["MFJ", "Single", "MFS"])
+@pytest.mark.parametrize("line_10, line_23, half, deltas, refused", [
+    # 170,000 of partnership earnings owe 24,020.24, which a business of
+    # 50,000 or a W-2 of 50,000 more pushes past the wage base.
+    (12010, 24020, None, {"self_employment_net": 50000}, True), (12010, 24020, None, {"wages": 50000}, True),
+    (12010, 24020, 12010, {"self_employment_net": 50000}, True), (12010, 24020, 0, {"wages": 50000}, False),
+    # 10,000 of earnings leave room for both under any wage of 50,000.
+    (706, 1413, None, {"self_employment_net": 50000}, False), (706, 1413, None, {"wages": 50000}, False),
+    # 300 is under line 4c's 400 alone and not beside the partnership's.
+    (706, 1413, None, {"self_employment_net": 300}, True),
+    # An IRA deduction beside a 10% additional tax, far from the wage base.
+    (7000, 500, None, {"wages": 50000}, False)])
+def test_a_partners_se_tax_shares_its_wage_base(status, line_10, line_23, half, deltas, refused):
+    inputs = _baseline({
+        "meta": {"filing_status": status}, "schedule_c": {"line_31_net": 0},
+        "schedule_se": {"schedule_1_line_15_deductible_se_tax": half}, "w2_summary": {"box_3_ss_wages": 0},
+        "form_1040": {"line_1z_total_wages": 0, "line_10_adjustments": line_10, "line_23_other_taxes": line_23}})
+    if refused:
+        with pytest.raises(ValueError, match="partner's self-employment tax|owner allocation"):
+            compute_scenario(inputs, dict(deltas), **_SEP_KW)
+    else:
+        se_tax = compute_scenario(inputs, dict(deltas), **_SEP_KW)["se_tax"]
+        assert se_tax == (7064.77 if "self_employment_net" in deltas else 0)
 
 
 @pytest.mark.parametrize("half", [None, 0])

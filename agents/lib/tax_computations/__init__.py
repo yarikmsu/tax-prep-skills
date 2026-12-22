@@ -3645,6 +3645,24 @@ _NEEDS_AN_OWNER = (
     "price the change with /tax-compute on a copy of the return")
 
 
+def _refuse_a_partners_base(evidence, net, wages, se_rates):
+    """Refuse a change that shares a wage base with a partner's SE tax.
+
+    The return shows that tax and not whose it is. Its earnings follow from it at
+    the full rate; where they and the changed business owe the same together as
+    apart under all of the household's wages, nothing is shared.
+    """
+    def tax(earnings, line_8d=0.0):
+        return _owner_se_tax(round(earnings, 2), line_8d, se_rates)["se_tax"]
+    earned = evidence["partner_tax"] / (tax(10_000) / 10_000)
+    covered = max(evidence["wages"], wages, evidence.get("covered_most") or 0)
+    if abs(tax(earned + net, covered) - tax(earned) - tax(net)) >= 1:
+        raise ValueError("Line 23 holds a tax that Forms 8959 and 8960 do not explain, or Schedule SE a deduction with no "
+                         "Schedule C: a partner's self-employment tax shares a wage base with this change. If Schedule 2 "
+                         "line 4 is blank, record schedule_se.schedule_1_line_15_deductible_se_tax as 0 and re-run; "
+                         "otherwise re-run /tax-compute with the change")
+
+
 def _one_new_business(evidence, net, wages, se_rates):
     """True where a joint return with no business gains one, and its SE tax is
     the same whichever spouse runs it: with none of the household's wages on
@@ -3653,15 +3671,11 @@ def _one_new_business(evidence, net, wages, se_rates):
     who split it each have a wage base, so past one base they can owe more."""
     if evidence["net"] or evidence.get("most") or evidence.get("se_deduction") or net <= 0:
         return False
-    if evidence.get("partner"):
-        raise ValueError("Line 23 holds a tax that Forms 8959 and 8960 do not explain, beside a line 10 deduction: a "
-                         "partner's self-employment tax would share a wage base with the new business. If Schedule 2 "
-                         "line 4 is blank, record schedule_se.schedule_1_line_15_deductible_se_tax as 0 and re-run; "
-                         "otherwise re-run /tax-compute with the business")
     if evidence["wages"] > 0 and evidence.get("covered_most") is None:
         raise ValueError("A new business on a joint return needs the household's W-2 box 3 wages: record "
                          "w2_summary.box_3_ss_wages, all W-2s together, and re-run")
-    covered = max(evidence["wages"], evidence.get("covered_most") or 0) + max(0.0, wages - evidence["wages"])
+    covered = (evidence["box_3"] if evidence.get("covered_whole")
+               else max(evidence["wages"], evidence.get("covered_most") or 0)) + max(0.0, wages - evidence["wages"])
     none, whole = (_owner_se_tax(round(net, 2), line_8d, se_rates)["se_tax"]
                    for line_8d in (0, max(0.0, covered)))
     half = _owner_se_tax(round(net / 2, 2), 0, se_rates)["se_tax"]
@@ -3682,14 +3696,18 @@ def _scenario_se(evidence, net, wages, wage_base, rates, covered_change=None):
 
     se_rates = rates or {"ss_wage_base": wage_base}
     rows = evidence.get("rows") if isinstance(evidence, dict) else None
-    unowned = evidence is None or (rows == {} and evidence.get("joint") is True)
+    unowned = evidence is None or rows == {} and (evidence.get("joint") is True or bool(evidence.get("partner_tax")))
     if unowned and covered_change is not None:
         # Key presence, not truth: a stated ss_wages=0 (a deferral) is a
         # reading too, and dropping it priced the pay cut it ruled out.
         raise ValueError(f"{SCENARIO_COVERED_WAGES} needs the return's Schedule SE owner rows; "
                          "run /tax-compute")
     if unowned:
-        if evidence is not None:
+        line_8d = max(0.0, wages)
+        if evidence is not None and evidence.get("partner_tax") and (
+                net != amount(evidence, "net") or wages != amount(evidence, "wages")):
+            _refuse_a_partners_base(evidence, net, wages, se_rates)
+        if evidence is not None and evidence.get("joint"):
             # A joint return with no owner rows: whoever earns the business
             # or the wages, line 8d may be anything from 0 (a spouse with no
             # W-2) to the household's box 1, and either spouse may hold the
@@ -3701,12 +3719,13 @@ def _scenario_se(evidence, net, wages, wage_base, rates, covered_change=None):
                                    "other_net_profit": 0.0}}
             if ((change or wages - amount(evidence, "wages"))
                     and (evidence.get("se_deduction")
-                         or not _no_owner_can_owe_se_tax(whole, change, se_rates, amount))
-                    and not _one_new_business(evidence, net, wages, se_rates)):
-                raise ValueError(_NEEDS_AN_OWNER)
+                         or not _no_owner_can_owe_se_tax(whole, change, se_rates, amount))):
+                if not _one_new_business(evidence, net, wages, se_rates):
+                    raise ValueError(_NEEDS_AN_OWNER)
+                line_8d = 0.0  # No spouse's covered wages move it, and box 1 may not be covered.
         # A single filer's box 1 is their own, and a joint return reaches
         # here unchanged or with one SE tax every way: main's line 8d proxy.
-        se = compute_se_tax(net, ss_wage_base=wage_base, w2_ss_wages=max(0.0, wages))
+        se = compute_se_tax(net, ss_wage_base=wage_base, w2_ss_wages=line_8d)
         return dict(se, business_half=se["deductible_half"])
 
     if not isinstance(rows, dict) or not rows or set(rows) - {"primary", "spouse"}:
