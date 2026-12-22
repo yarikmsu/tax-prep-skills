@@ -779,9 +779,9 @@ class TestAnAcceptedAdvisoryExpires:
         ({"id": "CVE-2026-137940", "aliases": ["GHSA-1"], "fixed_in": []}, "no fixed release"),
         ({"id": "PYSEC-2026-2", "aliases": [], "fixed_in": []}, "no fixed release"),
     ])
-    @pytest.mark.parametrize("reported", ["CVE-2026-137940", "GHSA-rr9w-vmjp-9cg9"])
+    @pytest.mark.parametrize("reported", ["CVE-2026-137940", "GHSA-rr9w-vmjp-9cg9", None])
     def test_what_pip_audit_left_out_fails(self, pypi, record, reason, reported):
-        report = _report({"id": reported, "aliases": [], "fix_versions": []})
+        report = _report(*([{"id": reported, "aliases": [], "fix_versions": []}] if reported else []))
         assert AUDIT.failures(report) == []
         pypi.append(record)
         assert reason in AUDIT.failures(report)[0]
@@ -833,7 +833,9 @@ class TestAnAcceptedAdvisoryExpires:
             ("pillow", "13.0.0"): {"CVE-2026-137940", "GHSA-rr9w-vmjp-9cg9"}}, (
             "a new acceptance needs its own reachability check here")
         lock = (REPO / "requirements.txt").read_text(encoding="utf-8")
-        packages = set(re.findall(r"^([a-z0-9][\w.-]*)==", lock, re.M))
+        # A pin whose marker rules this interpreter out is not installed here.
+        packages = {pin[1] for pin in P._LOCK_PIN.finditer(lock)
+                    if P._marker_applies((pin[3] or "").strip()) is not False}
         assert len(packages) > 5
         tracked = subprocess.run(["git", "ls-files", "*.py"], cwd=REPO, capture_output=True, text=True, check=True)
         # These two name the module to accept it and to look for it.

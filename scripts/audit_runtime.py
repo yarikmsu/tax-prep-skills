@@ -39,9 +39,10 @@ def failures(report: dict) -> list[str]:
         release = (package["name"], package["version"])
         known, _ = ACCEPTED.get(release, (set(), ""))
         found = [(vuln["id"], vuln["aliases"], vuln["fix_versions"]) for vuln in package["vulns"]]
-        if found and known:
+        if known:
             # pip-audit merges the records of one flaw and can drop a fix or an
-            # id, so each record PyPI has not withdrawn must pass as well.
+            # id, or miss the flaw, so each record PyPI has not withdrawn must
+            # pass as well.
             found += [(record["id"], record["aliases"], record["fixed_in"])
                       for record in pypi_records(*release) if record.get("withdrawn") is None]
         for lead, aliases, fixes in found:
