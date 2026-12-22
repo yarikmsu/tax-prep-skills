@@ -36,10 +36,10 @@ GitHub retains what you send it. Deleting a comment does not reliably unsend it.
 
 ## What the tool guarantees
 
-Read the next two bullets together. The first is what this repository's own code does;
+Read the next two bullets together. The first is what the code that handles a return does;
 the second is the boundary that guarantee stops at.
 
-- **This repository's code makes no network request at all.** Your profile, source
+- **The code that handles your return makes no network request at all.** Your profile, source
   documents, parsed summaries, computed result and generated PDFs are written to your
   working directory, are gitignored, and are never uploaded by anything in this
   repository. There is no telemetry, no analytics, and no account — and nothing under
@@ -49,7 +49,9 @@ the second is the boundary that guarantee stops at.
   (`tax_law_fetcher._source_host_authoritative`). The distinction matters for the
   bullet below: the network boundary is the agent's, not this code's. Run the libraries
   directly (`python3 -m agents.lib.projection …`) and nothing reaches out and no model
-  provider is involved at all.
+  provider is involved at all. The contributor tools under `scripts/` are separate, and
+  preparing a return runs none of them: the dependency audit asks PyPI about the pinned
+  packages, and the review tooling talks to GitHub and its reviewers.
 - **The AI agent you run the skills through is a separate processor, and its terms
   govern, not ours.** The skills are instructions *for an agent*, so a normal run
   happens inside Codex, Cursor, Kimi Code, Copilot or Claude Code — and those CLIs send

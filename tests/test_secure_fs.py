@@ -1677,7 +1677,7 @@ class TestOnlyARefusalStopsTheCli(TestTheCliStopsAtTheFirstRefusal):
 
 
 class TestTheNoNetworkClaimIsTrue:
-    """SECURITY.md tells a taxpayer that this repository's code makes no network
+    """SECURITY.md tells a taxpayer that the code handling a return makes no network
     request at all, and that the tax-law fetch is the AGENT's, not the library's.
 
     That is the strongest guarantee in the document and the one a reader most
@@ -1731,11 +1731,11 @@ class TestTheNoNetworkClaimIsTrue:
         # narrowing this to the engine look free.
         return sorted(Path(REPO_ROOT, "agents").rglob("*.py"))
 
-    def test_no_library_module_imports_a_network_client(self):
+    def _network_imports(self, sources):
         import ast
 
         offenders = []
-        for source in self._python_sources():
+        for source in sources:
             for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
                 names = []
                 if isinstance(node, ast.Import):
@@ -1747,6 +1747,16 @@ class TestTheNoNetworkClaimIsTrue:
                     if root in self.NETWORK_MODULES or name in self.NETWORK_SUBMODULES:
                         offenders.append(
                             f"{source.name}:{node.lineno}: imports {name}")
+        return offenders
+
+    def test_the_dependency_audit_is_the_one_script_with_a_network_client(self):
+        # SECURITY.md names it as the exception; another one needs a line there.
+        scripts = sorted(Path(REPO_ROOT, "scripts").rglob("*.py")) + sorted(Path(REPO_ROOT, "evals").rglob("*.py"))
+        assert [o.split(":")[0] for o in self._network_imports(scripts)] == ["audit_runtime.py"]
+        assert "the dependency audit asks PyPI" in Path(REPO_ROOT, "SECURITY.md").read_text(encoding="utf-8")
+
+    def test_no_library_module_imports_a_network_client(self):
+        offenders = self._network_imports(self._python_sources())
         assert not offenders, (
             "SECURITY.md promises this code opens no socket: " + "; ".join(offenders))
 
