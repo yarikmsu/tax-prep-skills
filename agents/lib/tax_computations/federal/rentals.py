@@ -655,7 +655,7 @@ def compute_residential_rental_return(
             "line_19i": round(sum(a["federal"]["current_depreciation"] for a in row["assets"] if a["federal"]["form_4562_line"] == "19i"), 2), "line_22": fdep}
         row["ftb_3885a"] = ({"line_4": round(sum(a["california"]["current_depreciation"] for a in row["assets"] if a["california"]["form_4562_line"] == "19i"), 2),
             "line_5": round(sum(a["california"]["current_depreciation"] for a in row["assets"] if a["california"]["form_4562_line"] == "17"), 2),
-            "line_6": cdep, "line_7": fdep, "line_8a": round(max(0.0, cdep - fdep), 2), "line_8b": round(max(0.0, fdep - cdep), 2)} if ca is not None else None)
+            "line_6": cdep, "line_7": fdep, "line_8a": round(max(0.0, cdep - fdep), 2), "line_8b": round(max(0.0, fdep - cdep), 2)} if cdep is not None else None)
     diff = round(cpal["schedule_e_line26"] - fpal["schedule_e_line26"], 2) if cpal is not None else 0.0
     used_income = {field: income_components.get(field) for field in
         ("line_1z_total_wages", "line_2b_taxable_interest", "line_3b_ordinary_dividends", "line_4b_taxable_ira",
