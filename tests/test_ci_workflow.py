@@ -37,6 +37,9 @@ file that changes a few times a year.
 """
 
 import html
+import importlib.metadata
+import importlib.util
+import json
 import re
 import shlex
 import subprocess
@@ -60,6 +63,9 @@ DEV_IN = REPO / "requirements-dev.in"
 DEV_LOCK = REPO / "requirements-dev.txt"
 TEST_IN = REPO / "requirements-test.in"
 TEST_LOCK = REPO / "requirements-test.txt"
+_AUDIT_SPEC = importlib.util.spec_from_file_location("audit_runtime", REPO / "scripts" / "audit_runtime.py")
+AUDIT = importlib.util.module_from_spec(_AUDIT_SPEC)
+_AUDIT_SPEC.loader.exec_module(AUDIT)
 
 
 WINDOWS_MODULES = ["tests/test_secure_fs.py", "tests/test_host_guard.py", "tests/test_source_inventory.py"]
@@ -738,6 +744,194 @@ class TestTheDevToolingIsLockedLikeTheRuntime:
             "requirements-test.txt carries no platform marker, so it was "
             "resolved for one platform only and the windows job would install "
             "a tree that does not fit it")
+
+
+def _report(*vulns, name="pillow", version="13.0.0", **package):
+    return {"dependencies": [{"name": name, "version": version, "vulns": list(vulns), **package}]}
+
+
+def _whole(*vulns):
+    """A report on every pin of the runtime lock, the findings on Pillow."""
+    lock = (REPO / "requirements.txt").read_text(encoding="utf-8")
+    return {"dependencies": [{"name": pin[1], "version": pin[2], "vulns": list(vulns) if pin[1] == "pillow" else []}
+                             for pin in P._LOCK_PIN.finditer(lock)]}
+
+
+class TestAnAcceptedAdvisoryExpires:
+    """An accepted advisory must not outlive its two reasons: no fixed release
+    exists, and nothing here can reach the vulnerable function."""
+
+    KNOWN = {"id": "CVE-2026-137940", "aliases": ["GHSA-rr9w-vmjp-9cg9"], "fix_versions": []}
+    # What pip-audit reports for the same flaw once PyPI gives it its own id.
+    RENAMED = {"id": "PYSEC-2026-1", "aliases": ["GHSA-rr9w-vmjp-9cg9", "CVE-2026-137940"], "fix_versions": []}
+
+    @pytest.fixture(autouse=True)
+    def pypi(self, monkeypatch):
+        records = [{"id": "GHSA-rr9w-vmjp-9cg9", "aliases": ["CVE-2026-137940"], "fixed_in": []}]
+        monkeypatch.setattr(AUDIT, "pypi_records", lambda name, version: records)
+        monkeypatch.chdir(REPO)
+        return records
+
+    def test_a_record_pypi_withdrew_is_ignored(self, pypi):
+        pypi.append(dict(pypi[0], fixed_in=["13.0.1"], withdrawn="2026-12-20T00:00:00Z"))
+        assert AUDIT.failures(_report(self.RENAMED)) == []
+
+    @pytest.mark.parametrize("record,reason", [
+        # A fix, under any id: pip-audit may report the flaw under another one.
+        ({"id": "GHSA-rr9w-vmjp-9cg9", "aliases": ["CVE-2026-137940"], "fixed_in": ["13.0.1"]}, "fixed in 13.0.1"),
+        ({"id": "CVE-2026-137940", "aliases": [], "fixed_in": ["13.0.1"]}, "fixed in 13.0.1"),
+        ({"id": "GHSA-rr9w-vmjp-9cg9", "aliases": [], "fixed_in": ["13.0.1"]}, "fixed in 13.0.1"),
+        ({"id": "PYSEC-2026-1", "aliases": [], "fixed_in": ["13.0.1"]}, "fixed in 13.0.1"),
+        # A second flaw nobody accepted, in the same record or its own.
+        ({"id": "GHSA-rr9w-vmjp-9cg9", "aliases": ["CVE-2026-1"], "fixed_in": []}, "no fixed release"),
+        ({"id": "CVE-2026-137940", "aliases": ["GHSA-1"], "fixed_in": []}, "no fixed release"),
+        ({"id": "PYSEC-2026-2", "aliases": [], "fixed_in": []}, "no fixed release"),
+    ])
+    @pytest.mark.parametrize("reported", ["CVE-2026-137940", "GHSA-rr9w-vmjp-9cg9", None])
+    def test_what_pip_audit_left_out_fails(self, pypi, record, reason, reported):
+        report = _report(*([{"id": reported, "aliases": [], "fix_versions": []}] if reported else []))
+        assert AUDIT.failures(report) == []
+        pypi.append(record)
+        assert reason in AUDIT.failures(report)[0]
+
+    @pytest.mark.parametrize("field,value", [
+        ("fixed_in", None), ("fixed_in", {}), ("fixed_in", ""), ("aliases", None), ("aliases", {}),
+        ("aliases", "CVE-2026-137940"), ("id", None)])
+    def test_a_malformed_pypi_record_is_not_read_as_no_fix(self, pypi, field, value):
+        pypi[0][field] = value
+        with pytest.raises(TypeError, match="advisory data"):
+            AUDIT.failures(_report(self.KNOWN))
+
+    @pytest.mark.parametrize("records", [{}, None, "", ["CVE-2026-137940"]])
+    def test_malformed_pypi_records_are_not_read_as_none(self, monkeypatch, records):
+        monkeypatch.setattr(AUDIT, "pypi_records", lambda name, version: records)
+        monkeypatch.setattr(AUDIT.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+            a, 1, json.dumps(_whole(self.KNOWN)), ""))
+        assert AUDIT.main() == 1
+
+    @pytest.mark.parametrize("withdrawn", [None, "9999-01-01T00:00:00Z"])
+    def test_a_record_not_yet_withdrawn_still_counts(self, pypi, withdrawn):
+        pypi.append(dict(pypi[0], fixed_in=["13.0.1"], withdrawn=withdrawn))
+        assert "fixed in 13.0.1" in AUDIT.failures(_report(self.KNOWN))[0]
+
+    # The last has no time zone, so it names no moment.
+    @pytest.mark.parametrize("withdrawn", [False, "", 0, {}, "false", "not-a-date", "2026-12-20T00:00:00"])
+    def test_a_malformed_withdrawal_fails(self, pypi, monkeypatch, capsys, withdrawn):
+        pypi.append(dict(pypi[0], fixed_in=["13.0.1"], withdrawn=withdrawn))
+        monkeypatch.setattr(AUDIT.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, json.dumps(_whole()), ""))
+        assert AUDIT.main() == 1
+        assert "unreadable advisory data" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("package", [
+        {"vulns": {}}, {"vulns": None}, {"vulns": ""}, {"vulns": [dict(KNOWN, fix_versions=None)]},
+        {"vulns": [dict(KNOWN, fix_versions={})]}, {"vulns": [dict(KNOWN, aliases=None)]}])
+    def test_a_malformed_pip_audit_finding_is_not_read_as_clean(self, package):
+        with pytest.raises(TypeError, match="advisory data"):
+            AUDIT.failures({"dependencies": [{"name": "pillow", "version": "13.0.0", **package}]})
+
+    def test_an_unreachable_pypi_fails(self, monkeypatch):
+        def offline(name, version):
+            raise OSError("offline")
+        monkeypatch.setattr(AUDIT, "pypi_records", offline)
+        monkeypatch.setattr(AUDIT.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+            a, 1, json.dumps(_whole(self.KNOWN)), ""))
+        assert AUDIT.main() == 1
+
+    def test_ci_audits_every_lock_and_hides_nothing(self):
+        # Raw text for the flag: it is as wrong on a folded line as on one.
+        assert "ignore-vuln" not in _ci()
+        steps = [step.get("run", "") for step in yaml.safe_load(_ci())["jobs"]["security"]["steps"]]
+        assert steps[-3:] == ["python scripts/audit_runtime.py", "pip-audit -r requirements-test.txt",
+                              "pip-audit -r requirements-dev.txt"]
+
+    def test_only_the_accepted_advisory_without_a_fix_passes(self):
+        assert AUDIT.failures(_report(self.KNOWN)) == []
+        assert AUDIT.failures(_report(self.RENAMED)) == []
+        assert AUDIT.failures(_report()) == []
+
+    @pytest.mark.parametrize("report", [
+        _report(dict(KNOWN, fix_versions=["13.0.1"])), _report(dict(RENAMED, fix_versions=["13.0.1"])),
+        _report({"id": "CVE-2026-1", "aliases": [], "fix_versions": []}),
+        _report({"id": "GHSA-1", "aliases": [], "fix_versions": []}),
+        _report(dict(RENAMED, aliases=["CVE-2026-137940", "CVE-2026-1"])),
+        _report(dict(RENAMED, aliases=["CVE-2026-137940", "GHSA-1"])),
+        _report({"id": "PYSEC-2026-2", "aliases": [], "fix_versions": []}),
+        _report(KNOWN, {"id": "CVE-2026-1", "aliases": ["PYSEC-2026-2"], "fix_versions": []}),
+        _report(KNOWN, version="13.0.1"), _report(KNOWN, name="reportlab"),
+        {"dependencies": [{"name": "pillow", "skip_reason": "not found on PyPI"}]}])
+    def test_anything_else_fails(self, report):
+        assert AUDIT.failures(report)
+
+    @pytest.mark.parametrize("code,stdout,exit_code", [
+        (1, json.dumps(_whole(KNOWN)), 0), (0, json.dumps(_whole()), 0),
+        (2, json.dumps(_whole()), 1), (1, "", 1), (1, "{}", 1), (0, "[]", 1),
+        # An exit status the report does not explain, either way round.
+        (1, json.dumps(_whole()), 1), (0, json.dumps(_whole(KNOWN)), 1),
+        # A finding does not excuse a status that means "never finished".
+        (2, json.dumps(_whole(KNOWN)), 1),
+        # Packages missing from the report, all of them included.
+        (1, json.dumps(_report(KNOWN)), 1), (0, json.dumps({"dependencies": []}), 1)])
+    def test_an_audit_that_did_not_finish_fails(self, monkeypatch, capsys, code, stdout, exit_code):
+        monkeypatch.setattr(AUDIT.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, code, stdout, "why"))
+        assert AUDIT.main() == exit_code
+        assert ("why" in capsys.readouterr().err) is bool(exit_code)
+
+    @pytest.mark.parametrize("change", [
+        lambda pins: pins[:-1], lambda pins: pins[1:], lambda pins: pins + [{"name": "x", "version": "1", "vulns": []}],
+        lambda pins: [dict(pins[0], version="0")] + pins[1:]])
+    def test_a_report_that_is_not_the_lock_fails(self, change):
+        # Without Pillow in it PyPI is never asked for a fix.
+        lock, pins = (REPO / "requirements.txt").read_text(encoding="utf-8"), _whole()["dependencies"]
+        assert AUDIT.unsound({"dependencies": pins}, 0, lock) == []
+        assert "differ on" in AUDIT.unsound({"dependencies": change(pins)}, 0, lock)[0]
+        assert AUDIT.unsound({"dependencies": []}, 0, "")
+
+    def test_every_line_of_a_lock_is_read(self):
+        # The dev lock carries a pin with extras, as the runtime one may.
+        for lock in LOCKS:
+            pins = [{"name": pin[1], "version": pin[2], "vulns": []} for pin in P._LOCK_PIN.finditer(lock.read_text(encoding="utf-8"))]
+            assert AUDIT.unsound({"dependencies": pins}, 0, lock.read_text(encoding="utf-8")) == []
+        extras = "a[b,c]==1.0 ; python_version < '4' \\\n    --hash=sha256:0\n    # via d\n\n"
+        whole = {"dependencies": [{"name": "a", "version": "1.0", "vulns": []}]}
+        assert AUDIT.unsound(whole, 0, extras) == []
+        assert "differ on a" in AUDIT.unsound({"dependencies": []}, 0, extras)[0]
+        for line in ("-r other.txt", "b @ https://example.org/b.whl", "b>=2"):
+            assert AUDIT.unsound(whole, 0, extras + line + "\n") == [
+                f"requirements.txt has a line that is not a pin: {line}"]
+
+    def test_the_audit_is_the_one_tool_with_a_network_client(self):
+        # SECURITY.md names it as the exception to its promise that nothing here
+        # reaches out; tests/test_secure_fs.py holds the promise for agents/.
+        client = re.compile(r"^\s*(?:import|from)\s+(?:urllib\.request|urllib3|http|socket|ssl|requests|httpx|aiohttp)\b", re.M)
+        tools = [path for folder in ("scripts", "evals") for path in (REPO / folder).rglob("*.py")]
+        assert [path.name for path in tools if client.search(path.read_text(encoding="utf-8"))] == ["audit_runtime.py"]
+        assert "the dependency audit asks PyPI" in (REPO / "SECURITY.md").read_text(encoding="utf-8")
+
+    def test_nothing_can_reach_the_vulnerable_module(self):
+        assert {key: ids for key, (ids, _) in AUDIT.ACCEPTED.items()} == {
+            ("pillow", "13.0.0"): {"CVE-2026-137940", "GHSA-rr9w-vmjp-9cg9"}}, (
+            "a new acceptance needs its own reachability check here")
+        lock = (REPO / "requirements.txt").read_text(encoding="utf-8")
+        # A pin whose marker rules this interpreter out is not installed here.
+        packages = {pin[1] for pin in P._LOCK_PIN.finditer(lock)
+                    if P._marker_applies((pin[3] or "").strip()) is not False}
+        assert len(packages) > 5
+        # Every tracked file: skills carry inline Python in their Markdown. NUL-
+        # separated, or git quotes a name with a non-ASCII letter in it.
+        tracked = subprocess.run(["git", "ls-files", "-z"], cwd=REPO, capture_output=True, text=True, check=True)
+        # These two name the module to accept it and to look for it.
+        sources = [REPO / name for name in tracked.stdout.split("\0")
+                   if name and (REPO / name).is_file() and name not in ("scripts/audit_runtime.py", "tests/test_ci_workflow.py")]
+        assert len(sources) > 100
+        for package in sorted(packages):
+            files = [Path(str(entry.locate())) for entry in importlib.metadata.files(package) or ()
+                     if entry.suffix == ".py"]
+            # A package with nothing to read would pass unread.
+            assert files, f"{package} lists no Python files"
+            sources += files
+        # Pillow's own file defines it.
+        assert not [str(path) for path in sources
+                    if path.parts[-2:] != ("PIL", "ImageMath.py") and "ImageMath" in path.read_text(encoding="utf-8", errors="replace")]
 
 
 class TestCoverageStaysInsideThisRepository:

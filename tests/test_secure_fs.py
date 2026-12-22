@@ -1677,7 +1677,7 @@ class TestOnlyARefusalStopsTheCli(TestTheCliStopsAtTheFirstRefusal):
 
 
 class TestTheNoNetworkClaimIsTrue:
-    """SECURITY.md tells a taxpayer that this repository's code makes no network
+    """SECURITY.md tells a taxpayer that the code handling a return makes no network
     request at all, and that the tax-law fetch is the AGENT's, not the library's.
 
     That is the strongest guarantee in the document and the one a reader most

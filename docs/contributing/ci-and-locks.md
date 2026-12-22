@@ -164,6 +164,27 @@ unpinned one turns an unrelated pull request red on a rule nobody here has ruled
 on. pip-audit is deliberately not pinned that way — its new findings are real
 advisories, and going red on one is the job.
 
+### An advisory with no fixed release
+
+An advisory normally turns the audit red until the lock moves to a fixed
+version. When none exists, every merge stops, so `scripts/audit_runtime.py` may
+accept ONE package version and advisory id when the owner agreed and the
+vulnerable function is not reachable from this toolkit. Every other advisory
+still fails.
+
+The script reads pip-audit's report rather than passing `--ignore-vuln`, which
+would go on hiding the advisory after a fix came out. That means passing where
+pip-audit exited 1, so the report must first prove itself: it lists exactly the
+lock's pins, and a finding explains the exit status. A pin it skipped, for its
+marker or any other reason, was not audited, so it fails. A field of the wrong
+shape fails too, because a null list of fixes would read as "no fix". For an
+accepted package it also holds each of PyPI's own records to the same rule,
+because pip-audit merges two records of one flaw and can drop a fix or an id. A
+listed fix, on an older release line too, or an id nobody accepted turns the
+audit red again, on the weekly run if no pull request comes first. A test holds
+the reachability half: neither this repository nor any installed package of the
+runtime lock may name the vulnerable module.
+
 ## Regenerating a lock
 
 **`requirements.txt` is GENERATED — edit `requirements.in`.** The `.in` file
