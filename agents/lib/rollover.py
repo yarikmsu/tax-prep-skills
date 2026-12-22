@@ -425,14 +425,15 @@ def _capital_loss_carryforward(raw, filing_status=None) -> dict:
         has_block = isinstance(block, dict)
         blank = not has_block or all(block.get(side) is None for side in ("short_term", "long_term"))
         line16 = _amount(raw.get("line_16_combined"))
+        nets = [(raw.get(part) or {}).get(line) for part, line in _SCHEDULE_D_NETS]
         if raw.get("line_16_combined") is None and blank:
             # A return the builder does not govern may record its nets alone.
-            nets = [(raw.get(part) or {}).get(line) for part, line in _SCHEDULE_D_NETS]
             if not all(_is_amount(net) for net in nets):
                 return {"combined": 0, "unresolved": "one_net", "cap_assumed": False} if any(map(_amount, nets)) else {}
             line16 = round(sum(nets), 2)
             has_block = has_block and line16 < 0
-        elif blank and line16 >= 0:
+        elif blank and line16 >= 0 and _is_amount(raw.get("line_16_combined")) and (
+                not any(map(_amount, nets)) or round(sum(map(_amount, nets)), 2) == round(line16, 2)):
             has_block = False  # The template's nulls beside a gain or a recorded 0 contradict nothing.
         # An ANSWER needs both sides actually written down. A worksheet block
         # whose amounts are missing is the template's scaffolding, and reading

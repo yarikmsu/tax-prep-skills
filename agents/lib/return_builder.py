@@ -1357,6 +1357,22 @@ def _holds_an_amount(value: object) -> bool:
     return bool(_maybe_num(value))
 
 
+def _part_total(part: dict) -> float:
+    """What a Schedule D part's own rows, distributions and carryover come to. A row's
+    `gain` may still be the template's 0 beside its proceeds and cost."""
+    total = 0.0
+    for key, value in part.items():
+        rows = [row for row in (value if isinstance(value, list) else [value]) if isinstance(row, dict)]
+        for row in rows:
+            sale = [_maybe_num(row.get(k)) or 0.0 for k in ("proceeds", "cost", "adjustment")]
+            total += sale[0] - sale[1] + sale[2] if any(sale) else _maybe_num(row.get("gain")) or 0.0
+        if key.endswith("prior_year_carryover"):
+            total -= abs(_maybe_num(value) or 0.0)
+        elif key.startswith("line_") and key not in dict(_SCHEDULE_D_NETS).values():
+            total += _maybe_num(value) or 0.0
+    return total
+
+
 def _loss_update(result: dict, derived: dict) -> dict:
     """Settle the carryover from taxable income before the line 15 floor,
     plus the senior deduction §1212(b)(2)(B) adds back."""
@@ -1394,6 +1410,14 @@ def _loss_update(result: dict, derived: dict) -> dict:
         raise Blocked(
             f"Schedule D records {combined:,.2f} in one net, and {missing[0]} is not recorded, so line 16 and the "
             "carryover cannot be derived. Record that net, 0 when the return has no such sales or carryover.")
+    for part, line in _SCHEDULE_D_NETS:
+        # A whole-dollar net may leave cents; a line the template lacks (4 or 5)
+        # is part of a net, but does not bring one to exactly 0.
+        total = _part_total(schedule[part])
+        if not _maybe_num(schedule[part][line]) and abs(total) >= 1:
+            raise Blocked(
+                f"schedule_d.{part}.{line} is 0, but that part's own sales, distributions and prior-year carryover "
+                f"come to {total:,.2f}, and the difference would be lost. Record the net they produce.")
     if combined >= 0 and carry is None and schedule.get("line_21_loss") is None and line_16_holds:
         return {}
     # Line 7 was validated against the statutory limit before building line 11.

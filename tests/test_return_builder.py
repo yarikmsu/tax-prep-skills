@@ -3260,10 +3260,34 @@ def test_a_sale_or_carryover_beside_blank_nets_refuses(tmp_path, capsys, part, l
     assert RB._main(["--workspace", str(ws)]) == 2
     assert "none of it reaches Form 1040 line 7" in capsys.readouterr().err
     built = json.loads(path.read_text())
-    built["schedule_d"]["part_i_short_term"]["line_7_net_short_term"] = 0
-    built["schedule_d"]["part_ii_long_term"]["line_15_net_long_term"] = 0
+    nets = {"part_i_short_term": "line_7_net_short_term", "part_ii_long_term": "line_15_net_long_term"}
+    for name, net in nets.items():
+        built["schedule_d"][name][net] = 0
     path.write_text(json.dumps(built))
-    assert RB._main(["--workspace", str(ws)]) == 0
+    # Two zeros typed to pass do not make the amount disappear either.
+    assert RB._main(["--workspace", str(ws)]) == 2
+    assert f"{part}.{nets[part]} is 0, but" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("row, carryover, distribution, code", [
+    # A sale the carryover uses up exactly, to the cent and to the whole dollar.
+    ({"proceeds": 12000, "cost": 3000, "gain": 9000}, -9000, 0, 0),
+    ({"proceeds": 12000, "cost": 3000, "gain": 9000}, 9000.4, 0, 0),
+    ({"proceeds": 12000, "cost": 3100, "adjustment": 100, "gain": 0}, 9000, 0, 0),
+    ({"gain": 8000}, 9000, 1000, 0),
+    ({"gain": 8000}, 9000, 0, 2),
+    ({"proceeds": 12000, "cost": 3000, "gain": 0}, 0, 0, 2),
+])
+def test_a_zero_net_must_be_what_its_part_comes_to(tmp_path, capsys, row, carryover, distribution, code):
+    ws = _loss_ws(tmp_path, 0, (0, 0))
+    schedule = _template_schedule_d()
+    schedule["part_i_short_term"]["line_7_net_short_term"] = 0
+    long = schedule["part_ii_long_term"]
+    long["line_8a_1099b_box_d"].update(row)
+    long.update(line_14_prior_year_carryover=carryover, line_15_net_long_term=0)
+    long["line_13_cap_gain_dist"] = distribution
+    _edit_schedule_d(ws, **schedule)
+    assert RB._main(["--workspace", str(ws)]) == code, capsys.readouterr().err
 
 
 def _template_schedule_d():

@@ -165,6 +165,15 @@ def test_a_gain_beside_the_templates_blank_block_retires_a_used_carryforward():
     blank = {"_comment": "worksheet", "short_term": None, "long_term": None}
     for line_16 in (5000, 0):
         assert _split({"line_16_combined": line_16, "loss_carryforward_to_next_year": blank}) == ZEROS
+    # ...but line 16 has to be a number, and the one its own nets come to.
+    for line_16, short, long in (("-9000", None, None), (0, 0, -20000), (0, None, -20000), (5000, 9000, 0)):
+        nets = {"part_i_short_term": {"line_7_net_short_term": short},
+                "part_ii_long_term": {"line_15_net_long_term": long}}
+        assert _split({"line_16_combined": line_16, "loss_carryforward_to_next_year": blank, **nets}
+                      )["unresolved"] == "contradiction"
+    assert _split({"line_16_combined": 0.3, "loss_carryforward_to_next_year": blank,
+                   "part_i_short_term": {"line_7_net_short_term": 0.1},
+                   "part_ii_long_term": {"line_15_net_long_term": 0.2}}) == ZEROS
     assert _split({"line_16_combined": 5000, "loss_carryforward_to_next_year": dict(
         blank, long_term=6000)})["unresolved"] == "contradiction"
 
