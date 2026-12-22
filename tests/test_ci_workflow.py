@@ -828,6 +828,14 @@ class TestAnAcceptedAdvisoryExpires:
         assert AUDIT.main() == exit_code
         assert ("why" in capsys.readouterr().err) is bool(exit_code)
 
+    def test_the_audit_is_the_one_tool_with_a_network_client(self):
+        # SECURITY.md names it as the exception to its promise that nothing here
+        # reaches out; tests/test_secure_fs.py holds the promise for agents/.
+        client = re.compile(r"^\s*(?:import|from)\s+(?:urllib\.request|urllib3|http|socket|ssl|requests|httpx|aiohttp)\b", re.M)
+        tools = [path for folder in ("scripts", "evals") for path in (REPO / folder).rglob("*.py")]
+        assert [path.name for path in tools if client.search(path.read_text(encoding="utf-8"))] == ["audit_runtime.py"]
+        assert "the dependency audit asks PyPI" in (REPO / "SECURITY.md").read_text(encoding="utf-8")
+
     def test_nothing_can_reach_the_vulnerable_module(self):
         assert {key: ids for key, (ids, _) in AUDIT.ACCEPTED.items()} == {
             ("pillow", "13.0.0"): {"CVE-2026-137940", "GHSA-rr9w-vmjp-9cg9"}}, (
