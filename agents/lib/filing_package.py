@@ -855,9 +855,18 @@ def _transfer_rows(order: list[dict]) -> list[tuple[str, str]]:
 
 def _names_a_foreign_account(result: dict) -> bool:
     interest, fbar = _section_data(result, "interest_detail"), _section_data(result, "fbar_fincen_114")
+    if _fbar_is_computed(result) and fbar.get("required") is False:
+        # The confirmed inventory answers, whatever an earlier run left here.
+        return interest.get("foreign_accounts_yes") is True
     return (interest.get("foreign_accounts_yes") is True or interest.get("fbar_required") is True
-            or fbar.get("required") is True or bool(fbar.get("accounts"))
+            or fbar.get("required") is True or _section_present(result, "fbar_fincen_114")
             or _section_present(result, "form_8938_fatca"))
+
+
+def _fbar_is_computed(result: dict) -> bool:
+    """Whether the converter wrote the verdict for this return's own year."""
+    year = _section_data(result, "meta").get("tax_year")
+    return bool(year) and _section_data(result, "fbar_fincen_114").get("computed_tax_year") == year
 
 
 def _fbar_state(result: dict) -> "str | None":
@@ -865,16 +874,14 @@ def _fbar_state(result: dict) -> "str | None":
 
     The converter writes "pending", then the verdict with its year. A false with
     no year is an older template's own, and decides nothing."""
-    fbar = _section_data(result, "fbar_fincen_114")
-    verdict = fbar.get("required")
+    verdict = _section_data(result, "fbar_fincen_114").get("required")
     if verdict is True:
         return "required"
     if verdict == "pending":
         return "pending"
     if not _names_a_foreign_account(result):
         return None
-    year = _section_data(result, "meta").get("tax_year")
-    return "not_required" if verdict is False and year and fbar.get("computed_tax_year") == year else "pending"
+    return "not_required" if verdict is False and _fbar_is_computed(result) else "pending"
 
 
 def _section_data(result: dict, dotted_key: str) -> dict:

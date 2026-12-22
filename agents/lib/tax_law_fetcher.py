@@ -3179,8 +3179,9 @@ def fbar_values(raw: dict, law: dict, year: int) -> dict:
                 aggregate_is_partial=unknown, required=unknown or total > Fraction(str(threshold)))
 
 
-def _record_fbar(workspace: Path, year: int, required: "bool | None" = None, *, accounts: bool = False) -> None:
+def _record_fbar(workspace: Path, year: int, required: "bool | None" = None, *, accounts: bool = False) -> bool:
     """Write the FBAR decision into result.json, "pending" until a conversion ends.
+    False where there is no return to write it to.
 
     `computed_tax_year` marks a verdict as this command's: older templates
     shipped a false that nobody computed."""
@@ -3190,7 +3191,7 @@ def _record_fbar(workspace: Path, year: int, required: "bool | None" = None, *, 
     if is_reparse_point(path):
         raise ValueError
     if not path.exists():
-        return
+        return False
     result = json.loads(path.read_text(encoding="utf-8"))
     if (result.get("meta") or {}).get("tax_year") not in (None, year):
         raise ValueError
@@ -3199,9 +3200,11 @@ def _record_fbar(workspace: Path, year: int, required: "bool | None" = None, *, 
             result[name] = {}
     result["fbar_fincen_114"].update(
         required="pending" if required is None else required, computed_tax_year=None if required is None else year)
+    result["interest_detail"]["fbar_required"] = required
     if required is not None:
         result["interest_detail"]["foreign_accounts_yes"] = accounts
     write_secure(path, json.dumps(result, indent=2))
+    return True
 
 
 def _fbar_main(workspace: Path, year: int, *, convert: bool = True) -> int:
@@ -3209,9 +3212,12 @@ def _fbar_main(workspace: Path, year: int, *, convert: bool = True) -> int:
 
     try:
         hold_workspace(workspace, "tax_law_fetcher")
-        _record_fbar(workspace, year)
+        recorded = _record_fbar(workspace, year)
+        if not recorded:
+            print("No result.json here: the FBAR decision is recorded in no return. Run it again once "
+                  "/tax-compute has written one.", file=sys.stderr)
         if not convert:
-            print("FBAR decision marked pending.")
+            print("FBAR decision marked pending." if recorded else "Nothing marked.")
             return 0
         folder = workspace / "summaries"
         source = folder / "fbar-input.json"

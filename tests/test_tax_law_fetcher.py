@@ -3479,6 +3479,7 @@ def test_fbar_records_its_own_verdict(tmp_path):
         code, result = _fbar_command(tmp_path, command, earlier)
         assert code == expected and result["form_1040"] == {"line_11_agi": 5}
         assert result["fbar_fincen_114"] == {"required": "pending", "computed_tax_year": None, "accounts": [{"x": 1}]}
+        assert result["interest_detail"]["fbar_required"] is None
     (tmp_path / "summaries").mkdir()
     secure_path(tmp_path / "summaries")
     for accounts, required in (([], False), ([dict(currency="USD", maximum=10000)], False),
@@ -3487,10 +3488,19 @@ def test_fbar_records_its_own_verdict(tmp_path):
                      json.dumps(dict(tax_year=2025, inventory_confirmed=True, accounts=accounts)))
         code, result = _fbar_command(tmp_path, "fbar", {"meta": {"tax_year": 2025}})
         assert code == 0 and result["fbar_fincen_114"] == {"required": required, "computed_tax_year": 2025}
-        assert result["interest_detail"] == {"foreign_accounts_yes": bool(accounts)}
+        assert result["interest_detail"] == {"foreign_accounts_yes": bool(accounts), "fbar_required": required}
+        from agents.lib.yoy_diff import compute_section_changes
+        assert not compute_section_changes({}, result)
     # Another year's return is not this command's to change.
     other = {"meta": {"tax_year": 2024}, "fbar_fincen_114": {"required": False}}
     assert _fbar_command(tmp_path, "fbar", other) == (2, other)
+
+
+def test_fbar_says_when_no_return_holds_the_decision(tmp_path, capsys):
+    import agents.lib.tax_law_fetcher as tlf
+    assert tlf._fbar_main(tmp_path, 2025, convert=False) == 0
+    out = capsys.readouterr()
+    assert "Nothing marked" in out.out and "recorded in no return" in out.err
 
 
 def test_fbar_even_usd_only_requires_verified_threshold(tmp_path):

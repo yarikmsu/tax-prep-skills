@@ -567,6 +567,14 @@ def test_schedule_b_part_iii_agrees_with_the_fbar(fbar, yes, part_iii, shown):
         rows = dict(result, **{name: dict(result.get(name) or {}, accounts=[{"max": 1}])})
         assert FP._derived_page_values(entry, rows, 2025)["part_iii_foreign_accounts"] is True
     assert (data["part_iii_foreign_accounts"], data["fbar_required"]) == (part_iii, shown)
+    # A figure with no account row beside an old false, and an old yes beside
+    # the converter's own empty inventory.
+    old = _result(fbar_fincen_114={"required": False, "aggregate_max_usd": 25000})
+    assert "PENDING" in "\n".join(FP.attachment_checklist(old))
+    empty = {**result, "fbar_fincen_114": {"required": False, "computed_tax_year": 2025, "accounts": [{"max": 1}]},
+             "interest_detail": {"foreign_accounts_yes": False, "fbar_required": True}}
+    assert FP._derived_page_values(entry, empty, 2025)["part_iii_foreign_accounts"] is False
+    assert "No foreign-account signals" in "\n".join(FP.attachment_checklist(empty))
     # Truly no signals -> neutral wording, no categorical negative.
     lines3 = "\n".join(FP.attachment_checklist(_result()))
     assert "No foreign-account signals" in lines3
