@@ -1345,7 +1345,9 @@ def _records_a_loss(schedule: dict) -> bool:
     """
     carry = schedule.get("loss_carryforward_to_next_year")
     line_16 = schedule.get("line_16_combined")
-    amounts = [schedule.get("line_21_loss"), *(carry.values() if isinstance(carry, dict) else (carry,))]
+    # The template keeps a `_comment` in the block, which is no amount.
+    amounts = [schedule.get("line_21_loss"),
+               *([carry[key] for key in carry if not key.startswith("_")] if isinstance(carry, dict) else (carry,))]
     return ((line_16 is not None and (_maybe_num(line_16) is None or _maybe_num(line_16) < 0))
             or any(amount is not None and _maybe_num(amount) != 0 for amount in amounts))
 

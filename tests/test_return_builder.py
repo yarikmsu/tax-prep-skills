@@ -3200,6 +3200,15 @@ def test_a_recorded_loss_is_not_erased_by_unfilled_nets(tmp_path, capsys, nets, 
     assert path.read_bytes() == before
 
 
+def test_the_untouched_template_records_no_loss(tmp_path):
+    # Its carryover block holds a `_comment` beside the two zeros.
+    ws = _loss_ws(tmp_path, 0, (0, 0))
+    template = json.loads((Path(RB.__file__).parents[1] / "templates" / "result_template.json").read_text())
+    assert "_comment" in template["schedule_d"]["loss_carryforward_to_next_year"]
+    _edit_schedule_d(ws, **template["schedule_d"])
+    assert RB._main(["--workspace", str(ws)]) == 0
+
+
 @pytest.mark.parametrize("part,line", [("part_i_short_term", "line_7_net_short_term"),
                                        ("part_ii_long_term", "line_15_net_long_term")])
 def test_a_recorded_loss_is_not_erased_by_a_gain_beside_a_blank_net(tmp_path, capsys, part, line):
