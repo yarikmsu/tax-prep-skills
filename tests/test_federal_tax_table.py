@@ -205,6 +205,17 @@ def test_valid_printed_end_row_cannot_shorten_the_table():
         compute_regular_tax(70000, SINGLE, cut)
 
 
+def test_two_wrong_readings_are_corrected_as_one_block(tmp_path):
+    _cache(tmp_path)
+    for key in ("max_taxable_income", "worksheet_min_income"):
+        _set(tmp_path, "federal.tax_table." + key, 10000)
+    with pytest.raises(F.TaxLawSetError, match="is 100,000 and worksheet_min_income is 10,000.*whole federal.tax_table"):
+        _set(tmp_path, "federal.tax_table.max_taxable_income", 100000)
+    block = {"max_taxable_income": 100000, "worksheet_min_income": 100000, "row_segments": [], "pinned_rows": []}
+    _set(tmp_path, "federal.tax_table", block)
+    assert _read(tmp_path)["federal"]["tax_table"] == block
+
+
 @pytest.mark.parametrize("first,second", [("worksheet_min_income", "max_taxable_income"),
                                           ("max_taxable_income", "worksheet_min_income")])
 def test_cache_checks_the_two_readings_in_either_order(tmp_path, first, second):

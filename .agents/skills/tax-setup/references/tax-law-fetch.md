@@ -81,6 +81,8 @@ covered year; part-year deductions, tax and AMT use these annual inputs.
   the covered-year Tax Computation Worksheet and pin it as
   `worksheet_min_income`. Never fill it by copying the ceiling. Stop and
   re-read both sources if they disagree, even when no table rows are needed.
+  To correct one already written, `set` the whole `federal.tax_table` block:
+  a single key would disagree with the other.
   Record `row_segments` exactly as printed: each run of
   rows of one width as `{over, not_over, row_width}`, each row "at least" its
   floor "but less than" its ceiling, from 0 up to the ceiling, including the

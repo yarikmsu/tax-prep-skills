@@ -320,7 +320,10 @@ def check_tax_table(tax_table, brackets_by_column: "dict | None" = None, *,
     if floor is not None:
         floor = _whole_dollars(floor, f"{_TAX_TABLE}.worksheet_min_income", positive=True)
         if ceiling is not None and floor != ceiling:
-            raise ValueError("Tax Table ceiling disagrees with the first Tax Computation Worksheet row")
+            raise ValueError(
+                f"{_TAX_TABLE}.max_taxable_income is {ceiling:,} and worksheet_min_income is {floor:,}: the Tax Table "
+                "ceiling disagrees with the first Tax Computation Worksheet row. Re-read both pages; to correct a "
+                f"figure already written, set the whole {_TAX_TABLE} block at once")
     elif complete:
         raise ValueError(f"{_TAX_TABLE}.worksheet_min_income is not fetched")
     raw_segments, raw_pins = tax_table.get("row_segments"), tax_table.get("pinned_rows")
