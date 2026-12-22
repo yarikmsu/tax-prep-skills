@@ -3246,6 +3246,26 @@ def test_an_unanswered_schedule_d_stays_unanswered(tmp_path):
     assert {key: built[key] for key in blank} == blank
 
 
+@pytest.mark.parametrize("part, line, value", [
+    ("part_ii_long_term", "line_14_prior_year_carryover", -9000),
+    ("part_i_short_term", "line_1a_1099b_box_a", {"proceeds": 5000, "cost": 2000, "gain": 3000}),
+    ("part_ii_long_term", "rows", [{"gain": 0}, {"gain": 12.5}])])
+def test_a_sale_or_carryover_beside_blank_nets_refuses(tmp_path, capsys, part, line, value):
+    # Both nets read as 0, line 7 agreed, and the 9,000 vanished from this
+    # return and from next year's rollover.
+    ws = _loss_ws(tmp_path, 0, (0, 0))
+    schedule = _template_schedule_d()
+    schedule[part][line] = value
+    path = _edit_schedule_d(ws, **schedule)
+    assert RB._main(["--workspace", str(ws)]) == 2
+    assert "none of it reaches Form 1040 line 7" in capsys.readouterr().err
+    built = json.loads(path.read_text())
+    built["schedule_d"]["part_i_short_term"]["line_7_net_short_term"] = 0
+    built["schedule_d"]["part_ii_long_term"]["line_15_net_long_term"] = 0
+    path.write_text(json.dumps(built))
+    assert RB._main(["--workspace", str(ws)]) == 0
+
+
 def _template_schedule_d():
     template = Path(RB.__file__).parents[1] / "templates" / "result_template.json"
     return json.loads(template.read_text())["schedule_d"]

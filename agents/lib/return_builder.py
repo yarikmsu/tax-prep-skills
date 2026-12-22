@@ -1350,6 +1350,13 @@ def _records_a_result(schedule: dict) -> bool:
     return any(amount is not None and _maybe_num(amount) != 0 for amount in amounts)
 
 
+def _holds_an_amount(value: object) -> bool:
+    """Whether a Schedule D part or row holds any amount but zero."""
+    if isinstance(value, (dict, list)):
+        return any(map(_holds_an_amount, value.values() if isinstance(value, dict) else value))
+    return bool(_maybe_num(value))
+
+
 def _loss_update(result: dict, derived: dict) -> dict:
     """Settle the carryover from taxable income before the line 15 floor,
     plus the senior deduction §1212(b)(2)(B) adds back."""
@@ -1372,6 +1379,10 @@ def _loss_update(result: dict, derived: dict) -> dict:
             "Schedule D records a gain or loss (line 16, line_21_loss or loss_carryforward_to_next_year), but a net "
             "it comes from is missing, or both are zero: schedule_d.part_i_short_term.line_7_net_short_term and "
             "part_ii_long_term.line_15_net_long_term. Record both nets, or clear those three fields if there is neither.")
+    if missing and any(_holds_an_amount(schedule.get(part)) for part, _ in _SCHEDULE_D_NETS):
+        raise Blocked(
+            f"Schedule D holds a sale, a distribution or a prior-year carryover, but {' and '.join(missing)} "
+            "is not recorded, so none of it reaches Form 1040 line 7. Record both nets, 0 for a term with nothing in it.")
     if len(missing) == 2:
         # Nothing is recorded: a zero written here would read next year as an
         # answered "no loss carries forward".
