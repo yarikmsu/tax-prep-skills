@@ -307,9 +307,9 @@ three fields. Fill them by hand: `schedule_d.line_16_combined` with line 7 plus
 line 15, in a gain year too; `schedule_d.line_21_loss` with the signed limited
 loss on Form 1040 line 7, null for a gain; and
 `schedule_d.loss_carryforward_to_next_year` from that worksheet's lines 8 and
-13. `/tax-rollover` carries the block into next year. The template's zero block
-silently loses the carryforward, and a zero line 16 beside a filled block reads
-as a contradiction.
+13. `/tax-rollover` carries the block into next year. A block of zeros says that
+nothing carries forward, and a zero line 16 beside a filled block reads as a
+contradiction.
 
 **Employer-stock basis adjustment — Form 8949 code B (J1):** Brokers report the
 1099-B cost basis for RSU/ESPP/NQSO shares EXCLUDING the compensation already in

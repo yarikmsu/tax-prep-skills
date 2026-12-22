@@ -132,6 +132,18 @@ def test_capital_loss_block_on_a_bound_in_cents_keeps_its_character():
     assert _split(raw)["unresolved"] == "contradiction"
 
 
+def test_a_schedule_d_nobody_filled_in_is_silent():
+    """The template's nulls answer nothing, so a live carryforward stays. One
+    amount, line 16 or a side, makes it a record to resolve."""
+    blank = {"short_term": None, "long_term": None}
+    assert _split({"line_16_combined": None, "loss_carryforward_to_next_year": blank}) == {}
+    assert _split({"line_16_combined": None}) == {}
+    assert _split({"line_16_combined": None, "loss_carryforward_to_next_year": dict(
+        blank, long_term=6000)})["unresolved"] == "contradiction"
+    assert _split({"line_16_combined": -9000, "loss_carryforward_to_next_year": blank}) == {
+        "combined": 6000, "unresolved": "contradiction", "cap_assumed": False}
+
+
 def test_capital_loss_block_totalling_less_than_the_bound_is_a_contradiction():
     """A correct worksheet total is never below abs(line 16) − cap, so a block
     below it is the template's scaffolding (all zero), a half-filled one, or

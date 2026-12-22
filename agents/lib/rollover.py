@@ -429,6 +429,10 @@ def _capital_loss_carryforward(raw, filing_status=None) -> dict:
         # calls it.
         answered = has_block and all(_is_amount(block.get(side))
                                      for side in ("short_term", "long_term"))
+        # The template's nulls: a section nobody filled in says nothing.
+        if raw.get("line_16_combined") is None and not (has_block and any(
+                block.get(side) is not None for side in ("short_term", "long_term"))):
+            return {}
         st = max(_amount(block.get("short_term")), 0) if answered else 0
         lt = max(_amount(block.get("long_term")), 0) if answered else 0
     else:

@@ -3246,13 +3246,39 @@ def test_an_unanswered_schedule_d_stays_unanswered(tmp_path):
     assert {key: built[key] for key in blank} == blank
 
 
+def _template_schedule_d():
+    template = Path(RB.__file__).parents[1] / "templates" / "result_template.json"
+    return json.loads(template.read_text())["schedule_d"]
+
+
 def test_the_untouched_template_records_no_loss(tmp_path):
-    # Its carryover block holds a `_comment` beside the two zeros.
+    # Its carryover block holds a `_comment` beside the two blanks, which
+    # next year's rollover must not read as "nothing carries".
     ws = _loss_ws(tmp_path, 0, (0, 0))
-    template = json.loads((Path(RB.__file__).parents[1] / "templates" / "result_template.json").read_text())
-    assert "_comment" in template["schedule_d"]["loss_carryforward_to_next_year"]
-    _edit_schedule_d(ws, **template["schedule_d"])
+    schedule = _template_schedule_d()
+    assert "_comment" in schedule["loss_carryforward_to_next_year"]
+    path = _edit_schedule_d(ws, **schedule)
     assert RB._main(["--workspace", str(ws)]) == 0
+    from agents.lib.rollover import _capital_loss_carryforward
+    assert _capital_loss_carryforward(json.loads(path.read_text())["schedule_d"], "Single") == {}
+
+
+@pytest.mark.parametrize("short, exit_code", [(None, 2), (0, 0), (2000, 0)])
+def test_a_net_the_template_ships_is_not_a_recorded_zero(tmp_path, capsys, short, exit_code):
+    # A 9,000 long-term loss beside a forgotten 2,000 short-term gain: line 7
+    # is -3,000 either way, and a shipped 0 carried 6,000 where 4,000 is right.
+    ws = _loss_ws(tmp_path, -3000, (0, 0))
+    schedule = _template_schedule_d()
+    schedule["part_ii_long_term"]["line_15_net_long_term"] = -9000
+    if short is not None:
+        schedule["part_i_short_term"]["line_7_net_short_term"] = short
+    path = _edit_schedule_d(ws, **schedule)
+    assert RB._main(["--workspace", str(ws)]) == exit_code
+    if exit_code:
+        assert "part_i_short_term.line_7_net_short_term is not recorded" in capsys.readouterr().err
+    else:
+        carry = json.loads(path.read_text())["schedule_d"]["loss_carryforward_to_next_year"]
+        assert (carry["short_term"], carry["long_term"]) == (0, 6000 - short)
 
 
 @pytest.mark.parametrize("part,line", [("part_i_short_term", "line_7_net_short_term"),

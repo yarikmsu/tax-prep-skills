@@ -334,7 +334,7 @@
       "line_2_digital_assets": {"proceeds": 0, "broker_proceeds": null, "cost": 0, "adjustment": 0, "adjustment_code": null, "gain": 0, "source": null},
       "line_3_digital_assets": {"proceeds": 0, "broker_proceeds": null, "cost": 0, "adjustment": 0, "adjustment_code": null, "gain": 0, "source": null},
       "line_6_prior_year_carryover": 0,
-      "line_7_net_short_term": 0
+      "line_7_net_short_term": null
     },
     "part_ii_long_term": {
       "line_8a_1099b_box_d": {"proceeds": 0, "cost": 0, "adjustment": 0, "adjustment_code": null, "employer_stock": false, "gain": 0, "source": null},
@@ -347,14 +347,14 @@
       "line_12_not_reported": 0,
       "line_13_cap_gain_dist": 0,
       "line_14_prior_year_carryover": 0,
-      "line_15_net_long_term": 0
+      "line_15_net_long_term": null
     },
-    "line_16_combined": 0,
+    "line_16_combined": null,
     "line_21_loss": null,
     "loss_carryforward_to_next_year": {
-      "_comment": "The return builder derives signed Schedule D line 21 and both positive carryovers from the Capital Loss Carryover Worksheet using taxable income before the line 15 floor plus schedule_1a.senior.allowed, the section 151 deduction IRC 1212(b)(2)(B) adds back.",
-      "short_term": 0,
-      "long_term": 0
+      "_comment": "The return builder derives signed Schedule D line 21 and both positive carryovers from the Capital Loss Carryover Worksheet using taxable income before the line 15 floor plus schedule_1a.senior.allowed, the section 151 deduction IRC 1212(b)(2)(B) adds back. Null until then: a 0 is an answer, that nothing carries.",
+      "short_term": null,
+      "long_term": null
     }
   },
 
