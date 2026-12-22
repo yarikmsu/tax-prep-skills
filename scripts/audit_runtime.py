@@ -15,7 +15,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 LOCK = "requirements.txt"
-PIN = re.compile(r"^([A-Za-z0-9][\w.-]*)==([^\s;\\]+)", re.M)
+# A pin's name, with any extras (`name[extra]==1.0`) left out as pip-audit does, and its version.
+PIN = re.compile(r"([A-Za-z0-9][\w.-]*)(?:\[[^\]]*\])?==([^\s;\\]+)")
 # (package, version) -> the flaw's CVE and GHSA ids, and why it cannot be reached.
 ACCEPTED = {
     ("pillow", "13.0.0"): (
@@ -50,9 +51,13 @@ def unsound(report: dict, status: int, lock: str) -> list[str]:
     status no longer speaks for the audit and the report has to.
     """
     dependencies = report["dependencies"]
-    pins = set(PIN.findall(lock))
+    # Hashes and comments are indented or start with "#"; every other line is a pin.
+    lines = [line for line in lock.splitlines() if line[:1] not in ("", "#", " ", "\t")]
+    read = [PIN.match(line) for line in lines]
+    pins = {pin.groups() for pin in read if pin}
     differ = pins ^ {(package["name"], package.get("version")) for package in dependencies}
     bad = [f"the report and {LOCK} differ on {name}" for name in sorted({name for name, _ in differ})]
+    bad += [f"{LOCK} has a line that is not a pin: {line}" for line, pin in zip(lines, read) if not pin]
     if not pins:
         bad.append(f"no pin was read from {LOCK}")
     # 0 is clean and 1 is "advisories found"; anything else never finished.

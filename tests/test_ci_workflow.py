@@ -886,6 +886,19 @@ class TestAnAcceptedAdvisoryExpires:
         assert "differ on" in AUDIT.unsound({"dependencies": change(pins)}, 0, lock)[0]
         assert AUDIT.unsound({"dependencies": []}, 0, "")
 
+    def test_every_line_of_a_lock_is_read(self):
+        # The dev lock carries a pin with extras, as the runtime one may.
+        for lock in LOCKS:
+            pins = [{"name": pin[1], "version": pin[2], "vulns": []} for pin in P._LOCK_PIN.finditer(lock.read_text(encoding="utf-8"))]
+            assert AUDIT.unsound({"dependencies": pins}, 0, lock.read_text(encoding="utf-8")) == []
+        extras = "a[b,c]==1.0 ; python_version < '4' \\\n    --hash=sha256:0\n    # via d\n\n"
+        whole = {"dependencies": [{"name": "a", "version": "1.0", "vulns": []}]}
+        assert AUDIT.unsound(whole, 0, extras) == []
+        assert "differ on a" in AUDIT.unsound({"dependencies": []}, 0, extras)[0]
+        for line in ("-r other.txt", "b @ https://example.org/b.whl", "b>=2"):
+            assert AUDIT.unsound(whole, 0, extras + line + "\n") == [
+                f"requirements.txt has a line that is not a pin: {line}"]
+
     def test_the_audit_is_the_one_tool_with_a_network_client(self):
         # SECURITY.md names it as the exception to its promise that nothing here
         # reaches out; tests/test_secure_fs.py holds the promise for agents/.

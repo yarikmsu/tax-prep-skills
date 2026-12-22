@@ -175,13 +175,14 @@ still fails.
 The script reads pip-audit's report rather than passing `--ignore-vuln`, which
 would go on hiding the advisory after a fix came out. That means passing where
 pip-audit exited 1, so the report must first prove itself: it lists exactly the
-lock's pins, and a finding explains the exit status. A field of the wrong shape
-fails too, because a null list of fixes would read as "no fix". For an accepted
-package it also holds each of PyPI's own records to the same rule, because
-pip-audit merges two records of one flaw and can drop a fix or an id. A listed
-fix, on an older release line too, or an id nobody accepted turns the audit red
-again, on the weekly run if no pull request comes first. A test holds the
-reachability half: neither this repository nor any installed package of the
+lock's pins, and a finding explains the exit status. A pin it skipped, for its
+marker or any other reason, was not audited, so it fails. A field of the wrong
+shape fails too, because a null list of fixes would read as "no fix". For an
+accepted package it also holds each of PyPI's own records to the same rule,
+because pip-audit merges two records of one flaw and can drop a fix or an id. A
+listed fix, on an older release line too, or an id nobody accepted turns the
+audit red again, on the weekly run if no pull request comes first. A test holds
+the reachability half: neither this repository nor any installed package of the
 runtime lock may name the vulnerable module.
 
 ## Regenerating a lock
