@@ -187,14 +187,9 @@ and 2027 Q1 (page 12). Check the full list against that table when writing
 A list write replaces the whole timeline and its source. Keep a dated
 January entry even if a future year's rate repeats the December rate.
 For §6601 interest on a late balance the Q1 rate ends March 31: fetch Q2
-and later quarters as needed for extensions. For the Form 2210 penalty the
-Q1 rate also covers April 1-15 (IRC §6621(b)(2)(B); Form 2210 instructions,
-Rate Period 4). `compute_form_2210` does not apply that rule yet: it leaves
-a penalty still accruing after March 31 uncomputed until a Q2 row is cached,
-then prices those days at the Q2 rate. Check line 38 against the Form 2210
-worksheet. Where they differ and the taxpayer agrees, let the IRS figure
-the penalty as `tax-compute` step 9.5 describes (`irs_calculates`), unless
-Form 2210 Part II box B, C or D applies: then the filer must figure it.
+and later quarters as needed for extensions. The Form 2210 penalty needs no
+Q2 row: its Q1 rate also covers April 1-15 (IRC §6621(b)(2)(B); Form 2210
+instructions, Rate Period 4), and `compute_form_2210` prices it so.
 Never cache the Q1 rate as a Q2 row: interest reads the same list. Check the
 [IRS annual currency table](https://www.irs.gov/individuals/international-taxpayers/yearly-average-currency-exchange-rates)
 and the state tables independently as they publish.

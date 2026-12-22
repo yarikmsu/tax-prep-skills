@@ -1331,10 +1331,11 @@ All shipped: AA44, the last, in #69, #70 and #82.
   the runbook's AA14 section. The freshness gate reads INCOMPLETE on the
   exchange rates and the state figures, so neither can be missed at compute
   time. It does not gate the quarters: since AA58 Form 2210 leaves a penalty
-  uncomputed, with a note, where a quarter it accrues in is missing, and an
-  extension's interest window reaches later quarters still. Fetch each through
-  `set` as it publishes, the quarters included. Filed by the review that
-  recorded Y2 as shipped.
+  uncomputed, with a note, where a quarter it accrues in is missing. The Q1
+  2027 rate covers the TY2026 penalty through April 15, 2027; an extension's
+  interest window reaches the later quarters. Fetch each through `set` as it
+  publishes, the quarters included. Filed by the review that recorded Y2 as
+  shipped.
 
 ---
 
