@@ -3658,7 +3658,7 @@ def _refuse_a_partners_base(evidence, net, wages, se_rates):
     covered = max(evidence["wages"], wages, evidence.get("covered_most") or 0)
     if abs(tax(earned + net, covered) - tax(earned) - tax(net)) >= 1:
         raise ValueError("Line 23 holds a tax that Forms 8959 and 8960 do not explain, or Schedule SE a deduction with no "
-                         "Schedule C: a partner's self-employment tax shares a wage base with this change. If Schedule 2 "
+                         "Schedule C. Record a Form 8960 tax in federal_tax_computation.niit and re-run. Otherwise a partner's self-employment tax shares a wage base with this change. If Schedule 2 "
                          "line 4 is blank, record schedule_se.schedule_1_line_15_deductible_se_tax as 0 and re-run; "
                          "otherwise re-run /tax-compute with the change")
 
@@ -3673,7 +3673,7 @@ def _one_new_business(evidence, net, wages, se_rates):
         return False
     if evidence["wages"] > 0 and evidence.get("covered_most") is None:
         raise ValueError("A new business on a joint return needs the household's W-2 box 3 wages: record "
-                         "w2_summary.box_3_ss_wages, all W-2s together, and re-run")
+                         "w2_summary.box_1_wages, box_3_ss_wages and box_5_medicare_wages, all W-2s together, and re-run")
     covered = (evidence["box_3"] if evidence.get("covered_whole")
                else max(evidence["wages"], evidence.get("covered_most") or 0)) + max(0.0, wages - evidence["wages"])
     none, whole = (_owner_se_tax(round(net, 2), line_8d, se_rates)["se_tax"]

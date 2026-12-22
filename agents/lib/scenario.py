@@ -361,13 +361,14 @@ def unexplained_se_tax(result: dict) -> float:
     so Schedule 1 line 15 recorded as 0 rules the partner out. So does a remainder
     of whole-dollar rounding: the least SE tax there is, on 400 of earnings, is about 61.
     """
-    form = result.get("form_1040") or {}
-    computed = result.get("federal_tax_computation") or {}
-    explained = ((result.get("form_8959_additional_medicare") or {}).get("line_18_total_additional_tax")
-                 or computed.get("additional_medicare_tax") or 0) + (computed.get("niit") or 0)
-    unexplained = round((form.get("line_23_other_taxes") or 0) - explained, 2)
-    if ((result.get("schedule_se") or {}).get("schedule_1_line_15_deductible_se_tax") is not None
-            or (form.get("line_10_adjustments") or 0) <= 0 or unexplained <= 2):
+    def amount(section, field):
+        block = result.get(section)
+        return _num(block.get(field) if isinstance(block, dict) else None, f"{section}.{field}")
+    explained = (amount("form_8959_additional_medicare", "line_18_total_additional_tax")
+                 or amount("federal_tax_computation", "additional_medicare_tax")) + amount("federal_tax_computation", "niit")
+    unexplained = round(amount("form_1040", "line_23_other_taxes") - explained, 2)
+    if (_schedule_se(result).get("schedule_1_line_15_deductible_se_tax") is not None
+            or amount("form_1040", "line_10_adjustments") <= 0 or unexplained <= 2):
         return 0.0
     return unexplained
 
@@ -607,17 +608,18 @@ def extract_baseline_inputs(result: dict, filing_status: "str | None" = None) ->
         profits = sum(max(0.0, _num(row.get("line_31_net"), "Schedule C activity line 31")) for row in activities)
         w2 = result.get("w2_summary")
         w2 = w2 if isinstance(w2, dict) else {}
-        # A box 3 of 0 beside other W-2 boxes is a job Social Security does not
-        # cover; a summary of zeros is the template's and records nothing.
-        w2_recorded = any(_num(w2.get(box), "W-2 " + box) for box in (
-            "box_1_wages", "box_3_ss_wages", "box_5_medicare_wages"))
         box_3 = _num(w2.get("box_3_ss_wages"), "W-2 box 3")
+        # Box 3 speaks for the household only in a summary that holds all of line
+        # 1z's pay. A 0 there is the template's own unless box 5 shows a job that
+        # Medicare covers and Social Security does not.
+        covered_whole = bool(box_3 or _num(w2.get("box_5_medicare_wages"), "W-2 box 5")) and (
+            _num(w2.get("box_1_wages"), "W-2 box 1") >= wages - 1)
         inputs["owner_se"] = {"wages": wages, "net": se_net, "rows": {}, "joint": True,
                               "most": max(se_net, profits), "se_deduction": se_deduction,
                               "partner_tax": unexplained_se_tax(result),
-                              # A summary holding all of line 1z's pay holds all of line 8d too.
-                              "covered_whole": w2_recorded and _num(w2.get("box_1_wages"), "W-2 box 1") >= wages - 1,
-                              "covered_most": max(box_3, line_4 or 0.0) if w2_recorded or line_4 else None,
+                              "covered_whole": covered_whole,
+                              "covered_most": (max(box_3, line_4 or 0.0)
+                                               if covered_whole or line_4 or box_3 >= wages - 1 else None),
                               "box_3": box_3}
     return inputs
 

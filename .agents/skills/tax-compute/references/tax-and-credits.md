@@ -592,6 +592,8 @@ NII input (Form8960 line7 under the [TY2025 instructions](https://www.irs.gov/in
 they are already ordinary Schedule1 income and must not be added to AGI again.
 Do not include all MISC income, active business income or UI/PFL indiscriminately.
 Confirm the covered year's Form8960 worksheet and deductible investment expenses.
+Record the tax in `federal_tax_computation.niit`: planning reads line 23 beyond
+it and Form 8959 as a possible partner's self-employment tax.
 
 
 ### Step 9: Compute Payments and Result (Form 1040 Lines 25-38)

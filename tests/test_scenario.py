@@ -2925,20 +2925,37 @@ def test_a_new_joint_business_counts_box_3_and_a_split_past_the_wage_base(wages,
 def test_a_job_outside_social_security_records_a_box_3_of_zero(wages):
     inputs = _baseline({
         "meta": {"filing_status": "MFJ"}, "schedule_c": {"line_31_net": 0},
-        "w2_summary": {"box_1_wages": wages, "box_3_ss_wages": 0},
+        "w2_summary": {"box_1_wages": wages, "box_3_ss_wages": 0, "box_5_medicare_wages": wages},
         "form_1040": {"line_1z_total_wages": wages}})
     # 20,000 x .9235 x .153, inside the wage base whoever runs it.
     assert compute_scenario(inputs, {"self_employment_net": 20000}, **_SEP_KW)["se_tax"] == 2825.91
 
 
-def test_a_w2_summary_of_one_job_does_not_speak_for_the_household():
+@pytest.mark.parametrize("wages, boxes", [
     # 80,000 of 180,000: the other job's box 3 is unknown and may fill the base.
+    (180000, (80000, 0, 80000)), (150000, (100000, 100000, 100000)),
+    # The template's own 0 in box 3, beside a box 1 alone.
+    (250000, (250000, 0, 0))])
+def test_a_w2_summary_that_leaves_pay_out_does_not_speak_for_the_household(wages, boxes):
     inputs = _baseline({
         "meta": {"filing_status": "MFJ"}, "schedule_c": {"line_31_net": 0},
-        "w2_summary": {"box_1_wages": 80000, "box_3_ss_wages": 0},
-        "form_1040": {"line_1z_total_wages": 180000}})
-    with pytest.raises(ValueError, match="owner allocation"):
-        compute_scenario(inputs, {"self_employment_net": 20000}, **_SEP_KW)
+        "w2_summary": dict(zip(("box_1_wages", "box_3_ss_wages", "box_5_medicare_wages"), boxes)),
+        "form_1040": {"line_1z_total_wages": wages}})
+    with pytest.raises(ValueError, match="needs the household's W-2 box 3"):
+        compute_scenario(inputs, {"self_employment_net": 10000}, **_SEP_KW)
+
+
+def test_the_partner_screen_reads_amounts_as_the_planner_does():
+    form = {"line_10_adjustments": "3,000", "line_23_other_taxes": "1,413"}
+    assert sc.unexplained_se_tax({"form_1040": form, "form_8959_additional_medicare": None}) == 1413
+    assert sc.unexplained_se_tax({"form_1040": form, "federal_tax_computation": {"niit": "1,413"}}) == 0
+    for bad in (float("nan"), float("inf"), "much"):
+        for section, field in (("form_1040", "line_23_other_taxes"), ("form_1040", "line_10_adjustments"),
+                               ("federal_tax_computation", "niit")):
+            result = {"form_1040": dict(form), "federal_tax_computation": {}}
+            result[section][field] = bad
+            with pytest.raises((ValueError, sc.ProjectionError), match=field):
+                sc.unexplained_se_tax(result)
 
 
 @pytest.mark.parametrize("status", ["MFJ", "Single", "MFS"])
@@ -2988,7 +3005,7 @@ def test_a_new_joint_business_asks_for_box_3_where_none_is_recorded():
     inputs = _baseline({
         "meta": {"filing_status": "MFJ"}, "schedule_c": {"line_31_net": 0}, "w2_summary": {"box_3_ss_wages": 0},
         "form_1040": {"line_1z_total_wages": 150000}})
-    with pytest.raises(ValueError, match="w2_summary.box_3_ss_wages"):
+    with pytest.raises(ValueError, match="box_3_ss_wages"):
         compute_scenario(inputs, {"self_employment_net": 20000}, **_SEP_KW)
     assert compute_scenario(inputs, {}, **_SEP_KW)["se_tax"] == 0
 
