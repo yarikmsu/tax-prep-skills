@@ -2221,7 +2221,7 @@ def test_a_vehicle_sold_by_the_donee_needs_its_1098c_and_no_appraisal():
     result = _result(schedule_a=schedule)
     assert any(item["sequence"] == "36" for item in FP.assembly_order(result, tax_law=_GIFT_LAW))
     assert any("Form 1098-C" in line for line in FP.attachment_checklist(result, tax_law=_GIFT_LAW))
-    used = vehicle | {"kind": "noncash", "property_type": "vehicle_used_by_donee",
+    used = vehicle | {"kind": "noncash", "property_type": "vehicle_at_market_value",
                       "similar_group": "vehicles", "appraisal_ref": "reviews/appraisal.json"}
     schedule = _itemized_gifts(0, 7000, [used])
     assert any("qualified appraisal" in issue for issue in _gift_issues(schedule, [form_1098c]))
@@ -2229,6 +2229,11 @@ def test_a_vehicle_sold_by_the_donee_needs_its_1098c_and_no_appraisal():
     assert not _gift_issues(schedule, [form_1098c, used["appraisal_ref"]])
     assert any("Form 1098-C" in line for line in FP.attachment_checklist(_result(schedule_a=schedule),
                                                                           tax_law=_GIFT_LAW))
+    # A draft with no fetched limits is still reminded; a small vehicle needs none.
+    assert any("Form 1098-C" in line for line in FP.attachment_checklist(_result(schedule_a=schedule), tax_law={}))
+    small = _itemized_gifts(0, 500, [used | {"amount": 500}])
+    assert not any("Form 1098-C" in line for line in FP.attachment_checklist(_result(schedule_a=small),
+                                                                             tax_law=_GIFT_LAW))
 
 
 def test_household_exception_is_per_item_and_needs_a_bound_appraisal():
@@ -2249,6 +2254,22 @@ def test_household_exception_is_per_item_and_needs_a_bound_appraisal():
         _result(schedule_a=schedule), tax_law=_GIFT_LAW))
     pair = _itemized_gifts(0, 1000, [dict(row, amount=500), dict(row, amount=500)])
     assert sum("Remove charitable gift" in issue for issue in _gift_issues(pair, [letter, appraisal])) == 2
+
+
+def test_a_california_only_itemizer_is_told_to_keep_the_gift_documents():
+    # The gate held the package for both documents, and no checklist named them.
+    ca = ("california_540", "schedule_ca_itemized")
+    vehicle = dict(kind="noncash", property_type="vehicle_at_market_value", amount=3000)
+    sofa = dict(kind="noncash", property_type="household_or_clothing", good_used_condition=False, amount=900)
+    chair = dict(sofa, good_used_condition=True)
+    for row, federal, reminded in ((vehicle, False, True), (sofa, False, True), (chair, False, False),
+                                   (vehicle, True, False)):
+        schedule = _itemized_gifts(0, row["amount"], [row]) | {"use_itemized": federal}
+        result = _result(schedule_a=schedule, **{ca[0]: {"ca_total_tax": 1}, ca[1]: {
+            "use_itemized": True, "charitable_inputs": schedule["inputs"]}})
+        lines = FP.attachment_checklist(result, tax_law=_GIFT_LAW)
+        assert any("CA itemized gifts the federal return does not deduct" in line for line in lines) is reminded, row
+        assert any("Attach Copy B of each Form 1098-C" in line for line in lines) is federal
 
 
 def test_a_small_gift_may_rest_on_its_acknowledgment():

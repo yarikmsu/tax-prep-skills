@@ -866,11 +866,14 @@ persona SALT usually exceeds the OBBBA cap by itself):
   better (`good_used_condition`, boolean). If false, remove the deduction
   unless the individual amount exceeds the fetched exception threshold.
   Above it bind a qualified appraisal as `appraisal_ref` and attach the
-  appraisal with Form 8283 Section B. For `vehicle_used_by_donee` verify
-  the charity's qualifying use or improvement supporting fair market value.
-  Above the vehicle threshold bind Form 1098-C or equivalent acknowledgment
+  appraisal with Form 8283 Section B. Use `vehicle_at_market_value`
+  for a car, boat or airplane deducted at fair market value, and verify on its
+  Form 1098-C which exception allows that: the charity's significant use or
+  material improvement, or a gift or a sale well below market value to a needy
+  person. Above the vehicle threshold bind Form 1098-C or equivalent acknowledgment
   as `acknowledgment_ref` and attach it. Check the group appraisal rule too.
-  Use `other` only after ruling out both classes. See the covered year's
+  Use `other` only after ruling out both classes, and never for a car,
+  boat or airplane. See the covered year's
   Publication 526 ([2025 edition](https://www.irs.gov/pub/irs-prior/p526--2025.pdf)).
   Use
   `vehicle_sold_by_donee` only for a vehicle whose deduction is limited to

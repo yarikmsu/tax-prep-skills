@@ -16,8 +16,10 @@ CATEGORIES = {"cash_public", "cash_other", "noncash_appreciated_public",
               "noncash_other", "conservation"}
 
 SUBSTANTIATION_LIMITS = ("acknowledgment_minimum", "form_8283_threshold", "qualified_appraisal_threshold")
+# Publication 526 allows a vehicle's full value where the charity uses or
+# improves it, or gives or sells it cheaply to a needy person.
 PROPERTY_LIMITS = {"household_or_clothing": "poor_condition_threshold",
-                   "vehicle_used_by_donee": "vehicle_acknowledgment_threshold"}
+                   "vehicle_at_market_value": "vehicle_acknowledgment_threshold"}
 # Form 8283 Section A takes a vehicle at any claimed value when its deduction
 # is limited to the gross proceeds of the donee's sale and the donor has the
 # contemporaneous written acknowledgment (Form 1098-C): no appraisal applies.
@@ -129,20 +131,24 @@ def _property_over_limit(row: dict, law: dict, kind: str) -> bool:
             and _amount(row.get("amount")) > substantiation_limit(law, PROPERTY_LIMITS[kind]))
 
 
-def _attachment_rows(result: dict) -> list[dict]:
+def _attachment_rows(result: dict, california: bool) -> list[dict]:
+    """The gift rows the federal return deducts or, for `california`, those a
+    California itemizer alone does."""
     gifts = current_itemized_gifts(result)
+    if california:
+        gifts = None if gifts and any(gifts) else substantiated_gifts(result)
     rows = (result.get("schedule_a") or {}).get("charitable_substantiation")
     if gifts and any(gifts) and isinstance(rows, list):
         return [row for row in rows if isinstance(row, dict)]
     return []
 
 
-def form_1098c_attached(result: dict, law: dict) -> bool:
-    for row in _attachment_rows(result):
+def form_1098c_attached(result: dict, law: dict, *, california: bool = False) -> bool:
+    for row in _attachment_rows(result, california):
         if row.get("kind") == VEHICLE_SOLD_BY_DONEE:
             return True
         try:
-            if _property_over_limit(row, law, "vehicle_used_by_donee"):
+            if _property_over_limit(row, law, "vehicle_at_market_value"):
                 return True
         except (ValueError, TypeError, AttributeError, OverflowError):
             # An unpriced draft still needs the reminder.
@@ -150,9 +156,9 @@ def form_1098c_attached(result: dict, law: dict) -> bool:
     return False
 
 
-def household_appraisal_attached(result: dict) -> bool:
+def household_appraisal_attached(result: dict, *, california: bool = False) -> bool:
     return any(row.get("kind") == "noncash" and row.get("property_type") == "household_or_clothing"
-               and row.get("good_used_condition") is False for row in _attachment_rows(result))
+               and row.get("good_used_condition") is False for row in _attachment_rows(result, california))
 
 
 def _bound(path, sources: set[str]) -> bool:
@@ -194,7 +200,7 @@ def substantiation_issues(result: dict, law: dict, sources: set[str]) -> list[st
             if property_type not in ("other", *PROPERTY_LIMITS):
                 issues.append(f"Review household, clothing or vehicle classification for charitable gift #{number}.")
             try:
-                vehicle = _property_over_limit(row, law, "vehicle_used_by_donee")
+                vehicle = _property_over_limit(row, law, "vehicle_at_market_value")
                 if property_type == "household_or_clothing":
                     condition = row.get("good_used_condition")
                     if type(condition) is not bool:

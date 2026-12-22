@@ -503,7 +503,7 @@ def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[lis
                      "item below good used condition claimed under the appraisal exception.")
     if form_1098c_attached(result, tax_law or {}):
         lines.append("Attach Copy B of each Form 1098-C (or the donee's other contemporaneous written acknowledgment) "
-                     "for qualifying donated vehicles, including a vehicle the charity used and valued at fair market value.")
+                     "for each donated vehicle over the threshold, one deducted at fair market value included.")
     f1040 = result.get("form_1040") or {}
     rental = result.get("schedule_e_rentals") or {}
     if type(rental.get("computed_tax_year")) is int:
@@ -589,6 +589,11 @@ def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[lis
             "any federal schedule other than A or B was filed — for this "
             "toolkit's returns that is almost always.",
         )
+        if (form_1098c_attached(result, tax_law or {}, california=True)
+                or household_appraisal_attached(result, california=True)):
+            lines.append("CA itemized gifts the federal return does not deduct: keep each Form 1098-C and qualified "
+                         "appraisal with the California return, and check the covered-year Schedule CA instructions "
+                         "for whether to attach them.")
         ca = result.get(ca_key) or {}
         if any(_field_num(ca, line, f"Form {ca_form} {line}") > 0
                for line in CA_FAMILY_CREDIT_LINES[ca_form]):
