@@ -433,13 +433,17 @@ def test_cli_names_what_an_unfresh_law_is_missing(tmp_path, monkeypatch, capsys)
     assert P._main(["--workspace", str(root), "--name", "reviewed"]) == 2
     err = "".join(capsys.readouterr())
     assert "tax_law_2025.json is INCOMPLETE (" in err and "/tax-setup" in err
+    typed = "-".join(("123", "45", "6789"))
     schedules = "state.brackets (refresh California schedules and status map)"
     for fields, shown in (([schedules], f"INCOMPLETE ({schedules}): refresh"), ([], "INCOMPLETE: refresh"),
-                          ([schedules, "a", "b", "c", "d"], f"({schedules}; a; b; 2 more): refresh")):
+                          ([schedules, "a", "b", "c", "d"], f"({schedules}; a; b; 2 more): refresh"),
+                          # A freshness problem quotes the value it refuses.
+                          ([f"brackets (got str: '{typed}')"], "brackets (got str: '[")):
         monkeypatch.setattr("agents.lib.tax_law_fetcher.check_freshness",
                             lambda *a, fields=fields: {"status": "INCOMPLETE", "null_fields": fields})
         assert P._main(["--workspace", str(root), "--name", "reviewed"]) == 2
-        assert shown in "".join(capsys.readouterr())
+        err = "".join(capsys.readouterr())
+        assert shown in err and typed not in err
 
 
 def test_scenario_symlink_and_unsafe_name_refuse(tmp_path):

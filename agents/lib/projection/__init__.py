@@ -2567,8 +2567,10 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
             max(0.0, state.balance) if state is not None else 0.0,
             # Dedicated CA/NY/NC forecasts do not carry a generic-bracket label.
             state_is_bracket_estimate=ca_safe_harbor is None and state_schedule is None,
-            state_left_out=state is None and not no_income_tax
-            and not _none_type_allowed(resident_code, year)),
+            # A state the filer left or earned in may be owed from a no-tax home.
+            state_left_out=state is None and (
+                bool(ny_plan or ca_plan or dedicated_note or nonresident_income_warning)
+                or not (no_income_tax or _none_type_allowed(resident_code, year)))),
         state_bracket_estimate_note=_state_bracket_estimate_note(
             state, ca_safe_harbor, federal.itemized),
         state_no_income_tax=no_income_tax,

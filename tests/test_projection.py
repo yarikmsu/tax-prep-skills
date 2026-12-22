@@ -2611,8 +2611,14 @@ def test_a_state_left_out_is_not_an_all_clear(federal_due):
 
 @pytest.mark.parametrize("cache, unknown", [("complete", False), ("flat", True), ("no tax", False),
                                             # California's cache left behind by a move to Florida.
-                                            ("another state's", False)])
-def test_the_closed_year_lead_says_when_the_state_balance_is_unknown(tmp_path, capsys, cache, unknown):
+                                            ("another state's", False),
+                                            # Moved to Florida, but the old state's part-year return,
+                                            # or income from another state, is still open.
+                                            ("ny_nonresident.ny_it203_plan", True),
+                                            ("ca_nonresident.ca_540nr_plan", True), ("nonresident", True),
+                                            # A state forecast was asked for and could not be made.
+                                            ("failed forecast", True)])
+def test_the_closed_year_lead_says_when_the_state_balance_is_unknown(tmp_path, monkeypatch, capsys, cache, unknown):
     ws = tmp_path / "ws"
     shutil.copytree(FIXTURE_WS, ws)
     path = ws / "tax_law_2026.json"
@@ -2623,7 +2629,15 @@ def test_the_closed_year_lead_says_when_the_state_balance_is_unknown(tmp_path, c
         if cache == "no tax":
             law["state"] = {"code": "FL", "type": "none"}
         profile = json.loads((ws / "taxpayer_profile.json").read_text())
-        (ws / "taxpayer_profile.json").write_text(json.dumps(dict(profile, address={"state": "FL"})))
+        profile["address"] = {"state": "FL"}
+        if cache in ("ny_nonresident.ny_it203_plan", "ca_nonresident.ca_540nr_plan"):
+            monkeypatch.setattr(f"agents.lib.tax_computations.state.{cache}", lambda profile: {"months": 5})
+        elif cache == "failed forecast":
+            inputs = json.loads((ws / "projection_inputs.json").read_text())
+            (ws / "projection_inputs.json").write_text(json.dumps(dict(inputs, state_projection={"tax_year": 2026})))
+        elif cache == "nonresident":
+            profile["flags"] = dict(profile.get("flags") or {}, has_nonresident_source_income=True)
+        (ws / "taxpayer_profile.json").write_text(json.dumps(profile))
     path.write_text(json.dumps(law))
     assert P._main(["--inputs", str(ws / "projection_inputs.json"), "--workspace", str(ws),
                     "--year", "2026", "--as-of", "12-31", "--today", "2027-01-05"]) == 0
