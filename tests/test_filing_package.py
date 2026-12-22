@@ -2221,7 +2221,7 @@ def test_a_vehicle_sold_by_the_donee_needs_its_1098c_and_no_appraisal():
     # at the threshold or less the donor deducts up to it, and no more is
     # deductible than the car was worth, whatever an auction brought.
     for amount, proceeds, value, issue in (
-            (450, 900, 900, None), (900, 900, 1000, None), (900.01, 900, 1000, "smaller of"), (900, 900, 899, "smaller of"),
+            (450, 900, 900, None), (900, 900, 1000, None), (900.01, 900, 1000, "gross_proceeds or less"), (900, 900, 899, "fair_market_value or less"),
             (450, 500, 900, "vehicle_at_market_value"), (7000, 300, 900, "vehicle_at_market_value"),
             (450, None, 900, "Record as gross_proceeds"), (450, "900", 900, "Record as gross_proceeds"),
             (450, True, 900, "Record as gross_proceeds"), (450, 900, None, "as fair_market_value"),
@@ -2245,6 +2245,11 @@ def test_a_vehicle_sold_by_the_donee_needs_its_1098c_and_no_appraisal():
         assert any("exception Form 1098-C states" in issue for issue in _gift_issues(
             _itemized_gifts(0, 7000, [used | {"vehicle_exception": exception}]), [form_1098c, used["appraisal_ref"]]))
     assert not _gift_issues(_itemized_gifts(0, 500, [used | {"amount": 500, "vehicle_exception": None}]), [form_1098c])
+    # Sold for 150 and worth 200: the threshold allows 500 and the value 200.
+    for amount, value, issue in ((200, 200, None), (500, 200, "to its fair_market_value or less"),
+                                 (500, None, "as fair_market_value"), (500, "900", "as fair_market_value")):
+        issues = _gift_issues(_itemized_gifts(0, amount, [used | {"amount": amount, "fair_market_value": value}]), [form_1098c])
+        assert (not issues) if issue is None else [i for i in issues if issue in i]
     assert any("Form 1098-C" in line for line in FP.attachment_checklist(_result(schedule_a=schedule),
                                                                           tax_law=_GIFT_LAW))
     # A draft with no fetched limits is still reminded; a small vehicle needs none.
@@ -2279,7 +2284,7 @@ def test_household_exception_is_per_item_and_needs_a_bound_appraisal():
 def test_a_california_only_itemizer_is_told_to_keep_the_gift_documents():
     # The gate held the package for both documents, and no checklist named them.
     ca = ("california_540", "schedule_ca_itemized")
-    vehicle = dict(kind="noncash", property_type="vehicle_at_market_value", amount=3000)
+    vehicle = dict(kind="noncash", property_type="vehicle_at_market_value", amount=3000, fair_market_value=3000)
     sofa = dict(kind="noncash", property_type="household_or_clothing", good_used_condition=False, amount=900)
     chair = dict(sofa, good_used_condition=True)
     art = dict(kind="noncash", property_type="other", similar_group="art", amount=501)

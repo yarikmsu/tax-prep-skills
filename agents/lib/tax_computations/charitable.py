@@ -94,6 +94,14 @@ def substantiation_limit(tax_law: dict, key: str) -> float:
     return limit
 
 
+def _over_market_value(row: dict, number: int, amount: float) -> list[str]:
+    """No donated vehicle deducts more than it was worth on the gift date."""
+    value = row.get("fair_market_value")
+    if value is None or not _positive(value):
+        return [f"Record the market value of charitable gift #{number} on the gift date as fair_market_value."]
+    return [f"Lower charitable gift #{number} to its fair_market_value or less."] if amount > value else []
+
+
 def _positive(value) -> bool:
     return (not isinstance(value, bool) and isinstance(value, (int, float))
             and math.isfinite(value) and value > 0)
@@ -214,6 +222,8 @@ def substantiation_issues(result: dict, law: dict, sources: set[str]) -> list[st
                 if vehicle and row.get("vehicle_exception") not in VEHICLE_EXCEPTIONS:
                     issues.append(f"Record the exception Form 1098-C states for charitable gift #{number}; without one "
                                   "the deduction is limited to what the charity sold the vehicle for.")
+                if property_type == "vehicle_at_market_value":
+                    issues.extend(_over_market_value(row, number, amount))
                 if property_type == "household_or_clothing":
                     condition = row.get("good_used_condition")
                     if type(condition) is not bool:
@@ -238,10 +248,10 @@ def substantiation_issues(result: dict, law: dict, sources: set[str]) -> list[st
                 elif proceeds <= limit:
                     issues.append(f"Record charitable gift #{number} as noncash vehicle_at_market_value: a vehicle sold for the "
                                   "vehicle threshold or less deducts the smaller of that threshold and its market value.")
-                elif not _positive(row.get("fair_market_value")):
-                    issues.append(f"Record the market value of charitable gift #{number} on the gift date as fair_market_value.")
-                elif amount > min(proceeds, row["fair_market_value"]):
-                    issues.append(f"Lower charitable gift #{number} to the smaller of its gross_proceeds and fair_market_value.")
+                elif amount > proceeds:
+                    issues.append(f"Lower charitable gift #{number} to its gross_proceeds or less.")
+                else:
+                    issues.extend(_over_market_value(row, number, amount))
             except (ValueError, TypeError, AttributeError, OverflowError):
                 issues.append("Fetch the covered-year charitable property limits.")
         if vehicle:

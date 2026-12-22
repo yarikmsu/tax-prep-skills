@@ -862,7 +862,9 @@ persona SALT usually exceeds the OBBBA cap by itself):
   (case and spacing do not split a group) and supply `appraisal_ref` for
   each gift in groups over the appraisal threshold. For each `noncash`
   row ask which `property_type` applies. Use `household_or_clothing`
-  for all clothing and household goods, a bag or a set included, and ask whether it is in good used condition or
+  for all clothing and household goods, a bag or a set included, but not for food,
+  paintings, antiques, other art objects, jewelry, gems or collections, which are
+  `other` (IRC §170(f)(16)(D)). Ask whether it is in good used condition or
   better (`good_used_condition`, boolean). If false, remove the deduction
   unless the individual amount exceeds the fetched exception threshold; set
   `individual_item` true only for a row that is one item, never a bag or a set.
@@ -875,7 +877,8 @@ persona SALT usually exceeds the OBBBA cap by itself):
   or under an exception its Form 1098-C states: the charity's significant use or
   material improvement, or a gift or a sale well below market value to a needy
   person. Record that exception as `vehicle_exception` (`significant_use`,
-  `material_improvement` or `needy_person`). Above the vehicle threshold bind Form 1098-C or equivalent acknowledgment
+  `material_improvement` or `needy_person`). Record the market value on the gift
+  date as `fair_market_value` on every such row. Above the vehicle threshold bind Form 1098-C or equivalent acknowledgment
   as `acknowledgment_ref` and attach it. Check the group appraisal rule too.
   Use `other` only after ruling out both classes, and never for a car,
   boat or airplane, unless the donor held it mainly for sale to customers (a
