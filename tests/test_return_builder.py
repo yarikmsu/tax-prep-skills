@@ -3342,6 +3342,32 @@ def test_a_net_that_leaves_out_its_carryover_refuses(tmp_path, capsys, carryover
     assert code == 0 or "Take the carryover off that net" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("pfic", [False, True])
+@pytest.mark.parametrize("part, change, named", [
+    # Text is an amount nobody can add up, and read as 0 it lost the carryover.
+    ("part_ii_long_term", {"line_14_prior_year_carryover": "-9000"}, "line_14_prior_year_carryover must be a finite"),
+    ("part_i_short_term", {"line_1a_1099b_box_a": {"gain": "3000"}}, "line_1a_1099b_box_a.gain must be a finite"),
+    ("part_i_short_term", {"line_1a_1099b_box_a": [{"proceeds": 5, "cost": "3"}]}, "line_1a_1099b_box_a.cost must be"),
+    # A sale over a zero net, which a PFIC return's waiver passed.
+    ("part_ii_long_term", {"line_8a_1099b_box_d": {"proceeds": 12000, "cost": 3000}}, "the difference would be lost"),
+    ("part_ii_long_term", {"line_8a_1099b_box_d": {"proceeds": 5, "cost": 5, "source": "1099-B", "adjustment": None}}, None)])
+def test_schedule_d_parts_are_checked_even_where_the_build_waives(tmp_path, capsys, pfic, part, change, named):
+    ws = _loss_ws(tmp_path, 0, (0, 0))
+    schedule = _template_schedule_d()
+    schedule["part_i_short_term"]["line_7_net_short_term"] = schedule["part_ii_long_term"]["line_15_net_long_term"] = 0
+    schedule[part].update(change)
+    _edit_schedule_d(ws, **schedule)
+    if pfic:
+        path = ws / "result.json"
+        path.write_text(json.dumps(json.loads(path.read_text()) | {"form_8621_pfic": {"funds": [{"fund_id": "f1"}]}}))
+    else:
+        RB._main(["--workspace", str(ws)])
+        capsys.readouterr()
+    code = RB._main(["--workspace", str(ws), "--check"])
+    err = capsys.readouterr().err
+    assert (code == 0) is (named is None) and (named is None or named in err), err
+
+
 @pytest.mark.parametrize("line_5, carryover, net, code", [
     # A 5,000 broker gain: a K-1's 5,000 loss brings line 7 to 0, and its 1,000
     # gain hides a 1,000 carryover's, so each must be on a line of its own.

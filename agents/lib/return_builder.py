@@ -1405,20 +1405,21 @@ def _other_lines(part: str) -> str:
     return f"(another form's amount on {other}, a K-1's on {k1})"
 
 
-def _loss_update(result: dict, derived: dict) -> dict:
-    """Settle the carryover from taxable income before the line 15 floor,
-    plus the senior deduction §1212(b)(2)(B) adds back."""
-    from agents.lib.tax_computations import capital_loss_carryover
+def _check_schedule_d_parts(result: dict) -> None:
+    """Refuse nets that lose what their own part, or line 16, 21 or the carryover, records.
 
+    A PFIC return waives the derived lines, not these."""
     schedule = _section(result, "schedule_d")
+    for part, _ in _SCHEDULE_D_NETS:
+        for key, value in _section(schedule, part).items():
+            for row in value if isinstance(value, list) else [value]:
+                amounts = ({name: row.get(name) for name in ("proceeds", "cost", "adjustment", "gain")}
+                           if isinstance(row, dict) else {"": row} if key.startswith("line_") else {})
+                for name, amount in amounts.items():
+                    if amount is not None:
+                        _num(amount, ".".join(filter(None, ("schedule_d", part, key, name))))
     short, long = _schedule_d_nets(result)
     combined = round(short + long, 2)
-    carry = schedule.get("loss_carryforward_to_next_year")
-    # Line 16 is derived here in every year: the template seeds it at 0 and no
-    # step asks for it, and rollover and the planners read it, so a stale or
-    # unfilled figure is rewritten, and --check refuses it.
-    line_16_holds = (_maybe_num(schedule.get("line_16_combined")) == combined
-                     if "line_16_combined" in schedule else not (short or long))
     missing = _missing_schedule_d_nets(result)
     if (missing or not (short or long)) and _records_a_result(schedule):
         # A net nobody filled reads as zero, and deriving from it would erase
@@ -1432,9 +1433,7 @@ def _loss_update(result: dict, derived: dict) -> dict:
             f"Schedule D holds a sale, a distribution or a prior-year carryover, but {' and '.join(missing)} "
             "is not recorded, so none of it reaches Form 1040 line 7. Record both nets, 0 for a term with nothing in it.")
     if len(missing) == 2:
-        # Nothing is recorded: a zero written here would read next year as an
-        # answered "no loss carries forward".
-        return {}
+        return
     if missing:
         # The blank net may be the loss that turns the total: line 7 agrees
         # with the other one, 0 included, and a 0/0 carryover would be written
@@ -1459,6 +1458,27 @@ def _loss_update(result: dict, derived: dict) -> dict:
                 f"schedule_d.{part}.{line} is 0, but that part's own sales, distributions and prior-year carryover "
                 f"come to {total:,.2f}, and the difference would be lost. Record the net they produce, or what else is in it "
                 f"{_other_lines(part)}.")
+
+
+def _loss_update(result: dict, derived: dict) -> dict:
+    """Settle the carryover from taxable income before the line 15 floor,
+    plus the senior deduction §1212(b)(2)(B) adds back."""
+    from agents.lib.tax_computations import capital_loss_carryover
+
+    schedule = _section(result, "schedule_d")
+    short, long = _schedule_d_nets(result)
+    combined = round(short + long, 2)
+    carry = schedule.get("loss_carryforward_to_next_year")
+    # Line 16 is derived here in every year: the template seeds it at 0 and no
+    # step asks for it, and rollover and the planners read it, so a stale or
+    # unfilled figure is rewritten, and --check refuses it.
+    line_16_holds = (_maybe_num(schedule.get("line_16_combined")) == combined
+                     if "line_16_combined" in schedule else not (short or long))
+    _check_schedule_d_parts(result)
+    if len(_missing_schedule_d_nets(result)) == 2:
+        # Nothing is recorded: a zero written here would read next year as an
+        # answered "no loss carries forward".
+        return {}
     if combined >= 0 and carry is None and schedule.get("line_21_loss") is None and line_16_holds:
         return {}
     # Line 7 was validated against the statutory limit before building line 11.
@@ -1524,6 +1544,7 @@ def _check_in_scope(result: dict) -> None:
     unlooked-at.
     """
     if _pfic_is_in_play(result):
+        _check_schedule_d_parts(result)  # `_loss_update` asks it of every other return.
         raise OutOfScope(
             "the return carries a computed §1291 PFIC result. It moves amounts OUT "
             "of lines 3a and 3b after the broker reported them "
