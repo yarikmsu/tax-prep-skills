@@ -2211,19 +2211,23 @@ def test_a_vehicle_sold_by_the_donee_needs_its_1098c_and_no_appraisal():
     contemporaneous written acknowledgment" even over $5,000, and the return
     attaches the Form 1098-C."""
     form_1098c, bank = "reviews/1098-c.json", "reviews/bank.json"
-    vehicle = {"kind": "vehicle_sold_by_donee", "amount": 7000, "gross_proceeds": 7000,
+    vehicle = {"kind": "vehicle_sold_by_donee", "amount": 7000, "gross_proceeds": 7000, "fair_market_value": 7000,
                "acknowledgment_ref": form_1098c}
     schedule = _itemized_gifts(0, 7000, [vehicle])
     assert not _gift_issues(schedule, [form_1098c])
     assert any("Bind the Form 1098-C" in issue for issue in _gift_issues(schedule, [bank]))
     # The acknowledgment is the exemption's condition at any amount. The sale
     # price decides the class: 900 with a deduction limited to a 450 basis stays,
-    # at the threshold or less the donor deducts up to it, and no more is deductible.
-    for amount, proceeds, issue in (
-            (450, 900, None), (900, 900, None), (900.01, 900, "or less"), (450, 500, "vehicle_at_market_value"),
-            (7000, 300, "vehicle_at_market_value"), (450, None, "Record as gross_proceeds"),
-            (450, "900", "Record as gross_proceeds"), (450, True, "Record as gross_proceeds")):
-        sold = {"kind": "vehicle_sold_by_donee", "amount": amount, "source_ref": bank, "gross_proceeds": proceeds}
+    # at the threshold or less the donor deducts up to it, and no more is
+    # deductible than the car was worth, whatever an auction brought.
+    for amount, proceeds, value, issue in (
+            (450, 900, 900, None), (900, 900, 1000, None), (900.01, 900, 1000, "smaller of"), (900, 900, 899, "smaller of"),
+            (450, 500, 900, "vehicle_at_market_value"), (7000, 300, 900, "vehicle_at_market_value"),
+            (450, None, 900, "Record as gross_proceeds"), (450, "900", 900, "Record as gross_proceeds"),
+            (450, True, 900, "Record as gross_proceeds"), (450, 900, None, "as fair_market_value"),
+            (450, 900, "900", "as fair_market_value")):
+        sold = {"kind": "vehicle_sold_by_donee", "amount": amount, "source_ref": bank, "gross_proceeds": proceeds,
+                "fair_market_value": value}
         issues = _gift_issues(_itemized_gifts(0, amount, [sold]), [bank])
         assert any("Bind the Form 1098-C" in found for found in issues)
         assert len(issues) == (2 if issue else 1) and (issue is None or any(issue in found for found in issues)), proceeds

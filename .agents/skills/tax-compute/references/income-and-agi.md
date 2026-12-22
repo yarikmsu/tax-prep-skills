@@ -885,7 +885,8 @@ persona SALT usually exceeds the OBBBA cap by itself):
   `vehicle_sold_by_donee` only for a vehicle sold for more than that threshold
   and so limited to the donee's gross sale proceeds; bind its Form 1098-C (or other
   contemporaneous written acknowledgment) as `acknowledgment_ref` and record its
-  sale price as `gross_proceeds`; the deduction cannot exceed it. It needs
+  sale price as `gross_proceeds` and its market value on the gift date as
+  `fair_market_value`; the deduction cannot exceed the smaller one. It needs
   no appraisal, and the package asks for the Form 1098-C to be attached.
   Verify the publicly traded status of securities with market
   records. Use the covered-year Form 8283 instructions for appraisal and

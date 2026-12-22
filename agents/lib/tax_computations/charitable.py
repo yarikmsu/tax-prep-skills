@@ -238,8 +238,10 @@ def substantiation_issues(result: dict, law: dict, sources: set[str]) -> list[st
                 elif proceeds <= limit:
                     issues.append(f"Record charitable gift #{number} as noncash vehicle_at_market_value: a vehicle sold for the "
                                   "vehicle threshold or less deducts the smaller of that threshold and its market value.")
-                elif amount > proceeds:
-                    issues.append(f"Lower charitable gift #{number} to its gross_proceeds or less.")
+                elif not _positive(row.get("fair_market_value")):
+                    issues.append(f"Record the market value of charitable gift #{number} on the gift date as fair_market_value.")
+                elif amount > min(proceeds, row["fair_market_value"]):
+                    issues.append(f"Lower charitable gift #{number} to the smaller of its gross_proceeds and fair_market_value.")
             except (ValueError, TypeError, AttributeError, OverflowError):
                 issues.append("Fetch the covered-year charitable property limits.")
         if vehicle:
