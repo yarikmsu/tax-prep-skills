@@ -10,6 +10,7 @@ import math
 
 BENEFIT_CATEGORIES = ("unemployment_compensation", "government_family_leave")
 _REVISIONS = {2025: "03/2024", 2026: "12/2026"}
+REVIEWED_YEARS = frozenset(_REVISIONS)
 
 
 def _money(value, field: str, *, signed: bool = False) -> float:

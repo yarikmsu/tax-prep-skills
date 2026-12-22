@@ -3137,7 +3137,9 @@ def schedule1_other_is_scaffold(sheet: object) -> bool:
     whatever its confirmation flags say."""
     return (isinstance(sheet, dict) and sheet.get("remaining_income") is None
             and sheet.get("computed_tax_year") is None
-            and not any(sheet.get(k) for k in (MISC_OTHER, GAMBLING_REPORTED, "gambling_income", "gambling_business_gross", "total")))
+            # Zeros and nulls are placeholders; an amount is a claim to settle.
+            and not any(sheet.get(k) for k in (MISC_OTHER, GAMBLING_REPORTED, "gambling_income", "gambling_business_gross",
+                                               "schedule_1_line_3_business_income", "total")))
 
 
 def derive_schedule1_other_workpaper(ledger: "list[LedgerRecord]", result: dict, profile: dict, *, include_rentals=True) -> "dict | None":

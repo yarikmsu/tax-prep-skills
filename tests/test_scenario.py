@@ -1936,6 +1936,26 @@ def test_schedule_c_requires_current_schedule_1_year(year):
         sc.extract_baseline_inputs(result)
 
 
+@pytest.mark.parametrize("year", [2024, 2027])
+def test_a_schedule_1_year_the_builder_refuses_does_not_plan(year):
+    # Every year on the return agrees, but neither form was reviewed for it.
+    result = _schedule_c_result(40000, _benefits_sheet(), 41000)
+    result["meta"]["tax_year"] = 2026
+    for sheet in ("schedule_1_other_income", "schedule_1_government_benefits"):
+        result[sheet]["computed_tax_year"] = 2026
+    assert sc.extract_baseline_inputs(result)["other_income"] == 1000
+    result["meta"]["tax_year"] = result["schedule_1_other_income"]["computed_tax_year"] = year
+    result["schedule_1_government_benefits"]["computed_tax_year"] = year
+    with pytest.raises(sc.ScenarioError, match=f"not been reviewed for tax year {year}"):
+        sc.extract_baseline_inputs(result)
+    del result["schedule_1_government_benefits"]
+    with pytest.raises(sc.ScenarioError, match=f"not been reviewed for tax year {year}"):
+        sc.extract_baseline_inputs(result)
+    sheet = {**_benefits_sheet(), "computed_tax_year": year}
+    with pytest.raises(sc.ScenarioError, match=f"not been reviewed for tax year {year}"):
+        sc._verify_benefit_routes(sheet, result, "routes")
+
+
 def test_zero_schedule_c_still_requires_reconciled_subtotal():
     result = _schedule_c_result(0, {}, 40000)
     other = result["schedule_1_other_income"]
@@ -1960,9 +1980,12 @@ def test_an_empty_line_3_is_a_placeholder_only_on_an_untouched_scaffold(placehol
     inputs = sc.extract_baseline_inputs(result)
     assert inputs["wages"] == 90000 and inputs["other_income"] == inputs["self_employment_net"] == 0
     # A recorded amount is a claim, on a scaffold too, and so is a null on a
-    # workpaper someone filled in.
+    # workpaper someone filled in. /tax-compute, named as the remedy, sees the
+    # claim as well and asks for the sheet to be confirmed.
     other["schedule_1_line_3_business_income"] = 40000
-    with pytest.raises(sc.ScenarioError, match="Cannot verify"):
+    with pytest.raises(ValueError, match="confirm remaining Schedule1 income"):
+        derive_schedule1_other_workpaper([], result, {"tax_year": 2026})
+    with pytest.raises(sc.ScenarioError, match="business income but no Schedule C"):
         sc.extract_baseline_inputs(result)
     other.update(schedule_1_line_3_business_income=placeholder, remaining_income=0, remaining_income_confirmed=True,
                  computed_tax_year=2026)

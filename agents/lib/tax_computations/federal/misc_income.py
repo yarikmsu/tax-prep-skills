@@ -5,6 +5,7 @@ from agents.lib.tax_computations.federal.government_benefits import _money
 from agents.lib.tax_computations.federal.gambling_income import compute_w2g_totals, WORKSHEET_NOTE, GAMBLING_NOTE
 
 _REVISIONS = {2025: "04/2025", 2026: "12/2026"}
+REVIEWED_YEARS = frozenset(_REVISIONS)
 MISC_OTHER = "miscellaneous_other_income"
 
 

@@ -48,7 +48,7 @@ from agents.lib.tax_computations import (  # noqa: E402
     net_capital_gains,
     rerun_schedule_a,
 )
-from agents.lib.tax_computations.federal import salt  # noqa: E402
+from agents.lib.tax_computations.federal import government_benefits, misc_income, salt  # noqa: E402
 from agents.lib.tax_computations.federal.gambling_income import WORKSHEET_NOTE  # noqa: E402
 from agents.lib.tax_computations.federal.schedule_c import (  # noqa: E402
     has_business_activity,
@@ -217,11 +217,15 @@ def _deducted_se_tips(result: dict, se_net: float) -> float:
     return round(deducted, 2)
 
 
-def _workpaper_year(sheet: dict, result: dict, error: str) -> int:
+def _workpaper_year(sheet: dict, result: dict, error: str, reviewed: frozenset[int]) -> int:
     year = sheet.get("computed_tax_year")
     return_year = _get(result, "meta.tax_year", default=None)
     if type(year) is not int or type(return_year) is not int or year != return_year:
         raise ScenarioError(error)
+    if year not in reviewed:
+        # The builder refuses the year too, so /tax-compute is no remedy.
+        raise ScenarioError(f"Schedule 1 has not been reviewed for tax year {year}, "
+                            "so this return cannot be modeled.")
     return year
 
 
@@ -233,7 +237,7 @@ def _verify_benefit_routes(sheet: dict, result: dict, error: str) -> None:
             raise ScenarioError(error)
         return round(value, 2)
 
-    year = _workpaper_year(sheet, result, error)
+    year = _workpaper_year(sheet, result, error, government_benefits.REVIEWED_YEARS)
     schedule_a = result.get("schedule_a") or {}
     reduction = amount("unemployment_contribution_reduction")
     if reduction and (not isinstance(schedule_a, dict) or schedule_a.get("use_itemized") is True):
@@ -271,7 +275,7 @@ def _verify_schedule_c_in_line_8(result: dict, se_net: float, line_8: float | No
             or not ca_values_agree(other.get("schedule_1_line_3_business_income"), se_net)):
         raise ScenarioError(error)
 
-    _workpaper_year(other, result, error)
+    _workpaper_year(other, result, error, misc_income.REVIEWED_YEARS)
 
     def verified_total(sheet: dict, *components: str) -> float:
         subtotal = 0.0
@@ -330,10 +334,8 @@ def _business_line_31(section: dict) -> float:
                             "or loss. Run /tax-compute before modeling this return.")
     try:
         return tied_line_31(section)
-    except (ValueError, OverflowError):
-        # The builder's message can quote the failing field's value, and this
-        # one reaches planning output: name the remedy, never the value.
-        # /tax-compute reports the field itself.
+    except ValueError:
+        # Planning names the remedy; /tax-compute names the field.
         raise ScenarioError("Schedule C lines 1-31 do not tie as /tax-compute writes them. "
                             "Run /tax-compute before modeling this return.") from None
 
@@ -392,7 +394,7 @@ def extract_baseline_inputs(result: dict) -> dict:
                and not schedule1_other_is_scaffold(other))
     if ((isinstance(sc, dict) and has_business_activity(sc))
             or (isinstance(other, dict) and "schedule_1_line_3_business_income" in other
-                and not (other["schedule_1_line_3_business_income"] in (None, 0) and schedule1_other_is_scaffold(other)))
+                and not schedule1_other_is_scaffold(other))
             or flagged):
         _verify_schedule_c_in_line_8(result, se_net, _known_amount(raw_line_8))
     nonbusiness_income = _num(raw_line_8, "other_income")

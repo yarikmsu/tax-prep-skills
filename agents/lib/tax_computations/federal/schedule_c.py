@@ -2,9 +2,21 @@
 
 from typing import Iterable
 
-from agents.lib.tax_computations._shared import _amount, _normalize_filing_status
+from agents.lib.tax_computations import _shared
+from agents.lib.tax_computations._shared import _normalize_filing_status
 
 FORM_8959 = "form_8959_additional_medicare"
+
+
+def _amount(value, what: str, allow_negative: bool = False) -> float:
+    """The shared reader with the value left out of its message: a name typed into an
+    amount line would print in every gate that reports the refusal. An integer too
+    large for a float is refused the same way."""
+    try:
+        return _shared._amount(value, what, allow_negative=allow_negative)
+    except (ValueError, OverflowError):
+        sign = "signed" if allow_negative else "nonnegative"
+        raise ValueError(f"{what} must be a finite {sign} amount") from None
 
 
 def has_business_activity(section: dict) -> bool:
