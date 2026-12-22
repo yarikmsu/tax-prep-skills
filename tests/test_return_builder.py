@@ -3220,6 +3220,18 @@ def test_a_gain_beside_a_blank_net_needs_the_other_recorded(tmp_path, capsys, bl
     assert "part_ii_long_term.line_15_net_long_term is not recorded" in capsys.readouterr().err
 
 
+def test_an_unanswered_schedule_d_stays_unanswered(tmp_path):
+    ws = _loss_ws(tmp_path, 0, (0, 0))
+    blank = {"part_i_short_term": {"line_7_net_short_term": None}, "part_ii_long_term": {"line_15_net_long_term": None},
+             "line_16_combined": None, "line_21_loss": None,
+             "loss_carryforward_to_next_year": {"short_term": None, "long_term": None}}
+    path = _edit_schedule_d(ws, **blank)
+    assert RB._main(["--workspace", str(ws)]) == 0
+    built = json.loads(path.read_text())["schedule_d"]
+    # A written 0/0 told next year's rollover to retire a live carryforward.
+    assert {key: built[key] for key in blank} == blank
+
+
 def test_the_untouched_template_records_no_loss(tmp_path):
     # Its carryover block holds a `_comment` beside the two zeros.
     ws = _loss_ws(tmp_path, 0, (0, 0))

@@ -1372,7 +1372,11 @@ def _loss_update(result: dict, derived: dict) -> dict:
             "Schedule D records a gain or loss (line 16, line_21_loss or loss_carryforward_to_next_year), but a net "
             "it comes from is missing, or both are zero: schedule_d.part_i_short_term.line_7_net_short_term and "
             "part_ii_long_term.line_15_net_long_term. Record both nets, or clear those three fields if there is neither.")
-    if (short or long) and missing:
+    if missing and not (short or long):
+        # Nothing is recorded: a zero written here would read next year as an
+        # answered "no loss carries forward".
+        return {}
+    if missing:
         # The blank net may be the loss that turns the total: line 7 agrees
         # with the other one, and a 0/0 carryover would be written as computed.
         raise Blocked(
