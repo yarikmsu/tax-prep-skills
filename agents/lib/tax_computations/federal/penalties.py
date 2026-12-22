@@ -551,9 +551,14 @@ def compute_form_2210(
     # window, so an early payment needs no later quarter. A later cached rate
     # also cannot bridge a missing middle quarter.
     starts = {eff for eff, _ in periods}
+    # §6621(b)(2)(B): for this penalty March's rate also covers the
+    # first 15 days of April, so the January quarter's row prices the tail and
+    # an April row, which §6601 interest reads, never does.
+    april = datetime.date(tax_year + 1, 4, 1)
+    periods = [(eff, rate) for eff, rate in periods if eff < april]
     for _, start, end in accruing:
         quarter = _quarter_start_on_or_before(start)
-        while quarter < end:
+        while quarter < min(end, april):
             if quarter not in starts:
                 notes.append(
                     f"federal.underpayment_rates is missing the §6621 quarter "

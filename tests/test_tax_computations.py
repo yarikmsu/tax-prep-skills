@@ -2406,17 +2406,17 @@ class TestForm2210:
                               prior_year_tax=5000, prior_year_agi=60000)
         assert r["no_penalty"] and "de minimis" in r["no_penalty_reason"]
 
-    def test_rates_missing_apr1_reset_are_not_computed(self):
-        """A filing-year January row never authorizes April1–15 pricing."""
+    def test_the_january_row_prices_the_penalty_without_an_april_row(self):
+        """§6621(b)(2)(B): March's rate also applies to April 1-15 here."""
         r = compute_form_2210(20000, 8000, "Single", 2025,
                               prior_year_tax=10000, prior_year_agi=100000,
                               underpayment_rates=_2210_RATES[:-1])
-        assert not r["penalty_computed"] and r["penalty"] is None
-        assert any("2026-04-01" in n and "missing" in n for n in r["notes"])
+        assert r["penalty_computed"] and r["penalty"] == 97.01
+        assert not any("2026-04-01" in n for n in r["notes"])
         full = compute_form_2210(20000, 8000, "Single", 2025,
                                  prior_year_tax=10000, prior_year_agi=100000,
                                  underpayment_rates=_2210_RATES)
-        assert full["penalty_computed"] and full["penalty"] is not None
+        assert full["penalty"] == r["penalty"]
 
 
 # ============================================================
