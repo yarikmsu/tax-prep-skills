@@ -2143,8 +2143,16 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
     if cache_mismatch is not None:
         state_modeled, state_mtr = False, None
     else:
-        state_modeled, state_mtr = _state_marginal_rate(tax_law, filing_status,
-                                                        base_out["taxable_income"])
+        try:
+            state_modeled, state_mtr = _state_marginal_rate(tax_law, filing_status,
+                                                            base_out["taxable_income"])
+        except ValueError as exc:
+            # An older or half-fetched California cache. Leaving the state out
+            # only under-states the benefit, so the federal figures stand.
+            if "Refresh California" not in str(exc):
+                raise
+            state_modeled, state_mtr = False, None
+            cache_mismatch = f"{exc}; state savings not modeled"
     state_rate_floor_note = (
         _STATE_RATE_FLOOR_NOTE
         if state_modeled and (tax_law.get("state") or {}).get(

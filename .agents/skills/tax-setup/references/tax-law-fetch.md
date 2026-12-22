@@ -195,7 +195,8 @@ covered year; part-year deductions, tax and AMT use these annual inputs.
   `state.brackets.y`, and `state.brackets.z`. Save the verified
   `state.bracket_schedule_by_status` map (single and mfs use x, mfj and
   qss use y, hoh uses z) with the same annual source. Refresh legacy flat
-  lists from the source. A shared URL alone cannot identify a schedule.
+  lists from the source. A shared URL alone cannot identify a schedule, so
+  `set` refuses a Schedule Y that is not twice X, or a Z that is X or Y.
 - For CA: Search `"FTB California {year} tax brackets"`, `"California {year} standard deduction"`,
   and `"California SDI rate {year}"` → populate `state.sdi_rate`. Populate
   `state.sdi_wage_limit` ONLY for pre-2024 years (SB 951 removed the SDI wage

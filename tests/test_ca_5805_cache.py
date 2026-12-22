@@ -106,3 +106,65 @@ def test_seed_contains_no_default_shares_thresholds_dates_or_rates():
     assert policy['prior_year_share_high_income'] is None
     assert policy['current_year_share'] is None
     assert policy['early_filing_deadline'] is None
+
+
+# FTB 2025 Form 540 rate schedules: the breaks of X, Y and Z.
+CA_BREAKS = {'x': (11079, 26264, 41452, 57542, 72724, 371479, 445771, 742953),
+             'y': (22158, 52528, 82904, 115084, 145448, 742958, 891542, 1485906),
+             'z': (22173, 52530, 67716, 83805, 98990, 505208, 606251, 1010417)}
+
+
+def _bands(breaks):
+    rates = (.01, .02, .04, .06, .08, .093, .103, .113, .123)
+    return [{'min': low, 'max': high, 'rate': rate}
+            for low, high, rate in zip((0, *breaks), (*breaks, None), rates, strict=True)]
+
+
+@pytest.mark.parametrize('order', ['xyz', 'zyx', 'yzx'])
+def test_the_published_schedules_save_in_any_order(tmp_path, order):
+    cache(tmp_path)
+    for key in order:
+        F.set_figure(2025, f'state.brackets.{key}', _bands(CA_BREAKS[key]), SOURCE, str(tmp_path), now=NOW)
+
+
+@pytest.mark.parametrize(('letter', 'table'), [
+    ('y', 'x'), ('y', 'z'), ('z', 'x'), ('z', 'y'), ('x', 'y'), ('x', 'z')])
+@pytest.mark.parametrize('last', [True, False])
+def test_a_schedule_saved_under_another_letter_refuses(tmp_path, letter, table, last):
+    # Schedule X saved as Y taxed a couple at single rates: all three share
+    # one page, so the source pin matched and nothing compared the bands.
+    path = cache(tmp_path)
+    keys = sorted(CA_BREAKS, key=lambda key: (key == letter) is last)
+
+    def fill():
+        for key in keys:
+            F.set_figure(2025, f'state.brackets.{key}', _bands(CA_BREAKS[table if key == letter else key]),
+                         SOURCE, str(tmp_path), now=NOW)
+    with pytest.raises(F.TaxLawSetError, match='check each schedule'):
+        fill()
+    # An edit that went around `set` is reported by the freshness check too.
+    data = json.loads(path.read_text())
+    data['state']['brackets'] = {key: _bands(CA_BREAKS[table if key == letter else key]) for key in 'xyz'}
+    path.write_text(json.dumps(data))
+    assert any('check each schedule' in field for field in F.check_freshness(2025, str(tmp_path))['null_fields'])
+
+
+def test_two_wrong_schedules_are_replaced_together(tmp_path):
+    # Each correction alone would refuse against the other's wrong bands.
+    path = cache(tmp_path)
+    data = json.loads(path.read_text())
+    data['state']['brackets'] = {key: _bands([b + 1000 * (key != 'z') for b in CA_BREAKS[key]]) for key in 'xyz'}
+    path.write_text(json.dumps(data))
+    with pytest.raises(F.TaxLawSetError, match='set state.brackets with all three'):
+        F.set_figure(2025, 'state.brackets.x', _bands(CA_BREAKS['x']), SOURCE, str(tmp_path), now=NOW)
+    F.set_figure(2025, 'state.brackets', {key: _bands(CA_BREAKS[key]) for key in 'xyz'}, SOURCE, str(tmp_path), now=NOW)
+    assert json.loads(path.read_text())['state']['brackets']['y'][0]['max'] == 22158
+
+
+def test_a_schedule_rounded_on_its_own_may_miss_double_by_a_dollar(tmp_path):
+    cache(tmp_path)
+    F.set_figure(2025, 'state.brackets.x', _bands(CA_BREAKS['x']), SOURCE, str(tmp_path), now=NOW)
+    near = [b + 1 for b in CA_BREAKS['y']]
+    F.set_figure(2025, 'state.brackets.y', _bands(near), SOURCE, str(tmp_path), now=NOW)
+    with pytest.raises(F.TaxLawSetError, match='twice'):
+        F.set_figure(2025, 'state.brackets.y', _bands([near[0] + 1, *near[1:]]), SOURCE, str(tmp_path), now=NOW)

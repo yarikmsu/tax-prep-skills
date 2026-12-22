@@ -2159,6 +2159,34 @@ def test_an_unfetched_california_cache_keeps_the_federal_harvest():
     assert "State savings not modeled" in lh.render_markdown(r)
 
 
+@pytest.mark.parametrize("stale", [
+    {"brackets": [{"rate": .093, "min": 0, "max": None}]},  # The flat list older caches hold.
+    {"brackets": {"x": [{"rate": .093, "min": 0, "max": None}], "y": [], "z": []}}])
+def test_an_old_or_half_fetched_california_cache_keeps_the_federal_harvest(stale):
+    # Leaving the state out under-states the benefit, so it degrades: the
+    # federal figures match an unfetched cache's and the report says why.
+    from agents.lib.tax_law_fetcher import create_state_template
+    law = _load("tax_law_2026.json")
+    law["state"] = create_state_template("CA", 2026)
+
+    def run():
+        return lh.build_harvest(_load("result.json"), _load("taxpayer_profile.json"), law,
+                                _load("holdings.json"), 2026, name="stale", today=TODAY)
+    unfetched = run()
+    law["state"].update(stale, bracket_schedule_by_status={})
+    r = run()
+    assert (r.state_modeled, r.state_savings, r.total_savings) == (False, 0.0, unfetched.total_savings)
+    assert "Refresh California" in lh.render_markdown(r)
+
+
+def test_a_corrupt_cache_of_another_state_still_stops_the_harvest():
+    law = _load("tax_law_2026.json")
+    law["state"] = {"code": "NC", "type": "graduated_income", "brackets": "0.0425"}
+    with pytest.raises(ValueError, match="corrupted"):
+        lh.build_harvest(_load("result.json"), _load("taxpayer_profile.json"), law,
+                         _load("holdings.json"), 2026, name="corrupt", today=TODAY)
+
+
 def test_state_marginal_rate_refuses_tn_hall_cache():
     # Codex round-23 P2 (projection.project_state_tax's twin): a pre-2021
     # TN cache carries the Hall-tax rate as brackets, but the Hall tax

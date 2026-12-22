@@ -2864,6 +2864,37 @@ def _sibling_pairs(data: dict) -> "list[tuple[str, str]]":
     return pairs
 
 
+def _check_ca_schedules(state) -> None:
+    """California's X, Y and Z against each other, so one saved under another's
+    letter refuses. All three share one page, which no source pin tells apart.
+
+    R&TC §17045 taxes a joint return at twice the tax on half its income, so
+    every Schedule Y break is twice X's. Schedule Z has its own indexed
+    breaks, each above X's in the published schedules, and never Y's.
+    """
+    schedules = state.get("brackets") if isinstance(state, dict) else None
+    if not isinstance(schedules, dict) or state.get("code") != "CA":
+        return
+    breaks = {}
+    for key in ("x", "y", "z"):
+        bands = schedules.get(key)
+        tops = [band.get("max") for band in bands[:-1] if isinstance(band, dict)] if isinstance(bands, list) else []
+        if tops and all(_is_number(top) for top in tops):
+            breaks[key] = tops
+    x, y, z = (breaks.get(key) for key in ("x", "y", "z"))
+    wrong = None
+    # Each schedule is rounded to the dollar on its own.
+    if x and y and (len(x) != len(y) or any(abs(b - 2 * a) > 1 for a, b in zip(x, y))):
+        wrong = "every state.brackets.y break is twice state.brackets.x's (R&TC §17045)"
+    elif x and z and (len(x) != len(z) or any(b <= a for a, b in zip(x, z))):
+        wrong = "every state.brackets.z break is above state.brackets.x's"
+    elif y and y == z:
+        wrong = "state.brackets.z is not state.brackets.y"
+    if wrong:
+        raise TaxLawSetError(f"California: {wrong}; check each schedule's heading. If more than one is wrong, "
+                             "set state.brackets with all three")
+
+
 def _sanity(data: dict) -> None:
     """Cross-field checks over the whole cache after a write."""
     for higher, lower in _sibling_pairs(data) + list(_ORDERED_PAIRS):
@@ -2886,6 +2917,7 @@ def _sanity(data: dict) -> None:
             raise TaxLawSetError(
                 f"{left} ({a}) differs from {right} ({b}) — §1(h) puts the two "
                 "in the same class; they are equal in every published table")
+    _check_ca_schedules(data.get("state"))
     # The federal Tax Table against itself and the cached brackets: each
     # pinned printed row must come out of the segments and the brackets, so a
     # misread width or another year's brackets refuses whichever is written last.
