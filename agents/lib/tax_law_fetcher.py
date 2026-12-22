@@ -3135,6 +3135,11 @@ def set_figure(year: int, dotted: str, value, source: str, workspace: str = ".",
     if dotted in ("state.modifications", "state.local") and value.get("tax_year") != year:
         raise TaxLawSetError("Optional state rule block must explicitly name this cache year")
     _set_path(data, dotted, value, year)
+    if re.fullmatch(r"state\.brackets\.[xyz]", dotted):  # California's alone, by the schema.
+        # An older table keyed by status: left beside the schedules, its keys
+        # kept every California figure refused after a complete refresh.
+        for key in set(data["state"]["brackets"]) - {"x", "y", "z"}:
+            del data["state"]["brackets"][key]
     _stamp_rate_year(data, dotted, year)
     if dotted == "state" or dotted == "state.wa_capital_gains":
         wa_cfg = data.get("state", {}).get("wa_capital_gains")

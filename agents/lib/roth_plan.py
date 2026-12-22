@@ -783,8 +783,13 @@ def fresh_laws(plan: dict, workspace: Path) -> dict[int, dict]:
         data = _read(path)  # refuse corrupt JSON before the cache reader's deletion path
         before = hashlib.sha256(path.read_bytes()).hexdigest()
         _validate_tax_law_year(data, year)
-        if check_freshness(year, str(workspace))["status"] != "FRESH":
-            raise PlanError("Each explicitly selected law cache must pass freshness; no implicit future-law fallback")
+        checked = check_freshness(year, str(workspace))
+        if checked["status"] != "FRESH":
+            fields = [str(field) for field in checked.get("null_fields") or []]
+            missing = "; ".join(fields[:3]) + (f"; {len(fields) - 3} more" if len(fields) > 3 else "")
+            raise PlanError(f"tax_law_{year}.json is {checked['status']}{f' ({missing})' if missing else ''}: refresh it "
+                            "with /tax-setup. Each explicitly selected law cache must pass freshness; no implicit "
+                            "future-law fallback")
         if hashlib.sha256(path.read_bytes()).hexdigest() != before:
             raise PlanError("Law changed during its freshness check")
         laws[year] = data

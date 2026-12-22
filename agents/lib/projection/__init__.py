@@ -2566,7 +2566,8 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
             proj.paychecks_remaining, year, max(0.0, federal.balance),
             max(0.0, state.balance) if state is not None else 0.0,
             # Dedicated CA/NY/NC forecasts do not carry a generic-bracket label.
-            state_is_bracket_estimate=ca_safe_harbor is None and state_schedule is None),
+            state_is_bracket_estimate=ca_safe_harbor is None and state_schedule is None,
+            state_left_out=state is None and not no_income_tax),
         state_bracket_estimate_note=_state_bracket_estimate_note(
             state, ca_safe_harbor, federal.itemized),
         state_no_income_tax=no_income_tax,
@@ -3589,6 +3590,15 @@ _W4_LEVER_STATE_ALSO_DUE = (
     "due — a separate payment to the state, on the state's own schedule; see "
     "the state section below.")
 
+_W4_LEVER_STATE_LEFT_OUT = (
+    " This report does not estimate a STATE balance, so one may be due as well; "
+    "see the state section below.")
+
+_W4_LEVER_SPENT_CLEAR_STATE_LEFT_OUT = (
+    "> **⚠ No paychecks remain in TY{year}, so the W-4 route is closed for "
+    "this year.** Extra withholding elected now applies to the year currently "
+    "running, not TY{year}. No federal balance is projected due." + _W4_LEVER_STATE_LEFT_OUT)
+
 _W4_LEVER_SPENT_CLEAR = (
     "> **⚠ No paychecks remain in TY{year}, so the W-4 route is closed for "
     "this year.** Extra withholding elected now applies to the year currently "
@@ -3614,7 +3624,8 @@ _W4_LEVER_SPENT_CLEAR_STATE_DUE = (
 
 def _w4_lever_note(paychecks_remaining: int, year: int,
                    balance_due: float, state_balance_due: float = 0.0,
-                   state_is_bracket_estimate: bool = False) -> str:
+                   state_is_bracket_estimate: bool = False,
+                   state_left_out: bool = False) -> str:
     """The lead for "Recommended actions" — which lever the year still has.
 
     Always a string, never None: the section has always opened with a sentence
@@ -3630,6 +3641,9 @@ def _w4_lever_note(paychecks_remaining: int, year: int,
     handled by a dedicated projection block; other taxed states use bracket estimates, and
     bolding one as "ALSO projected due" above a caveat the reader meets at the
     bottom of the report states an estimate with the confidence of a bill.
+
+    `state_left_out` is a taxed state this report prices nothing for. Its
+    balance is unknown, and passed as 0 it read as nothing left to pay.
     """
     state_estimate = (_W4_LEVER_STATE_ESTIMATE
                       if state_is_bracket_estimate else "")
@@ -3642,12 +3656,12 @@ def _w4_lever_note(paychecks_remaining: int, year: int,
                 _W4_LEVER_STATE_ALSO_DUE.format(
                     state_balance=_money(state_balance_due),
                     state_estimate=state_estimate)
-                if state_balance_due > 0 else ""))
+                if state_balance_due > 0 else _W4_LEVER_STATE_LEFT_OUT if state_left_out else ""))
     if state_balance_due > 0:
         return _W4_LEVER_SPENT_CLEAR_STATE_DUE.format(
             year=year, state_balance=_money(state_balance_due),
             state_estimate=state_estimate)
-    return _W4_LEVER_SPENT_CLEAR.format(year=year)
+    return (_W4_LEVER_SPENT_CLEAR_STATE_LEFT_OUT if state_left_out else _W4_LEVER_SPENT_CLEAR).format(year=year)
 
 
 

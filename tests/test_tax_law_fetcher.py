@@ -3288,6 +3288,29 @@ class TestStateWriteAndExportConsistency:
         assert ('state', 'state') in _expected_pins(updated)
         assert 'state.state' not in updated['_sources']
 
+@pytest.mark.parametrize("legacy", ["status", "flat"])
+def test_writing_the_california_schedules_clears_a_legacy_table(tmp_path, legacy):
+    # A table keyed by status kept its old keys beside x, y and z, so the
+    # documented refresh left every California figure refused.
+    from agents.lib.tax_computations import state_brackets_for_status
+    _write_cache(tmp_path, 2026)
+    path = tmp_path / "tax_law_2026.json"
+    data = json.loads(path.read_text())
+    schedules = data["state"]["brackets"]
+    statuses = data["state"].pop("bracket_schedule_by_status")
+    data["state"]["brackets"] = ({"single": schedules["x"], "mfj": schedules["y"]} if legacy == "status"
+                                 else schedules["x"])
+    path.write_text(json.dumps(data))
+    for letter in "xyz":
+        _set(tmp_path, f"state.brackets.{letter}", schedules[letter], source=FTB)
+    for status, letter in statuses.items():
+        _set(tmp_path, f"state.bracket_schedule_by_status.{status}", letter, source=FTB)
+    state = _read(tmp_path)["state"]
+    assert set(state["brackets"]) == {"x", "y", "z"}
+    assert state_brackets_for_status(state, "MFJ") == schedules["y"]
+    assert not [f for f in check_freshness(2026, str(tmp_path))["null_fields"] if f.startswith("state.bracket")]
+
+
 def test_ca_flat_schedule_requires_refresh(tmp_path):
     _write_cache(tmp_path, 2025)
     path = tmp_path / "tax_law_2025.json"
