@@ -2407,8 +2407,16 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
             state = None
             dedicated_note = str(exc) + ". No state/local balance or payment schedule is estimated."
     else:
-        state = None if ny_plan or ca_plan else project_state_tax(proj, prior, tax_law, fs,
-                                  resident_state=resident_state)
+        try:
+            state = None if ny_plan or ca_plan else project_state_tax(proj, prior, tax_law, fs,
+                                      resident_state=resident_state)
+        except ValueError as exc:
+            # An older or half-fetched California cache. No federal figure
+            # reads it, so the report stands and says what it leaves out.
+            if "Refresh California" not in str(exc):
+                raise
+            state = None
+            dedicated_note = f"{exc}. No California balance, refund or 540-ES payment is estimated."
     if state_schedule is not None:
         if state_schedule.code == "NY":
             state_vouchers = compute_ny_estimated_vouchers(

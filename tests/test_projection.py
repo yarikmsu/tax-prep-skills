@@ -2531,13 +2531,13 @@ def test_cli_keeps_the_federal_projection_beside_unfetched_california_schedules(
     assert "Skipped — no prior-year state baseline" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("resident,stops,identity", [
+@pytest.mark.parametrize("resident,ours,identity", [
     ("FL", False, "code"), ("NY", False, "code"), ("CA", True, "code"),
     # An older cache holds the name alone: still California's, for both.
     ("FL", False, "name"), ("CA", True, "name"),
-    # One that names no state is priced as the resident's, and refused as such.
+    # One that names no state is priced as the resident's, and left out as such.
     ("CA", True, None)])
-def test_a_stale_california_list_stops_only_a_california_projection(tmp_path, capsys, resident, stops, identity):
+def test_a_stale_california_list_is_left_out_loudly(tmp_path, capsys, resident, ours, identity):
     ws = tmp_path / "ws"
     shutil.copytree(FIXTURE_WS, ws)
     path = ws / "tax_law_2026.json"
@@ -2556,9 +2556,23 @@ def test_a_stale_california_list_stops_only_a_california_projection(tmp_path, ca
     code = P._main(["--inputs", str(ws / "projection_inputs.json"), "--workspace", str(ws),
                     "--year", "2026", "--as-of", "06-30", "--today", "2026-07-01"])
     captured = capsys.readouterr()
-    assert code == (1 if stops else 0)
-    assert ("Refresh California rate schedules" in captured.err) is stops
-    assert ("State cache mismatch" in captured.out) is not stops
+    # No federal figure reads the state's bands, so the report stands.
+    assert code == 0
+    assert ("Refresh California rate schedules" in captured.out) is ours
+    assert ("No California balance, refund or 540-ES payment is estimated" in captured.out) is ours
+    assert ("State cache mismatch" in captured.out) is not ours
+
+
+def test_a_corrupt_cache_of_another_state_still_stops_the_projection(tmp_path, capsys):
+    ws = tmp_path / "ws"
+    shutil.copytree(FIXTURE_WS, ws)
+    for name, change in (("tax_law_2026.json", {"state": {"code": "NJ", "type": "graduated_income", "brackets": "0.05"}}),
+                         ("taxpayer_profile.json", {"address": {"state": "NJ"}})):
+        path = ws / name
+        path.write_text(json.dumps({**json.loads(path.read_text()), **change}))
+    assert P._main(["--inputs", str(ws / "projection_inputs.json"), "--workspace", str(ws),
+                    "--year", "2026", "--as-of", "06-30", "--today", "2026-07-01"]) == 1
+    assert "corrupted" in capsys.readouterr().err
 
 
 def test_a_padded_state_code_still_names_its_state():
@@ -2567,7 +2581,7 @@ def test_a_padded_state_code_still_names_its_state():
 
 
 @pytest.mark.parametrize("missing", ["x", "y", "z"])
-def test_a_half_fetched_california_cache_stops_a_california_couple(tmp_path, capsys, missing):
+def test_a_half_fetched_california_cache_is_left_out_loudly(tmp_path, capsys, missing):
     # Without Y, "not modeled" showed no California tax and no 540-ES
     # vouchers. Without X or Z, nothing had compared Y with them, so it could
     # be Schedule X's bands.
@@ -2578,8 +2592,8 @@ def test_a_half_fetched_california_cache_stops_a_california_couple(tmp_path, cap
     law["state"]["brackets"][missing] = []
     path.write_text(json.dumps(law))
     assert P._main(["--inputs", str(ws / "projection_inputs.json"), "--workspace", str(ws),
-                    "--year", "2026", "--as-of", "06-30", "--today", "2026-07-01"]) == 1
-    assert "Refresh California rate schedules" in capsys.readouterr().err
+                    "--year", "2026", "--as-of", "06-30", "--today", "2026-07-01"]) == 0
+    assert "No California balance, refund or 540-ES payment is estimated" in capsys.readouterr().out
 
 
 def test_cli_defaults_a_closed_year_to_december_31(tmp_path):
