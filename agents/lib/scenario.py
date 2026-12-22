@@ -582,7 +582,8 @@ def extract_baseline_inputs(result: dict, filing_status: "str | None" = None) ->
         # alone and the filed deduction go along.
         profits = sum(max(0.0, _num(row.get("line_31_net"), "Schedule C activity line 31")) for row in activities)
         inputs["owner_se"] = {"wages": wages, "net": se_net, "rows": {}, "joint": True,
-                              "most": max(se_net, profits), "se_deduction": se_deduction}
+                              "most": max(se_net, profits), "se_deduction": se_deduction,
+                              "covered_most": line_4 or 0.0}
     return inputs
 
 

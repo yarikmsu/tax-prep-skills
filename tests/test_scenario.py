@@ -2895,6 +2895,29 @@ def test_a_new_joint_business_prices_where_its_owner_moves_nothing(wages, record
         assert compute_scenario(inputs, deltas, **_SEP_KW)["se_tax"] == se_tax
 
 
+@pytest.mark.parametrize(("wages", "box_5", "deltas", "se_tax"), [
+    # A 23,500 deferral: box 3 is 173,500, so its earner has 2,600 of room for
+    # 18,470 of earnings and the spouse has all of it. Box 1 alone shows 26,100.
+    (150000, 173500, {"self_employment_net": 20000}, None), (150000, None, {"self_employment_net": 20000}, 2825.91),
+    # Box 3 100,000 leaves 76,100, and a 60,000 raise 16,100.
+    (90000, 100000, {"self_employment_net": 20000}, 2825.91),
+    (90000, 100000, {"self_employment_net": 20000, "wages": 60000}, None),
+    # 190,000 is 175,465 of earnings, inside one 176,100 base; 300,000 is
+    # 277,050, and two spouses at 138,525 each owe 12,519 more than one.
+    (0, None, {"self_employment_net": 190000}, 26846.14), (0, None, {"self_employment_net": 300000}, None),
+])
+def test_a_new_joint_business_counts_box_3_and_a_split_past_the_wage_base(wages, box_5, deltas, se_tax):
+    inputs = _baseline({
+        "meta": {"filing_status": "MFJ"}, "schedule_c": {"line_31_net": 0},
+        "form_8959_additional_medicare": {"line_1_medicare_wages": box_5},
+        "form_1040": {"line_1z_total_wages": wages}})
+    if se_tax is None:
+        with pytest.raises(ValueError, match="owner allocation"):
+            compute_scenario(inputs, deltas, **_SEP_KW)
+    else:
+        assert compute_scenario(inputs, deltas, **_SEP_KW)["se_tax"] == pytest.approx(se_tax, abs=0.011)
+
+
 def test_a_joint_break_even_pair_is_not_a_new_business():
     # One spouse's 10,000 loss hides the other's 10,000 profit in the net.
     inputs = _baseline({
