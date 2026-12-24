@@ -76,13 +76,25 @@ def _w2(doc, person, wages, medicare, federal, california, **boxes):
 
 
 def _business(result, template, profile, person, gross, expenses, home, ss_wages, adjustments, half_se_tax):
-    net = gross - expenses - home
     profile["flags"]["has_self_employment"] = True
-    result["schedule_c"] = {
-        **template["schedule_c"], "line_1_gross_receipts": gross, "line_7_gross_income": gross,
-        "line_28_total_expenses": expenses, "line_29_tentative_profit": gross - expenses,
-        "line_30_home_office": home, "line_31_net": net,
-        "activities": [{"person": person, "activity_id": "trade", "line_31_net": net, "se_treatment": "regular"}]}
+    records = [_record("nec", "1099-NEC", person, self_employment_gross=gross),
+               _record("books", "business books", person, self_employment_book_gross=gross)]
+    for record in records:
+        record["business_activity_id"] = "trade"
+    books = records[1]
+    books["business_receipts"] = [{"payment_id": "p1", "amount": gross, "reported_by": ["nec"],
+                                   "evidence_file": "documents/books.csv"}]
+    books["business_costs"] = {"costs": {"category": "supplies", "amount": expenses, "business_use": 1, "allowed": expenses},
+                               **({"home": {"category": "home_office", "amount": home}} if home else {})}
+    proof = {"doc_id": "books", "sha256": books["source_sha256"], "reviewed": True}
+    # The builder works lines 1 to 31 from these records.
+    result["schedule_c"] = {**template["schedule_c"], "activities": [{
+        "person": person, "activity_id": "trade", "se_treatment": "regular", "expense_review": {
+            "reviewed": True, "participants": [person], "qualified_joint_venture": False, "returns": 0,
+            "cost_of_goods": 0, "other_income": 0, "depreciation": None,
+            "expenses": [{**proof, "reference": "costs", "category": "supplies", "paid": expenses, "business_use": 1,
+                          "allowed": expenses}],
+            "home_office": {**proof, "reference": "home", "worksheet": "home_office", "allowed": home} if home else None}}]}
     result["schedule_1_other_income"] = {"remaining_income": 0, "remaining_income_confirmed": True,
                                          "schedule_c_excluded_from_remaining": True}
     result["schedule_se"] = {"inputs": {
@@ -91,10 +103,7 @@ def _business(result, template, profile, person, gross, expenses, home, ss_wages
         "remaining_other_taxes": 0, "other_taxes_exclude_se_tax": True}}
     result["qbi_inputs"] = {"reviewed": True, "ordinary_trades_only": True, "trades": {
         "trade": {"person": person, "qualified": True, "half_se_tax": half_se_tax, "is_sstb": False}}}
-    books = _record("books", "business books", person, self_employment_book_gross=gross)
-    books["business_receipts"] = [{"payment_id": "p1", "amount": gross, "reported_by": ["nec"],
-                                   "evidence_file": "documents/books.csv"}]
-    return [_record("nec", "1099-NEC", person, self_employment_gross=gross), books]
+    return records
 
 
 def investor(tmp_path):
@@ -224,6 +233,8 @@ def prepared(tmp_path_factory):
             profile, law, result, records, federal, california = household(tmp_path_factory.mktemp("household"))
             ledger = tie_out.load_ledger({"records": records, "tax_year": 2025})
             status = result["meta"]["filing_status"]
+            if "schedule_c" in result:
+                result["schedule_c"] = return_builder.schedule_c.activity_workpaper(result["schedule_c"], ledger, 2025)
             form_8995 = {}
             result["form_1040"].update(return_builder._build_with_payment_workpaper(
                 result, law, ledger, status, profile, qbi_output=form_8995)[0])
