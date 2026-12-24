@@ -76,7 +76,9 @@ from agents.lib import material_evidence, receipt  # noqa: E402
 from agents.lib.tax_computations.federal import payments as federal_payments  # noqa: E402
 from agents.lib.tax_computations.federal import schedule_c  # noqa: E402
 from agents.lib.tax_computations.federal import source_reconciliation  # noqa: E402
-from agents.lib.tax_computations.federal.source_reconciliation import _form_words, _marketplace_title  # noqa: E402
+from agents.lib.tax_computations.federal.source_reconciliation import (  # noqa: E402
+    _form_words, _marketplace_form, _marketplace_title,
+)
 from agents.lib.rollover import (  # noqa: E402
     RolloverError,
     _validate_subpath,
@@ -780,7 +782,7 @@ def is_form_1095a(record: "LedgerRecord") -> bool:
     1095 A", an en dash, a non-breaking hyphen and an underscore all read as
     the form, so do its title and a bare "Form 1095"; 1095-B and 1095-C do not,
     nor California's FTB 3895, which shares the title."""
-    return (_marketplace_title(record.form_type)
+    return (_marketplace_form(record.form_type)
             or any(category == ADVANCE_PTC for category, _ in record.key_boxes))
 
 

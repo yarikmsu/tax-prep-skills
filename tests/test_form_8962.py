@@ -810,6 +810,9 @@ def test_every_marketplace_title_takes_a_policy_number_with_letters(title):
     record = dict(_1095a(3600.00, "own", "documents/own.pdf"), form_type=title,
                   source_form={"tax_year": 2025, "series_id": "policy-a", "account_last4": "12AB"})
     assert not _tie([record], NET_CREDIT).failed
+    # Its own title makes it one, with no column C recorded either.
+    [bare] = T.load_ledger({"records": [{**record, "key_boxes": {}, "skipped": "duplicate"}]})
+    assert T.is_form_1095a(bare)
     # An employer's coverage form is not a Marketplace policy.
     with pytest.raises(T.TieOutError, match="only four account digits"):
         _tie([{**record, "form_type": "Form 1095-C"}], NET_CREDIT)

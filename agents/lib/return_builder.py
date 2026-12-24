@@ -1384,19 +1384,23 @@ def _holds_an_amount(value: object) -> bool:
     return bool(_maybe_num(value))
 
 
-def _part_total(part: dict) -> float:
-    """What a Schedule D part's own rows, distributions and carryover come to. A row's
-    `gain` may still be the template's 0 beside its proceeds and cost."""
+def _part_total(part: dict, *, whole: bool = False) -> float:
+    """What a Schedule D part's own rows, distributions and carryover come to,
+    each figure in whole dollars first if asked. A row's `gain` may still be the
+    template's 0 beside its proceeds and cost."""
+    def read(value: float) -> float:
+        return math.copysign(_whole_dollars(abs(value)), value) if whole else value
+
     total = 0.0
     for key, value in part.items():
         rows = [row for row in (value if isinstance(value, list) else [value]) if isinstance(row, dict)]
         for row in rows:
-            sale = [_maybe_num(row.get(k)) or 0.0 for k in ("proceeds", "cost", "adjustment")]
-            total += sale[0] - sale[1] + sale[2] if any(sale) else _maybe_num(row.get("gain")) or 0.0
+            sale = [read(_maybe_num(row.get(k)) or 0.0) for k in ("proceeds", "cost", "adjustment")]
+            total += sale[0] - sale[1] + sale[2] if any(sale) else read(_maybe_num(row.get("gain")) or 0.0)
         if key.endswith("prior_year_carryover"):
-            total -= abs(_maybe_num(value) or 0.0)
+            total -= read(abs(_maybe_num(value) or 0.0))
         elif key.startswith("line_") and key not in dict(_SCHEDULE_D_NETS).values():
-            total += _maybe_num(value) or 0.0
+            total += read(_maybe_num(value) or 0.0)
     return total
 
 
@@ -1449,10 +1453,12 @@ def _check_schedule_d_parts(result: dict) -> None:
         carryover = sum(abs(_maybe_num(value) or 0.0) for key, value in schedule[part].items()
                         if key.endswith("prior_year_carryover"))
         # Off by the carryover itself, or by twice it: left out, or its sign turned.
-        # Whole-dollar rounding moves a net by up to 1, so one left out counts
-        # from 2. Any other difference in a net but 0 may be another form's or a
-        # K-1's amount that intake did not record on its own line.
-        if net and any(times * carryover >= 2 and abs(net - total - times * carryover) < 1 for times in (1, 2)):
+        # A net worked in whole dollars, each row rounded, is right too. Any other
+        # difference in a net but 0 may be another form's or a K-1's amount that
+        # intake did not record on its own line.
+        rounded = any(abs(net - figure) <= 1 for figure in (total, _part_total(schedule[part], whole=True)))
+        if net and carryover >= 1 and not rounded and min(
+                abs(net - total - times * carryover) for times in (1, 2)) < 1:
             raise Blocked(
                 f"schedule_d.{part}.{line} is {net:,.2f}, and that part's own lines come to {total:,.2f} with the "
                 f"prior-year carryover of {carryover:,.2f} subtracted. Take the carryover off that net, or record what else is in it {_other_lines(part)}.")
