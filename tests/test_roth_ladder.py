@@ -91,12 +91,15 @@ def test_net_investment_income():
     # interest 5000 + ord div 10000 + cap gain 20000 = 35000 (excludes wages/IRA)
     inputs = {"taxable_interest": 5000, "ordinary_dividends": 10000,
               "capital_gains": 20000, "wages": 165000, "ira_distribution": 99999}
-    assert rl._net_investment_income(inputs) == 35000.00
+    assert rl._net_investment_income(inputs, 0, 3000) == 35000.00
+    assert rl._net_investment_income(inputs, 400, 3000) == 35400.00
 
 
-def test_net_investment_income_loss_floored():
-    inputs = {"taxable_interest": 1000, "ordinary_dividends": 0, "capital_gains": -5000}
-    assert rl._net_investment_income(inputs) == 1000.00
+def test_a_net_loss_lowers_investment_income_up_to_the_yearly_limit():
+    # Form 8960 line 5a is Form 1040 line 7: 3,000 a year, 1,500 on a separate return.
+    inputs = {"taxable_interest": 4000, "ordinary_dividends": 0, "capital_gains": -5000}
+    assert rl._net_investment_income(inputs, 0, 3000) == 1000.00
+    assert rl._net_investment_income(inputs, 0, 1500) == 2500.00
 
 
 def test_irmaa_tiers_sorted():
@@ -730,6 +733,13 @@ def test_living_abroad_leaves_niit_unmodeled_with_its_reason():
     moved = _build(profile={**_load("taxpayer_profile.json"),
                             "flags": {"moved_abroad_this_year": True}})
     assert not moved.niit_modeled
+
+
+def test_a_claimed_foreign_exclusion_leaves_niit_and_medicare_unmodeled():
+    report = _build(profile={**_load("taxpayer_profile.json"), "flags": {
+        "lives_abroad": False, "claims_foreign_earned_income_exclusion": True}})
+    assert report.niit_modeled is False and report.rungs[0].medicare_magi is None
+    assert "claims the foreign earned income exclusion" in rl.render_markdown(report)
 
 
 def test_unanswered_lives_abroad_reads_as_possibly_abroad():

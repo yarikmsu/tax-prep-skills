@@ -509,18 +509,28 @@ def test_build_harvest_niit_modeled_when_threshold_present():
 
 def test_build_harvest_niit_relief_quantified_for_fixture():
     # MFJ, keystone-computed AGI $276K above $250K threshold:
-    #   baseline NII (Roth-ladder formula: interest + ord_div + max(0, LT))
-    #     = $2K + $6K + $15K = $23K
-    #   baseline MAGI excess = $26K → base = min($23K, $26K) = $23K → NIIT $874
-    #   harvested AGI = $269,750 (gross drops by $6,250 of harvested loss),
-    #     NII = $2K + $6K + $11,250 = $19,250,
-    #     MAGI excess = $19,750 → base = min($19,250, $19,750) = $19,250
-    #     → NIIT = $731.50
-    #   relief = $874 − $731.50 = $142.50
+    #   baseline NII = interest $2K + dividends $6K + Schedule D line 16 $18K
+    #     ($3K short, $15K long) = $26K, and MAGI excess = $26K → NIIT $988
+    #   the harvest takes $2,500 off the short gain and $3,750 off the long one:
+    #     NII = MAGI excess = $19,750 → NIIT $750.50
+    #   relief = 3.8% of the $6,250 loss = $237.50
     r = _build()
-    assert abs(r.baseline_niit - 874.00) < 0.5
-    assert abs(r.harvested_niit - 731.50) < 0.5
-    assert abs(r.niit_relief - 142.50) < 0.5
+    assert (r.baseline_niit, r.harvested_niit, r.niit_relief) == (988.00, 750.50, 237.50)
+
+
+def test_a_net_loss_lowers_investment_income_by_the_yearly_limit():
+    # $8,000 of interest and dividends, AGI far above the $250,000 limit. The
+    # $6,250 loss is allowed up to $3,000 (Form 8960 line 5a is Form 1040 line
+    # 7): 3.8% of $8,000 = $304 falls to 3.8% of $5,000 = $190.
+    result = _load("result.json")
+    result["form_1040"].update(line_1a_wages=300000, line_1z_total_wages=300000,
+                               line_7_capital_gain=0, line_11_agi=308000)
+    result["schedule_d"] = {"part_i_short_term": {"line_7_net_short_term": 0},
+                            "part_ii_long_term": {"line_15_net_long_term": 0}, "line_16_combined": 0}
+    r = lh.build_harvest(result, _load("taxpayer_profile.json"), _load("tax_law_2026.json"),
+                         _load("holdings.json"), 2026, name="harvest", today=TODAY)
+    assert r.total_loss_harvested == 6250
+    assert (r.baseline_niit, r.harvested_niit) == (304.00, 190.00)
 
 
 def test_build_harvest_fed_savings_includes_niit_relief():
@@ -2316,10 +2326,10 @@ class TestAStateWhoseBracketsAreKeyedByRateSchedule:
 
 def test_the_harvest_prices_from_the_returns_line_12():
     """AA20. The fixture harvest takes $2,500 of short-term loss off ordinary
-    income, $3,750 of long-term loss at 15% ($562.50) and $142.50 of NIIT:
+    income, $3,750 of long-term loss at 15% ($562.50) and $237.50 of NIIT:
     - line 12 $30,000: taxable income $246,000, the 24% bracket, $600;
-      $1,305 in all;
-    - line 12 $150,000: $126,000, the 22% bracket, $550; $1,255.
+      $1,400 in all;
+    - line 12 $150,000: $126,000, the 22% bracket, $550; $1,350.
     On the cache's standard deduction that itemizer's saving read $50 high,
     the direction AGENTS.md §4 makes a hard error."""
     def savings(line_12):
@@ -2329,8 +2339,8 @@ def test_the_harvest_prices_from_the_returns_line_12():
                                 _load("tax_law_2026.json"),
                                 _load("holdings.json"), 2026, name="harvest",
                                 today=TODAY).fed_savings
-    assert savings(30000) == 1305.0
-    assert savings(150000) == 1255.0
+    assert savings(30000) == 1400.0
+    assert savings(150000) == 1350.0
 
 
 def test_the_harvest_report_carries_the_medical_gate():
@@ -3283,7 +3293,7 @@ def test_the_report_dates_the_sale_and_the_window_after_it():
 ])
 def test_a_later_listed_purchase_ends_the_dates_the_figures_hold_for(ticker, through):
     r = _build(holdings=_with_buy(_planned(_load("holdings.json")), ticker, "2027-01-20"))
-    assert r.total_savings == 1886.25           # outside a 12-15 sale's window: no figure moves
+    assert r.total_savings == 1981.25           # outside a 12-15 sale's window: no figure moves
     assert r.sale_valid_through == through
 
 
@@ -3328,12 +3338,12 @@ def test_an_omitted_as_of_is_dated_from_today():
     today = datetime.date(2026, 12, 1)
     r = _build(holdings=_sale_on_today(), today=today)
     assert (r.as_of, r.as_of_source) == ("2026-12-01", "today")
-    assert r.total_savings == 1886.25           # L1 reads clear for a sale on 12-01
+    assert r.total_savings == 1981.25           # L1 reads clear for a sale on 12-01
     assert r.sale_valid_through == "2026-12-01"   # no planned purchases stated: that sale only
     planned = _build(holdings=_planned(_sale_on_today()), today=today)
     assert planned.sale_valid_through == "2026-12-05"   # the 01-05 purchase replaces one after 12-05
     later = _build(holdings={**_sale_on_today(), "as_of": "2026-12-20"}, today=today)
-    assert later.total_savings == 1464.75       # as it does on 12-20, blocking L1
+    assert later.total_savings == 1559.75       # as it does on 12-20, blocking L1
     assert "from today's date" in lh.render_markdown(r)
 
 
@@ -3929,7 +3939,7 @@ def test_without_planned_purchases_the_figures_hold_only_for_the_sale_date(state
     assert "These figures hold for a sale on **2026-12-15** only" in md
     # What clearing 12-31 missed: sold then, L1 meets a VTSAX buy on 01-20.
     later = _with_buy({**_load("holdings.json"), "as_of": "2026-12-31"}, "VTSAX", "2027-01-20")
-    assert _build(holdings=later).total_savings == 1464.75
+    assert _build(holdings=later).total_savings == 1559.75
 
 
 @pytest.mark.parametrize("through,valid", [

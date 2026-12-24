@@ -73,7 +73,8 @@ def build(p=None, r=None, prof=None, laws=None):
     return P.build_plan(p or plan(), r or result(), prof or profile(), laws or {2025: law()}, today=TODAY)
 
 
-@pytest.mark.parametrize("flags", [{"lives_abroad": True}, {"moved_abroad_this_year": True}])
+@pytest.mark.parametrize("flags", [{"lives_abroad": True}, {"moved_abroad_this_year": True},
+                                   {"claims_foreign_earned_income_exclusion": True}])
 def test_filing_year_prices_niit_abroad_from_its_confirmed_addbacks(flags):
     def cost(profile_flags):
         p = plan()
@@ -769,8 +770,8 @@ def test_each_filing_year_anchor_refuses_a_contradiction():
     with pytest.raises(P.PlanError, match="California return"):
         build(prof=prof)
     r = result()
-    r["form_1040"]["line_10_adjustments"] = 500
-    with pytest.raises(P.PlanError, match="non-SE above-AGI adjustments"):
+    r["form_1040"].update(line_10_adjustments=500, line_11_agi=39500)
+    with pytest.raises(P.PlanError, match="`adjustments` must be the return's Form 1040 line 10"):
         build(r=r)
     r = result()
     r["meta"]["source"] = "imported_prior_return"
@@ -1039,5 +1040,100 @@ def test_a_short_term_gain_is_in_the_filing_years_investment_income():
     planned["years"][0].update(other_ordinary_income=10000, net_investment_income=10000)
     build(planned, recorded)
     planned["years"][0]["net_investment_income"] = 0
+    with pytest.raises(P.PlanError, match="must match the anchored ladder"):
+        build(planned, recorded)
+
+
+def test_the_filing_year_holds_the_returns_other_deductions():
+    # An HSA deduction of 4,300. Taxable 25,700 before and 33,700 after the 8,000
+    # taxable part of the conversion, all at 10%.
+    recorded = result()
+    recorded["form_1040"].update(line_10_adjustments=4300, line_11_agi=35700, line_24_total_tax=2570)
+    planned = plan()
+    planned["years"][0]["adjustments"] = 4300
+    row = build(planned, recorded)["years"][0]
+    assert (row["federal_cost"], row["magi"]) == (800, 43700)
+    assert any("Form 1040 line 10 holds $4,300.00" in note for note in row["notes"])
+
+
+def _freelancer_and_employee():
+    """The return of a couple: one earns 200,000 of pay, the other 100,000 of profit."""
+    # 92.35% of 100,000 is 92,350, all under the freelancer's own 200,000 limit:
+    # 15.3% = 14,129.55, half 7,064.78. A SEP of 10,000 is the rest of line 10.
+    recorded = result()
+    recorded["meta"]["filing_status"] = "MFJ"
+    recorded["form_1040"].update(
+        line_1z_total_wages=200000, line_8_schedule1_other=100000, line_10_adjustments=17064.78,
+        line_11_agi=282935.22, line_24_total_tax=80000)
+    recorded["schedule_c"] = _tied_schedule_c(100000)
+    recorded["schedule_1_other_income"] = {
+        "computed_tax_year": 2025, "schedule_c_excluded_from_remaining": True, "remaining_income_confirmed": True,
+        "remaining_income": 0, "miscellaneous_other_income": 0, "gambling_income": 0,
+        "schedule_1_line_3_business_income": 100000, "total": 100000}
+    recorded["schedule_se"] = {
+        "by_owner": {"spouse": {"schedule_c_net_subject_to_se": 100000, "line_8d_social_security_wages": 0}},
+        "schedule_1_line_15_deductible_se_tax": 7064.78, "schedule_2_line_4_se_tax": 14129.55}
+    return recorded
+
+
+def test_the_filing_year_reads_half_the_se_tax_from_the_return():
+    # From the couple's 200,000 of pay the half would be 1,339.08, and no
+    # `adjustments` figure could match the return.
+    prof = profile()
+    prof["filing_status"] = "MFJ"
+    planned = plan()
+    planned["years"] = planned["years"][:1]
+    planned["years"][0].update(filing_status="MFJ", wages=200000, self_employment_net=100000, adjustments=10000)
+    assert build(planned, _freelancer_and_employee(), prof)["years"][0]["magi"] == 290935.22
+    planned["years"][0]["adjustments"] = 0
+    with pytest.raises(P.PlanError, match="`adjustments` must be"):
+        build(planned, _freelancer_and_employee(), prof)
+    planned["years"][0].update(adjustments=10000, business_owner_ss_wages=0)
+    with pytest.raises(P.PlanError, match="reads the business owner's wages from the return"):
+        build(planned, _freelancer_and_employee(), prof)
+
+
+@pytest.mark.parametrize("benefits", [0, 40000])
+def test_a_couples_forecast_prices_se_tax_on_the_owners_own_wages(benefits):
+    p = future_plan()
+    row = p["years"][0]
+    row.update(filing_status="MFJ", wages=200000, self_employment_net=100000, conversion=0)
+    if benefits:
+        row.update(social_security=benefits, social_security_inputs={
+            "tax_exempt_interest": 0, "excluded_income_addbacks": 0, "regular_worksheet_confirmed": True})
+    with pytest.raises(P.PlanError, match="needs `business_owner_ss_wages`"):
+        build(p)
+    # At this income 85% of the benefits are taxed.
+    row["business_owner_ss_wages"] = 0
+    built = build(p)["years"][0]
+    assert built["magi"] == pytest.approx(300000 - 7064.78 + benefits * .85, abs=.011)
+    if benefits:
+        worksheet = built["baseline_income_inputs"]["social_security"]["worksheet"]
+        assert worksheet["adjustments"] == pytest.approx(7064.78, abs=.011)
+    # Pay of the owner's own at the 200,000 limit leaves the Medicare part:
+    # 92,350 * 2.9% = 2,678.15, half 1,339.08.
+    row["business_owner_ss_wages"] = 200000
+    assert build(p)["years"][0]["magi"] == pytest.approx(300000 - 1339.08 + benefits * .85, abs=.011)
+
+
+def test_the_owners_wages_belong_to_a_business_year():
+    p = future_plan()
+    p["years"][0]["business_owner_ss_wages"] = 0
+    with pytest.raises(P.PlanError, match="only beside self-employment profit"):
+        build(p)
+
+
+@pytest.mark.parametrize("interest,left", [(5000, 2000), (1000, 0)])
+def test_a_net_loss_in_the_filing_year_lowers_its_investment_income(interest, left):
+    # The interest less the 3,000 a year allows, and never below zero.
+    recorded = result()
+    recorded["form_1040"].update(line_2b_taxable_interest=interest, line_7_capital_gain=-3000,
+                                 line_11_agi=37000 + interest)
+    recorded["schedule_d"] = {"part_i_short_term": {"line_7_net_short_term": 0},
+                              "part_ii_long_term": {"line_15_net_long_term": -9000}, "line_16_combined": -9000}
+    planned = plan()
+    planned["years"][0].update(other_ordinary_income=interest, capital_gains=-9000, net_investment_income=left)
+    build(planned, recorded)
+    planned["years"][0]["net_investment_income"] = interest
     with pytest.raises(P.PlanError, match="must match the anchored ladder"):
         build(planned, recorded)

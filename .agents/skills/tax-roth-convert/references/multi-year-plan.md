@@ -44,19 +44,20 @@ defaults are accepted.
   other distributions, rollovers, inherited IRA treatment or tax withholding
   from the IRA. Conversion tax is paid from outside the IRA.
 
-Every annual object requires ALL of these fields:
+Every annual object requires ALL of these fields (`business_owner_ss_wages` only as its row says):
 
 | Fields | Meaning |
 |---|---|
 | `year`, `filing_status` | Consecutive year; `Single`, `MFJ`, `MFS`, `HOH` or `QSS`. |
 | `wages`, `other_ordinary_income`, `self_employment_net` | Annual income before the conversion. Other ordinary income excludes separately entered qualified dividends, net long-term gains, Social Security and SE net income. It includes pensions, taxable interest, nonqualified dividends and ordinary short-term gains. The filing year copies the return, Schedule 1 losses included; a forecast year cannot be negative: enter a capital loss in `capital_gains`, where the §1211 capital-loss limit applies, and an ordinary loss in `adjustments`. |
 | `qualified_dividends`, `capital_gains` | Preferential dividends and net long-term gain/loss, including separately reviewed carryforward effects. No automatic capital-loss/QBI carryover between plan years. |
-| `adjustments` | Fixed non-SE above-AGI deductions. The engine calculates deductible half of SE tax. Business-attributable health/retirement adjustments and changing deduction phaseouts need separate modeling. |
+| `business_owner_ss_wages` | Forecast years with self-employment profit only. The W-2 Social Security wages (box 3) of the person who owns the business, 0 if none. Required on a joint year that also has wages, because each spouse has their own Social Security limit. A year holds one business owner; two need separate modeling. The filing year reads this from the return's Schedule SE. |
+| `adjustments` | Fixed above-AGI deductions, without the deductible half of SE tax, which the engine calculates. In the filing year, Form 1040 line 10 less that half: an HSA, IRA or SEP deduction is held as the return has it. In a forecast year, business-attributable health/retirement adjustments and changing deduction phaseouts need separate modeling. |
 | `deduction`, `additional_standard_deduction` | `standard` reads this year's selected law; enter any age/blind addition explicitly for that year. Otherwise give the complete deduction amount and an additional amount of zero. |
 | `spouse_itemizes` | Explicit boolean for MFS, null otherwise. MFS cannot choose standard when the spouse itemizes. |
 | `ctc_children` | Reviewed eligible-child count for THAT year, never last year's count copied forward. The credit is priced as nonrefundable; each such year notes that a lost refundable additional child tax credit can raise the cost. |
 | `social_security`, `social_security_inputs` | Gross benefits. When positive, inputs are `tax_exempt_interest`, `excluded_income_addbacks`, `regular_worksheet_confirmed: true`. Otherwise inputs are null. Only the regular worksheet is supported; no repayment/lump-sum method. |
-| `net_investment_income` | The explicit NIIT subset already included in income, not another income addition. |
+| `net_investment_income` | The explicit NIIT subset already included in income, not another income addition. A net capital loss lowers it, up to the yearly loss limit and never below zero. |
 | `niit_magi_addbacks`, `irmaa_magi_addbacks` | Separate reviewed amounts: NIIT and Medicare MAGI are different concepts. Medicare MAGI adds tax-exempt interest back, so the IRMAA addbacks cannot be below the year's `tax_exempt_interest` or the filing year's Form 1040 line 2a. |
 | `state`, `state_inputs` | `CA` or null for federal-only modeling, with state cost left unknown. For CA, supply that year's reviewed `state_planning_inputs` contract or null to report state cost unmodeled. Filing-year data come from the computed return and must agree. |
 | `medicare_enrollees_two_years_later`, `medicare_months_two_years_later` | Zero through two beneficiaries, and a matching list of each beneficiary's enrollment months. Two beneficiaries require MFJ for the lookback year; other returns can model one person's premium. Empty list for no beneficiaries. Partial years are explicit. |
@@ -82,7 +83,7 @@ Finally, each year contains exactly one of:
 
 Filing-year income, deduction, children, status and Social Security facts must
 match the recorded return. Its federal/state point uses the existing ladder
-unchanged. Non-SE adjustments or NIIT addbacks that its anchor cannot represent
+unchanged. NIIT addbacks that its anchor cannot represent
 require separate reviewed modeling, and so does a return whose recomputed AGI
 differs from line 11. Do not edit the return to make a plan fit.
 
