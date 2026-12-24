@@ -2671,7 +2671,7 @@ def _schedule_c_workspace(tmp_path, net=40000, *, exempt=False, other_taxes=250,
         "schedule_se": {"inputs": {"tax_year": 2026,
                                    "by_owner": {"primary": {"confirmed": True, "ss_wages": 0, "other_net_profit": 0}},
                                    "remaining_adjustments": 200, "adjustments_exclude_se_deduction": True,
-                                   "retirement": {"confirmed": True, "plans": []},
+                                   "retirement": {"confirmed": True, "other_adjustments": 200, "plans": []},
                                    "remaining_other_taxes": other_taxes, "other_taxes_exclude_se_tax": True}},
     })
     if exempt:

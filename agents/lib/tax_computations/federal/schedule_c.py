@@ -146,7 +146,8 @@ def schedule_se_workpaper(result: dict, profile: dict, ledger: Iterable, tax_law
     if net is None:
         if any(business_deductions.PLAN_BOXES.intersection(dict(row.key_boxes))
                for row in ledger if row.skipped is None):
-            raise ValueError("Self-employed plan contributions require a reviewed Schedule C")
+            raise ValueError("Self-employed plan contributions require a reviewed Schedule C. Skip a partner's "
+                             "plan statement with that reason and keep its reviewed deduction in line 10")
         stale = result.get("schedule_se")
         if isinstance(stale, dict) and (stale.get("by_owner") or stale.get("schedule_2_line_4_se_tax")
                                         or stale.get("computed_tax_year") is not None):

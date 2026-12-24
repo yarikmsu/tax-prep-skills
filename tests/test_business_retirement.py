@@ -88,6 +88,80 @@ def test_unreconciled_plans_refuse(household, defect):
         build()
 
 
+def test_adjustments_without_a_plan_must_be_named_as_other(household):
+    # A SEP left inside the total would never reach the QBI base.
+    build, records, _, inputs = household
+    del records[2:]
+    inputs["retirement"] = dict(confirmed=True, plans=[])
+    with pytest.raises(ValueError, match="excluding lines 15 and 16"):
+        build()
+    inputs["retirement"]["other_adjustments"] = 3500
+    assert "retirement_by_trade" not in build()
+    inputs.update(remaining_adjustments=0, retirement=dict(confirmed=True, plans=[]))
+    assert build()["line_10_adjustments"] == 3391.09
+
+
+def test_partnership_earnings_count_toward_the_owners_limit(household):
+    # Half the SE tax is on both incomes, so the room is measured on both. It
+    # would otherwise be 8,000 less 7,000 or more, below the 800 SEP.
+    build, _, _, inputs = household
+    inputs["by_owner"]["spouse"].update(ss_wages=30000, other_net_profit=150000)
+    assert build()["retirement_by_trade"]["b"] == 800
+
+
+@pytest.mark.parametrize("amount,refused", [(1487, False), (1488, True)])
+def test_an_employer_deduction_stops_at_the_statutory_share(household, amount, refused):
+    # The spouse: 20% of (8,000 less 565.18) is 1,486.96, with a dollar for a
+    # worksheet kept in whole dollars.
+    build, records, plans, inputs = household
+    records[-2:] = [_source("sep", "spouse", sep_employer=3000), _source("sep-review", "spouse", plan_deduction_reviewed=amount)]
+    plans[-1]["allocations"] = {"b": amount}
+    inputs["remaining_adjustments"] = 2500 + 200 + amount
+    if refused:
+        with pytest.raises(ValueError, match="25% limit"):
+            build()
+    else:
+        assert build()["retirement_by_trade"]["b"] == amount
+
+
+def test_a_solo_deferral_is_outside_the_employer_share(household):
+    # The primary's 2,000 deferral is no employer contribution. 20% of
+    # (40,000 less 2,825.91) is 7,434.82.
+    build, records, plans, inputs = household
+    records[2:4] = [_source("solo", "primary", solo_401k_deferrals=2000, solo_401k_employer=9000),
+                    _source("solo-review", "primary", plan_deduction_reviewed=9434)]
+    plans[2]["allocations"] = {"business-a": 9434}
+    inputs["remaining_adjustments"] = 9434 + 800 + 200
+    assert build()["retirement_by_trade"]["business-a"] == 9434
+    records[3] = _source("solo-review", "primary", plan_deduction_reviewed=9437)
+    plans[2]["allocations"] = {"business-a": 9437}
+    inputs["remaining_adjustments"] += 3
+    with pytest.raises(ValueError, match="25% limit"):
+        build()
+
+
+def test_a_catch_up_at_work_does_not_block_a_sep(household):
+    # Only a solo 401(k) deferral shares the limit, and the spouse has none.
+    build, records, _, _ = household
+    records[1] = _source("job", "spouse", wages=20000, ss_wages=30000, w2_elective_deferrals=13000)
+    assert build()["elective_deferrals_by_owner"]["spouse"] == 13000
+
+
+def test_a_refused_amount_is_never_printed(household):
+    build, _, _, inputs = household
+    inputs["retirement"]["other_adjustments"] = "Jane Q Sample 4471"
+    with pytest.raises(ValueError, match="excluding lines 15 and 16") as caught:
+        build()
+    assert "4471" not in str(caught.value)
+
+
+def test_a_simple_plan_is_named_as_unsupported(household):
+    build, _, plans, _ = household
+    plans[-1]["kind"] = "simple"
+    with pytest.raises(ValueError, match="SIMPLE"):
+        build()
+
+
 def test_w2_without_box_one_still_requires_deferral_review(household):
     build, records, _, _ = household
     records.append(_source("additional", "primary", ss_wages=0))

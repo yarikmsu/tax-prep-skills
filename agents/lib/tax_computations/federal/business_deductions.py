@@ -3,6 +3,10 @@
 from agents.lib.tax_computations._shared import _amount
 
 W2_DEFERRAL = "w2_elective_deferrals"
+# IRC 404(a)(3) and 404(h)(1): 25% of pay, which for an owner is earnings less
+# half the SE tax and the deduction itself, so 25/125 of the earnings before it.
+# Unindexed, and it only refuses: no amount on the return is computed from it.
+_EMPLOYER_SHARE = 0.25 / 1.25
 PLAN_BOXES = {"solo_401k_deferrals", "solo_401k_employer", "sep_employer", "plan_deduction_reviewed"}
 
 
@@ -37,10 +41,10 @@ def retirement(inputs, activities, calculated, ledger, law, year, owners):
     plans = review.get("plans")
     if not isinstance(plans, list):
         raise ValueError("Record each reviewed retirement plan")
-    if not plans and not sources and review.get("other_adjustments") is None:
-        # A confirmed no-plan screen makes all remaining adjustments unrelated.
-        return {}
-    residual = money(review.get("other_adjustments"), "adjustments excluding lines 15 and 16")
+    # A plan deduction left in the total would never reach the QBI base, so a
+    # total above zero always says how much of it is unrelated.
+    residual = money(review.get("other_adjustments", None if inputs["remaining_adjustments"] or plans else 0),
+                     "adjustments excluding lines 15 and 16")
     if not plans and not sources and residual == inputs["remaining_adjustments"]:
         return {}
     from agents.lib.tie_out import _is_w2
@@ -57,8 +61,10 @@ def retirement(inputs, activities, calculated, ledger, law, year, owners):
     trades = {row["activity_id"]: row for row in activities}
     by_trade: dict[str, float] = {}
     by_owner: dict[str, float] = {}
+    employer: dict[str, float] = {}
     additions: dict[str, float] = {}
     deferrals: dict[str, float] = {}
+    solo_deferrers = set()
     seen_plans = set()
     seen_sources = set()
 
@@ -87,7 +93,10 @@ def retirement(inputs, activities, calculated, ledger, law, year, owners):
             if plan.get("allocations") or plan.get("worksheet"):
                 raise ValueError("W-2 deferrals cannot be deducted on Schedule 1")
         else:
-            if kind not in ("solo_401k", "sep") or person not in calculated:
+            if kind not in ("solo_401k", "sep"):
+                raise ValueError("Only SEP and solo 401(k) deductions are supported here. Prepare a return "
+                                 "with a SIMPLE or another self-employed plan in tax software")
+            if person not in calculated:
                 raise ValueError("Review the self-employed plan type and owner")
             boxes = take(sources, plan.get("source"), person)
             worksheet = take(sources, plan.get("worksheet"), person)
@@ -118,12 +127,22 @@ def retirement(inputs, activities, calculated, ledger, law, year, owners):
                 raise ValueError("Retirement allocations disagree with reviewed deduction")
             by_owner[person] = round(by_owner.get(person, 0) + deductible, 2)
             owner = calculated[person]
-            if by_owner[person] > max(0, round(owner["schedule_c_net_subject_to_se"]
-                                              - owner["line_13_deductible_half"], 2)):
+            # Half the SE tax is on partnership earnings too, so they count here.
+            earnings = max(0, round(owner["schedule_c_net_subject_to_se"] + owner["other_net_profit"]
+                                    - owner["line_13_deductible_half"], 2))
+            if by_owner[person] > earnings:
                 raise ValueError("Retirement deduction exceeds owner earnings")
+            employer[person] = round(employer.get(person, 0) + max(0, deductible - deferred), 2)
+            # A dollar for a worksheet kept in whole dollars.
+            if employer[person] > round(earnings * _EMPLOYER_SHARE + 1, 2):
+                raise ValueError("Employer contributions exceed the 25% limit (20% of net self-employment "
+                                 "earnings after half the SE tax). Correct the Pub. 560 worksheet")
+            if deferred:
+                solo_deferrers.add(person)
         deferrals[person] = round(deferrals.get(person, 0) + deferred, 2)
-        if deferrals[person] > elective:
-            raise ValueError("Combined elective deferrals exceed the ordinary owner limit; review separately")
+    # Without a solo deferral, a job's own catch-up is not this deduction's concern.
+    if any(deferrals[person] > elective for person in solo_deferrers):
+        raise ValueError("Combined elective deferrals exceed the ordinary owner limit; review separately")
     total = round(sum(by_trade.values()), 2)
     if sources or payroll or round(total + residual, 2) != inputs["remaining_adjustments"]:
         raise ValueError("Reconcile all plan statements, W-2 deferrals and Schedule 1 line 16 exactly once")
