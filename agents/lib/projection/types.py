@@ -512,7 +512,7 @@ class ProjectionReport:
     mfs_deduction_note: "str | None" = None
     state_mfs_deduction_note: "str | None" = None
     # The projection holds one profit figure and one wage limit, so a joint one
-    # with two businesses reads low.
+    # with two businesses is off either way. See `_business_owner_note`.
     business_owner_note: "str | None" = None
     # A declared itemized total is priced as entered while parts of it move
     # with income, so it can read either way; the payload says so wherever

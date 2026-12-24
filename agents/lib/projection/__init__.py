@@ -382,6 +382,20 @@ def _mfs_deduction_notes(fs: str, federal, state) -> "tuple[str | None, str | No
         "low.")
 
 
+def _business_owner_note(fs: str, federal, proj) -> "str | None":
+    """What a joint projection's one profit figure and one wage limit leave open."""
+    if fs != "MFJ" or federal.se_tax <= 0:
+        return None
+    note = ("The SE tax is for one business owner. Where both spouses have a business, each has their own Social "
+            "Security limit, and the SE tax, balance due and payment targets here can be too low or too high.")
+    if proj.ss_wages is not None and (proj.business_owner_ss_wages or 0) > proj.ss_wages:
+        # Not a refusal: that figure is pay so far, scaled up, and a new job or a
+        # tips row the paystub import leaves out lifts the owner's above it.
+        note += (" The owner's Social Security wages entered are more than `ytd.ss_wages` projects for both "
+                 "spouses: check both, since a figure too high makes the SE tax too low.")
+    return note
+
+
 def _itemized_deduction_note(federal, state) -> "str | None":
     """The banner for a declared itemized total, which is priced as entered.
     Parts of it move with income and the projection holds them, so a total
@@ -1076,7 +1090,9 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
         state_withholding=ann("state_withholding"),
         medicare_wages=medicare_wages,
         medicare_withheld=ann("medicare_withheld"),
-        ss_wages=None if ytd.get("ss_wages") is None else round(ann("ss_wages") + extra_pay, 2),
+        # A job that pays no Social Security tax pays none on its bonus either.
+        ss_wages=(round(ann("ss_wages") + extra_pay, 2) if ann("ss_wages")
+                  else None if ytd.get("ss_wages") is None else 0.0),
         capital_gains=cg_legacy,
         capital_gains_short=cg_short,
         capital_gains_long=cg_long,
@@ -1134,10 +1150,6 @@ def _projected_se(proj: ProjectedInputs, filing_status: "str | None", fed: dict)
     elif household is not None and not joint and owner_wages != household:
         raise ProjectionError("Use forecast_overrides.business_owner_ss_wages only on a joint projection: "
                               "ytd.ss_wages is already the business owner's. Set it to null.")
-    elif household is not None and owner_wages > household:
-        raise ProjectionError(
-            f"forecast_overrides.business_owner_ss_wages is more than the ${household:,.2f} of Social Security "
-            "wages that ytd.ss_wages projects for both spouses. Correct whichever is wrong.")
     return compute_se_tax(proj.self_employment_net, w2_ss_wages=owner_wages,
                           ss_wage_base=(fed.get("social_security", {}) or {}).get("wage_base"))
 
@@ -2604,10 +2616,7 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
         state_unsupported_note=state_unsupported_note,
         mfs_deduction_note=mfs_deduction_note,
         state_mfs_deduction_note=state_mfs_deduction_note,
-        business_owner_note=(
-            "The SE tax is for one business owner. Where both spouses have a business, each has their own Social "
-            "Security limit, and the SE tax, balance due and payment targets here read low."
-            if fs == "MFJ" and federal.se_tax > 0 else None),
+        business_owner_note=_business_owner_note(fs, federal, proj),
         itemized_deduction_note=_itemized_deduction_note(federal, state),
         charitable_gifts_note=_charitable_gifts_note(
             federal, None if federal.schedule_a_repriced else proj.itemized_deductions))

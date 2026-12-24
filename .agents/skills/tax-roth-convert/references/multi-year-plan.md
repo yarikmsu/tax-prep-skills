@@ -44,7 +44,7 @@ defaults are accepted.
   other distributions, rollovers, inherited IRA treatment or tax withholding
   from the IRA. Conversion tax is paid from outside the IRA.
 
-Every annual object requires ALL of these fields (`business_owner_ss_wages` only as its row says):
+Every annual object requires ALL of these fields (`business_owner_ss_wages` and `adjustments_that_phase_out` only as their rows say):
 
 | Fields | Meaning |
 |---|---|
@@ -53,6 +53,7 @@ Every annual object requires ALL of these fields (`business_owner_ss_wages` only
 | `qualified_dividends`, `capital_gains` | Preferential dividends and net long-term gain/loss, including separately reviewed carryforward effects. No automatic capital-loss/QBI carryover between plan years. |
 | `business_owner_ss_wages` | Forecast years with self-employment profit only. The W-2 Social Security wages and tips (boxes 3 and 7) of the person who owns the business, 0 if none. Required on a joint year that also has wages, because each spouse has their own Social Security limit. A year holds one business owner; two need separate modeling. The filing year reads this from the return's Schedule SE. |
 | `adjustments` | Fixed above-AGI deductions, without the deductible half of SE tax, which the engine calculates. In the filing year, Form 1040 line 10 less that half: an HSA, IRA or SEP deduction is held as the return has it. In a forecast year, business-attributable health/retirement adjustments and changing deduction phaseouts need separate modeling. |
+| `adjustments_that_phase_out` | Required in the filing year when a `fill_to` target stands beside `adjustments`, and used nowhere else. The IRA and student-loan interest deductions (Schedule 1 lines 20 and 21), 0 if none. They can shrink as the conversion raises income, so the target stops short by this much. An HSA or SEP deduction does not shrink: leave it out. |
 | `deduction`, `additional_standard_deduction` | `standard` reads this year's selected law; enter any age/blind addition explicitly for that year. Otherwise give the complete deduction amount and an additional amount of zero. |
 | `spouse_itemizes` | Explicit boolean for MFS, null otherwise. MFS cannot choose standard when the spouse itemizes. |
 | `ctc_children` | Reviewed eligible-child count for THAT year, never last year's count copied forward. The credit is priced as nonrefundable; each such year notes that a lost refundable additional child tax credit can raise the cost. |
@@ -81,9 +82,8 @@ Finally, each year contains exactly one of:
   their boundary. If the baseline already exceeds the edge, no conversion fits
   that target.
 
-In the filing year, both targets stop short by what line 10 holds, since an IRA or
-student-loan deduction can phase out as the conversion raises income. The note
-gives the amount.
+In the filing year, both targets stop short by `adjustments_that_phase_out`, and a
+note gives the amount where it held the conversion back.
 
 Filing-year income, deduction, children, status and Social Security facts must
 match the recorded return. Its federal/state point uses the existing ladder

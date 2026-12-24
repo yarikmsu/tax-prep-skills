@@ -99,7 +99,7 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    for the full-year figure of the spouse who owns the business, 0 if none, and enter
    `forecast_overrides.business_owner_ss_wages`: `ytd.ss_wages` adds both spouses'
    jobs, and each spouse has their own Social Security limit. One business owner is
-   priced; where both have a business, say that the tax reads low.
+   priced; where both have a business, say that the tax can be too low or too high.
    For a Schedule A forecast, collect the year's full expense inputs and run
    `compute_schedule_a` with this year's fetched standard deduction and SALT cap.
    Store its complete `inputs` in `forecast_overrides.schedule_a_inputs`; confirm
@@ -254,7 +254,7 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
 
    **`as_of_date` must be null, not empty, to mean "absent".** In an OPEN year every PRESENT value is validated and a malformed one is refused outright — the run produces no report at all, because substituting today's date would silently relabel the YTD figures beside it. A workspace created from an older template may carry `"as_of_date": ""` (or `0`), which used to fall through to today's date and now blocks: edit it to `null`, to the MM-DD the YTD figures are current to, or pass `--as-of MM-DD` for this run.
 
-   **Read these twenty things out of the payload before you summarize anything.** The
+   **Read these 21 things out of the payload before you summarize anything.** The
    markdown in the next step carries them in prose, but the audit line below is written
    from HERE, and `safe_harbor.covered` alone is not the verdict:
 
@@ -364,6 +364,10 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
      payment recommended here read LOW. Surface each verbatim beside the figure it
      qualifies, and ask how the spouse files before presenting a balance as the amount
      to pay.
+   - **`business_owner_note`** — non-null on a joint projection with SE tax, which is
+     priced for one business owner. Ask whether both spouses have a business; if so, the
+     SE tax, balance and payment targets can be too low or too high. Surface it verbatim
+     beside them, and settle the wage figures where it questions them.
    - **`itemized_deduction_note`** — non-null wherever either projection priced a
      declared itemized total, which it holds as entered while parts of it move with
      income, so the tax and payments can read high or low. Surface it verbatim, and

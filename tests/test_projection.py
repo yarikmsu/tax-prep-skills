@@ -333,8 +333,6 @@ def test_the_owners_wages_agree_with_the_household():
     # "0 if none", typed by a single filer whose own job fills the limit: 6,870.84 too much.
     with pytest.raises(P.ProjectionError, match="only on a joint projection"):
         se_tax(single, 184500, 0)
-    with pytest.raises(P.ProjectionError, match="more than the .*60,000.00"):
-        se_tax(_profile_mfj(), 60000, 184500)
     # Boxes 3 and 7 never recorded read as 0, and the profit paid 12.4% again.
     with pytest.raises(P.ProjectionError, match="ytd.ss_wages is not set"):
         se_tax(single, None, None)
@@ -344,19 +342,29 @@ def test_the_owners_wages_agree_with_the_household():
 
 def test_a_bonus_and_stock_pay_fill_the_social_security_limit():
     # 50,000 in half a year is about 100,000; pay of 84,500 more reaches the limit.
+    # A job that pays no Social Security tax pays none on its bonus.
     as_of = datetime.date(2026, 7, 2)
     ytd, extra = _ytd_half_year(), {"year_end_bonus": 20000, "rsu_vesting": 64500}
     plain, more = (P.annualize(ytd, as_of, "biweekly", overrides, {}, {}).ss_wages for overrides in ({}, extra))
     assert round(more - plain, 2) == 84500
-    ytd["ss_wages"] = None
-    assert P.annualize(ytd, as_of, "biweekly", extra, {}, {}).ss_wages is None
+    for answer in (None, 0):
+        ytd["ss_wages"] = answer
+        assert P.annualize(ytd, as_of, "biweekly", extra, {}, {}).ss_wages == answer
 
 
 def test_a_joint_projection_says_it_prices_one_business_owner():
-    report = _report({"self_employment_net": 20000, "business_owner_ss_wages": 0})
-    assert "one business owner" in report.business_owner_note
+    # The owner starts a job in the autumn: a full-year answer above the pay
+    # so far, scaled up, is a question and not an error.
+    report, more = (_build_report(
+        {"pay_frequency": "biweekly", "ytd": {"wages": 50000, "ss_wages": 50000},
+         "forecast_overrides": {"self_employment_net": 20000, "business_owner_ss_wages": wages}},
+        _profile_mfj(), _tax_law_2026(), None, 2026, datetime.date(2026, 7, 2)) for wages in (0, 100000))
+    assert "one business owner" in report.business_owner_note and "more than" not in report.business_owner_note
+    assert "too low or too high" in report.business_owner_note
     assert report.business_owner_note in P.render_markdown(report)
+    assert "more than `ytd.ss_wages` projects" in more.business_owner_note and "00" not in more.business_owner_note
     assert _report({}).business_owner_note is None
+    assert P._business_owner_note("Single", report.federal, report.proj) is None
 
 
 def test_the_owners_wages_are_a_full_year_answer():
@@ -5450,7 +5458,8 @@ def test_the_payload_field_count_matches_the_bullets_that_follow_it(skill):
     words = {"four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
              "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
              "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
-             "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20}
+             "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20,
+             "21": 21}
     text = skill_text(skill)
     stated = re.search(
         r"Read these (\w+) things out of the payload", text)

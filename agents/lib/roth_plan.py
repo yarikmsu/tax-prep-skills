@@ -46,6 +46,8 @@ _ANNUAL = {"year", "filing_status", "wages", "other_ordinary_income", "self_empl
     "medicare_parts_b_and_d_confirmed", "medicare_lived_apart_all_year", "law", "premium_law",
     "rmd_not_required_confirmed", "other_federal_effects_absent_confirmed", "state_inputs", "spouse_itemizes"}
 _OWNER_WAGES = "business_owner_ss_wages"
+_FADING = "adjustments_that_phase_out"
+_CONDITIONAL = {_OWNER_WAGES, _FADING}
 _IRA = {"owner", "traditional_balance", "roth_balance", "basis", "growth_rate", "basis_source",
         "basis_confirmed", "regular_worksheet_confirmed", "no_other_ira_flows_confirmed"}
 LIMITATIONS = [
@@ -139,9 +141,9 @@ def validate_plan(raw: dict, return_year: int) -> dict:
     if not isinstance(years, list) or not 1 <= len(years) <= MAX_YEARS:
         raise PlanError("Plan needs one through ten consecutive years")
     for index, row in enumerate(years):
-        if not isinstance(row, dict) or (set(row) - _ANNUAL - {_OWNER_WAGES}) not in ({"conversion"}, {"fill_to"}):
+        if not isinstance(row, dict) or (set(row) - _ANNUAL - _CONDITIONAL) not in ({"conversion"}, {"fill_to"}):
             raise PlanError("Each year needs exactly one conversion amount or fill_to target")
-        _obj(row, _ANNUAL | ({"conversion"} if "conversion" in row else {"fill_to"}) | (set(row) & {_OWNER_WAGES}),
+        _obj(row, _ANNUAL | ({"conversion"} if "conversion" in row else {"fill_to"}) | (set(row) & _CONDITIONAL),
              "annual assumptions")
         if type(row["year"]) is not int or row["year"] != raw["start_year"] + index:
             raise PlanError("Plan years must be explicit, consecutive and ordered")
@@ -167,6 +169,16 @@ def validate_plan(raw: dict, return_year: int) -> dict:
             # Each spouse has their own Social Security limit (Schedule SE line 8d).
             raise PlanError(f"A joint forecast with wages and self-employment profit needs `{_OWNER_WAGES}`: the W-2 "
                             "Social Security wages and tips (boxes 3 and 7) of the spouse who owns the business, 0 if none")
+        beside_target = row["year"] == return_year and "fill_to" in row and row["adjustments"] > 0
+        if _FADING in row:
+            _money(row[_FADING], _FADING)
+            if not beside_target:
+                raise PlanError(f"Use `{_FADING}` only beside a filing-year `fill_to` and `adjustments`")
+            if row[_FADING] > row["adjustments"]:
+                raise PlanError(f"`{_FADING}` cannot be more than `adjustments`")
+        elif beside_target:
+            raise PlanError(f"A filing-year `fill_to` beside `adjustments` needs `{_FADING}`: the IRA and student-loan "
+                            "interest deductions (Schedule 1 lines 20 and 21), 0 if none")
         # The filing year copies the return, whose Schedule 1 may carry a loss.
         # A forecast loss belongs where its limits apply: a capital loss in
         # capital_gains (§1211), an ordinary one in adjustments.
@@ -621,7 +633,6 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
         separate = irmaa_status_key(status, row["medicare_lived_apart_all_year"]) == "mfs"
         notes = []
         priced: dict[float, dict] = {}
-        held = [0.0]  # what line 10 holds beyond half the SE tax, set by the ladder
         growth = plan["ira"]["growth_rate"]
 
         def year_end(amount):
@@ -630,13 +641,13 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
             return round((balance - amount) * (1 + growth), 2)
 
         def fill(value_at, edge):
-            """Fill to `edge`, short of it by what line 10 holds: an IRA or
-            student-loan deduction can fade as the conversion raises income."""
-            found, flags = _fill(balance, lambda c: value_at(c) + (held[0] if c else 0.0), edge)
-            if held[0]:
-                flags.append(f"The target leaves ${held[0]:,.2f} of room, in case the deductions on line 10 phase out as "
-                             "income rises. If they are only deductions that do not, such as an HSA or a SEP, up to that "
-                             "much more income fits")
+            """Fill to `edge`, short of it by the deductions that can fade as the
+            conversion raises income. The ladder holds them."""
+            room = row.get(_FADING, 0.0)
+            found, flags = _fill(balance, lambda c: value_at(c) + (room if c else 0.0), edge)
+            if room and not flags and found < balance:
+                flags.append(f"The target leaves ${room:,.2f} of room, because an IRA or student-loan interest deduction "
+                             "can phase out as the conversion raises income")
             return found, flags
 
         def price(amount):
@@ -661,7 +672,6 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
                 state_cost = rung.state_local_cost if row["state"] == "CA" else None
                 state_tax = rung.state_local_tax if row["state"] == "CA" else None
                 if ladder.held_adjustments is not None:
-                    held[0] = ladder.held_adjustments
                     notes.append(f"Form 1040 line 10 holds ${ladder.held_adjustments:,.2f} beyond half the self-employment "
                                  "tax, held fixed. A deduction that phases out as income rises (an IRA deduction, "
                                  "student-loan interest) makes the conversion cost higher")

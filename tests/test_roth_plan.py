@@ -1093,11 +1093,7 @@ def test_the_filing_year_reads_half_the_se_tax_from_the_return():
         build(planned, _freelancer_and_employee(), prof)
 
 
-def test_a_target_leaves_room_for_a_deduction_that_phases_out():
-    # Student-loan interest of 2,500 fades as income rises. Held, it let the plan
-    # fill to 60,000 and call the first Medicare tier safe at a real 62,500.
-    recorded = result()
-    recorded["form_1040"].update(line_10_adjustments=2500, line_11_agi=37500, line_24_total_tax=2750)
+def _target_plan(**fields):
     planned = plan()
     planned["years"] = planned["years"][:1]
     row = planned["years"][0]
@@ -1105,26 +1101,54 @@ def test_a_target_leaves_room_for_a_deduction_that_phases_out():
     row.update(adjustments=2500, fill_to={"kind": "irmaa", "tier": 1}, premium_law={"mode": "fetched"},
                medicare_enrollees_two_years_later=1, medicare_months_two_years_later=[12],
                medicare_parts_b_and_d_confirmed=True)
+    row.update(fields)
+    return planned
 
-    def fill(threshold):
-        premium = law(2027)
-        premium["federal"]["irmaa"]["tiers"]["single"][0]["magi_threshold"] = threshold
-        return build(planned, recorded, laws={2025: law(), 2027: premium})["years"][0]
 
+def _fill_beside_line_10(threshold=60000, balance=None, **fields):
+    recorded = result()
+    recorded["form_1040"].update(line_10_adjustments=2500, line_11_agi=37500, line_24_total_tax=2750)
+    planned, premium = _target_plan(**fields), law(2027)
+    if balance:
+        planned["ira"]["traditional_balance"] = balance
+    premium["federal"]["irmaa"]["tiers"]["single"][0]["magi_threshold"] = threshold
+    return build(planned, recorded, laws={2025: law(), 2027: premium})["years"][0]
+
+
+def test_a_target_leaves_room_for_a_deduction_that_phases_out():
+    # Student-loan interest of 2,500 fades as income rises. Held, it let the plan
+    # fill to 60,000 and call the first Medicare tier safe at a real 62,500.
     # A fifth of each conversion is basis: 57,500 - 37,500 = 20,000 taxable is 25,000.
-    filled = fill(60000)
+    filled = _fill_beside_line_10(adjustments_that_phase_out=2500)
     assert (filled["conversion"], filled["magi"]) == (25000, 57500)
     assert any("leaves $2,500.00 of room" in note for note in filled["notes"])
+    # An HSA or a SEP deduction stays whatever the income.
+    filled = _fill_beside_line_10(adjustments_that_phase_out=0)
+    assert (filled["conversion"], filled["magi"]) == (28125, 60000)
+    assert not any("of room" in note for note in filled["notes"])
+    bracket = {"kind": "bracket", "rate": .1}
+    fades, stays = (_fill_beside_line_10(fill_to=bracket, adjustments_that_phase_out=amount)["conversion"]
+                    for amount in (2500, 0))
+    assert stays - fades == 3125
+
+
+def test_the_room_is_named_only_where_it_holds_a_conversion_back():
     # Under the target with no conversion, and over it with any.
-    filled = fill(39000)
-    assert filled["conversion"] == 0 and not any("already exceeds" in note for note in filled["notes"])
-    planned["years"][0].update(fill_to={"kind": "bracket", "rate": .1})
-    unheld = result()
-    unheld["form_1040"].update(line_1z_total_wages=37500, line_11_agi=37500, line_24_total_tax=2750)
-    held = build(planned, recorded, laws={2025: law(), 2027: law(2027)})["years"][0]["conversion"]
-    planned["years"][0].update(adjustments=0, wages=37500)
-    free = build(planned, unheld, laws={2025: law(), 2027: law(2027)})["years"][0]["conversion"]
-    assert free - held == 3125
+    filled = _fill_beside_line_10(39000, adjustments_that_phase_out=2500)
+    assert filled["conversion"] == 0 and any("of room" in note for note in filled["notes"])
+    assert not any("already exceeds" in note for note in filled["notes"])
+    filled = _fill_beside_line_10(30000, adjustments_that_phase_out=2500)
+    assert filled["conversion"] == 0 and not any("of room" in note for note in filled["notes"])
+
+
+@pytest.mark.parametrize("fields, message", [
+    ({}, "needs `adjustments_that_phase_out`.*lines 20 and 21"),
+    ({"adjustments_that_phase_out": 2501}, "cannot be more than"),
+    ({"adjustments_that_phase_out": 0, "adjustments": 0}, "only beside a filing-year"),
+])
+def test_a_target_beside_line_10_asks_what_can_phase_out(fields, message):
+    with pytest.raises(P.PlanError, match=message):
+        P.validate_plan(_target_plan(**fields), 2025)
 
 
 @pytest.mark.parametrize("benefits", [0, 40000])
