@@ -795,6 +795,8 @@ def render_markdown(r: ProjectionReport) -> str:
               f"| Estimates paid | {_money(-f.estimates_paid)} |",
               f"| **Projected balance** | {_money(f.balance)} {'(refund)' if f.balance < 0 else '(owed)'} |",
               ""]
+    if r.business_owner_note:
+        lines += [f"> **⚠ {r.business_owner_note}**", ""]
     if r.mfs_deduction_note:
         lines += [f"> **⚠ {r.mfs_deduction_note}**", ""]
 

@@ -798,7 +798,7 @@ def render_markdown(r: LadderReport) -> str:
                  if r.irmaa_modeled else ""),
               "- NIIT add-on uses baseline net investment income held fixed (a conversion "
               "is not itself investment income). NII = interest + ordinary dividends + net "
-              "short- and long-term gains.",
+              "short- and long-term gains, a net loss up to the yearly limit.",
               "- Medicare premium cost is the change in Part B and Part D surcharges "
               "from the zero-conversion rung for the entered enrollment months. Federal "
               "and combined income-tax costs are shown separately.",

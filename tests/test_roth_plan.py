@@ -1093,6 +1093,40 @@ def test_the_filing_year_reads_half_the_se_tax_from_the_return():
         build(planned, _freelancer_and_employee(), prof)
 
 
+def test_a_target_leaves_room_for_a_deduction_that_phases_out():
+    # Student-loan interest of 2,500 fades as income rises. Held, it let the plan
+    # fill to 60,000 and call the first Medicare tier safe at a real 62,500.
+    recorded = result()
+    recorded["form_1040"].update(line_10_adjustments=2500, line_11_agi=37500, line_24_total_tax=2750)
+    planned = plan()
+    planned["years"] = planned["years"][:1]
+    row = planned["years"][0]
+    del row["conversion"]
+    row.update(adjustments=2500, fill_to={"kind": "irmaa", "tier": 1}, premium_law={"mode": "fetched"},
+               medicare_enrollees_two_years_later=1, medicare_months_two_years_later=[12],
+               medicare_parts_b_and_d_confirmed=True)
+
+    def fill(threshold):
+        premium = law(2027)
+        premium["federal"]["irmaa"]["tiers"]["single"][0]["magi_threshold"] = threshold
+        return build(planned, recorded, laws={2025: law(), 2027: premium})["years"][0]
+
+    # A fifth of each conversion is basis: 57,500 - 37,500 = 20,000 taxable is 25,000.
+    filled = fill(60000)
+    assert (filled["conversion"], filled["magi"]) == (25000, 57500)
+    assert any("leaves $2,500.00 of room" in note for note in filled["notes"])
+    # Under the target with no conversion, and over it with any.
+    filled = fill(39000)
+    assert filled["conversion"] == 0 and not any("already exceeds" in note for note in filled["notes"])
+    planned["years"][0].update(fill_to={"kind": "bracket", "rate": .1})
+    unheld = result()
+    unheld["form_1040"].update(line_1z_total_wages=37500, line_11_agi=37500, line_24_total_tax=2750)
+    held = build(planned, recorded, laws={2025: law(), 2027: law(2027)})["years"][0]["conversion"]
+    planned["years"][0].update(adjustments=0, wages=37500)
+    free = build(planned, unheld, laws={2025: law(), 2027: law(2027)})["years"][0]["conversion"]
+    assert free - held == 3125
+
+
 @pytest.mark.parametrize("benefits", [0, 40000])
 def test_a_couples_forecast_prices_se_tax_on_the_owners_own_wages(benefits):
     p = future_plan()
@@ -1101,7 +1135,7 @@ def test_a_couples_forecast_prices_se_tax_on_the_owners_own_wages(benefits):
     if benefits:
         row.update(social_security=benefits, social_security_inputs={
             "tax_exempt_interest": 0, "excluded_income_addbacks": 0, "regular_worksheet_confirmed": True})
-    with pytest.raises(P.PlanError, match="needs `business_owner_ss_wages`"):
+    with pytest.raises(P.PlanError, match="needs `business_owner_ss_wages`.*boxes 3 and 7"):
         build(p)
     # At this income 85% of the benefits are taxed.
     row["business_owner_ss_wages"] = 0

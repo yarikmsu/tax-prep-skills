@@ -1025,9 +1025,9 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
         # with `_num` below, not through here.
         return round(_nonneg_num(ytd.get(key), f"ytd.{key}") / frac, 2)
 
-    base_wages = ann("wages")
-    wages = round(base_wages + _num(overrides.get("year_end_bonus"), "year_end_bonus")
-                  + _num(overrides.get("rsu_vesting"), "rsu_vesting"), 2)
+    extra_pay = (_num(overrides.get("year_end_bonus"), "year_end_bonus")
+                 + _num(overrides.get("rsu_vesting"), "rsu_vesting"))
+    wages = round(ann("wages") + extra_pay, 2)
     ytd_medicare = _nonneg_num(ytd.get("medicare_wages"), "ytd.medicare_wages")
     medicare_wages = round(ytd_medicare / frac, 2) if ytd_medicare else wages
 
@@ -1076,7 +1076,7 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
         state_withholding=ann("state_withholding"),
         medicare_wages=medicare_wages,
         medicare_withheld=ann("medicare_withheld"),
-        ss_wages=ann("ss_wages"),
+        ss_wages=None if ytd.get("ss_wages") is None else round(ann("ss_wages") + extra_pay, 2),
         capital_gains=cg_legacy,
         capital_gains_short=cg_short,
         capital_gains_long=cg_long,
@@ -1117,15 +1117,27 @@ def _projected_se(proj: ProjectedInputs, filing_status: "str | None", fed: dict)
     """SE tax on the projected profit, on the business owner's own wage base."""
     if proj.self_employment_net <= 0:
         return {"se_tax": 0.0, "deductible_half": 0.0, "se_earnings": 0.0}
-    owner_wages = proj.business_owner_ss_wages
+    joint = _canonical_status(filing_status, "self-employment projection") == "MFJ"
+    household, owner_wages = proj.ss_wages, proj.business_owner_ss_wages
     if owner_wages is None:
-        if (_canonical_status(filing_status, "self-employment projection") == "MFJ"
-                and (proj.wages > 0 or proj.ss_wages > 0)):
+        if joint and (proj.wages > 0 or household):
             raise ProjectionError(
                 "forecast_overrides.business_owner_ss_wages is not set. On a joint projection with wages and "
-                "self-employment profit, enter the full-year Social Security wages (W-2 box 3) of the spouse who "
-                "owns the business, 0 if none: each spouse has their own Social Security limit.")
-        owner_wages = proj.ss_wages
+                "self-employment profit, enter the full-year Social Security wages and tips (W-2 boxes 3 and 7) of "
+                "the spouse who owns the business, 0 if none: each spouse has their own Social Security limit.")
+        if household is None and proj.wages > 0:
+            # Read as 0 it charged a full 15.3% on profit above the limit.
+            raise ProjectionError(
+                "ytd.ss_wages is not set. With wages and self-employment profit, enter the year-to-date Social "
+                "Security wages and tips from the paystub, 0 if the job pays no Social Security tax.")
+        owner_wages = household or 0.0
+    elif household is not None and not joint and owner_wages != household:
+        raise ProjectionError("Use forecast_overrides.business_owner_ss_wages only on a joint projection: "
+                              "ytd.ss_wages is already the business owner's. Set it to null.")
+    elif household is not None and owner_wages > household:
+        raise ProjectionError(
+            f"forecast_overrides.business_owner_ss_wages is more than the ${household:,.2f} of Social Security "
+            "wages that ytd.ss_wages projects for both spouses. Correct whichever is wrong.")
     return compute_se_tax(proj.self_employment_net, w2_ss_wages=owner_wages,
                           ss_wage_base=(fed.get("social_security", {}) or {}).get("wage_base"))
 
@@ -2592,6 +2604,10 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
         state_unsupported_note=state_unsupported_note,
         mfs_deduction_note=mfs_deduction_note,
         state_mfs_deduction_note=state_mfs_deduction_note,
+        business_owner_note=(
+            "The SE tax is for one business owner. Where both spouses have a business, each has their own Social "
+            "Security limit, and the SE tax, balance due and payment targets here read low."
+            if fs == "MFJ" and federal.se_tax > 0 else None),
         itemized_deduction_note=_itemized_deduction_note(federal, state),
         charitable_gifts_note=_charitable_gifts_note(
             federal, None if federal.schedule_a_repriced else proj.itemized_deductions))
@@ -3712,6 +3728,7 @@ def _report_to_dict(r: ProjectionReport) -> dict:
         "stale_as_of_note": r.stale_as_of_note,
         "mfs_deduction_note": r.mfs_deduction_note,
         "state_mfs_deduction_note": r.state_mfs_deduction_note,
+        "business_owner_note": r.business_owner_note,
         "itemized_deduction_note": r.itemized_deduction_note,
         "charitable_gifts_note": r.charitable_gifts_note,
     }

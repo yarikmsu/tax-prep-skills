@@ -610,6 +610,15 @@ def test_render_markdown_names_the_salt_phasedown_it_holds_fixed():
     assert r.salt_cap_may_move is False
 
 
+def test_render_markdown_says_what_the_niit_relief_counts():
+    # The note still told the reader to add 3.8% of the short-term losses, which
+    # the relief in the table now holds.
+    md = lh.render_markdown(_build())
+    assert "understate by" not in md and "NOT added back" not in md
+    assert "short-term gains included, a net loss up to the yearly limit" in md
+    assert "excludes foreign earned income" in md
+
+
 def test_render_markdown_splits_fed_savings_when_niit_relief_present():
     r = _build()
     md = lh.render_markdown(r)

@@ -51,7 +51,7 @@ Every annual object requires ALL of these fields (`business_owner_ss_wages` only
 | `year`, `filing_status` | Consecutive year; `Single`, `MFJ`, `MFS`, `HOH` or `QSS`. |
 | `wages`, `other_ordinary_income`, `self_employment_net` | Annual income before the conversion. Other ordinary income excludes separately entered qualified dividends, net long-term gains, Social Security and SE net income. It includes pensions, taxable interest, nonqualified dividends and ordinary short-term gains. The filing year copies the return, Schedule 1 losses included; a forecast year cannot be negative: enter a capital loss in `capital_gains`, where the §1211 capital-loss limit applies, and an ordinary loss in `adjustments`. |
 | `qualified_dividends`, `capital_gains` | Preferential dividends and net long-term gain/loss, including separately reviewed carryforward effects. No automatic capital-loss/QBI carryover between plan years. |
-| `business_owner_ss_wages` | Forecast years with self-employment profit only. The W-2 Social Security wages (box 3) of the person who owns the business, 0 if none. Required on a joint year that also has wages, because each spouse has their own Social Security limit. A year holds one business owner; two need separate modeling. The filing year reads this from the return's Schedule SE. |
+| `business_owner_ss_wages` | Forecast years with self-employment profit only. The W-2 Social Security wages and tips (boxes 3 and 7) of the person who owns the business, 0 if none. Required on a joint year that also has wages, because each spouse has their own Social Security limit. A year holds one business owner; two need separate modeling. The filing year reads this from the return's Schedule SE. |
 | `adjustments` | Fixed above-AGI deductions, without the deductible half of SE tax, which the engine calculates. In the filing year, Form 1040 line 10 less that half: an HSA, IRA or SEP deduction is held as the return has it. In a forecast year, business-attributable health/retirement adjustments and changing deduction phaseouts need separate modeling. |
 | `deduction`, `additional_standard_deduction` | `standard` reads this year's selected law; enter any age/blind addition explicitly for that year. Otherwise give the complete deduction amount and an additional amount of zero. |
 | `spouse_itemizes` | Explicit boolean for MFS, null otherwise. MFS cannot choose standard when the spouse itemizes. |
@@ -80,6 +80,10 @@ Finally, each year contains exactly one of:
   dollars carries $0.99 short as the boundary itself; lower tiers start above
   their boundary. If the baseline already exceeds the edge, no conversion fits
   that target.
+
+In the filing year, both targets stop short by what line 10 holds, since an IRA or
+student-loan deduction can phase out as the conversion raises income. The note
+gives the amount.
 
 Filing-year income, deduction, children, status and Social Security facts must
 match the recorded return. Its federal/state point uses the existing ladder

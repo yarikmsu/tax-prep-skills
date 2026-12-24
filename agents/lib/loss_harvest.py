@@ -2859,11 +2859,10 @@ def render_markdown(r: HarvestReport) -> str:
               "the anchor). A high-MAGI taxpayer harvesting capital losses gets relief "
               "both from a lower NII base AND from MAGI dropping further below (or even "
               "below) the §1411 threshold; both are reflected. Net investment income "
-              "uses `interest + ordinary_dividends + max(0, LT capital_gains)` — net "
-              "**short-term** gains routed to ordinary income are NOT added back, a "
-              "v1 simplification shared with `/tax-roth-convert`. Effect: if you have "
-              "large net ST gains and harvest ST losses, the NIIT relief shown may "
-              "understate by ~3.8% × (ST losses harvested).",
+              "is interest, ordinary dividends and the Schedule D net: short-term "
+              "gains included, a net loss up to the yearly limit. For a filer who "
+              "excludes foreign earned income, §1411 adds the exclusion back to MAGI "
+              "and this report does not, so the relief can be more than shown.",
               "- **LTCG bracket down-shifting** (a harvest reducing AGI can drop "
               "preferential income from the 20% → 15% or 15% → 0% bracket) IS reflected "
               "automatically — the QDCG worksheet inside the keystone re-prices "

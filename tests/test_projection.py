@@ -306,7 +306,7 @@ def test_a_couples_se_tax_uses_the_owners_own_wages():
     def se_tax(profile, **figures):
         return P.project_federal_tax(_proj(**{**couple, **figures}), profile, law).se_tax
 
-    with pytest.raises(P.ProjectionError, match="forecast_overrides.business_owner_ss_wages"):
+    with pytest.raises(P.ProjectionError, match="forecast_overrides.business_owner_ss_wages .*boxes 3 and 7"):
         se_tax(_profile_mfj())
     # 60,000 * 92.35% = 55,410 at 15.3%; at 2.9% where the owner's own pay fills the limit.
     assert se_tax(_profile_mfj(), business_owner_ss_wages=0) == 8477.73
@@ -319,6 +319,44 @@ def test_a_couples_se_tax_uses_the_owners_own_wages():
     more = [P.project_state_tax(_proj(**{**couple, "business_owner_ss_wages": paid}), None, law, "MFJ", "CA").agi
             for paid in (184500, 0)]
     assert round(more[0] - more[1], 2) == pytest.approx((8477.73 - 1606.89) / 2, abs=.011)
+
+
+def test_the_owners_wages_agree_with_the_household():
+    law = _tax_law_2026()
+    law["federal"]["social_security"] = {"wage_base": 184500}
+    single = {**_profile_mfj(), "filing_status": "Single"}
+
+    def se_tax(profile, household, owner):
+        return P.project_federal_tax(_proj(wages=220000, medicare_wages=220000, self_employment_net=60000,
+                                           ss_wages=household, business_owner_ss_wages=owner), profile, law).se_tax
+
+    # "0 if none", typed by a single filer whose own job fills the limit: 6,870.84 too much.
+    with pytest.raises(P.ProjectionError, match="only on a joint projection"):
+        se_tax(single, 184500, 0)
+    with pytest.raises(P.ProjectionError, match="more than the .*60,000.00"):
+        se_tax(_profile_mfj(), 60000, 184500)
+    # Boxes 3 and 7 never recorded read as 0, and the profit paid 12.4% again.
+    with pytest.raises(P.ProjectionError, match="ytd.ss_wages is not set"):
+        se_tax(single, None, None)
+    assert se_tax(_profile_mfj(), None, 184500) == 1606.89
+    assert se_tax(single, 0, None) == 8477.73
+
+
+def test_a_bonus_and_stock_pay_fill_the_social_security_limit():
+    # 50,000 in half a year is about 100,000; pay of 84,500 more reaches the limit.
+    as_of = datetime.date(2026, 7, 2)
+    ytd, extra = _ytd_half_year(), {"year_end_bonus": 20000, "rsu_vesting": 64500}
+    plain, more = (P.annualize(ytd, as_of, "biweekly", overrides, {}, {}).ss_wages for overrides in ({}, extra))
+    assert round(more - plain, 2) == 84500
+    ytd["ss_wages"] = None
+    assert P.annualize(ytd, as_of, "biweekly", extra, {}, {}).ss_wages is None
+
+
+def test_a_joint_projection_says_it_prices_one_business_owner():
+    report = _report({"self_employment_net": 20000, "business_owner_ss_wages": 0})
+    assert "one business owner" in report.business_owner_note
+    assert report.business_owner_note in P.render_markdown(report)
+    assert _report({}).business_owner_note is None
 
 
 def test_the_owners_wages_are_a_full_year_answer():

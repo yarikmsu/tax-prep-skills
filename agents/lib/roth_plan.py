@@ -166,7 +166,7 @@ def validate_plan(raw: dict, return_year: int) -> dict:
                 and row["self_employment_net"] > 0 and row["wages"] > 0):
             # Each spouse has their own Social Security limit (Schedule SE line 8d).
             raise PlanError(f"A joint forecast with wages and self-employment profit needs `{_OWNER_WAGES}`: the W-2 "
-                            "Social Security wages (box 3) of the spouse who owns the business, 0 if none")
+                            "Social Security wages and tips (boxes 3 and 7) of the spouse who owns the business, 0 if none")
         # The filing year copies the return, whose Schedule 1 may carry a loss.
         # A forecast loss belongs where its limits apply: a capital loss in
         # capital_gains (§1211), an ordinary one in adjustments.
@@ -621,12 +621,23 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
         separate = irmaa_status_key(status, row["medicare_lived_apart_all_year"]) == "mfs"
         notes = []
         priced: dict[float, dict] = {}
+        held = [0.0]  # what line 10 holds beyond half the SE tax, set by the ladder
         growth = plan["ira"]["growth_rate"]
 
         def year_end(amount):
             """Form 8606 line 6, the Dec 31 value: what the conversion leaves,
             grown at the plan's rate. It is also next year's starting balance."""
             return round((balance - amount) * (1 + growth), 2)
+
+        def fill(value_at, edge):
+            """Fill to `edge`, short of it by what line 10 holds: an IRA or
+            student-loan deduction can fade as the conversion raises income."""
+            found, flags = _fill(balance, lambda c: value_at(c) + (held[0] if c else 0.0), edge)
+            if held[0]:
+                flags.append(f"The target leaves ${held[0]:,.2f} of room, in case the deductions on line 10 phase out as "
+                             "income rises. If they are only deductions that do not, such as an HSA or a SEP, up to that "
+                             "much more income fits")
+            return found, flags
 
         def price(amount):
             if amount in priced:
@@ -650,6 +661,7 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
                 state_cost = rung.state_local_cost if row["state"] == "CA" else None
                 state_tax = rung.state_local_tax if row["state"] == "CA" else None
                 if ladder.held_adjustments is not None:
+                    held[0] = ladder.held_adjustments
                     notes.append(f"Form 1040 line 10 holds ${ladder.held_adjustments:,.2f} beyond half the self-employment "
                                  "tax, held fixed. A deduction that phases out as income rises (an IRA deduction, "
                                  "student-loan interest) makes the conversion cost higher")
@@ -693,7 +705,7 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
                 raise PlanError("Selected bracket rate is not present uniquely in this year's law")
             edge = matches[0]["max"]
             preferential = row["qualified_dividends"] + max(row["capital_gains"], 0)
-            conversion, flags = ((balance, []) if edge is None else _fill(balance,
+            conversion, flags = ((balance, []) if edge is None else fill(
                 lambda c: max(0.0, price(c)["outcome"]["taxable_income"] - preferential), edge))
             notes += flags
         else:
@@ -708,7 +720,7 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
                 # A return rounded to whole dollars turns 499,999.99 into
                 # 500,000, so stop a dollar short.
                 edge -= 1
-            conversion, flags = _fill(balance, lambda c: price(c)["magi"], edge)
+            conversion, flags = fill(lambda c: price(c)["magi"], edge)
             notes += flags
         selected = price(conversion)
         if not anchored and selected["state_tax"] is not None and base["state_tax"] is not None:

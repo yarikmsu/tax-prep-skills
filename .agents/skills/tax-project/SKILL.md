@@ -94,10 +94,12 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    and — for TY2025-2028 — the OBBBA **Schedule 1-A** total via `forecast_overrides.schedule_1a`,
    estimated with `compute_schedule_1a`: tips + overtime premium + car-loan + senior, a
    below-AGI deduction that lowers projected taxable income but not AGI).
-   On a joint projection with wages and self-employment profit, also ask for the
-   full-year Social Security wages (W-2 box 3) of the spouse who owns the business,
-   0 if none, and enter `forecast_overrides.business_owner_ss_wages`. `ytd.ss_wages`
-   adds both spouses' jobs, and each spouse has their own Social Security limit.
+   With wages and self-employment profit, also ask for `ytd.ss_wages`: the year-to-date
+   Social Security wages and tips (W-2 boxes 3 and 7). On a joint projection, ask too
+   for the full-year figure of the spouse who owns the business, 0 if none, and enter
+   `forecast_overrides.business_owner_ss_wages`: `ytd.ss_wages` adds both spouses'
+   jobs, and each spouse has their own Social Security limit. One business owner is
+   priced; where both have a business, say that the tax reads low.
    For a Schedule A forecast, collect the year's full expense inputs and run
    `compute_schedule_a` with this year's fetched standard deduction and SALT cap.
    Store its complete `inputs` in `forecast_overrides.schedule_a_inputs`; confirm

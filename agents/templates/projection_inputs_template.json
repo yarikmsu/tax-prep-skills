@@ -38,7 +38,7 @@
     "capital_gains_long": 0,
     "self_employment_net": 0,
     "business_owner_ss_wages": null,
-    "_comment_business_owner_ss_wages": "Needed on a joint projection with wages and self-employment profit: the full-year Social Security wages (W-2 box 3) of the spouse who owns the business, 0 if none. ytd.ss_wages adds both spouses' jobs, and each spouse has their own Social Security limit on Schedule SE.",
+    "_comment_business_owner_ss_wages": "Needed on a joint projection with wages and self-employment profit: the full-year Social Security wages and tips (W-2 boxes 3 and 7) of the spouse who owns the business, 0 if none. Leave null on any other projection. ytd.ss_wages adds both spouses' jobs, and each spouse has their own Social Security limit on Schedule SE.",
     "other_income": 0,
     "schedule_1a": 0,
     "_comment_schedule_1a": "OBBBA Schedule 1-A total (tips + overtime premium + car-loan + senior), a full-year BELOW-AGI deduction (line 13b, TY2025-2028). Estimate the capped/MAGI-phased amount via compute_schedule_1a; it reduces projected taxable income but NOT AGI (so taxable SS/NIIT are unchanged). Gated off outside TY2025-2028, for MFS, and when the fetched federal.schedule_1a caps are absent.",

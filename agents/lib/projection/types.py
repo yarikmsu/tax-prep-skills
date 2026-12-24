@@ -42,7 +42,7 @@ class ProjectedInputs:
     state_withholding: float
     medicare_wages: float
     medicare_withheld: float
-    ss_wages: float
+    ss_wages: "float | None"  # W-2 boxes 3 and 7, bonus and stock pay included; None is "not answered"
     capital_gains: float  # legacy single figure — treated as LONG-term
     qualified_dividends: float
     ordinary_dividends: float
@@ -68,9 +68,10 @@ class ProjectedInputs:
     # feeding the line-13b total — without it the same SE tips get both the
     # line-13b deduction and 20% QBI. Must not exceed self_employment_net.
     schedule_1a_se_tips: float = 0.0
-    # The full-year Social Security wages (W-2 box 3) of the spouse who owns the
-    # business. `ss_wages` is both spouses' on a joint projection, and each has
-    # their own limit (Schedule SE line 8d). None is "not answered".
+    # The full-year Social Security wages and tips (W-2 boxes 3 and 7) of the
+    # spouse who owns the business. `ss_wages` is both spouses' on a joint
+    # projection, and each has their own limit (Schedule SE line 8d). None is
+    # "not answered".
     business_owner_ss_wages: "float | None" = None
     # The deductions the year is projected on, as the taxpayer declares them
     # (AA21): the expected itemized total, federal and state, or 0 for the
@@ -510,6 +511,9 @@ class ProjectionReport:
     # way. See `_mfs_deduction_notes`.
     mfs_deduction_note: "str | None" = None
     state_mfs_deduction_note: "str | None" = None
+    # The projection holds one profit figure and one wage limit, so a joint one
+    # with two businesses reads low.
+    business_owner_note: "str | None" = None
     # A declared itemized total is priced as entered while parts of it move
     # with income, so it can read either way; the payload says so wherever
     # either projection itemized. See `_itemized_deduction_note`.

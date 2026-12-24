@@ -80,8 +80,9 @@ DELTA_ALIASES = {"roth_conversion": "ira_distribution"}
 DELTA_KEYS = set(SCENARIO_INPUT_KEYS) | set(DELTA_ALIASES)
 
 # Earlier anchors may carry Schedule C in both self_employment_net and other_income.
-# Version 1 left out the return's other adjustments and NIIT.
-SCENARIO_INCOME_VERSION = 2
+# Version 1 left out the return's other adjustments and NIIT. Version 2 priced
+# NIIT with no net capital loss, and for a claimed foreign income exclusion.
+SCENARIO_INCOME_VERSION = 3
 
 
 @dataclass(frozen=True)
