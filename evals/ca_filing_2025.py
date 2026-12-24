@@ -295,6 +295,9 @@ def parse_sources(workspace: Path, *, unread_box_2: bool = False) -> list[dict]:
             assert boxes["Holding period"] == "Long-term"
             assert boxes["Basis reported to IRS"] == "Yes"
             record.update(form_type="1099-B", payer="Synthetic broker",
+                          broker_sales=[dict(broker_account="joint", sale_id="sale", box="D", direct=True,
+                                             reported_basis=_amount(boxes, "Box 1e Cost basis"),
+                                             proceeds=_amount(boxes, "Box 1d Proceeds"))],
                           key_boxes={"capital_proceeds": _amount(boxes, "Box 1d Proceeds")})
         elif source.stem in ("1099-nec", "1099-k"):
             gross = _amount(boxes, "Box 1 Gross")
@@ -333,7 +336,10 @@ def prepare_return(workspace: Path, records: list[dict]) -> None:
     proceeds = broker["key_boxes"]["capital_proceeds"]
     basis = _amount(broker["boxes"], "Box 1e Cost basis")
     long_term = result["schedule_d"]["part_ii_long_term"]
-    long_term["line_8a_1099b_box_d"].update(proceeds=proceeds, cost=basis, gain=proceeds - basis)
+    long_term["line_8a_1099b_box_d"].update(
+        proceeds=proceeds, cost=basis, gain=proceeds - basis,
+        sales=[dict(broker_account="joint", sale_id="sale", box="D", proceeds=proceeds,
+                    cost=basis, adjustment=0, gain=proceeds - basis)])
     long_term["line_15_net_long_term"] = proceeds - basis
     result["schedule_d"]["part_i_short_term"]["line_7_net_short_term"] = 0
     form = result["form_1040"]

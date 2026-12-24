@@ -1180,3 +1180,32 @@ def test_joint_uncapped_loss_blocks_release(workspace):
     assert result["schedule_d"]["loss_carryforward_to_next_year"] == {"short_term": 0, "long_term": 6000}
     _assert_ready(workspace)
     _package(workspace, "--pdf", "--out", "loss-package.pdf")
+
+
+def test_joint_basis_change_requires_corrected_source(workspace):
+    release.joint_employees(workspace)
+    release.compute(workspace)
+    path = workspace / "result.json"
+    result = release.read_json(path)
+    schedule = result["schedule_d"]
+    long = schedule["part_ii_long_term"]
+    direct = long["line_8a_1099b_box_d"]
+    for row in (direct, direct["sales"][0]):
+        row.update(cost=9500, gain=500)
+    long["line_15_net_long_term"] = schedule["line_16_combined"] = result["form_1040"]["line_7_capital_gain"] = 500
+    release.write_json(path, result)
+    release.run(workspace, "return_builder")
+    release.record_deduction(workspace)
+    release.run(workspace, "return_builder", "--check")
+    assert "Broker sales" in release.run(workspace, "tie_out", "--json", expected=2)
+    _assert_refused(workspace, "the tie_out gate recorded")
+    release._document(workspace / "documents" / "broker.pdf", "Corrected synthetic Form 1099-B", [
+        ("Box 1d Proceeds", "10,000.00"), ("Box 1e Cost basis", "9,500.00"),
+        ("Holding period", "Long-term"), ("Basis reported to IRS", "Yes"),
+    ])
+    assert json.loads(release.run(workspace, "tie_out", "--json", expected=2))["changed_sources"]
+    release.compute(workspace)
+    assert release.read_json(path)["form_1040"]["line_7_capital_gain"] == 500
+    _assert_ready(workspace)
+    _package(workspace, "--pdf", "--out", "corrected.pdf")
+    assert (workspace / "corrected.pdf").read_bytes().startswith(b"%PDF")

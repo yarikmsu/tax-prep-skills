@@ -393,7 +393,7 @@ Rules:
   | 1099-DIV box 12 | `exempt_interest_dividends` AND inclusive `tax_exempt_interest` (add to INT box 8, never to ordinary dividends); retain per-fund detail and annual qualification evidence |
   | Fund portion of 1099-DIV box 1a | `fund_ordinary_dividends` AND inclusive `ordinary_dividends`; a component, never additional federal income |
   | 1099-R box 1 / 2a | `retirement_gross` / `retirement_taxable` (box 2a is ADVISORY at the gate — the return may legitimately recompute 4b/5b via Form 8606 basis, QCD, or rollover; OMIT `retirement_taxable` when box 2b "taxable amount not determined" is checked — box 1 still hard-ties) |
-  | 1099-B proceeds total | `capital_proceeds` |
+  | 1099-B proceeds total | `capital_proceeds`, with top-level `broker_sales` lots (`digital_proceeds` for the crypto part) and `source_sha256`: [Broker sales](references/source-reconciliation.md#broker-sales) |
   | 1099-B box 3 collectibles indicator | `collectibles_transactions` (count marked transactions) AND `collectibles_long_term_gain` (their signed long-term gain or loss, 0 when all were short-term; required beside the count, it prices the Schedule D Tax Worksheet) |
   | 1099-DA box 1f proceeds total | `capital_proceeds` (its per-transaction rows feed `/tax-parse-crypto`'s `broker_reporting`, which routes them to Form 8949). Box 11c (first-sale NFT proceeds, kept out of 1f) → `nft_first_sale_proceeds`, which BLOCKS the tie-out gate |
   | Any 1099 federal withholding box | `federal_withholding_1099` |

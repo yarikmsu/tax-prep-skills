@@ -93,8 +93,8 @@ drops from the return. The rule follows the box onto any record: a
 consolidated statement carrying a 1099-K's Box 1a routes all of it to
 `self_employment_gross` or `personal_1099k`, because its `capital_proceeds`
 is also the Form 1099-B total. Record a 1099-K with capital receipts as its
-own document. Record an explicit Box 1a zero when the effective form
-reports zero. Personal-item gains go to Form 8949. Personal-item losses are
+own document, with a [`broker_sales`](#broker-sales) lot (Box B or E) for each
+sale. Record an explicit Box 1a zero when the effective form reports zero. Personal-item gains go to Form 8949. Personal-item losses are
 nondeductible.
 
 When the return has a business — `flags.has_self_employment` true, an active
@@ -153,3 +153,37 @@ Use the verified book total for each trade's line 1.
 Tie-out checks each form's full reported amount against the linked rows and
 the unique payments against line 1. The filing disclosure includes the count
 and total of overlapping receipts counted once.
+
+## Broker sales
+
+Keep the source digest and the statement's total `capital_proceeds`.
+For securities add a top-level `broker_sales` list to that document record.
+Each sale needs an opaque local `broker_account` alias (never an account
+number), a `sale_id` unique in that account, `box` (A/B short or D/E long),
+`direct` (boolean), `proceeds`, and `reported_basis`. Read the printed
+basis independently of supplemental records. Zero means a printed zero.
+Use null for missing basis and resolve before filing. Enter `wash_sale`
+as the positive disallowed amount. On mixed statements record the digital
+portion separately as `digital_proceeds` within the total and route it
+through the digital import. A digital-only 1099-B uses that field alone.
+
+A long statement needs few entries. Covered sales with no wash sale, no
+correction and no code can be one entry per box, marked `direct: true`, with
+the statement's printed subtotal and a `sale_id` such as `box-d-total`. List
+each lot that has a wash sale, a correction or a code on its own, and take it
+out of that subtotal. Lots must add up to `capital_proceeds`. Copy a box 1d
+in parentheses (a loss on an option or a forward contract) as a negative
+`proceeds`.
+
+For a correction, record the full `corrected_basis` and `basis_evidence`
+with the ledger `doc_id`, `sha256` of that document and a unique
+`reference` to the supporting lot on the statement or supplement.
+Re-read a replacement statement and rebuild the affected lots. For RSU or
+ESPP corrections also mark `employer_stock: true` and ledger the increase
+once; where a noncovered lot prints no basis, the increase is all of the
+corrected basis. Never infer compensation from proceeds. For any other Form
+8949 code add an `other_adjustments` list: each entry has one reviewed `code`,
+the signed `amount` (0 where the code carries none) and the same three evidence
+fields. Stop for
+review if the evidence is missing. A supplement marked `superseded_by` no
+longer supports the lots that cite it.
