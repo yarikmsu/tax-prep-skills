@@ -30,7 +30,7 @@ def household(tmp_path):
     inputs["by_owner"]["spouse"] = dict(confirmed=True, ss_wages=30000, other_net_profit=0)
     records = [_source("work", "primary", wages=42000, ss_wages=50000, w2_elective_deferrals=8000),
                _source("job", "spouse", wages=20000, ss_wages=30000, w2_elective_deferrals=10000),
-               _source("solo", "primary", solo_401k_deferrals=2000, solo_401k_employer=500),
+               _source("solo", "primary", solo_401k_deferrals=2000, solo_401k_roth_deferrals=0, solo_401k_employer=500),
                _source("solo-review", "primary", plan_deduction_reviewed=2500),
                _source("sep", "spouse", sep_employer=800),
                _source("sep-review", "spouse", plan_deduction_reviewed=800)]
@@ -101,12 +101,49 @@ def test_adjustments_without_a_plan_must_be_named_as_other(household):
     assert build()["line_10_adjustments"] == 3391.09
 
 
-def test_partnership_earnings_count_toward_the_owners_limit(household):
-    # Half the SE tax is on both incomes, so the room is measured on both. It
-    # would otherwise be 8,000 less 7,000 or more, below the 800 SEP.
-    build, _, _, inputs = household
+def test_a_partnership_does_not_raise_the_sponsoring_trades_limit(household):
+    # The wage limit leaves 145,000 beside 30,000 of pay. Half the SE tax is
+    # (145,000 x 12.4% + 145,913 x 2.9%) / 2 = 11,105.74, and 8,000/158,000 of
+    # it is the trade's 562.32: 20% of the rest is 1,487.54.
+    build, records, plans, inputs = household
     inputs["by_owner"]["spouse"].update(ss_wages=30000, other_net_profit=150000)
-    assert build()["retirement_by_trade"]["b"] == 800
+
+    def sep(amount):
+        records[-2:] = [_source("sep", "spouse", sep_employer=3000), _source("sep-review", "spouse", plan_deduction_reviewed=amount)]
+        plans[-1]["allocations"] = {"b": amount}
+        inputs["remaining_adjustments"] = 2500 + 200 + amount
+
+    sep(1488)
+    assert build()["retirement_by_trade"]["b"] == 1488
+    sep(1489)
+    with pytest.raises(ValueError, match="25% limit"):
+        build()
+
+
+def test_roth_solo_deferrals_share_the_limits_and_are_never_deducted(household):
+    build, records, plans, inputs = household
+
+    def solo(pre_tax, roth, employer, deduction):
+        boxes = {"solo_401k_deferrals": pre_tax, "solo_401k_roth_deferrals": roth, "solo_401k_employer": employer}
+        records[2:4] = [_source("solo", "primary", **{key: value for key, value in boxes.items() if value is not None}),
+                        _source("solo-review", "primary", plan_deduction_reviewed=deduction)]
+        plans[2]["allocations"] = {"business-a": deduction}
+        inputs["remaining_adjustments"] = deduction + 800 + 200
+        return build
+
+    paper = solo(500, 1500, 7000, 7500)()
+    assert paper["retirement_by_trade"]["business-a"] == 7500
+    assert paper["elective_deferrals_by_owner"]["primary"] == 10000
+    # The 8,000 at work leaves 2,000 for both kinds together.
+    with pytest.raises(ValueError, match="elective deferrals exceed"):
+        solo(500, 1501, 7000, 7500)()
+    with pytest.raises(ValueError, match="Review plan deduction"):
+        solo(0, 2000, 0, 2000)()
+    # 20% of (40,000 less 2,825.91) is 7,434.82, whatever the Roth part.
+    with pytest.raises(ValueError, match="25% limit"):
+        solo(0, 2000, 9000, 7437)()
+    with pytest.raises(ValueError, match="how much of the solo deferral is Roth"):
+        solo(2000, None, 500, 2500)()
 
 
 @pytest.mark.parametrize("amount,refused", [(1487, False), (1488, True)])
@@ -128,7 +165,7 @@ def test_a_solo_deferral_is_outside_the_employer_share(household):
     # The primary's 2,000 deferral is no employer contribution. 20% of
     # (40,000 less 2,825.91) is 7,434.82.
     build, records, plans, inputs = household
-    records[2:4] = [_source("solo", "primary", solo_401k_deferrals=2000, solo_401k_employer=9000),
+    records[2:4] = [_source("solo", "primary", solo_401k_deferrals=2000, solo_401k_roth_deferrals=0, solo_401k_employer=9000),
                     _source("solo-review", "primary", plan_deduction_reviewed=9434)]
     plans[2]["allocations"] = {"business-a": 9434}
     inputs["remaining_adjustments"] = 9434 + 800 + 200

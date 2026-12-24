@@ -599,7 +599,8 @@ already deducted elsewhere and shared elective deferrals. Verify
 the return year. Keep catch-ups, excess deferrals, multiple plans on one
 statement and unresolved controlled groups out of this path. Stop for
 separate review if ordinary limits and one worksheet per plan cannot
-substantiate the deduction. A SIMPLE plan is not supported: that return
+substantiate the deduction. Roth deferrals use the same limits but are never
+deductible, so record them apart. A SIMPLE plan is not supported: that return
 belongs in tax software. A partner's plan rests on K-1 earnings, which this
 path does not read: skip its statement in the ledger with that reason and
 keep the reviewed deduction in `other_adjustments`, or in line 10 where there
@@ -607,8 +608,8 @@ is no Schedule C.
 
 When there are adjustments beyond half the SE tax or plan records, enter
 `schedule_se.inputs.retirement` with `confirmed: true`, `other_adjustments`
-excluding lines 15 and 16 (required with an empty list too), and a `plans` list (empty for no claim). Each
-plan needs a local `plan_id`, `person`, `kind` (w2, solo_401k or sep),
+excluding lines 15 and 16 (required with an empty list too), and a `plans`
+list (empty for no claim). Each plan needs a local `plan_id`, `person`, `kind` (w2, solo_401k or sep),
 `source` ledger document ID and `reviewed: true`. Include every W-2 for
 a self-employed plan review. For each solo or SEP plan also give the
 deduction worksheet document ID in `worksheet` and a map of Schedule C

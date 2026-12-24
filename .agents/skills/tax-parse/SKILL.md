@@ -376,7 +376,7 @@ Rules:
   | W-2 box 1 | `wages` |
   | W-2 box 2 | `federal_withholding_w2` |
   | W-2 box 12 elective deferrals sharing the individual limit | `w2_elective_deferrals` for each employee, including a confirmed zero for each W-2 when reviewing a self-employed plan. Identify the plan, owner and covered year. Separate plans with independent limits for manual review. |
-  | Self-employed plan statement | `solo_401k_deferrals`, `solo_401k_employer` or `sep_employer` by owner. Record the signed-off Pub. 560 deduction worksheet separately as `plan_deduction_reviewed`. Each document needs its own digest and source year. |
+  | Self-employed plan statement | `solo_401k_deferrals` (pre-tax only) with `solo_401k_roth_deferrals` (0 when none), `solo_401k_employer`, or `sep_employer`, by owner. Record the signed-off Pub. 560 deduction worksheet separately as `plan_deduction_reviewed`. Each document needs its own digest and source year. |
   | W-2 box 3 / box 7 / box 5 | `ss_wages` / `ss_tips` / `medicare_wages` (informational — box 7 social-security tips are their own category, not folded into box 3) |
   | W-2 box 4 / box 6 | `ss_tax_withheld` / `medicare_tax_withheld` (informational; keep each amount with its employee and employer) |
   | TY2026 W-2 box12 TP / NEC 1b / MISC 13a / 1099-K 1c; TY2025 box7 or reviewed statement | `qualified_tips` (informational, BELOW-AGI Schedule1-A input after eligibility and SE limits). Follow the [year-specific source and occupation review](references/tips-overtime.md); the amount is already included in source income |

@@ -285,9 +285,10 @@ def parse_sources(workspace: Path, *, unread_box_2: bool = False) -> list[dict]:
             if "Box 12 D" in boxes:
                 record["key_boxes"]["w2_elective_deferrals"] = _amount(boxes, "Box 12 D")
         elif source.stem in ("solo", "worksheet"):
-            field = "solo_401k_deferrals" if source.stem == "solo" else "plan_deduction_reviewed"
+            amount = _amount(boxes, "Amount")
             record.update(form_type="Plan support", payer="Synthetic plan",
-                          key_boxes={field: _amount(boxes, "Amount")})
+                          key_boxes=({"solo_401k_deferrals": amount, "solo_401k_roth_deferrals": 0}
+                                     if source.stem == "solo" else {"plan_deduction_reviewed": amount}))
         elif source.stem == "broker":
             assert boxes["Holding period"] == "Long-term"
             assert boxes["Basis reported to IRS"] == "Yes"

@@ -7,7 +7,8 @@ W2_DEFERRAL = "w2_elective_deferrals"
 # half the SE tax and the deduction itself, so 25/125 of the earnings before it.
 # Unindexed, and it only refuses: no amount on the return is computed from it.
 _EMPLOYER_SHARE = 0.25 / 1.25
-PLAN_BOXES = {"solo_401k_deferrals", "solo_401k_employer", "sep_employer", "plan_deduction_reviewed"}
+PRE_TAX, ROTH = "solo_401k_deferrals", "solo_401k_roth_deferrals"
+PLAN_BOXES = {PRE_TAX, ROTH, "solo_401k_employer", "sep_employer", "plan_deduction_reviewed"}
 
 
 def money(value, label):
@@ -100,15 +101,18 @@ def retirement(inputs, activities, calculated, ledger, law, year, owners):
                 raise ValueError("Review the self-employed plan type and owner")
             boxes = take(sources, plan.get("source"), person)
             worksheet = take(sources, plan.get("worksheet"), person)
-            allowed = {"sep_employer"} if kind == "sep" else {"solo_401k_deferrals", "solo_401k_employer"}
+            allowed = {"sep_employer"} if kind == "sep" else {PRE_TAX, ROTH, "solo_401k_employer"}
             if (not allowed.intersection(boxes) or PLAN_BOXES.intersection(boxes) - allowed
                     or PLAN_BOXES.intersection(worksheet) != {"plan_deduction_reviewed"}):
                 raise ValueError("Plan statement and deduction worksheet must match the plan type")
-            deferred = money(boxes.get("solo_401k_deferrals", 0), "solo deferral")
+            if PRE_TAX in boxes and ROTH not in boxes:
+                raise ValueError("Say how much of the solo deferral is Roth, including zero: it is not deductible")
+            pre_tax, roth = (money(boxes.get(box, 0), "solo deferral") for box in (PRE_TAX, ROTH))
+            deferred = round(pre_tax + roth, 2)
             paid = round(deferred + money(boxes.get(kind + "_employer", 0), "employer contribution"), 2)
             deductible = money(worksheet.get("plan_deduction_reviewed"), "reviewed plan deduction")
             additions[person] = round(additions.get(person, 0) + paid, 2)
-            if deductible > paid or additions[person] > annual:
+            if deductible > round(paid - roth, 2) or additions[person] > annual:
                 raise ValueError("Review plan deduction, annual additions and employer aggregation")
             allocations = plan.get("allocations")
             if not isinstance(allocations, dict) or not allocations:
@@ -127,12 +131,14 @@ def retirement(inputs, activities, calculated, ledger, law, year, owners):
                 raise ValueError("Retirement allocations disagree with reviewed deduction")
             by_owner[person] = round(by_owner.get(person, 0) + deductible, 2)
             owner = calculated[person]
-            # Half the SE tax is on partnership earnings too, so they count here.
-            earnings = max(0, round(owner["schedule_c_net_subject_to_se"] + owner["other_net_profit"]
-                                    - owner["line_13_deductible_half"], 2))
+            # IRC 401(c)(2): only the sponsoring business counts. A partnership is
+            # another employer, with its own part of half the SE tax.
+            profit, other = owner["schedule_c_net_subject_to_se"], max(0, owner["other_net_profit"])
+            share = profit / (profit + other) if profit > 0 else 0
+            earnings = max(0, round(profit - owner["line_13_deductible_half"] * share, 2))
             if by_owner[person] > earnings:
                 raise ValueError("Retirement deduction exceeds owner earnings")
-            employer[person] = round(employer.get(person, 0) + max(0, deductible - deferred), 2)
+            employer[person] = round(employer.get(person, 0) + max(0, deductible - pre_tax), 2)
             # A dollar for a worksheet kept in whole dollars.
             if employer[person] > round(earnings * _EMPLOYER_SHARE + 1, 2):
                 raise ValueError("Employer contributions exceed the 25% limit (20% of net self-employment "
