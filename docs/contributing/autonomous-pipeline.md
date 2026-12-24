@@ -9,6 +9,25 @@ This is contributor tooling. It runs in a clone that holds **no taxpayer data**,
 any real workspace elsewhere (`TAX_WORKSPACE`, AGENTS.md §6). Nothing here reads a
 workspace, and nothing here may be pointed at one.
 
+## The rules in force since 2026-12-23
+
+The owner's ruling Q30 replaces three things below: the stop rule in step 6, the
+Codex final round, and merge condition 4. The rest of this file still holds.
+
+- **At most two review rounds per pull request:** one full review, then one check of
+  the fixes. Then merge on green CI. A finding of the second round is fixed with a
+  test, and gets no third round.
+- **What blocks a merge:** wrong tax on a supported return, wrong advice, a data
+  leak, a broken check, or a regression for a supported household. Everything else is
+  recorded and not fixed in the pull request.
+- **One merge at a time, two active pull requests at most.** `merge` still asks for a
+  recorded final round, so an agent checks CI on the exact head itself and runs
+  `gh pr merge <n> --squash --match-head-commit <full SHA>`.
+
+Why: from 2026-12-20 to 2026-12-22 the longer loop took up to twelve rounds per pull
+request, and most late rounds changed no tax figure. The driver (step 3) and the
+shared tool (AA160) are stopped.
+
 ## Roles
 
 | Role | Who | May write? |
