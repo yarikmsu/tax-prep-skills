@@ -70,6 +70,49 @@ def _assert_refused(workspace, reason):
     assert not (workspace / "denied.pdf").exists() and not (workspace / "denied-package.pdf").exists()
 
 
+def test_joint_retirement_review_and_recovery(workspace):
+    release.add_overlapping_business(workspace)
+    release.joint_employees(workspace)
+    docs = workspace / "documents"
+    release.write_w2(docs / "w2-one.pdf", 81000, 14000, 5100, employee="primary", deferred=22000)
+    release.write_w2(docs / "w2-two.pdf", 57000, 10000, 4700, employee="spouse", deferred=19000)
+    release._document(docs / "solo.pdf", "Solo plan statement", [("Amount", "1,000.00")])
+    release._document(docs / "worksheet.pdf", "Reviewed Pub 560 worksheet", [("Amount", "1,000.00")])
+    pub = "https://www.irs.gov/pub/irs-prior/p560--2025.pdf"
+    for key, value, source in [("retirement_401k.elective_deferral", 23500, pub),
+                               ("retirement_401k.total_annual_limit", 70000, pub),
+                               ("qbi_threshold.mfj", 394600, release.IRS)]:
+        release.set_figure(2025, f"federal.{key}", value, source, str(workspace), applies_to=2025)
+    records = release.parse_sources(workspace)
+    release.run(workspace, "capabilities", "--json")
+    release.prepare_return(workspace, records)
+    path = workspace / "result.json"
+    result = release.read_json(path)
+    inputs = result["schedule_se"]["inputs"]
+    plans = [dict(person="primary", kind="w2", source="w2-one", plan_id="job", reviewed=True),
+             dict(person="spouse", kind="w2", source="w2-two", plan_id="job", reviewed=True),
+             dict(person="primary", kind="solo_401k", source="solo", plan_id="solo", reviewed=True,
+                  worksheet="worksheet", allocations={"synthetic-trade": 1000})]
+    inputs.update(remaining_adjustments=2000, retirement=dict(confirmed=True, other_adjustments=0, plans=plans))
+    release.write_json(path, result)
+    assert "line 16" in release.run(workspace, "return_builder", expected=2)
+    _assert_refused(workspace, "return_builder")
+    inputs["remaining_adjustments"] = 1000
+    release.write_json(path, result)
+    release.run(workspace, "return_builder")
+    release._apply_qbi(workspace, release.read_json(path))
+    release.run(workspace, "return_builder")
+    release.record_business_overlap(workspace)
+    release.record_deduction(workspace)
+    release.validate(workspace)
+    built = release.read_json(path)
+    assert built["form_1040"]["line_10_adjustments"] == 1706.48
+    assert built["form_1040"]["line_13a_qbi_deduction"] == 1658.70
+    _assert_ready(workspace, ("form_1040", "schedule_1_other_income", "schedule_se", "schedule_c",
+                              "schedule_d", "schedule_se.by_owner.primary", "form_8995_qbi", "california_540"))
+    _package(workspace, "--pdf", "--out", "retirement.pdf")
+
+
 def test_w2_and_brokerage_release(workspace):
     release.compute(workspace)
     result = release.read_json(workspace / "result.json")

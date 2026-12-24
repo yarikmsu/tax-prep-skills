@@ -9,6 +9,7 @@ gives wrong advice, so the plan with no change must equal the return first.
 import copy
 import dataclasses
 import datetime
+import hashlib
 import json
 
 import pytest
@@ -30,6 +31,8 @@ def _start(tmp_path, status):
         filing.joint_employees(tmp_path)
     for key, value in (("social_security", {"wage_base": SS_BASE, "employee_rate": .062}),
                        ("se_tax", {"rate": .153, "net_earnings_factor": .9235}),
+                       ("retirement_401k", {"elective_deferral": 23500, "catch_up_50_plus": 7500, "catch_up_60_63": 11250,
+                                            "total_annual_limit": 70000, "secure_2_0_high_earner_threshold": 145000}),
                        ("qbi_threshold.single", 197300), ("qbi_threshold.mfj", 394600),
                        ("qbi_deduction_rate", .20), ("child_tax_credit.amount_per_child", 2200),
                        ("child_tax_credit.phase_out_start", {"single": 200000, "mfj": 400000})):
@@ -57,18 +60,19 @@ def _gains(result, short, long):
 
 def _record(doc, form, person="primary", **boxes):
     row = {"doc_id": doc, "file": f"documents/{doc}.pdf", "form_type": form, "payer": f"Synthetic {doc}",
-           "person": person, "key_boxes": boxes}
+           "person": person, "key_boxes": boxes, "source_form": {"tax_year": 2025},
+           "source_sha256": hashlib.sha256(doc.encode()).hexdigest()}
     if form in {"1099-INT", "1099-DIV"}:
         row["ca_investments"] = {"tax_year": 2025, "reviewed": True, "municipal_interest": [], "funds": []}
         boxes.update(dict.fromkeys(INVESTMENT_BOXES, 0))
     return row
 
 
-def _w2(doc, person, wages, medicare, federal, california):
+def _w2(doc, person, wages, medicare, federal, california, **boxes):
     covered = min(medicare, SS_BASE)
     return _record(doc, "W-2", person, wages=wages, medicare_wages=medicare, ss_wages=covered,
                    ss_tax_withheld=round(covered * .062, 2), federal_withholding_w2=federal,
-                   state_withholding_ca=california)
+                   state_withholding_ca=california, **boxes)
 
 
 def _business(result, template, profile, person, gross, expenses, home, ss_wages, adjustments, qbi):
@@ -151,8 +155,15 @@ def freelancer_spouse(tmp_path):
     # The employee's 150,000 leaves the freelancer's own Social Security limit
     # whole: 90,000 * 92.35% * 15.3% = 12,716.60 (6,358.30 half). Line 10 adds
     # SEP 15,000 and health 9,600; QBI is 90,000 less all three.
-    records = [_w2("w2", "primary", 150000, 150000, 30000, 11000),
-               *_business(result, template, profile, "spouse", 110000, 20000, 0, 0, 24600, 59041.70)]
+    records = [_w2("w2", "primary", 150000, 150000, 30000, 11000, w2_elective_deferrals=0),
+               *_business(result, template, profile, "spouse", 110000, 20000, 0, 0, 24600, 59041.70),
+               _record("sep", "SEP statement", "spouse", sep_employer=15000),
+               _record("pub560", "Pub. 560 worksheet", "spouse", plan_deduction_reviewed=15000)]
+    # The limit is 20% of (90,000 - 6,358.30) = 16,728.34.
+    result["schedule_se"]["inputs"]["retirement"] = {"confirmed": True, "other_adjustments": 9600, "plans": [
+        {"person": "primary", "kind": "w2", "source": "w2", "plan_id": "job", "reviewed": True},
+        {"person": "spouse", "kind": "sep", "source": "sep", "plan_id": "sep", "reviewed": True,
+         "worksheet": "pub560", "allocations": {"trade": 15000}}]}
     return profile, law, result, records, {
         "line_10_adjustments": 30958.30, "line_11_agi": 209041.70, "line_15_taxable_income": 165733.36,
         "line_16_tax": 26289.34, "line_24_total_tax": 39005.94}, {"line_19": 197629.70, "line_64": 10950.84}

@@ -197,12 +197,14 @@ def joint_employees(workspace: Path) -> None:
 
 
 def write_w2(path: Path, wages: int, federal: int, california: int, *, medicare: int | None = None,
-             employee: str | None = None) -> None:
+             employee: str | None = None, deferred: int | None = None) -> None:
     medicare_wages = wages if medicare is None else medicare
     fields = [
         (label, f"{amount:,.2f}")
         for label, amount in zip(W2_FIELDS, (wages, federal, wages, medicare_wages, california), strict=True)
     ]
+    if deferred is not None:
+        fields.append(("Box 12 D", f"{deferred:,.2f}"))
     if employee:
         fields.append(("Employee", employee))
     _document(path, "Synthetic Form W-2", fields)
@@ -280,6 +282,13 @@ def parse_sources(workspace: Path, *, unread_box_2: bool = False) -> list[dict]:
             record.update(form_type="W-2", person=boxes.get("Employee", "primary"), payer=f"Synthetic employer {source.stem}",
                           key_boxes={category: _amount(boxes, label) for label, category in W2_FIELDS.items()
                                      if label in boxes})
+            if "Box 12 D" in boxes:
+                record["key_boxes"]["w2_elective_deferrals"] = _amount(boxes, "Box 12 D")
+        elif source.stem in ("solo", "worksheet"):
+            amount = _amount(boxes, "Amount")
+            record.update(form_type="Plan support", payer="Synthetic plan",
+                          key_boxes=({"solo_401k_deferrals": amount, "solo_401k_roth_deferrals": 0}
+                                     if source.stem == "solo" else {"plan_deduction_reviewed": amount}))
         elif source.stem == "broker":
             assert boxes["Holding period"] == "Long-term"
             assert boxes["Basis reported to IRS"] == "Yes"
@@ -333,7 +342,7 @@ def prepare_return(workspace: Path, records: list[dict]) -> None:
         gross = books["key_boxes"]["self_employment_book_gross"]
         expenses = _amount(books["boxes"], "Business expenses")
         net = gross - expenses
-        wages = sum(row["key_boxes"].get("ss_wages", 0) for row in records)
+        wages = sum(row["key_boxes"].get("ss_wages", 0) for row in records if row["person"] == "primary")
         result["schedule_c"] = {**template["schedule_c"], "line_1_gross_receipts": gross,
                                 "line_7_gross_income": gross, "line_28_total_expenses": expenses,
                                 "line_29_tentative_profit": gross - expenses,
@@ -353,7 +362,8 @@ def _apply_qbi(workspace: Path, result: dict) -> None:
     form = result["form_1040"]
     qbi = compute_qbi_deduction(result["schedule_c"]["line_31_net"], 0, rate=law["qbi_deduction_rate"],
                                 taxable_income_before_qbi=form["line_15_taxable_income"],
-                                net_capital_gain=form["line_7_capital_gain"], threshold=law["qbi_threshold"]["single"],
+                                net_capital_gain=form["line_7_capital_gain"], threshold=law["qbi_threshold"][result["meta"]["filing_status"].lower()],
+                                se_retirement=result["schedule_se"].get("schedule_1_line_16_retirement", 0),
                                 half_se_tax=result["schedule_se"]["schedule_1_line_15_deductible_se_tax"], tax_year=YEAR)
     assert not qbi["over_threshold"]
     form["line_13a_qbi_deduction"] = qbi["total_deduction"]
