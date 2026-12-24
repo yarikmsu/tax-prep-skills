@@ -1175,7 +1175,6 @@ def _main(argv: list) -> int:
             or profile.get("filing_status") or "Single"
         baseline_inputs = extract_baseline_inputs(result)
         rate_kwargs = _rate_kwargs(profile, tax_law, filing_status, result)
-        require_the_return(result, compute_scenario(baseline_inputs, {}, **rate_kwargs))
         # Phantom-income guard bucket (L2): PREFER the dedicated
         # `schedule_e_k1_income` field (the gross positive qualifying K-1
         # distributive income) — the aggregate line 8 also folds in
@@ -1214,6 +1213,9 @@ def _main(argv: list) -> int:
                 form_1040["line_8_schedule1_other"], "line_8_schedule1_other")
 
         state_incomes = _parse_state_amounts(args.income, what="income", combine="sum")
+        if state_incomes:
+            # Without an income nothing is priced, only the deadlines listed.
+            require_the_return(result, compute_scenario(baseline_inputs, {}, **rate_kwargs))
         rate_overrides = _parse_state_amounts(args.ptet_rate, what="ptet-rate",
                                               combine="reject")
         qbi_eligible = {s.strip().upper() for s in (args.qbi_eligible or []) if s.strip()}

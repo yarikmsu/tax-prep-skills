@@ -646,11 +646,11 @@ def test_held_line_10_reads_the_returns_own_record_when_schedule_se_has_one():
     assert _build(result=result).held_adjustments is None
 
 
-def test_held_line_10_is_named_even_when_the_level_gap_cancels():
-    # A held deduction remains visible even with an offsetting line 11 discrepancy.
+def test_held_line_10_is_named_beside_a_business_loss():
+    # The keystone holds the deduction, so no gap to line 11 would show it.
     result = _load("result.json")
     result["form_1040"].update(line_8_schedule1_other=-7000, line_10_adjustments=7000,
-                               line_11_agi=193000)
+                               line_11_agi=186000)
     result["schedule_c"] = _tied_schedule_c(-7000)
     result["schedule_1_other_income"] = {
         "computed_tax_year": result["meta"]["tax_year"], "schedule_c_excluded_from_remaining": True,

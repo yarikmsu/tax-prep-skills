@@ -446,7 +446,7 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
             else _num(recorded, "Schedule SE remaining adjustments"))
     held_adjustments = round(held, 2) if held > 0.01 else None
 
-    nii = _net_investment_income(base_inputs)
+    nii = _net_investment_income(base_inputs, base_inputs["held"]["short_term_gain"])
     niit_threshold, niit_rate = _niit_params(tax_law, filing_status)
     niit_note = None
     niit_addbacks = 0.0
@@ -795,9 +795,7 @@ def render_markdown(r: LadderReport) -> str:
                  if r.irmaa_modeled else ""),
               "- NIIT add-on uses baseline net investment income held fixed (a conversion "
               "is not itself investment income). NII = interest + ordinary dividends + net "
-              "long-term gains; net **short-term** gains (routed to ordinary income by the "
-              "toolkit) are not added back, so baseline NII may be understated if you have "
-              "large short-term gains.",
+              "short- and long-term gains.",
               "- Medicare premium cost is the change in Part B and Part D surcharges "
               "from the zero-conversion rung for the entered enrollment months. Federal "
               "and combined income-tax costs are shown separately.",

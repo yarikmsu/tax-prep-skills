@@ -3569,9 +3569,10 @@ def _scenario_se(held: dict, net: float, wages: float, ss_wage_base: "float | No
             return {"se_tax": 0.0, "deductible_half": 0.0, "se_earnings": 0.0}
         return compute_se_tax(net, ss_wage_base=ss_wage_base, w2_ss_wages=max(0.0, wages))
     change = round(net - held["se_net"], 2)
-    if change and len(owners) != 1:
-        raise ValueError("a self-employment change needs one business owner: this return has two, and "
-                         "each has a separate Social Security limit. Re-run /tax-compute with the change instead")
+    if change and (len(owners) != 1 or owners[0]["exempt"]):
+        raise ValueError("a self-employment change needs one business owner who pays the self-employment tax. "
+                         "Two owners have separate Social Security limits, and an approved Form 4361 exempts "
+                         "ministry income. Re-run /tax-compute with the change instead")
     totals = {"se_tax": 0.0, "deductible_half": 0.0, "se_earnings": 0.0}
     for owner in owners:
         earnings = round(owner["net"] + change, 2)
@@ -3651,6 +3652,7 @@ def compute_scenario(
     addl_medicare_threshold: float = None,
     addl_medicare_rate: float = 0.009,
     capital_loss_limit: float = CAPITAL_LOSS_LIMIT,
+    qbi_minimum: "dict | None" = None,
 ) -> dict:
     """Recompute the federal tax outcome for a normalized income set + a signed delta.
 
@@ -3683,6 +3685,8 @@ def compute_scenario(
                   threshold is None.
         capital_loss_limit: Max net capital loss deductible against ordinary income
                   ($3,000; pass $1,500 for MFS).
+        qbi_minimum: `compute_qbi_deduction`'s §70105 arguments for an active
+                  trade (tax_year, qbi_minimum, active_qualified_trade).
 
     Returns:
         Dict with the federal outcome (all rounded to 2 dp):
@@ -3800,6 +3804,7 @@ def compute_scenario(
             taxable_income_before_qbi=ti_before_qbi,
             net_capital_gain=net_capital_gain,
             half_se_tax=half,
+            **(qbi_minimum or {}),
         )["total_deduction"]
     else:
         qbi = 0.0

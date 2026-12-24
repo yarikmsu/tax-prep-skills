@@ -43,6 +43,7 @@ from agents.lib.tax_computations import (  # noqa: E402
     SCENARIO_INPUT_KEYS,
     _medical_deductible,
     _coerce_numeric,
+    _scenario_se,
     compute_niit,
     compute_scenario,
     compute_taxable_ss,
@@ -134,6 +135,11 @@ class ScenarioReport:
     schedule_a_held: "list[str]" = field(default_factory=list)
     state_effect: dict = field(default_factory=dict)
     niit_modeled: bool = True
+    lives_abroad: bool = False
+    # What the change costs on top, if `other_income` is investment income.
+    niit_if_investment_income: float = 0.0
+    # And if a wage cut is lost pay, beside a business, and not a deferral.
+    se_tax_if_pay_falls: float = 0.0
 
 
 def parse_deltas(tokens: "list[str]") -> dict:
@@ -476,6 +482,8 @@ def extract_baseline_inputs(result: dict) -> dict:
                                      "worksheet": dict(worksheet),
                                      "origin": {k: inputs[k] for k in SCENARIO_INPUT_KEYS}}
     inputs["held"] = _held_from_return(result, inputs)
+    # Ordinary income to the brackets, investment income to the 3.8% tax.
+    inputs["held"]["short_term_gain"] = max(0.0, ordinary_short)
     return inputs
 
 
@@ -486,25 +494,34 @@ def _held_from_return(result: dict, inputs: dict) -> dict:
     was missing from its AGI, and an employee's wages filled the Social
     Security limit of a freelancer married to them."""
     form = result.get("form_1040") or {}
-    held: dict = {"wages": inputs["wages"], "medicare_wages": None}
     medicare = result.get("form_8959_additional_medicare")
-    if isinstance(medicare, dict):
-        # Not `w2_summary`: it can describe one employer of several.
-        held["medicare_wages"] = _known_non_negative(medicare.get("line_1_medicare_wages")) or None
+    lines = medicare if isinstance(medicare, dict) else {}
+    # Not `w2_summary`: it can describe one employer of several. Box 1 stands in
+    # for a Form 8959 with no wages, and a cut still does not lower it.
+    held: dict = {"wages": inputs["wages"], "medicare_wages": (
+        _known_non_negative(lines.get("line_4_total_medicare_wages"))
+        or sum(_known_non_negative(lines.get(key)) or 0.0 for key in (
+            "line_1_medicare_wages", "line_2_unreported_tips", "line_3_form_8919_wages"))
+        or max(0.0, inputs["wages"]))}
     line_10 = _known_non_negative(form.get("line_10_adjustments")) or 0.0
     sheet = result.get("schedule_se")
     rows = sheet.get("by_owner") if isinstance(sheet, dict) else None
     if not isinstance(sheet, dict) or not isinstance(rows, dict) or not rows:
-        if inputs["self_employment_net"] == 0:
+        if inputs["self_employment_net"] <= 0:
             held["other_adjustments"] = line_10
         return held
+    trades = _get(result, "schedule_c.activities", default=None)
+    in_business = {row.get("person") for row in trades if isinstance(row, dict)} if isinstance(trades, list) else set()
     half = _num(sheet.get("schedule_1_line_15_deductible_se_tax"), "Schedule 1 line 15")
     held.update(
         other_adjustments=round(max(0.0, line_10 - half), 2), se_half=half, se_net=inputs["self_employment_net"],
-        se_owners=[{"net": round(_num(row.get("schedule_c_net_subject_to_se"), "Schedule SE profit")
-                                 + _num(row.get("other_net_profit"), "other Schedule SE profit"), 2),
-                    "ss_wages": _num(row.get("line_8d_social_security_wages"), "Schedule SE line 8d")}
-                   for row in rows.values()])
+        # The builder also writes a row for a spouse confirmed with no business.
+        se_owners=[owner for person, owner in (
+            (person, {"net": round(_num(row.get("schedule_c_net_subject_to_se"), "Schedule SE profit")
+                                   + _num(row.get("other_net_profit"), "other Schedule SE profit"), 2),
+                      "ss_wages": _num(row.get("line_8d_social_security_wages"), "Schedule SE line 8d"),
+                      "exempt": bool(row.get("approved_form_4361"))})
+            for person, row in rows.items()) if owner["net"] or person in in_business])
     qbi = result.get("form_8995_qbi")
     if isinstance(qbi, dict) and _known_amount(qbi.get("line_2_total_qbi")):
         held.update(qbi_income=_num(qbi.get("line_2_total_qbi"), "Form 8995 line 2"),
@@ -536,7 +553,24 @@ def require_the_return(result: dict, base_out: dict) -> None:
                 "the change with /tax-compute on a copy of the return.")
 
 
-def _net_investment_income(inputs: dict) -> float:
+def _se_tax_if_pay_falls(inputs: dict, ss_wage_base: "float | None") -> float:
+    """The most a wage cut adds to a business owner's SE tax when the pay is lost.
+
+    `wages` is priced as a 401(k) deferral, which leaves box 3 alone. Lost pay
+    also frees Social Security limit for the business, so its saving reads high
+    by this much."""
+    held = inputs["held"]
+    cut = held["wages"] - _num(inputs["wages"], "wages")
+    if not held.get("se_owners"):
+        return 0.0
+    freed = {**held, "se_owners": [{**owner, "ss_wages": max(0.0, owner["ss_wages"] - cut)}
+                                   for owner in held["se_owners"]]}
+    net = _num(inputs["self_employment_net"], "self_employment_net")
+    now, after = (_scenario_se(point, net, 0.0, ss_wage_base)["se_tax"] for point in (held, freed))
+    return max(0.0, round(after - now, 2))
+
+
+def _net_investment_income(inputs: dict, short_term_gain: float = 0.0) -> float:
     """NII for NIIT: interest + ordinary dividends + net positive cap gains.
 
     A Roth conversion / IRA distribution is NOT investment income and is excluded.
@@ -545,7 +579,7 @@ def _net_investment_income(inputs: dict) -> float:
     """
     interest = _num(inputs.get("taxable_interest"), "taxable_interest")
     dividends = _num(inputs.get("ordinary_dividends"), "ordinary_dividends")
-    cap_gain = max(0.0, _num(inputs.get("capital_gains"), "capital_gains"))
+    cap_gain = max(0.0, _num(inputs.get("capital_gains"), "capital_gains") + short_term_gain)
     return round(interest + dividends + cap_gain, 2)
 
 
@@ -643,6 +677,10 @@ def _rate_kwargs(profile: dict, tax_law: dict, filing_status: "str | None",
         "addl_medicare_threshold": additional_medicare_threshold(tax_law, filing_status),
         "addl_medicare_rate": addl_cfg.get("rate", 0.009),
         "capital_loss_limit": _capital_loss_limit(filing_status, "scenario"),
+        # Only the profile's attestation of an active trade, as /tax-compute reads it.
+        "qbi_minimum": ({"tax_year": tax_law.get("tax_year"), "qbi_minimum": fed.get("qbi_minimum"),
+                         "active_qualified_trade": True}
+                        if (profile.get("flags") or {}).get("qbi_active_trade") is True else None),
         "deduction": return_deduction(result),
     }
 
@@ -822,12 +860,24 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     # NIIT is on line 24 and not in the keystone. MAGI is line 11 plus each
     # point's own move.
     niit_threshold, niit_rate = _niit_params(tax_law, filing_status)
+    flags = profile.get("flags") or {}
+    abroad = bool(flags.get("lives_abroad") or flags.get("moved_abroad_this_year"))
+    if abroad:
+        # MAGI adds back excluded foreign income, which the return's lines do not show.
+        niit_threshold = None
     line_11 = _known_amount((result.get("form_1040") or {}).get("line_11_agi"))
-    for out, inputs, agi in ((base_out, base_inputs, priced[0]),
-                             (scen_out, _merged_inputs(base_inputs, deltas), priced[1])):
+    if line_11 == 0 and abs(return_agi) >= 1:
+        raise ScenarioError("Form 1040 line 11 is 0, the template's placeholder, although the return has "
+                            "income. Run /tax-compute before modeling this return.")
+    resolved_inputs = _merged_inputs(base_inputs, deltas)
+    for out, inputs, agi in ((base_out, base_inputs, priced[0]), (scen_out, resolved_inputs, priced[1])):
         magi = agi + (0.0 if line_11 is None else line_11 - return_agi)
-        out["niit"] = compute_niit(magi, _net_investment_income(inputs), niit_threshold, rate=niit_rate)
+        nii = _net_investment_income(inputs, original_inputs["held"]["short_term_gain"])
+        out["niit"] = compute_niit(magi, nii, niit_threshold, rate=niit_rate)
         out["total_federal_tax"] = round(out["total_federal_tax"] + out["niit"], 2)
+    # `magi` and `nii` are the scenario's here, the loop's last point.
+    added = max(0.0, resolved_inputs["other_income"] - original_inputs["other_income"])
+    niit_if_investment = round(compute_niit(magi, nii + added, niit_threshold, rate=niit_rate) - scen_out["niit"], 2)
 
     # Anchor is constant across a stack: original result.json line 24 + the zero-delta
     # recompute of the ORIGINAL inputs. For base=result.json we establish it here.
@@ -849,9 +899,6 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
                 f", and this change {'re-prices' if repriced else 'holds'} it: "
                 "a stack must price its deduction one way throughout. Re-run "
                 "the stack from result.json.")
-
-    # Resolved post-delta inputs (for stacking) — fold the delta into the set verbatim.
-    resolved_inputs = _merged_inputs(base_inputs, deltas)
 
     # Anchor BOTH the immediate base and the scenario to the original line 24 so the
     # rendered table is self-consistent for stacked runs (baseline + Δ == scenario).
@@ -904,7 +951,9 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
             result, return_agi, priced)),
         schedule_a_repriced=repriced,
         schedule_a_held=held_notes,
-        state_effect=state_effect, niit_modeled=niit_threshold is not None,
+        state_effect=state_effect, niit_modeled=niit_threshold is not None, lives_abroad=abroad,
+        niit_if_investment_income=niit_if_investment,
+        se_tax_if_pay_falls=_se_tax_if_pay_falls(resolved_inputs, rate_kwargs["ss_wage_base"]),
     )
 
 
@@ -920,6 +969,8 @@ def _report_to_dict(r: ScenarioReport) -> dict:
         "schedule_a_held": r.schedule_a_held,
         "state_effect": r.state_effect,
         "niit_modeled": r.niit_modeled,
+        "niit_if_investment_income": r.niit_if_investment_income,
+        "se_tax_if_pay_falls": r.se_tax_if_pay_falls,
     }
 
 
@@ -1313,20 +1364,27 @@ def render_markdown(r: ScenarioReport) -> str:
               "there may read slightly low.",
               "- Deducted self-employed §224 tips are removed from QBI using the recorded "
               "source split, held with Schedule 1-A; changes to its eligibility are not re-priced. The "
-              "§70105 minimum QBI deduction (TY2026+ small active trade) is not applied; "
-              "marginal pricing near a "
-              "threshold may read slightly off. The filed /tax-compute return handles "
-              "them exactly.",
+              "§70105 minimum QBI deduction (TY2026+) is applied when the profile's "
+              "`qbi_active_trade` is true.",
               "- The other line 10 adjustments (HSA, SEP, self-employed health insurance, an IRA "
               "deduction) stay at the return's amounts, and so do Form 8995's other parts.",
               "- A wage cut leaves the 0.9% Additional Medicare Tax as it is, because a 401(k) "
-              "deferral does not lower Medicare wages. For a real pay cut the saving can read low.",
+              "deferral does not lower Medicare wages. For a real pay cut that part of the saving can read low.",
               "- " + ("NIIT is modeled on interest, ordinary dividends and net gains; rental and "
                       "pass-through income is not counted."
                       if r.niit_modeled else
-                      "**The 3.8% NIIT is NOT modeled**: the tax-law cache has no "
-                      "`federal.niit.threshold`. Above it the tax reads low."),
+                      "**The 3.8% NIIT is NOT modeled**: "
+                      + ("its income limit counts excluded foreign income, which this plan does not have"
+                         if r.lives_abroad else "the tax-law cache has no `federal.niit.threshold`")
+                      + ". Above the limit the tax reads low."),
               "- IRMAA and AMT thresholds are not flagged."]
+    if r.niit_if_investment_income > 0:
+        lines += ["- **`other_income` is priced without the 3.8% NIIT.** If it is a short-term gain or "
+                  f"other investment income, add {_money(r.niit_if_investment_income)}."]
+    if r.se_tax_if_pay_falls > 0:
+        lines += ["- **The wage cut is priced as a 401(k) deferral.** If the pay itself falls, the business "
+                  f"owner's self-employment tax rises by up to {_money(r.se_tax_if_pay_falls)}, which the "
+                  "table leaves out."]
     lines += schedule_a_caveat(r.schedule_a_repriced, r.schedule_a_held)
     lines += salt_phasedown_caveat(
         r.salt_cap_may_move, "a delta that raises modified AGI above the threshold can "
