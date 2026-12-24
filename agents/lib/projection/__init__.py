@@ -83,6 +83,7 @@ from agents.lib.tax_computations import (  # noqa: E402
 from agents.lib.tax_law_fetcher import (  # noqa: E402
     _TN_HALL_REPEAL_YEAR,
     _none_type_allowed,
+    _state_pin_code,
 )
 from agents.lib.irs_dates import (  # noqa: E402
     next_business_day,
@@ -2078,6 +2079,16 @@ def _prior_tax_agi(completed_line8_tax=None, completed_line8_agi=None,
     return None, None
 
 
+def _cache_state_code(state_cfg: dict) -> "str | None":
+    """The state a cache block declares, by `code` or else by `name`.
+
+    An older cache may hold only the name. Read as no claim at all, a
+    leftover California one passed the resident check and then stopped a
+    Florida projection, since the bracket reader does know the name.
+    """
+    return _normalize_state_code(_state_pin_code(state_cfg))
+
+
 def _normalize_state_code(value: "str | None") -> "str | None":
     """Uppercase/strip to a real 2-letter USPS state code, else None. Shared by
     project_state_tax's resident-state backfill and the cache-vs-resident
@@ -2200,7 +2211,7 @@ def _resolve_state_no_income_tax(tax_law: dict, resident_code: "str | None",
                     f"skipped")
         return False, mismatch, None
 
-    cache_code = _normalize_state_code(state_cfg.get("code"))
+    cache_code = _cache_state_code(state_cfg)
     cache_says_none = state_cfg.get("type") == "none"
 
     if resident_code is None:
@@ -2396,8 +2407,16 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
             state = None
             dedicated_note = str(exc) + ". No state/local balance or payment schedule is estimated."
     else:
-        state = None if ny_plan or ca_plan else project_state_tax(proj, prior, tax_law, fs,
-                                  resident_state=resident_state)
+        try:
+            state = None if ny_plan or ca_plan else project_state_tax(proj, prior, tax_law, fs,
+                                      resident_state=resident_state)
+        except ValueError as exc:
+            # An older or half-fetched California cache. No federal figure
+            # reads it, so the report stands and says what it leaves out.
+            if "Refresh California" not in str(exc):
+                raise
+            state = None
+            dedicated_note = f"{exc}. No California balance, refund or 540-ES payment is estimated."
     if state_schedule is not None:
         if state_schedule.code == "NY":
             state_vouchers = compute_ny_estimated_vouchers(
@@ -2470,7 +2489,7 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
     # inverse contradiction and gets its mismatch note instead.
     state_unsupported_note = None
     _st_cfg = tax_law.get("state") or {}
-    _tn_resolved = _normalize_state_code(_st_cfg.get("code")) or resident_code
+    _tn_resolved = _cache_state_code(_st_cfg) or resident_code
     # Codex round-27 P2: the Hall label additionally requires the year to
     # actually BE pre-repeal — a TY2021+ TN resident with a legacy
     # code-less cache reaches here (resident backfill resolves TN, the
@@ -2547,7 +2566,11 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
             proj.paychecks_remaining, year, max(0.0, federal.balance),
             max(0.0, state.balance) if state is not None else 0.0,
             # Dedicated CA/NY/NC forecasts do not carry a generic-bracket label.
-            state_is_bracket_estimate=ca_safe_harbor is None and state_schedule is None),
+            state_is_bracket_estimate=ca_safe_harbor is None and state_schedule is None,
+            # A state the filer left or earned in may be owed from a no-tax home.
+            state_left_out=state is None and (
+                bool(ny_plan or ca_plan or dedicated_note or nonresident_income_warning)
+                or not (no_income_tax or _none_type_allowed(resident_code, year)))),
         state_bracket_estimate_note=_state_bracket_estimate_note(
             state, ca_safe_harbor, federal.itemized),
         state_no_income_tax=no_income_tax,
@@ -3570,6 +3593,15 @@ _W4_LEVER_STATE_ALSO_DUE = (
     "due — a separate payment to the state, on the state's own schedule; see "
     "the state section below.")
 
+_W4_LEVER_STATE_LEFT_OUT = (
+    " This report does not estimate a STATE balance, so one may be due as well; "
+    "see the state section below.")
+
+_W4_LEVER_SPENT_CLEAR_STATE_LEFT_OUT = (
+    "> **⚠ No paychecks remain in TY{year}, so the W-4 route is closed for "
+    "this year.** Extra withholding elected now applies to the year currently "
+    "running, not TY{year}. No federal balance is projected due." + _W4_LEVER_STATE_LEFT_OUT)
+
 _W4_LEVER_SPENT_CLEAR = (
     "> **⚠ No paychecks remain in TY{year}, so the W-4 route is closed for "
     "this year.** Extra withholding elected now applies to the year currently "
@@ -3595,7 +3627,8 @@ _W4_LEVER_SPENT_CLEAR_STATE_DUE = (
 
 def _w4_lever_note(paychecks_remaining: int, year: int,
                    balance_due: float, state_balance_due: float = 0.0,
-                   state_is_bracket_estimate: bool = False) -> str:
+                   state_is_bracket_estimate: bool = False,
+                   state_left_out: bool = False) -> str:
     """The lead for "Recommended actions" — which lever the year still has.
 
     Always a string, never None: the section has always opened with a sentence
@@ -3611,6 +3644,9 @@ def _w4_lever_note(paychecks_remaining: int, year: int,
     handled by a dedicated projection block; other taxed states use bracket estimates, and
     bolding one as "ALSO projected due" above a caveat the reader meets at the
     bottom of the report states an estimate with the confidence of a bill.
+
+    `state_left_out` is a taxed state this report prices nothing for. Its
+    balance is unknown, and passed as 0 it read as nothing left to pay.
     """
     state_estimate = (_W4_LEVER_STATE_ESTIMATE
                       if state_is_bracket_estimate else "")
@@ -3623,12 +3659,12 @@ def _w4_lever_note(paychecks_remaining: int, year: int,
                 _W4_LEVER_STATE_ALSO_DUE.format(
                     state_balance=_money(state_balance_due),
                     state_estimate=state_estimate)
-                if state_balance_due > 0 else ""))
+                if state_balance_due > 0 else _W4_LEVER_STATE_LEFT_OUT if state_left_out else ""))
     if state_balance_due > 0:
         return _W4_LEVER_SPENT_CLEAR_STATE_DUE.format(
             year=year, state_balance=_money(state_balance_due),
             state_estimate=state_estimate)
-    return _W4_LEVER_SPENT_CLEAR.format(year=year)
+    return (_W4_LEVER_SPENT_CLEAR_STATE_LEFT_OUT if state_left_out else _W4_LEVER_SPENT_CLEAR).format(year=year)
 
 
 
@@ -3861,27 +3897,19 @@ def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
         return None
     if _cache_state_code_present_but_invalid(state_cfg):
         return None
-    _regime_code = _normalize_state_code(state_cfg.get("code"))
+    _regime_code = _cache_state_code(state_cfg)
     if (_regime_code or _normalize_state_code(resident_state)) == "NC":
         return None
     if _regime_code is not None and _none_type_allowed(
             _regime_code, tax_law.get("tax_year")):
         return None
-    # `state.brackets` has TWO shapes. California's is a flat list of bands;
-    # New York's is a dict keyed by §601 rate SCHEDULE, and a non-empty dict
-    # is truthy, so the old `or []` gate handed the schedule KEYS to
-    # compute_bracket_tax and raised `AttributeError: 'str' object has no
-    # attribute 'keys'` from inside the bracket loop. One reader resolves
-    # both: tax_computations.state_brackets_for_status.
-    # The status is canonicalised HERE, not inside the accessor: `qss` reads
-    # schedule (a) with `mfj` by statute and the collapse is already this
-    # module's, so the engine does not grow a second copy of it.
-    brackets = state_brackets_for_status(
-        state_cfg, _full_status_key(filing_status, "state projection"))
-    if not brackets:
-        return None
+    # The status is canonicalised HERE, not inside the bracket accessor: `qss`
+    # reads schedule (a) with `mfj` by statute and the collapse is already this
+    # module's, so the engine does not grow a second copy of it. A bad status
+    # refuses whichever state the cache turns out to hold.
+    status_key = _full_status_key(filing_status, "state projection")
     resident = _normalize_state_code(resident_state)
-    cache_code = _normalize_state_code(state_cfg.get("code"))
+    cache_code = _cache_state_code(state_cfg)
     # A known cache-vs-resident mismatch is disqualifying regardless of the
     # has_prior_state gate below: an FL resident with an FL prior-year
     # state section (has_prior_state=True) but a stale CA cache left beside
@@ -3932,6 +3960,19 @@ def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
     else:
         has_prior_state = prior_state_code is not None
     if not has_prior_state and (resident is None or resident != code):
+        return None
+    # Read only once the cache is known to be this taxpayer's state: a stale
+    # list raises for California, and must not stop a Florida projection.
+    # `state.brackets` has TWO shapes: a flat list of bands, and a dict keyed
+    # by rate SCHEDULE (New York's §601, California's X/Y/Z). A non-empty dict
+    # is truthy, so the old `or []` gate handed the schedule KEYS to
+    # compute_bracket_tax and raised `AttributeError: 'str' object has no
+    # attribute 'keys'` from inside the bracket loop. One reader resolves
+    # both: tax_computations.state_brackets_for_status.
+    # Under the RESOLVED code: a cache that names no state is priced as the
+    # resident's, so California's refusal of a flat list must see it too.
+    brackets = state_brackets_for_status(dict(state_cfg, code=code), status_key)
+    if not brackets:
         return None
     if proj.state_modification_amounts is not None and "modifications" not in state_cfg:
         raise ProjectionError("Fetch state.modifications before using state modification answers")

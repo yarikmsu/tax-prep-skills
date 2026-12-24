@@ -7881,9 +7881,8 @@ _FLAT_STATE_BRACKETS = [
 
 
 def test_state_brackets_flat_list_passes_straight_through():
-    """California's shape: one schedule, the filing status already applied
-    when the cache was fetched. The status is not even read."""
-    cfg = {"code": "CA", "brackets": _FLAT_STATE_BRACKETS}
+    """A flat-rate state still uses one schedule across statuses."""
+    cfg = {"code": "NC", "brackets": _FLAT_STATE_BRACKETS}
     assert state_brackets_for_status(cfg, "mfj") is _FLAT_STATE_BRACKETS
     assert state_brackets_for_status(cfg, "single") is _FLAT_STATE_BRACKETS
 
@@ -7929,6 +7928,21 @@ def test_state_brackets_absent_or_empty_is_the_not_modeled_signal():
     assert state_brackets_for_status(
         {"brackets": {"a": [], "b": [], "c": []},
          "bracket_schedule_by_status": _NY_SCHEDULE_BY_STATUS}, "mfj") == []
+    # California's template is stricter once fetched, and the same before it.
+    from agents.lib.tax_law_fetcher import create_state_template
+    assert state_brackets_for_status(create_state_template("CA", 2026), "mfj") == []
+
+
+@pytest.mark.parametrize("identity", [
+    {"code": "CA"}, {"code": " ca "}, {"name": "california"}, {"code": "", "name": "California"}])
+def test_a_flat_california_list_refuses_however_the_state_is_written(identity):
+    with pytest.raises(ValueError, match="Refresh California rate schedules"):
+        state_brackets_for_status({**identity, "brackets": _FLAT_STATE_BRACKETS}, "mfj")
+    # A partly fetched cache names what is missing, never another schedule.
+    partial = {**identity, "brackets": {"x": _FLAT_STATE_BRACKETS, "y": [], "z": []},
+               "bracket_schedule_by_status": dict.fromkeys(("single", "mfj", "mfs", "hoh", "qss"))}
+    with pytest.raises(ValueError, match="status map"):
+        state_brackets_for_status(partial, "mfj")
 
 
 def test_state_brackets_per_schedule_without_its_map_refuses():

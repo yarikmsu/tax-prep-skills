@@ -72,6 +72,8 @@ def _ca_synthetic_form540_law():
     """Required, invented CA law unrelated to the specific cache gate tested."""
     statuses = ("single", "mfj", "mfs", "hoh", "qss")
     return {"code": "CA",
+            "brackets": {k: [{"min": 0, "max": None, "rate": .05}] for k in "xyz"},
+            "bracket_schedule_by_status": {"single": "x", "mfs": "x", "mfj": "y", "qss": "y", "hoh": "z"},
             "caleitc": {"income_limit": 33000, "investment_income_limit": 5000},
             "tax_table": {"max_taxable_income": 10000, "rows": [
                 {"min": 0, "max": 10001, "tax": dict.fromkeys(statuses, 0)}]},
@@ -2635,6 +2637,19 @@ class TestEveryGateCliUsesOneExitContract:
 # docs/contributing/state-module-ny.md
 
 
+def test_the_california_status_map_takes_only_the_ftb_pairings(tmp_path):
+    cache = create_empty_tax_law(2026)
+    cache["state"] = create_state_template("CA", 2026)
+    save_tax_law(2026, cache, str(tmp_path))
+    for status, schedule in {"single": "x", "mfs": "x", "mfj": "y", "qss": "y", "hoh": "z"}.items():
+        path = f"state.bracket_schedule_by_status.{status}"
+        for wrong in {"x", "y", "z"} - {schedule}:
+            with pytest.raises(TaxLawSetError, match="does not match the California schedule heading"):
+                _set(tmp_path, path, wrong, source=FTB)
+        _set(tmp_path, path, schedule, source=FTB)
+        assert _read(tmp_path)["state"]["bracket_schedule_by_status"][status] == schedule
+
+
 class TestTheNewYorkBlock:
 
     STATUSES = ("single", "mfj", "mfs", "hoh", "qss")
@@ -3272,3 +3287,48 @@ class TestStateWriteAndExportConsistency:
         updated = load_tax_law(2026, str(tmp_path))
         assert ('state', 'state') in _expected_pins(updated)
         assert 'state.state' not in updated['_sources']
+
+@pytest.mark.parametrize("legacy", ["status", "flat"])
+def test_writing_the_california_schedules_clears_a_legacy_table(tmp_path, legacy):
+    # A table keyed by status kept its old keys beside x, y and z, so the
+    # documented refresh left every California figure refused.
+    from agents.lib.tax_computations import state_brackets_for_status
+    _write_cache(tmp_path, 2026)
+    path = tmp_path / "tax_law_2026.json"
+    data = json.loads(path.read_text())
+    schedules = data["state"]["brackets"]
+    statuses = data["state"].pop("bracket_schedule_by_status")
+    data["state"]["brackets"] = ({"single": schedules["x"], "mfj": schedules["y"]} if legacy == "status"
+                                 else schedules["x"])
+    path.write_text(json.dumps(data))
+    for letter in "xyz":
+        _set(tmp_path, f"state.brackets.{letter}", schedules[letter], source=FTB)
+    for status, letter in statuses.items():
+        _set(tmp_path, f"state.bracket_schedule_by_status.{status}", letter, source=FTB)
+    state = _read(tmp_path)["state"]
+    assert set(state["brackets"]) == {"x", "y", "z"}
+    assert state_brackets_for_status(state, "MFJ") == schedules["y"]
+    assert not [f for f in check_freshness(2026, str(tmp_path))["null_fields"] if f.startswith("state.bracket")]
+
+
+def test_refreshing_the_status_map_one_status_at_a_time_clears_its_old_date(tmp_path):
+    # The whole map's older entry outlived five newer ones, so the state
+    # stayed STALE however often it was fetched again.
+    _write_cache(tmp_path, 2026)
+    statuses = _read(tmp_path)["state"]["bracket_schedule_by_status"]
+    whole = "state.bracket_schedule_by_status"
+    _set(tmp_path, whole, statuses, source=FTB, now=datetime(2026, 1, 1))
+    for number, (status, letter) in enumerate(statuses.items(), 1):
+        _set(tmp_path, f"{whole}.{status}", letter, source=FTB)
+        assert (whole in _read(tmp_path)["_provenance"]) is (number < len(statuses))
+
+
+def test_ca_flat_schedule_requires_refresh(tmp_path):
+    _write_cache(tmp_path, 2025)
+    path = tmp_path / "tax_law_2025.json"
+    data = json.loads(path.read_text())
+    data["state"]["brackets"] = data["state"]["brackets"]["x"]
+    path.write_text(json.dumps(data))
+    report = check_freshness(2025, str(tmp_path))
+    assert report["status"] == "INCOMPLETE"
+    assert any("refresh California schedules" in field for field in report["null_fields"])

@@ -255,7 +255,11 @@ def tax_law() -> dict:
         "code": "CA", "name": "California", "authority": "Franchise Tax Board (FTB)",
         "type": "graduated_income", "conforms_to_federal": False,
         "standard_deduction": dict(CA_STANDARD_DEDUCTION),
-        "brackets": [dict(b) for b in CA_BRACKETS],
+        "bracket_schedule_by_status": {"single": "x", "mfs": "x", "mfj": "y", "qss": "y", "hoh": "z"},
+        # Y is the golden's; X is half of it and Z sits above X, as the cache
+        # check holds the published schedules to.
+        "brackets": {k: [{edge: value * share if edge != "rate" and value else value for edge, value in b.items()}
+                         for b in CA_BRACKETS] for k, share in (("x", .5), ("y", 1), ("z", .75))},
         "personal_exemption": {"amount": CA_PERSONAL_EXEMPTION},
         "dependent_exemption": {"amount": 466},
         "hsa_conformity": False,

@@ -30,7 +30,14 @@ def _state_figures(result: dict, profile: dict, law: dict, year: int, status: st
     issues = []
     if code == "CA":
         key = {"mfs": "single", "qss": "mfj"}.get(status, status)
-        fields.update({f"state.standard_deduction.{key}", "state.brackets", "state.personal_exemption.amount",
+        from agents.lib.tax_computations import CA_SCHEDULE_BY_STATUS, state_brackets_for_status
+        try:
+            if not state_brackets_for_status(state, status):
+                issues.append("California requires the applicable covered-year tax schedule.")
+        except ValueError as exc:
+            return fields, [str(exc)]
+        fields.update({f"state.brackets.{CA_SCHEDULE_BY_STATUS[status]}", f"state.bracket_schedule_by_status.{status}"})
+        fields.update({f"state.standard_deduction.{key}", "state.personal_exemption.amount",
                        f"state.exemption_phaseout.threshold.{status}", f"state.exemption_phaseout.band.{status}",
                        "state.exemption_phaseout.reduction_per_step", f"state.amt_screening.{status}",
                        f"state.underpayment_screen.minimum_balance.{status}", "state.underpayment_screen.tax_fraction"})

@@ -428,6 +428,24 @@ def test_cli_stops_on_unfresh_law_without_writing_report(tmp_path, monkeypatch, 
     assert not (root / "scenarios/roth_plan_reviewed.json").exists()
 
 
+def test_cli_names_what_an_unfresh_law_is_missing(tmp_path, monkeypatch, capsys):
+    root = workspace(tmp_path)
+    assert P._main(["--workspace", str(root), "--name", "reviewed"]) == 2
+    err = "".join(capsys.readouterr())
+    assert "tax_law_2025.json is INCOMPLETE (" in err and "/tax-setup" in err
+    typed = "-".join(("123", "45", "6789"))
+    schedules = "state.brackets (refresh California schedules and status map)"
+    for fields, shown in (([schedules], f"INCOMPLETE ({schedules}): refresh"), ([], "INCOMPLETE: refresh"),
+                          ([schedules, "a", "b", "c", "d"], f"({schedules}; a; b; 2 more): refresh"),
+                          # A freshness problem quotes the value it refuses.
+                          ([f"brackets (got str: '{typed}')"], "brackets (got str: '[")):
+        monkeypatch.setattr("agents.lib.tax_law_fetcher.check_freshness",
+                            lambda *a, fields=fields: {"status": "INCOMPLETE", "null_fields": fields})
+        assert P._main(["--workspace", str(root), "--name", "reviewed"]) == 2
+        err = "".join(capsys.readouterr())
+        assert shown in err and typed not in err
+
+
 def test_scenario_symlink_and_unsafe_name_refuse(tmp_path):
     root = workspace(tmp_path)
     assert P._main(["--workspace", str(root), "--name", "../result"]) == 2
@@ -499,6 +517,12 @@ def test_forecast_ca_uses_reviewed_contract_when_year_and_inputs_exist():
     assert row["calculation"] == "forecast" and row["state_cost"] == 800
     p["years"][0]["state_inputs"]["retirement_basis_matches_federal"] = False
     assert build(p, r=result(2024), prof=profile(2024), laws={2025: synthetic})["years"][0]["state_cost"] is None
+    # A cache fetched before the X, Y and Z schedules says how to refresh it.
+    p["years"][0]["state_inputs"]["retirement_basis_matches_federal"] = True
+    synthetic["state"]["brackets"] = synthetic["state"]["brackets"]["x"]
+    row = build(p, r=result(2024), prof=profile(2024), laws={2025: synthetic})["years"][0]
+    assert row["state_cost"] is None
+    assert any("Refresh California rate schedules" in note and "/tax-setup" in note for note in row["notes"])
 
 
 def test_mfs_election_and_individual_owner_cannot_be_assumed():

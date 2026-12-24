@@ -78,17 +78,50 @@
       "mfj": 11000,
       "single": 5500
     },
-    "brackets": [
-      {
-        "rate": 0.01,
-        "min": 0,
-        "max": 20000
-      },
-      {
-        "rate": 0.05,
-        "min": 20000,
-        "max": null
-      }
-    ]
+    "bracket_schedule_by_status": {
+      "single": "x",
+      "mfs": "x",
+      "mfj": "y",
+      "qss": "y",
+      "hoh": "z"
+    },
+    "brackets": {
+      "x": [
+        {
+          "rate": 0.01,
+          "min": 0,
+          "max": 20000
+        },
+        {
+          "rate": 0.05,
+          "min": 20000,
+          "max": null
+        }
+      ],
+      "y": [
+        {
+          "rate": 0.01,
+          "min": 0,
+          "max": 20000
+        },
+        {
+          "rate": 0.05,
+          "min": 20000,
+          "max": null
+        }
+      ],
+      "z": [
+        {
+          "rate": 0.01,
+          "min": 0,
+          "max": 20000
+        },
+        {
+          "rate": 0.05,
+          "min": 20000,
+          "max": null
+        }
+      ]
+    }
   }
 }

@@ -54,6 +54,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from agents.lib.capabilities import CapabilityError, in_community_property_state  # noqa: E402
 from agents.lib.projection import (  # noqa: E402
     ProjectionError,
+    _cache_state_code,
     _cache_state_code_present_but_invalid,
     _canonical_status,
     _capital_loss_limit,
@@ -1361,7 +1362,7 @@ def _state_marginal_rate(tax_law: dict, filing_status: 'str | None',
     state = tax_law.get("state") or {}
     if state.get("type") == "none":
         return False, None
-    _regime_code = _normalize_state_code(state.get("code"))
+    _regime_code = _cache_state_code(state)
     if _regime_code is not None and _none_type_allowed(
             _regime_code, tax_law.get("tax_year")):
         return False, None
@@ -1493,7 +1494,7 @@ def _resolve_state_no_income_tax(tax_law: dict, resident_code: "str | None",
                     f"modeled")
         return False, mismatch
 
-    cache_code = _normalize_state_code(state_cfg.get("code"))
+    cache_code = _cache_state_code(state_cfg)
     cache_says_none = state_no_income_tax(tax_law)
 
     cache_tax_year = tax_law.get("tax_year")
@@ -2143,8 +2144,19 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
     if cache_mismatch is not None:
         state_modeled, state_mtr = False, None
     else:
-        state_modeled, state_mtr = _state_marginal_rate(tax_law, filing_status,
-                                                        base_out["taxable_income"])
+        try:
+            state_law = tax_law.get("state") or {}
+            # A cache that names no state is priced as the resident's.
+            state_modeled, state_mtr = _state_marginal_rate(
+                dict(tax_law, state=dict(state_law, code=_cache_state_code(state_law) or resident_code)),
+                filing_status, base_out["taxable_income"])
+        except ValueError as exc:
+            # An older or half-fetched California cache. Leaving the state out
+            # only under-states the benefit, so the federal figures stand.
+            if "Refresh California" not in str(exc):
+                raise
+            state_modeled, state_mtr = False, None
+            cache_mismatch = f"{exc}; state savings not modeled"
     state_rate_floor_note = (
         _STATE_RATE_FLOOR_NOTE
         if state_modeled and (tax_law.get("state") or {}).get(

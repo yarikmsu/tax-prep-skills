@@ -466,7 +466,8 @@ def create_state_template(state: str, tax_year: "int | None" = None) -> dict:
             "type": "graduated_income",
             "conforms_to_federal": False,
             "standard_deduction": {"single": None, "mfj": None, "hoh": None},
-            "brackets": [],  # [{"rate": 0.01, "min": 0, "max": 10412}, ...]
+            "brackets": {"x": [], "y": [], "z": []},
+            "bracket_schedule_by_status": dict.fromkeys(("single", "mfj", "mfs", "hoh", "qss")),
             "personal_exemption": {"amount": None},
             "dependent_exemption": {"amount": None},
             # FTB 3514 Step 1 and Investment Income Worksheet 1.
@@ -1083,6 +1084,8 @@ def _open_top_key(path: str) -> "str | None":
     """The key whose null on a table's LAST row is the table's open top, not an
     unfetched figure — `max` on a bracket schedule, `agi_up_to` on a North
     Carolina child-deduction table — or None for a list that has no such row."""
+    if re.fullmatch(r"state\.brackets\.[xyz]", path):
+        return "max"
     if path.endswith("brackets") or path == "state.wa_capital_gains.rates":
         return "max"
     if _NC_CHILD_TABLE.match(path):
@@ -1112,7 +1115,8 @@ def _state_pin_code(state: dict) -> str:
     display `name`, else 'state' (bare) so an unrecognized legacy block never
     emits a display-name advisory that a real code pin can't satisfy."""
     code = state.get("code")
-    if isinstance(code, str) and len(code) == 2 and code.isalpha():
+    code = code.strip() if isinstance(code, str) else ""
+    if len(code) == 2 and code.isalpha():
         return code.upper()
     name = state.get("name")
     if isinstance(name, str):
@@ -1756,6 +1760,14 @@ def check_freshness(year: int, workspace: str = ".") -> dict:
     # The FTB 3514 limits screen every California return at final export, so
     # a cache that predates them, or holds an unusable one, is not complete.
     if isinstance(state_block, dict) and _state_pin_code(state_block) == "CA":
+        from agents.lib.tax_computations import CA_SCHEDULE_BY_STATUS, state_brackets_for_status
+        for status in CA_SCHEDULE_BY_STATUS:
+            try:
+                if not state_brackets_for_status(state_block, status):
+                    null_fields.append(f"state.brackets.{CA_SCHEDULE_BY_STATUS[status]} (missing schedule)")
+            except ValueError:
+                null_fields.append("state.brackets (refresh California schedules and status map)")
+                break
         for limit in ("income_limit", "investment_income_limit"):
             path = f"state.caleitc.{limit}"
             value = _get_path(data, path)
@@ -2264,6 +2276,7 @@ _TABLE_VALIDATORS = (
     (re.compile(r"^(federal|state)\.rental\.gds_percentages$"), "rental_gds"),
     (re.compile(r"^state\.wa_capital_gains\.rates$"), "brackets"),
     (re.compile(r"^(federal\.filing_statuses\.[a-z]+|state)\.brackets$"), "brackets"),
+    (re.compile(r"^state\.brackets\.[xyz]$"), "brackets"),
     # New York's brackets are keyed by §601 rate schedule, the State's and the
     # City's alike, so the table is each schedule and not the block holding them.
     (re.compile(r"^state\.(nyc_tax\.)?brackets\.[a-z]$"), "ny_schedule"),
@@ -2645,6 +2658,10 @@ def _check_against(dotted: str, ref, value, *, top: bool = True,
                                year=year)
             elif k in ref:
                 _check_against(child, ref[k], v, top=False, strict=strict, year=year)
+    elif ref is None and dotted.startswith("state.bracket_schedule_by_status."):
+        from agents.lib.tax_computations import CA_SCHEDULE_BY_STATUS
+        if value != CA_SCHEDULE_BY_STATUS.get(dotted.rsplit(".", 1)[1]):
+            raise TaxLawSetError(f"{dotted}: does not match the California schedule heading")
     elif isinstance(ref, bool):
         if not isinstance(value, bool):
             raise TaxLawSetError(f"{dotted}: expected true or false")
@@ -2848,6 +2865,42 @@ def _sibling_pairs(data: dict) -> "list[tuple[str, str]]":
     return pairs
 
 
+def _check_ca_schedules(state) -> None:
+    """California's X, Y and Z against each other, so one saved under another's
+    letter refuses. All three share one page, which no source pin tells apart.
+
+    R&TC §17045 taxes a joint return at twice the tax on half its income, so
+    every Schedule Y break is twice X's. Schedule Z has its own indexed
+    breaks, each above X's in the published schedules, and never Y's. The
+    rates are one list in all three (R&TC §17041).
+    """
+    schedules = state.get("brackets") if isinstance(state, dict) else None
+    if not isinstance(schedules, dict) or _state_pin_code(state) != "CA":
+        return
+    breaks, rates = {}, {}
+    for key in ("x", "y", "z"):
+        bands = schedules.get(key)
+        if bands and isinstance(bands, list):
+            rates[key] = [band.get("rate") for band in bands if isinstance(band, dict)]
+        tops = [band.get("max") for band in bands[:-1] if isinstance(band, dict)] if isinstance(bands, list) else []
+        if tops and all(_is_number(top) for top in tops):
+            breaks[key] = tops
+    x, y, z = (breaks.get(key) for key in ("x", "y", "z"))
+    wrong = None
+    if any(rates[key] != rates[other] for key in rates for other in rates):
+        wrong = "state.brackets.x, y and z hold the same rates in the same order"
+    # Each schedule is rounded to the dollar on its own.
+    elif x and y and (len(x) != len(y) or any(abs(b - 2 * a) > 1 for a, b in zip(x, y))):
+        wrong = "every state.brackets.y break is twice state.brackets.x's (R&TC §17045)"
+    elif x and z and (len(x) != len(z) or any(b <= a for a, b in zip(x, z))):
+        wrong = "every state.brackets.z break is above state.brackets.x's"
+    elif y and y == z:
+        wrong = "state.brackets.z is not state.brackets.y"
+    if wrong:
+        raise TaxLawSetError(f"California: {wrong}; check each schedule's heading. If more than one is wrong, "
+                             "set state.brackets with all three")
+
+
 def _sanity(data: dict) -> None:
     """Cross-field checks over the whole cache after a write."""
     for higher, lower in _sibling_pairs(data) + list(_ORDERED_PAIRS):
@@ -2870,6 +2923,7 @@ def _sanity(data: dict) -> None:
             raise TaxLawSetError(
                 f"{left} ({a}) differs from {right} ({b}) — §1(h) puts the two "
                 "in the same class; they are equal in every published table")
+    _check_ca_schedules(data.get("state"))
     # The federal Tax Table against itself and the cached brackets: each
     # pinned printed row must come out of the segments and the brackets, so a
     # misread width or another year's brackets refuses whichever is written last.
@@ -3081,6 +3135,11 @@ def set_figure(year: int, dotted: str, value, source: str, workspace: str = ".",
     if dotted in ("state.modifications", "state.local") and value.get("tax_year") != year:
         raise TaxLawSetError("Optional state rule block must explicitly name this cache year")
     _set_path(data, dotted, value, year)
+    if re.fullmatch(r"state\.brackets\.[xyz]", dotted):  # California's alone, by the schema.
+        # An older table keyed by status: left beside the schedules, its keys
+        # kept every California figure refused after a complete refresh.
+        for key in set(data["state"]["brackets"]) - {"x", "y", "z"}:
+            del data["state"]["brackets"][key]
     _stamp_rate_year(data, dotted, year)
     if dotted == "state" or dotted == "state.wa_capital_gains":
         wa_cfg = data.get("state", {}).get("wa_capital_gains")
@@ -3122,6 +3181,12 @@ def set_figure(year: int, dotted: str, value, source: str, workspace: str = ".",
         del provenance[superseded]
     provenance[key] = {"retrieved": when, "applies_to": period, "source": source,
                        "figure_digests": _figure_digests(data, dotted)}
+    # The same, from below: a write of the whole block drops its members'
+    # entries, so once each has one again they are all newer than the block's.
+    parent = dotted.rpartition(".")[0]
+    if parent in ("state.brackets", "state.bracket_schedule_by_status") and all(
+            f"{parent}.{member}" in provenance for member in _get_path(data, parent)):
+        provenance.pop(parent, None)
     data["_provenance"] = provenance
     save_tax_law(year, data, workspace, stamp_fetched=False)
     return {"dotted": dotted, "pin": pin, "retrieved": when, "applies_to": period}

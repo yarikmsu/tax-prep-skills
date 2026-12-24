@@ -238,8 +238,9 @@ def _tax_law_2026():
             "qbi_deduction_rate": 0.20,
         },
         "state": {"code": "CA", "standard_deduction": {"mfj": 11000, "single": 5500},
-                  "brackets": [{"rate": 0.01, "min": 0, "max": 20000},
-                               {"rate": 0.05, "min": 20000, "max": None}]},
+                  "bracket_schedule_by_status": {"single": "x", "mfs": "x", "mfj": "y", "qss": "y", "hoh": "z"},
+                  "brackets": {k: [{"rate": 0.01, "min": 0, "max": 20000},
+                               {"rate": 0.05, "min": 20000, "max": None}] for k in "xyz"}},
     }
 
 
@@ -2514,6 +2515,135 @@ def test_load_prior_baseline_year_mismatch_raises(tmp_path):
     (arch / "taxpayer_profile.json").write_text(json.dumps({}))
     with pytest.raises(P.ProjectionError):
         P.load_prior_baseline(arch, 2025)
+
+
+def test_cli_keeps_the_federal_projection_beside_unfetched_california_schedules(tmp_path, capsys):
+    from agents.lib.tax_law_fetcher import create_state_template
+    ws = tmp_path / "ws"
+    shutil.copytree(FIXTURE_WS, ws)
+    path = ws / "tax_law_2026.json"
+    law = json.loads(path.read_text())
+    deduction = law["state"]["standard_deduction"]
+    law["state"] = {**create_state_template("CA", 2026), "standard_deduction": deduction}
+    path.write_text(json.dumps(law))
+    assert P._main(["--inputs", str(ws / "projection_inputs.json"), "--workspace", str(ws),
+                    "--year", "2026", "--as-of", "06-30", "--today", "2026-07-01"]) == 0
+    assert "Skipped — no prior-year state baseline" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("resident,ours,identity", [
+    ("FL", False, "code"), ("NY", False, "code"), ("CA", True, "code"),
+    # An older cache holds the name alone: still California's, for both.
+    ("FL", False, "name"), ("CA", True, "name"),
+    # One that names no state is priced as the resident's, and left out as such.
+    ("CA", True, None)])
+def test_a_stale_california_list_is_left_out_loudly(tmp_path, capsys, resident, ours, identity):
+    ws = tmp_path / "ws"
+    shutil.copytree(FIXTURE_WS, ws)
+    path = ws / "tax_law_2026.json"
+    law = json.loads(path.read_text())
+    law["state"]["brackets"] = law["state"]["brackets"]["x"]
+    del law["state"]["bracket_schedule_by_status"]
+    for key in {"code", "name"} - ({"code", "name"} if identity == "code" else {identity}):
+        law["state"].pop(key, None)
+    if identity == "name":
+        law["state"]["name"] = "California"
+    path.write_text(json.dumps(law))
+    path = ws / "taxpayer_profile.json"
+    profile = json.loads(path.read_text())
+    profile["address"] = {"state": resident}
+    path.write_text(json.dumps(profile))
+    code = P._main(["--inputs", str(ws / "projection_inputs.json"), "--workspace", str(ws),
+                    "--year", "2026", "--as-of", "06-30", "--today", "2026-07-01"])
+    captured = capsys.readouterr()
+    # No federal figure reads the state's bands, so the report stands.
+    assert code == 0
+    assert ("Refresh California rate schedules" in captured.out) is ours
+    assert ("No California balance, refund or 540-ES payment is estimated" in captured.out) is ours
+    assert ("State cache mismatch" in captured.out) is not ours
+
+
+def test_a_corrupt_cache_of_another_state_still_stops_the_projection(tmp_path, capsys):
+    ws = tmp_path / "ws"
+    shutil.copytree(FIXTURE_WS, ws)
+    for name, change in (("tax_law_2026.json", {"state": {"code": "NJ", "type": "graduated_income", "brackets": "0.05"}}),
+                         ("taxpayer_profile.json", {"address": {"state": "NJ"}})):
+        path = ws / name
+        path.write_text(json.dumps({**json.loads(path.read_text()), **change}))
+    assert P._main(["--inputs", str(ws / "projection_inputs.json"), "--workspace", str(ws),
+                    "--year", "2026", "--as-of", "06-30", "--today", "2026-07-01"]) == 1
+    assert "corrupted" in capsys.readouterr().err
+
+
+def test_a_padded_state_code_still_names_its_state():
+    # Read as no state, California's bands were priced as New York's tax.
+    assert P._cache_state_code({"code": " CA "}) == "CA"
+
+
+@pytest.mark.parametrize("missing", ["x", "y", "z"])
+def test_a_half_fetched_california_cache_is_left_out_loudly(tmp_path, capsys, missing):
+    # Without Y, "not modeled" showed no California tax and no 540-ES
+    # vouchers. Without X or Z, nothing had compared Y with them, so it could
+    # be Schedule X's bands.
+    ws = tmp_path / "ws"
+    shutil.copytree(FIXTURE_WS, ws)
+    path = ws / "tax_law_2026.json"
+    law = json.loads(path.read_text())
+    law["state"]["brackets"][missing] = []
+    path.write_text(json.dumps(law))
+    assert P._main(["--inputs", str(ws / "projection_inputs.json"), "--workspace", str(ws),
+                    "--year", "2026", "--as-of", "06-30", "--today", "2026-07-01"]) == 0
+    assert "No California balance, refund or 540-ES payment is estimated" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("federal_due", [0.0, 500.0])
+def test_a_state_left_out_is_not_an_all_clear(federal_due):
+    # State None became a balance of 0, and "no remaining payment target"
+    # opened the actions of a filer who may owe California thousands.
+    known = P._w4_lever_note(0, 2025, federal_due, 0.0)
+    left_out = P._w4_lever_note(0, 2025, federal_due, 0.0, state_left_out=True)
+    assert "does not estimate a STATE balance" not in known
+    assert "does not estimate a STATE balance" in left_out
+    assert "no remaining payment target" not in left_out
+    assert (P._money(500.0) in left_out) is bool(federal_due)
+    assert P._w4_lever_note(3, 2025, federal_due, 0.0, state_left_out=True) == P._W4_LEVER_LEAD
+
+
+@pytest.mark.parametrize("cache, unknown", [("complete", False), ("flat", True), ("no tax", False),
+                                            # California's cache left behind by a move to Florida.
+                                            ("another state's", False),
+                                            # Moved to Florida, but the old state's part-year return,
+                                            # or income from another state, is still open.
+                                            ("ny_nonresident.ny_it203_plan", True),
+                                            ("ca_nonresident.ca_540nr_plan", True), ("nonresident", True),
+                                            # A state forecast was asked for and could not be made.
+                                            ("failed forecast", True)])
+def test_the_closed_year_lead_says_when_the_state_balance_is_unknown(tmp_path, monkeypatch, capsys, cache, unknown):
+    ws = tmp_path / "ws"
+    shutil.copytree(FIXTURE_WS, ws)
+    path = ws / "tax_law_2026.json"
+    law = json.loads(path.read_text())
+    if cache == "flat":
+        law["state"]["brackets"] = law["state"]["brackets"]["x"]
+    elif cache != "complete":
+        if cache == "no tax":
+            law["state"] = {"code": "FL", "type": "none"}
+        profile = json.loads((ws / "taxpayer_profile.json").read_text())
+        profile["address"] = {"state": "FL"}
+        if cache in ("ny_nonresident.ny_it203_plan", "ca_nonresident.ca_540nr_plan"):
+            monkeypatch.setattr(f"agents.lib.tax_computations.state.{cache}", lambda profile: {"months": 5})
+        elif cache == "failed forecast":
+            inputs = json.loads((ws / "projection_inputs.json").read_text())
+            (ws / "projection_inputs.json").write_text(json.dumps(dict(inputs, state_projection={"tax_year": 2026})))
+        elif cache == "nonresident":
+            profile["flags"] = dict(profile.get("flags") or {}, has_nonresident_source_income=True)
+        (ws / "taxpayer_profile.json").write_text(json.dumps(profile))
+    path.write_text(json.dumps(law))
+    assert P._main(["--inputs", str(ws / "projection_inputs.json"), "--workspace", str(ws),
+                    "--year", "2026", "--as-of", "12-31", "--today", "2027-01-05"]) == 0
+    out = capsys.readouterr().out
+    assert "No paychecks remain" in out
+    assert ("does not estimate a STATE balance" in out) is unknown
 
 
 def test_cli_defaults_a_closed_year_to_december_31(tmp_path):
@@ -6219,9 +6349,7 @@ class TestAStateWhoseBracketsAreKeyedByRateSchedule:
         assert P.project_state_tax(_proj(), None, law, "MFJ",
                                    resident_state="NY") is None
 
-    def test_a_flat_list_state_is_untouched(self):
-        """California regression pin: the accessor must not change the shape
-        every other state still uses."""
+    def test_california_uses_the_joint_schedule(self):
         st = P.project_state_tax(_proj(state_withholding=4000),
                                  _Prior({"california_540": {"ca_total_tax": 5000}}),
                                  _tax_law_2026(), filing_status="MFJ")
@@ -6630,7 +6758,8 @@ def _state_law(**state):
     its keys."""
     law = _tax_law_2026()
     law["state"] = dict({"code": "CA", "type": "graduated_income",
-                         "brackets": [{"rate": 0.05, "min": 0, "max": None}],
+                         "bracket_schedule_by_status": law["state"]["bracket_schedule_by_status"],
+                         "brackets": {k: [{"rate": 0.05, "min": 0, "max": None}] for k in "xyz"},
                          "standard_deduction": {"mfj": 11000}}, **state)
     return law
 

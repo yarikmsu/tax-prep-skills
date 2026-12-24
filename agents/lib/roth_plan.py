@@ -25,7 +25,7 @@ from agents.lib.scenario import (  # noqa: E402
     ScenarioError, _rate_kwargs, extract_baseline_inputs, read_tax_year, return_deduction, save_scenario,
     signed_agi,
 )
-from agents.lib.secure_fs import first_non_finite, secure_path, write_secure  # noqa: E402
+from agents.lib.secure_fs import first_non_finite, redact, secure_path, write_secure  # noqa: E402
 from agents.lib.tax_computations import (  # noqa: E402
     SCENARIO_INPUT_KEYS, compute_form_8606, compute_niit, compute_scenario,
     compute_se_tax, compute_taxable_ss,
@@ -535,7 +535,9 @@ def _forecast_state(row: dict, law: dict, outcome: dict) -> tuple[float | None, 
     try:
         priced = _ca(outcome["agi"], outcome["taxable_ss"], p, cfg, row["filing_status"].lower(), row["year"])
         return priced["total_tax"], None
-    except (StatePlanningError, ValueError, TypeError, KeyError):
+    except (StatePlanningError, ValueError, TypeError, KeyError) as exc:
+        if "Refresh California" in str(exc):
+            return None, f"{exc}; state cost excluded"
         return None, "CA forecast worksheet is incomplete or outside reviewed scope; state cost excluded"
 
 
@@ -781,8 +783,13 @@ def fresh_laws(plan: dict, workspace: Path) -> dict[int, dict]:
         data = _read(path)  # refuse corrupt JSON before the cache reader's deletion path
         before = hashlib.sha256(path.read_bytes()).hexdigest()
         _validate_tax_law_year(data, year)
-        if check_freshness(year, str(workspace))["status"] != "FRESH":
-            raise PlanError("Each explicitly selected law cache must pass freshness; no implicit future-law fallback")
+        checked = check_freshness(year, str(workspace))
+        if checked["status"] != "FRESH":
+            fields = [str(field) for field in checked.get("null_fields") or []]
+            missing = "; ".join(fields[:3]) + (f"; {len(fields) - 3} more" if len(fields) > 3 else "")
+            raise PlanError(f"tax_law_{year}.json is {checked['status']}{f' ({missing})' if missing else ''}: refresh it "
+                            "with /tax-setup. Each explicitly selected law cache must pass freshness; no implicit "
+                            "future-law fallback")
         if hashlib.sha256(path.read_bytes()).hexdigest() != before:
             raise PlanError("Law changed during its freshness check")
         laws[year] = data
@@ -821,7 +828,8 @@ def _main(argv=None) -> int:
         print("Roth plan refused: workspace unavailable.", file=sys.stderr)
         return 2
     except PlanError as exc:
-        print(f"Roth plan refused: {exc}", file=sys.stderr)
+        # A freshness problem can quote the cache's own value.
+        print(f"Roth plan refused: {redact(exc)}", file=sys.stderr)
         return 2
     except Exception:
         # Library/JSON/OS exceptions may quote private input paths or values.

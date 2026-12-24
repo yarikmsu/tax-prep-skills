@@ -46,14 +46,17 @@ ACTC_EARNED_INCOME_RATE = 0.15
 ODC_PER_DEPENDENT = 500
 
 
+# FTB Form 540 tax rate schedules, filing status headings.
+CA_SCHEDULE_BY_STATUS = {"single": "x", "mfs": "x", "mfj": "y", "qss": "y", "hoh": "z"}
+
+
 def state_brackets_for_status(state_cfg: dict,
                               filing_status: "str | None") -> "list[dict]":
     """The flat list of bands that `state.brackets` means for one filing status.
 
     TWO CACHE SHAPES, and a consumer that knows only the first computes
-    nonsense for the second. California's `state.brackets` is a LIST of bands
-    — one schedule, the filing status already applied when it was fetched.
-    New York's is a DICT keyed by RATE SCHEDULE, because three statuses share
+    nonsense for the second. North Carolina uses a single flat list.
+    California and New York each use a DICT keyed by RATE SCHEDULE, because three statuses share
     one schedule and no status can be read off the bands themselves;
     `state.bracket_schedule_by_status` carries the mapping and is fetched
     beside it.
@@ -92,6 +95,18 @@ def state_brackets_for_status(state_cfg: dict,
     # review). Refusing a bad status must not depend on how one state happens
     # to key its table.
     filing_status = _normalize_filing_status(filing_status).lower()
+    code, name = (str(state_cfg.get(key) or "").strip().upper() for key in ("code", "name"))
+    if code == "CA" or (not code and name == "CALIFORNIA"):
+        if not isinstance(brackets, dict) or set(brackets) != {"x", "y", "z"}:
+            raise ValueError("Refresh California rate schedules X, Y and Z with /tax-setup")
+        if not any(brackets.values()):
+            return []  # The template before its fetch: not modeled, not corrupt.
+        if state_cfg.get("bracket_schedule_by_status") != CA_SCHEDULE_BY_STATUS:
+            raise ValueError("Refresh California's filing status map with /tax-setup")
+        if not all(brackets.values()):
+            # Half fetched: "not modeled" here would read as no state tax due,
+            # and one letter alone was never compared with the others.
+            raise ValueError("Refresh California rate schedules X, Y and Z with /tax-setup")
     if isinstance(brackets, list):
         return brackets
     if not isinstance(brackets, dict):
