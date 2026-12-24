@@ -164,6 +164,47 @@ def test_an_empty_policy_list_cannot_hide_a_premium(case):
         health(*case)
 
 
+def test_a_premium_is_not_deducted_again_in_california(case):
+    # Itemizing for California beside the federal standard deduction is common.
+    result, _, _, settled = case
+    for section in ({"medical_expenses": 1200, "use_itemized": True}, {"medical_deductible": 700, "use_itemized": True}):
+        result["schedule_ca_itemized"] = section
+        with pytest.raises(ValueError, match="schedule_ca_itemized.medical_expenses"):
+            health(*case)
+    settled["inputs"]["health"]["other_medical"] = 500
+    for section in ({"use_itemized": True}, {"medical_expenses": 1120, "use_itemized": True}):
+        result["schedule_ca_itemized"] = section
+        with pytest.raises(ValueError, match="schedule_ca_itemized.medical_expenses"):
+            health(*case)
+    result["schedule_ca_itemized"] = {"medical_expenses": 500, "use_itemized": True}
+    assert health(*case)["schedule_1_line_17_health"] == 620
+    from agents.lib.tax_computations import compute_ca_itemized
+    assert compute_ca_itemized(1000, 1000, 2025, medical_expenses=500, ca_standard_deduction=1,
+                               phaseout_threshold=5000)["medical_expenses"] == 500
+
+
+def test_planning_inputs_cannot_hold_a_deducted_premium(case):
+    # The planning tools price Schedule A again from these inputs.
+    result = case[0]
+    result["schedule_a"] = {"medical_expenses": None, "use_itemized": False, "inputs": {"medical_expenses": 1200}}
+    with pytest.raises(ValueError, match="schedule_a.medical_expenses"):
+        health(*case)
+
+
+def test_a_form_1095a_policy_is_a_marketplace_policy(case):
+    ledger = case[2]
+    ledger[0] = replace(ledger[0], form_type="1095-A")
+    with pytest.raises(ValueError, match="Form 1095-A"):
+        health(*case)
+
+
+def test_a_credit_answer_that_is_not_true_or_false_is_refused(case):
+    case[1]["flags"] = {"claims_premium_tax_credit": "nope"}
+    with pytest.raises(ValueError, match="true or false") as refusal:
+        health(*case)
+    assert "nope" not in str(refusal.value)
+
+
 def test_other_medical_costs_need_a_schedule_a_only_when_it_is_used(case):
     result, _, _, settled = case
     settled["inputs"]["health"]["other_medical"] = 500
@@ -172,7 +213,7 @@ def test_other_medical_costs_need_a_schedule_a_only_when_it_is_used(case):
     assert health(*case)["schedule_1_line_17_health"] == 620
     for used in ({"use_itemized": True}, {"medical_expenses": 1120}):
         result["schedule_a"] = {"medical_expenses": 0, "use_itemized": False, **used}
-        with pytest.raises(ValueError, match="duplicate Form 7206"):
+        with pytest.raises(ValueError, match="schedule_a.medical_expenses"):
             health(*case)
 
 

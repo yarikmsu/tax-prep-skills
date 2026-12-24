@@ -636,6 +636,10 @@ other adjustments. Each policy names its ledger `source`, `activity_id`,
 with month number, premium, and explicit eligibility booleans
 `own_employer`, `spouse_employer` and `other_family_employer`.
 
+Pass the same medical total, without the premiums line 17 deducts, to
+`compute_schedule_a` and `compute_ca_itemized`, and keep the
+`medical_expenses` each records. California itemizes by its own election.
+
 Answer `marketplace` for the policy itself, not for the household. A
 Marketplace policy at full price, with both credit questions answered no, is
 an ordinary one. Where there is a credit, review Publication 974 with Form 8962, record

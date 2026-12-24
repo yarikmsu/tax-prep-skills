@@ -1164,6 +1164,7 @@ def compute_ca_itemized(
                                "charitable_worksheet": charitable_worksheet,
                                "agi": federal_agi, "charitable_cash": cash,
                                "charitable_noncash": noncash} if charity_settlement else None),
+        "medical_expenses": round(med, 2),
         "medical_deductible": medical_deductible,
         "taxes_deductible": taxes_deductible,
         "mortgage_deductible": mortgage_deductible,

@@ -185,7 +185,8 @@ def _monthly(row):
 
 def health(result, profile, ledger, settled):
     """Form 7206 for regular Schedule C trades and ordinary medical coverage."""
-    from agents.lib.capabilities import _form_8962_required
+    from agents.lib.capabilities import CapabilityError, _form_8962_required
+    from agents.lib.tie_out import is_form_1095a
 
     inputs = settled["inputs"]
     review = inputs.get("health")
@@ -207,7 +208,7 @@ def health(result, profile, ledger, settled):
     flags = profile.get("flags") or {}
     year = settled["computed_tax_year"]
     separate = ("Review Form 7206 separately outside regular Schedule C coverage for "
-                f"{_FORM_7206_YEARS[0]} to {_FORM_7206_YEARS[-1]}")
+                f"{_FORM_7206_YEARS[0]} to {_FORM_7206_YEARS[-1]}. Prepare this return in tax software")
     # Living abroad excludes nothing by itself: line 12 is Form 2555's exclusion.
     if (year not in _FORM_7206_YEARS or review.get("regular_schedule_c_only") is not True
             or flags.get("claims_foreign_earned_income_exclusion") or result.get("form_2555")):
@@ -231,8 +232,11 @@ def health(result, profile, ledger, settled):
     # Publication 974 joins the two only where there is a credit: a Marketplace
     # plan at full price, with both credit questions answered no, is ordinary.
     ptc = result.get("form_8962") or {}
-    credit = (_form_8962_required({**flags, "has_marketplace_insurance": True})
-              or ptc.get("line_24_total_ptc") is not None)
+    try:
+        credit = (_form_8962_required({**flags, "has_marketplace_insurance": True})
+                  or ptc.get("line_24_total_ptc") is not None)
+    except CapabilityError:
+        raise ValueError("Answer both premium tax credit questions in the profile true or false") from None
     coordinated = set()
     for row in policies:
         key = row.get("activity_id") if isinstance(row, dict) else None
@@ -245,6 +249,9 @@ def health(result, profile, ledger, settled):
             raise ValueError(separate)
         if type(row.get("marketplace")) is not bool:
             raise ValueError("Say whether each policy was bought through the Marketplace")
+        source = row.get("source")
+        if not row["marketplace"] and isinstance(source, str) and source in sources and is_form_1095a(sources[source]):
+            raise ValueError("A policy on a Form 1095-A was bought through the Marketplace")
         gross, allowed = _monthly(row)
         if gross != read(row.get("source"), person, PREMIUM):
             raise ValueError("Monthly premiums disagree with the insurance statement")
@@ -286,12 +293,15 @@ def health(result, profile, ledger, settled):
         if residual > round(paid[key] - deductions[key], 2) or (key in coordinated and residual):
             raise ValueError("Review Schedule A premiums already deducted or coordinated with Form 8962")
         medical = round(medical + residual, 2)
-    schedule = result.get("schedule_a") or {}
-    recorded = money(schedule.get("medical_expenses") or 0, "Schedule A medical expenses")
-    # A return on the standard deduction can leave its medical costs out.
-    unused = not recorded and schedule.get("use_itemized") is not True
-    if ((recorded != medical and not unused)
-            or money(schedule.get("medical_deductible", 0), "medical deduction") > medical
-            or ((schedule.get("inputs") or {}).get("medical_expenses", medical) != medical and not unused)):
-        raise ValueError("Reconcile Schedule A medical expenses without duplicate Form 7206 premiums")
+    # California itemizes by its own election, often beside a federal standard deduction.
+    for name in ("schedule_a", "schedule_ca_itemized"):
+        schedule = result.get(name) or {}
+        recorded = money(schedule.get("medical_expenses") or 0, "itemized medical expenses")
+        given = money((schedule.get("inputs") or {}).get("medical_expenses", recorded) or 0, "itemized medical input")
+        # A return on the standard deduction can leave its medical costs out.
+        unused = not recorded and schedule.get("use_itemized") is not True
+        if (max(recorded, given, money(schedule.get("medical_deductible") or 0, "medical deduction")) > medical
+                or not unused and not recorded == given == medical):
+            raise ValueError(f"Reconcile {name}.medical_expenses with the reviewed medical costs, without the premiums "
+                             "Form 7206 deducts")
     return {"schedule_1_line_17_health": total, "health_by_trade": deductions, "forms_7206": forms}

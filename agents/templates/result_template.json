@@ -225,6 +225,7 @@
   "schedule_ca_itemized": {
     "_include_if": "CA return and compute_ca_itemized ran; retain whenever charitable_ledger is present, including standard-deduction years",
     "note": "CA Schedule CA itemized path. Independent of the federal election.",
+    "medical_expenses": null,
     "medical_deductible": 0,
     "taxes_deductible": 0,
     "mortgage_deductible": 0,
