@@ -1,6 +1,6 @@
 """Source-backed Schedule 1 deductions allocated to Schedule C activities."""
 
-from agents.lib.tax_computations._shared import _amount
+from agents.lib.tax_computations._shared import _amount, qbi_status_key
 
 W2_DEFERRAL = "w2_elective_deferrals"
 # IRC 404(a)(3) and 404(h)(1): 25% of pay, which for an owner is earnings less
@@ -305,3 +305,110 @@ def health(result, profile, ledger, settled):
             raise ValueError(f"Reconcile {name}.medical_expenses with the reviewed medical costs, without the premiums "
                              "Form 7206 deducts")
     return {"schedule_1_line_17_health": total, "health_by_trade": deductions, "forms_7206": forms}
+
+
+def qbi(result, profile, law, ledger, business, form, status, net_gain):
+    """Derive Form 8995 or a single-trade 8995-A from settled return inputs."""
+    from agents.lib.tax_computations import compute_qbi_deduction
+    from agents.lib.yoy_diff import _section_present
+
+    prior = profile.get("prior_year") or {}
+    loss = money(prior.get("qbi_loss_carryforward", 0), "prior QBI loss")
+    reit = 0.0
+    for record in ledger:
+        if record.skipped is not None:
+            continue
+        boxes = dict(record.key_boxes)
+        dividend = money(boxes.get("qbi_dividends", 0), "eligible REIT dividends")
+        if dividend > boxes.get("ordinary_dividends", 0):
+            raise ValueError("Reconcile REIT dividends to each Form 1099-DIV")
+        reit += dividend
+    reit = round(reit, 2)
+    reported = (result.get("dividend_detail") or {}).get("total_sec_199a")
+    if reported is not None and money(reported, "Section 199A dividends") != reit:
+        raise ValueError("Review eligible Section 199A dividends against the intake ledger")
+    if not business and not reit and not loss:
+        if form.get("line_13a_qbi_deduction") or _section_present(result, "form_8995_qbi"):
+            raise ValueError("Form 8995 and line 13a need supported income or loss carryovers")
+        return None
+    inputs = result.get("qbi_inputs")
+    if not isinstance(inputs, dict) or inputs.get("reviewed") is not True:
+        raise ValueError("Review each trade and Form 8995 inputs")
+    if inputs.get("no_qualified_business") is True:
+        if inputs.get("trades") or (profile.get("flags") or {}).get("qbi_active_trade"):
+            raise ValueError("Conflicting qualified business attestations")
+        if reit or loss or form.get("line_13a_qbi_deduction") or _section_present(result, "form_8995_qbi"):
+            raise ValueError("A no-QBI review cannot support a deduction or carryforward")
+        return None
+    year = (result.get("meta") or {}).get("tax_year")
+    if year != 2025 or law.get("tax_year") != year:
+        raise ValueError("Form 8995 requires reviewed TY2025 inputs and law")
+    flags = profile.get("flags") or {}
+    if (flags.get("has_k1_income") or flags.get("has_qualified_tips") or flags.get("lives_abroad")
+            or _section_present(result, "schedule_e_rentals") or inputs.get("ordinary_trades_only") is not True):
+        raise ValueError("Separate QBI review required for unsupported income or adjustments")
+    federal = law.get("federal") or {}
+    column = qbi_status_key(status)
+    threshold = money((federal.get("qbi_threshold") or {}).get(column), "QBI threshold")
+    rate = _amount(federal.get("qbi_deduction_rate"), "QBI deduction rate")
+    if not threshold or not 0 < rate <= 1:
+        raise ValueError("Check the covered-year QBI rate and threshold")
+    before = max(0.0, round(form["line_11_agi"] - sum(form.get(k, 0) or 0 for k in (
+        "line_12_standard_deduction", "line_13b_schedule_1a_deductions",
+        "line_13c_charitable_non_itemizer")), 2))
+    activities = result["schedule_c"]["activities"] if business else []
+    reviews = inputs.get("trades")
+    if not isinstance(reviews, dict) or set(reviews) != {t["activity_id"] for t in activities}:
+        raise ValueError("Match every Form 8995 trade to Schedule C")
+    details = {}
+    allocated: dict[str, float] = {}
+    for trade in activities:
+        key = trade["activity_id"]
+        row = reviews[key]
+        person = trade["person"]
+        if not isinstance(row, dict) or row.get("person") != person or row.get("qualified") is not True:
+            raise ValueError("Review each trade's QBI eligibility and ownership")
+        owner = business["by_owner"][person]
+        if owner["other_net_profit"] or owner["approved_form_4361"]:
+            raise ValueError("Review other SE income and exemptions separately for QBI")
+        half = money(row.get("half_se_tax"), "trade SE allocation")
+        allocated[person] = round(allocated.get(person, 0) + half, 2)
+        health_amount = business.get("health_by_trade", {}).get(key, 0)
+        plan = business.get("retirement_by_trade", {}).get(key, 0)
+        net = round(trade["line_31_net"] - half - health_amount - plan, 2)
+        details[key] = dict(person=person, profit=trade["line_31_net"], half_se_tax=half,
+                            retirement=plan, health=health_amount, net=net)
+    for person, owner in (business or {}).get("by_owner", {}).items():
+        if allocated.get(person, 0) != owner["line_13_deductible_half"]:
+            raise ValueError("QBI allocations disagree with the owner's deductible SE tax")
+    current = round(sum(t["net"] for t in details.values()), 2)
+    options = {}
+    if before > threshold and (details or loss):
+        if len(details) != 1 or loss or current <= 0:
+            raise ValueError("Form 8995-A multi-trade or loss netting requires separate review")
+        row = next(iter(reviews.values()))
+        if type(row.get("is_sstb")) is not bool:
+            raise ValueError("Confirm SSTB status for Form 8995-A")
+        phase = (federal.get("qbi_phase_in_range") or {}).get("mfj" if column == "mfj" else "other")
+        options.update(w2_wages=money(row.get("w2_wages"), "trade W-2 wages"),
+                       ubia=money(row.get("ubia"), "trade UBIA"), is_sstb=row["is_sstb"],
+                       phase_in_range=phase)
+    computed = compute_qbi_deduction(round(current - loss, 2), reit, rate=rate,
+                                    taxable_income_before_qbi=before, net_capital_gain=net_gain,
+                                    threshold=threshold, tax_year=year, filing_status=status, **options)
+    if computed["over_threshold"] and details and current > 0 and not computed.get("form_8995a_applied"):
+        raise ValueError("Form 8995-A is not resolved")
+    if computed["over_threshold"]:
+        return {"form": "8995-A", "trades": details, "form_8995a": computed.get("form_8995a"),
+                "line_27_qbi_component": computed["qbi_component"], "line_28_reit_dividends": reit,
+                "line_31_reit_component": computed["reit_component"], "line_33_before_qbi": before,
+                "line_34_net_gain": net_gain, "line_36_limit": computed["income_cap"],
+                "line_39_qbi_deduction": computed["total_deduction"]}
+    return {"form": "8995", "trades": details,
+            "line_2_total_qbi": current, "line_3_prior_loss": -loss,
+            "line_5_qbi_component": computed["qbi_component"], "line_6_reit_dividends": reit,
+            "line_9_reit_component": computed["reit_component"], "line_11_before_qbi": before,
+            "line_12_net_gain": net_gain, "line_14_limit": computed["income_cap"],
+            "line_15_qbi_deduction": computed["total_deduction"],
+            "line_16_qbi_loss_carryforward": computed["loss_carryforward"],
+            "form_8995a": computed.get("form_8995a")}

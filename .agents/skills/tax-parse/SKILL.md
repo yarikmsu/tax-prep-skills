@@ -386,7 +386,7 @@ Rules:
   | State/local withholding (W-2, 1099/W-2G, CA Forms 592-B/593) | Use the separate [withholding routes](references/withholding.md); never combine jurisdictions or CA lines 71 and 73 |
   | 1099-INT box 1 (+3) | `taxable_interest` stays inclusive; preserve the federally included box-3 part as `us_obligation_interest`. Box 8 → both inclusive `tax_exempt_interest` and component `municipal_interest`, with issuer-state detail |
   | 1099-INT box 6 / 1099-DIV box 7 | `foreign_tax_paid` in USD from qualified payee statements, including their consolidated equivalents; count each amount once |
-  | 1099-DIV box 1a / 1b | `ordinary_dividends` / `qualified_dividends` |
+  | 1099-DIV box 1a / 1b / eligible box 5 | `ordinary_dividends` / `qualified_dividends` / `qbi_dividends`. Verify REIT eligibility and reconcile box 5 to `dividend_detail.total_sec_199a`. |
   | 1099-DIV box 2a | `capital_gain_distributions` (→ Schedule D line 13) |
   | 1099-DIV box 2b | `unrecaptured_section_1250_gain` (part of box 2a; prices the Schedule D Tax Worksheet) |
   | 1099-DIV box 2d | `collectibles_gain_distributions` (part of box 2a; prices the Schedule D Tax Worksheet) |

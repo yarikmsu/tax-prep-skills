@@ -1044,7 +1044,18 @@ persona SALT usually exceeds the OBBBA cap by itself):
   and line 13c stays $0.
 
 **QBI Deduction (Form 8995):**
-Use `compute_qbi_deduction()` from `agents/lib/tax_computations/`:
+For the checked TY2025 path, enter `qbi_inputs.reviewed` and
+`ordinary_trades_only` after reviewing eligibility. Key `trades` by
+Schedule C activity ID. Each record supplies `person`, `qualified` and
+`half_se_tax` assigned to the activity. For a single trade over the
+threshold include `w2_wages`, `ubia` and `is_sstb`. Use an empty map
+for a REIT-only return. Confirm `no_qualified_business` only when no
+trade qualifies and no deduction or carryover applies. The builder writes
+`form_8995_qbi` and Form 1040 line 13a, then checks both. Never type
+either output. Separate review is required for other years, multi-trade
+8995-A netting, mixed eligibility, qualified tips and K-1 income.
+
+The calculation uses `compute_qbi_deduction()` from `agents/lib/tax_computations/`.
 - QBI = Schedule C net income (can be negative → loss carryforward). **Exclude
   §224 qualified tips:** when the Schedule 1-A tip deduction (line 13b) came
   from this trade or business, the 2025 Form 8995 instructions EXCLUDE that tip
@@ -1074,8 +1085,8 @@ Use `compute_qbi_deduction()` from `agents/lib/tax_computations/`:
     — BOTH the Schedule 1-A total (13b) AND the §170(p) charitable deduction
     (13c) reduce the QBI overall-cap base, since both come before QBI in the
     deduction stack. Omitting either overstates the cap.
-  - `net_capital_gain` = qualified dividends (line 3a) + net LTCG (Schedule D line 15, floored at 0)
-  - `threshold` = `federal.qbi_threshold` from tax_law JSON (keyed single/mfj — map MFJ/QSS→mfj, else single)
+  - `net_capital_gain` = qualified dividends (line 3a) plus the smaller of Schedule D lines 15 and 16, floored at zero
+  - `threshold` = `federal.qbi_threshold` from tax_law JSON (keyed single/mfj — map MFJ→mfj, else single including QSS)
 - **§70105 minimum QBI deduction (TY2026+):** pass `tax_year`, `qbi_minimum` =
   `federal.qbi_minimum` (`{income_threshold, amount}`), and
   `active_qualified_trade` = the profile's `flags.qbi_active_trade` (the
@@ -1102,7 +1113,5 @@ Use `compute_qbi_deduction()` from `agents/lib/tax_computations/`:
   The result carries a `form_8995a` block (regime, wage_ubia_limit,
   applicable_percentage for an SSTB in the range) and `form_8995a_applied: true`,
   and the unmodeled-limit `warning` is suppressed.
-- If `over_threshold: true` but the wage/UBIA/SSTB inputs are NOT available,
-  the simplified path is kept and the `warning` is surfaced: the deduction may
-  be overstated (an SSTB phases to $0) — verify against Form 8995-A / tax
-  software before filing, or supply the trade's wages/UBIA to compute it.
+- Stop if the required 8995-A inputs are missing. A simplified estimate
+  above the threshold cannot support final export.
