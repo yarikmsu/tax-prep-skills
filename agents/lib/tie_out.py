@@ -100,7 +100,7 @@ from agents.lib.tax_computations import (  # noqa: E402
     _LLC_EXPENSE_CAP,
 )
 from agents.lib.tax_computations.state.ca import CA_INVESTMENT_COMPONENTS, _ca_input  # noqa: E402
-from agents.lib.tax_computations.federal.business_deductions import PLAN_BOXES, W2_DEFERRAL  # noqa: E402
+from agents.lib.tax_computations.federal.business_deductions import HEALTH_BOXES, PLAN_BOXES, W2_DEFERRAL  # noqa: E402
 from agents.lib.tax_computations.federal.government_benefits import (  # noqa: E402
     BENEFIT_CATEGORIES, compute_government_benefits, validate_government_benefits,
 )
@@ -183,7 +183,7 @@ _SPECIAL_RATE_GAIN_CATEGORIES = {
 }
 _INFORMATIONAL.update(CA_INVESTMENT_COMPONENTS, _SPECIAL_RATE_GAIN_CATEGORIES)
 _INFORMATIONAL.add(source_reconciliation.BOOK_GROSS)
-_INFORMATIONAL.update(PLAN_BOXES, {W2_DEFERRAL})
+_INFORMATIONAL.update(HEALTH_BOXES, PLAN_BOXES, {W2_DEFERRAL})
 _INFORMATIONAL.update({"rrta_compensation", "rrta_tier1_tax_withheld"})
 
 # Informational categories that are POTENTIALLY taxable — never silently

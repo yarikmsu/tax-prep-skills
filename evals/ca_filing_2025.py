@@ -284,6 +284,9 @@ def parse_sources(workspace: Path, *, unread_box_2: bool = False) -> list[dict]:
                                      if label in boxes})
             if "Box 12 D" in boxes:
                 record["key_boxes"]["w2_elective_deferrals"] = _amount(boxes, "Box 12 D")
+        elif source.stem == "health":
+            record.update(form_type="Health statement", payer="Synthetic insurer",
+                          key_boxes={"se_health_premiums": _amount(boxes, "Premiums")})
         elif source.stem in ("solo", "worksheet"):
             amount = _amount(boxes, "Amount")
             record.update(form_type="Plan support", payer="Synthetic plan",
@@ -363,6 +366,7 @@ def _apply_qbi(workspace: Path, result: dict) -> None:
     qbi = compute_qbi_deduction(result["schedule_c"]["line_31_net"], 0, rate=law["qbi_deduction_rate"],
                                 taxable_income_before_qbi=form["line_15_taxable_income"],
                                 net_capital_gain=form["line_7_capital_gain"], threshold=law["qbi_threshold"][result["meta"]["filing_status"].lower()],
+                                se_health_insurance=result["schedule_se"].get("schedule_1_line_17_health", 0),
                                 se_retirement=result["schedule_se"].get("schedule_1_line_16_retirement", 0),
                                 half_se_tax=result["schedule_se"]["schedule_1_line_15_deductible_se_tax"], tax_year=YEAR)
     assert not qbi["over_threshold"]

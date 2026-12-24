@@ -617,6 +617,32 @@ activity IDs to deductible dollars in `allocations`. Include the reviewed
 line 16 total once in `remaining_adjustments`. Use the resulting
 `schedule_se.retirement_by_trade` amounts for QBI.
 
+### Self-employed medical premiums
+
+For each trade with a plan, apply the covered-year Form 7206 instructions.
+The engine supports ordinary TY2025 Schedule C medical policies. Stop for
+separate review of long-term care, excluded income, additional SE income,
+public safety exclusions or other unsupported cases. Ask about subsidized
+coverage eligibility through either spouse and any qualifying family
+member for each month, even when nobody enrolled.
+
+Record `schedule_se.inputs.health` with `confirmed: true` and a `policies`
+list, empty for a confirmed absence. For a claim, confirm
+`regular_schedule_c_only`. Record `other_adjustments` excluding lines
+15–17 and `other_medical` excluding these policies. Include the line 17
+total once in both remaining adjustments and the retirement review's
+other adjustments. Each policy names its ledger `source`, `activity_id`,
+`established_under_trade`, `marketplace`, and twelve ordered `months`
+with month number, premium, and explicit eligibility booleans
+`own_employer`, `spouse_employer` and `other_family_employer`.
+
+For Marketplace coverage review Publication 974 with Form 8962, record
+`coordination_reviewed`, the worked form in `reviewed_8962` and the
+coordinated ledger `worksheet` ID. Revisit the review whenever the form
+changes. For ordinary non-Marketplace policies, record any reviewed unused
+premiums claimed on Schedule A in `schedule_a_by_trade`. Never count a
+premium twice. Read `schedule_se.health_by_trade` for QBI.
+
 ### Step 4: Compute AGI (Form 1040 Lines 10-11)
 
 Line 11 is DERIVED. When Schedule C applies, enter all other Schedule 1

@@ -315,7 +315,7 @@
     "_include_if": "Schedule C has reviewed owner and net income records",
     "inputs": {"tax_year": null, "by_owner": {}, "remaining_adjustments": null,
                "adjustments_exclude_se_deduction": false, "remaining_other_taxes": null,
-               "retirement": null,
+               "retirement": null, "health": null,
                "other_taxes_exclude_se_tax": false, "other_taxes_exclude_additional_medicare": false},
     "_note": "For each owner record confirmed, ss_wages from Schedule SE line 8d, and other_net_profit apart from Schedule C. The builder derives Schedule SE by owner and ties its totals to Schedule 1 line 15 and Schedule 2 line 4."
   },

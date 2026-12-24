@@ -144,10 +144,10 @@ def schedule_se_workpaper(result: dict, profile: dict, ledger: Iterable, tax_law
     ledger = tuple(ledger)
     net = schedule_c_net(result, profile)
     if net is None:
-        if any(business_deductions.PLAN_BOXES.intersection(dict(row.key_boxes))
+        if any((business_deductions.PLAN_BOXES | business_deductions.HEALTH_BOXES).intersection(dict(row.key_boxes))
                for row in ledger if row.skipped is None):
-            raise ValueError("Self-employed plan contributions require a reviewed Schedule C. Skip a partner's "
-                             "plan statement with that reason and keep its reviewed deduction in line 10")
+            raise ValueError("Self-employed plan or health contributions require a reviewed Schedule C. Skip a "
+                             "partner's statement with that reason and keep its reviewed deduction in line 10")
         stale = result.get("schedule_se")
         if isinstance(stale, dict) and (stale.get("by_owner") or stale.get("schedule_2_line_4_se_tax")
                                         or stale.get("computed_tax_year") is not None):
@@ -171,6 +171,7 @@ def schedule_se_workpaper(result: dict, profile: dict, ledger: Iterable, tax_law
     settled = _settle(inputs, owners, taxable, exemptions, ledger, tax_law, year, net, require_other_taxes)
     settled.update(business_deductions.retirement(inputs, result["schedule_c"]["activities"],
                                                  settled["by_owner"], ledger, tax_law, year, owners))
+    settled.update(business_deductions.health(result, profile, ledger, settled))
     return settled
 
 
