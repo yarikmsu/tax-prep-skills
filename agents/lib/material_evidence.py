@@ -509,6 +509,11 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
             if not _worksheet_attached(item_id, method, inputs, bound, outcome):
                 reasons.append(f"{prefix} Attach the reviewed worksheet as a source.")
                 continue
+            if item_id == "input.amt" and outcome != "reviewed" and _special_rates_apply(result, profile, ledger):
+                reasons.append(f"{prefix} The engine's Form 6251 Part III does not price collectibles gain, "
+                               "unrecaptured section 1250 gain or a Form 4952 election. Work the form in tax "
+                               "software and record it as reviewed.")
+                continue
             if item_id == SCHEDULE_D_WORKSHEET_ITEM:
                 detail = _schedule_d_worksheet_problem(result, profile, outcome)
                 if detail:
@@ -552,6 +557,29 @@ def _worksheet_attached(item_id, method, inputs, mandatory, outcome=None) -> boo
     return bool(item_id == DEDUCTION_ITEM and method == "standard"
                 or item_id == SCHEDULE_D_WORKSHEET_ITEM and outcome == "computed"
                 or inputs.keys() - mandatory)
+
+
+def _special_rates_apply(result: dict, profile: dict, ledger) -> bool:
+    """Whether line 16 took the 25% or 28% rate, or moved gain to ordinary
+    rates: `compute_form_6251` prices all of it at 15% or 20%.
+
+    Blank Schedule D lines 18 and 19 are an answer where the engine works them,
+    and where line 15 or 16 is no gain. On the reviewed path they may only be
+    missing, so a source that may carry such a gain counts until both are
+    recorded."""
+    from agents.lib.return_builder import special_rate_review
+    from agents.lib.tax_law_fetcher import _get_path, _is_number
+    from agents.lib.tie_out import has_special_rate_gains
+
+    gains, election = result.get("schedule_d") or {}, result.get("schedule_a") or {}
+    lines = gains.get("line_18_28_rate_gain"), gains.get("line_19_unrecaptured_1250_gain")
+    if any(_positive(amount) for amount in (*lines, election.get("form_4952_line_4g"))):
+        return True
+    nets = _get_path(gains, "part_ii_long_term.line_15_net_long_term"), gains.get("line_16_combined")
+    no_gain = any(_is_number(net) and not _positive(net) for net in nets)
+    if no_gain or special_rate_review(result, profile) is None:
+        return False
+    return has_special_rate_gains(ledger or [], profile) and not all(_is_number(line) for line in lines)
 
 
 def _schedule_d_worksheet_problem(result: dict, profile: dict, outcome: str) -> str:

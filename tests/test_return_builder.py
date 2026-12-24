@@ -578,6 +578,9 @@ def test_a_foreign_earned_income_return_skips_only_the_cap():
     assert _worksheet_return(100878, 20000, flags={"lives_abroad": True}) == 20000
     with pytest.raises(RB.Blocked, match="exceeds the regular tax"):
         _worksheet_return(100878, 20000, flags={"lives_abroad": False})
+    # A filer who moved home early in the year can claim it and not live abroad.
+    moved = {"lives_abroad": False, "claims_foreign_earned_income_exclusion": True}
+    assert _worksheet_return(100878, 20000, flags=moved) == 20000
     assert _worksheet_return(100878, 17095, flags={"lives_abroad": True}) == 17095
     for low in (0, 17094.99):
         with pytest.raises(RB.Blocked, match="below the tax"):
@@ -816,6 +819,7 @@ def test_a_recorded_figure_is_held_to_the_qdcg_line_16_the_netting_leaves():
     ({"has_k1_income": None}, {}, "K-1"),
     ({"lives_abroad": True}, {}, "Form 2555"),
     ({"lives_abroad": None}, {}, "Form 2555"),
+    ({"claims_foreign_earned_income_exclusion": True}, {}, "Form 2555"),
     ({}, {"line_11_1099b": 500}, "line 11 or 12"),
     ({}, {"line_12_not_reported": 500}, "line 11 or 12"),
     ({}, {"line_8a_1099b_box_d": {"gain": 0, "adjustment_code": "q"}}, "code Q"),
@@ -830,6 +834,24 @@ def test_what_keeps_the_reviewed_worksheet(flags, long_term, reason):
     assert _line_16(case) == 5735.75
     case[0]["schedule_d"]["tax_worksheet_tax"] = 5729
     assert _line_16(case) == 5729
+
+
+@pytest.mark.parametrize("flags,nets,applies", [
+    ({}, (5000, 5000), False),
+    ({"has_k1_income": True}, (5000, 5000), True),
+    ({"has_k1_income": True}, (None, None), True),
+    ({"has_k1_income": True}, (-5000, 100), False),
+    ({"has_k1_income": True}, (5000, 0), False),
+])
+def test_blank_rate_lines_hold_the_amt_only_where_they_may_be_missing(flags, nets, applies):
+    # Where the engine works Schedule D lines 18 and 19, or line 15 or 16 is no
+    # gain, a blank is line 17's "No" and there is no 25% or 28% gain to price.
+    from agents.lib.material_evidence import _special_rates_apply
+
+    result, ledger, profile = _changelog_case(flags={**_SOURCED, **flags})
+    result["schedule_d"]["part_ii_long_term"]["line_15_net_long_term"] = nets[0]
+    result["schedule_d"].update(line_16_combined=nets[1], **{RB.LINE_18: None, RB.LINE_19: None})
+    assert _special_rates_apply(result, profile, ledger) is applies
 
 
 def test_a_section_1202_row_or_a_pfic_keeps_the_reviewed_worksheet():

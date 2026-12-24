@@ -5,10 +5,11 @@ Declarative map of taxpayer-profile situations → engine support level. The
 pipeline's honesty invariant is "never silently understate": when the interview
 records a situation the engine cannot compute (rental Schedule E, Form 8962
 reconciliation, part-year residency, residency in a second state, income
-sourced to another state, kiddie tax, Schedule H, a PFIC taxable event),
+sourced to another state, kiddie tax, Schedule H, a PFIC taxable event, a
+Form 2555 claim, an unmarked collectibles sale),
 /tax-compute must HARD-STOP with the named form and options rather than produce
 a plausible-looking wrong return. Situations the skills handle with manual
-worksheets (ISO/AMT, 8863, 2441, 5695/8936, gambling, FEIE-vs-FTC) are
+worksheets (ISO/AMT, 8863, 2441, 5695/8936, gambling) are
 non-blocking limitations that land in result.json meta.limitations (the C2
 manifest, printed on page 1 of the PDF by /tax-generate).
 
@@ -259,6 +260,26 @@ RULES: "tuple[Rule, ...]" = (
          "out-of-state source income is not otherwise caught. Nonresident "
          "state returns are not prepared; the source state's tax on that "
          "income is unmodeled."),
+    Rule("foreign_earned_income", "claims_foreign_earned_income_exclusion", UNSUPPORTED,
+         "Foreign earned income or housing exclusion", "Form 2555",
+         "The exclusion is not computed. With it the other income is taxed at "
+         "the rates above the excluded amount (IRC §911(f)), so a return that "
+         "only subtracts the exclusion UNDER-states the tax. Prepare the "
+         "return in tax software; acknowledging this allows a draft only.",
+         required_form=True),
+    Rule("special_rate_sale", "has_unmarked_collectibles_or_qsbs_sale", UNSUPPORTED,
+         "Long-term gain on collectibles that no Form 1099-B marks, or "
+         "small-business stock with a section 1202 exclusion",
+         "Form 8949 / 28% Rate Gain Worksheet",
+         "Coins, bullion, art, antiques and shares of a fund that holds "
+         "physical metal are taxed at up to 28%. The engine reads that rate "
+         "only from sales a Form 1099-B marks as collectibles (box 3); any "
+         "other long-term gain on them would be taxed at 15% or 20%, which "
+         "UNDER-states the tax. The section 1202 exclusion "
+         "and its own 28% part are not computed. Prepare the return in tax "
+         "software: acknowledging this does not reprice the sale and allows a "
+         "draft only.",
+         required_form=True),
     Rule("household_employees", "has_household_employees", UNSUPPORTED,
          "Household employees (nanny tax)", "Schedule H",
          "Household-employment payroll taxes are not modeled."),
@@ -472,8 +493,8 @@ RULES: "tuple[Rule, ...]" = (
          "software."),
     Rule("feie", "lives_abroad", MANUAL,
          "Living abroad", "Form 2555 (FEIE)",
-         "The foreign-earned-income exclusion is not modeled — only the FTC "
-         "path is; the FEIE-vs-FTC election is not evaluated."),
+         "Only the foreign tax credit path is computed. Whether the foreign "
+         "earned income exclusion would save more is not evaluated."),
     Rule("pfic", "has_foreign_mutual_funds", MANUAL,
          "Foreign mutual funds / ETFs (PFIC)", "Form 8621",
          "Non-US mutual funds and ETFs held in a foreign brokerage are almost "
@@ -655,6 +676,10 @@ _REQUIRED_GATE_FLAGS = (
     # Schedule D Tax Worksheet, and a profile from before the question cannot
     # say "no" to it.
     "sold_depreciated_real_property",
+    # A private coin sale reaches no 1099-B, so only the question finds it.
+    "has_unmarked_collectibles_or_qsbs_sale",
+    # Not `lives_abroad`: a filer abroad on the foreign tax credit has no gap.
+    "claims_foreign_earned_income_exclusion",
 )
 _MIGRATION_RULE_ID = "unanswered_gate_questions"
 

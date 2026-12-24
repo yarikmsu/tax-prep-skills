@@ -96,3 +96,20 @@ def test_state_note_uses_the_registry_years(monkeypatch):
     row = registry.BY_CODE["WA"]
     monkeypatch.setitem(registry.BY_CODE, "WA", replace(row, reviewed_years=frozenset({2025, 2026})))
     assert "TY2025, TY2026" in capabilities.evaluate(_profile("WA")).state_note
+
+
+@pytest.mark.parametrize("flag, rule_id", [
+    ("has_unmarked_collectibles_or_qsbs_sale", "special_rate_sale"),
+    ("claims_foreign_earned_income_exclusion", "foreign_earned_income")])
+def test_a_return_priced_too_low_blocks_and_stays_a_draft(flag, rule_id):
+    """Accepting the block does not fix the tax, so it never releases a package."""
+    data = _profile("NV")
+    data["flags"]["lives_abroad"] = True
+    assert capabilities.evaluate(data).blocking == () and capabilities.required_form_items(data) == {}
+    data["flags"][flag] = True
+    assert [f.rule_id for f in capabilities.evaluate(data).blocking] == [rule_id]
+    data["acknowledged_limitations"] = [rule_id]
+    assert capabilities.evaluate(data).blocking == ()
+    assert list(capabilities.required_form_items(data)) == [f"form.{rule_id}"]
+    del data["flags"][flag]
+    assert flag in capabilities.evaluate(data).blocking[0].note

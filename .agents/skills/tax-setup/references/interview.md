@@ -140,6 +140,15 @@ interview never captures is invisible to every downstream check.
   `sold_depreciated_real_property` to
   true or false — the capability gate refuses it unanswered — and collect the
   depreciation and sale records for Schedule D Tax Worksheet review.
+- Did you sell, at a gain and after more than one year, coins, bullion, art,
+  antiques, shares of a fund that holds physical gold or silver, or another
+  collectible that no Form 1099-B marks as a collectible (box 3)? Or do you claim
+  the section 1202 exclusion for small-business stock? Answer no for a sale
+  within one year, which is taxed at ordinary rates, and for a loss, unless
+  another sale is marked as a collectible. Set `has_unmarked_collectibles_or_qsbs_sale` to true or
+  false; the capability gate refuses it unanswered. A yes is NOT computed and
+  belongs in tax software: the sale would get the 15% or 20% rate instead of up
+  to 28%.
 - Did you receive an inheritance? → sets `received_inheritance` (bequests
   themselves are not income, but capture date-of-death FMV basis
   documentation now; EXCEPTION — income in respect of a decedent (§691):
@@ -718,15 +727,20 @@ federal credit is computed by the engine.
   ordinary FX gain/loss from the capital market gain/loss via
   `compute_section_988`.
 - Did you, or on a joint return your spouse, LIVE abroad (tax home outside the
-  US) during the year? → sets `lives_abroad`, true when either did. Form 2555's
-  exclusion is NOT modeled (only the foreign tax credit path is), so a yes lands
-  on the limitations manifest: review it separately. For foreign assets ask
+  US) during the year? → sets `lives_abroad`, true when either did. Only the
+  foreign tax credit path is computed, so a yes lands on the limitations
+  manifest. For foreign assets ask
   whether the filer also satisfies the Form 8938 tax-home and bona fide
   residence or physical presence requirements under the covered year's
   instructions. On a joint return ask it of either spouse, also when only the
   spouse lives abroad: one who qualifies is enough (Treas. Reg.
   §1.6038D-2(a)(4)). Record the separate boolean `flags.form_8938_abroad_test`
   whenever `lives_abroad` is true. A foreign address alone cannot establish eligibility.
+- Does anyone on the return claim the foreign earned income or housing exclusion
+  (Form 2555)? Ask it of every filer: a move home early in the year can still
+  leave a claim. Set `claims_foreign_earned_income_exclusion` to true or false;
+  the capability gate refuses it unanswered. A yes is NOT computed and belongs in
+  tax software: line 16 would leave out the higher rates on the other income.
 - Did you receive unemployment compensation or governmental paid family or
   medical leave, including electronic Forms 1099-G? Record an explicit answer
   in `has_1099g_benefits`; obtain the statements even if no paper form arrived.
