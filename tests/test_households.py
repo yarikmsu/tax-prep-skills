@@ -210,9 +210,8 @@ HARVEST, GAIN, BUSINESS = {"capital_gains": -10000}, {"capital_gains": 20000}, {
 MOVES = [
     (investor, ROTH, 9532.00), (investor, DEFERRAL, -2400.00), (investor, HARVEST, -1880.00), (investor, GAIN, 3760.00),
     (homeowners, ROTH, 7200.00), (homeowners, DEFERRAL, -2400.00), (homeowners, GAIN, 3760.00),
-    # The calculator says -750.40: a net loss also takes the 800 of interest out
-    # of the 3.8% tax. The plan leaves that out and shows the smaller saving.
-    (homeowners, HARVEST, -720.00),
+    # 24% of the 3,000 a year allows, and it takes the 800 of interest out of the 3.8% tax.
+    (homeowners, HARVEST, -750.40),
     (side_business, ROTH, 7156.65), (side_business, DEFERRAL, -2200.00), (side_business, HARVEST, -660.00),
     (side_business, GAIN, 3000.00), (side_business, BUSINESS, 3153.96),
     (freelancer_spouse, ROTH, 6600.00), (freelancer_spouse, DEFERRAL, -2200.00), (freelancer_spouse, HARVEST, -660.00),
@@ -463,7 +462,7 @@ def test_a_short_term_gain_is_charged_the_investment_tax(prepared):
     assert "short-term gain or other investment income, add" not in scenario.render_markdown(_plan(prepared, investor, ROTH)[1])
 
 
-@pytest.mark.parametrize("flag", ["lives_abroad", "moved_abroad_this_year"])
+@pytest.mark.parametrize("flag", ["lives_abroad", "moved_abroad_this_year", "claims_foreign_earned_income_exclusion"])
 def test_the_investment_tax_is_not_priced_for_a_filer_abroad(prepared, flag):
     profile, law, result, *_ = prepared(investor)
     profile["flags"][flag] = True

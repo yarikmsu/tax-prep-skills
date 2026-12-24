@@ -105,11 +105,11 @@ missing fetched law without the user's explicit plan selection.
    stop and tell the user to run `/tax-compute`. Check that `tax_law_{year+2}.json`
    exists; if not, tell the user IRMAA will not be modeled. The ladder still shows
    Medicare MAGI, except when the profile reports living or moving abroad this
-   year, leaves `lives_abroad` unanswered, or reports territory residency (by
-   flag, address or domicile). In those cases
-   Medicare MAGI must add back excluded income that the return does not record,
-   so the Medicare MAGI column is blank. Living or moving abroad, or no
-   `lives_abroad` answer, also turns NIIT off. With a beneficiary entered, a
+   year or claims the foreign earned income exclusion, leaves `lives_abroad`
+   unanswered, or reports territory residency (by flag, address or domicile).
+   In those cases Medicare MAGI must add back excluded income that the return
+   does not record, so the Medicare MAGI column is blank. All of them except
+   territory residency also turn NIIT off. With a beneficiary entered, a
    missing `lives_abroad` answer stops the ladder: ask the user for it.
 
 2. **Pick the sweep.** Default `--max 100000 --step 5000`. Use a finer `--step` near a

@@ -423,12 +423,10 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
 - **NIIT relief (§1411, 3.8%)** is layered OUTSIDE the keystone via `compute_niit` (the
   shared keystone deliberately omits NIIT). A high-MAGI taxpayer harvesting capital losses
   gets NIIT relief from a lower NII base AND from MAGI dropping further below (or even
-  below) the §1411 threshold; both effects are reflected. NII = `interest + ordinary_dividends
-  + max(0, LT capital_gains)` — net short-term gains routed to ordinary income are NOT added
-  back (a v1 simplification shared with `/tax-roth-convert`). Effect: if you harvest large
-  ST losses, NIIT relief shown may understate by ~3.8% × (ST losses harvested). Below the
-  threshold, NIIT relief is $0 and the bottom-line table collapses to a single `Federal tax
-  savings` row.
+  below) the §1411 threshold; both effects are reflected. NII is interest, ordinary
+  dividends and the Schedule D net, short-term gains included; a net loss lowers it up to
+  the yearly capital-loss limit (Form 8960 line 5a). Below the threshold, NIIT relief is $0
+  and the bottom-line table collapses to a single `Federal tax savings` row.
 - **LTCG bracket down-shifting** (a harvest dropping AGI from the 20%→15% or 15%→0%
   preferential bracket) IS reflected automatically via the QDCG worksheet inside the
   keystone.

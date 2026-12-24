@@ -382,6 +382,20 @@ def _mfs_deduction_notes(fs: str, federal, state) -> "tuple[str | None, str | No
         "low.")
 
 
+def _business_owner_note(fs: str, federal, proj) -> "str | None":
+    """What a joint projection's one profit figure and one wage limit leave open."""
+    if fs != "MFJ" or federal.se_tax <= 0:
+        return None
+    note = ("The SE tax is for one business owner. Where both spouses have a business, each has their own Social "
+            "Security limit, and the SE tax, balance due and payment targets here can be too low or too high.")
+    if proj.ss_wages is not None and (proj.business_owner_ss_wages or 0) > proj.ss_wages:
+        # Not a refusal: that figure is pay so far, scaled up, and a new job or a
+        # tips row the paystub import leaves out lifts the owner's above it.
+        note += (" The owner's Social Security wages entered are more than `ytd.ss_wages` projects for both "
+                 "spouses: check both, since a figure too high makes the SE tax too low.")
+    return note
+
+
 def _itemized_deduction_note(federal, state) -> "str | None":
     """The banner for a declared itemized total, which is priced as entered.
     Parts of it move with income and the projection holds them, so a total
@@ -1025,9 +1039,9 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
         # with `_num` below, not through here.
         return round(_nonneg_num(ytd.get(key), f"ytd.{key}") / frac, 2)
 
-    base_wages = ann("wages")
-    wages = round(base_wages + _num(overrides.get("year_end_bonus"), "year_end_bonus")
-                  + _num(overrides.get("rsu_vesting"), "rsu_vesting"), 2)
+    extra_pay = (_num(overrides.get("year_end_bonus"), "year_end_bonus")
+                 + _num(overrides.get("rsu_vesting"), "rsu_vesting"))
+    wages = round(ann("wages") + extra_pay, 2)
     ytd_medicare = _nonneg_num(ytd.get("medicare_wages"), "ytd.medicare_wages")
     medicare_wages = round(ytd_medicare / frac, 2) if ytd_medicare else wages
 
@@ -1076,7 +1090,9 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
         state_withholding=ann("state_withholding"),
         medicare_wages=medicare_wages,
         medicare_withheld=ann("medicare_withheld"),
-        ss_wages=ann("ss_wages"),
+        # A job that pays no Social Security tax pays none on its bonus either.
+        ss_wages=(round(ann("ss_wages") + extra_pay, 2) if ann("ss_wages")
+                  else None if ytd.get("ss_wages") is None else 0.0),
         capital_gains=cg_legacy,
         capital_gains_short=cg_short,
         capital_gains_long=cg_long,
@@ -1096,6 +1112,7 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
         ordinary_dividends=ordinary,
         taxable_interest=_num(recurring.get("taxable_interest"), "taxable_interest"),
         self_employment_net=_num(overrides.get("self_employment_net"), "self_employment_net"),
+        business_owner_ss_wages=_declared_answer(overrides, "business_owner_ss_wages"),
         other_income=_num(overrides.get("other_income"), "other_income"),
         # _nonneg_num, at the PARSE boundary, named for the JSON field the
         # user actually edits. A negative here is invalid input either way,
@@ -1110,6 +1127,31 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
         elapsed_fraction=round(frac, 4),
         paychecks_remaining=paychecks_remaining(pay_frequency, frac),
     )
+
+
+def _projected_se(proj: ProjectedInputs, filing_status: "str | None", fed: dict) -> dict:
+    """SE tax on the projected profit, on the business owner's own wage base."""
+    if proj.self_employment_net <= 0:
+        return {"se_tax": 0.0, "deductible_half": 0.0, "se_earnings": 0.0}
+    joint = _canonical_status(filing_status, "self-employment projection") == "MFJ"
+    household, owner_wages = proj.ss_wages, proj.business_owner_ss_wages
+    if owner_wages is None:
+        if joint and (proj.wages > 0 or household):
+            raise ProjectionError(
+                "forecast_overrides.business_owner_ss_wages is not set. On a joint projection with wages and "
+                "self-employment profit, enter the full-year Social Security wages and tips (W-2 boxes 3 and 7) of "
+                "the spouse who owns the business, 0 if none: each spouse has their own Social Security limit.")
+        if household is None and proj.wages > 0:
+            # Read as 0 it charged a full 15.3% on profit above the limit.
+            raise ProjectionError(
+                "ytd.ss_wages is not set. With wages and self-employment profit, enter the year-to-date Social "
+                "Security wages and tips from the paystub, 0 if the job pays no Social Security tax.")
+        owner_wages = household or 0.0
+    elif household is not None and not joint and owner_wages != household:
+        raise ProjectionError("Use forecast_overrides.business_owner_ss_wages only on a joint projection: "
+                              "ytd.ss_wages is already the business owner's. Set it to null.")
+    return compute_se_tax(proj.self_employment_net, w2_ss_wages=owner_wages,
+                          ss_wage_base=(fed.get("social_security", {}) or {}).get("wage_base"))
 
 
 def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
@@ -1157,14 +1199,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
     loss_limit = _capital_loss_limit(fs, "federal projection")
     cap_gain_in_gross = cap_input if cap_input >= 0 else max(cap_input, -loss_limit)
 
-    if proj.self_employment_net > 0:
-        se = compute_se_tax(
-            proj.self_employment_net,
-            ss_wage_base=(fed.get("social_security", {}) or {}).get("wage_base"),
-            w2_ss_wages=proj.ss_wages,
-        )
-    else:
-        se = {"se_tax": 0.0, "deductible_half": 0.0, "se_earnings": 0.0}
+    se = _projected_se(proj, fs, fed)
 
     gross = (proj.wages + cap_gain_in_gross + ordinary_short + proj.ordinary_dividends
              + proj.taxable_interest + proj.other_income + proj.self_employment_net)
@@ -2581,6 +2616,7 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
         state_unsupported_note=state_unsupported_note,
         mfs_deduction_note=mfs_deduction_note,
         state_mfs_deduction_note=state_mfs_deduction_note,
+        business_owner_note=_business_owner_note(fs, federal, proj),
         itemized_deduction_note=_itemized_deduction_note(federal, state),
         charitable_gifts_note=_charitable_gifts_note(
             federal, None if federal.schedule_a_repriced else proj.itemized_deductions))
@@ -3701,6 +3737,7 @@ def _report_to_dict(r: ProjectionReport) -> dict:
         "stale_as_of_note": r.stale_as_of_note,
         "mfs_deduction_note": r.mfs_deduction_note,
         "state_mfs_deduction_note": r.state_mfs_deduction_note,
+        "business_owner_note": r.business_owner_note,
         "itemized_deduction_note": r.itemized_deduction_note,
         "charitable_gifts_note": r.charitable_gifts_note,
     }
@@ -4049,18 +4086,8 @@ def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
     # already inside federal AGI — and CA Form 540 STARTS from federal AGI,
     # so the state proxy must subtract it too. Omitting it inflated the
     # §19136.3 high-income test (~$1.01M SE income read as over the $1M
-    # cliff when true CA AGI was ~$986K — Codex P2 on PR #35). Mirrors the
-    # federal-side compute_se_tax call.
-    if proj.self_employment_net > 0:
-        fed = tax_law.get("federal", {}) or {}
-        se = compute_se_tax(
-            proj.self_employment_net,
-            ss_wage_base=(fed.get("social_security", {}) or {}).get("wage_base"),
-            w2_ss_wages=proj.ss_wages,
-        )
-        se_deduction = se["deductible_half"]
-    else:
-        se_deduction = 0.0
+    # cliff when true CA AGI was ~$986K — Codex P2 on PR #35).
+    se_deduction = _projected_se(proj, filing_status, tax_law.get("federal", {}) or {})["deductible_half"]
     state_agi = (proj.wages + cap_in_income + proj.ordinary_dividends
                  + proj.taxable_interest + proj.other_income
                  + proj.self_employment_net - se_deduction)

@@ -45,12 +45,16 @@ _ANNUAL = {"year", "filing_status", "wages", "other_ordinary_income", "self_empl
     "medicare_enrollees_two_years_later", "medicare_months_two_years_later",
     "medicare_parts_b_and_d_confirmed", "medicare_lived_apart_all_year", "law", "premium_law",
     "rmd_not_required_confirmed", "other_federal_effects_absent_confirmed", "state_inputs", "spouse_itemizes"}
+_OWNER_WAGES = "business_owner_ss_wages"
+_FADING = "adjustments_that_phase_out"
+_CONDITIONAL = {_OWNER_WAGES, _FADING}
 _IRA = {"owner", "traditional_balance", "roth_balance", "basis", "growth_rate", "basis_source",
         "basis_confirmed", "regular_worksheet_confirmed", "no_other_ira_flows_confirmed"}
 LIMITATIONS = [
     "Forecasts are planning estimates; only the filing-year point is anchored to the computed return.",
     "Future federal tax uses the simplified scenario model. Other credits, AMT and special deductions require separate reviewed modeling.",
     "No RMDs, inherited IRAs, new IRA contributions, other IRA distributions, withholding from the IRA, multiple owners or Roth distribution five-year rules.",
+    "A forecast year prices self-employment tax for one business owner.",
     "Growth is an explicit forecast assumption applied after conversion; Form 8606 line 6 is the grown Dec 31 value, which starts the next year. Taxes are paid from outside the IRA. No investment tax or spending cash-flow model.",
     "Refundable credits, including the additional child tax credit, are not repriced.",
     "Annual net gains/losses must include separately reviewed carryforwards. Only IRA basis and balances carry automatically between plan years.",
@@ -137,9 +141,10 @@ def validate_plan(raw: dict, return_year: int) -> dict:
     if not isinstance(years, list) or not 1 <= len(years) <= MAX_YEARS:
         raise PlanError("Plan needs one through ten consecutive years")
     for index, row in enumerate(years):
-        if not isinstance(row, dict) or (set(row) - _ANNUAL) not in ({"conversion"}, {"fill_to"}):
+        if not isinstance(row, dict) or (set(row) - _ANNUAL - _CONDITIONAL) not in ({"conversion"}, {"fill_to"}):
             raise PlanError("Each year needs exactly one conversion amount or fill_to target")
-        _obj(row, _ANNUAL | ({"conversion"} if "conversion" in row else {"fill_to"}), "annual assumptions")
+        _obj(row, _ANNUAL | ({"conversion"} if "conversion" in row else {"fill_to"}) | (set(row) & _CONDITIONAL),
+             "annual assumptions")
         if type(row["year"]) is not int or row["year"] != raw["start_year"] + index:
             raise PlanError("Plan years must be explicit, consecutive and ordered")
         _integer(row["year"], 2000, 2099, "plan year")
@@ -153,6 +158,27 @@ def validate_plan(raw: dict, return_year: int) -> dict:
             _money(row[key], key)
         for key in ("other_ordinary_income", "capital_gains", "self_employment_net"):
             _money(row[key], key, signed=True)
+        if _OWNER_WAGES in row:
+            _money(row[_OWNER_WAGES], _OWNER_WAGES)
+            if row["year"] == return_year:
+                raise PlanError(f"The filing year reads the business owner's wages from the return; remove `{_OWNER_WAGES}`")
+            if row["self_employment_net"] <= 0:
+                raise PlanError(f"Use `{_OWNER_WAGES}` only beside self-employment profit")
+        elif (row["year"] != return_year and row["filing_status"] == "MFJ"
+                and row["self_employment_net"] > 0 and row["wages"] > 0):
+            # Each spouse has their own Social Security limit (Schedule SE line 8d).
+            raise PlanError(f"A joint forecast with wages and self-employment profit needs `{_OWNER_WAGES}`: the W-2 "
+                            "Social Security wages and tips (boxes 3 and 7) of the spouse who owns the business, 0 if none")
+        beside_target = row["year"] == return_year and "fill_to" in row and row["adjustments"] > 0
+        if _FADING in row:
+            _money(row[_FADING], _FADING)
+            if not beside_target:
+                raise PlanError(f"Use `{_FADING}` only beside a filing-year `fill_to` and `adjustments`")
+            if row[_FADING] > row["adjustments"]:
+                raise PlanError(f"`{_FADING}` cannot be more than `adjustments`")
+        elif beside_target:
+            raise PlanError(f"A filing-year `fill_to` beside `adjustments` needs `{_FADING}`: the IRA and student-loan "
+                            "interest deductions (Schedule 1 lines 20 and 21), 0 if none")
         # The filing year copies the return, whose Schedule 1 may carry a loss.
         # A forecast loss belongs where its limits apply: a capital loss in
         # capital_gains (§1211), an ordinary one in adjustments.
@@ -323,8 +349,10 @@ def resolve_law(ref: dict, target: int, laws: dict[int, dict]) -> tuple[dict, st
     return law, label
 
 
-def _year_inputs(row: dict, law: dict) -> tuple[dict, dict, dict]:
-    """Construct the existing keystone's regular SS evidence from annual facts."""
+def _year_inputs(row: dict, law: dict, half_se: "float | None" = None) -> tuple[dict, dict, dict]:
+    """Construct the existing keystone's regular SS evidence from annual facts.
+
+    `half_se` is the filing year's own deductible half of SE tax."""
     status = row["filing_status"]
     key = _full_status_key(status)
     deduction = (_number(law["federal"]["filing_statuses"][key]["standard_deduction"], "fetched standard deduction") + row["additional_standard_deduction"]
@@ -363,14 +391,20 @@ def _year_inputs(row: dict, law: dict) -> tuple[dict, dict, dict]:
     inputs.update(wages=row["wages"], other_income=row["other_ordinary_income"] - row["adjustments"],
                   self_employment_net=row["self_employment_net"], ordinary_dividends=row["qualified_dividends"],
                   qualified_dividends=row["qualified_dividends"], capital_gains=row["capital_gains"])
+    if _OWNER_WAGES in row:
+        inputs["held"] = {"se_net": row["self_employment_net"], "se_owners": [
+            {"net": row["self_employment_net"], "ss_wages": row[_OWNER_WAGES], "exempt": False}]}
     if row["social_security"]:
         capital = max(row["capital_gains"], -kwargs["capital_loss_limit"])
         ss = row["social_security_inputs"]
-        half_se = (compute_se_tax(row["self_employment_net"], ss_wage_base=kwargs["ss_wage_base"],
-                   w2_ss_wages=row["wages"])["deductible_half"] if row["self_employment_net"] > 0 else 0)
-        worksheet = {"ss_benefits": row["social_security"], "other_income": row["wages"] + row["other_ordinary_income"]
-            + row["qualified_dividends"] + capital + row["self_employment_net"],
-            "tax_exempt_interest": ss["tax_exempt_interest"], "adjustments": row["adjustments"] + half_se,
+        if half_se is None:
+            half_se = (compute_se_tax(row["self_employment_net"], ss_wage_base=kwargs["ss_wage_base"],
+                       w2_ss_wages=row.get(_OWNER_WAGES, row["wages"]))["deductible_half"]
+                       if row["self_employment_net"] > 0 else 0)
+        worksheet = {"ss_benefits": row["social_security"],
+            "other_income": round(row["wages"] + row["other_ordinary_income"]
+                                  + row["qualified_dividends"] + capital + row["self_employment_net"], 2),
+            "tax_exempt_interest": ss["tax_exempt_interest"], "adjustments": round(row["adjustments"] + half_se, 2),
             "filing_status": status, "lived_apart_from_spouse_all_year": row["medicare_lived_apart_all_year"],
             "lump_sum_prior_year_benefits": 0, "excluded_income_addbacks": ss["excluded_income_addbacks"]}
         inputs["other_income"] += compute_taxable_ss(**worksheet)["taxable_ss"]
@@ -379,7 +413,8 @@ def _year_inputs(row: dict, law: dict) -> tuple[dict, dict, dict]:
     return inputs, kwargs, profile
 
 
-def _anchor_checks(row: dict, result: dict, profile: dict, law: dict) -> None:
+def _anchor_checks(row: dict, result: dict, profile: dict, law: dict) -> tuple[dict, dict]:
+    """The filing year's inputs and rates, once every assumption matches the return."""
     status = _canonical_status(row["filing_status"], "Roth plan")
     if (_canonical_status(profile.get("filing_status"), "Roth plan") != status
             or _canonical_status(result.get("meta", {}).get("filing_status"), "Roth plan") != status):
@@ -390,24 +425,29 @@ def _anchor_checks(row: dict, result: dict, profile: dict, law: dict) -> None:
         # Its messages name fields and the /tax-compute fix, never a value.
         raise PlanError(str(exc)) from None
     form = result["form_1040"]
-    half_se = (compute_se_tax(inputs["self_employment_net"],
-               ss_wage_base=law.get("federal", {}).get("social_security", {}).get("wage_base"),
-               w2_ss_wages=inputs["wages"])["deductible_half"] if inputs["self_employment_net"] > 0 else 0)
-    if abs((form.get("line_10_adjustments", 0) or 0) - half_se) > 0.01:
-        raise PlanError("The anchored ladder does not reprice non-SE above-AGI adjustments; use separate reviewed modeling")
+    # The return's own half, or on one without a Schedule SE record the
+    # keystone's from household wages.
+    half_se = inputs["held"].get("se_half")
+    if half_se is None:
+        half_se = (compute_se_tax(inputs["self_employment_net"],
+                   ss_wage_base=law.get("federal", {}).get("social_security", {}).get("wage_base"),
+                   w2_ss_wages=inputs["wages"])["deductible_half"] if inputs["self_employment_net"] > 0 else 0)
+    if abs((form.get("line_10_adjustments", 0) or 0) - half_se - row["adjustments"]) > 0.01:
+        raise PlanError("Filing-year `adjustments` must be the return's Form 1040 line 10 less the deductible half of "
+                        "self-employment tax")
+    forecast, kwargs, _ = _year_inputs(row, law, half_se)
     taxable_ss = form.get("line_6b_taxable_ss", 0) or 0
     aggregate = (inputs["taxable_interest"] + inputs["ordinary_dividends"] - inputs["qualified_dividends"]
                  + inputs["ira_distribution"] + inputs["other_income"] - taxable_ss)
     expected = {"wages": inputs["wages"], "other_ordinary_income": aggregate,
         "self_employment_net": inputs["self_employment_net"], "qualified_dividends": inputs["qualified_dividends"],
         "capital_gains": inputs["capital_gains"], "social_security": form.get("line_6a_social_security", 0) or 0,
-        "net_investment_income": roth_ladder._net_investment_income(
-            inputs, inputs["held"]["short_term_gain"])}
-    if any(abs(row[key] - value) > 0.01 for key, value in expected.items()) or row["adjustments"] != 0 or row["niit_magi_addbacks"] != 0:
-        raise PlanError("Filing-year income assumptions must match the anchored ladder; separately model non-SE adjustments or NIIT addbacks")
+        "net_investment_income": max(0.0, roth_ladder._net_investment_income(
+            inputs, inputs["held"]["short_term_gain"], kwargs["capital_loss_limit"]))}
+    if any(abs(row[key] - value) > 0.01 for key, value in expected.items()) or row["niit_magi_addbacks"] != 0:
+        raise PlanError("Filing-year income assumptions must match the anchored ladder; separately model NIIT addbacks")
     if row["irmaa_magi_addbacks"] < (form.get("line_2a_tax_exempt_interest", 0) or 0):
         raise PlanError("IRMAA MAGI addbacks must include the return's tax-exempt interest (Form 1040 line 2a)")
-    forecast, kwargs, _ = _year_inputs(row, law)
     if abs(kwargs["deduction"] - return_deduction(result)) > 0.01 or row["ctc_children"] != sum(
             bool(d.get("ctc_eligible")) for d in profile.get("dependents", []) if isinstance(d, dict)):
         raise PlanError("Filing-year deduction/child assumptions must match the computed return")
@@ -424,6 +464,7 @@ def _anchor_checks(row: dict, result: dict, profile: dict, law: dict) -> None:
         raise PlanError("Filing-year state assumption differs from the computed California return")
     if row["state_inputs"] is not None and row["state_inputs"] != result.get("state_planning_inputs"):
         raise PlanError("Filing-year state assumptions differ from the return's reviewed inputs")
+    return forecast, kwargs
 
 
 def _owner_closing(result: dict, owner: str) -> dict | None:
@@ -572,10 +613,11 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
         row = copy.deepcopy(assumptions)
         year, status = row["year"], row["filing_status"]
         law, label = resolve_law(row["law"], year, laws)
-        inputs, kwargs, _ = _year_inputs(row, law)
         anchored = year == return_year
         if anchored:
-            _anchor_checks(row, result, profile, law)
+            inputs, kwargs = _anchor_checks(row, result, profile, law)
+        else:
+            inputs, kwargs, _ = _year_inputs(row, law)
         threshold, niit_rate = roth_ladder._niit_params(law, status)
         if threshold is not None:
             _number(threshold, "NIIT threshold")
@@ -598,6 +640,16 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
             grown at the plan's rate. It is also next year's starting balance."""
             return round((balance - amount) * (1 + growth), 2)
 
+        def fill(value_at, edge):
+            """Fill to `edge`, short of it by the deductions that can fade as the
+            conversion raises income. The ladder holds them."""
+            room = row.get(_FADING, 0.0)
+            found, flags = _fill(balance, lambda c: value_at(c) + (room if c else 0.0), edge)
+            if room and not flags and found < balance:
+                flags.append(f"The target leaves ${room:,.2f} of room, because an IRA or student-loan interest deduction "
+                             "can phase out as the conversion raises income")
+            return found, flags
+
         def price(amount):
             if amount in priced:
                 return priced[amount]
@@ -619,6 +671,10 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
                        "total_federal_tax": rung.total_tax}
                 state_cost = rung.state_local_cost if row["state"] == "CA" else None
                 state_tax = rung.state_local_tax if row["state"] == "CA" else None
+                if ladder.held_adjustments is not None:
+                    notes.append(f"Form 1040 line 10 holds ${ladder.held_adjustments:,.2f} beyond half the self-employment "
+                                 "tax, held fixed. A deduction that phases out as income rises (an IRA deduction, "
+                                 "student-loan interest) makes the conversion cost higher")
                 if ladder.salt_cap_may_move:
                     notes.append("The anchored ladder holds an AGI-sensitive SALT deduction; conversion cost can be higher")
                 if ladder.medical_floor_may_move:
@@ -659,7 +715,7 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
                 raise PlanError("Selected bracket rate is not present uniquely in this year's law")
             edge = matches[0]["max"]
             preferential = row["qualified_dividends"] + max(row["capital_gains"], 0)
-            conversion, flags = ((balance, []) if edge is None else _fill(balance,
+            conversion, flags = ((balance, []) if edge is None else fill(
                 lambda c: max(0.0, price(c)["outcome"]["taxable_income"] - preferential), edge))
             notes += flags
         else:
@@ -674,7 +730,7 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
                 # A return rounded to whole dollars turns 499,999.99 into
                 # 500,000, so stop a dollar short.
                 edge -= 1
-            conversion, flags = _fill(balance, lambda c: price(c)["magi"], edge)
+            conversion, flags = fill(lambda c: price(c)["magi"], edge)
             notes += flags
         selected = price(conversion)
         if not anchored and selected["state_tax"] is not None and base["state_tax"] is not None:

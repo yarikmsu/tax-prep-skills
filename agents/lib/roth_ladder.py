@@ -301,7 +301,9 @@ def _medicare_inputs(result: dict, profile: dict, filing_status: "str | None",
     # Read as the capability gate reads them: a non-boolean flag refuses, and
     # a territory address or domicile counts as territory residency.
     try:
-        abroad = ("reports living or moving abroad this year"
+        abroad = ("claims the foreign earned income exclusion"
+                  if _flag_value(profile_flags, "claims_foreign_earned_income_exclusion")
+                  else "reports living or moving abroad this year"
                   if (_flag_value(profile_flags, "lives_abroad")
                       or _flag_value(profile_flags, "moved_abroad_this_year"))
                   # Not a required gate answer: read unanswered as the return builder does.
@@ -446,7 +448,8 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
             else _num(recorded, "Schedule SE remaining adjustments"))
     held_adjustments = round(held, 2) if held > 0.01 else None
 
-    nii = _net_investment_income(base_inputs, base_inputs["held"]["short_term_gain"])
+    nii = _net_investment_income(base_inputs, base_inputs["held"]["short_term_gain"],
+                                 rate_kwargs["capital_loss_limit"])
     niit_threshold, niit_rate = _niit_params(tax_law, filing_status)
     niit_note = None
     niit_addbacks = 0.0
@@ -795,7 +798,7 @@ def render_markdown(r: LadderReport) -> str:
                  if r.irmaa_modeled else ""),
               "- NIIT add-on uses baseline net investment income held fixed (a conversion "
               "is not itself investment income). NII = interest + ordinary dividends + net "
-              "short- and long-term gains.",
+              "short- and long-term gains, a net loss up to the yearly limit.",
               "- Medicare premium cost is the change in Part B and Part D surcharges "
               "from the zero-conversion rung for the entered enrollment months. Federal "
               "and combined income-tax costs are shown separately.",

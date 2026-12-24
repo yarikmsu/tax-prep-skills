@@ -80,8 +80,9 @@ DELTA_ALIASES = {"roth_conversion": "ira_distribution"}
 DELTA_KEYS = set(SCENARIO_INPUT_KEYS) | set(DELTA_ALIASES)
 
 # Earlier anchors may carry Schedule C in both self_employment_net and other_income.
-# Version 1 left out the return's other adjustments and NIIT.
-SCENARIO_INCOME_VERSION = 2
+# Version 1 left out the return's other adjustments and NIIT. Version 2 priced
+# NIIT with no net capital loss, and for a claimed foreign income exclusion.
+SCENARIO_INCOME_VERSION = 3
 
 
 @dataclass(frozen=True)
@@ -581,7 +582,8 @@ def _foreign_income_gap(flags: dict) -> str:
     from agents.lib.capabilities import CapabilityError, _flag_value
 
     try:
-        if _flag_value(flags, "lives_abroad") or _flag_value(flags, "moved_abroad_this_year"):
+        if any(_flag_value(flags, name) for name in (
+                "lives_abroad", "moved_abroad_this_year", "claims_foreign_earned_income_exclusion")):
             return "its income limit counts excluded foreign income, which this plan does not have"
     except CapabilityError as exc:
         raise ScenarioError(str(exc)) from None
@@ -591,16 +593,17 @@ def _foreign_income_gap(flags: dict) -> str:
     return ""
 
 
-def _net_investment_income(inputs: dict, short_term_gain: float = 0.0) -> float:
-    """NII for NIIT: interest + ordinary dividends + net positive cap gains.
+def _net_investment_income(inputs: dict, short_term_gain: float, loss_limit: float) -> float:
+    """NII for NIIT: interest + ordinary dividends + the net capital gain or loss.
 
-    A Roth conversion / IRA distribution is NOT investment income and is excluded.
-    Constant across the ladder's sweep, so NIIT rises there only via MAGI
-    clearing the threshold.
+    Form 8960 line 5a is Form 1040 line 7, so a net loss counts up to the yearly
+    limit; the total can be below zero, which owes no NIIT. A Roth conversion /
+    IRA distribution is NOT investment income and is excluded. Constant across
+    the ladder's sweep, so NIIT rises there only via MAGI clearing the threshold.
     """
     interest = _num(inputs.get("taxable_interest"), "taxable_interest")
     dividends = _num(inputs.get("ordinary_dividends"), "ordinary_dividends")
-    cap_gain = max(0.0, _num(inputs.get("capital_gains"), "capital_gains") + short_term_gain)
+    cap_gain = max(-loss_limit, _num(inputs.get("capital_gains"), "capital_gains") + short_term_gain)
     return round(interest + dividends + cap_gain, 2)
 
 
@@ -893,7 +896,8 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     resolved_inputs = _merged_inputs(base_inputs, deltas)
     for out, inputs, agi in ((base_out, base_inputs, priced[0]), (scen_out, resolved_inputs, priced[1])):
         magi = agi + (0.0 if line_11 is None else line_11 - return_agi)
-        nii = _net_investment_income(inputs, original_inputs["held"]["short_term_gain"])
+        nii = _net_investment_income(inputs, original_inputs["held"]["short_term_gain"],
+                                     rate_kwargs["capital_loss_limit"])
         out["niit"] = compute_niit(magi, nii, niit_threshold, rate=niit_rate)
         out["total_federal_tax"] = round(out["total_federal_tax"] + out["niit"], 2)
     # `magi` and `nii` are the scenario's here, the loop's last point.

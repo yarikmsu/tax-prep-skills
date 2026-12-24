@@ -99,8 +99,6 @@ from agents.lib.tax_computations import (  # noqa: E402
 from agents.lib.secure_fs import redact  # noqa: E402
 # Reuse the NIIT helpers from /tax-roth-convert so the two anchored-skills agree
 # on how baseline NII is defined and how NIIT params are pulled from tax_law.
-# Any future change (e.g. adding ST gains to NII to close the v1 simplification)
-# propagates to both consumers automatically.
 from agents.lib.roth_ladder import (  # noqa: E402
     _net_investment_income,
     _niit_params,
@@ -1732,9 +1730,8 @@ class HarvestReport:
     # the same pattern /tax-roth-convert uses. compute_scenario deliberately
     # omits NIIT; line_24 already includes baseline NIIT (Schedule 2 line 12 →
     # 1040 line 23 → line 24). We compute baseline & harvested NIIT from the
-    # keystone's AGI + the inputs' NII (interest + ord_div + max(0, LT cap gain),
-    # same v1 simplification as the Roth ladder — ST gains routed to ordinary
-    # income are not added back) and integrate ONLY the *delta* into the anchor.
+    # keystone's AGI + the NII (interest, ordinary dividends and the Schedule D
+    # net) and integrate ONLY the *delta* into the anchor.
     baseline_niit: float           # for transparency in JSON / markdown
     harvested_niit: float
     niit_relief: float             # = baseline_niit - harvested_niit (>= 0 for a harvest)
@@ -2255,7 +2252,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
     # actually applied (transparency: the user sees baseline NIIT even when
     # there's nothing to harvest).
     niit_threshold, niit_rate = _niit_params(tax_law, filing_status)
-    baseline_nii = _net_investment_income(base_inputs)
+    baseline_nii = _net_investment_income(base_inputs, base_ord_short, loss_cap)
     return_agi = signed_agi(base_out)
     baseline_niit = compute_niit(base_out["agi"], baseline_nii,
                                  niit_threshold, rate=niit_rate)
@@ -2288,7 +2285,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         for k, v in delta.items():
             harvested_inputs[k] = round(
                 _coerce_numeric(harvested_inputs.get(k, 0), default=0) + v, 2)
-        harvested_nii = _net_investment_income(harvested_inputs)
+        harvested_nii = _net_investment_income(harvested_inputs, new_ord_short, loss_cap)
         harvested_niit = compute_niit(harv_out["agi"], harvested_nii,
                                       niit_threshold, rate=niit_rate)
         niit_delta = round(harvested_niit - baseline_niit, 2)  # <= 0 for a harvest
@@ -2862,11 +2859,10 @@ def render_markdown(r: HarvestReport) -> str:
               "the anchor). A high-MAGI taxpayer harvesting capital losses gets relief "
               "both from a lower NII base AND from MAGI dropping further below (or even "
               "below) the §1411 threshold; both are reflected. Net investment income "
-              "uses `interest + ordinary_dividends + max(0, LT capital_gains)` — net "
-              "**short-term** gains routed to ordinary income are NOT added back, a "
-              "v1 simplification shared with `/tax-roth-convert`. Effect: if you have "
-              "large net ST gains and harvest ST losses, the NIIT relief shown may "
-              "understate by ~3.8% × (ST losses harvested).",
+              "is interest, ordinary dividends and the Schedule D net: short-term "
+              "gains included, a net loss up to the yearly limit. For a filer who "
+              "excludes foreign earned income, §1411 adds the exclusion back to MAGI "
+              "and this report does not, so the relief can be more than shown.",
               "- **LTCG bracket down-shifting** (a harvest reducing AGI can drop "
               "preferential income from the 20% → 15% or 15% → 0% bracket) IS reflected "
               "automatically — the QDCG worksheet inside the keystone re-prices "
