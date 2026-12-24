@@ -3941,15 +3941,15 @@ class TestQBIMinimum:
         assert r["qbi_minimum_applied"] is False
         assert "qbi_minimum_note" in r and "unfetched" in r["qbi_minimum_note"]
 
-    def test_floor_does_not_exceed_overall_income_cap(self):
-        # Codex P1: the §199A(a)(2) OVERALL cap (20% of taxable income − net
-        # capital gain) still binds — a $400 floor cannot exceed a $20 cap.
+    def test_the_income_limitation_does_not_reduce_the_floor(self):
+        # §199A(i)(1) and the TY2026 draft Form 8995 line 17: the greater of
+        # line 15 (20% × (1,000 − 900) = 20 after the limitation) and 400.
         r = compute_qbi_deduction(1000, 0, tax_year=2026, qbi_minimum=self._QM,
                                   active_qualified_trade=True,
                                   taxable_income_before_qbi=1000,
                                   net_capital_gain=900)
-        assert r["total_deduction"] == 20.0
-        assert r["qbi_minimum_applied"] is False
+        assert r["total_deduction"] == 400.0
+        assert r["qbi_minimum_applied"] is True
 
     def test_floor_applies_within_ample_income_cap(self):
         # Ample ordinary headroom: floor lifts 20%×1500=300 up to 400.

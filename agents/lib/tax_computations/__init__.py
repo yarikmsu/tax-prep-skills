@@ -1650,6 +1650,7 @@ def compute_qbi_deduction(
     # §70105 "active qualified trade" minimum cannot resurrect its $0 deduction.
     _sstb_excluded = form_8995a is not None and form_8995a["regime"] == "sstb_fully_excluded"
     qbi_minimum_applied = False
+    qbi_minimum_amount = 0.0
     qbi_minimum_note = None
     if (isinstance(tax_year, int) and not isinstance(tax_year, bool)
             and tax_year >= _QBI_MINIMUM_FROM
@@ -1661,17 +1662,15 @@ def compute_qbi_deduction(
             inc_thr = _sched_a_amount(
                 qbi_minimum["income_threshold"], "qbi_minimum.income_threshold")
             floor = _sched_a_amount(qbi_minimum["amount"], "qbi_minimum.amount")
-            if qbi_income_net >= inc_thr and total_deduction < floor:
-                # The floor lifts the QBI amount, but the §199A(a)(2) OVERALL
-                # ceiling (20% of taxable income − net capital gain) still binds
-                # — the minimum cannot exceed the Form 8995 overall cap. Re-cap
-                # so a taxpayer with little ordinary taxable-income headroom
-                # (e.g. mostly preferential income) is not handed a deduction
-                # larger than the ceiling.
-                lifted = floor if income_cap is None else min(floor, income_cap)
-                if lifted > total_deduction:
-                    total_deduction = lifted
-                    qbi_minimum_applied = True
+            if qbi_income_net >= inc_thr:
+                qbi_minimum_amount = floor
+            if total_deduction < qbi_minimum_amount:
+                # §199A(i)(1): the GREATER of the deduction under subsection (a),
+                # its (a)(2) income limitation included, and the minimum. The
+                # TY2026 drafts read the same: Form 8995 line 17 is the greater
+                # of line 15 and line 16, and line 16 has no limitation.
+                total_deduction = floor
+                qbi_minimum_applied = True
         else:
             qbi_minimum_note = (
                 "§70105 minimum QBI deduction (TY2026+) NOT applied — "
@@ -1704,6 +1703,7 @@ def compute_qbi_deduction(
         "income_limited": income_limited,
         "over_threshold": over_threshold,
         "qbi_minimum_applied": qbi_minimum_applied,
+        "qbi_minimum_amount": round(qbi_minimum_amount, 2),
     }
     if qbi_minimum_note:
         result["qbi_minimum_note"] = qbi_minimum_note

@@ -1562,10 +1562,6 @@ def imported_changes(prior, current) -> list:
             if not owner.startswith(DUPLICATE):
                 basis[owner] = field["value"]
             continue
-        if key == "reit_ptp_loss_carryforward":
-            if field["value"]:
-                manual.append("reit_ptp_loss_carryforward")  # engine has no separate opening input
-            continue
         if key in {"amt_credit_carryforward", "ca_amt_credit_carryforward"}:
             # An unreviewed CURRENT-year deferral amount cannot be omitted from
             # an aggregate closing balance. Preserve the read line as evidence.

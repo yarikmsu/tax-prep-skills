@@ -382,8 +382,9 @@ def test_confirm_and_rollover_preserve_individual_basis_zeroes_and_ca_payment(wo
     assert values["prior_year.ira_basis_by_taxpayer"] == {"primary": 9000}
     assert values["prior_year.ca_estimated_payments_applied"] == 200
     assert values["estimated_payments.ca_verified"] is False
-    # A read nonzero REIT/PTP loss has no separate engine input: do NOT drop it.
-    assert values["prior_year.import_unresolved"]["questions"] == ["reit_ptp_loss_carryforward"]
+    # The two Form 8995 losses open separate fields.
+    assert (values["prior_year.qbi_loss_carryforward"], values["prior_year.reit_ptp_loss_carryforward"]) == (3000, 500)
+    assert "prior_year.import_unresolved" not in values
     answers = (workspace / "answers.md").read_text(encoding="utf-8")
     assert review["seed_sha256"] in answers
     assert "9000" not in answers and "6789" not in answers

@@ -2031,9 +2031,6 @@ def _build_with_payment_workpaper(result: dict, tax_law: dict, ledger, filing_st
                                           or _claims_form_2555(profile or {})),
                    rate_lines=schedule_d_rate_lines(result, ledger, profile or {}))
     if _pfic_is_in_play(result):
-        if (business_tax or g("line_13a_qbi_deduction") or result.get("qbi_inputs")
-                or any(dict(r.key_boxes).get("qbi_dividends") for r in ledger if r.skipped is None)):
-            raise Blocked("Review Form 8995 separately with PFIC reclassifications")
         # The PFIC return keeps its line 15 by hand, so its reviewed worksheet
         # and the Tax Table rows line 16 needs are asked of that figure here,
         # before the out-of-scope waiver below.
@@ -2053,7 +2050,7 @@ def _build_with_payment_workpaper(result: dict, tax_law: dict, ledger, filing_st
     qbi = None
     for d in DERIVATIONS:
         if d.field == "line_14_total_deductions":
-            from agents.lib.tax_computations.federal.business_deductions import qbi as derive_qbi
+            from agents.lib.tax_computations.federal.business_deductions import qbi as derive_qbi, qbi_deduction_line
             short, long = _schedule_d_nets(result)
             gain = round(max(0, min(long, short + long)) + g("line_3a_qualified_dividends"), 2)
             try:
@@ -2062,10 +2059,10 @@ def _build_with_payment_workpaper(result: dict, tax_law: dict, ledger, filing_st
             except ValueError as exc:
                 raise Blocked(f"Form 8995 unresolved: {exc}") from exc
             if qbi is not None:
-                line = "line_39_qbi_deduction" if qbi["form"] == "8995-A" else "line_15_qbi_deduction"
-                working["line_13a_qbi_deduction"] = qbi[line]
+                year = _section(result, "meta").get("tax_year") or (profile or {}).get("tax_year")
+                working["line_13a_qbi_deduction"] = round(qbi[qbi_deduction_line(qbi, year)], 2) if qbi else 0.0
                 if qbi_output is not None:
-                    qbi_output.update(qbi)
+                    qbi_output["workpaper"] = qbi
         working[d.field] = round(d.compute(g, ctx), 2)
         if d.field == "line_25d_total_withholding" and payments is not None and config is not None:
             try:
@@ -2977,14 +2974,14 @@ def write(workspace: Path, result: dict, derived: "dict[str, float]", *, califor
     medicare_changes = schedule_c.medicare_differences(result, medicare)
     loss_update = _loss_update(result, derived)
     rate_changes = schedule_d_differences(result, schedule_d_lines)
-    qbi_changed = bool(qbi and result.get("form_8995_qbi") != qbi)
+    qbi_changed = qbi is not None and (result.get("form_8995_qbi") or {}) != qbi
     if (not qbi_changed and not differences(result, derived) and not california_differences(result, california or {})
             and not gov_changes and not other_changes and not withholding_changes
             and not rental_changes and not payment_changes and not business_changes
             and not medicare_changes and not rate_changes and not loss_update):
         return False
     updated = {**result, "form_1040": {**result["form_1040"], **derived}}
-    if qbi:
+    if qbi_changed:
         updated["form_8995_qbi"] = qbi
     if rate_changes:
         updated["schedule_d"] = {**(result.get("schedule_d") or {}),
@@ -3200,10 +3197,11 @@ def _main(argv: list) -> int:
             form = california.get("return_form", "540")
             print(f"Form {form} derived lines, Schedule P, FTB5805 and final settlement agree.")
             print(california[f"line_{123 if form == '540NR' else 113}_note"])
-        qbi: dict = {}
+        qbi_output: dict = {}
         derived, federal_2210 = _build_with_payment_workpaper(
-            result, tax_law, ledger, _filing_status(profile, result), profile, business_tax=business_tax, qbi_output=qbi)
-        if args.check and qbi and original_result.get("form_8995_qbi") != qbi:
+            result, tax_law, ledger, _filing_status(profile, result), profile, business_tax=business_tax, qbi_output=qbi_output)
+        qbi = qbi_output.get("workpaper")
+        if args.check and qbi is not None and (original_result.get("form_8995_qbi") or {}) != qbi:
             raise Blocked("Form 8995 workpaper is missing or disagrees with verified inputs")
         changes = differences(original_result, derived)
         rate_lines = schedule_d_printed_lines(result, ledger, profile)

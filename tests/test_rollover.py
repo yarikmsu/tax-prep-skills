@@ -513,6 +513,21 @@ def test_compute_diff_qbi_loss_carryforward():
     assert qbi[0].prior_value == 800  # abs(-800)
 
 
+@pytest.mark.parametrize("form", [
+    {"line_16_qbi_loss_carryforward": -800, "line_17_reit_ptp_loss_carryforward": -50},
+    {"line_18_qbi_loss_carryforward": -800, "line_19_reit_ptp_loss_carryforward": -50},
+    # A Form 8995-A worked by hand beside the template's own zero.
+    {"line_16_qbi_loss_carryforward": 0, "schedule_c_line_6_qbi_loss_carryforward": -800,
+     "line_40_reit_ptp_loss_carryforward": -50}])
+def test_both_form_8995_losses_roll_whatever_line_they_are_on(form):
+    prior = load_prior(FIXTURES / "prior_2024_clean", year=2024)
+    prior.result["form_8995_qbi"] = form
+    current = _load_current("current_2025_empty")
+    diff = compute_diff(prior, current, categories={"carryforwards"}, tax_law_new=current.tax_law)
+    found = {c.json_path: c.prior_value for c in diff["carryforwards"] if "8995" in c.reason}
+    assert found == {"prior_year.qbi_loss_carryforward": 800, "prior_year.reit_ptp_loss_carryforward": 50}
+
+
 def _ftc_carryforwards(prior):
     current = _load_current("current_2025_empty")
     diff = compute_diff(prior, current, categories={"carryforwards"}, tax_law_new=current.tax_law)

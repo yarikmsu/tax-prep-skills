@@ -1044,16 +1044,25 @@ persona SALT usually exceeds the OBBBA cap by itself):
   and line 13c stays $0.
 
 **QBI Deduction (Form 8995):**
-For the checked TY2025 path, enter `qbi_inputs.reviewed` and
+For TY2025 and TY2026, enter `qbi_inputs.reviewed` and
 `ordinary_trades_only` after reviewing eligibility. Key `trades` by
 Schedule C activity ID. Each record supplies `person`, `qualified` and
 `half_se_tax` assigned to the activity. For a single trade over the
 threshold include `w2_wages`, `ubia` and `is_sstb`. Use an empty map
-for a REIT-only return. Confirm `no_qualified_business` only when no
-trade qualifies and no deduction or carryover applies. The builder writes
-`form_8995_qbi` and Form 1040 line 13a, then checks both. Never type
-either output. Separate review is required for other years, multi-trade
-8995-A netting, mixed eligibility, qualified tips and K-1 income.
+for a REIT-only return. Confirm `no_qualified_business` when no trade
+qualifies; REIT dividends still count. The builder writes `form_8995_qbi`
+(TY2026 with that draft form's line numbers) and Form 1040 line 13a, then
+checks both. Never type either output. REIT dividends need
+`prior_year.reit_ptp_loss_carryforward`, 0 for none. With a rental or a K-1
+that carries no QBI, set `other_income_qualified: false`.
+
+The builder names what it does not compute: QBI from a rental or a K-1,
+several trades above the threshold, a loss with a specified service trade
+above it, self-employed tips, Form 2555, a Form 4361 exemption and other
+years. There, work Form 8995 or 8995-A by hand, record it in `form_8995_qbi`
+under its own line names (`form: "8995-A"` for that form), and confirm
+`qbi_inputs.separate_form_reviewed`. The builder takes line 13a from it and
+checks it only against the income limitation.
 
 The calculation uses `compute_qbi_deduction()` from `agents/lib/tax_computations/`.
 - QBI = Schedule C net income (can be negative → loss carryforward). **Exclude

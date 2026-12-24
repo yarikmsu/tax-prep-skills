@@ -188,8 +188,8 @@ retained with the seed.
 
 Form 8801's unused credit and FTB 3510's unused credit do NOT include new
 current-year deferral AMT. Reconcile Form 6251/Schedule P separately before
-approving an aggregate opening credit. Nonzero REIT/PTP loss is separate from
-business QBI loss and has no automatic opening input here: it stays blocked.
+approving an aggregate opening credit. REIT/PTP loss is separate from
+business QBI loss: it opens `prior_year.reit_ptp_loss_carryforward`.
 
 Foreign tax credit categories and vintages roll as
 `prior_year.imported_ftc_baskets`, and California credit codes as
