@@ -804,7 +804,8 @@ def _void_pair(**changes):
     return [original, void]
 
 
-@pytest.mark.parametrize("title", ["Form 1095-A", "Health Insurance Marketplace Statement", "Form 1095"])
+@pytest.mark.parametrize("title", ["Form 1095-A", "Health Insurance Marketplace Statement", "Form 1095",
+                                   "Form1095-A", "Form1095A", "1095A2025"])
 def test_every_marketplace_title_takes_a_policy_number_with_letters(title):
     record = dict(_1095a(3600.00, "own", "documents/own.pdf"), form_type=title,
                   source_form={"tax_year": 2025, "series_id": "policy-a", "account_last4": "12AB"})

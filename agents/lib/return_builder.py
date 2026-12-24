@@ -1449,9 +1449,10 @@ def _check_schedule_d_parts(result: dict) -> None:
         carryover = sum(abs(_maybe_num(value) or 0.0) for key, value in schedule[part].items()
                         if key.endswith("prior_year_carryover"))
         # Off by the carryover itself, or by twice it: left out, or its sign turned.
-        # Under 2, whole-dollar rounding (up to 1) reads the same. Any other difference in a net but 0 may be another form's or a K-1's
-        # amount that intake did not record on its own line.
-        if net and carryover >= 2 and min(abs(net - total - times * carryover) for times in (1, 2)) < 1:
+        # Whole-dollar rounding moves a net by up to 1, so one left out counts
+        # from 2. Any other difference in a net but 0 may be another form's or a
+        # K-1's amount that intake did not record on its own line.
+        if net and any(times * carryover >= 2 and abs(net - total - times * carryover) < 1 for times in (1, 2)):
             raise Blocked(
                 f"schedule_d.{part}.{line} is {net:,.2f}, and that part's own lines come to {total:,.2f} with the "
                 f"prior-year carryover of {carryover:,.2f} subtracted. Take the carryover off that net, or record what else is in it {_other_lines(part)}.")

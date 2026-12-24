@@ -3423,6 +3423,21 @@ def test_a_carryover_of_a_dollar_is_not_read_as_left_out(tmp_path, capsys):
     assert RB._main(["--workspace", str(ws)]) == 0, capsys.readouterr().err
 
 
+@pytest.mark.parametrize("carryover, net", [(-1.90, 10001.90), (-1.00, 10001.00)])
+def test_a_small_carryover_added_to_its_net_still_refuses(tmp_path, capsys, carryover, net):
+    # 10,000 less 1.90 is 9,998.10. Added, the net is 3.80 too high: more than
+    # whole-dollar rounding moves it.
+    ws = _loss_ws(tmp_path, net, (0, net))
+    schedule = _template_schedule_d()
+    schedule["part_i_short_term"]["line_7_net_short_term"] = 0
+    long = schedule["part_ii_long_term"]
+    long["line_8a_1099b_box_d"].update(proceeds=12000, cost=2000, gain=10000)
+    long.update(line_14_prior_year_carryover=carryover, line_15_net_long_term=net)
+    _edit_schedule_d(ws, **schedule)
+    assert RB._main(["--workspace", str(ws)]) == 2
+    assert "Take the carryover off that net" in capsys.readouterr().err
+
+
 def test_the_builder_names_the_schedule_d_lines_it_writes(tmp_path, capsys):
     ws = _loss_ws(tmp_path, -3000, (-2000, -7000))
     assert RB._main(["--workspace", str(ws)]) == 0

@@ -758,9 +758,9 @@ def compute_se_tax(
                 f"ss_wage_base must be a numeric value, got {type(ss_wage_base).__name__}. "
                 "Check tax_law JSON federal.social_security.wage_base."
             ) from e
-        if ss_wage_base is None or ss_wage_base <= 0:
+        if ss_wage_base is None or not math.isfinite(ss_wage_base) or ss_wage_base <= 0:
             raise ValueError(
-                f"ss_wage_base must be positive (got {ss_wage_base!r}). "
+                f"ss_wage_base must be positive and finite (got {ss_wage_base!r}). "
                 "Check tax_law JSON federal.social_security.wage_base."
             )
     if w2_ss_wages is None:
@@ -933,8 +933,9 @@ def compute_niit(
         rate_n = _coerce_numeric(rate, default=None)
     except TypeError:
         raise ValueError("compute_niit arguments must be numeric, got bool")
-    if None in (magi_n, nii_n, thr_n, rate_n):
-        raise ValueError("compute_niit arguments must be numeric")
+    if None in (magi_n, nii_n, thr_n, rate_n) or not all(
+            math.isfinite(value) for value in (magi_n, nii_n, thr_n, rate_n)):
+        raise ValueError("compute_niit arguments must be numeric and finite")
     if nii_n <= 0:
         return 0.0
     excess = max(0.0, magi_n - thr_n)
@@ -1019,6 +1020,8 @@ def compute_form_8606(
             raise ValueError(f"Form 8606 input {name!r} must be numeric, got bool.") from e
         if num is None:
             raise ValueError(f"Form 8606 input {name!r} is not numeric: {value!r}")
+        if not math.isfinite(num):
+            raise ValueError(f"Form 8606 input {name!r} must be finite.")
         if num < 0:
             raise ValueError(f"Form 8606 input {name!r} cannot be negative (got {num}).")
         coerced[name] = num
@@ -3829,6 +3832,8 @@ def compute_scenario(
             raise ValueError(f"scenario input {key!r} must be numeric, got bool")
         if b is None or d is None:
             raise ValueError(f"scenario input {key!r} is not numeric")
+        if not math.isfinite(b + d):
+            raise ValueError(f"scenario input {key!r} must be finite")
         return b + d
 
     wages = merged("wages")

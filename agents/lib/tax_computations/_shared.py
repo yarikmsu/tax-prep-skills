@@ -195,7 +195,9 @@ def _coerce_numeric(value, default=None):
     the failure explicitly. Pass default=0 only for non-financial display fields.
 
     Rejects bool (isinstance(True, int) is True in Python, but booleans
-    are never valid financial amounts — always a data error).
+    are never valid financial amounts — always a data error). An amount that is
+    not finite comes back as it is, for the caller to refuse by name: infinity
+    passes a "< 0" check.
     """
     if isinstance(value, bool):
         raise TypeError(f"Expected numeric value, got bool: {value}")

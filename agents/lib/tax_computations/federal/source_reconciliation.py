@@ -127,8 +127,10 @@ def _marketplace_title(title: str) -> bool:
 
 
 def _account_shape(form_type: str) -> str:
-    """A Marketplace policy number may end in letters; no other account here does."""
-    return r"[0-9A-Z]{4}" if _marketplace_title(form_type) else r"[0-9]{4}"
+    """A Marketplace policy number may end in letters; no other account here does.
+    "Form1095-A" and "1095A2025" are joined words, which the title check splits on."""
+    joined = "1095A" in "".join(_form_words(form_type))
+    return r"[0-9A-Z]{4}" if joined or _marketplace_title(form_type) else r"[0-9]{4}"
 
 
 def validate_form(value: object, skipped: bool, form_type: str) -> dict:

@@ -3193,13 +3193,18 @@ def _record_fbar(workspace: Path, year: int, required: "bool | None" = None, *, 
     if not path.exists():
         return False
     result = json.loads(path.read_text(encoding="utf-8"))
-    if (result.get("meta") or {}).get("tax_year") not in (None, year):
+    labelled, profile = (result.get("meta") or {}).get("tax_year"), workspace / "taxpayer_profile.json"
+    if labelled is None and profile.is_file():
+        labelled = json.loads(profile.read_text(encoding="utf-8")).get("tax_year")
+    if labelled not in (None, year):
         raise ValueError
     for name in ("fbar_fincen_114", "interest_detail"):
         if not isinstance(result.get(name), dict):
             result[name] = {}
-    # The checklist reads the verdict only beside a return of its own year.
-    result["meta"] = {**(result.get("meta") or {}), "tax_year": year}
+    if required is not None:
+        # The checklist reads a verdict only beside a return of its own year. A
+        # run that decided nothing may have been given the wrong one.
+        result["meta"] = {**(result.get("meta") or {}), "tax_year": year}
     result["fbar_fincen_114"].update(
         required="pending" if required is None else required, computed_tax_year=None if required is None else year)
     result["interest_detail"]["fbar_required"] = required
