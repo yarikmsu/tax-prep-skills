@@ -1521,7 +1521,7 @@ def test_builder_schedule_c_counted_once(tmp_path, net):
     ws = _schedule_c_workspace(tmp_path, net=net)
     path = ws / "result.json"
     result = json.loads(path.read_text(encoding="utf-8"))
-    result["schedule_se"]["inputs"]["remaining_adjustments"] = 0
+    result["schedule_se"]["inputs"].update(remaining_adjustments=0, retirement=None)
     path.write_text(json.dumps(result), encoding="utf-8")
     assert RB._main(["--workspace", str(ws)]) == 0
     built = json.loads(path.read_text(encoding="utf-8"))
