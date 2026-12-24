@@ -32,6 +32,171 @@ def has_business_activity(section: dict) -> bool:
         "line_31_net", "line_31_net_profit", "line_31_net_loss", "se_tax", "activities"))
 
 
+# Use category names across years. A reviewed allowable amount already reflects
+# any deduction limits, never a guessed rate applied to the raw payment.
+_EXPENSES = frozenset("""
+advertising vehicle commissions contract_labor depletion benefits insurance
+mortgage_interest other_interest professional office pension equipment_rent
+property_rent repairs supplies taxes travel meals utilities wages other
+""".split())
+
+
+def _reviewed_amount(item, sources, used, owner, activity, kind):
+    from decimal import Decimal, ROUND_HALF_UP
+    from .source_reconciliation import _cents, _opaque_id, row_activity
+
+    if not isinstance(item, dict) or item.get("reviewed") is not True:
+        raise ValueError("Schedule C expenses and separate worksheets require review")
+    record = sources.get(item.get("doc_id"))
+    reference = item.get("reference")
+    recorded = (record.business_costs or {}).get(reference) if record and _opaque_id(reference) else None
+    if (not record or not record.source_sha256 or record.source_sha256 != item.get("sha256")
+            or record.person != owner or not isinstance(recorded, dict) or row_activity(record, recorded) != activity):
+        raise ValueError("Schedule C expense needs current evidence for this owner and activity")
+    key = (record.source_sha256, reference)
+    if key in used:
+        raise ValueError("Schedule C expense or worksheet counted twice")
+    used.add(key)
+    allowed = _cents(item.get("allowed"))
+    if recorded.get("category") != (kind if kind != "expense" else item.get("category")):
+        raise ValueError("Schedule C evidence must identify the expense category and source row")
+    if kind in {"home_office", "depreciation"}:
+        if allowed != _cents(recorded.get("amount")):
+            raise ValueError("Schedule C worksheet allowance differs from its source")
+        if item.get("worksheet") != kind:
+            raise ValueError("Schedule C requires separate home-office and depreciation worksheets")
+        return allowed
+    if item.get("category") not in _EXPENSES:
+        raise ValueError("Schedule C expense category is missing or unsupported")
+    paid = _cents(item.get("paid"))
+    if paid != _cents(recorded.get("amount")):
+        raise ValueError("Schedule C payment differs from its ledger evidence")
+    share = _amount(item.get("business_use"), "Schedule C business use")
+    if allowed != _cents(recorded.get("allowed")) or share != _amount(
+            recorded.get("business_use"), "reviewed Schedule C business use"):
+        raise ValueError("Schedule C share or allowance differs from its source review")
+    if not 0 <= share <= 1 or allowed > (Decimal(paid) * Decimal(str(share))).quantize(
+            Decimal(1), rounding=ROUND_HALF_UP):
+        raise ValueError("Schedule C deduction exceeds the reviewed business-use share")
+    return allowed
+
+
+# What each page of a return with several trades prints beside its amounts.
+_TRADE_IDENTITY = ("business", "naics_code", "accounting_method")
+
+
+def _unledgered_receipts(section, rows):
+    """Refuse a typed line 1 above the ledger's: a rebuild would drop that income.
+
+    The builder's own earlier line 1 is not typed, and follows a corrected source."""
+    from .source_reconciliation import _cents
+
+    own = 0
+    above = False
+    for before, row in rows:
+        recorded = _cents(before.get("line_1_gross_receipts") or 0)
+        own += recorded
+        above |= "expense_categories" not in before and recorded > _cents(row["line_1_gross_receipts"])
+    typed = _cents(section.get("line_1_gross_receipts") or 0)
+    if above or (typed != own and typed > sum(_cents(row["line_1_gross_receipts"]) for _, row in rows)):
+        raise ValueError("Schedule C line 1 is above the ledger's receipts. Ledger a receipts book that holds every "
+                         "payment, cash included, then run the builder again")
+
+
+def activity_workpaper(section: dict, ledger: Iterable, year: int) -> dict:
+    """Rebuild per-trade Schedule C lines from ledger receipts and reviewed expenses."""
+    from collections import Counter
+    from .source_reconciliation import BOOK_GROSS, BUSINESS_GROSS, _cents, _opaque_id, row_activity
+
+    if type(year) is not int:
+        raise ValueError("Schedule C requires a covered tax year")
+    activities = section.get("activities")
+    if not isinstance(activities, list) or not activities:
+        raise ValueError("Schedule C needs reviewed activities")
+    sources = {r.doc_id: r for r in ledger if r.skipped is None}
+    books = any(r.business_receipts for r in sources.values())
+    receipts: Counter = Counter()
+    for record in sources.values():
+        boxes = dict(record.key_boxes)
+        if record.business_activity_id is None and record.business_costs is None and not {BOOK_GROSS, BUSINESS_GROSS}.intersection(boxes):
+            continue
+        # With books, a form that paid two trades names neither: its book rows do.
+        amounts = [(row_activity(record, row), _cents(row["amount"])) for row in record.business_receipts or []]
+        amounts += [(row_activity(record, cost), 0) for cost in (record.business_costs or {}).values()]
+        if not amounts and not (books and record.business_activity_id is None):
+            amounts = [(record.business_activity_id, 0 if books else _cents(boxes.get(BUSINESS_GROSS, 0)))]
+        if (not record.source_sha256 or not all(_opaque_id(activity) for activity, _ in amounts)
+                or (record.source_form or {}).get("tax_year") != year):
+            raise ValueError("Schedule C sources require a current digest, covered year and activity reference")
+        for trade, cents in amounts:
+            receipts[record.person, trade] += cents
+
+    used: set[tuple] = set()
+    rows: list[dict] = []
+    others: list[dict] = []
+    totals: Counter = Counter()
+    for activity in activities:
+        if not isinstance(activity, dict):
+            raise ValueError("Schedule C requires an activity object")
+        owner, trade = activity.get("person"), activity.get("activity_id")
+        if len(activities) > 1 and not all(activity.get(field) for field in _TRADE_IDENTITY):
+            raise ValueError("With several trades, record each activity's own " + ", ".join(_TRADE_IDENTITY)
+                             + ", ein and started_this_year")
+        review = activity.get("expense_review")
+        if (not isinstance(review, dict) or review.get("reviewed") is not True
+                or review.get("qualified_joint_venture") is not False or review.get("participants") != [owner]):
+            raise ValueError("Review Schedule C participation. Joint ventures and shared activities need separate review")
+        if (owner, trade) not in receipts:
+            raise ValueError("Schedule C activity needs its own source records")
+        gross = receipts.pop((owner, trade))
+        categories: Counter = Counter()
+        detail: list[dict] = []
+        expenses = review.get("expenses")
+        if not isinstance(expenses, list):
+            raise ValueError("Confirm Schedule C expense categories, including an empty list")
+        for item in expenses:
+            amount = _reviewed_amount(item, sources, used, owner, trade, "expense")
+            categories[item["category"]] += amount
+            if item["category"] == "other" and amount:
+                cost = sources[item["doc_id"]].business_costs[item["reference"]]
+                detail.append({"description": cost.get("description") or item["reference"], "amount": amount / 100})
+        worksheets = {}
+        for name in ("depreciation", "home_office"):
+            if name not in review:
+                raise ValueError("Confirm both Schedule C worksheets, using null when inapplicable")
+            sheet = review[name]
+            worksheets[name] = 0 if sheet is None else _reviewed_amount(sheet, sources, used, owner, trade, name)
+        categories["depreciation"] = worksheets["depreciation"]
+        returns, goods, other = (_cents(review.get(field)) for field in ("returns", "cost_of_goods", "other_income"))
+        income = gross - returns - goods + other
+        expenses_total = sum(categories.values())
+        profit = income - expenses_total
+        home = worksheets["home_office"]
+        # Form 8829 line 14 (casualty losses, mortgage interest and real estate
+        # taxes) is allowed without profit; lines 27 and 33 only up to it.
+        sheet = review["home_office"]
+        without_profit = _cents((sources[sheet["doc_id"]].business_costs[sheet["reference"]]
+                                 if sheet else {}).get("form_8829_line_14", 0))
+        if home > max(profit, without_profit):
+            raise ValueError("Review the Schedule C home-office income limit. For actual expenses record "
+                             "form_8829_line_14 with the worksheet; the simplified method has none")
+        lines = dict(line_1_gross_receipts=gross, line_2_returns_allowances=returns,
+                     line_4_cost_of_goods_sold=goods, line_6_other_income=other, line_7_gross_income=income,
+                     line_27a_other_expenses=categories["other"], line_28_total_expenses=expenses_total,
+                     line_29_tentative_profit=profit,
+                     line_30_home_office=home, line_31_net=profit - home)
+        totals.update(lines)
+        others += detail
+        rows.append({**activity, **{key: value / 100 for key, value in lines.items()}, "other_expenses_detail": detail,
+                     "expense_categories": {key: value / 100 for key, value in categories.items()}})
+    if any((r.source_sha256, ref) not in used for r in sources.values() for ref in (r.business_costs or {})):
+        raise ValueError("Review every recorded Schedule C cost, including disallowed expenses")
+    if receipts:
+        raise ValueError("Unassigned Schedule C source. Review its owner and activity")
+    _unledgered_receipts(section, list(zip(activities, rows)))
+    return {**section, "activities": rows, "other_expenses_detail": others, **{key: value / 100 for key, value in totals.items()}}
+
+
 def schedule_c_net(result: dict, profile: dict) -> float | None:
     """The Schedule 1 line 3 input, or None when Schedule C is inapplicable."""
     if not isinstance(result.get("form_1040"), dict):

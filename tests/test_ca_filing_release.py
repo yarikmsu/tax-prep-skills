@@ -437,6 +437,25 @@ def test_unallocated_joint_extension_payment_blocks_non_joint_release(workspace)
     _assert_refused(workspace, "the tie_out gate recorded")
 
 
+def test_duplicate_expense_cannot_release_after_refresh(workspace):
+    release.add_overlapping_business(workspace)
+    release.compute(workspace)
+    path = workspace / "result.json"
+    result = release.read_json(path)
+    trade = result["schedule_c"]["activities"][0]
+    assert trade["line_28_total_expenses"] == trade["expense_categories"]["supplies"] == 2000
+    costs = trade["expense_review"]["expenses"]
+    costs.append(costs[0].copy())
+    release.write_json(path, result)
+    assert "counted twice" in release.run(workspace, "return_builder", expected=2)
+    release.record_deduction(workspace)
+    assert "counted twice" in release.run(workspace, "tie_out", "--json", expected=2)
+    _assert_refused(workspace, "the tie_out gate recorded")
+    release.compute(workspace)
+    _assert_ready(workspace, ("form_1040", "schedule_1_other_income", "schedule_se", "schedule_c",
+                              "schedule_d", "schedule_se.by_owner.primary", "form_8995_qbi", "california_540"))
+
+
 def test_overlapping_business_receipts_release(workspace):
     release.add_overlapping_business(workspace)
     release.compute(workspace)

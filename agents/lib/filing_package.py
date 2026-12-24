@@ -408,6 +408,11 @@ def assembly_order(result: dict, *, tax_law: dict | None = None) -> list:
             section = result.get(key) or {}
             # The workpaper also records a simplified election, a deduction or
             # tax not claimed; only a Form 1116 year attaches the form.
+            if key == "schedule_c" and len(section.get("activities") or []) > 1:
+                for index, trade in enumerate(section["activities"]):
+                    federal.append({"key": f"schedule_c.activities.{index}",
+                                    "title": f"{title} — trade {index + 1} ({trade.get('person')})", "sequence": seq})
+                continue
             if key == "form_8995_qbi" and section.get("form") == "8995-A":
                 title, seq = "Form 8995-A (QBI Deduction)", "55A"
             if key == "form_1116_ftc" and section.get("method") != "form_1116":
@@ -523,6 +528,12 @@ def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[lis
             "to Form 1040. Do NOT attach Form 1095-A: keep each one, and any CORRECTED one, with the "
             "return records. Line 25 is the total of their column C (line 33C).")
 
+    for index, activity in enumerate((result.get("schedule_c") or {}).get("activities") or [], 1):
+        review = activity.get("expense_review") or {}
+        if review.get("depreciation"):
+            lines.append(f"Schedule C trade {index} — transfer the depreciation worksheet and attach Form 4562 when required.")
+        if review.get("home_office"):
+            lines.append(f"Schedule C trade {index} — retain the simplified worksheet or attach Form 8829 for actual expenses.")
     if _section_present(result, "form_8949"):
         lines.append(
             "Form 8949: two separate exceptions — Box A/D covered lots "

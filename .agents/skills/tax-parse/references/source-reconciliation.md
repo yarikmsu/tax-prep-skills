@@ -124,7 +124,32 @@ record `input.business_receipt_overlap` with `--outcome reviewed`.
 Bind `parse_ledger.json` and every named evidence file with repeatable
 `--input` arguments. Refresh the review when the receipts or evidence change.
 
-For the supported single Schedule C, use the verified book total for line 1.
+Identify the owner and assign an opaque `business_activity_id` to each active
+business source, including forms, books and worksheets. Require the source
+digest and `source_form.tax_year`. Each payment must belong to the same
+person and trade as every reporter. When using books, include all the
+return's business receipts in the books, separated by trade. Otherwise
+each active reported business amount counts once. Include cash sales
+through the books: line 1 above the ledger's receipts is refused.
+
+One document can serve two trades of one owner, such as a Form 1099-K for a
+shared payment account. Give each of its book rows and `business_costs`
+entries its own `activity_id`, and leave `business_activity_id` off the form
+and off the shared book. Payment ids need to be unique in one trade only.
+
+Record `business_costs` as an object keyed by stable, unique source row
+references. For a standalone cost document use form type `Schedule C expenses`
+and empty `key_boxes`. For an expense record the category, gross `amount`,
+reviewed `business_use` fraction and `allowed` after limits. Record disallowed
+amounts with zero allowed; a wholly personal cost has `business_use` 0. Give
+an `other` cost a `description`, which the form lists. For a separate
+`home_office` or `depreciation` worksheet its category names the worksheet and
+`amount` is its reviewed allowance. For actual home expenses add
+`form_8829_line_14`: that part is allowed without a profit. Use the same reference once only, even if supported by several
+documents. Resolve duplicate copies before ledgering. Obtain the review
+from the taxpayer and document it in answers.md before computing.
+
+Use the verified book total for each trade's line 1.
 Tie-out checks each form's full reported amount against the linked rows and
 the unique payments against line 1. The filing disclosure includes the count
 and total of overlapping receipts counted once.

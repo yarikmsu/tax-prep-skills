@@ -67,7 +67,7 @@ LEDGER_FIELDS = frozenset({
     "w2_box_status",
     "source_sha256",
     "source_form",
-    "business_receipts",
+    "business_receipts", "business_activity_id", "business_costs",
 })
 RECORD_ONLY_FIELDS = frozenset({
     # The boxes AS READ, label by label, before any category judgement. This is

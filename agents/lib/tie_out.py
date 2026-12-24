@@ -328,7 +328,8 @@ CATEGORY_TARGETS = {
 }
 
 # Categories where the return may legitimately report MORE than the ledger
-# (cash receipts without a 1099); only ledger > result fails (under-report).
+# (receipts a business book holds beyond the forms); only ledger > result fails
+# (under-report). Schedule C line 1 itself comes from the ledger alone.
 _AT_LEAST_CATEGORIES = {"self_employment_gross", ADVANCE_PTC}
 
 # AA59: categories the ledger records only so the gate can refuse them, each an
@@ -650,6 +651,8 @@ class LedgerRecord:
     government_benefits: "dict | None" = None
     misc_income: "dict | None" = None
     w2g_income: "dict | None" = None
+    business_activity_id: str | None = None
+    business_costs: dict | None = None
     rental_source: "dict | None" = None
     w2_box_status: "dict[str, str] | None" = None
     source_sha256: "str | None" = None
@@ -1004,7 +1007,17 @@ def load_ledger(raw: dict) -> "list[LedgerRecord]":
                                    skipped is None and _is_w2(form_type, boxes), where)
         if _is_w2c(form_type) and "blank" in w2_status.values():
             raise TieOutError(f"{where}: reconcile Form W-2c blanks with the original W-2")
-        if skipped is None and not boxes and not w2_status:
+        costs = rec.get("business_costs")
+        activity_id = rec.get("business_activity_id")
+        if activity_id is not None and not source_reconciliation._opaque_id(activity_id):
+            raise TieOutError(f"{where}: invalid Schedule C activity reference")
+        if costs is not None and (not isinstance(costs, dict) or not costs or skipped is not None
+                                  or not all(isinstance(cost, dict) and source_reconciliation._opaque_id(
+                                      cost.get("activity_id") or activity_id) for cost in costs.values())
+                                  or not source_sha256 or rec.get("person") not in ("primary", "spouse")):
+            raise TieOutError(f"{where}: Schedule C costs need an active source, owner and activity")
+        expense_only = form_type == "Schedule C expenses" and costs is not None
+        if skipped is None and not boxes and not w2_status and not expense_only:
             raise TieOutError(
                 f"{where} ({redact(doc_id)}): a non-skipped record must carry "
                 "key_boxes — "
@@ -1126,6 +1139,7 @@ def load_ledger(raw: dict) -> "list[LedgerRecord]":
             foreign=foreign, second_read=second_read, retirement_kind=retirement_kind,
             other_state_withholding_by_state=other_states,
             other_local_withholding_by_locality=other_localities, ca_investments=ca_investments,
+            business_activity_id=rec.get("business_activity_id"), business_costs=rec.get("business_costs"),
             government_benefits=government_benefits, misc_income=misc_income, w2g_income=w2g_income,
             rental_source=rental_source, w2_box_status=w2_status, source_sha256=source_sha256,
             source_form=source_form, business_receipts=business_receipts))
@@ -3805,6 +3819,11 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
     try:
         business_tax, medicare = schedule_c.business_tax_workpapers(
             result, profile or {}, ledger, tax_law or {}, require_other_taxes=True)
+        if business_tax is None and any(r.business_costs for r in ledger):
+            missing_targets.append("Review Schedule C costs and include the corresponding trade")
+        if business_tax is not None:
+            if schedule_c.activity_workpaper(result["schedule_c"], ledger, year) != result["schedule_c"]:
+                missing_targets.append("Rebuild Schedule C from each activity's receipts and reviewed expenses")
         missing_targets.extend(schedule_c.flow_differences(result, business_tax))
         missing_targets.extend(schedule_c.medicare_differences(result, medicare))
     except (ValueError, TypeError, OverflowError) as exc:

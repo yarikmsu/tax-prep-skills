@@ -228,3 +228,21 @@ def test_line_4b_schedule_1a_row():
     assert (by_line["1"]["corrected"] - by_line["2"]["corrected"]
             - by_line["4a"]["corrected"] - by_line["4b"]["corrected"]
             == by_line["5"]["corrected"])
+
+
+def test_a_changed_business_cost_is_named():
+    from agents.lib.amend import ledger_changes
+
+    def ledger(trade="a", **costs):
+        return {"records": [{"file": "documents/books.csv", "payer": "Books", "key_boxes": {"self_employment_book_gross": 9000},
+                             "business_activity_id": trade, "business_costs": costs}]}
+
+    supplies = {"category": "supplies", "amount": 2000, "allowed": 2000, "business_use": 1}
+    assert "No parse-ledger differences" in ledger_changes(ledger(s=supplies), ledger(s=supplies))[0]
+    changed = ledger_changes(ledger(s=supplies), ledger(s={**supplies, "amount": 5000, "allowed": 5000}, new=supplies))
+    assert changed == [
+        "CHANGED documents/books.csv (Books) business cost new: allowed absent → 2000, amount absent → 2000, "
+        "business_use absent → 1, category absent → supplies.",
+        "CHANGED documents/books.csv (Books) business cost s: allowed 2000 → 5000, amount 2000 → 5000."]
+    assert ledger_changes(ledger(s=supplies), ledger("b", s=supplies)) == [
+        "CHANGED documents/books.csv (Books) trade: id a → b."]
