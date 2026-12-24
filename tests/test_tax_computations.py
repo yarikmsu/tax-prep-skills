@@ -9,6 +9,7 @@ from tests.ny_fixtures import _NYC_2025_SCHEDULES, _NY_2025_MCTMT, _NY_2025_HOUS
 
 import ast
 import json
+import math
 import pytest
 import sys
 import os
@@ -1899,6 +1900,12 @@ class TestCoerceNumeric:
     def test_unparseable_returns_default(self):
         assert _coerce_numeric("abc") is None
         assert _coerce_numeric("abc", default=0) == 0
+
+    def test_an_integer_no_float_holds_reads_as_a_non_finite_amount(self):
+        # `json.loads` reads it, and float() raised OverflowError through every
+        # planner that catches a bad amount. As a string it was already inf.
+        assert _coerce_numeric(10 ** 400) == math.inf == _coerce_numeric("1" + "0" * 400)
+        assert _coerce_numeric(-10 ** 400) == -math.inf
 
     def test_none_returns_default(self):
         assert _coerce_numeric(None) is None

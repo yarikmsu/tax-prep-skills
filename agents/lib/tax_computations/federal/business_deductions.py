@@ -46,8 +46,11 @@ def retirement(inputs, activities, calculated, ledger, law, year, owners):
     # total above zero always says how much of it is unrelated.
     residual = money(review.get("other_adjustments", None if inputs["remaining_adjustments"] or plans else 0),
                      "adjustments excluding lines 15 and 16")
-    if not plans and not sources and residual == inputs["remaining_adjustments"]:
-        return {}
+    if not plans and not sources:
+        if residual == inputs["remaining_adjustments"]:
+            return {}
+        raise ValueError("With no retirement plan, retirement.other_adjustments must equal remaining_adjustments, "
+                         "the Schedule 1 adjustments without line 15. Correct it, or record the plan")
     from agents.lib.tie_out import _is_w2
     for row in ledger:
         if row.skipped is None and _is_w2(row.form_type, dict(row.key_boxes)) and row.doc_id not in payroll:

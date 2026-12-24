@@ -3410,6 +3410,35 @@ def test_a_net_that_leaves_out_its_carryover_refuses(tmp_path, capsys, carryover
     assert code == 0 or "Take the carryover off that net" in capsys.readouterr().err
 
 
+def test_a_carryover_of_a_dollar_is_not_read_as_left_out(tmp_path, capsys):
+    # 9,999.60 less 1.20 is 9,998.40. Each line in whole dollars, 10,000 less 1,
+    # is 9,999: rounding, not a carryover left out of the net.
+    ws = _loss_ws(tmp_path, 9999, (0, 9999))
+    schedule = _template_schedule_d()
+    schedule["part_i_short_term"]["line_7_net_short_term"] = 0
+    long = schedule["part_ii_long_term"]
+    long["line_8a_1099b_box_d"].update(proceeds=11999.60, cost=2000, gain=9999.60)
+    long.update(line_14_prior_year_carryover=-1.20, line_15_net_long_term=9999)
+    _edit_schedule_d(ws, **schedule)
+    assert RB._main(["--workspace", str(ws)]) == 0, capsys.readouterr().err
+
+
+def test_the_builder_names_the_schedule_d_lines_it_writes(tmp_path, capsys):
+    ws = _loss_ws(tmp_path, -3000, (-2000, -7000))
+    assert RB._main(["--workspace", str(ws)]) == 0
+    assert ("Rewrote Schedule D: line_16_combined, line_21_loss, loss_carryforward_to_next_year."
+            in capsys.readouterr().out)
+    path = ws / "result.json"
+    result = json.loads(path.read_text())
+    result["schedule_d"]["line_21_loss"] = -2999
+    path.write_text(json.dumps(result))
+    assert RB._main(["--workspace", str(ws)]) == 0
+    out = capsys.readouterr().out
+    assert "Rewrote Schedule D: line_21_loss." in out and "Rewrote 0" not in out
+    assert RB._main(["--workspace", str(ws)]) == 0
+    assert "Rewrote" not in capsys.readouterr().out
+
+
 def test_a_section_1291_gain_leaves_its_row_by_an_adjustment(tmp_path, capsys):
     # The 9,000 is taxed on Form 8621: a typed 0 gain is the template's own.
     ws = _loss_ws(tmp_path, 0, (0, 0))

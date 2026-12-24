@@ -804,6 +804,16 @@ def _void_pair(**changes):
     return [original, void]
 
 
+@pytest.mark.parametrize("title", ["Form 1095-A", "Health Insurance Marketplace Statement", "Form 1095"])
+def test_every_marketplace_title_takes_a_policy_number_with_letters(title):
+    record = dict(_1095a(3600.00, "own", "documents/own.pdf"), form_type=title,
+                  source_form={"tax_year": 2025, "series_id": "policy-a", "account_last4": "12AB"})
+    assert not _tie([record], NET_CREDIT).failed
+    # An employer's coverage form is not a Marketplace policy.
+    with pytest.raises(T.TieOutError, match="only four account digits"):
+        _tie([{**record, "form_type": "Form 1095-C"}], NET_CREDIT)
+
+
 @pytest.mark.parametrize("reason", ["VOID: sent in error", "  void  ", "Void"])
 def test_a_void_form_and_the_form_it_voids_may_both_be_skipped(reason):
     """p13 void_pair: "Do not use the information on the Form 1095-A with the

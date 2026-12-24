@@ -785,7 +785,7 @@ it does a W-2 with RRTA amounts and no Tier 1 tax recorded. The total claim
 must also cover any exact credit supported by the other spouse's W-2s.
 A scanned W-2 can misread both Box b and Box c, so one employer reads as two.
 For each employee with a positive Social Security credit or railroad bound,
-re-read the EIN in Box b, the employer name in Box c, and the RRTA
+re-read the EIN in Box b, the employer name in Box c, the employee in Box e, and the RRTA
 compensation and Tier 1 tax where reported on every original W-2 the tie-out
 names. This includes a W-2 whose RRTA compensation supports its employer's cap
 even when it reports no Tier 1 tax. Correct any errors in the source records,

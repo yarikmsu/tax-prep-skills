@@ -200,7 +200,10 @@ def _coerce_numeric(value, default=None):
     if isinstance(value, bool):
         raise TypeError(f"Expected numeric value, got bool: {value}")
     if isinstance(value, (int, float)):
-        return float(value)
+        try:
+            return float(value)
+        except OverflowError:  # an integer no float holds; as a string it reads inf too
+            return math.inf if value > 0 else -math.inf
     if isinstance(value, str):
         cleaned = value.replace(",", "").replace("$", "").strip()
         try:

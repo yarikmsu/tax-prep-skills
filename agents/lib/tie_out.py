@@ -76,6 +76,7 @@ from agents.lib import material_evidence, receipt  # noqa: E402
 from agents.lib.tax_computations.federal import payments as federal_payments  # noqa: E402
 from agents.lib.tax_computations.federal import schedule_c  # noqa: E402
 from agents.lib.tax_computations.federal import source_reconciliation  # noqa: E402
+from agents.lib.tax_computations.federal.source_reconciliation import _form_words, _marketplace_title  # noqa: E402
 from agents.lib.rollover import (  # noqa: E402
     RolloverError,
     _validate_subpath,
@@ -774,11 +775,6 @@ def _is_w2(form_type: str, boxes: dict) -> bool:
     return _w2_form(form_type) is not None or any(category in boxes for category in _W2_SIGNALS)
 
 
-def _form_words(form_type: str) -> list[str]:
-    """The letters-and-digits runs of a form type, as the 1099-DA check reads one."""
-    return re.findall(r"[0-9A-Z]+", form_type.upper())
-
-
 def is_form_1095a(record: "LedgerRecord") -> bool:
     """A Form 1095-A record, by its form type or its column C category. "Form
     1095 A", an en dash, a non-breaking hyphen and an underscore all read as
@@ -786,14 +782,6 @@ def is_form_1095a(record: "LedgerRecord") -> bool:
     nor California's FTB 3895, which shares the title."""
     return (_marketplace_title(record.form_type)
             or any(category == ADVANCE_PTC for category, _ in record.key_boxes))
-
-
-def _marketplace_title(title: str) -> bool:
-    words = _form_words(title)
-    bare = any(word == "1095A" or word == "1095" and following not in ("B", "C")
-               for word, following in zip(words, [*words[1:], ""]))
-    california = bool({"3895", "FTB", "CALIFORNIA"} & set(words))
-    return bare or "MARKETPLACESTATEMENT" in "".join(words) and not california
 
 
 # "Form1095A" and "Form1095A2025" are one word. More digits on either side make
@@ -2829,6 +2817,7 @@ def _employer_review_message(unverified: list[LedgerRecord], numbers: dict[str, 
     railroad = any(category.startswith("rrta_") for record in unverified for category, _ in record.key_boxes)
     fields = ", name in Box c, and RRTA compensation and Tier 1 tax" if railroad else " and name in Box c"
     message = (f"Review original W-2 documents {documents} for the employer EIN in Box b{fields}. "
+               "Confirm that the employee in Box e is the person recorded. "
                "Correct any transcription error, rebuild the parse ledger, and recompute. ")
     # An outcome binds source bytes; a record without them can never match.
     unbound = [f"#{numbers[record.file]}" for record in unverified if not record.source_sha256]

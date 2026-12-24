@@ -113,9 +113,22 @@ def _opaque_id(value: object) -> bool:
     return isinstance(value, str) and bool(_IDENTIFIER.fullmatch(value)) and redact(value) == value
 
 
+def _form_words(form_type: str) -> list[str]:
+    """The letters-and-digits runs of a form type, as the 1099-DA check reads one."""
+    return re.findall(r"[0-9A-Z]+", form_type.upper())
+
+
+def _marketplace_title(title: str) -> bool:
+    words = _form_words(title)
+    bare = any(word == "1095A" or word == "1095" and following not in ("B", "C")
+               for word, following in zip(words, [*words[1:], ""]))
+    california = bool({"3895", "FTB", "CALIFORNIA"} & set(words))
+    return bare or "MARKETPLACESTATEMENT" in "".join(words) and not california
+
+
 def _account_shape(form_type: str) -> str:
     """A Marketplace policy number may end in letters; no other account here does."""
-    return r"[0-9A-Z]{4}" if "1095A" in re.sub(r"[^0-9A-Z]", "", form_type.upper()) else r"[0-9]{4}"
+    return r"[0-9A-Z]{4}" if _marketplace_title(form_type) else r"[0-9]{4}"
 
 
 def validate_form(value: object, skipped: bool, form_type: str) -> dict:

@@ -3492,6 +3492,11 @@ def test_fbar_records_its_own_verdict(tmp_path):
         assert result["interest_detail"] == {"foreign_accounts_yes": bool(accounts), "fbar_required": required}
         from agents.lib.yoy_diff import compute_section_changes
         assert not compute_section_changes({}, result)
+    # A return with no year takes the year that was decided: the checklist reads
+    # the verdict only beside a matching one, and asked for /tax-fbar forever.
+    from agents.lib.filing_package import _fbar_state
+    code, result = _fbar_command(tmp_path, "fbar", {"meta": {"tax_year": None}})
+    assert code == 0 and result["meta"]["tax_year"] == 2025 and _fbar_state(result) == "required"
     # Another year's return is not this command's to change.
     other = {"meta": {"tax_year": 2024}, "fbar_fincen_114": {"required": False}}
     assert _fbar_command(tmp_path, "fbar", other) == (2, other)

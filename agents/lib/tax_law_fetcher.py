@@ -3198,6 +3198,8 @@ def _record_fbar(workspace: Path, year: int, required: "bool | None" = None, *, 
     for name in ("fbar_fincen_114", "interest_detail"):
         if not isinstance(result.get(name), dict):
             result[name] = {}
+    # The checklist reads the verdict only beside a return of its own year.
+    result["meta"] = {**(result.get("meta") or {}), "tax_year": year}
     result["fbar_fincen_114"].update(
         required="pending" if required is None else required, computed_tax_year=None if required is None else year)
     result["interest_detail"]["fbar_required"] = required

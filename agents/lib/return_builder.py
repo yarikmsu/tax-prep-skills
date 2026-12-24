@@ -1449,9 +1449,9 @@ def _check_schedule_d_parts(result: dict) -> None:
         carryover = sum(abs(_maybe_num(value) or 0.0) for key, value in schedule[part].items()
                         if key.endswith("prior_year_carryover"))
         # Off by the carryover itself, or by twice it: left out, or its sign turned.
-        # Any other difference in a net but 0 may be another form's or a K-1's
+        # Under 2, whole-dollar rounding (up to 1) reads the same. Any other difference in a net but 0 may be another form's or a K-1's
         # amount that intake did not record on its own line.
-        if net and carryover >= 1 and min(abs(net - total - times * carryover) for times in (1, 2)) < 1:
+        if net and carryover >= 2 and min(abs(net - total - times * carryover) for times in (1, 2)) < 1:
             raise Blocked(
                 f"schedule_d.{part}.{line} is {net:,.2f}, and that part's own lines come to {total:,.2f} with the "
                 f"prior-year carryover of {carryover:,.2f} subtracted. Take the carryover off that net, or record what else is in it {_other_lines(part)}.")
@@ -3249,14 +3249,20 @@ def _main(argv: list) -> int:
             federal_for_state["line_8_schedule1_other"] = other_income["total"]
         california = build_california({**result, "form_1040": federal_for_state},
                                       tax_law, ledger, profile)
+        loss_update = _loss_update(original_result, derived)
         if write(workspace, original_result, derived, california=california, government=government,
                  other_income=other_income, other_withholding=other_withholding, rental=rental,
                  federal_2210=federal_2210, business_tax=business_tax, medicare=medicare,
                  schedule_d_lines=rate_lines, qbi=qbi, trades=trades):
-            print(f"Rewrote {len(changes)} derived line(s) of Form 1040 "
-                  f"lines 1-38:\n{_report(changes)}\n"
-                  "Re-read result.json before using any figure below the "
-                  "highest line listed.")
+            if changes:
+                print(f"Rewrote {len(changes)} derived line(s) of Form 1040 "
+                      f"lines 1-38:\n{_report(changes)}\n"
+                      "Re-read result.json before using any figure below the "
+                      "highest line listed.")
+            if loss_update:
+                recorded = _section(original_result, "schedule_d")
+                print("Rewrote Schedule D: " + ", ".join(
+                    key for key, value in loss_update.items() if recorded.get(key) != value) + ".")
             if rate_changes:
                 print("Rewrote Schedule D lines 18 and 19: " + ", ".join(rate_changes))
             if government is not None:

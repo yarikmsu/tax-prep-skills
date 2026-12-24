@@ -1938,6 +1938,8 @@ def test_related_employer_names_require_review_bound_to_both_w2s_and_the_ledger(
     second = _ss_w2(2, 100000, 6200, payer="Acme Inc")
     report = _ss_return(first, second, claimed=1481.80)
     assert any(_SS_EMPLOYER_REVIEW in item and "Review original W-2 documents #1, #2" in item
+               # A spouse's W-2 filed under the other makes a credit neither has.
+               and "the employee in Box e is the person recorded" in item
                for item in report.missing_result_targets)
     evidence = _review_ss_employers(first, second)
     assert not _ss_return(first, second, claimed=1481.80, evidence=evidence).failed

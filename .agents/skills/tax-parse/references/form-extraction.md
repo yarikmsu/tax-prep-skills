@@ -47,7 +47,9 @@ each W-2, using the printed `NN-NNNNNNN` format. Leave the field absent when
 Box b is unreadable and review the original before claiming an excess Social
 Security credit. Keep the reviewed employer name in `payer`.
 When tie-out requires an employer review for Schedule 3 line 11, re-read Box b
-for the EIN and Box c for the employer name on every original W-2 it names.
+for the EIN, Box c for the employer name and Box e for the employee on every
+original W-2 it names. A W-2 recorded under the other spouse can create a credit
+neither spouse has.
 Confirm which forms came from each employer. Correct any transcription error,
 rebuild the ledger, and recompute. If the forms support distinct employers, record
 `input.excess_ss_employers` with `material_evidence --outcome reviewed`, binding
