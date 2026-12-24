@@ -290,7 +290,42 @@ def _proj(**overrides):
         estimated_fed_paid=0, estimated_state_paid=0, elapsed_fraction=0.5, paychecks_remaining=13,
         itemized_deductions=0, state_itemized_deductions=0, charitable_cash_gifts=0)
     base.update(overrides)
+    base.setdefault("business_owner_ss_wages", base["ss_wages"])
     return P.ProjectedInputs(**base)
+
+
+def test_a_couples_se_tax_uses_the_owners_own_wages():
+    """The paystub import adds both spouses' Social Security wages. An employee
+    at the limit used it up for a freelancer spouse too, and 12.4% of the
+    profit left the projected tax and every payment target."""
+    law = _tax_law_2026()
+    law["federal"]["social_security"] = {"wage_base": 184500}
+    couple = dict(wages=220000, ss_wages=184500, medicare_wages=220000, self_employment_net=60000,
+                  business_owner_ss_wages=None)
+
+    def se_tax(profile, **figures):
+        return P.project_federal_tax(_proj(**{**couple, **figures}), profile, law).se_tax
+
+    with pytest.raises(P.ProjectionError, match="forecast_overrides.business_owner_ss_wages"):
+        se_tax(_profile_mfj())
+    # 60,000 * 92.35% = 55,410 at 15.3%; at 2.9% where the owner's own pay fills the limit.
+    assert se_tax(_profile_mfj(), business_owner_ss_wages=0) == 8477.73
+    assert se_tax(_profile_mfj(), business_owner_ss_wages=184500) == 1606.89
+    # One filer's wages are the owner's, and a couple with no pay has none to split.
+    single = {**_profile_mfj(), "filing_status": "Single"}
+    assert se_tax(single) == 1606.89
+    assert se_tax(_profile_mfj(), wages=0, ss_wages=0, medicare_wages=0) == 8477.73
+    # California starts from the same AGI: half of 8,477.73 comes off, not half of 1,606.89.
+    more = [P.project_state_tax(_proj(**{**couple, "business_owner_ss_wages": paid}), None, law, "MFJ", "CA").agi
+            for paid in (184500, 0)]
+    assert round(more[0] - more[1], 2) == pytest.approx((8477.73 - 1606.89) / 2, abs=.011)
+
+
+def test_the_owners_wages_are_a_full_year_answer():
+    as_of = datetime.date(2026, 7, 2)
+    read = [P.annualize(_ytd_half_year(), as_of, "biweekly", overrides, {}, {}).business_owner_ss_wages
+            for overrides in ({}, {"business_owner_ss_wages": 0}, {"business_owner_ss_wages": 30000})]
+    assert read == [None, 0, 30000]
 
 
 def test_project_federal_refuses_preferential_income_without_cg_limits():
@@ -717,7 +752,7 @@ def test_project_federal_qbi_over_threshold_flagged_and_rendered():
     report = _build_report(
         {"pay_frequency": "biweekly",
          "ytd": {"wages": 125000, "federal_withholding": 15000, "medicare_wages": 125000},
-         "forecast_overrides": {"self_employment_net": 100000},
+         "forecast_overrides": {"self_employment_net": 100000, "business_owner_ss_wages": 0},
          "estimated_payments_made": {}},
         _profile_mfj(), law, prior, 2026, datetime.date(2026, 7, 2))
     assert report.federal.qbi_over_threshold is True
@@ -6734,7 +6769,7 @@ def test_the_federal_table_adds_up_with_every_deduction():
                                _profile_mfj(), law, requested_year=2026)
     assert (se.agi, se.qbi_deduction, se.taxable_income) == (
         118587.04, 3717.41, 84869.63)
-    report = _report({"schedule_1a": 10000, "self_employment_net": 20000,
+    report = _report({"schedule_1a": 10000, "self_employment_net": 20000, "business_owner_ss_wages": 0,
                       "charitable_cash_gifts": 1500}, tax_law=law)
     f = report.federal
     assert f.schedule_1a_deduction == 10000.0 and f.qbi_deduction > 0

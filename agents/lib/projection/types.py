@@ -68,6 +68,10 @@ class ProjectedInputs:
     # feeding the line-13b total — without it the same SE tips get both the
     # line-13b deduction and 20% QBI. Must not exceed self_employment_net.
     schedule_1a_se_tips: float = 0.0
+    # The full-year Social Security wages (W-2 box 3) of the spouse who owns the
+    # business. `ss_wages` is both spouses' on a joint projection, and each has
+    # their own limit (Schedule SE line 8d). None is "not answered".
+    business_owner_ss_wages: "float | None" = None
     # The deductions the year is projected on, as the taxpayer declares them
     # (AA21): the expected itemized total, federal and state, or 0 for the
     # standard deduction. None is "not answered" and refuses where it is

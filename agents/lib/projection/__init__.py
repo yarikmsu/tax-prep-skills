@@ -1096,6 +1096,7 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
         ordinary_dividends=ordinary,
         taxable_interest=_num(recurring.get("taxable_interest"), "taxable_interest"),
         self_employment_net=_num(overrides.get("self_employment_net"), "self_employment_net"),
+        business_owner_ss_wages=_declared_answer(overrides, "business_owner_ss_wages"),
         other_income=_num(overrides.get("other_income"), "other_income"),
         # _nonneg_num, at the PARSE boundary, named for the JSON field the
         # user actually edits. A negative here is invalid input either way,
@@ -1110,6 +1111,23 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
         elapsed_fraction=round(frac, 4),
         paychecks_remaining=paychecks_remaining(pay_frequency, frac),
     )
+
+
+def _projected_se(proj: ProjectedInputs, filing_status: "str | None", fed: dict) -> dict:
+    """SE tax on the projected profit, on the business owner's own wage base."""
+    if proj.self_employment_net <= 0:
+        return {"se_tax": 0.0, "deductible_half": 0.0, "se_earnings": 0.0}
+    owner_wages = proj.business_owner_ss_wages
+    if owner_wages is None:
+        if (_canonical_status(filing_status, "self-employment projection") == "MFJ"
+                and (proj.wages > 0 or proj.ss_wages > 0)):
+            raise ProjectionError(
+                "forecast_overrides.business_owner_ss_wages is not set. On a joint projection with wages and "
+                "self-employment profit, enter the full-year Social Security wages (W-2 box 3) of the spouse who "
+                "owns the business, 0 if none: each spouse has their own Social Security limit.")
+        owner_wages = proj.ss_wages
+    return compute_se_tax(proj.self_employment_net, w2_ss_wages=owner_wages,
+                          ss_wage_base=(fed.get("social_security", {}) or {}).get("wage_base"))
 
 
 def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
@@ -1157,14 +1175,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
     loss_limit = _capital_loss_limit(fs, "federal projection")
     cap_gain_in_gross = cap_input if cap_input >= 0 else max(cap_input, -loss_limit)
 
-    if proj.self_employment_net > 0:
-        se = compute_se_tax(
-            proj.self_employment_net,
-            ss_wage_base=(fed.get("social_security", {}) or {}).get("wage_base"),
-            w2_ss_wages=proj.ss_wages,
-        )
-    else:
-        se = {"se_tax": 0.0, "deductible_half": 0.0, "se_earnings": 0.0}
+    se = _projected_se(proj, fs, fed)
 
     gross = (proj.wages + cap_gain_in_gross + ordinary_short + proj.ordinary_dividends
              + proj.taxable_interest + proj.other_income + proj.self_employment_net)
@@ -4049,18 +4060,8 @@ def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
     # already inside federal AGI — and CA Form 540 STARTS from federal AGI,
     # so the state proxy must subtract it too. Omitting it inflated the
     # §19136.3 high-income test (~$1.01M SE income read as over the $1M
-    # cliff when true CA AGI was ~$986K — Codex P2 on PR #35). Mirrors the
-    # federal-side compute_se_tax call.
-    if proj.self_employment_net > 0:
-        fed = tax_law.get("federal", {}) or {}
-        se = compute_se_tax(
-            proj.self_employment_net,
-            ss_wage_base=(fed.get("social_security", {}) or {}).get("wage_base"),
-            w2_ss_wages=proj.ss_wages,
-        )
-        se_deduction = se["deductible_half"]
-    else:
-        se_deduction = 0.0
+    # cliff when true CA AGI was ~$986K — Codex P2 on PR #35).
+    se_deduction = _projected_se(proj, filing_status, tax_law.get("federal", {}) or {})["deductible_half"]
     state_agi = (proj.wages + cap_in_income + proj.ordinary_dividends
                  + proj.taxable_interest + proj.other_income
                  + proj.self_employment_net - se_deduction)
