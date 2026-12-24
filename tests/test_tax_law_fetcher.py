@@ -3333,3 +3333,210 @@ def test_ca_flat_schedule_requires_refresh(tmp_path):
     report = check_freshness(2025, str(tmp_path))
     assert report["status"] == "INCOMPLETE"
     assert any("refresh California schedules" in field for field in report["null_fields"])
+
+
+
+_TREASURY = "https://fiscaldata.treasury.gov/datasets/treasury-reporting-rates-exchange/"
+_FBAR_PATH = "federal.fbar_year_end_rates.EUR"
+_FBAR_RATE = {"record_date": "2025-12-31", "units_per_usd": 2}
+
+
+def test_fbar_maxima_need_their_own_year_end_rates(tmp_path):
+    from agents.lib.tax_law_fetcher import fbar_values, validate_cache
+
+    _fresh_cache(tmp_path, 2025)
+    _set(tmp_path, "federal.fbar_threshold", 10000, year=2025)
+    _set(tmp_path, "exchange_rates.EUR", 3, year=2025)
+    raw = dict(tax_year=2025, inventory_confirmed=True, accounts=[
+        dict(currency="EUR", maximum=18000), dict(currency="USD", maximum=1000)])
+    with pytest.raises(ValueError, match="December 31"):
+        fbar_values(raw, _read(tmp_path, 2025), 2025)
+    _set(tmp_path, _FBAR_PATH, _FBAR_RATE, source=_TREASURY, year=2025)
+    law = _read(tmp_path, 2025)
+    assert not validate_cache(law, 2025)
+    # Synthetic units per dollar. At two units/USD the sum is exactly 10k.
+    # An extra 0.002 unit crosses the test before display rounding. Using
+    # the annual average of three instead would miss the filing requirement.
+    assert not fbar_values(raw, law, 2025)["required"]
+    raw["accounts"][0]["maximum"] += .002
+    report = fbar_values(raw, law, 2025)
+    assert report["required"] and report["accounts"][0]["maximum_usd"] == 9000
+    law["federal"]["fbar_year_end_rates"]["EUR"]["units_per_usd"] = 3
+    with pytest.raises(ValueError, match="Treasury"):
+        fbar_values(raw, law, 2025)
+
+
+@pytest.mark.parametrize("change", [dict(record_date="2024-12-31"), dict(record_date="2025-09-30"),
+                                    dict(units_per_usd=False), dict(units_per_usd=0),
+                                    dict(units_per_usd=float("inf")), dict(units_per_usd=float("nan"))])
+def test_fbar_rate_has_a_single_dated_source(tmp_path, change):
+    _fresh_cache(tmp_path, 2025)
+    with pytest.raises(TaxLawSetError):
+        _set(tmp_path, _FBAR_PATH, _FBAR_RATE | change, source=_TREASURY, year=2025)
+    with pytest.raises(TaxLawSetError):
+        _set(tmp_path, _FBAR_PATH, _FBAR_RATE, source=IRS, year=2025)
+    with pytest.raises(TaxLawSetError):
+        _set(tmp_path, _FBAR_PATH, _FBAR_RATE, source=_TREASURY, year=2025, now=datetime(2025, 10, 1))
+
+
+def _fbar_case(tmp_path, *accounts):
+    from agents.lib.tax_law_fetcher import fbar_values
+
+    _fresh_cache(tmp_path, 2025)
+    _set(tmp_path, "federal.fbar_threshold", 10000, year=2025)
+    _set(tmp_path, _FBAR_PATH, _FBAR_RATE, source=_TREASURY, year=2025)
+    return fbar_values(dict(tax_year=2025, inventory_confirmed=True, accounts=list(accounts)),
+                       _read(tmp_path, 2025), 2025)
+
+
+def test_form_114_takes_each_maximum_rounded_up(tmp_path):
+    # The instructions' own example: $15,265.25 is recorded as $15,266.
+    report = _fbar_case(tmp_path, dict(currency="USD", maximum=15265.25), dict(currency="USD", maximum=700),
+                        dict(currency="EUR", maximum=.002))
+    assert [row["form_value_usd"] for row in report["accounts"]] == [15266, 700, 1]
+    assert report["aggregate_usd"] == 15965.25
+
+
+@pytest.mark.parametrize("accounts, required, partial", [
+    ([], False, False),
+    # Item 15a: an aggregate that cannot be determined may be over the threshold.
+    ([dict(currency="JPY", maximum=None)], True, True),
+    ([dict(currency="JPY", maximum=None), dict(currency="USD", maximum=5)], True, True),
+    ([dict(currency="USD", maximum=5)], False, False)])
+def test_fbar_decides_an_empty_or_unknown_inventory(tmp_path, accounts, required, partial):
+    report = _fbar_case(tmp_path, *accounts)
+    assert (report["required"], report["aggregate_is_partial"]) == (required, partial)
+    assert [row.get("maximum_unknown", False) for row in report["accounts"]] == [
+        account["maximum"] is None for account in accounts]
+
+
+_OTHER_RATE = dict(record_date="2025-12-31", units_per_usd=4, source="Central bank, 2025-12-31", no_treasury_rate=True)
+
+
+def test_fbar_takes_another_source_only_where_treasury_has_none(tmp_path):
+    (row,) = _fbar_case(tmp_path, dict(currency="XYZ", maximum=10, other_rate=_OTHER_RATE))["accounts"]
+    assert (row["maximum_usd"], row["form_value_usd"], row["rate_source"]) == (2.5, 3, _OTHER_RATE["source"])
+
+
+@pytest.mark.parametrize("code, change", [
+    ("EUR", {}), ("USD", {}), ("XYZ", dict(no_treasury_rate=1)), ("XYZ", dict(source=" ")), ("XYZ", dict(source=None)),
+    ("XYZ", dict(units_per_usd=0)), ("XYZ", dict(units_per_usd=True)), ("XYZ", dict(units_per_usd=float("nan"))),
+    ("XYZ", dict(note="x")), ("XYZ", dict(record_date="2024-12-31")), ("XYZ", dict(record_date=None))])
+def test_an_unproven_other_rate_refuses(tmp_path, code, change):
+    with pytest.raises(ValueError):
+        _fbar_case(tmp_path, dict(currency=code, maximum=10, other_rate=_OTHER_RATE | change))
+
+
+def test_fbar_cli_writes_only_a_private_workpaper(tmp_path):
+    import subprocess
+    from agents.lib.secure_fs import secure_path, write_secure
+
+    _fresh_cache(tmp_path, 2025)
+    _set(tmp_path, "federal.fbar_threshold", 10000, year=2025)
+    _set(tmp_path, _FBAR_PATH, _FBAR_RATE, source=_TREASURY, year=2025)
+    folder = tmp_path / "summaries"
+    folder.mkdir()
+    secure_path(folder)
+    source = folder / "fbar-input.json"
+    raw = dict(tax_year=2025, inventory_confirmed=True, accounts=[dict(currency="EUR", maximum=24680)])
+    write_secure(source, json.dumps(raw))
+    args = [sys.executable, "-m", "agents.lib.tax_law_fetcher", "fbar", "2025", str(tmp_path)]
+    process = subprocess.run(args, capture_output=True, text=True)
+    assert process.returncode == 0, process.stderr
+    assert "24680" not in process.stdout and "12340" not in process.stdout
+    output = folder / "fbar-values.json"
+    assert json.loads(output.read_text())["aggregate_usd"] == 12340
+    if sys.platform != "win32":
+        assert not output.stat().st_mode & 0o077
+    raw["inventory_confirmed"] = False
+    write_secure(source, json.dumps(raw))
+    assert subprocess.run(args, capture_output=True).returncode == 2
+    assert not output.exists()  # an earlier run's values answer nothing now
+
+
+def _fbar_command(tmp_path, command, result):
+    import subprocess
+    from agents.lib.secure_fs import write_secure
+
+    path = tmp_path / "result.json"
+    write_secure(path, json.dumps(result))
+    os.chmod(path, 0o644)
+    code = subprocess.run([sys.executable, "-m", "agents.lib.tax_law_fetcher", command, "2025", str(tmp_path)],
+                          capture_output=True).returncode
+    if sys.platform != "win32":
+        assert code == 2 and result["meta"]["tax_year"] != 2025 or not path.stat().st_mode & 0o077
+    return code, json.loads(path.read_text())
+
+
+def test_fbar_records_its_own_verdict(tmp_path):
+    from agents.lib.secure_fs import secure_path, write_secure
+
+    _fresh_cache(tmp_path, 2025)
+    _set(tmp_path, "federal.fbar_threshold", 10000, year=2025)
+    earlier = {"meta": {"tax_year": 2025}, "form_1040": {"line_11_agi": 5},
+               "fbar_fincen_114": {"required": False, "computed_tax_year": 2025, "accounts": [{"x": 1}]}}
+    # No inventory yet: whatever an earlier run decided is open again.
+    for command, expected in (("fbar-open", 0), ("fbar", 2)):
+        code, result = _fbar_command(tmp_path, command, earlier)
+        assert code == expected and result["form_1040"] == {"line_11_agi": 5}
+        assert result["fbar_fincen_114"] == {"required": "pending", "computed_tax_year": None, "accounts": [{"x": 1}]}
+        assert result["interest_detail"]["fbar_required"] is None
+    (tmp_path / "summaries").mkdir()
+    secure_path(tmp_path / "summaries")
+    for accounts, required in (([], False), ([dict(currency="USD", maximum=10000)], False),
+                               ([dict(currency="USD", maximum=10000.01)], True)):
+        write_secure(tmp_path / "summaries" / "fbar-input.json",
+                     json.dumps(dict(tax_year=2025, inventory_confirmed=True, accounts=accounts)))
+        code, result = _fbar_command(tmp_path, "fbar", {"meta": {"tax_year": 2025}})
+        assert code == 0 and result["fbar_fincen_114"] == {"required": required, "computed_tax_year": 2025}
+        assert result["interest_detail"] == {"foreign_accounts_yes": bool(accounts), "fbar_required": required}
+        from agents.lib.yoy_diff import compute_section_changes
+        assert not compute_section_changes({}, result)
+    # Another year's return is not this command's to change.
+    other = {"meta": {"tax_year": 2024}, "fbar_fincen_114": {"required": False}}
+    assert _fbar_command(tmp_path, "fbar", other) == (2, other)
+
+
+def test_fbar_says_when_no_return_holds_the_decision(tmp_path, capsys):
+    import agents.lib.tax_law_fetcher as tlf
+    assert tlf._fbar_main(tmp_path, 2025, convert=False) == 0
+    out = capsys.readouterr()
+    assert "Nothing marked" in out.out and "recorded in no return" in out.err
+
+
+def test_fbar_says_whether_a_refused_run_left_the_earlier_decision(tmp_path, capsys, monkeypatch):
+    import agents.lib.tax_law_fetcher as tlf
+    from agents.lib.secure_fs import write_secure
+    from agents.lib.workspace import WorkspaceBusy
+
+    earlier = {"meta": {"tax_year": 2025}, "fbar_fincen_114": {"required": False, "computed_tax_year": 2025}}
+    write_secure(tmp_path / "result.json", json.dumps(earlier))
+
+    def busy(*_):
+        raise WorkspaceBusy("another command, tie_out, holds this workspace")
+
+    monkeypatch.setattr(tlf, "hold_workspace", busy)
+    assert tlf._fbar_main(tmp_path, 2025) == 2
+    refused = capsys.readouterr().err
+    assert "tie_out, holds" in refused and "NOT marked pending" in refused
+    assert json.loads((tmp_path / "result.json").read_text()) == earlier
+    # Marked first, then refused for want of an inventory: the decision is open.
+    monkeypatch.setattr(tlf, "hold_workspace", lambda *_: None)
+    assert tlf._fbar_main(tmp_path, 2025) == 2
+    assert "NOT marked pending" not in capsys.readouterr().err
+    assert json.loads((tmp_path / "result.json").read_text())["fbar_fincen_114"]["required"] == "pending"
+
+
+def test_fbar_even_usd_only_requires_verified_threshold(tmp_path):
+    from agents.lib.tax_law_fetcher import fbar_values
+
+    _fresh_cache(tmp_path, 2025)
+    raw = dict(tax_year=2025, inventory_confirmed=True, accounts=[dict(currency="USD", maximum=123)])
+    with pytest.raises(ValueError, match="threshold"):
+        fbar_values(raw, _read(tmp_path, 2025), 2025)
+    _set(tmp_path, "federal.fbar_threshold", 120, year=2025)
+    law = _read(tmp_path, 2025)
+    assert fbar_values(raw, law, 2025)["required"]
+    law["federal"]["fbar_threshold"] = 125
+    with pytest.raises(ValueError, match="threshold"):
+        fbar_values(raw, law, 2025)

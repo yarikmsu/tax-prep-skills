@@ -485,7 +485,7 @@ def test_checklist_conditional_branches():
                 california_540={"ca_total_tax": 8000,
                                 "ca_withholding_box17": 5000},
                 form_8606={"basis_remaining": 500},
-                fbar_fincen_114={"accounts": [{"max": 1}]})
+                fbar_fincen_114={"accounts": [{"max": 1}], "required": True})
     r["form_1040"]["line_37_amount_owed"] = 1200
     lines = "\n".join(FP.attachment_checklist(r))
     assert "NO 8949 and NO attachment at all" in lines  # 1a/8a exception
@@ -507,17 +507,88 @@ def test_checklist_refund_direct_deposit():
     assert "1040-V" not in lines
 
 
+def test_the_template_leaves_the_fbar_decision_open():
+    template = json.loads((Path(FP.__file__).parents[1] / "templates" / "result_template.json").read_text())
+    assert template["fbar_fincen_114"]["required"] is None
+    assert FP._fbar_state(template) is None
+
+
 def test_fbar_three_way_gating():
     """Review P1: absence of the fbar section is NOT an all-clear."""
     # Section present -> files-separately line.
-    r1 = _result(fbar_fincen_114={"accounts": [{"max": 1}]})
-    assert "files \nseparately" in "\n".join(FP.attachment_checklist(r1)) \
-        or "BSA" in "\n".join(FP.attachment_checklist(r1))
+    r1 = _result(fbar_fincen_114={"accounts": [{"max": 1}], "required": True})
+    assert "NOT part of this package" in "\n".join(FP.attachment_checklist(r1))
     # Foreign signals but no section -> PENDING warning, never all-clear.
     r2 = _result(interest_detail={"fbar_required": True, "total": 100})
     lines2 = "\n".join(FP.attachment_checklist(r2))
     assert "PENDING" in lines2 and "/tax-fbar" in lines2
     assert "No foreign-account signals" not in lines2
+    # /tax-fbar's yes alone, with no account rows and no flag beside the interest.
+    r3 = _result(fbar_fincen_114={"required": True})
+    lines3 = "\n".join(FP.attachment_checklist(r3))
+    assert "NOT part of this package" in lines3 and "No foreign-account signals" not in lines3
+    assert any(item["sequence"] == "08" for item in FP.assembly_order(r3))
+    # A false may be an older template's own, so it says nothing either way.
+    r5 = _result(fbar_fincen_114={"required": False}, interest_detail={"fbar_required": False})
+    assert "No foreign-account signals" in "\n".join(FP.attachment_checklist(r5))
+    assert not any(item["sequence"] == "08" for item in FP.assembly_order(r5))
+    # An open decision is pending, not a no: beside a foreign account, beside
+    # rows, or as /tax-fbar leaves it when the conversion fails.
+    for sections in ({"fbar_fincen_114": {"required": None}, "interest_detail": {"foreign_accounts_yes": True}},
+                     {"fbar_fincen_114": {"required": None, "accounts": [{"max": 1}]}},
+                     {"fbar_fincen_114": {"required": "pending"}},
+                     {"fbar_fincen_114": {"required": False}, "interest_detail": {"fbar_required": True}}):
+        assert "PENDING" in "\n".join(FP.attachment_checklist(_result(**sections))), sections
+        assert any(item["sequence"] == "08" for item in FP.assembly_order(_result(**sections)))
+    # A computed no beside the accounts it was computed for, and the false an
+    # older template shipped, or another year's, beside the same accounts.
+    for year, shown in ((2025, "computed that none is required"), (None, "PENDING"), (2024, "PENDING")):
+        r6 = _result(fbar_fincen_114={"required": False, "computed_tax_year": year},
+                     interest_detail={"foreign_accounts_yes": True})
+        r6["meta"] = {**r6.get("meta", {}), "tax_year": 2025}
+        assert shown in "\n".join(FP.attachment_checklist(r6))
+
+
+def test_an_empty_fbar_inventory_beside_form_8938_rows_is_no_all_clear():
+    """The two inventories disagree. Form 8938 also takes assets that are no
+    account, so this asks and does not hold the decision open."""
+    result = _fatca(required=True, accounts=[_asset(120000, 120000)])
+    result.update(fbar_fincen_114={"required": False, "computed_tax_year": 2025},
+                  interest_detail={"foreign_accounts_yes": False})
+    result["meta"]["tax_year"] = 2025
+    lines = "\n".join(FP.attachment_checklist(result))
+    assert "inventory is EMPTY" in lines and "No foreign-account signals" not in lines
+    result["form_8938_fatca"] = {"required": False, "accounts": []}
+    lines = "\n".join(FP.attachment_checklist(result))
+    assert "inventory is EMPTY" not in lines and "No foreign-account signals" in lines
+
+
+@pytest.mark.parametrize("fbar, yes, part_iii, shown", [
+    # Schedule B line 7a asks for the account, whatever its value; a required
+    # FBAR means there is one.
+    (True, False, True, True), ("pending", True, True, "pending"), (False, True, True, False),
+    (None, False, False, None), (None, None, None, None),
+    # Nobody has answered yet, whatever the template ships.
+    ("pending", False, None, "pending")])
+def test_schedule_b_part_iii_agrees_with_the_fbar(fbar, yes, part_iii, shown):
+    result = _result(fbar_fincen_114={"required": fbar, "computed_tax_year": 2025},
+                     interest_detail={"foreign_accounts_yes": yes})
+    result["form_1040"]["line_2b_taxable_interest"] = 2000
+    result["meta"] = {**result.get("meta", {}), "tax_year": 2025}
+    (entry,) = (item for item in FP.assembly_order(result) if item["sequence"] == "08")
+    data = FP._derived_page_values(entry, result, 2025)
+    for name in ("fbar_fincen_114", "form_8938_fatca"):
+        rows = dict(result, **{name: dict(result.get(name) or {}, accounts=[{"max": 1}])})
+        assert FP._derived_page_values(entry, rows, 2025)["part_iii_foreign_accounts"] is True
+    assert (data["part_iii_foreign_accounts"], data["fbar_required"]) == (part_iii, shown)
+    # A figure with no account row beside an old false, and an old yes beside
+    # the converter's own empty inventory.
+    old = _result(fbar_fincen_114={"required": False, "aggregate_max_usd": 25000})
+    assert "PENDING" in "\n".join(FP.attachment_checklist(old))
+    empty = {**result, "fbar_fincen_114": {"required": False, "computed_tax_year": 2025, "accounts": [{"max": 1}]},
+             "interest_detail": {"foreign_accounts_yes": False, "fbar_required": True}}
+    assert FP._derived_page_values(entry, empty, 2025)["part_iii_foreign_accounts"] is False
+    assert "No foreign-account signals" in "\n".join(FP.attachment_checklist(empty))
     # Truly no signals -> neutral wording, no categorical negative.
     lines3 = "\n".join(FP.attachment_checklist(_result()))
     assert "No foreign-account signals" in lines3

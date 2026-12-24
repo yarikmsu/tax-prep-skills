@@ -42,6 +42,13 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
 
 ### 0.5. Tax Law Freshness Verification
 
+First mark the decision open, so that a stop below leaves no earlier verdict and
+the filing package says it is pending:
+
+```bash
+sh agents/lib/run.sh agents/lib/tax_law_fetcher.py fbar-open {year}
+```
+
 FBAR values depend on exchange rates from `tax_law_{year}.json`. Verify data is current:
 
 1. **Validate** `{year}` is a 4-digit integer (2000–2099) before using in any command.
@@ -52,15 +59,29 @@ FBAR values depend on exchange rates from `tax_law_{year}.json`. Verify data is 
    report is not this gate at all — it is the launcher refusing (no venv, wrong
    interpreter), so read the JSON before acting on the code. Act on the status,
    which says WHICH figures:
-   - **FRESH:** Proceed. Print the exchange rates being used (e.g., `EUR: 1.08`).
-   - **STALE:** search the web for updated IRS yearly average exchange rates (live results required — tax figures change annually; if your agent's web access is unavailable or cached-only, STOP and ask the user to paste the current figures with their source URL). Re-fetch if changed.
-   - **INCOMPLETE:** Check if `exchange_rates` section is populated. If empty, fetch by searching the web for: `"IRS yearly average exchange rate {year} {currency}"`.
+   - **FRESH, STALE or INCOMPLETE:** Check each currency separately.
+     Re-fetch stale or missing Treasury rates. Income-tax exchange rates
+     neither establish nor replace the FBAR conversion.
    - **NOT_FOUND:** **STOP.** Tell user to run `/tax-setup` first.
-4. Print exchange rates being used so user can verify:
+4. Verify the reporting year's filing threshold against live FinCEN or IRS
+   instructions. Even for USD-only accounts, pin the confirmed amount and
+   source with `sh agents/lib/run.sh agents/lib/tax_law_fetcher.py set federal.fbar_threshold {amount} --year {year} --source {url}`.
+   Stop if the covered year cannot be verified.
+5. Confirm live access to [Treasury Reporting Rates of Exchange](https://fiscaldata.treasury.gov/datasets/treasury-reporting-rates-exchange/).
+   Match country and currency and verify `record_date` is December 31 of the
+   reporting year. Read currency units per USD. Use only public currency
+   and period information in searches. For each non-USD currency write
+   the dated row through the launcher, replacing the placeholders.
+
+   ```bash
+   sh agents/lib/run.sh agents/lib/tax_law_fetcher.py set federal.fbar_year_end_rates.{ISO} '{"record_date":"{year}-12-31","units_per_usd":{units}}' --year {year} --source https://fiscaldata.treasury.gov/datasets/treasury-reporting-rates-exchange/
    ```
-   Exchange Rates — TY{year}
-   {currency}: {rate} per USD (IRS yearly average)
-   ```
+
+   Never substitute the annual average in `exchange_rates`. If live web access is unavailable or cached-only, STOP and ask the user to paste the year-end row and Treasury URL.
+   Stop if the row is unpublished or ambiguous. Where Treasury lists no rate
+   for the currency at all, [IRS Publication 5569, page 5](https://www.irs.gov/pub/irs-pdf/p5569.pdf)
+   permits another verifiable year-end rate with its source: add
+   `other_rate` to that account's row in Step 3, and disclose the source.
 
 ### 1. Check FBAR Requirement
 
@@ -76,7 +97,7 @@ $10K aggregate and go on Part IV even though they never appear on the tax
 return or in any parsed document). Ask the signature-authority question
 (step 1.6) BEFORE concluding "not required": a not-required verdict reached
 from owned accounts alone is incomplete.
-If aggregate maximum value > `fbar_threshold` (from `tax_law JSON`) at any point during the year: FBAR is required.
+Defer the filing decision until Step 3 has converted every maximum.
 
 ### 1.5. Account Completeness Probe
 
@@ -181,13 +202,41 @@ Search the web to find:
 For each account, determine the **FBAR maximum value** during the year. These are FBAR-specific conservative values — Form 8938 uses different methodology (see Step 4).
 
 **Bank accounts:** Use the highest balance from any statement during the year.
-Convert to USD using the IRS yearly average exchange rate from `tax_law_{year}.json`.
+Keep that maximum in the original currency until conversion.
 
 **Brokerage accounts:** Use the highest portfolio value (securities + cash).
 For transit accounts (money passes through briefly): use the conservative maximum
 (highest balance at any point, even if temporary).
 
 **FBAR valuation rule:** Use the HIGHEST value at ANY point during the year (conservative), each account's own maximum. Form 8938 also reports each asset's own maximum value, but counts joint assets and values some interests under its own rules, so Step 4 records its values separately.
+
+Create `summaries/fbar-input.json` with integer `tax_year`, a reviewed
+`inventory_confirmed: true` after Steps 1.5–1.6, and `accounts` in inventory
+order, `[]` when the confirmed inventory is empty. Each row has `currency`
+(uppercase ISO code) and `maximum` (original-currency amount, 0 for a negative
+one, or `null` when it cannot be determined). Only for a currency Treasury has
+no rate for, add `other_rate` with `record_date` (`{year}-12-31`),
+`units_per_usd`, `source` and `no_treasury_rate: true`. Include USD accounts. Secure the
+directory on creation and the input immediately on write.
+ Run:
+
+```bash
+sh agents/lib/run.sh -m agents.lib.secure_fs summaries summaries/fbar-input.json
+sh agents/lib/run.sh agents/lib/tax_law_fetcher.py fbar {year}
+```
+
+The run writes the decision into `result.json` and secures it: `"pending"` in
+`fbar_fincen_114.required` first, then the verdict with its year, and
+`interest_detail.foreign_accounts_yes` (Schedule B line 7a), true if the
+inventory holds any account, signature authority included. Never type these.
+On any failure stop: the earlier output is gone and the decision stays
+`"pending"`, unless the message says it was NOT marked pending; then an earlier
+decision may still stand, so fix the cause and rerun before using it. On success read `summaries/fbar-values.json` locally. By position,
+`form_value_usd` is Form 114 item 15, each maximum rounded UP to a whole dollar,
+and `maximum_unknown` is item 15a, "amount unknown". `required` tests the
+unrounded `aggregate_usd`; it is true with any unknown maximum, because the
+aggregate may be over the threshold (then `aggregate_is_partial` is true). Rerun
+after any correction. Never print the inventory or balances to the terminal.
 
 ### 3.5. Value Reconciliation
 
@@ -216,7 +265,7 @@ For **MEDIUM** confidence:
 - State the assumption and ask if it's reasonable
 - e.g., "We estimated max balance between Q2 and Q3 statements. Does this seem right?"
 
-**Aggregate check:** Sum all FBAR max values. Confirm the aggregate maximum with the user. Note: these are FBAR conservative values — do NOT use them for Form 8938 threshold analysis (Step 4 computes 8938 values separately).
+**Aggregate check:** Use the computed aggregate, preserving the unrounded test. Confirm the aggregate maximum with the user. Note: these are FBAR conservative values — do NOT use them for Form 8938 threshold analysis (Step 4 computes 8938 values separately).
 
 ### 4. Also Check Form 8938
 
@@ -285,9 +334,9 @@ Create `FBAR_{year}_Preparation.md`:
 - **Account number:** {number}
 - **Account type:** {type}
 - **Currency:** {currency}
-- **Maximum value:** {amount in original currency} = ${USD amount}
+- **Maximum value (item 15):** {amount in original currency} = ${form_value_usd}, or "amount unknown" (item 15a)
 - **Year-end value:** {amount}
-- **Exchange rate used:** {rate} (IRS {year} yearly average)
+- **Exchange rate used:** {rate} ({Treasury, or the other source}, December 31, {year}, currency units per USD)
 - **Income earned:** ${amount} ({interest/dividends/gains})
 
 ### Account 2: ...
@@ -317,6 +366,7 @@ sh agents/lib/run.sh -m agents.lib.secure_fs FBAR_{year}_Preparation.md
 ### 6. Update result.json
 
 Ensure `fbar_fincen_114` and `form_8938_fatca` sections in result.json are accurate.
+Step 3 wrote the verdict itself.
 Immediately after writing it, run:
 ```bash
 sh agents/lib/run.sh -m agents.lib.secure_fs result.json

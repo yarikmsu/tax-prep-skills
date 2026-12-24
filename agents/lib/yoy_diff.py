@@ -311,7 +311,10 @@ def _section_present(doc: dict, section: str) -> bool:
     if section in INFORMATIONAL_SECTIONS:
         value = block.get(INFORMATIONAL_SECTIONS[section])
         return isinstance(value, str) and value.strip() != ""
-    return any(_is_nonempty(v) for k, v in block.items() if not str(k).startswith("_"))
+    if section == "fbar_fincen_114":
+        # Its year stamps the verdict, and the verdict may be that there is no account.
+        block = {k: v for k, v in block.items() if k != "computed_tax_year"}
+    return _is_nonempty(block)
 
 
 def compute_section_changes(prior: dict, current: dict) -> list:

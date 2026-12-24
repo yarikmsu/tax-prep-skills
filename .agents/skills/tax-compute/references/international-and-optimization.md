@@ -13,8 +13,14 @@ that produces the opportunities table.
 ### Step 11: International Compliance
 
 **FBAR check:**
-- Sum all foreign account maximum balances
-- If aggregate > `fbar_threshold` (from `tax_law JSON`): set fbar_required = true
+- Only when the profile's `has_foreign_accounts` or
+  `signature_authority_foreign_accounts` is true (ask if either is unanswered),
+  or `/tax-fbar` Step 1.6 lists a foreign payer from the ledger (then ask again):
+  follow `/tax-fbar` through Step 3, including signature authority and the
+  confirmed inventory. Use `sh agents/lib/run.sh agents/lib/tax_law_fetcher.py fbar {year}`
+  with December 31 Treasury rates. It writes its verdict into
+  `fbar_fincen_114.required`, or leaves `"pending"` there. Never use the
+  income-tax annual average or decide from rounded amounts.
 
 **Form 8938 check:**
 Use `check_form_8938_required()` from `agents/lib/tax_computations/`:
