@@ -1027,3 +1027,17 @@ def test_loss_year_irmaa_magi_counts_the_conversion_from_below_zero(index):
     # Filling to tier 1's 50,000 edge leaves room for 10,000.
     fill = _loss_year_with_exempt_interest(index, fill_to={"kind": "irmaa", "tier": 1})
     assert (fill["conversion"], fill["magi"]) == (10000, 50000)
+
+
+def test_a_short_term_gain_is_in_the_filing_years_investment_income():
+    # The anchored ladder charges the 3.8% tax on it, so the plan's figure must hold it.
+    recorded = result()
+    recorded["form_1040"].update(line_7_capital_gain=10000, line_11_agi=50000)
+    recorded["schedule_d"] = {"part_i_short_term": {"line_7_net_short_term": 10000},
+                              "part_ii_long_term": {"line_15_net_long_term": 0}, "line_16_combined": 10000}
+    planned = plan()
+    planned["years"][0].update(other_ordinary_income=10000, net_investment_income=10000)
+    build(planned, recorded)
+    planned["years"][0]["net_investment_income"] = 0
+    with pytest.raises(P.PlanError, match="must match the anchored ladder"):
+        build(planned, recorded)

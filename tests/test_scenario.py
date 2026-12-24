@@ -1541,7 +1541,11 @@ def test_schedule_c_stacking_requires_a_current_anchor(tmp_path, capsys):
         "remaining_income": 0, "miscellaneous_other_income": 0, "gambling_income": 0,
         "schedule_1_line_3_business_income": 80000, "total": 80000,
     }
-    result["form_1040"].update(line_8_schedule1_other=80000, line_11_agi=247000)
+    # 80,000 * 92.35% = 73,880; Social Security on the 26,100 left under the
+    # 176,100 base at 12.4% = 3,236.40, Medicare at 2.9% = 2,142.52; half = 2,689.46.
+    half = 2689.46
+    result["form_1040"].update(line_8_schedule1_other=80000, line_10_adjustments=half,
+                               line_11_agi=247000 - half)
     write_secure(path, json.dumps(result))
     args = ["--workspace", str(ws), "--result", str(path), "--year", "2026", "--json"]
 

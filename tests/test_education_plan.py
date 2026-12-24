@@ -692,3 +692,15 @@ def test_unranked_table_lists_the_lowest_estimated_settlements():
     table = [line for line in education_plan.render_markdown(plan).splitlines()
              if line.startswith("| ") and "---" not in line][1:]
     assert table[0].endswith(f"| ${lowest:,.2f} |")
+
+
+def test_a_student_loan_deduction_keeps_candidates_unranked(california):
+    # The scholarship raises MAGI, which can take the 2,500 deduction away.
+    row = _student(expenses=5600, assistance=5600, scholarship={
+        "flexible_total": 4400, "included": 0, "recipient_on_return": True})
+    result, profile, law = _case([row])
+    _state(result, profile, law, california, 551)
+    result["form_1040"].update(line_1z_total_wages=41750, line_10_adjustments=2500)
+    plan = _compare(result, profile, law)
+    assert not plan["ranked"]
+    assert any("Schedule 1 adjustments beyond" in reason for reason in plan["limitations"])

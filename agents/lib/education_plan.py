@@ -441,7 +441,9 @@ def _income_reasons(ret: _Return, screen: dict, report: scenario.ScenarioReport,
         (screen["agi_credits"], "Schedule 3 credits other than the education credits are held at their recorded amounts"),
         (_amount(form, "line_13b_schedule_1a_deductions"),
          "Federal Schedule 1-A deductions are held at the recorded amounts"),
-        (_amount(form, "line_10_adjustments") != report.base_outcome.adjustments,
+        # The plan holds the other adjustments too, so take them back out.
+        (_amount(form, "line_10_adjustments") != round(
+            report.base_outcome.adjustments - report.inputs["held"].get("other_adjustments", 0.0), 2),
          "Federal Schedule 1 adjustments beyond the modeled self-employment deduction are held"),
         (_amount(form, "line_13a_qbi_deduction"),
          "The federal qualified business income deduction needs a reviewed comparison"),

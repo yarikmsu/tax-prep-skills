@@ -65,6 +65,7 @@ from agents.lib.scenario import (  # noqa: E402
     ScenarioError,
     _rate_kwargs,
     extract_baseline_inputs,
+    require_the_return,
     line_13c_claimed,
     medical_floor_may_move,
     medical_floor_sentence,
@@ -1212,6 +1213,9 @@ def _main(argv: list) -> int:
                 form_1040["line_8_schedule1_other"], "line_8_schedule1_other")
 
         state_incomes = _parse_state_amounts(args.income, what="income", combine="sum")
+        if state_incomes:
+            # Without an income nothing is priced, only the deadlines listed.
+            require_the_return(result, compute_scenario(baseline_inputs, {}, **rate_kwargs))
         rate_overrides = _parse_state_amounts(args.ptet_rate, what="ptet-rate",
                                               combine="reject")
         qbi_eligible = {s.strip().upper() for s in (args.qbi_eligible or []) if s.strip()}
