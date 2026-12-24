@@ -62,6 +62,7 @@ def test_pub_974_review_is_bound_to_the_worked_form(case):
     result, profile, ledger, settled = case
     profile["flags"] = {"has_marketplace_insurance": True}
     result["form_8962"] = dict(line_24_total_ptc=300, line_25_advance_ptc=100)
+    settled["inputs"]["health"]["policies"][0]["marketplace"] = True
     with pytest.raises(ValueError, match="974"):
         health(*case)
     ledger.append(replace(_source("974", "primary", pub_974_eligible_premiums=400),
@@ -71,6 +72,12 @@ def test_pub_974_review_is_bound_to_the_worked_form(case):
                   reviewed_8962=dict(result["form_8962"]))
     settled["inputs"]["remaining_adjustments"] = 500
     assert health(*case)["health_by_trade"] == {"a": 400}
+    # The credit already counted the rest of these premiums.
+    settled["inputs"]["health"]["schedule_a_by_trade"] = {"a": 100}
+    result["schedule_a"] = {"medical_expenses": 100}
+    with pytest.raises(ValueError, match="coordinated with Form 8962"):
+        health(*case)
+    del settled["inputs"]["health"]["schedule_a_by_trade"], result["schedule_a"]
     # Seven eligible months of 100: a worksheet cannot allow more.
     ledger[-1] = replace(ledger[-1], key_boxes=(("pub_974_eligible_premiums", 701),))
     with pytest.raises(ValueError, match="monthly eligible premiums"):
@@ -104,8 +111,84 @@ def test_health_refusals(case, defect):
         health(*case)
 
 
-def test_marketplace_statement_without_advance_credit_requires_review(case):
-    _, _, ledger, _ = case
-    ledger.append(replace(_source("exchange", "primary"), form_type="1095-A"))
+def _coordinate(case, **flags):
+    result, profile, _, settled = case
+    profile["flags"] = flags
+    settled["inputs"]["health"]["policies"][0]["marketplace"] = True
+    return case
+
+
+@pytest.mark.parametrize("flags", [
+    {}, {"has_marketplace_insurance": True}, {"has_marketplace_insurance": True, "claims_premium_tax_credit": True},
+    {"has_marketplace_insurance": True, "has_advance_premium_credit": True, "claims_premium_tax_credit": False}])
+def test_a_marketplace_policy_with_a_possible_credit_requires_review(case, flags):
+    with pytest.raises(ValueError, match="974"):
+        health(*_coordinate(case, **flags))
+
+
+def test_a_marketplace_policy_at_full_price_is_ordinary(case):
+    # Two noes need no Form 8962, so there is nothing to coordinate.
+    _coordinate(case, has_marketplace_insurance=True, has_advance_premium_credit=False, claims_premium_tax_credit=False)
+    assert health(*case)["schedule_1_line_17_health"] == 620
+    # A worked credit outranks the two noes.
+    case[0]["form_8962"] = {"line_24_total_ptc": 300}
     with pytest.raises(ValueError, match="974"):
         health(*case)
+    del case[0]["form_8962"]
+    case[3]["inputs"]["health"]["policies"][0]["marketplace"] = None
+    with pytest.raises(ValueError, match="bought through the Marketplace"):
+        health(*case)
+
+
+def test_a_relatives_marketplace_plan_leaves_an_ordinary_policy_alone(case):
+    result, profile, ledger, settled = case
+    profile["flags"] = {"has_marketplace_insurance": True, "claims_premium_tax_credit": True}
+    result["form_8962"] = dict(line_24_total_ptc=300, line_25_advance_ptc=100)
+    ledger.append(replace(_source("exchange", "primary"), form_type="1095-A"))
+    settled["inputs"]["health"]["schedule_a_by_trade"] = {"a": 580}
+    result["schedule_a"] = {"medical_expenses": 580}
+    assert health(*case)["schedule_1_line_17_health"] == 620
+
+
+def test_an_empty_policy_list_cannot_hide_a_premium(case):
+    _, _, ledger, settled = case
+    ledger.clear()
+    review = settled["inputs"]["health"]
+    review.update(policies=[], other_adjustments=0)
+    with pytest.raises(ValueError, match="premium with no policy"):
+        health(*case)
+    review["other_adjustments"] = 620
+    assert health(*case) == {}
+    del review["other_adjustments"]
+    with pytest.raises(ValueError, match="apart from lines"):
+        health(*case)
+
+
+def test_other_medical_costs_need_a_schedule_a_only_when_it_is_used(case):
+    result, _, _, settled = case
+    settled["inputs"]["health"]["other_medical"] = 500
+    assert health(*case)["schedule_1_line_17_health"] == 620
+    result["schedule_a"] = {"medical_expenses": None, "use_itemized": False, "inputs": {"medical_expenses": 0}}
+    assert health(*case)["schedule_1_line_17_health"] == 620
+    for used in ({"use_itemized": True}, {"medical_expenses": 1120}):
+        result["schedule_a"] = {"medical_expenses": 0, "use_itemized": False, **used}
+        with pytest.raises(ValueError, match="duplicate Form 7206"):
+            health(*case)
+
+
+def test_only_the_policy_holders_own_income_narrows_the_form(case):
+    _, profile, _, settled = case
+    spouse = dict(line_13_deductible_half=1000, other_net_profit=20000, approved_form_4361=False)
+    settled["by_owner"]["spouse"] = spouse
+    profile["flags"] = {"lives_abroad": True}
+    assert health(*case)["schedule_1_line_17_health"] == 620
+    profile["flags"]["claims_foreign_earned_income_exclusion"] = True
+    with pytest.raises(ValueError, match="separately"):
+        health(*case)
+    del profile["flags"]["claims_foreign_earned_income_exclusion"]
+    for field, value in (("other_net_profit", 1), ("approved_form_4361", True)):
+        owner = settled["by_owner"]["primary"]
+        settled["by_owner"]["primary"] = {**owner, field: value}
+        with pytest.raises(ValueError, match="separately"):
+            health(*case)
+        settled["by_owner"]["primary"] = owner

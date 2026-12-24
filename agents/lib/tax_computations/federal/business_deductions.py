@@ -185,6 +185,8 @@ def _monthly(row):
 
 def health(result, profile, ledger, settled):
     """Form 7206 for regular Schedule C trades and ordinary medical coverage."""
+    from agents.lib.capabilities import _form_8962_required
+
     inputs = settled["inputs"]
     review = inputs.get("health")
     sources = {r.doc_id: r for r in ledger if r.skipped is None and HEALTH_BOXES.intersection(dict(r.key_boxes))}
@@ -196,15 +198,20 @@ def health(result, profile, ledger, settled):
     policies = review.get("policies")
     if not isinstance(policies, list):
         raise ValueError("Review self-employed health policies")
+    other = money(review.get("other_adjustments", None if remaining or policies else 0),
+                  "remaining adjustments apart from lines 15–17")
     if not policies and not sources:
+        if other != remaining:
+            raise ValueError("Adjustments beyond lines 15 and 16 include a premium with no policy recorded")
         return {}
     flags = profile.get("flags") or {}
     year = settled["computed_tax_year"]
+    separate = ("Review Form 7206 separately outside regular Schedule C coverage for "
+                f"{_FORM_7206_YEARS[0]} to {_FORM_7206_YEARS[-1]}")
+    # Living abroad excludes nothing by itself: line 12 is Form 2555's exclusion.
     if (year not in _FORM_7206_YEARS or review.get("regular_schedule_c_only") is not True
-            or flags.get("lives_abroad") or result.get("form_2555")
-            or any(v["other_net_profit"] or v["approved_form_4361"] for v in settled["by_owner"].values())):
-        raise ValueError("Review Form 7206 separately outside regular Schedule C coverage for "
-                         f"{_FORM_7206_YEARS[0]} to {_FORM_7206_YEARS[-1]}")
+            or flags.get("claims_foreign_earned_income_exclusion") or result.get("form_2555")):
+        raise ValueError(separate)
     trades = {t["activity_id"]: t for t in result["schedule_c"]["activities"]}
     paid: dict[str, float] = {}
     deductions: dict[str, float] = {}
@@ -221,21 +228,27 @@ def health(result, profile, ledger, settled):
         seen.add(record.source_sha256)
         return money(dict(record.key_boxes)[field], field)
 
-    from agents.lib.tie_out import is_form_1095a
+    # Publication 974 joins the two only where there is a credit: a Marketplace
+    # plan at full price, with both credit questions answered no, is ordinary.
     ptc = result.get("form_8962") or {}
-    coordinate = (flags.get("has_marketplace_insurance") or flags.get("claims_premium_tax_credit")
-                  or flags.get("has_advance_premium_credit") or ptc.get("line_24_total_ptc") is not None
-                  or any(is_form_1095a(r) for r in ledger if r.skipped is None))
+    credit = (_form_8962_required({**flags, "has_marketplace_insurance": True})
+              or ptc.get("line_24_total_ptc") is not None)
+    coordinated = set()
     for row in policies:
         key = row.get("activity_id") if isinstance(row, dict) else None
         trade = trades.get(key) if isinstance(key, str) else None
         if not trade or row.get("established_under_trade") is not True:
             raise ValueError("Confirm each insurance policy is established under its trade")
         person = trade["person"]
+        owner = settled["by_owner"][person]
+        if owner["other_net_profit"] or owner["approved_form_4361"]:
+            raise ValueError(separate)
+        if type(row.get("marketplace")) is not bool:
+            raise ValueError("Say whether each policy was bought through the Marketplace")
         gross, allowed = _monthly(row)
         if gross != read(row.get("source"), person, PREMIUM):
             raise ValueError("Monthly premiums disagree with the insurance statement")
-        if coordinate or row.get("marketplace") is not False:
+        if credit and row["marketplace"]:
             if (row.get("coordination_reviewed") is not True or not ptc
                     or ptc.get("line_24_total_ptc") is None or row.get("reviewed_8962") != ptc):
                 raise ValueError("Review Publication 974 coordination with the current Form 8962")
@@ -243,6 +256,7 @@ def health(result, profile, ledger, settled):
             if adjusted > allowed:
                 raise ValueError("Coordinated premiums exceed monthly eligible premiums")
             allowed = adjusted
+            coordinated.add(key)
         paid[key] = round(paid.get(key, 0) + gross, 2)
         eligible[key] = round(eligible.get(key, 0) + allowed, 2)
     if sources:
@@ -262,7 +276,6 @@ def health(result, profile, ledger, settled):
                       "line_7_half_se": share, "line_9_retirement": retirement_amount,
                       "line_13_limit": limit, "line_14_deduction": deductions[key]})
     total = round(sum(deductions.values()), 2)
-    other = money(review.get("other_adjustments"), "remaining adjustments apart from lines 15–17")
     if round(total + other, 2) != remaining:
         raise ValueError("Schedule 1 line 17 must equal the allowable Form 7206 deduction")
     remainder = review.get("schedule_a_by_trade", {})
@@ -270,13 +283,15 @@ def health(result, profile, ledger, settled):
         raise ValueError("Match Schedule A health costs to reviewed trades")
     for key, value in remainder.items():
         residual = money(value, "Schedule A residual premium")
-        if residual > round(paid[key] - deductions[key], 2) or (coordinate and residual):
+        if residual > round(paid[key] - deductions[key], 2) or (key in coordinated and residual):
             raise ValueError("Review Schedule A premiums already deducted or coordinated with Form 8962")
         medical = round(medical + residual, 2)
     schedule = result.get("schedule_a") or {}
-    recorded = schedule.get("medical_expenses")
-    if (money(0 if recorded is None else recorded, "Schedule A medical expenses") != medical
+    recorded = money(schedule.get("medical_expenses") or 0, "Schedule A medical expenses")
+    # A return on the standard deduction can leave its medical costs out.
+    unused = not recorded and schedule.get("use_itemized") is not True
+    if ((recorded != medical and not unused)
             or money(schedule.get("medical_deductible", 0), "medical deduction") > medical
-            or (schedule.get("inputs") or {}).get("medical_expenses", medical) != medical):
+            or ((schedule.get("inputs") or {}).get("medical_expenses", medical) != medical and not unused)):
         raise ValueError("Reconcile Schedule A medical expenses without duplicate Form 7206 premiums")
     return {"schedule_1_line_17_health": total, "health_by_trade": deductions, "forms_7206": forms}

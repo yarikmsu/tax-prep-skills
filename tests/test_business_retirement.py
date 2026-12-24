@@ -96,7 +96,9 @@ def test_adjustments_without_a_plan_must_be_named_as_other(household):
     with pytest.raises(ValueError, match="excluding lines 15 and 16"):
         build()
     inputs["retirement"]["other_adjustments"] = 3500
+    inputs["health"]["other_adjustments"] = 3500
     assert "retirement_by_trade" not in build()
+    inputs["health"]["other_adjustments"] = 0
     inputs.update(remaining_adjustments=0, retirement=dict(confirmed=True, plans=[]))
     assert build()["line_10_adjustments"] == 3391.09
 
