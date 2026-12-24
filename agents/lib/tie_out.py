@@ -789,9 +789,16 @@ def _marketplace_title(title: str) -> bool:
     return bare or "MARKETPLACESTATEMENT" in "".join(words) and not california
 
 
+# "Form1095A" and "Form1095A2025" are one word. More digits on either side make
+# a longer number, and a letter after the A another word.
+_JOINED_1095A = re.compile(r"(?<![0-9])1095A[0-9]{0,4}(?![0-9A-Z])")
+
+
 def _names_form_1095a(filename: str) -> bool:
     """A file NAME says the form outright: a bare 1095 in one may end an account number."""
     words = _form_words(Path(filename).stem)
+    if any(_JOINED_1095A.search(word) for word in words):
+        return True
     return _marketplace_title(" ".join(word for word in words if word != "1095")) or any(
         pair == ("1095", "A") for pair in zip(words, words[1:]))
 
@@ -805,15 +812,21 @@ _FORM_1095A_LABELS = ("1095A", "RECIPIENTINFORMATION", "MARKETPLACEASSIGNEDPOLIC
 def _check_marketplace_pdfs(workspace: Path, files: set[str], missing: list[str],
                             advisories: list[str]) -> None:
     """Look for the printed form even in a misclassified or skipped PDF."""
-    from agents.lib.parse_utils import extract_pdf_text
+    from agents.lib import parse_utils
 
+    pdfs = [name for name in sorted(files) if Path(name).suffix.lower() == ".pdf"]
+    # Extraction refuses every PDF off the lock, which would read below as a
+    # folder of unreadable documents and pass.
+    off_lock = parse_utils._off_lock_parsers() if pdfs else ""
+    if off_lock:
+        missing.append(f"No PDF could be screened for Form 1095-A: {off_lock}. Restore the pinned tree: "
+                       "sh agents/lib/run.sh -m pip install -r requirements.txt")
+        return
     unread = []
-    for name in sorted(files):
+    for name in pdfs:
         path = workspace / name
-        if path.suffix.lower() != ".pdf":
-            continue
         try:
-            pages = extract_pdf_text(str(path), workspace=str(workspace))
+            pages = parse_utils.extract_pdf_text(str(path), workspace=str(workspace))
         except Exception:
             # Never include a parser's message: it can quote the document.
             pages = {}

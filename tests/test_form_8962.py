@@ -22,7 +22,7 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
-from agents.lib import capabilities, material_evidence, receipt  # noqa: E402
+from agents.lib import capabilities, material_evidence, parse_utils, receipt  # noqa: E402
 from agents.lib import filing_package as FP  # noqa: E402
 from agents.lib import parse_records as PR  # noqa: E402
 from agents.lib import return_builder as RB  # noqa: E402
@@ -1412,6 +1412,11 @@ def _screen(tmp_path, filename, lines, form_type="Exchange notice"):
     ("scan3.pdf", _PRINTED_1095A, True),
     ("1095-A.pdf", ("A letter",), True), ("form_1095a_2025.pdf", ("A letter",), True),
     ("Health Insurance Marketplace Statement.pdf", ("A letter",), True),
+    ("Form1095A.pdf", ("A letter",), True), ("Form1095A2025.pdf", ("A letter",), True),
+    ("2025Form1095A.pdf", ("A letter",), True),
+    # The same characters inside a longer number or word are not the form.
+    ("stmt881095A.pdf", ("Interest",), False), ("ref1095A88213.pdf", ("Interest",), False),
+    ("ref1095AB.pdf", ("Interest",), False),
     # An account number, the B form, and a letter or an organizer that names the form.
     ("chase-1095.pdf", ("Interest",), False), ("1095-2025-B.pdf", ("Coverage",), False),
     ("letter.pdf", ("Enclosed is your Form 1095-A, Health Insurance Marketplace Statement",), False),
@@ -1431,6 +1436,14 @@ def test_a_pdf_with_no_readable_text_is_named_for_a_person_to_open(tmp_path):
     refusals, unread = _screen(tmp_path, "scan3.pdf", ())
     assert not refusals and len(unread) == 1
     assert T.source_display_name("documents/scan3.pdf") in unread[0]
+
+
+def test_an_off_lock_parser_fails_the_screen_instead_of_blaming_the_documents(tmp_path, monkeypatch):
+    monkeypatch.setattr(parse_utils, "_off_lock_parsers", lambda: "pdfplumber 0.0.1 (lock pins 9.9.9)")
+    refusals, unread = _screen(tmp_path, "scan3.pdf", _PRINTED_1095A)
+    assert len(refusals) == 1 and not unread
+    assert "pdfplumber 0.0.1" in refusals[0] and "requirements.txt" in refusals[0]
+    assert not T.evaluate([], {}, [], source_workspace=tmp_path).missing_result_targets
 
 
 @pytest.mark.parametrize("pair", [_void_pair, _superseded_pair])
