@@ -75,7 +75,7 @@ def _w2(doc, person, wages, medicare, federal, california, **boxes):
                    state_withholding_ca=california, **boxes)
 
 
-def _business(result, template, profile, person, gross, expenses, home, ss_wages, adjustments, qbi):
+def _business(result, template, profile, person, gross, expenses, home, ss_wages, adjustments, half_se_tax):
     net = gross - expenses - home
     profile["flags"]["has_self_employment"] = True
     result["schedule_c"] = {
@@ -89,8 +89,8 @@ def _business(result, template, profile, person, gross, expenses, home, ss_wages
         "tax_year": 2025, "by_owner": {person: {"confirmed": True, "ss_wages": ss_wages, "other_net_profit": 0}},
         "remaining_adjustments": adjustments, "adjustments_exclude_se_deduction": True,
         "remaining_other_taxes": 0, "other_taxes_exclude_se_tax": True}}
-    result["form_1040"]["line_13a_qbi_deduction"] = round(qbi * .20, 2)
-    result["form_8995_qbi"] = {"line_2_total_qbi": qbi, "line_6_reit_dividends": 0}
+    result["qbi_inputs"] = {"reviewed": True, "ordinary_trades_only": True, "trades": {
+        "trade": {"person": person, "qualified": True, "half_se_tax": half_se_tax, "is_sstb": False}}}
     books = _record("books", "business books", person, self_employment_book_gross=gross)
     books["business_receipts"] = [{"payment_id": "p1", "amount": gross, "reported_by": ["nec"],
                                    "evidence_file": "documents/books.csv"}]
@@ -143,7 +143,7 @@ def side_business(tmp_path):
     profile, law, template, result = _start(tmp_path, "Single")
     # 29,500 * 92.35% * 15.3% = 4,168.22, half 2,084.11. QBI 29,500 - 2,084.11.
     records = [_w2("w2", "primary", 95000, 95000, 14000, 5000),
-               *_business(result, template, profile, "primary", 40000, 9000, 1500, 95000, 0, 27415.89)]
+               *_business(result, template, profile, "primary", 40000, 9000, 1500, 95000, 0, 2084.11)]
     return profile, law, result, records, {
         "line_10_adjustments": 2084.11, "line_11_agi": 122415.89, "line_15_taxable_income": 101182.71,
         "line_16_tax": 17174.20, "line_24_total_tax": 21342.42}, {"line_19": 116709.89, "line_64": 7139.66}
@@ -156,7 +156,7 @@ def freelancer_spouse(tmp_path):
     # whole: 90,000 * 92.35% * 15.3% = 12,716.60 (6,358.30 half). Line 10 adds
     # SEP 15,000 and health 9,600; QBI is 90,000 less all three.
     records = [_w2("w2", "primary", 150000, 150000, 30000, 11000, w2_elective_deferrals=0),
-               *_business(result, template, profile, "spouse", 110000, 20000, 0, 0, 24600, 59041.70),
+               *_business(result, template, profile, "spouse", 110000, 20000, 0, 0, 24600, 6358.30),
                _record("sep", "SEP statement", "spouse", sep_employer=15000),
                _record("pub560", "Pub. 560 worksheet", "spouse", plan_deduction_reviewed=15000),
                _record("premiums", "health premiums", "spouse", se_health_premiums=9600)]
@@ -224,7 +224,11 @@ def prepared(tmp_path_factory):
             profile, law, result, records, federal, california = household(tmp_path_factory.mktemp("household"))
             ledger = tie_out.load_ledger({"records": records, "tax_year": 2025})
             status = result["meta"]["filing_status"]
-            result["form_1040"].update(return_builder.build(result, law, ledger, status, profile))
+            form_8995 = {}
+            result["form_1040"].update(return_builder._build_with_payment_workpaper(
+                result, law, ledger, status, profile, qbi_output=form_8995)[0])
+            if form_8995.get("workpaper"):
+                result["form_8995_qbi"] = form_8995["workpaper"]
             other = return_builder.schedule1_other_workpaper(result, ledger, profile)
             if other:
                 result["schedule_1_other_income"].update(other)
@@ -254,6 +258,8 @@ def test_the_return_matches_the_hand_worked_lines(prepared, household):
     _, _, result, federal, california = prepared(household)
     assert {key: result["form_1040"][key] for key in federal} == federal
     assert {key: result["california_540"][key] for key in california} == california
+    qbi = {side_business: 27415.89, freelancer_spouse: 59041.70}.get(household)
+    assert (result.get("form_8995_qbi") or {}).get("line_2_total_qbi") == qbi
 
 
 @pytest.mark.parametrize("household", HOUSEHOLDS)
