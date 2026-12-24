@@ -620,7 +620,7 @@ line 16 total once in `remaining_adjustments`. Use the resulting
 ### Self-employed medical premiums
 
 For each trade with a plan, apply the covered-year Form 7206 instructions.
-The engine supports ordinary TY2025 Schedule C medical policies. Stop for
+The engine supports ordinary TY2025 and TY2026 Schedule C medical policies. Stop for
 separate review of long-term care, excluded income, additional SE income,
 public safety exclusions or other unsupported cases. Ask about subsidized
 coverage eligibility through either spouse and any qualifying family

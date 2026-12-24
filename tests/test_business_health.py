@@ -44,6 +44,20 @@ def test_form_7206_earnings_limit_and_unused_premiums(case):
         health(*case)
 
 
+@pytest.mark.parametrize("year,source_year,refusal", [
+    (2026, 2026, None), (2026, 2025, "source"), (2027, 2027, "separately"), (2024, 2024, "separately")])
+def test_only_a_year_with_a_reviewed_form_is_computed(case, year, source_year, refusal):
+    # The final 2026 Form 7206 keeps the 2025 lines 1 and 4 through 14.
+    _, _, ledger, settled = case
+    settled["computed_tax_year"] = year
+    ledger[0] = replace(ledger[0], source_form={"tax_year": source_year})
+    if refusal is None:
+        assert health(*case)["schedule_1_line_17_health"] == 620
+    else:
+        with pytest.raises(ValueError, match=refusal):
+            health(*case)
+
+
 def test_pub_974_review_is_bound_to_the_worked_form(case):
     result, profile, ledger, settled = case
     profile["flags"] = {"has_marketplace_insurance": True}
@@ -57,6 +71,11 @@ def test_pub_974_review_is_bound_to_the_worked_form(case):
                   reviewed_8962=dict(result["form_8962"]))
     settled["inputs"]["remaining_adjustments"] = 500
     assert health(*case)["health_by_trade"] == {"a": 400}
+    # Seven eligible months of 100: a worksheet cannot allow more.
+    ledger[-1] = replace(ledger[-1], key_boxes=(("pub_974_eligible_premiums", 701),))
+    with pytest.raises(ValueError, match="monthly eligible premiums"):
+        health(*case)
+    ledger[-1] = replace(ledger[-1], key_boxes=(("pub_974_eligible_premiums", 400),))
     result["form_8962"]["line_24_total_ptc"] += 1
     with pytest.raises(ValueError, match="974"):
         health(*case)

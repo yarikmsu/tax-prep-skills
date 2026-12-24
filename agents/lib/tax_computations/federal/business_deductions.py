@@ -159,6 +159,8 @@ def retirement(inputs, activities, calculated, ledger, law, year, owners):
 PREMIUM = "se_health_premiums"
 COORDINATED = "pub_974_eligible_premiums"
 HEALTH_BOXES = {PREMIUM, COORDINATED}
+# Years whose final Form 7206 has the line 1-14 arithmetic below.
+_FORM_7206_YEARS = (2025, 2026)
 
 
 def _monthly(row):
@@ -182,7 +184,7 @@ def _monthly(row):
 
 
 def health(result, profile, ledger, settled):
-    """TY2025 Form 7206 for regular Schedule C trades and ordinary medical coverage."""
+    """Form 7206 for regular Schedule C trades and ordinary medical coverage."""
     inputs = settled["inputs"]
     review = inputs.get("health")
     sources = {r.doc_id: r for r in ledger if r.skipped is None and HEALTH_BOXES.intersection(dict(r.key_boxes))}
@@ -197,10 +199,12 @@ def health(result, profile, ledger, settled):
     if not policies and not sources:
         return {}
     flags = profile.get("flags") or {}
-    if (settled["computed_tax_year"] != 2025 or review.get("regular_schedule_c_only") is not True
+    year = settled["computed_tax_year"]
+    if (year not in _FORM_7206_YEARS or review.get("regular_schedule_c_only") is not True
             or flags.get("lives_abroad") or result.get("form_2555")
             or any(v["other_net_profit"] or v["approved_form_4361"] for v in settled["by_owner"].values())):
-        raise ValueError("Review Form 7206 separately outside regular TY2025 Schedule C coverage")
+        raise ValueError("Review Form 7206 separately outside regular Schedule C coverage for "
+                         f"{_FORM_7206_YEARS[0]} to {_FORM_7206_YEARS[-1]}")
     trades = {t["activity_id"]: t for t in result["schedule_c"]["activities"]}
     paid: dict[str, float] = {}
     deductions: dict[str, float] = {}
@@ -211,7 +215,7 @@ def health(result, profile, ledger, settled):
     def read(doc, person, field):
         record = sources.pop(doc, None) if isinstance(doc, str) else None
         if (record is None or record.person != person or not record.source_sha256
-                or record.source_sha256 in seen or (record.source_form or {}).get("tax_year") != 2025
+                or record.source_sha256 in seen or (record.source_form or {}).get("tax_year") != year
                 or HEALTH_BOXES.intersection(dict(record.key_boxes)) != {field}):
             raise ValueError("Missing, duplicate or mismatched Form 7206 source")
         seen.add(record.source_sha256)
