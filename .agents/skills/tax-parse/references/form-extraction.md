@@ -193,7 +193,7 @@ month and the line 33 annual totals.
     the ledger as skips, the VOID one with "VOID" in its `form_type`, each
     with a reason starting "void", and the same `person`, payer, covered
     `source_form.tax_year` and `series_id` (and `account_last4`, the policy
-    number's last four, where recorded). The pairing is one to one: when
+    number's last four, required on both). The pairing is one to one: when
     two or more forms share those fields, record `account_last4` on every
     one so each VOID form names the one form it voids. A VOID form kept in
     the sums excuses nothing. A form type that says the box is not checked is
@@ -205,7 +205,10 @@ month and the line 33 annual totals.
     record's `doc_id`. Give both the covered `tax_year` and the same
     `series_id` (the policy's lineage), and `source_form.corrected: true` on
     the corrected one, as in [source reconciliation](source-reconciliation.md).
-    Where both record `account_last4` (line 2's policy number), it must match.
+    Record matching `account_last4` from line 2 on both, its last four letters
+    or digits, letters in capitals. If unavailable, or if the correction changed
+    the policy number, hold for review: ask the Marketplace for a VOID form for
+    the old number. Never substitute a shared series for the policy number.
 - California's FTB 3895 ("California Health Insurance Marketplace
   Statement") is a state form, not a Form 1095-A: Form 8962 never reads it.
 - The `input.form_8962` review binds every Form 1095-A file, skipped ones

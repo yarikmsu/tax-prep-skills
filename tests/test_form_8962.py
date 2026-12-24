@@ -22,11 +22,12 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
-from agents.lib import capabilities, material_evidence, receipt  # noqa: E402
+from agents.lib import capabilities, material_evidence, parse_utils, receipt  # noqa: E402
 from agents.lib import filing_package as FP  # noqa: E402
 from agents.lib import parse_records as PR  # noqa: E402
 from agents.lib import return_builder as RB  # noqa: E402
 from agents.lib import tie_out as T  # noqa: E402
+from agents.lib.tax_computations.federal import source_reconciliation  # noqa: E402
 from agents.lib.tax_law_fetcher import (  # noqa: E402
     TaxLawSetError,
     cache_schema,
@@ -781,10 +782,10 @@ def _superseded_pair(**changes):
     disposition evidence `source_reconciliation` asks of any superseded form."""
     original = dict(_1095a(None), key_boxes={}, skipped="superseded by a corrected Form 1095-A",
                     source_sha256="1" * 64,
-                    source_form={"tax_year": 2025, "series_id": "policy-a", "superseded_by": "corrected"})
+                    source_form={"tax_year": 2025, "account_last4": "1111", "series_id": "policy-a", "superseded_by": "corrected"})
     corrected = dict(_1095a(3600.00, "corrected", "documents/1095A-corrected.pdf"),
                      form_type="1095-A CORRECTED", source_sha256="2" * 64,
-                     source_form={"tax_year": 2025, "series_id": "policy-a", "corrected": True})
+                     source_form={"tax_year": 2025, "account_last4": "1111", "series_id": "policy-a", "corrected": True})
     for record, fields in changes.items():
         {"original": original, "corrected": corrected}[record].update(fields)
     return [original, corrected]
@@ -793,7 +794,7 @@ def _superseded_pair(**changes):
 def _void_pair(**changes):
     """A Form 1095-A sent in error and the VOID form the Marketplace sent for
     the same policy: the instructions use neither, so both are skipped."""
-    policy = {"tax_year": 2025, "series_id": "policy-v"}
+    policy = {"tax_year": 2025, "series_id": "policy-v", "account_last4": "1111"}
     original = dict(_1095a(None, "sent-in-error", "documents/1095A-error.pdf"), key_boxes={},
                     skipped="void: the Marketplace's VOID form replaces it", source_form=dict(policy))
     void = dict(_1095a(None, "void", "documents/1095A-void.pdf"), form_type="1095-A VOID", key_boxes={},
@@ -1360,3 +1361,99 @@ def test_a_filer_who_needs_no_form_8962_is_unchanged(tmp_path):
                               "form_8962": json.loads((REPO / "agents/templates/result_template.json")
                                                       .read_text())["form_8962"]}) == [
         {"key": "form_1040", "title": "Form 1040", "sequence": None}]
+
+
+@pytest.mark.parametrize("pair", [_void_pair, _superseded_pair])
+@pytest.mark.parametrize("missing", [(0,), (1,), (0, 1)])
+def test_policy_lineage_alone_cannot_excuse_a_skip(pair, missing):
+    records = pair()
+    for i in missing:
+        del records[i]["source_form"]["account_last4"]
+    failed, refusals = _skip_refusals(records)
+    assert failed and any("account_last4" in refusal for refusal in refusals)
+
+
+def test_marketplace_answer_must_agree_with_received_form():
+    ledger = T.load_ledger({"records": [_1095a(3600.00)]})
+    report = T.evaluate(ledger, {"form_8962": NET_CREDIT}, [ledger[0].file],
+                        profile={"flags": {"has_marketplace_insurance": False}})
+    assert report.failed and any("has_marketplace_insurance" in msg for msg in report.missing_result_targets)
+
+
+# The blank TY2026 Form 1095-A's own extracted text, and the start of the TY2025 FTB 3895's.
+_PRINTED_1095A = ("1095-A Health Insurance Marketplace Statement VOID OMB No. 1545-2232", "Form", "2026",
+                  "Part I Recipient Information",
+                  "1 Marketplace identifier 2 Marketplace-assigned policy number 3 Policy issuer's name",
+                  "Part II Covered Individuals")
+
+
+def _screen(tmp_path, filename, lines, form_type="Exchange notice"):
+    from reportlab.pdfgen.canvas import Canvas
+
+    from agents.lib.secure_fs import secure_path
+
+    record = dict(_1095a(None), file=f"documents/{filename}", form_type=form_type, key_boxes={}, skipped="unrelated")
+    ledger = T.load_ledger({"records": [record]})
+    path = tmp_path / ledger[0].file
+    path.parent.mkdir()
+    secure_path(path.parent)
+    pdf = Canvas(str(path))
+    for number, line in enumerate(lines):
+        pdf.drawString(36, 720 - 14 * number, line)
+    pdf.showPage()
+    pdf.save()
+    secure_path(path)
+    report = T.evaluate(ledger, {}, [ledger[0].file], source_workspace=tmp_path)
+    return ([m for m in report.missing_result_targets if "1095-A" in m],
+            [a for a in report.advisories if "Not screened" in a])
+
+
+@pytest.mark.parametrize("filename, lines, refused", [
+    ("scan3.pdf", _PRINTED_1095A, True),
+    ("1095-A.pdf", ("A letter",), True), ("form_1095a_2025.pdf", ("A letter",), True),
+    ("Health Insurance Marketplace Statement.pdf", ("A letter",), True),
+    ("Form1095A.pdf", ("A letter",), True), ("Form1095A2025.pdf", ("A letter",), True),
+    ("2025Form1095A.pdf", ("A letter",), True),
+    # The same characters inside a longer number or word are not the form.
+    ("stmt881095A.pdf", ("Interest",), False), ("ref1095A88213.pdf", ("Interest",), False),
+    ("ref1095AB.pdf", ("Interest",), False),
+    # An account number, the B form, and a letter or an organizer that names the form.
+    ("chase-1095.pdf", ("Interest",), False), ("1095-2025-B.pdf", ("Coverage",), False),
+    ("letter.pdf", ("Enclosed is your Form 1095-A, Health Insurance Marketplace Statement",), False),
+    ("8962.pdf", ("Enter the Marketplace-assigned policy number from Form 1095-A, line 2",), False),
+    # A street number is no reason to pass over the form.
+    ("scan4.pdf", (*_PRINTED_1095A, "3895 Main Street"), True),
+    ("state.pdf", ("TAXABLE YEAR California Health Insurance CALIFORNIA FORM", "2025 Marketplace Statement 3895",
+                   "Marketplace identifier Marketplace-assigned policy number Policy issuer's name",
+                   "Part I Covered Individuals", "See federal Form 1095-A"), False)])
+def test_only_the_form_itself_needs_a_form_1095a_record(tmp_path, filename, lines, refused):
+    refusals, unread = _screen(tmp_path, filename, lines)
+    assert bool(refusals) is refused and not unread
+    assert not refusals or all(T.source_display_name(f"documents/{filename}") in m for m in refusals)
+
+
+def test_a_pdf_with_no_readable_text_is_named_for_a_person_to_open(tmp_path):
+    refusals, unread = _screen(tmp_path, "scan3.pdf", ())
+    assert not refusals and len(unread) == 1
+    assert T.source_display_name("documents/scan3.pdf") in unread[0]
+
+
+def test_an_off_lock_parser_fails_the_screen_instead_of_blaming_the_documents(tmp_path, monkeypatch):
+    monkeypatch.setattr(parse_utils, "_off_lock_parsers", lambda: "pdfplumber 0.0.1 (lock pins 9.9.9)")
+    refusals, unread = _screen(tmp_path, "scan3.pdf", _PRINTED_1095A)
+    assert len(refusals) == 1 and not unread
+    assert "pdfplumber 0.0.1" in refusals[0] and "requirements.txt" in refusals[0]
+    assert not T.evaluate([], {}, [], source_workspace=tmp_path).missing_result_targets
+
+
+@pytest.mark.parametrize("pair", [_void_pair, _superseded_pair])
+def test_a_policy_number_may_end_in_letters(pair):
+    records = pair()
+    for record in records:
+        record["source_form"]["account_last4"] = "12AB"
+    assert _skip_refusals(records) == (False, [])
+    records[0]["source_form"]["account_last4"] = "12AC"
+    assert _skip_refusals(records)[0]
+    for form_type, last4 in (("1099-INT", "12AB"), ("1095-A", "12ab"), ("1095-A", "2AB")):
+        with pytest.raises(ValueError, match="account_last4"):
+            source_reconciliation.validate_form({"account_last4": last4}, False, form_type)

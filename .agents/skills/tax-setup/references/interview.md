@@ -993,7 +993,8 @@ federal credit is computed by the engine.
 - Marketplace health insurance for you, your spouse, a dependent, or anyone
   you told the Marketplace would be in your tax family (a child you expected
   to claim included), or a plan someone else enrolled them in — or did you
-  get any Form 1095-A? → sets `has_marketplace_insurance`. **If yes, ask
+  get any Form 1095-A? → require an explicit yes/no for `has_marketplace_insurance`
+  even on a reused profile (confirm any prior default of false). **If yes, ask
   both, from every Form 1095-A** (get a copy from whoever enrolled a family
   member; skip one with its VOID box checked and use the corrected copy):
   - Does column C of lines 21-32 (the monthly advance payments of the credit)

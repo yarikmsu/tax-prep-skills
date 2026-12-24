@@ -777,12 +777,70 @@ def is_form_1095a(record: "LedgerRecord") -> bool:
     1095 A", an en dash, a non-breaking hyphen and an underscore all read as
     the form, so do its title and a bare "Form 1095"; 1095-B and 1095-C do not,
     nor California's FTB 3895, which shares the title."""
-    words = _form_words(record.form_type)
+    return (_marketplace_title(record.form_type)
+            or any(category == ADVANCE_PTC for category, _ in record.key_boxes))
+
+
+def _marketplace_title(title: str) -> bool:
+    words = _form_words(title)
     bare = any(word == "1095A" or word == "1095" and following not in ("B", "C")
                for word, following in zip(words, [*words[1:], ""]))
     california = bool({"3895", "FTB", "CALIFORNIA"} & set(words))
-    return (bare or "MARKETPLACESTATEMENT" in "".join(words) and not california
-            or any(category == ADVANCE_PTC for category, _ in record.key_boxes))
+    return bare or "MARKETPLACESTATEMENT" in "".join(words) and not california
+
+
+# "Form1095A" and "Form1095A2025" are one word. More digits on either side make
+# a longer number, and a letter after the A another word.
+_JOINED_1095A = re.compile(r"(?<![0-9])1095A[0-9]{0,4}(?![0-9A-Z])")
+
+
+def _names_form_1095a(filename: str) -> bool:
+    """A file NAME says the form outright: a bare 1095 in one may end an account number."""
+    words = _form_words(Path(filename).stem)
+    if any(_JOINED_1095A.search(word) for word in words):
+        return True
+    return _marketplace_title(" ".join(word for word in words if word != "1095")) or any(
+        pair == ("1095", "A") for pair in zip(words, words[1:]))
+
+
+# Part and box labels the form itself prints, spaces dropped. A letter, an
+# organizer or Form 8962's instructions name the form without them, and
+# California's FTB 3895 has no "Recipient Information" part.
+_FORM_1095A_LABELS = ("1095A", "RECIPIENTINFORMATION", "MARKETPLACEASSIGNEDPOLICYNUMBER", "COVEREDINDIVIDUALS")
+
+
+def _check_marketplace_pdfs(workspace: Path, files: set[str], missing: list[str],
+                            advisories: list[str]) -> None:
+    """Look for the printed form even in a misclassified or skipped PDF."""
+    from agents.lib import parse_utils
+
+    pdfs = [name for name in sorted(files) if Path(name).suffix.lower() == ".pdf"]
+    # Extraction refuses every PDF off the lock, which would read below as a
+    # folder of unreadable documents and pass.
+    off_lock = parse_utils._off_lock_parsers() if pdfs else ""
+    if off_lock:
+        missing.append(f"No PDF could be screened for Form 1095-A: {off_lock}. Restore the pinned tree: "
+                       "sh agents/lib/run.sh -m pip install -r requirements.txt")
+        return
+    unread = []
+    for name in pdfs:
+        path = workspace / name
+        try:
+            pages = parse_utils.extract_pdf_text(str(path), workspace=str(workspace))
+        except Exception:
+            # Never include a parser's message: it can quote the document.
+            pages = {}
+        if not pages or any(not page.strip() for page in pages.values()):
+            unread.append(source_display_name(name))
+        for page in pages.values():
+            printed = "".join(_form_words(page))
+            if all(label in printed for label in _FORM_1095A_LABELS):
+                missing.append(f"{source_display_name(name)}: this PDF is a Form 1095-A and needs a "
+                               "Form 1095-A ledger record.")
+                break
+    if unread:
+        advisories.append("Not screened for Form 1095-A, because the PDF or a page of it could not be read. Open each and "
+                          f"check that it is not one: {', '.join(unread)}.")
 
 
 _NEGATIONS = {"NOT", "NO", "UNCHECKED", "UNMARKED", "UNTICKED", "BLANK", "EMPTY", "FALSE"}
@@ -800,21 +858,22 @@ def _marked(form_type: str, mark: str) -> bool:
                for i, word in enumerate(words))
 
 
-def _same_policy(first: "LedgerRecord", second: "LedgerRecord") -> bool:
+def _same_policy(first: "LedgerRecord", second: "LedgerRecord", *, require_account: bool = True) -> bool:
     """Two forms for one policy: the same filer and payer, and the same covered
     year and `series_id` (the policy's lineage) recorded on both, and the same
-    policy number's last four (`account_last4`) where both carry it."""
+    policy number's last four (`account_last4`) unless checking for ambiguous candidates."""
     a, b = first.source_form or {}, second.source_form or {}
     return (first.doc_id != second.doc_id and first.person == second.person
             and source_reconciliation._payer_identity(first.payer)
             == source_reconciliation._payer_identity(second.payer)
             and all(a.get(key) is not None and a.get(key) == b.get(key) for key in ("tax_year", "series_id"))
-            and _account_matches(first, second))
+            and (_account_matches(first, second)
+                 or not require_account and ("account_last4" not in a or "account_last4" not in b)))
 
 
 _SKIP_UNPROVEN = (
     "a skipped Form 1095-A takes its advance payments out of line 25. Keep it in the sums unless "
-    "the ledger holds a VOID form and the one form it voids for the same policy, both skipped "
+    "both records have matching line 2 account_last4 and the ledger holds a VOID form and the one form it voids for the same policy, both skipped "
     "(same filer, payer, source_form.tax_year and series_id), or a CORRECTED Form 1095-A "
     "replaces it and its source_form.superseded_by names that record. A policy shared with "
     "another tax family needs Form 8962 Part IV, which this toolkit does not support")
@@ -835,7 +894,7 @@ def _void_partners(record: "LedgerRecord", records: "dict[str, LedgerRecord]") -
     """Every Form 1095-A of the other kind (VOID against not) for this policy."""
     void = _marked(record.form_type, "VOID")
     return [other for other in records.values() if is_form_1095a(other)
-            and _marked(other.form_type, "VOID") != void and _same_policy(record, other)]
+            and _marked(other.form_type, "VOID") != void and _same_policy(record, other, require_account=False)]
 
 
 def _form_1095a_skip_problem(record: "LedgerRecord", records: "dict[str, LedgerRecord]") -> str:
@@ -851,8 +910,8 @@ def _form_1095a_skip_problem(record: "LedgerRecord", records: "dict[str, LedgerR
     void too: neither is used. A VOID form kept in the sums is no VOID form.
 
     Superseded: a live CORRECTED Form 1095-A named in
-    `source_form.superseded_by`, for the same policy's number where both carry
-    it; `source_reconciliation` checks the rest of that disposition.
+    `source_form.superseded_by`. Both records must carry matching policy
+    number suffixes. `source_reconciliation` checks the rest of the disposition.
 
     Any other skip takes column C out of line 25, the way past the tie a
     shared policy's Part IV share would take."""
@@ -862,11 +921,12 @@ def _form_1095a_skip_problem(record: "LedgerRecord", records: "dict[str, LedgerR
         mirror = _void_partners(partners[0], records) if len(partners) == 1 else []
         if len(partners) > 1 or len(mirror) > 1:
             return _SKIP_AMBIGUOUS.format(count=1 + max(len(partners), len(mirror)))
-        return "" if partners and _skip_word(partners[0]) == "void" else _SKIP_UNPROVEN
+        return ("" if partners and _account_matches(record, partners[0])
+                and _skip_word(partners[0]) == "void" else _SKIP_UNPROVEN)
     if word == "superseded":
         retained = records.get((record.source_form or {}).get("superseded_by", ""))
         if (retained is not None and retained.skipped is None and is_form_1095a(retained)
-                and _marked(retained.form_type, "CORRECTED") and _account_matches(record, retained)):
+                and _marked(retained.form_type, "CORRECTED") and _same_policy(record, retained)):
             return ""
     return _SKIP_UNPROVEN
 
@@ -874,7 +934,7 @@ def _form_1095a_skip_problem(record: "LedgerRecord", records: "dict[str, LedgerR
 def _account_matches(first: "LedgerRecord", second: "LedgerRecord") -> bool:
     a = (first.source_form or {}).get("account_last4")
     b = (second.source_form or {}).get("account_last4")
-    return a is None or b is None or a == b
+    return a is not None and a == b
 
 
 def _is_w2c(form_type: str) -> bool:
@@ -3690,7 +3750,8 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
              tax_law: "dict | None" = None, *,
              refused_documents: tuple[str, ...] = (),
              evidence_items: dict | None = None,
-             ledger_sha256: str | None = None) -> TieOutReport:
+             ledger_sha256: str | None = None,
+             source_workspace: Path | None = None) -> TieOutReport:
     """Run checks A-D. document_files are workspace-relative paths of the
     source files that exist under documents/."""
     if isinstance(tolerance, bool) or not isinstance(tolerance, (int, float)) \
@@ -3886,6 +3947,16 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
             ok=ok, advisory=cat in _ADVISORY_MISMATCH_CATEGORIES))
 
     records_by_id = {rec.doc_id: rec for rec in ledger}
+    marketplace_files = {rec.file for rec in ledger if is_form_1095a(rec)}
+    unclassified = doc_set - marketplace_files
+    missing_targets.extend(f"{source_display_name(name)}: the filename says Form 1095-A, and no Form 1095-A "
+                           "ledger record names the file." for name in sorted(unclassified) if _names_form_1095a(name))
+    if source_workspace is not None:
+        _check_marketplace_pdfs(source_workspace, unclassified, missing_targets, advisories)
+    if marketplace_files and profile is not None:
+        answers = profile.get("flags")
+        if not isinstance(answers, dict) or answers.get("has_marketplace_insurance") is not True:
+            missing_targets.append("Form 1095-A received. Revisit has_marketplace_insurance and both credit questions.")
     for rec in ledger:
         if not is_form_1095a(rec):
             continue
@@ -4769,6 +4840,7 @@ def _main(argv: list) -> int:
                 prof, result, _cy, args.tolerance, historical_top_rate=_hist_rate,
                 underpayment_rates=_under_rates)
         report = evaluate(ledger, result, list_document_files(workspace, inventory),
+                          source_workspace=workspace,
                           refused_documents=tuple(entry.diagnostic() for entry in inventory.refused),
                           tolerance=args.tolerance,
                           pfic_event_expected=pfic_event_expected,
