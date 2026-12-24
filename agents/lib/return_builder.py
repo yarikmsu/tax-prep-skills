@@ -2939,7 +2939,7 @@ def california_differences(result: dict, derived: dict) -> list[str]:
 
 def write(workspace: Path, result: dict, derived: "dict[str, float]", *, california=None,
           government=None, other_income=None, other_withholding=None, rental=None, federal_2210=None,
-          business_tax=None, medicare=None, schedule_d_lines=None, qbi=None) -> bool:
+          business_tax=None, medicare=None, schedule_d_lines=None, qbi=None, trades=None) -> bool:
     """Publish the derived lines. Returns whether anything was written.
 
     NOT WRITING AN UNCHANGED FILE IS THE CONTRACT, not an optimization: V8's
@@ -2975,7 +2975,8 @@ def write(workspace: Path, result: dict, derived: "dict[str, float]", *, califor
     loss_update = _loss_update(result, derived)
     rate_changes = schedule_d_differences(result, schedule_d_lines)
     qbi_changed = qbi is not None and (result.get("form_8995_qbi") or {}) != qbi
-    if (not qbi_changed and not differences(result, derived) and not california_differences(result, california or {})
+    if ((trades is None or trades == result.get("schedule_c")) and not qbi_changed
+            and not differences(result, derived) and not california_differences(result, california or {})
             and not gov_changes and not other_changes and not withholding_changes
             and not rental_changes and not payment_changes and not business_changes
             and not medicare_changes and not rate_changes and not loss_update):
@@ -2992,7 +2993,7 @@ def write(workspace: Path, result: dict, derived: "dict[str, float]", *, califor
         updated["form_2210"] = federal_2210
     if business_tax is not None:
         updated["schedule_se"] = business_tax
-        updated["schedule_c"] = {**result["schedule_c"], "se_tax": business_tax["schedule_2_line_4_se_tax"]}
+        updated["schedule_c"] = {**(trades or result["schedule_c"]), "se_tax": business_tax["schedule_2_line_4_se_tax"]}
     if medicare is not None:
         updated[schedule_c.FORM_8959] = medicare
     if rental is not None:
@@ -3155,6 +3156,21 @@ def _main(argv: list) -> int:
             if payment_changes:
                 print("BLOCKED: " + ", ".join(payment_changes), file=sys.stderr)
                 return _record_the_check(workspace, inputs, "FAILED", 2)
+        trades = None
+        section = result.get("schedule_c")
+        activities = section.get("activities") if isinstance(section, dict) else None
+        has_costs = any(r.business_costs for r in ledger if r.skipped is None)
+        if has_costs and not isinstance(activities, list):
+            raise Blocked("Schedule C costs require reviewed activities")
+        if has_costs or (isinstance(activities, list) and any(
+                isinstance(row, dict) and "expense_review" in row for row in activities)):
+            try:
+                trades = schedule_c.activity_workpaper(section, ledger, _tax_year(result, profile))
+            except (ValueError, TypeError, OverflowError) as exc:
+                raise Blocked(redact(exc)) from None
+            if args.check and trades != section:
+                raise Blocked("Schedule C disagrees with reviewed activity workpapers")
+            result = {**result, "schedule_c": trades}
         business_tax, medicare = _business_tax_workpaper(result, profile, ledger, tax_law, checking=args.check)
         business_changes = schedule_c.flow_differences(result, business_tax) if args.check else []
         if args.check:
@@ -3238,7 +3254,7 @@ def _main(argv: list) -> int:
         if write(workspace, original_result, derived, california=california, government=government,
                  other_income=other_income, other_withholding=other_withholding, rental=rental,
                  federal_2210=federal_2210, business_tax=business_tax, medicare=medicare,
-                 schedule_d_lines=rate_lines, qbi=qbi):
+                 schedule_d_lines=rate_lines, qbi=qbi, trades=trades):
             print(f"Rewrote {len(changes)} derived line(s) of Form 1040 "
                   f"lines 1-38:\n{_report(changes)}\n"
                   "Re-read result.json before using any figure below the "

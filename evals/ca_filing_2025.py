@@ -301,12 +301,16 @@ def parse_sources(workspace: Path, *, unread_box_2: bool = False) -> list[dict]:
             key_boxes = {"self_employment_gross": gross}
             if source.stem == "1099-k":
                 key_boxes["form_1099k_box_1a"] = gross
-            record.update(form_type=source.stem.upper(), payer=f"Synthetic payer {source.stem}",
+            record.update(business_activity_id="synthetic-trade", form_type=source.stem.upper(), payer=f"Synthetic payer {source.stem}",
                           key_boxes=key_boxes)
         else:
             assert source.stem == "business-book"
             gross = _amount(boxes, "Gross payment")
             record.update(form_type="business books", payer="Synthetic proprietor",
+                          business_activity_id="synthetic-trade",
+                          business_costs={"supplies": dict(category="supplies", business_use=1,
+                                                           allowed=_amount(boxes, "Business expenses"),
+                                                           amount=_amount(boxes, "Business expenses"))},
                           key_boxes={"self_employment_book_gross": gross},
                           business_receipts=[{"payment_id": boxes["Payment ID"], "amount": gross,
                                               "reported_by": boxes["Reported by"].split(","),
@@ -350,6 +354,11 @@ def prepare_return(workspace: Path, records: list[dict]) -> None:
                                 "line_29_tentative_profit": gross - expenses,
                                 "line_31_net": net, "activities": [{"person": "primary",
                                     "activity_id": "synthetic-trade", "line_31_net": net, "se_treatment": "regular"}]}
+        result["schedule_c"]["activities"][0]["expense_review"] = dict(
+            reviewed=True, participants=["primary"], qualified_joint_venture=False, returns=0,
+            cost_of_goods=0, other_income=0, depreciation=None, home_office=None,
+            expenses=[dict(category="supplies", paid=expenses, business_use=1, allowed=expenses,
+                           reviewed=True, doc_id=books["doc_id"], sha256=books["source_sha256"], reference="supplies")])
         result["schedule_1_other_income"] = {"remaining_income": 0, "remaining_income_confirmed": True,
                                              "schedule_c_excluded_from_remaining": True}
         result["qbi_inputs"] = {"reviewed": True, "ordinary_trades_only": True,

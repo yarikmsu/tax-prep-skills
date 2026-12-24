@@ -2685,10 +2685,36 @@ def _schedule_c_workspace(tmp_path, net=40000, *, exempt=False, other_taxes=250,
     return ws
 
 
+def _bind_trade(ws):
+    from hashlib import sha256
+    from agents.lib.secure_fs import write_secure
+    result = json.loads((ws / "result.json").read_text())
+    trade = result["schedule_c"]
+    supplies = trade["line_28_total_expenses"]
+    document = ws / "documents" / "books.csv"
+    write_secure(document, f"gross,supplies\n{trade['line_1_gross_receipts']},{supplies}\n")
+    digest = sha256(document.read_bytes()).hexdigest()
+    PR.write_record(ws, dict(doc_id="books", file="documents/books.csv", form_type="business books",
+                             person="primary", payer="Synthetic", source_form={"tax_year": 2026},
+                             business_activity_id="business-a", source_sha256=digest,
+                             key_boxes={"self_employment_book_gross": trade["line_1_gross_receipts"]},
+                             business_receipts=[dict(payment_id="sale", amount=trade["line_1_gross_receipts"],
+                                                     reported_by=[])],
+                             business_costs={"s": dict(category="supplies", amount=supplies, allowed=supplies, business_use=1)}))
+    PR.write_ledger(ws)
+    trade["activities"][0]["expense_review"] = dict(
+        reviewed=True, participants=["primary"], qualified_joint_venture=False, returns=0, cost_of_goods=0,
+        other_income=0, depreciation=None, home_office=None,
+        expenses=[dict(category="supplies", paid=supplies, business_use=1, allowed=supplies,
+                       reviewed=True, doc_id="books", reference="s", sha256=digest)])
+    write_secure(ws / "result.json", json.dumps(result))
+
+
 def test_form_8959_part_ii_comes_from_schedule_se_and_medicare_wages(tmp_path):
     ws = _schedule_c_workspace(tmp_path, net=300000, other_taxes=0, records=(
         {"wages": 100000, "ss_wages": 100000, "medicare_wages": 100000},
     ))
+    _bind_trade(ws)
     result_path = ws / "result.json"
     result = json.loads(result_path.read_text())
     result["meta"]["filing_status"] = "Single"
@@ -2805,6 +2831,7 @@ def test_schedule_c_settles_income_and_se_separately(tmp_path, net, exempt, tax,
 
     remainder = 0 if exempt else 250
     ws = _schedule_c_workspace(tmp_path, net, exempt=exempt, other_taxes=remainder)
+    _bind_trade(ws)
     args = ["--workspace", str(ws)]
     assert RB._main(args) == RB._main(args + ["--check"]) == T._main(args) == 0
     result = json.loads((ws / "result.json").read_text(encoding="utf-8"))
@@ -2830,6 +2857,7 @@ def test_schedule_c_dropped_or_duplicated_flows_block_export(tmp_path):
     from agents.lib import filing_package
 
     ws = _schedule_c_workspace(tmp_path)
+    _bind_trade(ws)
     write_synthetic_filing_law(ws)
     built = json.loads((ws / "result.json").read_text(encoding="utf-8"))
     built["form_1040"]["line_12_standard_deduction"] = 30000
@@ -3581,3 +3609,273 @@ def test_line_7_and_worksheet_refusals_name_the_figures_and_the_remedy(tmp_path,
     assert "schedule_d.line_21_loss reads None, the worksheet gives -3000" in err
     assert "Run the builder without --check" in err
     assert "loss_carryforward_to_next_year" not in err
+
+
+def test_two_schedule_c_trades_keep_profit_loss_and_worksheets_separate(tmp_path):
+    from agents.lib import filing_package
+
+    ws = _schedule_c_workspace(tmp_path, other_taxes=0)
+    result, profile, _, law, _ = RB.load(ws)
+    sources, activities = [], []
+    for person, digest, gross, paid in (("primary", "a" * 64, 50000, 16000), ("spouse", "b" * 64, 5000, 18000)):
+        proof = dict(doc_id=person, sha256=digest, reviewed=True)
+        costs = {"s": dict(category="supplies", amount=paid, allowed=paid / 2, business_use=.5)}
+        review = dict(reviewed=True, participants=[person], qualified_joint_venture=False, returns=0,
+                      cost_of_goods=0, other_income=0, depreciation=None, home_office=None,
+                      expenses=[dict(proof, category="supplies", paid=paid, business_use=.5,
+                                     allowed=paid / 2, reference="s")])
+        if person == "primary":
+            for name in ("depreciation", "home_office"):
+                review[name] = dict(proof, reference=name, worksheet=name, allowed=1000)
+                costs[name] = dict(category=name, amount=1000)
+        activities.append(dict(activity_id=person, person=person, expense_review=review, se_treatment="regular",
+                               business=f"{person} trade", naics_code="541990", accounting_method="Cash"))
+        sources.append(dict(doc_id=person, file=f"documents/{person}.csv", form_type="books",
+                            payer="Synthetic", person=person, source_sha256=digest, source_form={"tax_year": 2026},
+                            business_activity_id=person, business_costs=costs,
+                            business_receipts=[dict(payment_id=person, amount=gross, reported_by=[])],
+                            key_boxes={"self_employment_book_gross": gross}))
+    ledger = T.load_ledger({"records": sources})
+    trade = RB.schedule_c.activity_workpaper({"activities": activities}, ledger, 2026)
+    # Primary supplies 8k + depreciation 1k, then office 1k. Spouse supplies 9k.
+    assert trade["line_28_total_expenses"] == 18000
+    assert trade["line_30_home_office"] == 1000
+    assert [row["line_31_net"] for row in trade["activities"]] == [40000, -4000]
+    assert trade["line_31_net"] == 36000
+    result["schedule_c"] = trade
+    result["schedule_se"]["inputs"]["by_owner"]["spouse"] = dict(confirmed=True, ss_wages=0, other_net_profit=0)
+    se, _ = RB.schedule_c.business_tax_workpapers(result, profile, ledger, law, require_other_taxes=True)
+    assert se["by_owner"]["primary"]["line_12_se_tax"] == 5651.82
+    assert se["by_owner"]["spouse"]["line_12_se_tax"] == 0
+    result["form_1040"].update(RB.build(result, law, ledger, "MFJ", profile))
+    result["schedule_1_other_income"] = RB.schedule1_other_workpaper(result, ledger, profile)
+    result["schedule_se"] = se
+    keys = [row["key"] for row in filing_package.assembly_order(result)]
+    titles = [row["title"] for row in filing_package.assembly_order(result) if "trade" in row["title"]]
+    assert [title.split(" — ")[1] for title in titles] == ["trade 1 (primary)", "trade 2 (spouse)"]
+    for field in ("business", "naics_code", "accounting_method"):
+        nameless = [activities[0], {key: value for key, value in activities[1].items() if key != field}]
+        with pytest.raises(ValueError, match="each activity's own"):
+            RB.schedule_c.activity_workpaper({"activities": nameless}, ledger, 2026)
+    checklist = " ".join(filing_package.attachment_checklist(result))
+    assert "Form 4562" in checklist and "Form 8829" in checklist
+    assert [key for key in keys if key and key.startswith("schedule_c")] == [
+        "schedule_c.activities.0", "schedule_c.activities.1"]
+
+
+def _trades(*names, boxes=None, rows=(), costs=None, forms=(), **review):
+    """One shared book, and activities whose reviews cite its costs."""
+    costs = costs or {}
+    record = dict(doc_id="book", file="documents/book.csv", form_type="books", payer="Synthetic", person="primary",
+                  source_sha256="a" * 64, source_form={"tax_year": 2026}, business_costs=costs or None,
+                  business_receipts=list(rows), key_boxes={"self_employment_book_gross": sum(r["amount"] for r in rows)})
+    proof = dict(doc_id="book", sha256="a" * 64, reviewed=True)
+    activities = []
+    for name in names:
+        own = {ref: cost for ref, cost in costs.items() if cost.get("activity_id", name) == name}
+        sheet = {ref: dict(proof, reference=ref, worksheet=ref, allowed=cost["amount"])
+                 for ref, cost in own.items() if ref == "home_office"}
+        activities.append(dict(activity_id=name, person="primary", se_treatment="regular", business=name, naics_code="541990",
+            accounting_method="Cash", expense_review=dict(dict(reviewed=True, participants=["primary"],
+                qualified_joint_venture=False, returns=0, cost_of_goods=0, other_income=0, depreciation=None,
+                home_office=sheet.get("home_office"), expenses=[
+                    dict(proof, reference=ref, category=cost["category"], paid=cost["amount"], allowed=cost["allowed"],
+                         business_use=cost["business_use"]) for ref, cost in own.items() if ref != "home_office"]), **review)))
+    if len(names) == 1:
+        record["business_activity_id"] = names[0]
+    return activities, T.load_ledger({"records": [record, *forms]})
+
+
+def _receipt(name, amount, trade=None, **more):
+    return dict(payment_id=name, amount=amount, reported_by=[], **({"activity_id": trade} if trade else {}), **more)
+
+
+def test_a_cost_moved_between_categories_is_published(tmp_path):
+    ws = _schedule_c_workspace(tmp_path)
+    _bind_trade(ws)
+    # The year can be on the return alone.
+    profile = json.loads((ws / "taxpayer_profile.json").read_text())
+    del profile["tax_year"]
+    (ws / "taxpayer_profile.json").write_text(json.dumps(profile))
+    assert RB._main(["--workspace", str(ws)]) == 0
+    path = ws / "result.json"
+    before = json.loads(path.read_text())
+    record = next(ws.rglob("*books*.json"))
+    record.write_text(record.read_text().replace('"supplies"', '"utilities"'))
+    PR.write_ledger(ws)
+    moved = json.loads(path.read_text())
+    moved["schedule_c"]["activities"][0]["expense_review"]["expenses"][0]["category"] = "utilities"
+    path.write_text(json.dumps(moved))
+    assert RB._main(["--workspace", str(ws)]) == 0
+    after = json.loads(path.read_text())
+    assert after["form_1040"] == before["form_1040"]
+    categories = after["schedule_c"]["activities"][0]["expense_categories"]
+    assert categories["utilities"] == after["schedule_c"]["line_28_total_expenses"] and "supplies" not in categories
+
+
+def test_income_above_the_ledger_is_refused_and_not_deleted():
+    work = RB.schedule_c.activity_workpaper
+    activities, ledger = _trades("a", rows=[_receipt("1", 30000)])
+    for typed in ({"line_1_gross_receipts": 40000}, {"activities": [{**activities[0], "line_1_gross_receipts": 40000}]}):
+        with pytest.raises(ValueError, match="cash included"):
+            work({"activities": activities, **typed}, ledger, 2026)
+    built = work({"activities": activities, "line_1_gross_receipts": 30000}, ledger, 2026)
+    assert work(built, ledger, 2026) == built
+    with pytest.raises(ValueError, match="cash included"):
+        work({**built, "line_1_gross_receipts": 40000}, ledger, 2026)
+    # The builder's own line 1 follows a corrected book, down or up.
+    for amount in (20000, 50000):
+        _, corrected = _trades("a", rows=[_receipt("1", amount)])
+        assert work(built, corrected, 2026)["line_1_gross_receipts"] == amount
+    # Cash typed on a form that was already built, on one line or on both.
+    page = {**built["activities"][0], "line_1_gross_receipts": 40000}
+    for typed in ({"activities": [page]}, {"activities": [page], "line_1_gross_receipts": 40000}):
+        with pytest.raises(ValueError, match="cash included"):
+            work({**built, **typed}, ledger, 2026)
+
+
+def test_other_income_above_its_review_is_refused():
+    work = RB.schedule_c.activity_workpaper
+    activities, ledger = _trades("a", rows=[_receipt("1", 30000)])
+    for typed in ({"line_6_other_income": 5000}, {"activities": [{**activities[0], "line_6_other_income": 5000}]}):
+        with pytest.raises(ValueError, match="expense_review.other_income"):
+            work({"activities": activities, **typed}, ledger, 2026)
+    activities[0]["expense_review"]["other_income"] = 5000
+    built = work({"activities": activities, "line_6_other_income": 5000}, ledger, 2026)
+    assert built["line_31_net"] == 35000
+    # A corrected review replaces the figure the builder wrote.
+    built["activities"][0]["expense_review"]["other_income"] = 0
+    assert work(built, ledger, 2026)["line_31_net"] == 30000
+
+
+def test_a_removed_trade_leaves_the_total():
+    work = RB.schedule_c.activity_workpaper
+    activities, ledger = _trades("a", "b", rows=[_receipt("1", 30000, "a"), _receipt("2", 20000, "b")])
+    built = work({"activities": activities}, ledger, 2026)
+    assert built["line_1_gross_receipts"] == 50000
+    _, left = _trades("a", rows=[_receipt("1", 30000)])
+    assert work({**built, "activities": built["activities"][:1]}, left, 2026)["line_1_gross_receipts"] == 30000
+
+
+def _form(doc, digest, trade="a", **more):
+    boxes = more.pop("boxes")
+    return dict(doc_id=doc, file=f"documents/{doc}.pdf", form_type="1099-K", payer="Processor", person="primary",
+                source_sha256=digest * 64, source_form={"tax_year": 2026}, key_boxes=boxes,
+                **({"business_activity_id": trade} if trade else {}), **more)
+
+
+def test_a_form_that_lists_fees_keeps_its_receipts():
+    # The platform's own 1099-K names its fees, and there is no receipts book.
+    fee = dict(category="commissions", amount=5000, allowed=5000, business_use=1)
+    form = _form("k", "b", boxes={"self_employment_gross": 50000, "form_1099k_box_1a": 50000}, business_costs={"fee": fee})
+    activities, _ = _trades("a", rows=[_receipt("1", 1)])
+    activities[0]["expense_review"]["expenses"] = [dict(
+        doc_id="k", sha256="b" * 64, reviewed=True, reference="fee", category="commissions", paid=5000, allowed=5000, business_use=1)]
+    ledger = T.load_ledger({"records": [form]})
+    built = RB.schedule_c.activity_workpaper({"activities": activities}, ledger, 2026)
+    assert (built["line_1_gross_receipts"], built["line_31_net"]) == (50000, 45000)
+
+
+@pytest.mark.parametrize("books", [True, False])
+def test_a_personal_1099k_needs_no_trade(books):
+    personal = _form("p", "c", trade=None, boxes={"form_1099k_box_1a": 800, "personal_1099k": 800, "self_employment_gross": 0})
+    del personal["source_form"]
+    activities, ledger = _trades("a", rows=[_receipt("1", 9000)], forms=[personal])
+    if not books:
+        ledger = T.load_ledger({"records": [_form("n", "d", boxes={"self_employment_gross": 9000}), personal]})
+    assert RB.schedule_c.activity_workpaper({"activities": activities}, ledger, 2026)["line_1_gross_receipts"] == 9000
+    # A business form still names its trade when no book does.
+    nameless = T.load_ledger({"records": [_form("n", "d", trade=None, boxes={"self_employment_gross": 9000})]})
+    with pytest.raises(ValueError, match="activity reference"):
+        RB.schedule_c.activity_workpaper({"activities": activities}, nameless, 2026)
+    # And a form for a trade the return leaves out is not dropped beside the books.
+    other = _form("n", "d", trade="z", boxes={"self_employment_gross": 9000})
+    _, ledger = _trades("a", rows=[_receipt("1", 9000)], forms=[other])
+    with pytest.raises(ValueError, match="Unassigned"):
+        RB.schedule_c.activity_workpaper({"activities": activities}, ledger, 2026)
+
+
+@pytest.mark.parametrize("home,line_14,net", [(500, None, 0), (1200, 1200, -700), (1200, 400, None), (800, 400, None), (501, None, None),
+                                              (800, 1200, -300)])
+def test_only_form_8829_line_14_is_allowed_without_profit(home, line_14, net):
+    office = dict(category="home_office", amount=home) | ({} if line_14 is None else {"form_8829_line_14": line_14})
+    activities, ledger = _trades("a", rows=[_receipt("1", 500)], costs={"home_office": office})
+    if net is None:
+        with pytest.raises(ValueError, match="form_8829_line_14"):
+            RB.schedule_c.activity_workpaper({"activities": activities}, ledger, 2026)
+    else:
+        assert RB.schedule_c.activity_workpaper({"activities": activities}, ledger, 2026)["line_31_net"] == net
+
+
+def test_one_form_and_one_book_can_serve_two_trades():
+    from agents.lib.tax_computations.federal import source_reconciliation as S
+    form = dict(doc_id="k", file="documents/k.pdf", form_type="1099-K", payer="Processor", person="primary",
+                source_sha256="b" * 64, source_form={"tax_year": 2026},
+                key_boxes={"self_employment_gross": 50000, "form_1099k_box_1a": 50000})
+    # Each trade numbers its own payments.
+    rows = [{**_receipt("1", 30000, "a"), "reported_by": ["k"]}, {**_receipt("1", 20000, "b"), "reported_by": ["k"]}]
+    costs = {"x": dict(category="supplies", amount=100, allowed=100, business_use=1, activity_id="a"),
+             "y": dict(category="supplies", amount=300, allowed=300, business_use=1, activity_id="b")}
+    activities, ledger = _trades("a", "b", rows=rows, costs=costs, forms=[form])
+    assert not [problem for problem in S.review(ledger, 2026).problems if "book" in problem or "activity" in problem]
+    built = RB.schedule_c.activity_workpaper({"activities": activities}, ledger, 2026)
+    assert [row["line_31_net"] for row in built["activities"]] == [29900, 19700]
+    # A form that names one trade still cannot pay the other.
+    _, wrong = _trades("a", "b", rows=rows, costs=costs, forms=[{**form, "business_activity_id": "a"}])
+    assert any("same owner and activity" in problem for problem in S.review(wrong, 2026).problems)
+    _, twice = _trades("a", "b", rows=[rows[0], {**rows[1], "activity_id": "a"}], costs=costs, forms=[form])
+    assert any("more than once" in problem for problem in S.review(twice, 2026).problems)
+    # The other trade's cost, and a cost with no trade at all.
+    swapped = json.loads(json.dumps(activities))
+    swapped[0]["expense_review"]["expenses"], swapped[1]["expense_review"]["expenses"] = (
+        swapped[1]["expense_review"]["expenses"], swapped[0]["expense_review"]["expenses"])
+    with pytest.raises(ValueError, match="this owner and activity"):
+        RB.schedule_c.activity_workpaper({"activities": swapped}, ledger, 2026)
+    with pytest.raises(T.TieOutError, match="owner and activity"):
+        _trades("a", "b", rows=rows, costs={"x": {key: value for key, value in costs["x"].items() if key != "activity_id"}})
+    with pytest.raises(ValueError, match="activity reference"):
+        RB.schedule_c.activity_workpaper({"activities": activities}, _trades("a", "b", rows=[_receipt("1", 5)])[1], 2026)
+
+
+def test_other_expenses_are_listed_and_a_personal_cost_is_disallowed():
+    costs = {"x": dict(category="other", amount=5000, allowed=5000, business_use=1, description="Software"),
+             "y": dict(category="other", amount=300, allowed=0, business_use=0),
+             "z": dict(category="other", amount=70, allowed=70, business_use=1)}
+    activities, ledger = _trades("a", rows=[_receipt("1", 9000)], costs=costs)
+    stale = {"activities": activities, "line_27a_other_expenses": 0, "other_expenses_detail": [{"description": "old", "amount": 1}]}
+    built = RB.schedule_c.activity_workpaper(stale, ledger, 2026)
+    detail = [{"description": "Software", "amount": 5000}, {"description": "z", "amount": 70}]
+    for page in (built, built["activities"][0]):
+        assert page["line_27a_other_expenses"] == page["line_28_total_expenses"] == 5070
+        assert page["other_expenses_detail"] == detail
+    costs["y"]["allowed"] = 1
+    activities, ledger = _trades("a", rows=[_receipt("1", 9000)], costs=costs)
+    with pytest.raises(ValueError, match="business-use share"):
+        RB.schedule_c.activity_workpaper({"activities": activities}, ledger, 2026)
+
+
+@pytest.mark.parametrize("fault", ["duplicate", "inflated", "share", "joint", "missing", "other_owner", "stale", "missing_review"])
+def test_schedule_c_expense_faults_block_rebuild(tmp_path, fault):
+    ws = _schedule_c_workspace(tmp_path)
+    _bind_trade(ws)
+    result, _, _, _, _ = RB.load(ws)
+    review = result["schedule_c"]["activities"][0]["expense_review"]
+    expense = review["expenses"][0]
+    if fault == "duplicate":
+        review["expenses"].append(expense)
+    elif fault == "inflated":
+        expense.update(paid=11000, allowed=11000)
+    elif fault == "share":
+        expense["business_use"] = .5
+    elif fault == "joint":
+        review["qualified_joint_venture"] = True
+    elif fault == "missing":
+        review["expenses"].clear()
+    elif fault == "missing_review":
+        del result["schedule_c"]["activities"][0]["expense_review"]
+    elif fault == "other_owner":
+        review["participants"] = ["spouse"]
+    else:
+        expense["sha256"] = "f" * 64
+    (ws / "result.json").write_text(json.dumps(result))
+    assert RB._main(["--workspace", str(ws)]) == 2

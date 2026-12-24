@@ -172,6 +172,34 @@ def three_column(original: dict, corrected: dict,
     }
 
 
+def _receipts_by_trade(record: dict) -> dict:
+    totals: dict = {}
+    for row in record.get("business_receipts") or []:
+        trade = row.get("activity_id") or record.get("business_activity_id")
+        totals[trade] = round(totals.get(trade, 0) + row.get("amount", 0), 2)
+    return totals
+
+
+def _business_changes(file: str, before: dict, after: dict) -> list:
+    """A Schedule C cost or trade that changed: none of it is in key_boxes."""
+    payer = after.get("payer") or before.get("payer") or "?"
+    pairs = [("trade", {"id": before.get("business_activity_id")}, {"id": after.get("business_activity_id")})]
+    costs_b, costs_a = before.get("business_costs") or {}, after.get("business_costs") or {}
+    pairs += [(f"business cost {ref}", costs_b.get(ref) or {}, costs_a.get(ref) or {})
+              for ref in sorted(set(costs_b) | set(costs_a))]
+    receipts_b, receipts_a = _receipts_by_trade(before), _receipts_by_trade(after)
+    # One trade's receipts are the book gross, which key_boxes already compares.
+    if len(receipts_b.keys() | receipts_a.keys()) > 1:
+        pairs.append(("receipts by trade", receipts_b, receipts_a))
+    bullets = []
+    for what, was, now in pairs:
+        changes = [f"{key} {was.get(key, 'absent')} → {now.get(key, 'absent')}"
+                   for key in sorted(set(was) | set(now)) if was.get(key) != now.get(key)]
+        if changes:
+            bullets.append(f"CHANGED {file} ({payer}) {what}: {', '.join(changes)}.")
+    return bullets
+
+
 def ledger_changes(as_filed_ledger: dict, current_ledger: dict) -> list:
     """Part II explanation bullets from the parse-ledger diff.
 
@@ -220,6 +248,7 @@ def ledger_changes(as_filed_ledger: dict, current_ledger: dict) -> list:
                     f"CHANGED {f} ({payer}) {cat}: "
                     f"{b if b is not None else 'absent'} → "
                     f"{a if a is not None else 'absent'}.")
+        bullets += _business_changes(f, before[f], after[f])
     if not bullets:
         bullets.append(
             "No parse-ledger differences found — if the amendment stems "

@@ -46,7 +46,7 @@ Before computing, identify assumptions that could change the tax outcome by >$10
 - Home office used regularly and exclusively for business? (MEDIUM)
 - Business vehicle miles driven? (MEDIUM)
 - Any unreported business expenses not in documents? (HIGH if significant)
-- Which taxpayer owns each Schedule C? Confirm each signed line 31 from the
+- Which spouse owns and participates in each business? Ask about joint ventures. Confirm each signed line 31 from the
   completed business worksheet and its Schedule SE treatment. For a Form 4361
   exemption, review the IRS approval and confirm the activity is covered by it.
 
@@ -127,15 +127,34 @@ in business receipts. Refresh affected worksheets after an income change.
 latter applies only to a minister's earnings from ministerial services: record
 `approval_confirmed: true` after reviewing the IRS approval and
 `ministerial_services: true` for that activity, and the interview must have set
-`has_form_4361_exemption`. Sum signed line 31 amounts in
-`schedule_c.line_31_net`. Assign each profit or loss to its owner, including on
-a joint return. Keep receipts and expenses in their own Schedule C workpapers,
-and record the form's summary lines: `line_1_gross_receipts`,
-`line_2_returns_allowances`, `line_4_cost_of_goods_sold`, `line_6_other_income`,
-`line_7_gross_income`, `line_28_total_expenses`, `line_29_tentative_profit` and
-`line_30_home_office`. The builder refuses unless line 7 is line 1 less lines 2
-and 4 plus line 6, line 29 is line 7 less line 28, and line 31 is line 29 less
-line 30.
+`has_form_4361_exemption`.
+
+For each activity supply `expense_review` with `reviewed: true`, the sole owner
+in `participants`, and `qualified_joint_venture: false` only after confirming
+both. Stop for joint ventures or shared activities. Record reviewed `returns`,
+`cost_of_goods` and `other_income` including explicit zeros. Match the
+activity id to the ledger's `business_activity_id`. With several trades,
+record `business`, `naics_code`, `accounting_method`, `ein` and
+`started_this_year` on each activity: each prints its own Schedule C.
+
+- List `expenses` even when empty. Each row needs `doc_id`, `sha256`,
+  `reference` to the cost in that source, `reviewed: true`, `paid`,
+  `business_use` (fraction), `allowed` and `category`. Review limits using
+  the covered-year instructions before recording the allowable share.
+  Categories are advertising, vehicle, commissions, contract_labor, depletion,
+  benefits, insurance, mortgage_interest, other_interest, professional,
+  office, pension, equipment_rent, property_rent, repairs, supplies, taxes,
+  travel, meals, utilities, wages and other. Exclude proprietor benefits and
+  contributions deducted separately on Schedule 1.
+- Provide separate `depreciation` and `home_office` objects or explicit nulls.
+  Each needs the same source identifiers, review and allowed amount, with
+  `worksheet` equal to the field name. Review the actual form or simplified
+  worksheet independently. Keep its costs out of ordinary expenses.
+- The builder derives line 28 including depreciation, subtracts home office
+  separately on line 30, then sums signed line 31 across activities. Compare
+  each owner's results with the reviewed worksheets before filing.
+  See the [2025 Schedule C instructions](https://www.irs.gov/pub/irs-prior/i1040sc--2025.pdf)
+  for that year. Verify the corresponding forms for other years.
 
 Set `schedule_1_other_income.remaining_income` to the verified signed income
 apart from Schedule C and other separately derived Schedule 1 sources. Set

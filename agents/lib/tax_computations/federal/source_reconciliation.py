@@ -172,6 +172,11 @@ def _cents(value: object) -> int:
     return int(cents)
 
 
+def row_activity(record: LedgerRecord, row: dict) -> str | None:
+    """The trade of one receipt or cost: its own where one document serves two trades."""
+    return row.get("activity_id") or record.business_activity_id
+
+
 def validate_book(rows: object, boxes: dict, person: str, skipped: bool) -> list[dict]:
     if rows is None and BOOK_GROSS not in boxes:
         return []
@@ -183,10 +188,11 @@ def validate_book(rows: object, boxes: dict, person: str, skipped: bool) -> list
         raise ValueError("a business book record carries only its book gross category")
     required = {"payment_id", "amount", "reported_by"}
     for row in rows:
-        if not isinstance(row, dict) or not required <= row.keys() <= required | {"evidence_file"}:
+        if not isinstance(row, dict) or not required <= row.keys() <= required | {"evidence_file", "activity_id"}:
             raise ValueError("each book receipt needs payment_id, amount and reported_by")
         reporters = row["reported_by"]
-        if (not _opaque_id(row["payment_id"]) or not isinstance(reporters, list)
+        if (not _opaque_id(row["payment_id"]) or not _opaque_id(row.get("activity_id", "own"))
+                or not isinstance(reporters, list)
                 or not all(_opaque_id(doc_id) for doc_id in reporters)
                 or len(set(reporters)) != len(reporters)):
             raise ValueError("book receipts require an opaque payment id and distinct source ids")
@@ -505,12 +511,7 @@ def _book_total(ledger: list[LedgerRecord], year: object,
         raise ValueError("business books must identify the covered tax year")
     if any(not book.source_sha256 for book in books):
         raise ValueError("re-parse the business books to bind their source evidence")
-    # This result representation holds one Schedule C. Separate businesses
-    # need their own receipts and return paths.
-    owners = {r.person for r in books}
-    if len(owners) != 1 or any(r.person not in owners for r in reported.values()):
-        raise ValueError("business books and reported receipts must belong to one Schedule C owner")
-    seen: set[str] = set()
+    seen: set[tuple] = set()
     totals: dict[str, int] = defaultdict(int)
     # The evidence is the processor's report or the client's remittance, never
     # a document the ledger already holds: a superseded copy of the 1099-K, or
@@ -522,14 +523,20 @@ def _book_total(ledger: list[LedgerRecord], year: object,
     for book in books:
         for row in book.business_receipts or []:
             payment_id, reporters = row["payment_id"], row["reported_by"]
-            if payment_id in seen:
+            # Each owner's and trade's book counts its own payments.
+            activity = row_activity(book, row)
+            payment = (book.person, activity, payment_id)
+            if payment in seen:
                 raise ValueError("a business payment occurs more than once in the books")
-            seen.add(payment_id)
+            seen.add(payment)
             cents = _cents(row["amount"])
             gross += cents
             for doc_id in reporters:
                 if doc_id not in reported or not reported[doc_id].source_sha256:
                     raise ValueError("a book receipt names an unbound or inactive business source")
+                reporter = reported[doc_id]
+                if reporter.person != book.person or reporter.business_activity_id not in (None, activity):
+                    raise ValueError("A receipt and its reporting form must have the same owner and activity")
                 totals[doc_id] += cents
             if len(reporters) > 1:
                 evidence = row.get("evidence_file")
