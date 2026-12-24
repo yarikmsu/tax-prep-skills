@@ -26,6 +26,7 @@ from agents.lib import pdf_render, receipt  # noqa: E402
 from agents.lib.tax_computations._shared import _normalize_filing_status  # noqa: E402
 from agents.lib.tax_computations.federal.international import (  # noqa: E402
     check_form_8938_required,
+    filing_8938_screen,
 )
 from agents.lib.tax_computations.federal.payments import reviewed_balance_due  # noqa: E402
 from agents.lib.tax_computations.state.registry import (  # noqa: E402
@@ -313,16 +314,8 @@ def _derived_schedules(result: dict, *, tax_law: dict | None = None) -> list:
     return out
 
 
-def _form_8938(result: dict) -> dict | None:
-    """The engine's Form 8938 screen of the recorded inventory, when the form files.
-
-    The package lists the form on `required`, so a verdict nobody recorded, or
-    a `false` its own accounts contradict, would drop a form the filer must
-    file. Without the profile's residence the package cannot pick the
-    threshold row, but no filer of a status has a higher one than abroad. The
-    screen counts each asset by the return's filing status, and its reported
-    assets and their total are what the checklist states.
-    """
+def _form_8938(result: dict, tax_law: dict | None) -> dict | None:
+    """Repeat the covered-year screen for the reviewed Form 8938 residence."""
     fatca = result.get("form_8938_fatca")
     if fatca is None:
         return None
@@ -352,13 +345,19 @@ def _form_8938(result: dict) -> dict | None:
         raise FilingPackageError("Form 8938 counts a spouse's and a joint asset by filing status; "
                                  "record meta.filing_status.") from None
     try:
-        screen = check_form_8938_required(accounts, status, lives_abroad=True)
+        if type(fatca.get("lives_abroad")) is bool and _section_data(tax_law or {}, "federal.form_8938_thresholds"):
+            screen = filing_8938_screen(fatca, status, tax_law or {})
+        else:
+            # Only a draft gets here: the filing checks refuse a return with no
+            # residence answer or no cached thresholds, and name them on page 1.
+            # No filer of a status has a higher threshold than abroad.
+            screen = check_form_8938_required(accounts, status, lives_abroad=True)
+            if screen["required"] and not required:
+                raise ValueError("form_8938_fatca.required is false, but its accounts exceed every Form 8938 "
+                                 "threshold for this filing status. Re-run check_form_8938_required.")
     except ValueError as exc:
         raise FilingPackageError(str(exc)) from None
     if not required:
-        if screen["required"]:
-            raise FilingPackageError("form_8938_fatca.required is false, but its accounts exceed every Form 8938 "
-                                     "threshold for this filing status. Re-run check_form_8938_required.")
         return None
     if not screen["reported_assets"]:
         raise FilingPackageError("Required Form 8938 needs its account records: none is reported on this return.")
@@ -448,7 +447,7 @@ def assembly_order(result: dict, *, tax_law: dict | None = None) -> list:
         order.append({"key": "other_forms_withholding", "title": "Form 1040 line 25c withholding reconciliation", "sequence": None})
     # Form 8938 files WITH the return but the template models it as an
     # international-compliance block; keep it after the sequenced forms.
-    if _form_8938(result) is not None:
+    if _form_8938(result, tax_law) is not None:
         order.append({"key": "form_8938_fatca",
                       "title": "Form 8938 (Statement of Specified Foreign "
                                "Financial Assets)", "sequence": "175"})
@@ -690,7 +689,7 @@ def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[lis
             "Extension circle on D-400; otherwise request D-410. Payment "
             "is still due at the original deadline.",
         ]
-    form_8938 = _form_8938(result)
+    form_8938 = _form_8938(result, tax_law)
     if form_8938 is not None:
         reported = form_8938["reported_assets"]
         line = ("Form 8938: complete the covered-year form and attach it to Form 1040. It reports "

@@ -717,10 +717,16 @@ federal credit is computed by the engine.
   understates income). On a disposition, `/tax-compute` also splits the §988
   ordinary FX gain/loss from the capital market gain/loss via
   `compute_section_988`.
-- Did you LIVE abroad (tax home outside the US) during the year? → sets
-  `lives_abroad` (raises the Form 8938 thresholds; the FEIE / Form 2555
-  election is NOT modeled — only the FTC path — so this lands on the
-  limitations manifest)
+- Did you, or on a joint return your spouse, LIVE abroad (tax home outside the
+  US) during the year? → sets `lives_abroad`, true when either did. Form 2555's
+  exclusion is NOT modeled (only the foreign tax credit path is), so a yes lands
+  on the limitations manifest: review it separately. For foreign assets ask
+  whether the filer also satisfies the Form 8938 tax-home and bona fide
+  residence or physical presence requirements under the covered year's
+  instructions. On a joint return ask it of either spouse, also when only the
+  spouse lives abroad: one who qualifies is enough (Treas. Reg.
+  §1.6038D-2(a)(4)). Record the separate boolean `flags.form_8938_abroad_test`
+  whenever `lives_abroad` is true. A foreign address alone cannot establish eligibility.
 - Did you receive unemployment compensation or governmental paid family or
   medical leave, including electronic Forms 1099-G? Record an explicit answer
   in `has_1099g_benefits`; obtain the statements even if no paper form arrived.
