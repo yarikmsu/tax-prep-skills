@@ -33,7 +33,7 @@ def test_a_household_with_every_part():
         # The wages leave 20,000 of the limit, so 40,000 of earnings x 0.9%.
         "additional_medicare": 360,
         # 3.8% of 30,000, less than the 50,000 of AGI over 200,000.
-        "niit": 1140,
+        "niit": 1140, "net_investment_income": 30000,
         # 52,300 - 1,700 + 10,000 + 360 + 1,140.
         "total_federal_tax": 62100}
 
@@ -57,9 +57,10 @@ def test_credits_offset_the_amt_and_stop_at_zero(tax, amt, credits, line_22):
     assert line_22_tax(tax, amt, credits) == line_22
 
 
-def test_nothing_else_works_out_line_16_or_the_child_credit():
+def test_nothing_else_works_out_one_of_these_taxes():
     """A second copy is a second place to write, test and review every rule."""
-    formulas = {"compute_qdcg_tax", "compute_schedule_d_tax_worksheet", "compute_child_tax_credit"}
+    formulas = {"compute_qdcg_tax", "compute_schedule_d_tax_worksheet", "compute_child_tax_credit",
+                "compute_niit"}
     callers = {engine_relpath(path) for path in engine_files()
                for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
                if isinstance(node, ast.Call)

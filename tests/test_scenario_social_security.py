@@ -85,7 +85,7 @@ def test_munis_and_exclusion_addbacks_enter_provisional_income():
     assert r.scenario_outcome.taxable_ss == 9400
     result = baseline(17000)
     result["social_security_worksheet"]["inputs"]["excluded_income_addbacks"] = 15000
-    result["form_1040"]["line_6b_taxable_ss"] = 8550
+    result["form_1040"].update(line_6b_taxable_ss=8550, line_11_agi=25550)
     assert report(result).scenario_outcome.taxable_ss == 9400
 
 

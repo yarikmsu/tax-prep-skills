@@ -58,6 +58,12 @@ def _gains(result, short, long):
     sched["line_16_combined"] = result["form_1040"]["line_7_capital_gain"] = short + long
 
 
+def _shift(result, move):
+    """Lines 11 and 15 after an income change made by hand."""
+    for line in ("line_11_agi", "line_15_taxable_income"):
+        result["form_1040"][line] += move
+
+
 def _record(doc, form, person="primary", **boxes):
     row = {"doc_id": doc, "file": f"documents/{doc}.pdf", "form_type": form, "payer": f"Synthetic {doc}",
            "person": person, "key_boxes": boxes, "source_form": {"tax_year": 2025},
@@ -205,6 +211,19 @@ def job_changer(tmp_path):
         "line_24_total_tax": 37832}, {"line_17": 206500, "line_19": 200794, "line_64": 14959.48}
 
 
+def salary_and_a_failing_business(tmp_path):
+    """Single, income over the Form 8995-A limit, a business loss and a REIT fund."""
+    profile, law, template, result = _start(tmp_path, "Single")
+    profile["prior_year"] = {**(profile.get("prior_year") or {}), "qbi_loss_carryforward": 0,
+                             "reit_ptp_loss_carryforward": 0}
+    result["form_1040"].update(line_23_other_taxes=597)  # .9% * 60,000 + 3.8% * 1,500
+    return profile, law, result, [
+        _w2("w2", "primary", 260000, 260000, 52000, 20000),
+        _record("div", "1099-DIV", ordinary_dividends=1500, qbi_dividends=1500),
+        *_business(result, template, profile, "primary", 10000, 15000, 0, 176100, 0, 0)], {
+        "line_11_agi": 256500, "line_13a_qbi_deduction": 300, "line_15_taxable_income": 240450}, {}
+
+
 ROTH, DEFERRAL = {"ira_distribution": 30000}, {"wages": -10000}
 HARVEST, GAIN, BUSINESS = {"capital_gains": -10000}, {"capital_gains": 20000}, {"self_employment_net": 10000}
 MOVES = [
@@ -300,10 +319,10 @@ def test_a_stacked_plan_holds_the_returns_figures_not_the_files(prepared):
 def test_a_business_return_the_plan_cannot_reproduce_is_refused(prepared):
     # Without Schedule SE's worksheet the employee's wages would stand in for
     # the freelancer's, and the SEP deduction has no place to be held.
-    with pytest.raises(scenario.ScenarioError, match="does not reproduce this business return.*line 11"):
+    with pytest.raises(scenario.ScenarioError, match="does not reproduce this return.*line 11"):
         _plan(prepared, freelancer_spouse, ROTH, change=lambda result: result.pop("schedule_se"))
     # A QBI record that disagrees with line 13a moves taxable income alone.
-    with pytest.raises(scenario.ScenarioError, match="does not reproduce this business return.*line 15"):
+    with pytest.raises(scenario.ScenarioError, match="does not reproduce this return.*line 15"):
         _plan(prepared, freelancer_spouse, ROTH, change=lambda result: result["form_8995_qbi"].update(line_2_total_qbi=80000))
 
 
@@ -349,7 +368,7 @@ def test_a_small_active_business_keeps_its_minimum_deduction(prepared):
     law["federal"]["qbi_minimum"] = {"income_threshold": 1000, "amount": 6000}
     result["form_1040"].update(line_13a_qbi_deduction=6000, line_15_taxable_income=100665.89)
     plan = (result, profile, law, 2026, "year-end", ROTH, None, TODAY)
-    with pytest.raises(scenario.ScenarioError, match="does not reproduce this business return.*line 15"):
+    with pytest.raises(scenario.ScenarioError, match="does not reproduce this return.*line 15"):
         scenario.build_report(*plan)
     profile["flags"]["qbi_active_trade"] = True
     assert scenario.build_report(*plan).base_outcome.taxable_income == 100665.89
@@ -405,10 +424,34 @@ def test_a_deduction_without_a_business_of_ones_own_is_held(prepared):
     def limited(result):
         shareholder(result)
         result["form_8995_qbi"] = None
-        result["form_1040"].update(line_13a_qbi_deduction=1000)
+        result["form_1040"]["line_13a_qbi_deduction"] = 1000
+        result["form_1040"]["line_15_taxable_income"] += 3300
 
     result, report = _plan(prepared, investor, DEFERRAL, change=limited)
-    assert report.base_outcome.taxable_income == result["form_1040"]["line_15_taxable_income"] + 3300
+    assert report.base_outcome.taxable_income == result["form_1040"]["line_15_taxable_income"]
+
+
+def test_a_business_loss_over_the_income_limit_keeps_the_reit_deduction(prepared):
+    # Form 8995-A has none of the line numbers of Form 8995.
+    _, _, result, federal, _ = prepared(salary_and_a_failing_business)
+    assert {key: result["form_1040"][key] for key in federal} == federal
+    assert result["form_8995_qbi"]["form"] == "8995-A"
+    result, report = _plan(prepared, salary_and_a_failing_business, DEFERRAL)
+    assert report.base_outcome.taxable_income == 240450
+    assert report.scenario_outcome.taxable_income == 230450
+
+
+def test_a_loss_from_an_earlier_year_lowers_the_deduction_of_a_plan(prepared):
+    # 5,000 on line 3 and 400 on line 7: 20% of each leaves 1,000 less for the
+    # business, and 20% of 600 for the REIT fund.
+    def after_a_loss(result):
+        result["form_8995_qbi"].update(line_3_prior_loss=-5000, line_6_reit_dividends=1000,
+                                       line_7_prior_reit_ptp_loss=-400)
+        form = result["form_1040"]
+        form["line_15_taxable_income"] = round(form["line_15_taxable_income"] + 1000 - 120, 2)
+
+    result, report = _plan(prepared, side_business, DEFERRAL, change=after_a_loss)
+    assert report.base_outcome.taxable_income == pytest.approx(result["form_1040"]["line_15_taxable_income"], abs=.011)
 
 
 def test_the_overall_cap_moves_a_held_deduction():
@@ -445,14 +488,15 @@ def test_a_short_term_gain_is_charged_the_investment_tax(prepared):
     # The investor's 16,200 of investment income and 226,200 AGI, plus 10,000.
     def short(result):
         _gains(result, 10000, result["schedule_d"]["line_16_combined"])
-        result["form_1040"]["line_11_agi"] += 10000
+        _shift(result, 10000)
 
     assert _plan(prepared, investor, ROTH, change=short)[1].base_outcome.niit == 995.60
     # From an AGI of 195,000, a 30,000 conversion ends 25,000 above the limit, and
     # the 26,200 of investment income covers it: 950. Without the gain, 615.60.
     profile, law, result, *_ = prepared(investor)
     short(result)
-    result["form_1040"]["line_11_agi"] = 195000
+    result["form_1040"]["line_1z_total_wages"] -= 41200
+    _shift(result, -41200)
     ladder = roth_ladder.build_ladder(result, profile, law, 2025, max_amount=30000, step=30000, name="r", today=TODAY)
     assert ladder.rungs[-1].niit_addon == 950
     # The change itself has one box for every kind of ordinary income.
@@ -468,6 +512,7 @@ def test_the_investment_tax_is_not_priced_for_a_filer_abroad(prepared, flag):
     profile["flags"][flag] = True
     report = scenario.build_report(result, profile, law, 2025, "year-end", GAIN, None, TODAY)
     assert report.niit_modeled is False and "excluded foreign income" in scenario.render_markdown(report)
+    assert (report.base_outcome.niit, report.scenario_outcome.niit) == (0, 0)
 
 
 def test_an_unanswered_question_about_living_abroad_is_not_a_no(prepared):
@@ -481,7 +526,7 @@ def test_an_unanswered_question_about_living_abroad_is_not_a_no(prepared):
 
 
 def test_a_placeholder_line_11_is_refused(prepared):
-    with pytest.raises(scenario.ScenarioError, match="line 11 is 0"):
+    with pytest.raises(scenario.ScenarioError, match="does not reproduce this return.*line 11"):
         _plan(prepared, investor, GAIN, change=lambda result: result["form_1040"].update(line_11_agi=0))
 
 
@@ -520,19 +565,14 @@ def test_every_planner_refuses_it(prepared, tmp_path, capsys, monkeypatch, plann
     assert code == 0, error
     del result["schedule_se"]
     code, error = run(result)
-    assert code != 0 and "does not reproduce this business return" in error
+    assert code != 0 and "does not reproduce this return" in error
     if planner is ptet:
         # With no income to price it only lists the election deadlines.
         arguments = []
         assert run(result)[0] == 0
 
 
-def test_the_investment_tax_starts_from_the_returns_own_agi(prepared):
-    # Rent the plan does not read lifts line 11 to 236,200. The 3.8% tax still
-    # stops at the 16,200 of investment income, and a 30,000 pay cut now leaves
-    # 6,200 above the 200,000 limit instead of none.
-    def rent(result):
-        result["form_1040"]["line_11_agi"] += 10000
-
-    _, report = _plan(prepared, investor, {"wages": -30000}, change=rent)
-    assert (report.base_outcome.niit, report.scenario_outcome.niit) == (615.60, 235.60)
+def test_income_the_plan_does_not_read_stops_it(prepared):
+    # Priced anyway, its 10,000 would sit below the brackets and the 3.8% limit.
+    with pytest.raises(scenario.ScenarioError, match="does not reproduce this return.*line 11"):
+        _plan(prepared, investor, {"wages": -30000}, change=lambda result: _shift(result, 10000))

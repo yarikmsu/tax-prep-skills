@@ -12,6 +12,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from agents.lib import roth_ladder as rl
+from agents.lib import scenario
+from agents.lib.tax_computations import scenario_net_investment_income
 from tests.test_return_builder import _tied_schedule_c
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "roth"
@@ -91,15 +93,17 @@ def test_net_investment_income():
     # interest 5000 + ord div 10000 + cap gain 20000 = 35000 (excludes wages/IRA)
     inputs = {"taxable_interest": 5000, "ordinary_dividends": 10000,
               "capital_gains": 20000, "wages": 165000, "ira_distribution": 99999}
-    assert rl._net_investment_income(inputs, 0, 3000) == 35000.00
-    assert rl._net_investment_income(inputs, 400, 3000) == 35400.00
+    assert scenario_net_investment_income(inputs, {}, 3000) == 35000.00
+    assert scenario_net_investment_income(inputs, {"short_term_gain": 400}, 3000) == 35400.00
+    # A forecast year states its own figure, and 0 is one.
+    assert scenario_net_investment_income(inputs, {"net_investment_income": 0}, 3000) == 0
 
 
 def test_a_net_loss_lowers_investment_income_up_to_the_yearly_limit():
     # Form 8960 line 5a is Form 1040 line 7: 3,000 a year, 1,500 on a separate return.
     inputs = {"taxable_interest": 4000, "ordinary_dividends": 0, "capital_gains": -5000}
-    assert rl._net_investment_income(inputs, 0, 3000) == 1000.00
-    assert rl._net_investment_income(inputs, 0, 1500) == 2500.00
+    assert scenario_net_investment_income(inputs, {}, 3000) == 1000.00
+    assert scenario_net_investment_income(inputs, {}, 1500) == 2500.00
 
 
 def test_irmaa_tiers_sorted():
@@ -217,13 +221,13 @@ def test_irmaa_2018_cohabiting_mfs_has_one_strict_row():
 
 def test_niit_params_full_then_binary_key():
     law = {"federal": {"niit": {"rate": 0.038, "threshold": {"single": 200000, "mfj": 250000}}}}
-    assert rl._niit_params(law, "MFJ") == (250000, 0.038)
+    assert scenario._niit_params(law, "MFJ") == (250000, 0.038)
     # HOH absent in map → falls back to binary 'single'
-    assert rl._niit_params(law, "HOH") == (200000, 0.038)
+    assert scenario._niit_params(law, "HOH") == (200000, 0.038)
 
 
 def test_niit_params_missing_threshold():
-    assert rl._niit_params({}, "MFJ") == (None, 0.038)
+    assert scenario._niit_params({}, "MFJ") == (None, 0.038)
 
 
 # --------------------------------------------------------------------------
@@ -591,49 +595,20 @@ def test_negative_line_2a_refuses():
         _build(result=result)
 
 
-def test_template_zero_line_11_refuses():
-    result = _load("result.json")
-    result["form_1040"]["line_11_agi"] = 0
-    with pytest.raises(rl.RothLadderError, match="template's placeholder"):
-        _build(result=result)
-
-
 def test_a_held_line_10_deduction_moves_no_level_and_is_still_named():
-    # An HSA or IRA deduction lowers the plan's AGI as it lowers line 11, so no
-    # gap is left; the line-10 warning keeps the amount in view.
+    # An HSA or IRA deduction lowers the plan's AGI as it lowers line 11.
     report = _build(result=_with_adjustments())
-    assert report.recompute_agi_gap is None and report.held_adjustments == 20000
+    assert report.held_adjustments == 20000
     assert "Line 10 holds $20,000 beyond half the self-employment tax" in rl.render_markdown(report)
 
 
-def test_a_recompute_off_line_11_raises_a_banner_either_way():
+@pytest.mark.parametrize("line_11", [0, 180000, 220000])
+def test_a_return_the_ladder_does_not_reproduce_is_refused(line_11):
+    # The income lines add up to 200,000. A 0 is the template's placeholder.
     result = _load("result.json")
-    result["form_1040"]["line_11_agi"] -= 20000
-    report = _build(result=result)
-    assert report.recompute_agi_gap == 20000
-    md = rl.render_markdown(report)
-    assert "The recompute's AGI is $20,000 more than line 11" in md
-    assert "wrong in either direction" in md
-    # A recorded line 10 equal to the recompute's adjustments raises nothing.
-    result = _load("result.json")
-    result["form_1040"]["line_10_adjustments"] = 0
-    assert _build(result=result).recompute_agi_gap is None
-    # Line 8 already includes the loss. A separate unexplained gap still warns.
-    result["form_1040"].update(line_8_schedule1_other=-40000, line_11_agi=160000)
-    result["schedule_c"] = _tied_schedule_c(-40000)
-    result["schedule_1_other_income"] = {
-        "computed_tax_year": result["meta"]["tax_year"], "schedule_c_excluded_from_remaining": True,
-        "remaining_income_confirmed": True,
-        "remaining_income": 0, "miscellaneous_other_income": 0, "gambling_income": 0,
-        "schedule_1_line_3_business_income": -40000, "total": -40000,
-    }
-    assert _build(result=result).recompute_agi_gap is None
-    result["form_1040"]["line_11_agi"] = 200000
-    report = _build(result=result)
-    assert report.recompute_agi_gap == -40000 and report.held_adjustments is None
-    md = rl.render_markdown(report)
-    assert "The recompute's AGI is $40,000 less than line 11" in md
-    assert "held fixed at every rung" not in md
+    result["form_1040"]["line_11_agi"] = line_11
+    with pytest.raises(scenario.ScenarioError, match="does not reproduce this return.*line 11"):
+        _build(result=result)
 
 
 def test_held_line_10_reads_the_returns_own_record_when_schedule_se_has_one():
@@ -650,7 +625,6 @@ def test_held_line_10_reads_the_returns_own_record_when_schedule_se_has_one():
 
 
 def test_held_line_10_is_named_beside_a_business_loss():
-    # The keystone holds the deduction, so no gap to line 11 would show it.
     result = _load("result.json")
     result["form_1040"].update(line_8_schedule1_other=-7000, line_10_adjustments=7000,
                                line_11_agi=186000)
@@ -662,7 +636,7 @@ def test_held_line_10_is_named_beside_a_business_loss():
         "schedule_1_line_3_business_income": -7000, "total": -7000,
     }
     report = _build(result=result)
-    assert report.recompute_agi_gap is None and report.held_adjustments == 7000
+    assert report.held_adjustments == 7000
     md = rl.render_markdown(report)
     assert "Line 10 holds $7,000 beyond half the self-employment tax" in md
     assert "The recompute's AGI is" not in md
@@ -677,7 +651,7 @@ def test_non_numeric_line_10_refuses():
 
 def test_line_11_of_zero_after_adjustments_is_not_a_placeholder():
     report = _build(result=_with_adjustments(adjustments=200000))
-    assert report.recompute_agi_gap is None and report.rungs[0].agi == 0
+    assert report.rungs[0].agi == 0
 
 
 def test_loss_year_frame_counts_the_conversion_from_below_zero():
@@ -689,8 +663,7 @@ def test_loss_year_frame_counts_the_conversion_from_below_zero():
     assert [rung.medicare_magi for rung in report.rungs] == [-60000, 40000, 140000, 240000, 340000]
     # A placeholder 0 in that year would lift every rung by the loss.
     form["line_11_agi"] = 0
-    with pytest.raises(rl.RothLadderError,
-                       match="template's placeholder.*reads the income differently"):
+    with pytest.raises(scenario.ScenarioError, match="does not reproduce this return.*line 11"):
         _build(result=result)
 
 
@@ -702,6 +675,11 @@ def test_confirmed_niit_addbacks_price_niit_abroad_and_move_its_onset():
     moved = _build(profile=abroad, niit_magi_addbacks=20000)
     assert onset == [(50000, 250000)]
     assert [(c.at_amount, c.magi) for c in moved.crossings if c.kind == "niit"] == [(30000, 250000)]
+    # At a 40,000 conversion the added 20,000 puts MAGI 10,000 over: 3.8% of it.
+    for report, addon in ((plain, 0), (moved, 380)):
+        [rung] = [r for r in report.rungs if r.amount == 40000]
+        assert rung.niit_addon == addon
+        assert round(rung.fed_tax_anchored + addon, 2) == rung.total_tax
     # Addbacks that put the baseline over the threshold: no onset, and the
     # $0 rung adds nothing to line 24.
     over = _build(profile=abroad, niit_magi_addbacks=60000)
@@ -1273,7 +1251,6 @@ def test_a_rung_reports_its_agi_in_the_returns_frame():
     keystone = _build(max_amount=0, result=result).rungs[0].agi
     result["form_1040"]["line_11_agi"] = round(keystone - 0.40, 2)
     report = _build(max_amount=20000, step=10000, result=result)
-    assert report.recompute_agi_gap is None
     assert [rung.agi for rung in report.rungs] == [
         round(keystone - 0.40 + move, 2) for move in (0, 10000, 20000)]
 

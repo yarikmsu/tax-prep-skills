@@ -5,6 +5,7 @@ and a deterministic synthetic baseline (MFJ brackets: 10% to 20k, 20% to 200k,
 30% above; standard deduction 30k). Update the comments if you change them.
 """
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -15,6 +16,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from agents.lib import ptet
 from agents.lib.ptet import PtetError, analyze, ptet_tax, render_markdown
+from agents.lib.secure_fs import write_secure
+from agents.lib.tax_computations import compute_scenario
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "ptet"
 REPO = Path(__file__).resolve().parent.parent
@@ -119,6 +122,25 @@ def test_analyze_ca_full_benefit_when_cap_exhausted():
     assert ca.lost_salt_offset == 0.0
     assert ca.net_fed_savings == 5580.0
     assert r.total_net_fed_savings == 5580.0
+
+
+def test_analyze_counts_the_investment_tax_a_lower_income_saves():
+    # 50,000 of interest, and income 10,000 over the limit: $18,600 of PTET takes
+    # it below, and 3.8% of the 10,000 is saved too.
+    baseline = {**BASELINE, "taxable_interest": 50000}
+    agi = compute_scenario(baseline, {}, **RATE_KW)["agi"]
+    without, counted = (
+        analyze(baseline_inputs=baseline, rate_kwargs={**RATE_KW, "niit_threshold": limit},
+                state_incomes={"CA": 200000}, tax_year=2026, filing_status="MFJ").states[0].gross_fed_benefit
+        for limit in (None, agi - 10000))
+    assert round(counted - without, 2) == 380
+    # The QBI clawback cuts the income-tax saving only: 3.8% of the whole 18,600.
+    without, counted = (
+        analyze(baseline_inputs=baseline, rate_kwargs={**RATE_KW, "niit_threshold": limit},
+                state_incomes={"CA": 200000}, tax_year=2026, filing_status="MFJ",
+                qbi_eligible_states={"CA"}).states[0].gross_fed_benefit
+        for limit in (None, agi - 50000))
+    assert round(counted - without, 2) == 706.80
 
 
 def test_analyze_salt_room_reduces_benefit():
@@ -634,6 +656,43 @@ def test_cli_end_to_end(tmp_path):
     assert "PTET Election Analysis" in res.stdout
     assert "CA" in res.stdout and "June 15, 2026" in res.stdout
     assert "Total net federal savings" in res.stdout
+
+
+def test_the_investment_tax_saved_is_shared_by_the_ptet_paid():
+    # Two elections of the same income save the same 3.8%, whichever is QBI.
+    baseline = {**BASELINE, "taxable_interest": 100000}
+    agi = compute_scenario(baseline, {}, **RATE_KW)["agi"]
+    without, counted = (
+        {s.state: s for s in analyze(
+            baseline_inputs=baseline, rate_kwargs={**RATE_KW, "niit_threshold": limit},
+            state_incomes={"CA": 100000, "NY": 100000}, tax_year=2026, filing_status="MFJ",
+            rate_overrides={"CA": .05, "NY": .05}, qbi_eligible_states={"CA"}).states}
+        for limit in (None, agi - 50000))
+    for state in ("CA", "NY"):
+        assert round(counted[state].gross_fed_benefit - without[state].gross_fed_benefit, 2) == 190
+    # 30% of the 5,000 each pays, CA's less the 20% of QBI it gives up.
+    assert [without[state].gross_fed_benefit for state in ("CA", "NY")] == [1200, 1500]
+
+
+def test_cli_leaves_out_the_investment_tax_beside_excluded_foreign_income(tmp_path, capsys):
+    # The true MAGI is above the return's by the exclusion, so the PTET may not
+    # reach the 3.8% limit at all. An unanswered question is not a no.
+    ws = _ws(tmp_path)
+    law = json.loads((ws / "tax_law_2026.json").read_text())
+    law["federal"]["niit"] = {"threshold": {"single": 200000, "mfj": 407000, "mfs": 125000}, "rate": 0.038}
+    write_secure(ws / "tax_law_2026.json", json.dumps(law))
+    profile = json.loads((ws / "taxpayer_profile.json").read_text())
+    shown = {}
+    for name, flags in (("home", {"lives_abroad": False}), ("blank", {"lives_abroad": None}),
+                        ("excluded", {"lives_abroad": False, "claims_foreign_earned_income_exclusion": True})):
+        write_secure(ws / "taxpayer_profile.json",
+                     json.dumps({**profile, "flags": {**profile["flags"], **flags}}))
+        assert ptet._main(["--workspace", str(ws), "--year", "2026", "--income", "CA=200000"]) == 0
+        text = capsys.readouterr().out
+        shown[name] = ("investment tax is not counted" in text,
+                       float(re.search(r"Total net federal savings[^$]*\$([\d,.]+)", text)[1].replace(",", "")))
+    assert [shown[name][0] for name in ("home", "blank", "excluded")] == [False, True, True]
+    assert shown["blank"][1] == shown["excluded"][1] < shown["home"][1]
 
 
 def test_cli_defaults_to_k1_states_when_no_income(tmp_path):

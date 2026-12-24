@@ -904,9 +904,8 @@ def compute_niit(
     """Net Investment Income Tax (Form 8960) — the 3.8% surtax.
 
     NIIT is 3.8% of the LESSER of net investment income and the amount by which MAGI
-    exceeds the filing-status threshold. The keystone compute_scenario deliberately
-    omits NIIT; the Roth-ladder layers it on top, because a conversion raises MAGI and
-    can newly subject existing investment income to the surtax.
+    exceeds the filing-status threshold, so a Roth conversion raises MAGI and can newly
+    subject existing investment income to the surtax.
 
     Args:
         magi: Modified AGI (the toolkit approximates this as AGI for planning).
@@ -3569,6 +3568,7 @@ class FederalFacts:
     se_earnings: float = 0.0            # Form 8959 line 8
     medicare_wages: float = 0.0         # Form 8959 line 4
     net_investment_income: float = 0.0  # Form 8960 line 8
+    magi_addbacks: float = 0.0          # excluded foreign income, for Form 8960 line 13
 
 
 def line_16_tax(taxable: float, qualified_dividends: float, net_long_term_gain: float, law: FederalLaw,
@@ -3628,7 +3628,8 @@ def federal_tax(facts: FederalFacts, law: FederalLaw) -> dict:
     if law.addl_medicare_threshold is not None:
         addl = compute_additional_medicare(facts.medicare_wages, facts.se_earnings, law.addl_medicare_threshold,
                                                   0, rate=law.addl_medicare_rate)["additional_tax"]
-    niit = compute_niit(agi, facts.net_investment_income, law.niit_threshold, rate=law.niit_rate)
+    niit = compute_niit(facts.total_income - facts.adjustments + facts.magi_addbacks,
+                               facts.net_investment_income, law.niit_threshold, rate=law.niit_rate)
     total = line_22_tax(tax, 0.0, ctc) + facts.se_tax + addl + niit
     return {
         "gross_income": round(facts.total_income, 2),
@@ -3643,6 +3644,7 @@ def federal_tax(facts: FederalFacts, law: FederalLaw) -> dict:
         "se_tax": round(facts.se_tax, 2),
         "additional_medicare": round(addl, 2),
         "niit": round(niit, 2),
+        "net_investment_income": round(facts.net_investment_income, 2),
         "total_federal_tax": round(total, 2),
     }
 
@@ -3739,6 +3741,18 @@ def _scenario_social_security(evidence, merged_inputs, *, ss_wage_base, capital_
     return taxable, round(taxable - baseline["taxable_ss"], 2)
 
 
+def scenario_net_investment_income(inputs: dict, held: dict, loss_limit: float) -> float:
+    """Form 8960 line 8: interest, ordinary dividends and the net capital gain or loss.
+
+    Line 5a is Form 1040 line 7, so a net loss counts up to the yearly limit and
+    the total can be below zero, which owes no tax. A Roth conversion or an IRA
+    distribution is not investment income. A forecast year states its own figure."""
+    if held.get("net_investment_income") is not None:
+        return held["net_investment_income"]
+    gain = max(-loss_limit, inputs["capital_gains"] + held.get("short_term_gain", 0.0))
+    return round(inputs["taxable_interest"] + inputs["ordinary_dividends"] + gain, 2)
+
+
 def compute_scenario(
     baseline: dict,
     delta: dict,
@@ -3756,6 +3770,8 @@ def compute_scenario(
     addl_medicare_rate: float = 0.009,
     capital_loss_limit: float = CAPITAL_LOSS_LIMIT,
     qbi_minimum: "dict | None" = None,
+    niit_threshold: "float | None" = None,
+    niit_rate: float = 0.038,
 ) -> dict:
     """Recompute the federal tax outcome for a normalized income set + a signed delta.
 
@@ -3788,6 +3804,7 @@ def compute_scenario(
                   threshold is None.
         capital_loss_limit: Max net capital loss deductible against ordinary income
                   ($3,000; pass $1,500 for MFS).
+        niit_threshold, niit_rate: Form 8960 params; the tax is 0 when threshold is None.
         qbi_minimum: `compute_qbi_deduction`'s §70105 arguments for an active
                   trade (tax_year, qbi_minimum, active_qualified_trade).
 
@@ -3906,11 +3923,15 @@ def compute_scenario(
         net_long_term_gain=max(0.0, capital_gains), qbi_income=qbi_income, half_se_tax=half,
         reit_dividends=held.get("reit_dividends", 0.0), qbi_component=held.get("qbi_component", 0.0),
         ctc_children=num_ctc_children, se_tax=se["se_tax"], se_earnings=se["se_earnings"],
-        medicare_wages=medicare_wages)
+        medicare_wages=medicare_wages, magi_addbacks=held.get("niit_magi_addbacks", 0.0),
+        net_investment_income=scenario_net_investment_income(
+            {"taxable_interest": taxable_interest, "ordinary_dividends": ordinary_dividends,
+             "capital_gains": capital_gains}, held, capital_loss_limit))
     law = FederalLaw(
         brackets=brackets, cg_zero_limit=cg_zero_limit, cg_fifteen_limit=cg_fifteen_limit, qbi_rate=qbi_rate,
         qbi_minimum=qbi_minimum, ctc_per_child=ctc_per_child, ctc_phase_out_start=ctc_phase_out_start,
-        addl_medicare_threshold=addl_medicare_threshold, addl_medicare_rate=addl_medicare_rate)
+        addl_medicare_threshold=addl_medicare_threshold, addl_medicare_rate=addl_medicare_rate,
+        niit_threshold=niit_threshold, niit_rate=niit_rate)
     return {**federal_tax(facts, law), "taxable_ss": taxable_ss}
 
 

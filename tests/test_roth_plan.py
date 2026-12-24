@@ -8,7 +8,7 @@ import stat
 import pytest
 
 from agents.lib import roth_plan as P
-from agents.lib import roth_ladder
+from agents.lib import roth_ladder, scenario
 from agents.lib.projection import ProjectionError
 from agents.lib.secure_fs import secure_path, write_secure
 from tests.test_return_builder import _tied_schedule_c
@@ -95,7 +95,7 @@ def test_filing_year_prices_niit_abroad_from_its_confirmed_addbacks(flags):
 def test_filing_year_refuses_a_recompute_off_line_11():
     r = result()
     r["form_1040"]["line_11_agi"] += 5000  # what the recompute reads differently
-    with pytest.raises(P.PlanError, match="does not reproduce Form 1040 line 11"):
+    with pytest.raises(P.PlanError, match="does not reproduce this return.*line 11"):
         build(r=r)
 
 
@@ -172,7 +172,7 @@ def test_additional_medicare_and_niit_have_distinct_status_groupings(status, med
     row["filing_status"] = status
     _, kwargs, _ = P._year_inputs(row, law())
     assert kwargs["addl_medicare_threshold"] == medicare
-    assert roth_ladder._niit_params(law(), status)[0] == niit
+    assert scenario._niit_params(law(), status)[0] == niit
 
 
 def test_bracket_fill_prices_taxable_conversion_not_gross():
