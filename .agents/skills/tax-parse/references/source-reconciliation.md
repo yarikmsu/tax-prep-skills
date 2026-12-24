@@ -167,10 +167,20 @@ as the positive disallowed amount. On mixed statements record the digital
 portion separately as `digital_proceeds` within the total and route it
 through the digital import. A digital-only 1099-B uses that field alone.
 
+A long statement needs few entries. Covered sales with no wash sale, no
+correction and no code can be one entry per box, marked `direct: true`, with
+the statement's printed subtotal and a `sale_id` such as `box-d-total`. List
+each lot that has a wash sale, a correction or a code on its own, and take it
+out of that subtotal. Lots must add up to `capital_proceeds`.
+
 For a correction, record the full `corrected_basis` and `basis_evidence`
 with the ledger `doc_id`, `sha256` of that document and a unique
 `reference` to the supporting lot on the statement or supplement.
 Re-read a replacement statement and rebuild the affected lots. For RSU or
 ESPP corrections also mark `employer_stock: true` and ledger the increase
-once. Never infer compensation from proceeds. Stop for review if the
-evidence is missing or another adjustment code is needed.
+once; where a noncovered lot prints no basis, the increase is all of the
+corrected basis. Never infer compensation from proceeds. For any other Form
+8949 code add `other_adjustment` with the reviewed `code`, the signed `amount`
+(0 where the code carries none) and the same three evidence fields. Stop for
+review if the evidence is missing. A supplement marked `superseded_by` no
+longer supports the lots that cite it.

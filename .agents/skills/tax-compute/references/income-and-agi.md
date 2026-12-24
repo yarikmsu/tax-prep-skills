@@ -351,7 +351,9 @@ adjustment. For B/E use substantiated cost directly. Use code B when
 correcting a printed basis. Add the disallowed wash loss to the adjustment
 and append W to the code. For employer stock include `employer_stock: true`
 and the positive `employer_basis_increase` on the Form 8949 lot before
-netting any wash adjustment. Keep other adjustment codes under review.
+netting any wash adjustment. A reviewed `other_adjustment` on the ledger lot
+adds its amount and its code; print the codes in alphabetical order, such as
+`BQW`. A subtotal entry is one row like any other.
 See [TY2025 Form 8949](https://www.irs.gov/pub/irs-prior/i8949--2025.pdf)
 and [Schedule D](https://www.irs.gov/pub/irs-prior/i1040sd--2025.pdf).
 
@@ -567,11 +569,12 @@ qualified-dividend or LTCG path (that understates):
     normally parsed into Form 8949/Schedule D as a capital gain. But under
     §1291(a)(2) the ENTIRE gain is an excess distribution routed through
     `compute_pfic_1291` (ordinary current-year allocation + deferred-tax add-on) —
-    it is NOT a Schedule D capital gain. So REMOVE (or zero) that lot's gain from
+    it is NOT a Schedule D capital gain. So ZERO that lot's gain on
     Form 8949/Schedule D before finalizing line 7, or it is taxed twice (once as
-    capital gain, once via §1291). To keep the row for disclosure, enter the gain
-    as that row's NEGATIVE `adjustment`, so proceeds − cost + adjustment is 0: a
-    typed `gain` of 0 beside them is refused. The gain must not remain in the
+    capital gain, once via §1291). Keep the row and enter the gain as its
+    NEGATIVE `adjustment` with code O, so proceeds − cost + adjustment is 0: a
+    typed `gain` of 0 beside them is refused. Record the same amount and code as
+    the ledger lot's `other_adjustment`, or the tie-out misses the gain. The gain must not remain in the
     Schedule D total. (A LOSS disposition is the opposite — it STAYS on Schedule D;
     §1291 doesn't touch losses.)
 - `historical_top_rate` = `federal.historical_top_rate` (fetched); `underpayment_
