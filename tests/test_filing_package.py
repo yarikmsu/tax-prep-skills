@@ -905,6 +905,8 @@ def test_every_return_needs_the_tax_table_ceiling_and_the_rows_below_it(tmp_path
     del law["federal"]["tax_table"]
     assert missing.format("max_taxable_income") in filing_issues(result, {}, pin_synthetic_law(law))
     law["federal"]["tax_table"] = {"max_taxable_income": 100000, "row_segments": [], "pinned_rows": []}
+    assert missing.format("worksheet_min_income") in filing_issues(result, {}, pin_synthetic_law(law))
+    law["federal"]["tax_table"]["worksheet_min_income"] = 100000
     assert filing_issues(result, {}, pin_synthetic_law(law)) == []
     result["form_1040"]["line_15_taxable_income"] = 30000
     assert {missing.format("row_segments"), missing.format("pinned_rows")} <= set(filing_issues(result, {}, law))

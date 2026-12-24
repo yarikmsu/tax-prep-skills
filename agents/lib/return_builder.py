@@ -1620,6 +1620,8 @@ def _tax_table(tax_law: dict, column: str, brackets: list) -> dict:
     try:
         if not isinstance(table, dict) or table.get("max_taxable_income") is None:
             raise ValueError("federal.tax_table.max_taxable_income is not fetched")
+        if table.get("worksheet_min_income") is None:
+            raise ValueError("federal.tax_table.worksheet_min_income is not fetched")
         check_tax_table(table, {column: brackets},
                         complete=bool(table.get("row_segments") or table.get("pinned_rows")))
     except ValueError as exc:

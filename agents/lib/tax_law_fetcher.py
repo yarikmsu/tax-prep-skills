@@ -2678,7 +2678,7 @@ def _check_against(dotted: str, ref, value, *, top: bool = True,
             raise TaxLawSetError(f"{dotted}: expected a positive whole-dollar amount")
         if parent in ("exchange_rates", "federal.historical_top_rate") and value <= 0:
             raise TaxLawSetError(f"{dotted}: must be positive")
-        if dotted == "federal.tax_table.max_taxable_income" and (value <= 0 or int(value) != value):
+        if dotted in ("federal.tax_table.max_taxable_income", "federal.tax_table.worksheet_min_income") and (value <= 0 or int(value) != value):
             raise TaxLawSetError(f"{dotted}: expected a positive whole-dollar ceiling")
         if (re.fullmatch(r"federal\.premium_tax_credit\.poverty_lines\.[a-z]+\.each_additional", dotted)
                 and (value <= 0 or int(value) != value)):
@@ -2703,7 +2703,8 @@ def cache_schema(data: dict, year: int, *, requested_federal_block: str = "") ->
     seed = create_empty_tax_law(year)
     federal = data.get("federal")
     present = federal.keys() if isinstance(federal, dict) else ()
-    optional = {"tax_table": {"max_taxable_income": None, "row_segments": [], "pinned_rows": []},
+    optional = {"tax_table": {"max_taxable_income": None, "worksheet_min_income": None,
+                              "row_segments": [], "pinned_rows": []},
                 "charitable_substantiation": dict.fromkeys(SUBSTANTIATION_LIMITS),
                 # AA120: whether the covered year's Form 8962 limits an excess
                 # advance credit repayment, and Table 5's line 28 amounts by
