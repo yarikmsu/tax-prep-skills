@@ -35,6 +35,7 @@ def _start(tmp_path, status):
                        ("child_tax_credit.phase_out_start", {"single": 200000, "mfj": 400000})):
         filing.set_figure(2025, f"federal.{key}", value, filing.IRS, str(tmp_path), applies_to=2025)
     profile = filing.read_json(tmp_path / "taxpayer_profile.json")
+    profile["flags"]["lives_abroad"] = False
     law = filing.read_json(tmp_path / filing.LAW)
     template = filing.read_json(filing.ROOT / "agents/templates/result_template.json")
     result = {key: copy.deepcopy(template[key]) for key in ("form_1040", "schedule_d", "california_540")}
@@ -337,18 +338,72 @@ def test_line_10_is_held_beside_a_business_loss_with_no_schedule_se(prepared):
     assert scenario._held_from_return(result, {"wages": 0, "self_employment_net": -5000})["other_adjustments"] == 2000
 
 
-def test_lost_pay_names_the_self_employment_tax_it_adds(prepared):
+def test_a_wage_change_names_the_self_employment_tax_it_moves(prepared):
     # Box 3 at the limit leaves the business only the 2.9% part. With 76,100 of
     # pay gone, all 50,000 * 92.35% = 46,175 owes the 12.4% part: 5,725.70.
     held = {"wages": 176100, "se_net": 50000, "se_owners": [{"net": 50000, "ss_wages": 176100, "exempt": False}]}
     inputs = {"wages": 100000, "self_employment_net": 50000}
-    assert scenario._se_tax_if_pay_falls({**inputs, "held": held}, SS_BASE) == pytest.approx(5725.70, abs=.011)
-    # A raise takes Social Security limit away from the business: nothing to add.
+    assert scenario._se_tax_if_pay_moves({**inputs, "held": held}, SS_BASE) == pytest.approx(5725.70, abs=.011)
+    # A raise of 3,900 uses that much of the limit, at 12.4%: 483.60.
     held["se_owners"][0]["ss_wages"] = 150000
-    assert scenario._se_tax_if_pay_falls({**inputs, "wages": 180000, "held": held}, SS_BASE) == 0
+    assert scenario._se_tax_if_pay_moves({**inputs, "wages": 180000, "held": held}, SS_BASE) == pytest.approx(-483.60)
     _, report = _plan(prepared, side_business, DEFERRAL)
     assert "pay itself falls" not in scenario.render_markdown(report)
-    assert "rises by up to $5,726" in scenario.render_markdown(dataclasses.replace(report, se_tax_if_pay_falls=5725.7))
+    assert "rises by up to $5,726" in scenario.render_markdown(dataclasses.replace(report, se_tax_if_pay_moves=5725.7))
+    # 81,100 of limit is left beside the 95,000 job. The business uses 27,243.25
+    # of it, and a raise of 60,000 leaves 21,100: 6,143.25 at 12.4% is 761.76.
+    _, raised = _plan(prepared, side_business, {"wages": 60000})
+    assert "falls by up to $762, so the raise costs less" in scenario.render_markdown(raised)
+
+
+def test_a_deduction_without_a_business_of_ones_own_is_held(prepared):
+    # An S corporation's K-1 and a REIT fund: 4,000 and 300, both on line 13a.
+    def shareholder(result):
+        result["form_8995_qbi"] = {"line_2_total_qbi": 20000, "line_5_qbi_component": 4000,
+                                   "line_6_reit_dividends": 1500, "line_9_reit_component": 300}
+        form = result["form_1040"]
+        form.update(line_13a_qbi_deduction=4300, line_15_taxable_income=form["line_15_taxable_income"] - 4300)
+
+    result, report = _plan(prepared, investor, DEFERRAL, change=shareholder)
+    assert report.base_outcome.taxable_income == result["form_1040"]["line_15_taxable_income"]
+    # Form 8995-A left 1,000 of it, recorded on line 13a alone.
+    def limited(result):
+        shareholder(result)
+        result["form_8995_qbi"] = None
+        result["form_1040"].update(line_13a_qbi_deduction=1000)
+
+    result, report = _plan(prepared, investor, DEFERRAL, change=limited)
+    assert report.base_outcome.taxable_income == result["form_1040"]["line_15_taxable_income"] + 3300
+
+
+def test_the_overall_cap_moves_a_held_deduction():
+    # 20% of (30,000 - 15,750) = 2,850 is under the 5,000 held: 11,400.
+    from agents.lib.tax_computations import compute_scenario
+
+    baseline = {**dict.fromkeys(scenario.SCENARIO_INPUT_KEYS, 0), "wages": 30000, "held": {"wages": 30000, "qbi_component": 5000}}
+    law = {"brackets": [{"min": 0, "max": None, "rate": .1}], "deduction": 15750, "ss_wage_base": SS_BASE}
+    assert compute_scenario(baseline, {}, **law)["taxable_income"] == 11400
+    assert compute_scenario(baseline, {"wages": 20000}, **law)["taxable_income"] == 50000 - 15750 - 5000
+
+
+def test_a_business_that_ends_keeps_its_reit_deduction(prepared):
+    # The REIT part, 20% of 1,000, does not belong to the business.
+    def fund(result):
+        result["form_8995_qbi"].update(line_6_reit_dividends=1000, line_9_reit_component=200)
+        form = result["form_1040"]
+        form["line_15_taxable_income"] = round(form["line_15_taxable_income"] - 200, 2)
+
+    result, report = _plan(prepared, side_business, {"self_employment_net": -29500}, change=fund)
+    assert report.base_outcome.taxable_income == pytest.approx(result["form_1040"]["line_15_taxable_income"], abs=.011)
+    # 95,000 of wages less 15,750 and 200.
+    assert report.scenario_outcome.taxable_income == pytest.approx(79050)
+    # And beside a business with no QBI of its own to record.
+    def no_qbi(result):
+        result["form_8995_qbi"] = {"line_2_total_qbi": 0, "line_6_reit_dividends": 1000}
+
+    *_, result, _, _ = prepared(side_business)
+    no_qbi(result)
+    assert scenario._held_from_return(result, {"wages": 95000, "self_employment_net": 29500})["reit_dividends"] == 1000
 
 
 def test_a_short_term_gain_is_charged_the_investment_tax(prepared):
@@ -361,7 +416,6 @@ def test_a_short_term_gain_is_charged_the_investment_tax(prepared):
     # From an AGI of 195,000, a 30,000 conversion ends 25,000 above the limit, and
     # the 26,200 of investment income covers it: 950. Without the gain, 615.60.
     profile, law, result, *_ = prepared(investor)
-    profile["flags"]["lives_abroad"] = False
     short(result)
     result["form_1040"]["line_11_agi"] = 195000
     ladder = roth_ladder.build_ladder(result, profile, law, 2025, max_amount=30000, step=30000, name="r", today=TODAY)
@@ -379,6 +433,16 @@ def test_the_investment_tax_is_not_priced_for_a_filer_abroad(prepared, flag):
     profile["flags"][flag] = True
     report = scenario.build_report(result, profile, law, 2025, "year-end", GAIN, None, TODAY)
     assert report.niit_modeled is False and "excluded foreign income" in scenario.render_markdown(report)
+
+
+def test_an_unanswered_question_about_living_abroad_is_not_a_no(prepared):
+    profile, law, result, *_ = prepared(investor)
+    profile["flags"]["lives_abroad"] = None
+    report = scenario.build_report(result, profile, law, 2025, "year-end", GAIN, None, TODAY)
+    assert report.niit_modeled is False and "does not answer `lives_abroad`" in scenario.render_markdown(report)
+    profile["flags"]["lives_abroad"] = "no"
+    with pytest.raises(scenario.ScenarioError, match="lives_abroad must be true/false"):
+        scenario.build_report(result, profile, law, 2025, "year-end", GAIN, None, TODAY)
 
 
 def test_a_placeholder_line_11_is_refused(prepared):

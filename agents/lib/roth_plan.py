@@ -401,7 +401,8 @@ def _anchor_checks(row: dict, result: dict, profile: dict, law: dict) -> None:
     expected = {"wages": inputs["wages"], "other_ordinary_income": aggregate,
         "self_employment_net": inputs["self_employment_net"], "qualified_dividends": inputs["qualified_dividends"],
         "capital_gains": inputs["capital_gains"], "social_security": form.get("line_6a_social_security", 0) or 0,
-        "net_investment_income": roth_ladder._net_investment_income(inputs)}
+        "net_investment_income": roth_ladder._net_investment_income(
+            inputs, inputs["held"]["short_term_gain"])}
     if any(abs(row[key] - value) > 0.01 for key, value in expected.items()) or row["adjustments"] != 0 or row["niit_magi_addbacks"] != 0:
         raise PlanError("Filing-year income assumptions must match the anchored ladder; separately model non-SE adjustments or NIIT addbacks")
     if row["irmaa_magi_addbacks"] < (form.get("line_2a_tax_exempt_interest", 0) or 0):

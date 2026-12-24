@@ -135,11 +135,11 @@ class ScenarioReport:
     schedule_a_held: "list[str]" = field(default_factory=list)
     state_effect: dict = field(default_factory=dict)
     niit_modeled: bool = True
-    lives_abroad: bool = False
+    niit_gap: str = ""  # why NIIT is not modeled
     # What the change costs on top, if `other_income` is investment income.
     niit_if_investment_income: float = 0.0
-    # And if a wage cut is lost pay, beside a business, and not a deferral.
-    se_tax_if_pay_falls: float = 0.0
+    # And, beside a business, if the wage change moves the owner's box 3 too.
+    se_tax_if_pay_moves: float = 0.0
 
 
 def parse_deltas(tokens: "list[str]") -> dict:
@@ -509,6 +509,9 @@ def _held_from_return(result: dict, inputs: dict) -> dict:
     if not isinstance(sheet, dict) or not isinstance(rows, dict) or not rows:
         if inputs["self_employment_net"] <= 0:
             held["other_adjustments"] = line_10
+            parts = [_num(_get(result, f"form_8995_qbi.{line}", default=0), f"Form 8995 {line}")
+                     for line in ("line_5_qbi_component", "line_9_reit_component")]
+            held["qbi_component"] = max(0.0, sum(parts), _num(form.get("line_13a_qbi_deduction"), "line 13a"))
         return held
     trades = _get(result, "schedule_c.activities", default=None)
     in_business = {row.get("person") for row in trades if isinstance(row, dict)} if isinstance(trades, list) else set()
@@ -523,7 +526,8 @@ def _held_from_return(result: dict, inputs: dict) -> dict:
                       "exempt": bool(row.get("approved_form_4361"))})
             for person, row in rows.items()) if owner["net"] or person in in_business])
     qbi = result.get("form_8995_qbi")
-    if isinstance(qbi, dict) and _known_amount(qbi.get("line_2_total_qbi")):
+    if isinstance(qbi, dict) and (_known_amount(qbi.get("line_2_total_qbi"))
+                                  or _known_amount(qbi.get("line_6_reit_dividends"))):
         held.update(qbi_income=_num(qbi.get("line_2_total_qbi"), "Form 8995 line 2"),
                     reit_dividends=max(0.0, _num(qbi.get("line_6_reit_dividends"), "Form 8995 line 6")))
     return held
@@ -553,12 +557,13 @@ def require_the_return(result: dict, base_out: dict) -> None:
                 "the change with /tax-compute on a copy of the return.")
 
 
-def _se_tax_if_pay_falls(inputs: dict, ss_wage_base: "float | None") -> float:
-    """The most a wage cut adds to a business owner's SE tax when the pay is lost.
+def _se_tax_if_pay_moves(inputs: dict, ss_wage_base: "float | None") -> float:
+    """The most a business owner's SE tax moves when a wage change is their own pay.
 
     `wages` is priced as a 401(k) deferral, which leaves box 3 alone. Lost pay
     also frees Social Security limit for the business, so its saving reads high
-    by this much."""
+    by this much; a raise uses the limit up, so its cost does, and this is
+    below zero."""
     held = inputs["held"]
     cut = held["wages"] - _num(inputs["wages"], "wages")
     if not held.get("se_owners"):
@@ -567,7 +572,23 @@ def _se_tax_if_pay_falls(inputs: dict, ss_wage_base: "float | None") -> float:
                                    for owner in held["se_owners"]]}
     net = _num(inputs["self_employment_net"], "self_employment_net")
     now, after = (_scenario_se(point, net, 0.0, ss_wage_base)["se_tax"] for point in (held, freed))
-    return max(0.0, round(after - now, 2))
+    return round(after - now, 2)
+
+
+def _foreign_income_gap(flags: dict) -> str:
+    """Why MAGI may lack excluded foreign income. As the Roth ladder reads it: an
+    unanswered `lives_abroad` is not a no."""
+    from agents.lib.capabilities import CapabilityError, _flag_value
+
+    try:
+        if _flag_value(flags, "lives_abroad") or _flag_value(flags, "moved_abroad_this_year"):
+            return "its income limit counts excluded foreign income, which this plan does not have"
+    except CapabilityError as exc:
+        raise ScenarioError(str(exc)) from None
+    if flags.get("lives_abroad") is None:
+        return ("the profile does not answer `lives_abroad`, and its income limit counts excluded "
+                "foreign income")
+    return ""
 
 
 def _net_investment_income(inputs: dict, short_term_gain: float = 0.0) -> float:
@@ -860,11 +881,11 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     # NIIT is on line 24 and not in the keystone. MAGI is line 11 plus each
     # point's own move.
     niit_threshold, niit_rate = _niit_params(tax_law, filing_status)
-    flags = profile.get("flags") or {}
-    abroad = bool(flags.get("lives_abroad") or flags.get("moved_abroad_this_year"))
-    if abroad:
+    niit_gap = "" if niit_threshold is not None else "the tax-law cache has no `federal.niit.threshold`"
+    foreign = _foreign_income_gap(profile.get("flags") or {})
+    if foreign:
         # MAGI adds back excluded foreign income, which the return's lines do not show.
-        niit_threshold = None
+        niit_threshold, niit_gap = None, foreign
     line_11 = _known_amount((result.get("form_1040") or {}).get("line_11_agi"))
     if line_11 == 0 and abs(return_agi) >= 1:
         raise ScenarioError("Form 1040 line 11 is 0, the template's placeholder, although the return has "
@@ -951,9 +972,9 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
             result, return_agi, priced)),
         schedule_a_repriced=repriced,
         schedule_a_held=held_notes,
-        state_effect=state_effect, niit_modeled=niit_threshold is not None, lives_abroad=abroad,
+        state_effect=state_effect, niit_modeled=niit_threshold is not None, niit_gap=niit_gap,
         niit_if_investment_income=niit_if_investment,
-        se_tax_if_pay_falls=_se_tax_if_pay_falls(resolved_inputs, rate_kwargs["ss_wage_base"]),
+        se_tax_if_pay_moves=_se_tax_if_pay_moves(resolved_inputs, rate_kwargs["ss_wage_base"]),
     )
 
 
@@ -970,7 +991,7 @@ def _report_to_dict(r: ScenarioReport) -> dict:
         "state_effect": r.state_effect,
         "niit_modeled": r.niit_modeled,
         "niit_if_investment_income": r.niit_if_investment_income,
-        "se_tax_if_pay_falls": r.se_tax_if_pay_falls,
+        "se_tax_if_pay_moves": r.se_tax_if_pay_moves,
     }
 
 
@@ -1373,17 +1394,17 @@ def render_markdown(r: ScenarioReport) -> str:
               "- " + ("NIIT is modeled on interest, ordinary dividends and net gains; rental and "
                       "pass-through income is not counted."
                       if r.niit_modeled else
-                      "**The 3.8% NIIT is NOT modeled**: "
-                      + ("its income limit counts excluded foreign income, which this plan does not have"
-                         if r.lives_abroad else "the tax-law cache has no `federal.niit.threshold`")
-                      + ". Above the limit the tax reads low."),
+                      f"**The 3.8% NIIT is NOT modeled**: {r.niit_gap}. Above the limit the tax reads low."),
               "- IRMAA and AMT thresholds are not flagged."]
     if r.niit_if_investment_income > 0:
         lines += ["- **`other_income` is priced without the 3.8% NIIT.** If it is a short-term gain or "
                   f"other investment income, add {_money(r.niit_if_investment_income)}."]
-    if r.se_tax_if_pay_falls > 0:
+    if r.se_tax_if_pay_moves < 0:
+        lines += ["- **A raise is priced with the self-employment tax held.** If it is the business owner's own "
+                  f"pay, that tax falls by up to {_money(-r.se_tax_if_pay_moves)}, so the raise costs less than shown."]
+    if r.se_tax_if_pay_moves > 0:
         lines += ["- **The wage cut is priced as a 401(k) deferral.** If the pay itself falls, the business "
-                  f"owner's self-employment tax rises by up to {_money(r.se_tax_if_pay_falls)}, which the "
+                  f"owner's self-employment tax rises by up to {_money(r.se_tax_if_pay_moves)}, which the "
                   "table leaves out."]
     lines += schedule_a_caveat(r.schedule_a_repriced, r.schedule_a_held)
     lines += salt_phasedown_caveat(

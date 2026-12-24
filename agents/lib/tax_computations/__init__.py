@@ -3786,28 +3786,33 @@ def compute_scenario(
     ti_before_qbi = max(0.0, agi - deduction - schedule_1a_deduction)
     # Form 8995 line 12 and the QDCG worksheet price the same quantity.
     net_capital_gain = eff_qualified + net_ltcg
-    if se_net > 0:
+    # The return's own Form 8995 line 2 is already net of the SEP and health
+    # insurance deductions, so a scenario moves it by the change.
+    recorded_qbi, reit = held.get("qbi_income"), held.get("reit_dividends", 0.0)
+    qbi_income, half = 0.0, 0.0
+    if recorded_qbi is not None:
+        qbi_income = max(0.0, recorded_qbi + (se_net - held["se_net"]) - (se["deductible_half"] - held["se_half"]))
+    elif se_net > 0:
         # §199A(c)(4) / Reg. §1.199A-3(b)(1)(vi): net the QBI base by the
         # deductible half of SE tax (the only trade-attributable SE deduction the
         # scenario models — SE health insurance / retirement are not scenario
         # inputs). Omitting it overstates the QBI deduction and understates the
         # scenario tax for a self-employed filer.
-        # The return's own Form 8995 line 2 is already net of the SEP and
-        # health insurance deductions, so a scenario moves it by the change.
-        recorded_qbi = held.get("qbi_income")
-        qbi_income, half = ((max(0.0, se_net - min(se_tips, se_net, schedule_1a_deduction)), se["deductible_half"])
-                            if recorded_qbi is None else
-                            (max(0.0, recorded_qbi + (se_net - held["se_net"])
-                                 - (se["deductible_half"] - held["se_half"])), 0.0))
+        qbi_income, half = max(0.0, se_net - min(se_tips, se_net, schedule_1a_deduction)), se["deductible_half"]
+    qbi = 0.0
+    if qbi_income or reit:
         qbi = compute_qbi_deduction(
-            qbi_income, held.get("reit_dividends", 0.0), rate=qbi_rate,
+            qbi_income, reit, rate=qbi_rate,
             taxable_income_before_qbi=ti_before_qbi,
             net_capital_gain=net_capital_gain,
             half_se_tax=half,
             **(qbi_minimum or {}),
         )["total_deduction"]
-    else:
-        qbi = 0.0
+    # A K-1 or a REIT fund with no business of the filer's own: the components
+    # are the return's, W-2 limits included, and only the overall cap moves.
+    component = held.get("qbi_component", 0.0)
+    if component:
+        qbi = round(min(qbi + component, max(0.0, qbi_rate * (ti_before_qbi - net_capital_gain))), 2)
     taxable_income = max(0.0, ti_before_qbi - qbi)
     if qdcg_worksheet_applies(net_capital_gain,
                               cg_zero_limit, cg_fifteen_limit):
