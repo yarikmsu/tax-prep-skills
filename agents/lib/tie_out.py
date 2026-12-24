@@ -1590,7 +1590,7 @@ _DIRECT_LINES = {"A": "line_1a_1099b_box_a", "D": "line_8a_1099b_box_d"}
 
 _EVIDENCE_KEYS = {"doc_id", "sha256", "reference"}
 _SALE_REQUIRED = {"broker_account", "sale_id", "box", "direct", "proceeds", "reported_basis"}
-_SALE_KEYS = _SALE_REQUIRED | {"corrected_basis", "basis_evidence", "employer_stock", "wash_sale", "other_adjustment"}
+_SALE_KEYS = _SALE_REQUIRED | {"corrected_basis", "basis_evidence", "employer_stock", "wash_sale", "other_adjustments"}
 # Form 8949 column (f) codes a review can add. B and W come from the lot's own fields.
 _REVIEWED_CODES = frozenset("CDEHLMNOPQRSTXYZ")
 
@@ -1612,8 +1612,12 @@ def _validate_broker_sales(sales, digital) -> None:
         if not _SALE_REQUIRED <= sale.keys() <= _SALE_KEYS:
             raise ValueError(f"broker_sales entry {number} needs exactly {sorted(_SALE_REQUIRED)}, and may add "
                              f"{sorted(_SALE_KEYS - _SALE_REQUIRED)}")
-        for name, keys in (("basis_evidence", _EVIDENCE_KEYS), ("other_adjustment", _EVIDENCE_KEYS | {"code", "amount"})):
-            if name in sale and (not isinstance(sale[name], dict) or sale[name].keys() != keys):
+        others = sale.get("other_adjustments", [])
+        if not isinstance(others, list) or ("other_adjustments" in sale and not others):
+            raise ValueError(f"broker_sales entry {number}: other_adjustments must be a non-empty list")
+        for name, proof, keys in [("basis_evidence", sale.get("basis_evidence"), _EVIDENCE_KEYS)][:"basis_evidence" in sale] + [
+                ("other_adjustments", other, _EVIDENCE_KEYS | {"code", "amount"}) for other in others]:
+            if not isinstance(proof, dict) or proof.keys() != keys:
                 raise ValueError(f"broker_sales entry {number}: {name} needs exactly {sorted(keys)}")
         if ("corrected_basis" in sale) != ("basis_evidence" in sale):
             raise ValueError(f"broker_sales entry {number}: a corrected basis and its evidence go together")
@@ -1623,6 +1627,11 @@ def _sale_cents(value) -> int:
     if type(value) not in (int, float) or not math.isfinite(value) or round(value, 2) != value:
         raise ValueError
     return round(value * 100)
+
+
+def _as_printed(recorded: int, *exact: int) -> bool:
+    """Whether a Schedule D figure is one of these, or the whole dollar it rounds to."""
+    return any(recorded == figure or (recorded % 100 == 0 and abs(recorded - figure) <= 50) for figure in exact)
 
 
 def _sale_columns(row: dict) -> tuple[int, ...]:
@@ -1654,10 +1663,12 @@ def _broker_sales(ledger: list[LedgerRecord], result: dict) -> None:
         proceeds = dict(record.key_boxes).get("capital_proceeds")
         if sales is None:
             kind = re.sub("[^A-Z0-9]", "", record.form_type.upper())
-            if proceeds is not None and ("1099B" in kind or "CONSOLIDATED" in kind or "BROKERAGE" in kind
-                                         or record.digital_proceeds):
+            # A 1099-DA of its own goes through the digital import whole.
+            only_digital = "1099DA" in kind and not any(s in kind for s in ("1099B", "CONSOLIDATED", "BROKERAGE"))
+            if proceeds is not None and (not only_digital or record.digital_proceeds):
                 if _sale_cents(proceeds) != _sale_cents(record.digital_proceeds):
-                    raise _SaleProblem("a broker statement has proceeds and no broker_sales list")
+                    raise _SaleProblem("a statement (Form 1099-B, 1099-K or another) has capital_proceeds "
+                                       "and no broker_sales list")
                 digital += _sale_cents(proceeds)
             elif record.digital_proceeds:
                 raise _SaleProblem("digital proceeds need the statement's capital_proceeds")
@@ -1707,21 +1718,22 @@ def _broker_sales(ledger: list[LedgerRecord], result: dict) -> None:
                 else:
                     cost = corrected
                 code = "B" if basis is not None else ""
-            if cost is None or min(cost, p, wash) < 0:
-                raise _SaleProblem("a lot has no basis, or a negative amount")
+            # Box 1d prints a loss on an option or a forward in parentheses.
+            if cost is None or min(cost, wash) < 0:
+                raise _SaleProblem("a lot has no basis, or a negative basis or wash sale")
+            for other in sale.get("other_adjustments", []):
+                if other["code"] not in _REVIEWED_CODES or other["code"] in code:
+                    raise _SaleProblem("another adjustment needs one Form 8949 code of its own, other than B or W")
+                supported(other)
+                code += other["code"]
+                adjustment += _sale_cents(other["amount"])
             if wash:
                 # Form 8949 code W can disallow at most the corrected lot loss.
                 if wash > cost - adjustment - p:
                     raise _SaleProblem("a wash sale is larger than the loss on its lot")
                 code += "W"
                 adjustment += wash
-            if "other_adjustment" in sale:
-                other = sale["other_adjustment"]
-                if other["code"] not in _REVIEWED_CODES:
-                    raise _SaleProblem("another adjustment needs one Form 8949 code other than B or W")
-                supported(other)
-                code = "".join(sorted(code + other["code"]))
-                adjustment += _sale_cents(other["amount"])
+            code = "".join(sorted(code))
             if direct:
                 if code or "corrected_basis" in sale:
                     raise _SaleProblem("a sale with a correction or a code goes on Form 8949, not line 1a or 8a")
@@ -1736,9 +1748,9 @@ def _broker_sales(ledger: list[LedgerRecord], result: dict) -> None:
             raise _SaleProblem("the lots do not add up to the statement's capital_proceeds")
 
     def match(row, part, line):
-        key = (row["broker_account"], row["sale_id"])
+        key = (row.get("broker_account"), row.get("sale_id"))
         stock = row.get("employer_stock", False)
-        if type(stock) is not bool or expected.pop(key) != (
+        if type(stock) is not bool or expected.pop(key, None) != (
                 part, line, row["box"], row.get("adjustment_code") or "", _sale_columns(row), stock,
                 _sale_cents(row.get("employer_basis_increase", 0))):
             raise _SaleProblem("a filing row differs from its source lot")
@@ -1752,6 +1764,8 @@ def _broker_sales(ledger: list[LedgerRecord], result: dict) -> None:
         for row in form.get(part) or []:
             if "broker_account" in row or ("account_id" not in row and row.get("box") in _BROKER_LINES):
                 match(row, part, _BROKER_LINES[row["box"]][1])
+            elif "account_id" not in row and row.get("box") not in ("C", "F"):
+                raise _SaleProblem("a Form 8949 row names no lot, digital account or box")
         section = schedule.get(part) or {}
         lines = {line for box, (name, line) in _BROKER_LINES.items() if name == part}
         lines.update(line for box, line in _DIRECT_LINES.items() if _BROKER_LINES[box][0] == part)
@@ -1762,15 +1776,20 @@ def _broker_sales(ledger: list[LedgerRecord], result: dict) -> None:
                     raise ValueError
                 match(row, part, line)
             if line in totals or any(detail.get(k) for k in ("proceeds", "cost", "adjustment", "gain")):
-                if line not in totals or _sale_columns(detail) != tuple(totals[line]):
+                shown = _sale_columns(detail)
+                foot = shown[0] - shown[1] + shown[2]
+                if (line not in totals or not all(map(_as_printed, shown[:3], totals[line]))
+                        or not _as_printed(shown[3], totals[line][3], foot)):
                     raise _SaleProblem("a Schedule D line differs from the sum of its lots")
         if totals and section:
             for name, values in section.items():
                 if isinstance(values, dict) and name not in lines and name not in (
                         "line_1c_1099b_box_c", "line_10_1099b_box_f") and not name.endswith(_DIGITAL_ASSET_ROW_SUFFIX):
                     raise ValueError
-            gains = sum(_sale_cents(row["gain"]) for row in section.values() if isinstance(row, dict))
-            if gains + sum(_sale_cents(section.get(k) or 0) for k in extra) != _sale_cents(section[net]):
+            gains = {name: _sale_cents(row["gain"]) for name, row in section.items() if isinstance(row, dict)}
+            other_lines = sum(_sale_cents(section.get(k) or 0) for k in extra)
+            exact = sum(totals[name][3] if name in totals else gain for name, gain in gains.items())
+            if not _as_printed(_sale_cents(section[net]), sum(gains.values()) + other_lines, exact + other_lines):
                 raise _SaleProblem("a Schedule D net differs from the sum of its lines")
     if digital:
         routed = sum(_sale_cents(row.get("broker_proceeds") or 0)

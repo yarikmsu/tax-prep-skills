@@ -351,9 +351,10 @@ adjustment. For B/E use substantiated cost directly. Use code B when
 correcting a printed basis. Add the disallowed wash loss to the adjustment
 and append W to the code. For employer stock include `employer_stock: true`
 and the positive `employer_basis_increase` on the Form 8949 lot before
-netting any wash adjustment. A reviewed `other_adjustment` on the ledger lot
-adds its amount and its code; print the codes in alphabetical order, such as
-`BQW`. A subtotal entry is one row like any other.
+netting any wash adjustment. Each reviewed `other_adjustments` entry on the
+ledger lot adds its amount and its code; print the codes in alphabetical order, such as
+`BQW`. A subtotal entry is one row like any other. Lot rows keep their cents;
+a Schedule D line or net may show the whole dollar it rounds to.
 See [TY2025 Form 8949](https://www.irs.gov/pub/irs-prior/i8949--2025.pdf)
 and [Schedule D](https://www.irs.gov/pub/irs-prior/i1040sd--2025.pdf).
 
@@ -361,10 +362,16 @@ and [Schedule D](https://www.irs.gov/pub/irs-prior/i1040sd--2025.pdf).
 1099-B cost basis for RSU/ESPP/NQSO shares EXCLUDING the compensation already in
 W-2 box 1 (for RSUs, typically $0 basis). Reporting that basis verbatim
 DOUBLE-TAXES the W-2 income. Each `schedule_d` box detail row carries a signed
-`adjustment` (Form 8949 column (g), code B in column (f)); leave `cost` at the
-BROKER-reported figure (column (e), so /tax-verify and software transfer match
-the 1099-B) and put the correction in `adjustment`. **gain = proceeds − cost +
-adjustment.** The adjustment is NEGATIVE (raises basis, reduces gain). Set the
+`adjustment` (Form 8949 column (g), code B in column (f)). **gain = proceeds −
+cost + adjustment.** The box decides where the correction goes:
+- **Box A/D** (the broker reported the basis to the IRS): leave `cost` at the
+  BROKER-reported figure (column (e), so /tax-verify and software transfer
+  match the 1099-B) and put the correction in `adjustment`, NEGATIVE (raises
+  basis, reduces gain).
+- **Box B/E** (it did not): enter the corrected basis as `cost`, with an
+  `adjustment` of 0.
+
+Either way the lot carries the increase in `employer_basis_increase`. Set the
 row's `adjustment_code` to **"B"** AND set **`employer_stock` to true** — the
 tie-out scopes the employer-stock reconciliation on the `employer_stock`
 provenance marker, NOT the code (Form 8949 code B is also used for ordinary
@@ -394,8 +401,8 @@ unrelated code-B correction on another lot from corrupting the total).
   basis below $0 (adjustment magnitude > proceeds on a $0-basis lot is fine,
   but corrected basis can't go negative) is arithmetically impossible → hard
   error, re-examine the source figures.
-- The tie-out (`employer_stock_basis_adjustment` category) sums these
-  `adjustment` fields and FAILS the hard gate if a ledgered supplemental
+- The tie-out (`employer_stock_basis_adjustment` category) sums the lots'
+  `employer_basis_increase` and FAILS the hard gate if a ledgered supplemental
   statement's correction never landed here — so a dropped adjustment cannot
   pass review.
 
@@ -419,7 +426,7 @@ shares) + the sale proceeds and the grant/purchase/sale dates. It returns the
     don't know you sold) → it almost always needs line 1h. Same
     already-in-W-2 check before adding, but the default is that it is NOT there.
 - The corrected `capital_basis` = price paid + ordinary income; when the broker
-  reported price-paid-only basis, the code-B `adjustment` for that lot is
+  reported price-paid-only basis, the code-B `adjustment` for a Box A/D lot is
   (broker basis − corrected basis) — feed it through the code-B flow above so
   the ordinary component isn't taxed twice.
 
@@ -573,8 +580,8 @@ qualified-dividend or LTCG path (that understates):
     Form 8949/Schedule D before finalizing line 7, or it is taxed twice (once as
     capital gain, once via §1291). Keep the row and enter the gain as its
     NEGATIVE `adjustment` with code O, so proceeds − cost + adjustment is 0: a
-    typed `gain` of 0 beside them is refused. Record the same amount and code as
-    the ledger lot's `other_adjustment`, or the tie-out misses the gain. The gain must not remain in the
+    typed `gain` of 0 beside them is refused. Record the same amount and code in
+    the ledger lot's `other_adjustments`, or the tie-out misses the gain. The gain must not remain in the
     Schedule D total. (A LOSS disposition is the opposite — it STAYS on Schedule D;
     §1291 doesn't touch losses.)
 - `historical_top_rate` = `federal.historical_top_rate` (fetched); `underpayment_

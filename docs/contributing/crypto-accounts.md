@@ -252,7 +252,8 @@ return: the [reviewed option-premium path](#reviewed-option-premiums-aa47)
 requires source-bound evidence and tie-out recomputation of the merged gains.
 
 `/tax-parse` ledgers a 1099-DA in `documents/` with its box 1f total as
-`capital_proceeds`. The tie sums the form-backed digital-asset rows with the
+`capital_proceeds`. A TY2023-2024 crypto 1099-B records the same total in
+`digital_proceeds` too, and needs no `broker_sales` lots. The tie sums the form-backed digital-asset rows with the
 1099-B rows and leaves out the no-form rows of lines 3 and 10, so it compares
 like with like. Each routed Form 8949 row retains `broker_proceeds` allocated
 from its own form in whole cents, and each Schedule D digital row sums those

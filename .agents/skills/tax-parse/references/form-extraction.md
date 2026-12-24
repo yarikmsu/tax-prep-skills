@@ -117,6 +117,8 @@ C (short-term, no 1099-B received),
 D (long-term, basis reported to IRS), E (long-term, basis NOT reported to IRS),
 F (long-term, no 1099-B received)
 Foreign brokerages: typically Box B or E (basis not reported to IRS)
+The ledger record needs `source_sha256` and the lots in `broker_sales`:
+[Broker sales](source-reconciliation.md#broker-sales).
 
 ### 1099-DA Extraction
 Must capture, per transaction: boxes 1a-1i (blank stays blank), 2, 3a, 3b, 4-6, 8, 9, 11a-11c, 14-16 and CUSIP.
