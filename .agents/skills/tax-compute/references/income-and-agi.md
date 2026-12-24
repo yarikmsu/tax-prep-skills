@@ -860,10 +860,36 @@ persona SALT usually exceeds the OBBBA cap by itself):
   acknowledgment was received before the earlier of filing or the extended
   due date. For `noncash`, assign a `similar_group` across all recipients
   (case and spacing do not split a group) and supply `appraisal_ref` for
-  each gift in groups over the appraisal threshold. Use
-  `vehicle_sold_by_donee` only for a vehicle whose deduction is limited to
-  the donee's gross sale proceeds; bind its Form 1098-C (or other
-  contemporaneous written acknowledgment) as `acknowledgment_ref`. It needs
+  each gift in groups over the appraisal threshold. For each `noncash`
+  row ask which `property_type` applies. Use `household_or_clothing`
+  for all clothing and household goods, a bag or a set included, but not for food,
+  paintings, antiques, other art objects, jewelry, gems or collections, which are
+  `other` (IRC §170(f)(16)(D)). Ask whether it is in good used condition or
+  better (`good_used_condition`, boolean). If false, remove the deduction
+  unless the individual amount exceeds the fetched exception threshold; set
+  `individual_item` true only for a row that is one item, never a bag or a set.
+  Above it bind a qualified appraisal as `appraisal_ref` and attach the
+  appraisal with Form 8283 Section B. Use `vehicle_at_market_value`
+  for a car, boat or airplane deducted at fair market value. That is allowed
+  when the market value is at or below the fetched
+  `vehicle_acknowledgment_threshold`; when the charity sold the vehicle for that
+  threshold or less (deduct the SMALLER of the threshold and the market value);
+  or under an exception its Form 1098-C states: the charity's significant use or
+  material improvement, or a gift or a sale well below market value to a needy
+  person. Record that exception as `vehicle_exception` (`significant_use`,
+  `material_improvement` or `needy_person`). Record the market value on the gift
+  date as `fair_market_value` on every such row. Above the vehicle threshold bind Form 1098-C or equivalent acknowledgment
+  as `acknowledgment_ref` and attach it. Check the group appraisal rule too.
+  Use `other` only after ruling out both classes, and never for a car,
+  boat or airplane, unless the donor held it mainly for sale to customers (a
+  dealer's stock: IRC §170(f)(12)(E) excludes it from the vehicle rules). See the covered year's
+  Publication 526 ([2025 edition](https://www.irs.gov/pub/irs-prior/p526--2025.pdf)).
+  Use
+  `vehicle_sold_by_donee` only for a vehicle sold for more than that threshold
+  and so limited to the donee's gross sale proceeds; bind its Form 1098-C (or other
+  contemporaneous written acknowledgment) as `acknowledgment_ref` and record its
+  sale price as `gross_proceeds` and its market value on the gift date as
+  `fair_market_value`; the deduction cannot exceed the smaller one. It needs
   no appraisal, and the package asks for the Form 1098-C to be attached.
   Verify the publicly traded status of securities with market
   records. Use the covered-year Form 8283 instructions for appraisal and

@@ -16,6 +16,13 @@ CATEGORIES = {"cash_public", "cash_other", "noncash_appreciated_public",
               "noncash_other", "conservation"}
 
 SUBSTANTIATION_LIMITS = ("acknowledgment_minimum", "form_8283_threshold", "qualified_appraisal_threshold")
+# Publication 526 allows a vehicle's full value where the charity uses or
+# improves it, or gives or sells it cheaply to a needy person.
+PROPERTY_LIMITS = {"household_or_clothing": "poor_condition_threshold",
+                   "vehicle_at_market_value": "vehicle_acknowledgment_threshold"}
+# What Form 1098-C must state for more than that threshold: the charity's own
+# use or improvement, or a gift or cheap sale to a needy person.
+VEHICLE_EXCEPTIONS = ("significant_use", "material_improvement", "needy_person")
 # Form 8283 Section A takes a vehicle at any claimed value when its deduction
 # is limited to the gross proceeds of the donee's sale and the donor has the
 # contemporaneous written acknowledgment (Form 1098-C): no appraisal applies.
@@ -87,6 +94,14 @@ def substantiation_limit(tax_law: dict, key: str) -> float:
     return limit
 
 
+def _over_market_value(row: dict, number: int, amount: float) -> list[str]:
+    """No donated vehicle deducts more than it was worth on the gift date."""
+    value = row.get("fair_market_value")
+    if value is None or not _positive(value):
+        return [f"Record the market value of charitable gift #{number} on the gift date as fair_market_value."]
+    return [f"Lower charitable gift #{number} to its fair_market_value or less."] if amount > value else []
+
+
 def _positive(value) -> bool:
     return (not isinstance(value, bool) and isinstance(value, (int, float))
             and math.isfinite(value) and value > 0)
@@ -104,14 +119,24 @@ def _noncash_carryover_used(schedule: dict) -> bool:
         and _positive(row.get("used_this_year")) for row in ledger["entries"])
 
 
-def form_8283_required(result: dict, tax_law: dict) -> bool:
+def _gifts_behind(result: dict, california: bool) -> tuple[float, float] | None:
+    """The gifts the federal return deducts or, for `california`, those a
+    California itemizer alone does."""
+    gifts = current_itemized_gifts(result)
+    if california:
+        return None if gifts and any(gifts) else substantiated_gifts(result)
+    return gifts
+
+
+def form_8283_required(result: dict, tax_law: dict, *, california: bool = False) -> bool:
     """Form 8283 for this year's noncash gifts over the threshold, and for
     any carryover year described in section 170(d) (its "When To File")."""
-    schedule = result.get("schedule_a")
-    if (isinstance(schedule, dict) and schedule.get("use_itemized") is True
-            and _noncash_carryover_used(schedule)):
+    federal, state = (isinstance(section, dict) and section.get("use_itemized") is True
+                      and _noncash_carryover_used(section)
+                      for section in (result.get("schedule_a"), result.get("schedule_ca_itemized")))
+    if state and not federal if california else federal:
         return True
-    gifts = current_itemized_gifts(result)
+    gifts = _gifts_behind(result, california)
     if gifts is None or gifts[1] <= 0:
         return False
     try:
@@ -122,13 +147,36 @@ def form_8283_required(result: dict, tax_law: dict) -> bool:
         return False
 
 
-def form_1098c_attached(result: dict) -> bool:
-    """A deducted vehicle limited to the donee's sale proceeds: the return
-    carries its Form 1098-C (or other contemporaneous acknowledgment)."""
-    gifts = current_itemized_gifts(result)
+def _property_over_limit(row: dict, law: dict, kind: str) -> bool:
+    return (row.get("kind") == "noncash" and row.get("property_type") == kind
+            and _amount(row.get("amount")) > substantiation_limit(law, PROPERTY_LIMITS[kind]))
+
+
+def _attachment_rows(result: dict, california: bool) -> list[dict]:
+    """The recorded rows of the gifts `_gifts_behind` names."""
+    gifts = _gifts_behind(result, california)
     rows = (result.get("schedule_a") or {}).get("charitable_substantiation")
-    return (gifts is not None and any(gifts) and isinstance(rows, list)
-            and any(isinstance(row, dict) and row.get("kind") == VEHICLE_SOLD_BY_DONEE for row in rows))
+    if gifts and any(gifts) and isinstance(rows, list):
+        return [row for row in rows if isinstance(row, dict)]
+    return []
+
+
+def form_1098c_attached(result: dict, law: dict, *, california: bool = False) -> bool:
+    for row in _attachment_rows(result, california):
+        if row.get("kind") == VEHICLE_SOLD_BY_DONEE:
+            return True
+        try:
+            if _property_over_limit(row, law, "vehicle_at_market_value"):
+                return True
+        except (ValueError, TypeError, AttributeError, OverflowError):
+            # An unpriced draft still needs the reminder.
+            return True
+    return False
+
+
+def household_appraisal_attached(result: dict, *, california: bool = False) -> bool:
+    return any(row.get("kind") == "noncash" and row.get("property_type") == "household_or_clothing"
+               and row.get("good_used_condition") is False for row in _attachment_rows(result, california))
 
 
 def _bound(path, sources: set[str]) -> bool:
@@ -164,7 +212,49 @@ def substantiation_issues(result: dict, law: dict, sources: set[str]) -> list[st
             return [f"Record a positive amount for charitable gift #{number}."]
         totals["cash" if kind == "cash" else "noncash"].append(amount)
         refs: tuple[str, ...]
-        if kind == VEHICLE_SOLD_BY_DONEE:
+        vehicle = kind == VEHICLE_SOLD_BY_DONEE
+        if kind == "noncash":
+            property_type = row.get("property_type")
+            if property_type not in ("other", *PROPERTY_LIMITS):
+                issues.append(f"Review household, clothing or vehicle classification for charitable gift #{number}.")
+            try:
+                vehicle = _property_over_limit(row, law, "vehicle_at_market_value")
+                if vehicle and row.get("vehicle_exception") not in VEHICLE_EXCEPTIONS:
+                    issues.append(f"Record the exception Form 1098-C states for charitable gift #{number}; without one "
+                                  "the deduction is limited to what the charity sold the vehicle for.")
+                if property_type == "vehicle_at_market_value":
+                    issues.extend(_over_market_value(row, number, amount))
+                if property_type == "household_or_clothing":
+                    condition = row.get("good_used_condition")
+                    if type(condition) is not bool:
+                        issues.append(f"Confirm good used condition or better for charitable gift #{number}.")
+                    elif not condition:
+                        if row.get("individual_item") is not True:
+                            issues.append(f"Confirm charitable gift #{number} below good used condition is one item.")
+                        if not _property_over_limit(row, law, property_type):
+                            issues.append(f"Remove charitable gift #{number} below good used condition at or below the exception threshold.")
+                        elif not _bound(row.get("appraisal_ref"), sources):
+                            issues.append(f"Bind the qualified appraisal for household or clothing gift #{number}.")
+            except (ValueError, TypeError, AttributeError, OverflowError):
+                issues.append("Fetch the covered-year charitable property limits.")
+        elif vehicle:
+            try:
+                # The sale price decides, not the deduction, which a low basis can also limit.
+                limit = substantiation_limit(law, PROPERTY_LIMITS["vehicle_at_market_value"])
+                proceeds = row.get("gross_proceeds")
+                proceeds = float(proceeds) if isinstance(proceeds, (int, float)) and _positive(proceeds) else None
+                if proceeds is None:
+                    issues.append(f"Record as gross_proceeds what Form 1098-C says charitable gift #{number} sold for.")
+                elif proceeds <= limit:
+                    issues.append(f"Record charitable gift #{number} as noncash vehicle_at_market_value: a vehicle sold for the "
+                                  "vehicle threshold or less deducts the smaller of that threshold and its market value.")
+                elif amount > proceeds:
+                    issues.append(f"Lower charitable gift #{number} to its gross_proceeds or less.")
+                else:
+                    issues.extend(_over_market_value(row, number, amount))
+            except (ValueError, TypeError, AttributeError, OverflowError):
+                issues.append("Fetch the covered-year charitable property limits.")
+        if vehicle:
             refs, document = ("acknowledgment_ref",), "Form 1098-C or other contemporaneous written acknowledgment"
         elif amount >= acknowledgment:
             refs, document = ("acknowledgment_ref",), "contemporaneous written acknowledgment"

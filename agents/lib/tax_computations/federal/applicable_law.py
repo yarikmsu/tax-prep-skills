@@ -118,7 +118,8 @@ def _tax_table_figures(result: dict, law: dict) -> set[str]:
 def _federal_figures(result: dict, profile: dict, law: dict, year: int, status: str) -> set[str]:
     from agents.lib.return_builder import (POVERTY_LINES, REPAYMENT_LIMITATION, REPAYMENT_LIMITS,
                                            _POVERTY_REGIONS as POVERTY_REGIONS, schedule_2_line_1a)
-    from agents.lib.tax_computations.charitable import SUBSTANTIATION_LIMITS, substantiated_gifts
+    from agents.lib.tax_computations.charitable import (
+        PROPERTY_LIMITS, SUBSTANTIATION_LIMITS, VEHICLE_SOLD_BY_DONEE, substantiated_gifts)
     from agents.lib.tax_computations.federal.schedule_c import schedule_c_net
 
     flags = profile.get("flags") or {}
@@ -163,6 +164,14 @@ def _federal_figures(result: dict, profile: dict, law: dict, year: int, status: 
     gifts = substantiated_gifts(result)
     if gifts is None or any(gifts):
         fields.update(f"federal.charitable_substantiation.{key}" for key in SUBSTANTIATION_LIMITS)
+        schedule = result.get("schedule_a")
+        rows = schedule.get("charitable_substantiation") if isinstance(schedule, dict) else None
+        for row in rows if isinstance(rows, list) else ():
+            if isinstance(row, dict):
+                sold = row.get("kind") == VEHICLE_SOLD_BY_DONEE
+                kind = "vehicle_at_market_value" if sold else row.get("property_type")
+                if (sold or row.get("kind") == "noncash") and isinstance(kind, str) and kind in PROPERTY_LIMITS:
+                    fields.add(f"federal.charitable_substantiation.{PROPERTY_LIMITS[kind]}")
     if flags.get("has_hsa") is True or _section_present(result, "form_8889_hsa"):
         fields.update({"federal.hsa_limits.self_only", "federal.hsa_limits.family", "federal.hsa_limits.catch_up_55_plus"})
     if flags.get("has_ira_contributions") is True or _section_present(result, "ira_contribution"):

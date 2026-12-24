@@ -2107,7 +2107,8 @@ def test_the_ftb_3514_outcome_cannot_be_recorded_as_computed(tmp_path):
 
 _GIFT_REVIEW = "input.charitable_substantiation"
 _GIFT_LAW = {"federal": {**_LAW_2025["federal"], "charitable_substantiation": {
-    "acknowledgment_minimum": 250, "form_8283_threshold": 500, "qualified_appraisal_threshold": 5000}}}
+    "acknowledgment_minimum": 250, "form_8283_threshold": 500, "qualified_appraisal_threshold": 5000,
+    "poor_condition_threshold": 500, "vehicle_acknowledgment_threshold": 500}}}
 
 
 def _itemized_gifts(cash, noncash, rows=()):
@@ -2149,7 +2150,7 @@ def test_listed_stock_over_the_threshold_needs_form_8283_without_appraisal():
 
 def test_similar_noncash_gifts_are_grouped_across_recipients_for_appraisal():
     first, second, appraisal = "reviews/first.json", "reviews/second.json", "reviews/appraisal.json"
-    rows = [{"kind": "noncash", "amount": 3000, "similar_group": "books", "acknowledgment_ref": ref,
+    rows = [{"kind": "noncash", "property_type": "other", "amount": 3000, "similar_group": "books", "acknowledgment_ref": ref,
              "appraisal_ref": appraisal} for ref in (first, second)]
     schedule = _itemized_gifts(0, 6000, rows)
     issues = _gift_issues(schedule, [first, second])
@@ -2196,7 +2197,7 @@ def test_similar_property_groups_ignore_case_and_spacing():
     """Similar items are "of the same general category or type" (Form 8283
     instructions): a label's spelling must not split one group in two."""
     first, second = "reviews/first.json", "reviews/second.json"
-    rows = [{"kind": "noncash", "amount": 3000, "similar_group": group, "acknowledgment_ref": ref}
+    rows = [{"kind": "noncash", "property_type": "other", "amount": 3000, "similar_group": group, "acknowledgment_ref": ref}
             for group, ref in (("used books", first), (" Used  BOOKS ", second))]
     issues = _gift_issues(_itemized_gifts(0, 6000, rows), [first, second])
     assert sum("qualified appraisal" in issue for issue in issues) == 2, issues
@@ -2210,20 +2211,92 @@ def test_a_vehicle_sold_by_the_donee_needs_its_1098c_and_no_appraisal():
     contemporaneous written acknowledgment" even over $5,000, and the return
     attaches the Form 1098-C."""
     form_1098c, bank = "reviews/1098-c.json", "reviews/bank.json"
-    vehicle = {"kind": "vehicle_sold_by_donee", "amount": 7000, "acknowledgment_ref": form_1098c}
+    vehicle = {"kind": "vehicle_sold_by_donee", "amount": 7000, "gross_proceeds": 7000, "fair_market_value": 7000,
+               "acknowledgment_ref": form_1098c}
     schedule = _itemized_gifts(0, 7000, [vehicle])
     assert not _gift_issues(schedule, [form_1098c])
     assert any("Bind the Form 1098-C" in issue for issue in _gift_issues(schedule, [bank]))
-    # The acknowledgment is the exemption's condition at any amount.
-    small = {"kind": "vehicle_sold_by_donee", "amount": 200, "source_ref": bank}
-    assert any("Bind the Form 1098-C" in issue for issue in _gift_issues(_itemized_gifts(0, 200, [small]), [bank]))
+    # The acknowledgment is the exemption's condition at any amount. The sale
+    # price decides the class: 900 with a deduction limited to a 450 basis stays,
+    # at the threshold or less the donor deducts up to it, and no more is
+    # deductible than the car was worth, whatever an auction brought.
+    for amount, proceeds, value, issue in (
+            (450, 900, 900, None), (900, 900, 1000, None), (900.01, 900, 1000, "gross_proceeds or less"), (900, 900, 899, "fair_market_value or less"),
+            (450, 500, 900, "vehicle_at_market_value"), (7000, 300, 900, "vehicle_at_market_value"),
+            (450, None, 900, "Record as gross_proceeds"), (450, "900", 900, "Record as gross_proceeds"),
+            (450, True, 900, "Record as gross_proceeds"), (450, 900, None, "as fair_market_value"),
+            (450, 900, "900", "as fair_market_value")):
+        sold = {"kind": "vehicle_sold_by_donee", "amount": amount, "source_ref": bank, "gross_proceeds": proceeds,
+                "fair_market_value": value}
+        issues = _gift_issues(_itemized_gifts(0, amount, [sold]), [bank])
+        assert any("Bind the Form 1098-C" in found for found in issues)
+        assert len(issues) == (2 if issue else 1) and (issue is None or any(issue in found for found in issues)), proceeds
     result = _result(schedule_a=schedule)
     assert any(item["sequence"] == "36" for item in FP.assembly_order(result, tax_law=_GIFT_LAW))
     assert any("Form 1098-C" in line for line in FP.attachment_checklist(result, tax_law=_GIFT_LAW))
-    as_noncash = _itemized_gifts(0, 7000, [vehicle | {"kind": "noncash", "similar_group": "vehicles"}])
-    assert any("qualified appraisal" in issue for issue in _gift_issues(as_noncash, [form_1098c]))
-    assert not any("Form 1098-C" in line for line in FP.attachment_checklist(_result(schedule_a=as_noncash),
-                                                                              tax_law=_GIFT_LAW))
+    used = vehicle | {"kind": "noncash", "property_type": "vehicle_at_market_value",
+                      "similar_group": "vehicles", "appraisal_ref": "reviews/appraisal.json",
+                      "vehicle_exception": "significant_use"}
+    schedule = _itemized_gifts(0, 7000, [used])
+    assert any("qualified appraisal" in issue for issue in _gift_issues(schedule, [form_1098c]))
+    assert any("Bind the Form 1098-C" in issue for issue in _gift_issues(schedule, [used["appraisal_ref"]]))
+    assert not _gift_issues(schedule, [form_1098c, used["appraisal_ref"]])
+    for exception in (None, "sold", ["needy_person"]):
+        assert any("exception Form 1098-C states" in issue for issue in _gift_issues(
+            _itemized_gifts(0, 7000, [used | {"vehicle_exception": exception}]), [form_1098c, used["appraisal_ref"]]))
+    assert not _gift_issues(_itemized_gifts(0, 500, [used | {"amount": 500, "vehicle_exception": None}]), [form_1098c])
+    # Sold for 150 and worth 200: the threshold allows 500 and the value 200.
+    for amount, value, issue in ((200, 200, None), (500, 200, "to its fair_market_value or less"),
+                                 (500, None, "as fair_market_value"), (500, "900", "as fair_market_value")):
+        issues = _gift_issues(_itemized_gifts(0, amount, [used | {"amount": amount, "fair_market_value": value}]), [form_1098c])
+        assert (not issues) if issue is None else [i for i in issues if issue in i]
+    assert any("Form 1098-C" in line for line in FP.attachment_checklist(_result(schedule_a=schedule),
+                                                                          tax_law=_GIFT_LAW))
+    # A draft with no fetched limits is still reminded; a small vehicle needs none.
+    assert any("Form 1098-C" in line for line in FP.attachment_checklist(_result(schedule_a=schedule), tax_law={}))
+    small = _itemized_gifts(0, 500, [used | {"amount": 500}])
+    assert not any("Form 1098-C" in line for line in FP.attachment_checklist(_result(schedule_a=small),
+                                                                             tax_law=_GIFT_LAW))
+
+
+def test_household_exception_is_per_item_and_needs_a_bound_appraisal():
+    # Pub 526 (2025) pp. 11 and 33. Only a single item over the limit qualifies.
+    letter, appraisal = "reviews/letter.json", "reviews/appraisal.json"
+    row = dict(kind="noncash", similar_group="chairs", acknowledgment_ref=letter, amount=501,
+               appraisal_ref=appraisal)
+    schedule = _itemized_gifts(0, 501, [row])
+    assert any("classification" in issue for issue in _gift_issues(schedule, [letter]))
+    row.update(property_type="household_or_clothing", good_used_condition=1)
+    assert any("condition" in issue for issue in _gift_issues(schedule, [letter]))
+    row.update(good_used_condition=True)
+    assert not _gift_issues(schedule, [letter])
+    row.update(good_used_condition=False)
+    assert any("is one item" in issue for issue in _gift_issues(schedule, [letter, appraisal]))
+    row.update(individual_item=True)
+    assert any("qualified appraisal" in issue for issue in _gift_issues(schedule, [letter]))
+    assert not _gift_issues(schedule, [letter, appraisal])
+    assert any("Form 8283 Section B" in line for line in FP.attachment_checklist(
+        _result(schedule_a=schedule), tax_law=_GIFT_LAW))
+    pair = _itemized_gifts(0, 1000, [dict(row, amount=500), dict(row, amount=500)])
+    assert sum("Remove charitable gift" in issue for issue in _gift_issues(pair, [letter, appraisal])) == 2
+
+
+def test_a_california_only_itemizer_is_told_to_keep_the_gift_documents():
+    # The gate held the package for both documents, and no checklist named them.
+    ca = ("california_540", "schedule_ca_itemized")
+    vehicle = dict(kind="noncash", property_type="vehicle_at_market_value", amount=3000, fair_market_value=3000)
+    sofa = dict(kind="noncash", property_type="household_or_clothing", good_used_condition=False, amount=900)
+    chair = dict(sofa, good_used_condition=True)
+    art = dict(kind="noncash", property_type="other", similar_group="art", amount=501)
+    for row, federal, reminded in ((vehicle, False, True), (sofa, False, True), (dict(sofa, amount=400), False, True),
+                                   (dict(chair, amount=400), False, False), (art, False, True), (art, True, False),
+                                   (vehicle, True, False)):
+        schedule = _itemized_gifts(0, row["amount"], [row]) | {"use_itemized": federal}
+        result = _result(schedule_a=schedule, **{ca[0]: {"ca_total_tax": 1}, ca[1]: {
+            "use_itemized": True, "charitable_inputs": schedule["inputs"]}})
+        lines = FP.attachment_checklist(result, tax_law=_GIFT_LAW)
+        assert any("CA itemized gifts the federal return does not deduct" in line for line in lines) is reminded, row
+        assert any("Attach Copy B of each Form 1098-C" in line for line in lines) is (federal and row is vehicle)
 
 
 def test_a_small_gift_may_rest_on_its_acknowledgment():
@@ -2231,6 +2304,35 @@ def test_a_small_gift_may_rest_on_its_acknowledgment():
     schedule = _itemized_gifts(100, 0, [{"kind": "cash", "amount": 100, "acknowledgment_ref": letter}])
     assert not _gift_issues(schedule, [letter])
     assert any("supporting record for charitable gift #1" in issue for issue in _gift_issues(schedule))
+
+
+@pytest.mark.parametrize("federal, state, reminded", [
+    # Each return's own ledger, and California's only where it alone deducts one.
+    (True, True, False), (True, False, False), (False, True, True), (False, False, False)])
+@pytest.mark.parametrize("both_itemize", [True, False])
+def test_a_california_noncash_carryover_keeps_its_form_8283(federal, state, reminded, both_itemize):
+    ledger = {"as_of_year": 2025, "entries": [
+        {"category": "noncash_other", "origin_year": 2023, "used_this_year": 2000}]}
+    used_up = {"as_of_year": 2025, "entries": []}
+    result = _result(schedule_a={"use_itemized": federal or both_itemize, "inputs": {},
+                                 "charitable_ledger": ledger if federal or not both_itemize else used_up},
+                     california_540={"ca_total_tax": 1},
+                     schedule_ca_itemized={"use_itemized": state or both_itemize,
+                                           "charitable_ledger": ledger if state or not both_itemize else used_up})
+    lines = FP.attachment_checklist(result, tax_law=_GIFT_LAW)
+    assert any("CA itemized gifts the federal return does not deduct" in line for line in lines) is reminded
+    assert FP.form_8283_required(result, _GIFT_LAW) is federal
+
+
+def test_each_vehicle_row_needs_the_vehicle_threshold():
+    from agents.lib.tax_computations.federal.applicable_law import _federal_figures
+
+    figure = "federal.charitable_substantiation.vehicle_acknowledgment_threshold"
+    for row, needed in (({"kind": "vehicle_sold_by_donee"}, True), ({"kind": "cash", "property_type": "vehicle_at_market_value"}, False),
+                        ({"kind": "noncash", "property_type": "vehicle_at_market_value"}, True),
+                        ({"kind": "noncash", "property_type": ["vehicle"]}, False)):
+        schedule = _itemized_gifts(0, 700, [row | {"amount": 700}])
+        assert (figure in _federal_figures({"form_1040": {}, "schedule_a": schedule}, {}, {}, 2025, "mfj")) is needed, row
 
 
 def test_a_california_only_itemizer_substantiates_the_same_gifts():

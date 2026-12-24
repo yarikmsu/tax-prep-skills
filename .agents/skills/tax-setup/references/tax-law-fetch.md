@@ -48,7 +48,10 @@ covered year; part-year deductions, tax and AMT use these annual inputs.
 - For current-year itemized gifts, fetch `federal.charitable_substantiation`.
   Get `acknowledgment_minimum` from the covered-year Schedule A instructions,
   and `form_8283_threshold` and `qualified_appraisal_threshold` from the
-  covered-year Form 8283 instructions. Pin the source for each figure.
+  covered-year Form 8283 instructions. Read `poor_condition_threshold`
+  for clothing and household items and `vehicle_acknowledgment_threshold`
+  for qualified vehicles from the covered year's IRS Publication 526.
+  Pin the source for each figure independently.
 - When Form 8962 is required (`has_advance_premium_credit` or
   `claims_premium_tax_credit` is true), fetch
   `federal.premium_tax_credit.repayment_limitation_applies` from the covered

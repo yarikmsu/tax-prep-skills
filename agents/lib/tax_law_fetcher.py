@@ -39,7 +39,7 @@ from agents.lib.tax_computations import (  # noqa: E402
     tax_table_pins,
     tax_table_segments,
 )
-from agents.lib.tax_computations.charitable import SUBSTANTIATION_LIMITS  # noqa: E402
+from agents.lib.tax_computations.charitable import PROPERTY_LIMITS, SUBSTANTIATION_LIMITS  # noqa: E402
 from agents.lib.tax_computations._shared import _STATE_NAME_TO_CODE  # noqa: E402
 from agents.lib.tax_computations.federal.rentals import (  # noqa: E402
     create_rental_law_template, validate_rental_law, validate_rental_percentages,
@@ -2705,7 +2705,7 @@ def cache_schema(data: dict, year: int, *, requested_federal_block: str = "") ->
     present = federal.keys() if isinstance(federal, dict) else ()
     optional = {"tax_table": {"max_taxable_income": None, "worksheet_min_income": None,
                               "row_segments": [], "pinned_rows": []},
-                "charitable_substantiation": dict.fromkeys(SUBSTANTIATION_LIMITS),
+                "charitable_substantiation": dict.fromkeys((*SUBSTANTIATION_LIMITS, *PROPERTY_LIMITS.values())),
                 # AA120: whether the covered year's Form 8962 limits an excess
                 # advance credit repayment, and Table 5's line 28 amounts by
                 # column (single, any other status), lowest band first.

@@ -34,6 +34,11 @@ map goes stale in a way the schema cannot.
   Required for current-year itemized gifts. The acknowledgment threshold is
   inclusive. Form 8283 and qualified appraisal requirements use amounts over
   their thresholds, subject to the applicable instructions.
+  Within that block, `poor_condition_threshold` and
+  `vehicle_acknowledgment_threshold` are separate Publication 526 figures.
+  The filing gate requires each only for its applicable property class.
+  The condition exception applies to a single item, independently of the
+  amount claimed for the similar-property group.
 - `federal.premium_tax_credit.repayment_limitation_applies` — opt-in, added by
   `cache_schema` like `tax_table`, never seeded. A boolean from the covered
   year's Form 8962 instructions: `true` where line 28 limits an excess advance
