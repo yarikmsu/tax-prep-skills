@@ -947,17 +947,18 @@ def test_a_recorded_figure_beside_an_election_alone_is_held_to_the_engine():
 
 @pytest.mark.parametrize("status", ["Single", "MFJ", "MFS", "HOH", "QSS"])
 def test_every_status_brings_its_own_brackets_and_breakpoints(status, monkeypatch):
+    from agents.lib import tax_computations
     from agents.lib.tax_computations import income_taxed_below_25_percent
 
     key = {"QSS": "mfj"}.get(status, status.lower())
     law, seen = _ty2025_law(), {}
-    real = RB.compute_schedule_d_tax_worksheet
+    real = tax_computations.compute_schedule_d_tax_worksheet
 
     def spy(taxable, **kwargs):
         seen.update(kwargs)
         return real(taxable, **kwargs)
 
-    monkeypatch.setattr(RB, "compute_schedule_d_tax_worksheet", spy)
+    monkeypatch.setattr(tax_computations, "compute_schedule_d_tax_worksheet", spy)
     _line_16(_changelog_case(status=status), law)
     zero, line_19, fifteen = _PRINTED_LINES_15_19_26[key]
     assert seen["brackets"] is law["federal"]["filing_statuses"][key]["brackets"]

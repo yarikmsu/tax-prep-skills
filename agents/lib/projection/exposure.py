@@ -8,6 +8,7 @@ import math
 from dataclasses import replace
 
 from agents.lib.projection.types import FederalProjection, ProjectedInputs, ProjectionError
+from agents.lib.tax_computations import line_22_tax
 from agents.lib.tax_computations.federal.amt import compute_form_6251, compute_form_8801_credit
 
 
@@ -126,7 +127,7 @@ def apply_projected_amt(federal: FederalProjection, proj: ProjectedInputs,
         # A nonrefundable credit offsets regular income tax, never SE tax,
         # Additional Medicare or NIIT. Rebuild before flooring the income tax
         # rather than subtracting the credit from the already floored total.
-        total = round(max(0.0, federal.tax_before_credits - federal.ctc - ftc)
+        total = round(line_22_tax(federal.tax_before_credits, 0.0, federal.ctc + ftc)
                       + federal.se_tax + federal.additional_medicare + federal.niit, 2)
         return replace(federal, foreign_tax_credit=ftc, amt_note=AMT_NOT_MODELED,
                        total_tax=total,
@@ -218,8 +219,8 @@ def apply_projected_amt(federal: FederalProjection, proj: ProjectedInputs,
         raise ProjectionError("Cannot model AMT from the reviewed worksheet and covered-year federal.amt inputs") from None
     # CTC may offset both regular tax and AMT; flooring regular tax BEFORE
     # adding AMT would discard the part of that credit available against AMT.
-    total = round(max(0.0, federal.tax_before_credits + detail["amt"] - ftc
-                      - federal.ctc - credit["credit_allowed"])
+    total = round(line_22_tax(federal.tax_before_credits, detail["amt"],
+                              ftc + federal.ctc + credit["credit_allowed"])
                   + federal.se_tax + federal.additional_medicare + federal.niit, 2)
     detail = {**detail, "line_1_refigure": line1, "section_68_reversed": round(haircut, 2),
               "private_activity_bond_interest": round(amounts["private_activity_bond_interest"], 2),

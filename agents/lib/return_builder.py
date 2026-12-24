@@ -186,12 +186,13 @@ from agents.lib.secure_fs import redact, write_secure  # noqa: E402
 from agents.lib.tax_computations import (  # noqa: E402
     check_tax_table,
     compute_bracket_tax,
-    compute_qdcg_tax,
     compute_rate_gain_lines,
     compute_regular_tax,
-    compute_schedule_d_tax_worksheet,
     net_capital_gains,
     qdcg_worksheet_applies,
+    FederalLaw,
+    line_16_tax,
+    line_22_tax,
 )
 from agents.lib.tax_computations.federal import payments as federal_payments  # noqa: E402
 from agents.lib.tax_computations.federal import schedule_c  # noqa: E402
@@ -497,18 +498,15 @@ def _tax(g, ctx: "_Context") -> float:
     if ctx.schedule_d_tax is not None:
         _check_worksheet_tax(ctx.schedule_d_tax, taxable, ctx)
         return ctx.schedule_d_tax
-    if ctx.worksheet is not None:
-        try:
-            tax = compute_schedule_d_tax_worksheet(taxable, **ctx.worksheet,
-                                                   tax_table=ctx.tax_table)["final_tax"]
-        except ValueError as exc:
-            raise Blocked(f"Schedule D Tax Worksheet: {redact(exc)}") from None
-    elif ctx.limits is not None:
-        cg_zero, cg_fifteen = ctx.limits
-        tax = compute_qdcg_tax(taxable, ctx.qualified_dividends, ctx.net_ltcg,
-                               ctx.brackets, cg_zero, cg_fifteen, tax_table=ctx.tax_table)["final_tax"]
-    else:
-        tax = _line_tax(taxable, ctx)
+    cg_zero, cg_fifteen = ctx.limits or (None, None)
+    law = FederalLaw(ctx.brackets, cg_zero_limit=cg_zero, cg_fifteen_limit=cg_fifteen, tax_table=ctx.tax_table)
+    try:
+        tax, _ = line_16_tax(taxable, ctx.qualified_dividends, ctx.net_ltcg, law,
+                             schedule_d_worksheet=ctx.worksheet)
+    except ValueError as exc:
+        if ctx.worksheet is None:
+            raise
+        raise Blocked(f"Schedule D Tax Worksheet: {redact(exc)}") from None
     if ctx.recorded_tax is not None:
         low, high = _whole_dollar_slack(tax)
         if not low <= ctx.recorded_tax <= high:
@@ -544,8 +542,8 @@ DERIVATIONS = (
     Derivation("line_21_total_credits", "19 + 20",
                lambda g, c: g("line_19_ctc") + g("line_20_schedule3_line8")),
     Derivation("line_22_tax_minus_credits", "max(0, 18 - 21)",
-               lambda g, c: max(0.0, g("line_18_tax_plus_schedule2")
-                                - g("line_21_total_credits"))),
+               lambda g, c: line_22_tax(g("line_16_tax"), g("line_17_schedule2_part1"),
+                                        g("line_21_total_credits"))),
     Derivation("line_24_total_tax", "22 + 23",
                lambda g, c: g("line_22_tax_minus_credits") + g("line_23_other_taxes")),
     Derivation("line_25d_total_withholding", "25a + 25b + 25c",
