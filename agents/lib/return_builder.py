@@ -3165,7 +3165,7 @@ def _main(argv: list) -> int:
         if has_costs or (isinstance(activities, list) and any(
                 isinstance(row, dict) and "expense_review" in row for row in activities)):
             try:
-                trades = schedule_c.activity_workpaper(section, ledger, profile.get("tax_year"))
+                trades = schedule_c.activity_workpaper(section, ledger, _tax_year(result, profile))
             except (ValueError, TypeError, OverflowError) as exc:
                 raise Blocked(redact(exc)) from None
             if args.check and trades != section:

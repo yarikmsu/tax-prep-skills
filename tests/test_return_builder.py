@@ -3693,6 +3693,10 @@ def _receipt(name, amount, trade=None, **more):
 def test_a_cost_moved_between_categories_is_published(tmp_path):
     ws = _schedule_c_workspace(tmp_path)
     _bind_trade(ws)
+    # The year can be on the return alone.
+    profile = json.loads((ws / "taxpayer_profile.json").read_text())
+    del profile["tax_year"]
+    (ws / "taxpayer_profile.json").write_text(json.dumps(profile))
     assert RB._main(["--workspace", str(ws)]) == 0
     path = ws / "result.json"
     before = json.loads(path.read_text())
@@ -3723,6 +3727,72 @@ def test_income_above_the_ledger_is_refused_and_not_deleted():
     for amount in (20000, 50000):
         _, corrected = _trades("a", rows=[_receipt("1", amount)])
         assert work(built, corrected, 2026)["line_1_gross_receipts"] == amount
+    # Cash typed on a form that was already built, on one line or on both.
+    page = {**built["activities"][0], "line_1_gross_receipts": 40000}
+    for typed in ({"activities": [page]}, {"activities": [page], "line_1_gross_receipts": 40000}):
+        with pytest.raises(ValueError, match="cash included"):
+            work({**built, **typed}, ledger, 2026)
+
+
+def test_other_income_above_its_review_is_refused():
+    work = RB.schedule_c.activity_workpaper
+    activities, ledger = _trades("a", rows=[_receipt("1", 30000)])
+    for typed in ({"line_6_other_income": 5000}, {"activities": [{**activities[0], "line_6_other_income": 5000}]}):
+        with pytest.raises(ValueError, match="expense_review.other_income"):
+            work({"activities": activities, **typed}, ledger, 2026)
+    activities[0]["expense_review"]["other_income"] = 5000
+    built = work({"activities": activities, "line_6_other_income": 5000}, ledger, 2026)
+    assert built["line_31_net"] == 35000
+    # A corrected review replaces the figure the builder wrote.
+    built["activities"][0]["expense_review"]["other_income"] = 0
+    assert work(built, ledger, 2026)["line_31_net"] == 30000
+
+
+def test_a_removed_trade_leaves_the_total():
+    work = RB.schedule_c.activity_workpaper
+    activities, ledger = _trades("a", "b", rows=[_receipt("1", 30000, "a"), _receipt("2", 20000, "b")])
+    built = work({"activities": activities}, ledger, 2026)
+    assert built["line_1_gross_receipts"] == 50000
+    _, left = _trades("a", rows=[_receipt("1", 30000)])
+    assert work({**built, "activities": built["activities"][:1]}, left, 2026)["line_1_gross_receipts"] == 30000
+
+
+def _form(doc, digest, trade="a", **more):
+    boxes = more.pop("boxes")
+    return dict(doc_id=doc, file=f"documents/{doc}.pdf", form_type="1099-K", payer="Processor", person="primary",
+                source_sha256=digest * 64, source_form={"tax_year": 2026}, key_boxes=boxes,
+                **({"business_activity_id": trade} if trade else {}), **more)
+
+
+def test_a_form_that_lists_fees_keeps_its_receipts():
+    # The platform's own 1099-K names its fees, and there is no receipts book.
+    fee = dict(category="commissions", amount=5000, allowed=5000, business_use=1)
+    form = _form("k", "b", boxes={"self_employment_gross": 50000, "form_1099k_box_1a": 50000}, business_costs={"fee": fee})
+    activities, _ = _trades("a", rows=[_receipt("1", 1)])
+    activities[0]["expense_review"]["expenses"] = [dict(
+        doc_id="k", sha256="b" * 64, reviewed=True, reference="fee", category="commissions", paid=5000, allowed=5000, business_use=1)]
+    ledger = T.load_ledger({"records": [form]})
+    built = RB.schedule_c.activity_workpaper({"activities": activities}, ledger, 2026)
+    assert (built["line_1_gross_receipts"], built["line_31_net"]) == (50000, 45000)
+
+
+@pytest.mark.parametrize("books", [True, False])
+def test_a_personal_1099k_needs_no_trade(books):
+    personal = _form("p", "c", trade=None, boxes={"form_1099k_box_1a": 800, "personal_1099k": 800, "self_employment_gross": 0})
+    del personal["source_form"]
+    activities, ledger = _trades("a", rows=[_receipt("1", 9000)], forms=[personal])
+    if not books:
+        ledger = T.load_ledger({"records": [_form("n", "d", boxes={"self_employment_gross": 9000}), personal]})
+    assert RB.schedule_c.activity_workpaper({"activities": activities}, ledger, 2026)["line_1_gross_receipts"] == 9000
+    # A business form still names its trade when no book does.
+    nameless = T.load_ledger({"records": [_form("n", "d", trade=None, boxes={"self_employment_gross": 9000})]})
+    with pytest.raises(ValueError, match="activity reference"):
+        RB.schedule_c.activity_workpaper({"activities": activities}, nameless, 2026)
+    # And a form for a trade the return leaves out is not dropped beside the books.
+    other = _form("n", "d", trade="z", boxes={"self_employment_gross": 9000})
+    _, ledger = _trades("a", rows=[_receipt("1", 9000)], forms=[other])
+    with pytest.raises(ValueError, match="Unassigned"):
+        RB.schedule_c.activity_workpaper({"activities": activities}, ledger, 2026)
 
 
 @pytest.mark.parametrize("home,line_14,net", [(500, None, 0), (1200, 1200, -700), (1200, 400, None), (800, 400, None), (501, None, None),

@@ -85,28 +85,33 @@ def _reviewed_amount(item, sources, used, owner, activity, kind):
 _TRADE_IDENTITY = ("business", "naics_code", "accounting_method")
 
 
-def _unledgered_receipts(section, rows):
-    """Refuse a typed line 1 above the ledger's: a rebuild would drop that income.
+# Income a rebuild takes from somewhere else, and where it has to be recorded.
+_INCOME_LINES = {
+    "line_1_gross_receipts": "Schedule C line 1 is above the ledger's receipts. Ledger a receipts book that holds "
+                             "every payment, cash included, then run the builder again",
+    "line_6_other_income": "Schedule C line 6 is above the reviewed other income. Record it in "
+                           "expense_review.other_income, then run the builder again"}
 
-    The builder's own earlier line 1 is not typed, and follows a corrected source."""
+
+def _keep_typed_income(before, after):
+    """Refuse a typed income line above the rebuilt one: the rebuild would drop it.
+
+    `built_income` is the builder's own earlier figure. A line that still equals it
+    was not typed, and follows a corrected source or a removed trade."""
     from .source_reconciliation import _cents
 
-    own = 0
-    above = False
-    for before, row in rows:
-        recorded = _cents(before.get("line_1_gross_receipts") or 0)
-        own += recorded
-        above |= "expense_categories" not in before and recorded > _cents(row["line_1_gross_receipts"])
-    typed = _cents(section.get("line_1_gross_receipts") or 0)
-    if above or (typed != own and typed > sum(_cents(row["line_1_gross_receipts"]) for _, row in rows)):
-        raise ValueError("Schedule C line 1 is above the ledger's receipts. Ledger a receipts book that holds every "
-                         "payment, cash included, then run the builder again")
+    built = before.get("built_income") or {}
+    for line, message in _INCOME_LINES.items():
+        recorded = before.get(line) or 0
+        if recorded != built.get(line) and _cents(recorded) > _cents(after[line]):
+            raise ValueError(message)
+    return {**after, "built_income": {line: after[line] for line in _INCOME_LINES}}
 
 
 def activity_workpaper(section: dict, ledger: Iterable, year: int) -> dict:
     """Rebuild per-trade Schedule C lines from ledger receipts and reviewed expenses."""
     from collections import Counter
-    from .source_reconciliation import BOOK_GROSS, BUSINESS_GROSS, _cents, _opaque_id, row_activity
+    from .source_reconciliation import BUSINESS_GROSS, _cents, _opaque_id, row_activity
 
     if type(year) is not int:
         raise ValueError("Schedule C requires a covered tax year")
@@ -118,13 +123,17 @@ def activity_workpaper(section: dict, ledger: Iterable, year: int) -> dict:
     receipts: Counter = Counter()
     for record in sources.values():
         boxes = dict(record.key_boxes)
-        if record.business_activity_id is None and record.business_costs is None and not {BOOK_GROSS, BUSINESS_GROSS}.intersection(boxes):
+        gross = _cents(boxes.get(BUSINESS_GROSS, 0))
+        # A personal Form 1099-K can record a business part of 0.
+        if not (record.business_activity_id or record.business_costs or record.business_receipts or gross):
             continue
-        # With books, a form that paid two trades names neither: its book rows do.
         amounts = [(row_activity(record, row), _cents(row["amount"])) for row in record.business_receipts or []]
         amounts += [(row_activity(record, cost), 0) for cost in (record.business_costs or {}).values()]
-        if not amounts and not (books and record.business_activity_id is None):
-            amounts = [(record.business_activity_id, 0 if books else _cents(boxes.get(BUSINESS_GROSS, 0)))]
+        # With books, their rows hold every receipt, and a form that paid two trades names neither.
+        if not books and gross:
+            amounts.append((record.business_activity_id, gross))
+        elif record.business_activity_id:
+            amounts.append((record.business_activity_id, 0))
         if (not record.source_sha256 or not all(_opaque_id(activity) for activity, _ in amounts)
                 or (record.source_form or {}).get("tax_year") != year):
             raise ValueError("Schedule C sources require a current digest, covered year and activity reference")
@@ -187,14 +196,15 @@ def activity_workpaper(section: dict, ledger: Iterable, year: int) -> dict:
                      line_30_home_office=home, line_31_net=profit - home)
         totals.update(lines)
         others += detail
-        rows.append({**activity, **{key: value / 100 for key, value in lines.items()}, "other_expenses_detail": detail,
+        built = _keep_typed_income(activity, {key: value / 100 for key, value in lines.items()})
+        rows.append({**activity, **built, "other_expenses_detail": detail,
                      "expense_categories": {key: value / 100 for key, value in categories.items()}})
     if any((r.source_sha256, ref) not in used for r in sources.values() for ref in (r.business_costs or {})):
         raise ValueError("Review every recorded Schedule C cost, including disallowed expenses")
     if receipts:
         raise ValueError("Unassigned Schedule C source. Review its owner and activity")
-    _unledgered_receipts(section, list(zip(activities, rows)))
-    return {**section, "activities": rows, "other_expenses_detail": others, **{key: value / 100 for key, value in totals.items()}}
+    built = _keep_typed_income(section, {key: value / 100 for key, value in totals.items()})
+    return {**section, **built, "activities": rows, "other_expenses_detail": others}
 
 
 def schedule_c_net(result: dict, profile: dict) -> float | None:

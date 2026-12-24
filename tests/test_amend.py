@@ -246,3 +246,18 @@ def test_a_changed_business_cost_is_named():
         "CHANGED documents/books.csv (Books) business cost s: allowed 2000 → 5000, amount 2000 → 5000."]
     assert ledger_changes(ledger(s=supplies), ledger("b", s=supplies)) == [
         "CHANGED documents/books.csv (Books) trade: id a → b."]
+    # One payment in a shared book moves to the other trade; nothing else changes.
+    def shared(trade):
+        book = ledger(trade=None)
+        book["records"][0]["business_receipts"] = [
+            {"payment_id": "1", "amount": 7000, "reported_by": [], "activity_id": "a"},
+            {"payment_id": "2", "amount": 2000, "reported_by": [], "activity_id": trade}]
+        return book
+    assert ledger_changes(shared("a"), shared("b")) == [
+        "CHANGED documents/books.csv (Books) receipts by trade: a 9000 → 7000, b absent → 2000."]
+    assert "No parse-ledger differences" in ledger_changes(shared("b"), shared("b"))[0]
+    # With one trade the book gross says it once.
+    more = shared("a")
+    more["records"][0]["business_receipts"][1]["amount"] = 3000
+    more["records"][0]["key_boxes"]["self_employment_book_gross"] = 10000
+    assert len(ledger_changes(shared("a"), more)) == 1
