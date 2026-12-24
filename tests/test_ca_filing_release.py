@@ -70,7 +70,8 @@ def _assert_refused(workspace, reason):
     assert not (workspace / "denied.pdf").exists() and not (workspace / "denied-package.pdf").exists()
 
 
-def test_joint_retirement_review_and_recovery(workspace):
+@pytest.mark.parametrize("health", [False, True])
+def test_joint_retirement_review_and_recovery(workspace, health):
     release.add_overlapping_business(workspace)
     release.joint_employees(workspace)
     docs = workspace / "documents"
@@ -78,6 +79,8 @@ def test_joint_retirement_review_and_recovery(workspace):
     release.write_w2(docs / "w2-two.pdf", 57000, 10000, 4700, employee="spouse", deferred=19000)
     release._document(docs / "solo.pdf", "Solo plan statement", [("Amount", "1,000.00")])
     release._document(docs / "worksheet.pdf", "Reviewed Pub 560 worksheet", [("Amount", "1,000.00")])
+    if health:
+        release._document(docs / "health.pdf", "Health plan", [("Premiums", "2,400.00")])
     pub = "https://www.irs.gov/pub/irs-prior/p560--2025.pdf"
     for key, value, source in [("retirement_401k.elective_deferral", 23500, pub),
                                ("retirement_401k.total_annual_limit", 70000, pub),
@@ -98,6 +101,20 @@ def test_joint_retirement_review_and_recovery(workspace):
     assert "line 16" in release.run(workspace, "return_builder", expected=2)
     _assert_refused(workspace, "return_builder")
     inputs["remaining_adjustments"] = 1000
+    if health:
+        months = [dict(month=i, premium=200, own_employer=False, spouse_employer=i > 6,
+                       other_family_employer=False) for i in range(1, 13)]
+        inputs["health"] = dict(confirmed=True, regular_schedule_c_only=True, other_adjustments=0,
+                                other_medical=0, policies=[dict(source="health", activity_id="synthetic-trade",
+                                established_under_trade=True, marketplace=False, months=months)])
+        # Claiming all twelve months survives the retirement reconciliation.
+        inputs["remaining_adjustments"] = 3400
+        inputs["retirement"]["other_adjustments"] = 2400
+        release.write_json(path, result)
+        assert "line 17" in release.run(workspace, "return_builder", expected=2)
+        _assert_refused(workspace, "return_builder")
+        inputs["remaining_adjustments"] = 2200
+        inputs["retirement"]["other_adjustments"] = 1200
     release.write_json(path, result)
     release.run(workspace, "return_builder")
     release._apply_qbi(workspace, release.read_json(path))
@@ -106,10 +123,13 @@ def test_joint_retirement_review_and_recovery(workspace):
     release.record_deduction(workspace)
     release.validate(workspace)
     built = release.read_json(path)
-    assert built["form_1040"]["line_10_adjustments"] == 1706.48
-    assert built["form_1040"]["line_13a_qbi_deduction"] == 1658.70
-    _assert_ready(workspace, ("form_1040", "schedule_1_other_income", "schedule_se", "schedule_c",
-                              "schedule_d", "schedule_se.by_owner.primary", "form_8995_qbi", "california_540"))
+    assert built["form_1040"]["line_10_adjustments"] == (2906.48 if health else 1706.48)
+    assert built["form_1040"]["line_13a_qbi_deduction"] == (1418.70 if health else 1658.70)
+    forms = ["form_1040", "schedule_1_other_income", "schedule_se", "schedule_c",
+             "schedule_d", "schedule_se.by_owner.primary", "form_8995_qbi"]
+    if health:
+        forms.append("schedule_se.forms_7206.0")
+    _assert_ready(workspace, [*forms, "california_540"])
     _package(workspace, "--pdf", "--out", "retirement.pdf")
 
 

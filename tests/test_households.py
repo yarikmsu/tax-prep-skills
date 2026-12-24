@@ -158,7 +158,15 @@ def freelancer_spouse(tmp_path):
     records = [_w2("w2", "primary", 150000, 150000, 30000, 11000, w2_elective_deferrals=0),
                *_business(result, template, profile, "spouse", 110000, 20000, 0, 0, 24600, 59041.70),
                _record("sep", "SEP statement", "spouse", sep_employer=15000),
-               _record("pub560", "Pub. 560 worksheet", "spouse", plan_deduction_reviewed=15000)]
+               _record("pub560", "Pub. 560 worksheet", "spouse", plan_deduction_reviewed=15000),
+               _record("premiums", "health premiums", "spouse", se_health_premiums=9600)]
+    # Twelve months of 800, with no employer plan open to either spouse.
+    months = [{"month": month, "premium": 800, "own_employer": False, "spouse_employer": False,
+               "other_family_employer": False} for month in range(1, 13)]
+    result["schedule_se"]["inputs"]["health"] = {
+        "confirmed": True, "regular_schedule_c_only": True, "other_medical": 0, "other_adjustments": 0,
+        "policies": [{"source": "premiums", "activity_id": "trade", "months": months,
+                      "established_under_trade": True, "marketplace": False}]}
     # The limit is 20% of (90,000 - 6,358.30) = 16,728.34.
     result["schedule_se"]["inputs"]["retirement"] = {"confirmed": True, "other_adjustments": 9600, "plans": [
         {"person": "primary", "kind": "w2", "source": "w2", "plan_id": "job", "reviewed": True},
