@@ -77,7 +77,7 @@ part-year residency (`part_year_residency`), a move
 abroad (`move_abroad`), residency in a US territory (`territory_resident`), residency
 in a second state (`statutory_residency_second_state`), income sourced to another state
 (`nonresident_source_income`), the foreign earned income exclusion on
-Form 2555 (`foreign_earned_income`), a collectible no Form 1099-B marks or a section 1202
+Form 2555 (`foreign_earned_income`), a long-term collectibles gain no Form 1099-B marks or a section 1202
 exclusion (`special_rate_sale`; acknowledged, both stay drafts), Schedule H (`household_employees`), kiddie tax
 (`kiddie_tax`), PFIC with a taxable event (`pfic_taxable_event`), and a digital asset
 sold, exchanged or spent because an option was exercised, or from a lot an option's

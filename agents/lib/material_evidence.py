@@ -563,15 +563,22 @@ def _special_rates_apply(result: dict, profile: dict, ledger) -> bool:
     """Whether line 16 took the 25% or 28% rate, or moved gain to ordinary
     rates: `compute_form_6251` prices all of it at 15% or 20%.
 
-    A reviewed worksheet can leave Schedule D lines 18 and 19 blank, so a
-    source that may carry such a gain counts until both are recorded."""
-    from agents.lib.tax_law_fetcher import _is_number
+    Blank Schedule D lines 18 and 19 are an answer where the engine works them,
+    and where line 15 or 16 is no gain. On the reviewed path they may only be
+    missing, so a source that may carry such a gain counts until both are
+    recorded."""
+    from agents.lib.return_builder import special_rate_review
+    from agents.lib.tax_law_fetcher import _get_path, _is_number
     from agents.lib.tie_out import has_special_rate_gains
 
     gains, election = result.get("schedule_d") or {}, result.get("schedule_a") or {}
     lines = gains.get("line_18_28_rate_gain"), gains.get("line_19_unrecaptured_1250_gain")
     if any(_positive(amount) for amount in (*lines, election.get("form_4952_line_4g"))):
         return True
+    nets = _get_path(gains, "part_ii_long_term.line_15_net_long_term"), gains.get("line_16_combined")
+    no_gain = any(_is_number(net) and not _positive(net) for net in nets)
+    if no_gain or special_rate_review(result, profile) is None:
+        return False
     return has_special_rate_gains(ledger or [], profile) and not all(_is_number(line) for line in lines)
 
 

@@ -140,9 +140,12 @@ interview never captures is invisible to every downstream check.
   `sold_depreciated_real_property` to
   true or false — the capability gate refuses it unanswered — and collect the
   depreciation and sale records for Schedule D Tax Worksheet review.
-- Did you sell coins, bullion, art, antiques or another collectible that no Form
-  1099-B marks as a collectible (box 3), or claim the section 1202 exclusion for
-  small-business stock? Set `has_unmarked_collectibles_or_qsbs_sale` to true or
+- Did you sell, at a gain and after more than one year, coins, bullion, art,
+  antiques, shares of a fund that holds physical gold or silver, or another
+  collectible that no Form 1099-B marks as a collectible (box 3)? Or do you claim
+  the section 1202 exclusion for small-business stock? Answer no for a sale
+  within one year, which is taxed at ordinary rates, and for a loss, unless
+  another sale is marked as a collectible. Set `has_unmarked_collectibles_or_qsbs_sale` to true or
   false; the capability gate refuses it unanswered. A yes is NOT computed and
   belongs in tax software: the sale would get the 15% or 20% rate instead of up
   to 28%.

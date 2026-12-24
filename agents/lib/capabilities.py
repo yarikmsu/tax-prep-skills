@@ -268,13 +268,14 @@ RULES: "tuple[Rule, ...]" = (
          "return in tax software; acknowledging this allows a draft only.",
          required_form=True),
     Rule("special_rate_sale", "has_unmarked_collectibles_or_qsbs_sale", UNSUPPORTED,
-         "Collectibles sold without a Form 1099-B that marks them, or "
+         "Long-term gain on collectibles that no Form 1099-B marks, or "
          "small-business stock with a section 1202 exclusion",
          "Form 8949 / 28% Rate Gain Worksheet",
-         "Coins, bullion, art, antiques and similar items are taxed at up to "
-         "28%. The engine reads that rate only from sales a Form 1099-B marks "
-         "as collectibles (box 3); any other sale of them would be taxed at "
-         "15% or 20%, which UNDER-states the tax. The section 1202 exclusion "
+         "Coins, bullion, art, antiques and shares of a fund that holds "
+         "physical metal are taxed at up to 28%. The engine reads that rate "
+         "only from sales a Form 1099-B marks as collectibles (box 3); any "
+         "other long-term gain on them would be taxed at 15% or 20%, which "
+         "UNDER-states the tax. The section 1202 exclusion "
          "and its own 28% part are not computed. Prepare the return in tax "
          "software: acknowledging this does not reprice the sale and allows a "
          "draft only.",

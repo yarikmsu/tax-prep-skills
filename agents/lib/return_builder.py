@@ -400,7 +400,8 @@ class _Context:
     schedule_d_tax: "float | None" = None
     # Form 2555's line 16 comes from the Foreign Earned Income Tax Worksheet,
     # which stacks the exclusion: the regular tax on line 15 is no cap on it.
-    # Keyed on `lives_abroad`, the nearest flag, so the floor stays.
+    # Keyed on the claim, or on `lives_abroad` for a profile that never answered
+    # it, so the floor stays.
     foreign_earned_income: bool = False
     # The computed Schedule D Tax Worksheet's inputs, all but line 1, when
     # Schedule D line 20 sends line 16 to it.
@@ -1617,6 +1618,11 @@ SCHEDULE_D_LINES = (LINE_18, LINE_19)
 _FORM_4952_LINES = ("form_4952_line_4g", "form_4952_line_4e")
 
 
+def _claims_form_2555(profile: dict) -> bool:
+    """A filer who moved home during the year can claim it without living abroad."""
+    return (profile.get("flags") or {}).get("claims_foreign_earned_income_exclusion") is True
+
+
 def special_rate_review(result: dict, profile: dict) -> "str | None":
     """Why the Schedule D Tax Worksheet stays a reviewed figure, or None when
     the engine sources every line the worksheets read.
@@ -1631,7 +1637,7 @@ def special_rate_review(result: dict, profile: dict) -> "str | None":
         return "a depreciated real property sale (Form 4797 or 6252), or a K-1 or Form 2439 gain"
     if flags.get("has_k1_income") is not False:
         return "Schedule K-1 income, whose section 1250 or collectibles gain the engine does not read"
-    if flags.get("lives_abroad") is not False:
+    if flags.get("lives_abroad") is not False or _claims_form_2555(profile):
         return "Form 2555, whose Foreign Earned Income Tax Worksheet supplies the worksheet's line 1"
     if _pfic_is_in_play(result):
         return "a section 1291 PFIC result, whose Form 1040 lines are kept by hand"
@@ -2020,7 +2026,8 @@ def _build_with_payment_workpaper(result: dict, tax_law: dict, ledger, filing_st
 
     ctx = _context({**result, "form_1040": working}, tax_law, filing_status,
                    special_rate_gains=has_special_rate_gains(ledger, profile or {}),
-                   foreign_earned_income=((profile or {}).get("flags") or {}).get("lives_abroad") is True,
+                   foreign_earned_income=(((profile or {}).get("flags") or {}).get("lives_abroad") is True
+                                          or _claims_form_2555(profile or {})),
                    rate_lines=schedule_d_rate_lines(result, ledger, profile or {}))
     if _pfic_is_in_play(result):
         # The PFIC return keeps its line 15 by hand, so its reviewed worksheet
