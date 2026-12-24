@@ -5546,3 +5546,43 @@ underlying W-2s, including when both employer name and EIN were misread.
 The railroad credit check limits Tier 1 withholding by employer compensation.
 When payment rows could represent the same remittance, the federal payment
 review now checks distinct IRS postings. The remaining AA142 cases stay open.
+
+## AA142 — screens and stops (#241, #242, #243, #244, #246, #261)
+
+Donated goods over $500 in poor condition need an appraisal and a vehicle needs
+its Form 1098-C. Form 8938 reads the threshold of the filing status and the
+residence answer. The FBAR check uses Treasury's December 31 rates, and one
+command records its decision. Every filer is asked about Marketplace coverage,
+and each policy is matched to its Form 1095-A. A Form 2555 claim, collectibles
+without a Form 1099-B mark, a section 1202 exclusion, and AMT beside
+special-rate gains stop the return by name.
+
+## AA144, AA145, AA146 — plans start from the filed return (#229, #260, #231)
+
+Compared with an independent calculator on five households, 11 of 22 year-end
+moves had been priced wrong, by up to $1,131. A plan now holds the return's own
+line 10, Schedule SE wages, Medicare wages and QBI, prices the 3.8% tax, and
+refuses a business return it does not reproduce. 21 of 22 moves are exact and
+the last under-states the saving by $30.40.
+
+## AA152, AA153 — loss limits and California schedules (#233, #234)
+
+The allowable capital loss and both carryovers come from Schedule D and the
+carryover worksheet. California's rate schedule is chosen by filing status and
+bound to its source.
+
+## AA157, AA158, AA154, AA156 — a business return from its records (#235, #236, #237, #240)
+
+Line 16, line 17, the QBI deduction and every line of Schedule C are built from
+receipts, costs, plan statements and premiums, by owner and trade. The reviews
+found the same pattern four times: a question asked of the household that
+belongs to one policy, plan or trade blocks correct returns. Two late findings
+were wrong tax: a premium deducted on line 17 could be deducted again on the
+California itemized return, and cash income typed on a form already built was
+dropped by the next build.
+
+## AA155 — brokerage lots (#238)
+
+Each statement's sales are matched lot by lot to Form 8949 and Schedule D. A
+changed basis needs its evidence, and a wash sale disallows no more than the
+loss left after the other adjustments.
