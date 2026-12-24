@@ -65,6 +65,7 @@ from agents.lib.scenario import (  # noqa: E402
     ScenarioError,
     _rate_kwargs,
     extract_baseline_inputs,
+    require_the_return,
     line_13c_claimed,
     medical_floor_may_move,
     medical_floor_sentence,
@@ -1174,6 +1175,7 @@ def _main(argv: list) -> int:
             or profile.get("filing_status") or "Single"
         baseline_inputs = extract_baseline_inputs(result)
         rate_kwargs = _rate_kwargs(profile, tax_law, filing_status, result)
+        require_the_return(result, compute_scenario(baseline_inputs, {}, **rate_kwargs))
         # Phantom-income guard bucket (L2): PREFER the dedicated
         # `schedule_e_k1_income` field (the gross positive qualifying K-1
         # distributive income) — the aggregate line 8 also folds in

@@ -122,7 +122,8 @@ def test_se_half_deduction_reprices_the_social_security_worksheet():
                                line_10_adjustments=half)
     worksheet = result["social_security_worksheet"]["inputs"]
     worksheet["adjustments"] = half
-    result["form_1040"]["line_6b_taxable_ss"] = compute_taxable_ss(**worksheet)["taxable_ss"]
+    taxable = compute_taxable_ss(**worksheet)["taxable_ss"]
+    result["form_1040"].update(line_6b_taxable_ss=taxable, line_11_agi=round(40000 + taxable - half, 2))
     r = report(result, {"self_employment_net": 1000})
     # Incremental halfSE=70.65. Rounded worksheet totals12,947.98 and13,737.92
     # differ789.94 (round each worksheet before subtracting, not the raw delta).

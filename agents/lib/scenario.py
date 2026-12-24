@@ -43,6 +43,7 @@ from agents.lib.tax_computations import (  # noqa: E402
     SCENARIO_INPUT_KEYS,
     _medical_deductible,
     _coerce_numeric,
+    compute_niit,
     compute_scenario,
     compute_taxable_ss,
     net_capital_gains,
@@ -78,7 +79,8 @@ DELTA_ALIASES = {"roth_conversion": "ira_distribution"}
 DELTA_KEYS = set(SCENARIO_INPUT_KEYS) | set(DELTA_ALIASES)
 
 # Earlier anchors may carry Schedule C in both self_employment_net and other_income.
-SCENARIO_INCOME_VERSION = 1
+# Version 1 left out the return's other adjustments and NIIT.
+SCENARIO_INCOME_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -94,6 +96,7 @@ class Outcome:
     total_federal_tax: float
     used_qdcg: bool
     taxable_ss: float = 0.0
+    niit: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -130,6 +133,7 @@ class ScenarioReport:
     # What the re-pricing held rather than priced: the re-run's own notes.
     schedule_a_held: "list[str]" = field(default_factory=list)
     state_effect: dict = field(default_factory=dict)
+    niit_modeled: bool = True
 
 
 def parse_deltas(tokens: "list[str]") -> dict:
@@ -471,7 +475,87 @@ def extract_baseline_inputs(result: dict) -> dict:
         inputs["social_security"] = {"regular_worksheet_confirmed": True,
                                      "worksheet": dict(worksheet),
                                      "origin": {k: inputs[k] for k in SCENARIO_INPUT_KEYS}}
+    inputs["held"] = _held_from_return(result, inputs)
     return inputs
+
+
+def _held_from_return(result: dict, inputs: dict) -> dict:
+    """What the return recorded beside its income, for the keystone to hold.
+
+    Without these a plan started from another return: an HSA or SEP deduction
+    was missing from its AGI, and an employee's wages filled the Social
+    Security limit of a freelancer married to them."""
+    form = result.get("form_1040") or {}
+    held: dict = {"wages": inputs["wages"], "medicare_wages": None}
+    medicare = result.get("form_8959_additional_medicare")
+    if isinstance(medicare, dict):
+        # Not `w2_summary`: it can describe one employer of several.
+        held["medicare_wages"] = _known_non_negative(medicare.get("line_1_medicare_wages")) or None
+    line_10 = _known_non_negative(form.get("line_10_adjustments")) or 0.0
+    sheet = result.get("schedule_se")
+    rows = sheet.get("by_owner") if isinstance(sheet, dict) else None
+    if not isinstance(sheet, dict) or not isinstance(rows, dict) or not rows:
+        if inputs["self_employment_net"] == 0:
+            held["other_adjustments"] = line_10
+        return held
+    half = _num(sheet.get("schedule_1_line_15_deductible_se_tax"), "Schedule 1 line 15")
+    held.update(
+        other_adjustments=round(max(0.0, line_10 - half), 2), se_half=half, se_net=inputs["self_employment_net"],
+        se_owners=[{"net": round(_num(row.get("schedule_c_net_subject_to_se"), "Schedule SE profit")
+                                 + _num(row.get("other_net_profit"), "other Schedule SE profit"), 2),
+                    "ss_wages": _num(row.get("line_8d_social_security_wages"), "Schedule SE line 8d")}
+                   for row in rows.values()])
+    qbi = result.get("form_8995_qbi")
+    if isinstance(qbi, dict) and _known_amount(qbi.get("line_2_total_qbi")):
+        held.update(qbi_income=_num(qbi.get("line_2_total_qbi"), "Form 8995 line 2"),
+                    reit_dividends=max(0.0, _num(qbi.get("line_6_reit_dividends"), "Form 8995 line 6")))
+    return held
+
+
+def require_the_return(result: dict, base_out: dict) -> None:
+    """Refuse a business return the plan cannot reproduce with nothing changed.
+
+    A deduction, a wage base or a QBI limit the keystone does not model moves
+    its bracket and its SE tax, so every saving it prices is off. Only a
+    return with self-employment income is held to this; the others keep the
+    caveats of the report they appear in."""
+    form = result.get("form_1040") or {}
+    if (base_out["se_tax"] == 0
+            and not _known_amount(_get(result, "schedule_se.schedule_2_line_4_se_tax", default=0))):
+        return
+    for name, recorded, planned in (
+            ("Form 1040 line 11 (AGI)", form.get("line_11_agi"), signed_agi(base_out)),
+            ("Form 1040 line 15 (taxable income)", form.get("line_15_taxable_income"), base_out["taxable_income"]),
+            ("Schedule 2 line 4 (self-employment tax)",
+             _get(result, "schedule_se.schedule_2_line_4_se_tax", default=None), base_out["se_tax"])):
+        amount = _known_amount(recorded)
+        if amount is not None and abs(amount - planned) >= 1:
+            raise ScenarioError(
+                f"Planning does not reproduce this business return: with no change it has {_money(planned)} for "
+                f"{name}, and the return has {_money(amount)}. Run /tax-compute again; if they still differ, price "
+                "the change with /tax-compute on a copy of the return.")
+
+
+def _net_investment_income(inputs: dict) -> float:
+    """NII for NIIT: interest + ordinary dividends + net positive cap gains.
+
+    A Roth conversion / IRA distribution is NOT investment income and is excluded.
+    Constant across the ladder's sweep, so NIIT rises there only via MAGI
+    clearing the threshold.
+    """
+    interest = _num(inputs.get("taxable_interest"), "taxable_interest")
+    dividends = _num(inputs.get("ordinary_dividends"), "ordinary_dividends")
+    cap_gain = max(0.0, _num(inputs.get("capital_gains"), "capital_gains"))
+    return round(interest + dividends + cap_gain, 2)
+
+
+def _niit_params(tax_law: dict, filing_status: "str | None") -> "tuple[float | None, float]":
+    """(threshold, rate) for NIIT from tax_law; threshold None → NIIT not modeled."""
+    niit = (tax_law.get("federal", {}) or {}).get("niit", {}) or {}
+    tmap = niit.get("threshold") or {}
+    threshold = tmap.get(_full_status_key(filing_status)) or tmap.get(_binary_status_key(filing_status))
+    rate = niit.get("rate", 0.038)
+    return threshold, rate
 
 
 def _num_ctc_children(profile: dict) -> int:
@@ -569,7 +653,7 @@ def _outcome(d: dict) -> Outcome:
         taxable_income=d["taxable_income"], tax_before_credits=d["tax_before_credits"],
         ctc=d["ctc"], se_tax=d["se_tax"], additional_medicare=d["additional_medicare"],
         total_federal_tax=d["total_federal_tax"], used_qdcg=d["used_qdcg"],
-        taxable_ss=d.get("taxable_ss", 0.0),
+        taxable_ss=d.get("taxable_ss", 0.0), niit=d.get("niit", 0.0),
     )
 
 
@@ -670,6 +754,13 @@ def resolve_base(result: dict, base_scenario: "dict | None", year: int,
     }
 
 
+def _merged_inputs(inputs: dict, deltas: dict) -> dict:
+    merged = dict(inputs)
+    for key, amount in deltas.items():
+        merged[key] = round(_coerce_numeric(merged.get(key, 0), default=0) + amount, 2)
+    return merged
+
+
 def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: str,
                  deltas: dict, base_scenario: "dict | None",
                  today: datetime.date) -> ScenarioReport:
@@ -694,6 +785,9 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     if base_scenario is not None and base_inputs.get("social_security") != original_inputs.get("social_security"):
         raise ScenarioError("The base scenario used different or missing Social Security evidence; "
                             "re-run it from result.json before stacking")
+    # The stacked change is measured from the return, so what it holds comes
+    # from the return and never from the saved file.
+    base_inputs["held"] = original_inputs["held"]
     if (base_scenario is not None
             and base_inputs.get("schedule_1a_se_tips", 0)
             != original_inputs["schedule_1a_se_tips"]):
@@ -714,6 +808,7 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     original_out = base_out if base_scenario is None else compute_scenario(original_inputs, {}, **rate_kwargs)
     return_agi = signed_agi(original_out)
     priced = [signed_agi(base_out), signed_agi(scen_out)]
+    require_the_return(result, original_out)
     # AA23: Schedule A re-priced at each AGI where the return recorded what a
     # re-run needs. AGI does not depend on the deduction, so each side is
     # priced again at the AGI it already has; anywhere the re-run refuses,
@@ -723,6 +818,16 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
         [(base_inputs, {}), (base_inputs, deltas)], [base_out, scen_out])
     # Binding caps can be re-priced only with confirmed donation classes.
     refuse_where_the_charity_cap_moves(result, return_agi, priced, repriced=repriced)
+
+    # NIIT is on line 24 and not in the keystone. MAGI is line 11 plus each
+    # point's own move.
+    niit_threshold, niit_rate = _niit_params(tax_law, filing_status)
+    line_11 = _known_amount((result.get("form_1040") or {}).get("line_11_agi"))
+    for out, inputs, agi in ((base_out, base_inputs, priced[0]),
+                             (scen_out, _merged_inputs(base_inputs, deltas), priced[1])):
+        magi = agi + (0.0 if line_11 is None else line_11 - return_agi)
+        out["niit"] = compute_niit(magi, _net_investment_income(inputs), niit_threshold, rate=niit_rate)
+        out["total_federal_tax"] = round(out["total_federal_tax"] + out["niit"], 2)
 
     # Anchor is constant across a stack: original result.json line 24 + the zero-delta
     # recompute of the ORIGINAL inputs. For base=result.json we establish it here.
@@ -746,9 +851,7 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
                 "the stack from result.json.")
 
     # Resolved post-delta inputs (for stacking) — fold the delta into the set verbatim.
-    resolved_inputs = dict(base_inputs)
-    for k, v in deltas.items():
-        resolved_inputs[k] = round(_coerce_numeric(resolved_inputs.get(k, 0), default=0) + v, 2)
+    resolved_inputs = _merged_inputs(base_inputs, deltas)
 
     # Anchor BOTH the immediate base and the scenario to the original line 24 so the
     # rendered table is self-consistent for stacked runs (baseline + Δ == scenario).
@@ -801,7 +904,7 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
             result, return_agi, priced)),
         schedule_a_repriced=repriced,
         schedule_a_held=held_notes,
-        state_effect=state_effect,
+        state_effect=state_effect, niit_modeled=niit_threshold is not None,
     )
 
 
@@ -816,6 +919,7 @@ def _report_to_dict(r: ScenarioReport) -> dict:
         "schedule_a_repriced": r.schedule_a_repriced,
         "schedule_a_held": r.schedule_a_held,
         "state_effect": r.state_effect,
+        "niit_modeled": r.niit_modeled,
     }
 
 
@@ -1213,7 +1317,16 @@ def render_markdown(r: ScenarioReport) -> str:
               "marginal pricing near a "
               "threshold may read slightly off. The filed /tax-compute return handles "
               "them exactly.",
-              "- NIIT, IRMAA, and AMT thresholds are not flagged in v1 (see backlog #6)."]
+              "- The other line 10 adjustments (HSA, SEP, self-employed health insurance, an IRA "
+              "deduction) stay at the return's amounts, and so do Form 8995's other parts.",
+              "- A wage cut leaves the 0.9% Additional Medicare Tax as it is, because a 401(k) "
+              "deferral does not lower Medicare wages. For a real pay cut the saving can read low.",
+              "- " + ("NIIT is modeled on interest, ordinary dividends and net gains; rental and "
+                      "pass-through income is not counted."
+                      if r.niit_modeled else
+                      "**The 3.8% NIIT is NOT modeled**: the tax-law cache has no "
+                      "`federal.niit.threshold`. Above it the tax reads low."),
+              "- IRMAA and AMT thresholds are not flagged."]
     lines += schedule_a_caveat(r.schedule_a_repriced, r.schedule_a_held)
     lines += salt_phasedown_caveat(
         r.salt_cap_may_move, "a delta that raises modified AGI above the threshold can "

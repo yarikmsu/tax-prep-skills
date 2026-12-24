@@ -76,6 +76,7 @@ from agents.lib.scenario import (  # noqa: E402
     _rate_kwargs,
     _validate_name,
     extract_baseline_inputs,
+    require_the_return,
     medical_floor_caveat,
     medical_floor_may_move,
     read_tax_year,
@@ -2125,6 +2126,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
 
     # Rates needed for est_value_per_dollar (ranking) — based on baseline state
     base_out = compute_scenario(base_inputs, {}, **rate_kwargs)
+    require_the_return(result, base_out)
     baseline_recompute = base_out["total_federal_tax"]
     anchor = {"line_24": line24, "baseline_recompute_total": baseline_recompute}
 

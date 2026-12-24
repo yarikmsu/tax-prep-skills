@@ -3555,7 +3555,33 @@ SCENARIO_INPUT_KEYS = (
 )
 
 
-def _scenario_social_security(evidence, merged_inputs, *, ss_wage_base, capital_loss_limit):
+def _scenario_se(held: dict, net: float, wages: float, ss_wage_base: "float | None") -> dict:
+    """SE tax at a scenario's business income, on each owner's own wage base.
+
+    `held` is what the return recorded (`scenario._held_from_return`). Household
+    wages stood in for Schedule SE line 8d, so an employee spouse's pay used up
+    the freelancer's Social Security limit. A wages change leaves line 8d as
+    the return has it: a deferral does not move box 3, and a raise can only
+    lower the SE tax held here."""
+    owners = held.get("se_owners")
+    if not owners:
+        if net <= 0:
+            return {"se_tax": 0.0, "deductible_half": 0.0, "se_earnings": 0.0}
+        return compute_se_tax(net, ss_wage_base=ss_wage_base, w2_ss_wages=max(0.0, wages))
+    change = round(net - held["se_net"], 2)
+    if change and len(owners) != 1:
+        raise ValueError("a self-employment change needs one business owner: this return has two, and "
+                         "each has a separate Social Security limit. Re-run /tax-compute with the change instead")
+    totals = {"se_tax": 0.0, "deductible_half": 0.0, "se_earnings": 0.0}
+    for owner in owners:
+        earnings = round(owner["net"] + change, 2)
+        if earnings > 0:
+            priced = compute_se_tax(earnings, ss_wage_base=ss_wage_base, w2_ss_wages=owner["ss_wages"])
+            totals = {key: round(value + priced[key], 2) for key, value in totals.items()}
+    return totals
+
+
+def _scenario_social_security(evidence, merged_inputs, *, ss_wage_base, capital_loss_limit, held=None):
     """Reprice recorded benefits from the original worksheet and cumulative deltas."""
     if evidence is None:
         return 0.0, 0.0
@@ -3594,9 +3620,8 @@ def _scenario_social_security(evidence, merged_inputs, *, ss_wage_base, capital_
         gross = sum(clean[k] for k in SCENARIO_INPUT_KEYS
                     if k not in {"qualified_dividends", "capital_gains"})
         gross += capital if capital >= 0 else max(capital, -capital_loss_limit)
-        half = (compute_se_tax(clean["self_employment_net"], ss_wage_base=ss_wage_base,
-                               w2_ss_wages=max(0.0, clean["wages"]))["deductible_half"]
-                if clean["self_employment_net"] > 0 else 0.0)
+        half = _scenario_se(held or {}, clean["self_employment_net"], clean["wages"],
+                            ss_wage_base)["deductible_half"]
         return gross, half
 
     original_gross, original_half = gross_and_half(original)
@@ -3724,14 +3749,11 @@ def compute_scenario(
             "scenario deduction must be a finite non-negative number (the "
             "return's line 12)")
 
-    if se_net > 0:
-        # W-2 wages already consume the Social Security wage base via payroll, so the
-        # SS portion of SE tax only applies to the remaining room. Pass wages as the
-        # W-2 SS-wage figure (a planning proxy for Box 3) — matches projection and
-        # prevents overstating SE SS tax for high-wage taxpayers.
-        se = compute_se_tax(se_net, ss_wage_base=ss_wage_base, w2_ss_wages=max(0.0, wages))
-    else:
-        se = {"se_tax": 0.0, "deductible_half": 0.0, "se_earnings": 0.0}
+    # What the return recorded beside its income: held, never a delta. Without
+    # it (a forecast year, a hand-built input set) wages stand in for boxes 3
+    # and 5 and the deductible half of SE tax is the only adjustment.
+    held = baseline.get("held") or {}
+    se = _scenario_se(held, se_net, wages, ss_wage_base)
 
     # A net capital LOSS offsets ordinary income only up to the annual limit
     # ($3,000; $1,500 MFS); the excess carries forward (not modeled here). A net GAIN
@@ -3742,9 +3764,9 @@ def compute_scenario(
              + ira_distribution + other_income + se_net)
     taxable_ss, ss_change = _scenario_social_security(
         baseline.get("social_security"), {k: merged(k) for k in SCENARIO_INPUT_KEYS},
-        ss_wage_base=ss_wage_base, capital_loss_limit=capital_loss_limit)
+        ss_wage_base=ss_wage_base, capital_loss_limit=capital_loss_limit, held=held)
     gross += ss_change
-    adjustments = se["deductible_half"]
+    adjustments = se["deductible_half"] + held.get("other_adjustments", 0.0)
     agi = max(0.0, gross - adjustments)
 
     net_ltcg = max(0.0, capital_gains)
@@ -3766,11 +3788,18 @@ def compute_scenario(
         # scenario models — SE health insurance / retirement are not scenario
         # inputs). Omitting it overstates the QBI deduction and understates the
         # scenario tax for a self-employed filer.
+        # The return's own Form 8995 line 2 is already net of the SEP and
+        # health insurance deductions, so a scenario moves it by the change.
+        recorded_qbi = held.get("qbi_income")
+        qbi_income, half = ((max(0.0, se_net - min(se_tips, se_net, schedule_1a_deduction)), se["deductible_half"])
+                            if recorded_qbi is None else
+                            (max(0.0, recorded_qbi + (se_net - held["se_net"])
+                                 - (se["deductible_half"] - held["se_half"])), 0.0))
         qbi = compute_qbi_deduction(
-            max(0.0, se_net - min(se_tips, se_net, schedule_1a_deduction)), 0.0, rate=qbi_rate,
+            qbi_income, held.get("reit_dividends", 0.0), rate=qbi_rate,
             taxable_income_before_qbi=ti_before_qbi,
             net_capital_gain=net_capital_gain,
-            half_se_tax=se["deductible_half"],
+            half_se_tax=half,
         )["total_deduction"]
     else:
         qbi = 0.0
@@ -3795,8 +3824,13 @@ def compute_scenario(
     if addl_medicare_threshold is not None:
         # Floor wages at 0 (mirrors the SE-tax call): a wage-reducing delta can drive
         # merged wages negative, and compute_additional_medicare rejects negative wages.
+        # Beside a recorded box 5, a raise lifts it and a cut does not: the cut is
+        # usually a 401(k) deferral, which box 5 includes, and holding it can
+        # only make the saving read low.
+        medicare_wages = (max(0.0, wages) if held.get("medicare_wages") is None else
+                          held["medicare_wages"] + max(0.0, wages - held["wages"]))
         addl = compute_additional_medicare(
-            max(0.0, wages), se["se_earnings"], addl_medicare_threshold, 0,
+            medicare_wages, se["se_earnings"], addl_medicare_threshold, 0,
             rate=addl_medicare_rate,
         )["additional_tax"]
     else:

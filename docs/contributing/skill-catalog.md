@@ -329,7 +329,11 @@ no extractor reads. Its extensions are the tie-out's, held equal by test.
   baseline, applies one or more signed income deltas (e.g. `roth_conversion=40000`), and
   reports the marginal cost + AGI/taxable-income/effective-rate movement. The absolute
   scenario tax is *anchored* to the real `result.json` line 24 (only the marginal effect is
-  modeled). Writes derived `scenarios/<name>.json` siblings (stackable via `--base`); never
+  modeled). `extract_baseline_inputs` also carries a `held` block that no delta touches: the
+  other line-10 adjustments, each owner's Schedule SE wages, Medicare wages and Form 8995
+  line 2. A business return that the zero-change recompute does not reproduce is refused by
+  every planner (`require_the_return`), and `tests/test_households.py` checks five complete
+  returns and their year-end moves against an independent calculator. Writes derived `scenarios/<name>.json` siblings (stackable via `--base`); never
   mutates `result.json`/`taxpayer_profile.json`. Federal only (v1).
 - **`/tax-roth-convert`** — Roth conversion ladder: after `/tax-compute`, sweeps conversion
   amounts `$0..--max` in `--step` increments (default $100K / $5K) via the `compute_scenario`

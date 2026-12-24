@@ -42,6 +42,9 @@ own (clamped to ≤ ordinary). To add dividend income, raise `ordinary_dividends
 qualified, add a matching `qualified_dividends`. Deltas apply verbatim, so any delta is exactly
 reversible when stacking.
 
+Enter a larger pre-tax 401(k) deferral as `wages=-AMOUNT`. The 0.9% Additional Medicare Tax
+then stays as it is, because a deferral does not lower Medicare wages.
+
 ## Steps
 
 ### Engine preflight (HARD GATE — runs before every other step)
@@ -71,6 +74,9 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    exclusion add-backs, MFS evidence or adjustments are explicit asks, including
    in headless runs. Never infer gross benefits from line 6b. Lump-sum elections
    and combined IRA worksheets require separate reviewed modeling.
+   A return with a business is refused when the recompute, with no change, does not
+   reproduce its line 11, line 15 and self-employment tax. Record Schedule SE and
+   Form 8995 line 2 with `/tax-compute`; never edit them to pass.
    For state effects, read `docs/contributing/state-planning.md` and record
    reviewed `result.state_planning_inputs` plus covered-year fetched state law.
    Ask for missing classification, residency, raw deductions and local evidence;

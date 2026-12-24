@@ -35,7 +35,6 @@ from agents.lib.capabilities import (  # noqa: E402
 )
 from agents.lib.projection import (  # noqa: E402
     ProjectionError,
-    _binary_status_key,
     _full_status_key,
     _money,
     _num,
@@ -51,7 +50,10 @@ from agents.lib.scenario import (  # noqa: E402
     _rate_kwargs,
     _return_frame,
     _validate_name,
+    _net_investment_income,
+    _niit_params,
     extract_baseline_inputs,
+    require_the_return,
     medical_floor_caveat,
     reprice_outcomes,
     signed_agi,
@@ -202,27 +204,6 @@ def parse_sweep(max_amount, step) -> "list[float]":
     if rungs[-1] < mx:
         rungs.append(round(mx, 2))
     return rungs
-
-
-def _net_investment_income(inputs: dict) -> float:
-    """Baseline NII for NIIT: interest + ordinary dividends + net positive cap gains.
-
-    A Roth conversion / IRA distribution is NOT investment income and is excluded.
-    Constant across the sweep, so NIIT rises only via MAGI clearing the threshold.
-    """
-    interest = _num(inputs.get("taxable_interest"), "taxable_interest")
-    dividends = _num(inputs.get("ordinary_dividends"), "ordinary_dividends")
-    cap_gain = max(0.0, _num(inputs.get("capital_gains"), "capital_gains"))
-    return round(interest + dividends + cap_gain, 2)
-
-
-def _niit_params(tax_law: dict, filing_status: "str | None") -> "tuple[float | None, float]":
-    """(threshold, rate) for NIIT from tax_law; threshold None → NIIT not modeled."""
-    niit = (tax_law.get("federal", {}) or {}).get("niit", {}) or {}
-    tmap = niit.get("threshold") or {}
-    threshold = tmap.get(_full_status_key(filing_status)) or tmap.get(_binary_status_key(filing_status))
-    rate = niit.get("rate", 0.038)
-    return threshold, rate
 
 
 def _irmaa_tiers(tax_law: dict, filing_status: "str | None", *, lived_apart=None) -> "list[dict]":
@@ -422,11 +403,12 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
     line24 = round(_num(((result.get("form_1040", {}) or {})
                          .get("line_24_total_tax")), "line_24"), 2)
     base_out = compute_scenario(base_inputs, {}, **rate_kwargs)
+    require_the_return(result, base_out)
     baseline_recompute = base_out["total_federal_tax"]
     anchor = {"line_24": line24, "baseline_recompute_total": baseline_recompute}
-    # The keystone's only line-10 adjustment is half the SE tax, so its AGI
-    # sits off line 11 by any other adjustment; only its differences are
-    # right (scenario._return_frame). NIIT and IRMAA compare an AGI level, so
+    # The keystone holds the return's other line-10 adjustments, so its AGI
+    # leaves line 11 only where it reads income differently; then only its
+    # differences are right (scenario._return_frame). NIIT and IRMAA compare an AGI level, so
     # they read line 11 plus each rung's move. The brackets, the LTCG
     # breakpoints and the credit phase-outs still read the keystone's level,
     # which the recompute-gap banner names.
@@ -453,14 +435,14 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
     agi_gap = unfloored_agi - line_11
     recompute_agi_gap = None if abs(agi_gap) < 1 else round(agi_gap, 2)
     # What line 10 holds fixed, apart from any level gap that could cancel
-    # it: the return's own record when Schedule SE confirmed one, since the
-    # keystone's half-SE reads box 1 wages where Schedule SE reads box 3.
+    # it: the return's own record when Schedule SE confirmed one, or else what
+    # the keystone held plus anything it left out.
     schedule_se = result.get("schedule_se")
     se_inputs = schedule_se.get("inputs") if isinstance(schedule_se, dict) else None
     recorded = (se_inputs.get("remaining_adjustments")
                 if isinstance(se_inputs, dict)
                 and se_inputs.get("adjustments_exclude_se_deduction") is True else None)
-    held = (other_adjustments if recorded is None
+    held = (other_adjustments + base_inputs["held"].get("other_adjustments", 0.0) if recorded is None
             else _num(recorded, "Schedule SE remaining adjustments"))
     held_adjustments = round(held, 2) if held > 0.01 else None
 
@@ -726,12 +708,10 @@ def render_markdown(r: LadderReport) -> str:
     if r.recompute_agi_gap is not None:
         side = "more" if r.recompute_agi_gap > 0 else "less"
         lines += [f"> **⚠ The recompute's AGI is {_money(abs(r.recompute_agi_gap))} {side} "
-                  "than line 11.** It models only half the self-employment tax in line 10 "
-                  "(not, for example, IRA, HSA, SEP or student-loan deductions), and it can read "
-                  "income differently from the return. Its brackets, long-term-gain rates and "
-                  "credit phase-outs start from the wrong income, so the federal cost and the "
-                  "long-term-gain crossings can be wrong in either direction. NIIT and Medicare "
-                  "MAGI start from line 11.", ""]
+                  "than line 11.** It reads income differently from the return. Its brackets, "
+                  "long-term-gain rates and credit phase-outs start from the wrong income, so the "
+                  "federal cost and the long-term-gain crossings can be wrong in either direction. "
+                  "NIIT and Medicare MAGI start from line 11.", ""]
     if r.held_adjustments is not None:
         lines += [f"> **⚠ Line 10 holds {_money(r.held_adjustments)} beyond half the "
                   "self-employment tax, held fixed at every rung.** An adjustment that phases "
