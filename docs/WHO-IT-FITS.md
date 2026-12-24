@@ -107,6 +107,12 @@ commutes is one blocked return, so this undercounts joint returns.
   American Samoa, Guam, the Northern Mariana Islands or the US Virgin Islands.
   Each has its own income-tax relationship to the United States, and none of
   the tables above is cut by it.
+- **The foreign earned income exclusion**, Form 2555 (`foreign_earned_income`).
+  Living abroad does not block by itself: the foreign tax credit path is computed.
+- **A sale of coins, bullion, art or another collectible that no Form 1099-B
+  marks, or small-business stock with a section 1202 exclusion**
+  (`special_rate_sale`). A metal fund sold through a broker is not in this
+  group when the broker marks the sale as a collectible: that one is computed.
 - **A foreign fund's distribution or sale** (`pfic_taxable_event`), which is
   computed once you accept it (above).
 - **Specific identification of digital-asset lots**, including standing instructions

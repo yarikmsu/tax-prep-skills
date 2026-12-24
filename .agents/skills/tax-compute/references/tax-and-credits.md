@@ -274,6 +274,12 @@ $250-450K band):
   section. **CA AMT is now computed** — a CA ISO exerciser's Schedule P (540)
   runs in the Step 10 California sub-steps (`compute_ca_schedule_p`), so the CA
   side is no longer a verify-in-software note.
+- **Special-rate gains:** `compute_form_6251` prices every gain in Part III at
+  15% or 20%. When Schedule D line 18 or 19, or `form_4952_line_4g`, is above
+  zero, do not use its result: work Form 6251 in tax software, copy its
+  figures (the exemption, `tmt`, `amt` and both Form 8801 carryforward fields)
+  into `form_6251`, and record `input.amt` as `reviewed`. The filing package
+  refuses `computed` and `not_applicable` there.
 - **Form 8801 prior credit:** when `prior_year.amt_credit_carryforward` >
   0, run `compute_form_8801_credit(prior_carryforward, regular_tax, tmt,
   nonrefundable_credits)` where `nonrefundable_credits` = ALL nonrefundable

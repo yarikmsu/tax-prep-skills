@@ -76,7 +76,9 @@ acknowledged, it is a draft until the reviewed form is recorded),
 part-year residency (`part_year_residency`), a move
 abroad (`move_abroad`), residency in a US territory (`territory_resident`), residency
 in a second state (`statutory_residency_second_state`), income sourced to another state
-(`nonresident_source_income`), Schedule H (`household_employees`), kiddie tax
+(`nonresident_source_income`), the foreign earned income exclusion on
+Form 2555 (`foreign_earned_income`), a collectible no Form 1099-B marks or a section 1202
+exclusion (`special_rate_sale`; acknowledged, both stay drafts), Schedule H (`household_employees`), kiddie tax
 (`kiddie_tax`), PFIC with a taxable event (`pfic_taxable_event`), and a digital asset
 sold, exchanged or spent because an option was exercised, or from a lot an option's
 exercise bought in any year (`digital_asset_option_exercise`), and specific
@@ -118,7 +120,7 @@ must be confirmed before its taxable amount can be subtracted for CA.
 
 **Manual-worksheet items** never block. They join the state-scope note in the
 `meta.limitations` manifest, which is copied VERBATIM into `result.json` and printed on
-page 1 of the generated PDF: Forms 8863, 2441, 5695/8936, gambling, FEIE, and the
+page 1 of the generated PDF: Forms 8863, 2441, 5695/8936, gambling, living abroad, and the
 life-event set — marriage or divorce year, §121 home sale with its 1099-S rule,
 inheritance basis step-up, pre-2019-decree alimony (post-2018 decrees carry the CA
 nonconformity: CA still taxes and deducts via Schedule CA), and Form 8839 adoption.
@@ -130,7 +132,7 @@ remain explicit intake facts; old acknowledgements do not waive them.
 
 **The Earned Income Credit needed a rule because it had none**, and that — not
 being uncomputed — is what was distinctive about it. Half the manual-worksheet
-items above are uncomputed too (5695, 8936, 8839, 2555, gambling losses, Form
+items above are uncomputed too (5695, 8936, 8839, gambling losses, Form
 4137, Form 8938); every one of them already had a rule, and the EIC did not, so
 its gap reached no manifest and no taxpayer. `earned_income_credit` fires on
 `flags.may_qualify_for_eic` and covers FOUR lines — Form 1040 line 27, IT-201

@@ -171,6 +171,34 @@ def test_a_depreciated_sale_blocks_release_until_worksheet_is_reviewed(workspace
     _assert_refused(workspace, f"{reason}. The result, profile or covered-year law or parse ledger needs fresh review.")
 
 
+def test_amt_beside_a_special_rate_gain_needs_reviewed_work(workspace):
+    # The engine's Form 6251 has no 25% or 28% rate, so its figure cannot close
+    # the item. A standard-deduction return with no Form 6251 is not asked.
+    _with_flags(workspace, has_k1_income=False, lives_abroad=False)
+    release.compute(workspace)
+    _, _, _, result_path = _add_box_2b(workspace)
+    refusal = "Form 6251 Part III does not price collectibles gain"
+    label = "Form 6251 alternative minimum tax worksheet"
+    assert label not in _package(workspace, "--draft")
+    release.write_json(result_path, {**release.read_json(result_path), "form_6251": {"amti": 142625, "amt": 0}})
+    release.write_json(workspace / "amt.json", {"amt": 0})
+    for outcome, refused in (("computed", True), ("not_applicable", True), ("reviewed", False)):
+        release.run(workspace, "material_evidence", "--id", "input.amt", "--label", "AMT", "--outcome", outcome,
+                    "--input", result_path.name, "--input", "taxpayer_profile.json", "--input", release.LAW,
+                    "--input", "amt.json")
+        draft = _package(workspace, "--draft")
+        assert (refusal in draft) is refused and (label in draft) is refused, outcome
+    # A reviewed Schedule D worksheet can leave lines 18 and 19 blank.
+    _with_flags(workspace, sold_depreciated_real_property=True)
+    result = release.read_json(result_path)
+    result["schedule_d"].update(line_18_28_rate_gain=None, line_19_unrecaptured_1250_gain=None)
+    release.write_json(result_path, result)
+    release.run(workspace, "material_evidence", "--id", "input.amt", "--label", "AMT", "--outcome", "computed",
+                "--input", result_path.name, "--input", "taxpayer_profile.json", "--input", release.LAW,
+                "--input", "amt.json")
+    assert refusal in _package(workspace, "--draft")
+
+
 def test_a_reit_distribution_closes_the_worksheet_as_computed(workspace):
     # Every line the rate worksheets read is sourced: box 2b on the ledger,
     # and a no to the depreciated-sale and K-1 questions.
