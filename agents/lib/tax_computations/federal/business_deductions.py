@@ -346,7 +346,9 @@ def _reit_dividends(result, ledger):
 def _separate_form(result, inputs, reason, year, limit):
     """The filer's own worked form, where no rule here computes this return's."""
     section = result.get("form_8995_qbi")
-    if inputs.get("separate_form_reviewed") is not True or not isinstance(section, dict):
+    # The builder marks its own form with the year it computed.
+    if (inputs.get("separate_form_reviewed") is not True or not isinstance(section, dict)
+            or section.get("computed_tax_year") is not None):
         raise ValueError(f"{reason}: work Form 8995 or 8995-A separately, record it in form_8995_qbi and confirm "
                          "qbi_inputs.separate_form_reviewed")
     line = qbi_deduction_line(section, year)
@@ -372,8 +374,8 @@ def _trade_incomes(activities, reviews, business):
         plan = business.get("retirement_by_trade", {}).get(key, 0)
         details[key] = dict(person=person, profit=trade["line_31_net"], half_se_tax=half, retirement=plan,
                             health=health_amount, net=round(trade["line_31_net"] - half - health_amount - plan, 2))
-    for person, owner in business["by_owner"].items():
-        if allocated.get(person, 0) != owner["line_13_deductible_half"]:
+    for person, half in allocated.items():
+        if half != business["by_owner"][person]["line_13_deductible_half"]:
             raise ValueError("QBI allocations disagree with the owner's deductible SE tax")
     return details
 
@@ -391,8 +393,16 @@ def _outside_the_rules(result, flags, inputs, activities, business, year):
         return None
     if flags.get("claims_foreign_earned_income_exclusion") or _section_present(result, "form_2555"):
         return "Excluded foreign earned income"
-    if any(business["by_owner"][t["person"]][field] for t in activities for field in ("other_net_profit", "approved_form_4361")):
-        return "Other self-employment income or a Form 4361 exemption"
+    other_counts = inputs.get("other_income_qualified") is not False
+    owners = {trade["person"] for trade in activities}
+    for person, owner in business["by_owner"].items():
+        # A spouse with no Schedule C can have a partnership whose income does not qualify.
+        if (owner["other_net_profit"] and (person in owners or other_counts)
+                or owner["approved_form_4361"] and person in owners):
+            return "Other self-employment income or a Form 4361 exemption"
+    reviews = inputs.get("trades")
+    if isinstance(reviews, dict) and any(isinstance(row, dict) and row.get("qualified") is False for row in reviews.values()):
+        return "A trade that is not a qualified business"
     if inputs.get("ordinary_trades_only") is not True:
         return "A trade that is not an ordinary Schedule C business"
     if flags.get("has_qualified_tips"):

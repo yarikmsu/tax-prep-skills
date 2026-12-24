@@ -208,6 +208,8 @@ def _federal_figures(result: dict, profile: dict, law: dict, year: int, status: 
         fields.add(f"federal.qbi_threshold.{qbi_status_key(status)}")
         if _section_present(result, "form_8995_qbi"):
             fields.add("federal.qbi_deduction_rate")
+            if year >= 2026 and flags.get("qbi_active_trade") is True:
+                fields.update({"federal.qbi_minimum.amount", "federal.qbi_minimum.income_threshold"})
         phase_range = "mfj" if status == "mfj" else "other"
         optional = f"federal.qbi_phase_in_range.{phase_range}"
         if cache._get_path(law, optional) is not None:

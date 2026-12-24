@@ -159,6 +159,8 @@ OWN_FORM = {"form": "8995-A", "line_39_qbi_deduction": 700}
     ("ordinary Schedule C", dict(review={"ordinary_trades_only": None})),
     ("Self-employed tips", dict(flags={"has_qualified_tips": True}, extra={"schedule_1a": {"se_tips_deducted": 5}})),
     ("A year other", dict(year=2027)),
+    ("not a qualified business", dict(profits=(10000, 5000), review={"trades": {
+        "0": dict(person="primary", qualified=True, half_se_tax=0), "1": dict(person="primary", qualified=False)}})),
 ])
 def test_what_is_not_computed_takes_the_filers_own_form(reason, case):
     with pytest.raises(ValueError, match=reason):
@@ -187,6 +189,52 @@ def test_other_income_that_carries_no_qbi_leaves_the_rules_in_place():
     with pytest.raises(ValueError, match="se_tips_deducted"):
         _case(flags=tips)
     assert _case(flags={"lives_abroad": True})["line_15_qbi_deduction"] == 2000
+
+
+def test_the_builders_earlier_form_is_not_the_filers_own():
+    # A K-1 added after the build: the old deduction must not stand in for its form.
+    built = _case()
+    case = dict(flags={"has_k1_income": True}, review={"separate_form_reviewed": True})
+    with pytest.raises(ValueError, match="work Form 8995"):
+        _case(**case, extra={"form_8995_qbi": built})
+    del built["computed_tax_year"]
+    assert _case(**case, extra={"form_8995_qbi": built}) == built
+
+
+def test_a_spouses_partnership_that_does_not_qualify_leaves_the_trade_computed():
+    inputs = _inputs(review={"other_income_qualified": False})
+    inputs[4]["by_owner"]["spouse"] = dict(line_13_deductible_half=3500, other_net_profit=50000, approved_form_4361=False)
+    assert qbi(*inputs)["line_15_qbi_deduction"] == 2000
+    del inputs[0]["qbi_inputs"]["other_income_qualified"]
+    with pytest.raises(ValueError, match="Other self-employment income"):
+        qbi(*inputs)
+    # An owner's half of the SE tax covers both sources, so their own form splits it.
+    with pytest.raises(ValueError, match="Other self-employment income"):
+        _case(review={"other_income_qualified": False}, owner={"other_net_profit": 5})
+    with pytest.raises(ValueError, match="deductible SE tax"):
+        _case(owner={"line_13_deductible_half": 5})
+
+
+@pytest.mark.parametrize("profit,least", [(10000, 0), (30000, 400)])
+def test_a_service_trades_phased_out_income_does_not_earn_the_minimum(profit, least):
+    # 95% through the range, 5% of the income is still QBI: 500, then 1,500.
+    assert _case(year=2026, agi=147500, sstb=True, active=True, profits=(profit,))["line_40_minimum_deduction"] == least
+
+
+@pytest.mark.parametrize("year,active,needed", [(2026, True, True), (2026, False, False), (2025, True, False)])
+def test_the_minimum_needs_a_sourced_figure(year, active, needed):
+    from agents.lib.tax_computations.federal.applicable_law import _federal_figures
+
+    result, profile, law, *_ = _inputs(year=year, active=active, extra={"form_1040": {}, "form_8995_qbi": {"line_17_qbi_deduction": 400}})
+    result["schedule_c"]["activities"] = []
+    fields = _federal_figures(result, {**profile, "tax_year": year}, law, year, "mfj")
+    assert ({"federal.qbi_minimum.amount", "federal.qbi_minimum.income_threshold"} <= fields) is needed
+
+
+def test_both_forms_have_a_place_in_the_tax_software():
+    from agents.lib.filing_package import _SOFTWARE_SECTIONS
+
+    assert _SOFTWARE_SECTIONS["55"] == _SOFTWARE_SECTIONS["55A"]
 
 
 def test_the_separate_route_never_replaces_a_computed_form():

@@ -833,6 +833,7 @@ _SOFTWARE_SECTIONS = {
     "50": "Federal credits / Education",
     "52": "Federal deductions and taxes / Health savings accounts",
     "55": "Federal deductions / Qualified business income",
+    "55A": "Federal deductions / Qualified business income",
     "71": "Federal taxes / Additional Medicare Tax",
     "73": "Federal credits / Marketplace health coverage",
     "175": "Federal disclosures / Foreign financial assets",

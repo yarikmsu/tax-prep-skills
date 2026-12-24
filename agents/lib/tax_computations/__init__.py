@@ -1662,7 +1662,10 @@ def compute_qbi_deduction(
             inc_thr = _sched_a_amount(
                 qbi_minimum["income_threshold"], "qbi_minimum.income_threshold")
             floor = _sched_a_amount(qbi_minimum["amount"], "qbi_minimum.amount")
-            if qbi_income_net >= inc_thr:
+            # §199A(d)(3)(A)(ii): inside the phase-in range only the applicable
+            # percentage of a specified service trade's income is QBI at all.
+            share = (form_8995a or {}).get("applicable_percentage")
+            if qbi_income_net * (1 if share is None else share) >= inc_thr:
                 qbi_minimum_amount = floor
             if total_deduction < qbi_minimum_amount:
                 # §199A(i)(1): the GREATER of the deduction under subsection (a),
