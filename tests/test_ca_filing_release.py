@@ -1029,3 +1029,30 @@ def test_joint_employees_release(workspace):
     assert printed <= _pdf_lines(workspace, "joint-package.pdf")
     # The summary also prints the federal status and the 540 lines one by one.
     assert printed | {"Filing status: MFJ", "Line 71 $5,800.00", "Line 115 $850.86"} <= _pdf_lines(workspace)
+
+
+def test_joint_uncapped_loss_blocks_release(workspace):
+    release.joint_employees(workspace)
+    release._document(workspace / "documents/broker.pdf", "Synthetic Form 1099-B", [
+        ("Box 1d Proceeds", "10,000.00"), ("Box 1e Cost basis", "19,000.00"),
+        ("Holding period", "Long-term"), ("Basis reported to IRS", "Yes"),
+    ])
+    records = release.parse_sources(workspace)
+    release.run(workspace, "capabilities", "--json")
+    release.prepare_return(workspace, records)
+    # The full loss reaches line 7 despite internally consistent Schedule D nets.
+    release.record_deduction(workspace)
+    assert "line 7" in release.run(workspace, "return_builder", expected=2)
+    _assert_refused(workspace, "return_builder")
+    path = workspace / "result.json"
+    result = release.read_json(path)
+    result["form_1040"]["line_7_capital_gain"] = -3000
+    release.write_json(path, result)
+    release.run(workspace, "return_builder")
+    release.record_deduction(workspace)
+    release.validate(workspace)
+    result = release.read_json(path)
+    assert result["form_1040"]["line_11_agi"] == 135000
+    assert result["schedule_d"]["loss_carryforward_to_next_year"] == {"short_term": 0, "long_term": 6000}
+    _assert_ready(workspace)
+    _package(workspace, "--pdf", "--out", "loss-package.pdf")

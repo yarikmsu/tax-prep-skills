@@ -115,6 +115,92 @@ def test_capital_loss_explicit_block_keeps_its_character():
     assert _split(raw) == {"short_term": 0, "long_term": 9000}
 
 
+def test_capital_loss_block_on_a_bound_in_cents_keeps_its_character():
+    """The builder's worksheet result sits ON a bound: the cap fully used
+    (loss - 3,000) or none of it (the whole loss). Summed in floats, cent
+    amounts land one ulp outside — 6,347.73 + 18,596.92 is 24,944.6499...
+    against 27,944.65 - 3,000 — and a correct split was demoted to a
+    combined lower bound, 3,000 short on the upper side. A cent past a
+    bound is still a contradiction."""
+    raw = {"line_16_combined": -27944.65,
+           "loss_carryforward_to_next_year": {"short_term": 6347.73, "long_term": 18596.92}}
+    assert _split(raw) == {"short_term": 6347.73, "long_term": 18596.92}
+    raw = {"line_16_combined": -37501.88,
+           "loss_carryforward_to_next_year": {"short_term": 17919.15, "long_term": 19582.73}}
+    assert _split(raw) == {"short_term": 17919.15, "long_term": 19582.73}
+    raw["loss_carryforward_to_next_year"] = {"short_term": 17919.16, "long_term": 19582.73}
+    assert _split(raw)["unresolved"] == "contradiction"
+
+
+def test_a_schedule_d_nobody_filled_in_is_silent():
+    """The template's nulls answer nothing, so a live carryforward stays. One
+    amount, line 16 or a side, makes it a record to resolve."""
+    blank = {"short_term": None, "long_term": None}
+    assert _split({"line_16_combined": None, "loss_carryforward_to_next_year": blank}) == {}
+    assert _split({"line_16_combined": None}) == {}
+    assert _split({"line_16_combined": None, "loss_carryforward_to_next_year": dict(
+        blank, long_term=6000)})["unresolved"] == "contradiction"
+    assert _split({"line_16_combined": -9000, "loss_carryforward_to_next_year": blank}) == {
+        "combined": 6000, "unresolved": "contradiction", "cap_assumed": False}
+
+
+@pytest.mark.parametrize("block", [{}, {"loss_carryforward_to_next_year": {"short_term": None, "long_term": None}}])
+def test_a_schedule_d_with_only_its_nets_is_not_silent(block):
+    # The builder writes none of the three result fields on a return it does
+    # not govern, and a 9,000 loss was dropped with no question.
+    def nets(short, long):
+        return dict(block, line_16_combined=None, part_i_short_term={"line_7_net_short_term": short},
+                    part_ii_long_term={"line_15_net_long_term": long})
+    assert _split(nets(0, -9000))["combined"] == 6000
+    assert _split(nets(2000, -9000))["combined"] == 4000
+    assert _split(nets(None, None)) == {}
+    assert _split(nets(4000, -1000)) == ZEROS
+    assert _split(nets(0, 0)) == ZEROS
+    # Beside an answered block the nets still say what line 16 is.
+    def answered(short, long, carry):
+        return nets(short, long) | {"loss_carryforward_to_next_year": dict(zip(("short_term", "long_term"), carry))}
+    assert _split(answered(0, -10000, (0, 7000))) == {"short_term": 0, "long_term": 7000}
+    assert _split(answered(0, -10000, (0, 0))) == {"combined": 7000, "unresolved": "contradiction", "cap_assumed": False}
+    # The blank net may hold any amount, so no bound is offered.
+    for one in (nets(None, -9000), nets(5000, None)):
+        assert _split(one) == {"combined": 0, "unresolved": "one_net", "cap_assumed": False}
+
+
+def test_an_archived_part_of_another_shape_keeps_the_recorded_split():
+    for part in ([{"gain": -9000}], "see Form 8949"):
+        recorded = {"line_16_combined": -9000, "part_i_short_term": part, "part_ii_long_term": part,
+                    "loss_carryforward_to_next_year": {"short_term": 2000, "long_term": 4000}}
+        assert _split(recorded) == {"short_term": 2000, "long_term": 4000}
+
+
+def test_a_gain_beside_the_templates_blank_block_retires_a_used_carryforward():
+    blank = {"_comment": "worksheet", "short_term": None, "long_term": None}
+    for line_16 in (5000, 0):
+        assert _split({"line_16_combined": line_16, "loss_carryforward_to_next_year": blank}) == ZEROS
+    # ...but line 16 has to be a number, and the one its own nets come to.
+    for line_16, short, long in (("-9000", None, None), (0, 0, -20000), (0, None, -20000), (5000, 9000, 0)):
+        nets = {"part_i_short_term": {"line_7_net_short_term": short},
+                "part_ii_long_term": {"line_15_net_long_term": long}}
+        assert _split({"line_16_combined": line_16, "loss_carryforward_to_next_year": blank, **nets}
+                      )["unresolved"] == "contradiction"
+    assert _split({"line_16_combined": 0.3, "loss_carryforward_to_next_year": blank,
+                   "part_i_short_term": {"line_7_net_short_term": 0.1},
+                   "part_ii_long_term": {"line_15_net_long_term": 0.2}}) == ZEROS
+    assert _split({"line_16_combined": 5000, "loss_carryforward_to_next_year": dict(
+        blank, long_term=6000)})["unresolved"] == "contradiction"
+
+
+def test_one_recorded_net_asks_and_lands_nothing(tmp_path):
+    prior = load_prior(FIXTURES / "prior_2024_clean", year=2024)
+    prior.result["schedule_d"] = {"part_ii_long_term": {"line_15_net_long_term": -9000}}
+    current = _load_current("current_2025_empty")
+    current.profile["prior_year"]["capital_loss_carryforward_long_term"] = 6000
+    diff = compute_diff(prior, current, categories={"carryforwards"}, tax_law_new=current.tax_law)
+    (change,) = [c for c in diff["carryforwards"] if "capital_loss" in c.json_path]
+    assert change.action_suggested == "ask" and change.prior_value == change.current_value
+    assert "records one of its two nets" in change.reason
+
+
 def test_capital_loss_block_totalling_less_than_the_bound_is_a_contradiction():
     """A correct worksheet total is never below abs(line 16) − cap, so a block
     below it is the template's scaffolding (all zero), a half-filled one, or

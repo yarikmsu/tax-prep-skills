@@ -320,6 +320,7 @@ def prepare_return(workspace: Path, records: list[dict]) -> None:
     long_term = result["schedule_d"]["part_ii_long_term"]
     long_term["line_8a_1099b_box_d"].update(proceeds=proceeds, cost=basis, gain=proceeds - basis)
     long_term["line_15_net_long_term"] = proceeds - basis
+    result["schedule_d"]["part_i_short_term"]["line_7_net_short_term"] = 0
     form = result["form_1040"]
     result["schedule_d"]["line_16_combined"] = proceeds - basis
     form["line_7_capital_gain"] = proceeds - basis

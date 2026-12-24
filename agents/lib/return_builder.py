@@ -1094,6 +1094,16 @@ def _check_components(lines: dict) -> None:
                 "anywhere else reaches total tax as a refund nobody is owed.")
 
 
+_SCHEDULE_D_NETS = (("part_i_short_term", "line_7_net_short_term"), ("part_ii_long_term", "line_15_net_long_term"))
+
+
+def _missing_schedule_d_nets(result: dict) -> "list[str]":
+    """The nets `_schedule_d_nets` reads as zero because none is recorded."""
+    schedule = _section(result, "schedule_d")
+    return [f"schedule_d.{part}.{line}" for part, line in _SCHEDULE_D_NETS
+            if _section(schedule, part).get(line) is None]
+
+
 def _schedule_d_nets(result: dict) -> "tuple[float, float]":
     """Schedule D's short- and long-term nets — the ONE read of them.
 
@@ -1101,12 +1111,9 @@ def _schedule_d_nets(result: dict) -> "tuple[float, float]":
     reading them twice is how the check and the computation come to disagree
     about what Schedule D says.
     """
-    return (
-        _path_num(result, "schedule_d.part_i_short_term.line_7_net_short_term",
-                  "schedule_d short-term net"),
-        _path_num(result, "schedule_d.part_ii_long_term.line_15_net_long_term",
-                  "schedule_d long-term net"),
-    )
+    short, long = (f"schedule_d.{part}.{line}" for part, line in _SCHEDULE_D_NETS)
+    return (_path_num(result, short, "schedule_d short-term net"),
+            _path_num(result, long, "schedule_d long-term net"))
 
 
 def check(result: dict, profile: "dict | None" = None, *, filing_status: str | None = None,
@@ -1141,9 +1148,38 @@ def check(result: dict, profile: "dict | None" = None, *, filing_status: str | N
             raise Blocked(f"Individual IRA basis unresolved: {exc}") from exc
     elif (result.get("form_8606") or {}).get("schema"):
         raise Blocked("Individual IRA validation needs the taxpayer profile")
+    _check_opening_capital_loss(result, profile)
     net_st, net_lt = _schedule_d_nets(result)
-    _check_line_7_against_schedule_d(result, net_st + net_lt)
+    _check_line_7_against_schedule_d(result, round(net_st + net_lt, 2), filing_status or
+                                     (result.get("meta") or {}).get("filing_status") or
+                                     (profile or {}).get("filing_status"))
     return ptc
+
+
+def _check_opening_capital_loss(result: dict, profile: "dict | None") -> None:
+    """The profile's capital-loss carryforward must sit on Schedule D lines 6
+    and 14. Left off, this year's deduction is lost, and the 0/0 carryover the
+    builder then writes tells next year that nothing was left. A line the
+    profile does not support deducts a loss nobody carried, or carried twice."""
+    if profile is None:
+        return
+    prior = _section(profile, "prior_year")
+    combined = prior.get("capital_loss_carryforward")
+    if _num(0 if combined is None else combined, "prior_year.capital_loss_carryforward") and not any(
+            _maybe_num(prior.get(f"capital_loss_carryforward_{term}")) for term in ("short_term", "long_term")):
+        raise Blocked(
+            "The profile holds only the combined prior_year.capital_loss_carryforward. Take the split from the prior "
+            "return's Capital Loss Carryover Worksheet (lines 8 and 13) and record both split fields.")
+    for (part, _), term, line in zip(_SCHEDULE_D_NETS, ("short_term", "long_term"),
+                                     ("line_6_prior_year_carryover", "line_14_prior_year_carryover")):
+        field = f"capital_loss_carryforward_{term}"
+        opening = abs(_num(0 if prior.get(field) is None else prior[field], f"prior_year.{field}"))
+        entered = _maybe_num(_section(_section(result, "schedule_d"), part).get(line)) or 0.0
+        if abs(entered + opening) >= 1:  # a whole-dollar line may drop cents
+            raise Blocked(
+                f"The profile's prior_year.capital_loss_carryforward_{term} is {opening:,.2f}, and "
+                f"schedule_d.{part}.{line} is {entered:,.2f}. Enter the carryforward there as a negative number, "
+                "inside that part's net, or correct the profile.")
 
 
 def _check_charitable_vintages(result, profile):
@@ -1276,41 +1312,192 @@ def _check_the_refund(available: float, applied: float) -> None:
             "that shows nothing owed. Reduce what is carried forward.")
 
 
-def _check_line_7_against_schedule_d(result: dict, combined: float) -> None:
-    """Line 7 must be the Schedule D result, and this is the guard the totals
-    cannot supply for themselves.
+def _check_line_7_against_schedule_d(result: dict, combined: float, status: str | None) -> None:
+    """Schedule D line 16 for a gain, signed line 21 for a net loss."""
+    from agents.lib.projection import ProjectionError, _capital_loss_limit
 
-    Every derived line reads its components and believes them, so a component
-    the agent has not filled in reads 0 and the total below it is computed over
-    a return missing that income — while the QDCG worksheet, which reads
-    Schedule D DIRECTLY, still prices the gain and shrinks the ordinary band by
-    it. Both halves look computed and the tax comes out low, which is the
-    direction AGENTS.md §4 makes a hard error. Line 7 is the one component with
-    an independent second source in the file, so it is the one that can be
-    checked rather than trusted.
-
-    A net GAIN must equal line 7 exactly. A net LOSS may not: §1211 caps the
-    deduction at 3,000 (1,500 MFS) and the Capital Loss Carryover Worksheet
-    decides how much of it is used, which is the agent's judgement and not
-    recomputed here — so the check is only that line 7 lies between the full
-    loss and zero. That is the widest band the statute allows and it still
-    catches a dropped or sign-flipped line.
-    """
-    line_7 = (result.get("form_1040") or {}).get("line_7_capital_gain")
-    line_7 = _num(0 if line_7 is None else line_7, "form_1040.line_7_capital_gain")
-    if combined >= 0:
-        ok = abs(line_7 - combined) < CENT
-    else:
-        ok = combined - CENT <= line_7 <= CENT
-    if not ok:
+    try:
+        expected = max(combined, -_capital_loss_limit(status)) if combined < 0 else combined
+    except ProjectionError as exc:
+        raise Blocked("Schedule D line 21 requires a valid filing status") from exc
+    value = _section(result, "form_1040").get("line_7_capital_gain")
+    line_7 = _num(0 if value is None else value, "Form 1040 line 7")
+    if abs(line_7 - expected) >= CENT:
         raise Blocked(
-            f"Form 1040 line 7 reads {line_7:,.2f} against a Schedule D that "
-            f"nets {combined:,.2f}. A net gain goes on line 7 whole; a net loss "
-            "goes on capped by §1211 at 3,000 (1,500 MFS), so line 7 must lie "
-            "between the loss and zero. Line 7 is the one component with a "
-            "second source in this file, and building the totals over a line 7 "
-            "that disagrees with it drops the gain from income while the "
-            "worksheet still prices it — the under-statement direction.")
+            f"Form 1040 line 7 reads {line_7:,.2f}, and Schedule D lines 7 and 15 "
+            f"(part_i_short_term.line_7_net_short_term, part_ii_long_term."
+            f"line_15_net_long_term) net {combined:,.2f}, so line 7 must be "
+            f"{expected:,.2f}: a net gain whole, a net loss capped by §1211(b) at "
+            "the filing-status-limited loss (3,000; 1,500 MFS). Correct whichever "
+            "side is wrong; capital gain distributions reported without Schedule D "
+            "still need their Schedule D nets here.")
+
+
+def _section_151_add_back(result: dict) -> float:
+    """The §151 deduction inside line 14, which §1212(b)(2)(B) adds back.
+
+    Adjusted taxable income is taxable income plus the §1211(b) amount plus
+    "the deduction allowed for such year under section 151". Since TY2025 the
+    one §151 deduction on Form 1040 is the senior deduction, §151(d)(5)(C),
+    reaching line 14 through Schedule 1-A and line 13b. Reading it as 0 when
+    it is there leaves the worksheet using too little of the loss and
+    OVER-states the carryover into next year, so a line 13b this cannot
+    split refuses instead.
+    """
+    line_13b = _maybe_num(result["form_1040"].get("line_13b_schedule_1a_deductions")) or 0.0
+    if line_13b <= 0:
+        return 0.0
+    worksheet = _section(result, "schedule_1a")
+    senior = _maybe_num(_section(worksheet, "senior").get("allowed"))
+    recorded = [senior, *(_maybe_num(_section(worksheet, part).get("allowed", 0))
+                          for part in ("tips", "overtime", "car_loan"))]
+    parts = [amount for amount in recorded if amount is not None and amount >= 0]
+    # The four parts must add up to line 13b: the template's untouched senior
+    # zero beside a positive line 13b is a figure nobody recorded.
+    if senior is None or len(parts) < len(recorded) or abs(round(sum(parts) - line_13b, 2)) >= CENT:
+        raise Blocked(
+            f"Form 1040 line 13b is {line_13b:,.2f}, and the Capital Loss Carryover "
+            "Worksheet must add back the senior deduction inside it (a section 151 "
+            "deduction, IRC 1212(b)(2)(B)). Record the allowed amount of all four "
+            "schedule_1a parts (tips, overtime, car_loan, senior) as compute_schedule_1a "
+            "returns them, adding up to line 13b to the cent: correct line 13b if it was rounded.")
+    return senior
+
+
+def _records_a_result(schedule: dict) -> bool:
+    """Whether line 16, line 21 or the carryover records a gain or a loss.
+
+    Any amount but zero counts, one that cannot be read included: the caller
+    is about to overwrite it, and nothing else holds it.
+    """
+    carry = schedule.get("loss_carryforward_to_next_year")
+    # The template keeps a `_comment` in the block, which is no amount.
+    amounts = [schedule.get("line_16_combined"), schedule.get("line_21_loss"),
+               *([carry[key] for key in carry if not key.startswith("_")] if isinstance(carry, dict) else (carry,))]
+    return any(amount is not None and _maybe_num(amount) != 0 for amount in amounts)
+
+
+def _holds_an_amount(value: object) -> bool:
+    """Whether a Schedule D part or row holds any amount but zero."""
+    if isinstance(value, (dict, list)):
+        return any(map(_holds_an_amount, value.values() if isinstance(value, dict) else value))
+    return bool(_maybe_num(value))
+
+
+def _part_total(part: dict) -> float:
+    """What a Schedule D part's own rows, distributions and carryover come to. A row's
+    `gain` may still be the template's 0 beside its proceeds and cost."""
+    total = 0.0
+    for key, value in part.items():
+        rows = [row for row in (value if isinstance(value, list) else [value]) if isinstance(row, dict)]
+        for row in rows:
+            sale = [_maybe_num(row.get(k)) or 0.0 for k in ("proceeds", "cost", "adjustment")]
+            total += sale[0] - sale[1] + sale[2] if any(sale) else _maybe_num(row.get("gain")) or 0.0
+        if key.endswith("prior_year_carryover"):
+            total -= abs(_maybe_num(value) or 0.0)
+        elif key.startswith("line_") and key not in dict(_SCHEDULE_D_NETS).values():
+            total += _maybe_num(value) or 0.0
+    return total
+
+
+def _other_lines(part: str) -> str:
+    """Where a part holds what no 1099-B row does."""
+    other, k1 = (("line_4_other_forms", "line_5_k1") if part == "part_i_short_term"
+                 else ("line_11_1099b", "line_12_not_reported"))
+    return f"(another form's amount on {other}, a K-1's on {k1})"
+
+
+def _check_schedule_d_parts(result: dict) -> None:
+    """Refuse nets that lose what their own part, or line 16, 21 or the carryover, records.
+
+    A PFIC return waives the derived lines, not these."""
+    schedule = _section(result, "schedule_d")
+    for part, _ in _SCHEDULE_D_NETS:
+        for key, value in _section(schedule, part).items():
+            for row in value if isinstance(value, list) else [value]:
+                amounts = ({name: row.get(name) for name in ("proceeds", "cost", "adjustment", "gain")}
+                           if isinstance(row, dict) else {"": row} if key.startswith("line_") else {})
+                for name, amount in amounts.items():
+                    if amount is not None:
+                        _num(amount, ".".join(filter(None, ("schedule_d", part, key, name))))
+    short, long = _schedule_d_nets(result)
+    combined = round(short + long, 2)
+    missing = _missing_schedule_d_nets(result)
+    if (missing or not (short or long)) and _records_a_result(schedule):
+        # A net nobody filled reads as zero, and deriving from it would erase
+        # the only record of the gain or loss and what it carries forward.
+        raise Blocked(
+            "Schedule D records a gain or loss (line 16, line_21_loss or loss_carryforward_to_next_year), but a net "
+            "it comes from is missing, or both are zero: schedule_d.part_i_short_term.line_7_net_short_term and "
+            "part_ii_long_term.line_15_net_long_term. Record both nets, or clear those three fields if there is neither.")
+    if missing and any(_holds_an_amount(schedule.get(part)) for part, _ in _SCHEDULE_D_NETS):
+        raise Blocked(
+            f"Schedule D holds a sale, a distribution or a prior-year carryover, but {' and '.join(missing)} "
+            "is not recorded, so none of it reaches Form 1040 line 7. Record both nets, 0 for a term with nothing in it.")
+    if len(missing) == 2:
+        return
+    if missing:
+        # The blank net may be the loss that turns the total: line 7 agrees
+        # with the other one, 0 included, and a 0/0 carryover would be written
+        # as computed.
+        raise Blocked(
+            f"Schedule D records {combined:,.2f} in one net, and {missing[0]} is not recorded, so line 16 and the "
+            "carryover cannot be derived. Record that net, 0 when the return has no such sales or carryover.")
+    for part, line in _SCHEDULE_D_NETS:
+        # A whole-dollar net may leave cents.
+        total, net = _part_total(schedule[part]), _maybe_num(schedule[part][line]) or 0.0
+        carryover = sum(abs(_maybe_num(value) or 0.0) for key, value in schedule[part].items()
+                        if key.endswith("prior_year_carryover"))
+        # Off by the carryover itself, or by twice it: left out, or its sign turned.
+        # Any other difference in a net but 0 may be another form's or a K-1's
+        # amount that intake did not record on its own line.
+        if net and carryover >= 1 and min(abs(net - total - times * carryover) for times in (1, 2)) < 1:
+            raise Blocked(
+                f"schedule_d.{part}.{line} is {net:,.2f}, and that part's own lines come to {total:,.2f} with the "
+                f"prior-year carryover of {carryover:,.2f} subtracted. Take the carryover off that net, or record what else is in it {_other_lines(part)}.")
+        if not _maybe_num(schedule[part][line]) and abs(total) >= 1:
+            raise Blocked(
+                f"schedule_d.{part}.{line} is 0, but that part's own sales, distributions and prior-year carryover "
+                f"come to {total:,.2f}, and the difference would be lost. Record the net they produce, or what else is in it "
+                f"{_other_lines(part)}." + (" A gain that section 1291 taxes stays off the net: enter it as that row's "
+                                            "negative adjustment." if _pfic_is_in_play(result) else ""))
+
+
+def _loss_update(result: dict, derived: dict) -> dict:
+    """Settle the carryover from taxable income before the line 15 floor,
+    plus the senior deduction §1212(b)(2)(B) adds back."""
+    from agents.lib.tax_computations import capital_loss_carryover
+
+    schedule = _section(result, "schedule_d")
+    short, long = _schedule_d_nets(result)
+    combined = round(short + long, 2)
+    carry = schedule.get("loss_carryforward_to_next_year")
+    # Line 16 is derived here in every year: the template seeds it at 0 and no
+    # step asks for it, and rollover and the planners read it, so a stale or
+    # unfilled figure is rewritten, and --check refuses it.
+    line_16_holds = (_maybe_num(schedule.get("line_16_combined")) == combined
+                     if "line_16_combined" in schedule else not (short or long))
+    _check_schedule_d_parts(result)
+    if len(_missing_schedule_d_nets(result)) == 2:
+        # Nothing is recorded: a zero written here would read next year as an
+        # answered "no loss carries forward".
+        return {}
+    if combined >= 0 and carry is None and schedule.get("line_21_loss") is None and line_16_holds:
+        return {}
+    # Line 7 was validated against the statutory limit before building line 11.
+    loss = result["form_1040"]["line_7_capital_gain"] if combined < 0 else None
+    # A gain year deducts nothing, so only a loss year needs the add-back.
+    add_back = _section_151_add_back(result) if combined < 0 else 0.0
+    st, lt = capital_loss_carryover(
+        short, long, -(loss or 0),
+        derived["line_11_agi"] - derived["line_14_total_deductions"] + add_back)
+    expected = {"short_term": st, "long_term": lt}
+    if (schedule.get("line_21_loss") == loss and isinstance(carry, dict)
+            and all(_maybe_num(carry.get(k)) == v and carry[k] == v for k, v in expected.items())
+            and line_16_holds):
+        return {}
+    return {"line_16_combined": combined, "line_21_loss": loss,
+            "loss_carryforward_to_next_year": expected}
 
 
 # The `form_8621_pfic` fields whose non-zero value MEANS §1291 moved a line this
@@ -1360,6 +1547,7 @@ def _check_in_scope(result: dict) -> None:
     unlooked-at.
     """
     if _pfic_is_in_play(result):
+        _check_schedule_d_parts(result)  # `_loss_update` asks it of every other return.
         raise OutOfScope(
             "the return carries a computed §1291 PFIC result. It moves amounts OUT "
             "of lines 3a and 3b after the broker reported them "
@@ -2759,16 +2947,19 @@ def write(workspace: Path, result: dict, derived: "dict[str, float]", *, califor
     business_changes = business_tax is not None and (business_tax != result.get("schedule_se") or
         business_tax["schedule_2_line_4_se_tax"] != (result.get("schedule_c") or {}).get("se_tax"))
     medicare_changes = schedule_c.medicare_differences(result, medicare)
+    loss_update = _loss_update(result, derived)
     rate_changes = schedule_d_differences(result, schedule_d_lines)
     if (not differences(result, derived) and not california_differences(result, california or {})
             and not gov_changes and not other_changes and not withholding_changes
             and not rental_changes and not payment_changes and not business_changes
-            and not medicare_changes and not rate_changes):
+            and not medicare_changes and not rate_changes and not loss_update):
         return False
     updated = {**result, "form_1040": {**result["form_1040"], **derived}}
     if rate_changes:
         updated["schedule_d"] = {**(result.get("schedule_d") or {}),
                                  **(schedule_d_lines or dict.fromkeys(SCHEDULE_D_LINES))}
+    if loss_update:
+        updated["schedule_d"] = {**updated["schedule_d"], **loss_update}
     if federal_2210 is not None:
         updated["form_2210"] = federal_2210
     if business_tax is not None:
@@ -2984,6 +3175,14 @@ def _main(argv: list) -> int:
         rate_lines = schedule_d_printed_lines(result, ledger, profile)
         rate_changes = schedule_d_differences(original_result, rate_lines)
         if args.check:
+            loss_update = _loss_update(original_result, derived)
+            if loss_update:
+                recorded = _section(original_result, "schedule_d")
+                stale = "; ".join(f"schedule_d.{key} reads {recorded.get(key)!r}, the worksheet gives {value!r}"
+                                  for key, value in loss_update.items() if recorded.get(key) != value)
+                raise Blocked(
+                    "Schedule D loss or carryover disagrees with the Capital Loss Carryover "
+                    f"Worksheet: {stale}. Run the builder without --check to write them.")
             if rate_changes:
                 print("BLOCKED: Schedule D lines 18 and 19 are derived from the 28% Rate Gain and "
                       "Unrecaptured Section 1250 Gain Worksheets and disagree: " + ", ".join(rate_changes),

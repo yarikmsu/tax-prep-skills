@@ -1554,13 +1554,30 @@ def test_no_term_note_without_a_carryforward():
     assert "not split by term" not in lh.render_markdown(report)
 
 
-@pytest.mark.parametrize("schedule_d, line_7", [({"line_16_combined": 0}, 0), (None, 0)])
+@pytest.mark.parametrize("schedule_d, line_7", [
+    ({"line_16_combined": 0}, 0), (None, 0),
+    # Blank nets over a sale: a PFIC return is one the builder does not check.
+    ({"part_i_short_term": {"line_1a_1099b_box_a": {"proceeds": 1000, "cost": 10000}}}, 0),
+    ({"part_ii_long_term": {"line_14_prior_year_carryover": -9000}}, 0)])
 def test_a_zero_combined_baseline_is_not_split_by_term(schedule_d, line_7):
     # ST +10,000 and LT -10,000 also net to zero, so the split stays unknown.
     report = _carryover_build(schedule_d, line_7)
     carryforward = report.effects["carryforward"]
     assert carryforward["added"] == {"short_term": None, "long_term": None, "total": 3250}
     assert "not split by term" in lh.render_markdown(report)
+
+
+@pytest.mark.parametrize("line_7, split", [(0, True), (-2000, False)])
+def test_the_blank_template_schedule_d_is_no_activity(line_7, split):
+    # The template ships blank nets, and the builder leaves them on a return
+    # with no sale. An amount on line 7 beside them came from somewhere else.
+    template = Path(lh.__file__).parents[1] / "templates" / "result_template.json"
+    report = _carryover_build(json.loads(template.read_text())["schedule_d"], line_7)
+    assert ("not split by term" not in lh.render_markdown(report)) is split
+    assert report.effects["carryforward"]["added"]["total"] == 3250 - line_7
+    if split:
+        added = report.effects["carryforward"]["added"]
+        assert added["short_term"] + added["long_term"] == added["total"] == 3250
 
 
 @pytest.mark.parametrize("part", ["part_i_short_term", "part_ii_long_term"])

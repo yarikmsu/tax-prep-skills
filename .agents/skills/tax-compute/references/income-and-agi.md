@@ -286,18 +286,39 @@ on Schedule D line 6 (record it in `schedule_d.part_i_short_term.line_6_prior_ye
 inside line 7's net) and `prior_year.capital_loss_carryforward_long_term` on
 line 14 (`schedule_d.part_ii_long_term.line_14_prior_year_carryover`, inside
 line 15's net). The profile fields are POSITIVE magnitudes; lines 6 and 14 take
-the carryover as a NEGATIVE number, so each enters its net as a subtraction. If only the LEGACY combined `prior_year.capital_loss_carryforward`
+the carryover as a NEGATIVE number, so each enters its net as a subtraction;
+the builder refuses a line that differs from its profile field.
+Inside the same nets, record an amount from another form (4684, 4797, 6252,
+6781, 8824) on `line_4_other_forms` or `line_11_1099b`, and a K-1's on
+`line_5_k1` or `line_12_not_reported`, or the builder cannot tell it from a
+dropped sale or carryover.
+On EVERY return record both nets, `line_7_net_short_term` and `line_15_net_long_term`,
+0 for a term with no sales and no carryover: the template ships them null, the
+builder refuses a gain or a loss with one missing, and null means not yet
+answered. If only the LEGACY combined `prior_year.capital_loss_carryforward`
 is non-zero and both split fields are zero, **STOP**: ask the user for the split
 from the prior return's Capital Loss Carryover Worksheet (lines 8 and 13), record
 it in answers.md as `- **[capital_loss_carryforward_split]** the answer` so the
 next run's required-answer check reads it, write the split fields, and never divide a combined
 figure by guess — short-term loss offsets ordinary income first, so a wrong split
-changes the tax. When line 16 is a net LOSS, cap the line 7 deduction at $3,000
-($1,500 MFS) and fill `schedule_d.loss_carryforward_to_next_year` (short_term /
-long_term split) in result.json using the Capital Loss Carryover Worksheet from
-the Schedule D instructions — the amount actually used can be LESS than $3,000
-when taxable income is low. `/tax-rollover` carries this explicit block into next
-year's split fields; leaving it zero silently loses the carryforward.
+changes the tax. For a net loss, enter the signed deduction from the covered
+year's Schedule D line 21 on Form 1040 line 7. The builder verifies the
+filing-status limit and writes `schedule_d.line_16_combined` (in every
+year), `schedule_d.line_21_loss` and `schedule_d.loss_carryforward_to_next_year`. The Capital Loss Carryover
+Worksheet uses taxable income before the line 15 floor, plus the senior
+deduction inside line 13b: it is a section 151 deduction, which IRC
+§1212(b)(2)(B) adds back, so the builder reads `schedule_1a.senior.allowed`
+and refuses a positive line 13b that the four `schedule_1a` parts do not add
+up to. Run the builder
+again after changing income or deductions so both carryovers reconcile.
+Where the builder refuses the return as out of scope, it writes none of the
+three fields. Fill them by hand: `schedule_d.line_16_combined` with line 7 plus
+line 15, in a gain year too; `schedule_d.line_21_loss` with the signed limited
+loss on Form 1040 line 7, null for a gain; and
+`schedule_d.loss_carryforward_to_next_year` from that worksheet's lines 8 and
+13. `/tax-rollover` carries the block into next year. A block of zeros says that
+nothing carries forward, and a zero line 16 beside a filled block reads as a
+contradiction.
 
 **Employer-stock basis adjustment — Form 8949 code B (J1):** Brokers report the
 1099-B cost basis for RSU/ESPP/NQSO shares EXCLUDING the compensation already in
@@ -513,8 +534,9 @@ qualified-dividend or LTCG path (that understates):
     `compute_pfic_1291` (ordinary current-year allocation + deferred-tax add-on) —
     it is NOT a Schedule D capital gain. So REMOVE (or zero) that lot's gain from
     Form 8949/Schedule D before finalizing line 7, or it is taxed twice (once as
-    capital gain, once via §1291). Keep the row for disclosure with a $0 gain /
-    code-adjustment if your software needs it, but the gain must not remain in the
+    capital gain, once via §1291). To keep the row for disclosure, enter the gain
+    as that row's NEGATIVE `adjustment`, so proceeds − cost + adjustment is 0: a
+    typed `gain` of 0 beside them is refused. The gain must not remain in the
     Schedule D total. (A LOSS disposition is the opposite — it STAYS on Schedule D;
     §1291 doesn't touch losses.)
 - `historical_top_rate` = `federal.historical_top_rate` (fetched); `underpayment_
