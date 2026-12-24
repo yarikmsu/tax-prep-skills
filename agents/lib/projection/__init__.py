@@ -47,6 +47,7 @@ from agents.lib.rollover import (  # noqa: E402
     _validate_year_arg,
     load_prior,
 )
+from agents.lib.tax_computations._shared import qbi_status_key  # noqa: E402
 from agents.lib.tax_computations.state.registry import (  # noqa: E402
     BY_CODE as _STATE_REGISTRY,
     STATE_SECTIONS,
@@ -1246,7 +1247,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
             qbi_base, 0.0, rate=fed.get("qbi_deduction_rate", 0.20),
             taxable_income_before_qbi=ti_before_qbi,
             net_capital_gain=net_capital_gain,
-            threshold=(fed.get("qbi_threshold") or {}).get(bin_key),
+            threshold=(fed.get("qbi_threshold") or {}).get(qbi_status_key(fs)),
             half_se_tax=se["deductible_half"],
         )
         qbi = qbi_res["total_deduction"]
@@ -1266,7 +1267,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
                 qbi_base, 0.0, rate=fed.get("qbi_deduction_rate", 0.20),
                 taxable_income_before_qbi=ti_before_qbi,
                 net_capital_gain=net_capital_gain,
-                threshold=(fed.get("qbi_threshold") or {}).get(bin_key),
+                threshold=(fed.get("qbi_threshold") or {}).get(qbi_status_key(fs)),
                 half_se_tax=se["deductible_half"])
             qbi = qbi_res["total_deduction"]
             qbi_over_threshold = bool(qbi_res.get("over_threshold"))

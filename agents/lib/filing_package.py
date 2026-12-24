@@ -408,6 +408,8 @@ def assembly_order(result: dict, *, tax_law: dict | None = None) -> list:
             section = result.get(key) or {}
             # The workpaper also records a simplified election, a deduction or
             # tax not claimed; only a Form 1116 year attaches the form.
+            if key == "form_8995_qbi" and section.get("form") == "8995-A":
+                title, seq = "Form 8995-A (QBI Deduction)", "55A"
             if key == "form_1116_ftc" and section.get("method") != "form_1116":
                 continue
             if key == "form_8863" and _qtp_worksheet_only(result, section):
@@ -831,6 +833,7 @@ _SOFTWARE_SECTIONS = {
     "50": "Federal credits / Education",
     "52": "Federal deductions and taxes / Health savings accounts",
     "55": "Federal deductions / Qualified business income",
+    "55A": "Federal deductions / Qualified business income",
     "71": "Federal taxes / Additional Medicare Tax",
     "73": "Federal credits / Marketplace health coverage",
     "175": "Federal disclosures / Foreign financial assets",

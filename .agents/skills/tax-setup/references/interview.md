@@ -1049,6 +1049,9 @@ federal credit is computed by the engine.
   answers.md; until resolved, store `{"verified": false}` for the affected
   jurisdiction. Never substitute an empty ledger for an unresolved balance.
 - QBI (qualified business income) loss carryforward?
+- With REIT dividends (Form 1099-DIV box 5; many index funds pay them): did
+  last year's Form 8995 line 17 (Form 8995-A line 40) carry a REIT/PTP loss? →
+  `prior_year.reit_ptp_loss_carryforward`, 0 for none
 - Unused foreign tax credit carryforward? Review the prior Schedule B and
   record each category and origin year in `prior_year.imported_ftc_baskets`.
   Keep the Form 1116 section when those balances are relevant to this return,

@@ -610,6 +610,7 @@ RULES[AMT_FIELD] = "Schedule 2 Part I = the Form 6251 AMT plus the Form 8962 exc
 RULES[federal_payments.LINE_26] = "the reviewed federal estimates and applied overpayment"
 RULES[federal_payments.LINE_38] = "the reviewed Form 2210 calculation or IRS assessment"
 RULES["line_8_schedule1_other"] = "Schedule 1 income including reviewed Schedule C line 31"
+RULES["line_13a_qbi_deduction"] = "Form 8995 or 8995-A allowable QBI deduction"
 RULES["line_10_adjustments"] = "remaining Schedule 1 adjustments plus the Schedule SE deduction"
 RULES["line_23_other_taxes"] = "remaining Schedule 2 Part II taxes plus Schedule SE tax"
 
@@ -1981,7 +1982,7 @@ def _business_1040_lines(workpaper: dict | None) -> dict[str, float]:
 
 
 def _build_with_payment_workpaper(result: dict, tax_law: dict, ledger, filing_status: str,
-                                  profile: "dict | None", *, business_tax=None) -> tuple[dict[str, float], dict | None]:
+                                  profile: "dict | None", *, business_tax=None, qbi_output=None) -> tuple[dict[str, float], dict | None]:
     """Every derived line of Form 1040 lines 1-38, from the components.
 
     Returns the field -> value map; it does not mutate `result`. The INJECTED
@@ -2046,7 +2047,22 @@ def _build_with_payment_workpaper(result: dict, tax_law: dict, ledger, filing_st
     # catches.
     _check_in_scope(result)
     workpaper = None
+    qbi = None
     for d in DERIVATIONS:
+        if d.field == "line_14_total_deductions":
+            from agents.lib.tax_computations.federal.business_deductions import qbi as derive_qbi, qbi_deduction_line
+            short, long = _schedule_d_nets(result)
+            gain = round(max(0, min(long, short + long)) + g("line_3a_qualified_dividends"), 2)
+            try:
+                qbi = derive_qbi(result, profile or {}, tax_law, ledger, business_tax,
+                                 working, filing_status, gain)
+            except ValueError as exc:
+                raise Blocked(f"Form 8995 unresolved: {exc}") from exc
+            if qbi is not None:
+                year = _section(result, "meta").get("tax_year") or (profile or {}).get("tax_year")
+                working["line_13a_qbi_deduction"] = round(qbi[qbi_deduction_line(qbi, year)], 2) if qbi else 0.0
+                if qbi_output is not None:
+                    qbi_output["workpaper"] = qbi
         working[d.field] = round(d.compute(g, ctx), 2)
         if d.field == "line_25d_total_withholding" and payments is not None and config is not None:
             try:
@@ -2061,6 +2077,8 @@ def _build_with_payment_workpaper(result: dict, tax_law: dict, ledger, filing_st
         - g("line_38_estimated_tax_penalty"),
         g("line_36_applied_to_next_year"))
     derived = {field: working[field] for field in DERIVED_ORDER} | business_lines
+    if qbi is not None:
+        derived["line_13a_qbi_deduction"] = working["line_13a_qbi_deduction"]
     if business_tax is not None:
         derived["line_8_schedule1_other"] = working["line_8_schedule1_other"]
     if workpaper is not None:
@@ -2921,7 +2939,7 @@ def california_differences(result: dict, derived: dict) -> list[str]:
 
 def write(workspace: Path, result: dict, derived: "dict[str, float]", *, california=None,
           government=None, other_income=None, other_withholding=None, rental=None, federal_2210=None,
-          business_tax=None, medicare=None, schedule_d_lines=None) -> bool:
+          business_tax=None, medicare=None, schedule_d_lines=None, qbi=None) -> bool:
     """Publish the derived lines. Returns whether anything was written.
 
     NOT WRITING AN UNCHANGED FILE IS THE CONTRACT, not an optimization: V8's
@@ -2956,12 +2974,15 @@ def write(workspace: Path, result: dict, derived: "dict[str, float]", *, califor
     medicare_changes = schedule_c.medicare_differences(result, medicare)
     loss_update = _loss_update(result, derived)
     rate_changes = schedule_d_differences(result, schedule_d_lines)
-    if (not differences(result, derived) and not california_differences(result, california or {})
+    qbi_changed = qbi is not None and (result.get("form_8995_qbi") or {}) != qbi
+    if (not qbi_changed and not differences(result, derived) and not california_differences(result, california or {})
             and not gov_changes and not other_changes and not withholding_changes
             and not rental_changes and not payment_changes and not business_changes
             and not medicare_changes and not rate_changes and not loss_update):
         return False
     updated = {**result, "form_1040": {**result["form_1040"], **derived}}
+    if qbi_changed:
+        updated["form_8995_qbi"] = qbi
     if rate_changes:
         updated["schedule_d"] = {**(result.get("schedule_d") or {}),
                                  **(schedule_d_lines or dict.fromkeys(SCHEDULE_D_LINES))}
@@ -3176,8 +3197,12 @@ def _main(argv: list) -> int:
             form = california.get("return_form", "540")
             print(f"Form {form} derived lines, Schedule P, FTB5805 and final settlement agree.")
             print(california[f"line_{123 if form == '540NR' else 113}_note"])
+        qbi_output: dict = {}
         derived, federal_2210 = _build_with_payment_workpaper(
-            result, tax_law, ledger, _filing_status(profile, result), profile, business_tax=business_tax)
+            result, tax_law, ledger, _filing_status(profile, result), profile, business_tax=business_tax, qbi_output=qbi_output)
+        qbi = qbi_output.get("workpaper")
+        if args.check and qbi is not None and (original_result.get("form_8995_qbi") or {}) != qbi:
+            raise Blocked("Form 8995 workpaper is missing or disagrees with verified inputs")
         changes = differences(original_result, derived)
         rate_lines = schedule_d_printed_lines(result, ledger, profile)
         rate_changes = schedule_d_differences(original_result, rate_lines)
@@ -3213,7 +3238,7 @@ def _main(argv: list) -> int:
         if write(workspace, original_result, derived, california=california, government=government,
                  other_income=other_income, other_withholding=other_withholding, rental=rental,
                  federal_2210=federal_2210, business_tax=business_tax, medicare=medicare,
-                 schedule_d_lines=rate_lines):
+                 schedule_d_lines=rate_lines, qbi=qbi):
             print(f"Rewrote {len(changes)} derived line(s) of Form 1040 "
                   f"lines 1-38:\n{_report(changes)}\n"
                   "Re-read result.json before using any figure below the "

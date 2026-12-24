@@ -5,6 +5,7 @@ import re
 
 from agents.lib import capabilities, tax_law_fetcher as cache
 from agents.lib.projection import _full_status_key, _section_computed
+from agents.lib.tax_computations._shared import qbi_status_key  # noqa: E402
 from agents.lib.tax_computations.state.registry import CA_FAMILY_CREDIT_LINES, STATE_SECTIONS, ca_section_key
 from agents.lib.yoy_diff import _section_present
 
@@ -204,7 +205,11 @@ def _federal_figures(result: dict, profile: dict, law: dict, year: int, status: 
         fields.update({"federal.social_security.wage_base", "federal.social_security.employee_rate",
                        "federal.se_tax.rate", "federal.se_tax.net_earnings_factor"})
     if business is not None or flags.get("has_k1_income") is True or _section_present(result, "form_8995_qbi"):
-        fields.add(f"federal.qbi_threshold.{two_status_key}")
+        fields.add(f"federal.qbi_threshold.{qbi_status_key(status)}")
+        if _section_present(result, "form_8995_qbi"):
+            fields.add("federal.qbi_deduction_rate")
+            if year >= 2026 and flags.get("qbi_active_trade") is True:
+                fields.update({"federal.qbi_minimum.amount", "federal.qbi_minimum.income_threshold"})
         phase_range = "mfj" if status == "mfj" else "other"
         optional = f"federal.qbi_phase_in_range.{phase_range}"
         if cache._get_path(law, optional) is not None:

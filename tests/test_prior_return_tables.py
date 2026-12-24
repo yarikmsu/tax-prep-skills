@@ -768,7 +768,7 @@ def test_the_amt_credit_blocks_only_where_ftb_3510_did_not_carry_it(workspace, m
         current = CurrentState({"meta": {"tax_year": 2026}}, {"filing_status": "MFJ"}, {})
         return {c.json_path: c.prior_value for c in compute_diff(prior, current, {"carryforwards"}, {})["carryforwards"]}
     with_3510 = rolled(drop=())
-    assert "ca_credit_carryovers" not in with_3510["prior_year.import_unresolved"]["questions"]
+    assert "ca_credit_carryovers" not in with_3510.get("prior_year.import_unresolved", {"questions": ()})["questions"]
     without = rolled(drop=(11,))
     assert "ca_credit_carryovers" in without["prior_year.import_unresolved"]["questions"]
 

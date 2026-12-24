@@ -183,7 +183,7 @@ _SPECIAL_RATE_GAIN_CATEGORIES = {
 }
 _INFORMATIONAL.update(CA_INVESTMENT_COMPONENTS, _SPECIAL_RATE_GAIN_CATEGORIES)
 _INFORMATIONAL.add(source_reconciliation.BOOK_GROSS)
-_INFORMATIONAL.update(HEALTH_BOXES, PLAN_BOXES, {W2_DEFERRAL})
+_INFORMATIONAL.update(HEALTH_BOXES, PLAN_BOXES, {W2_DEFERRAL, "qbi_dividends"})
 _INFORMATIONAL.update({"rrta_compensation", "rrta_tier1_tax_withheld"})
 
 # Informational categories that are POTENTIALLY taxable — never silently

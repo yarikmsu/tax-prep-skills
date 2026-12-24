@@ -9,7 +9,6 @@ from pathlib import Path
 
 from agents.lib import capabilities, parse_records, parse_utils
 from agents.lib.secure_fs import secure_path, write_secure
-from agents.lib.tax_computations import compute_qbi_deduction
 from agents.lib.tax_law_fetcher import create_empty_tax_law, create_state_template, save_tax_law, set_figure
 from evals.fixture import _document
 
@@ -353,26 +352,13 @@ def prepare_return(workspace: Path, records: list[dict]) -> None:
                                     "activity_id": "synthetic-trade", "line_31_net": net, "se_treatment": "regular"}]}
         result["schedule_1_other_income"] = {"remaining_income": 0, "remaining_income_confirmed": True,
                                              "schedule_c_excluded_from_remaining": True}
+        result["qbi_inputs"] = {"reviewed": True, "ordinary_trades_only": True,
+                                "trades": {"synthetic-trade": {"person": "primary", "qualified": True,
+                                                               "half_se_tax": 706.48}}}
         result["schedule_se"] = {"inputs": {"tax_year": YEAR,
             "by_owner": {"primary": {"confirmed": True, "ss_wages": wages, "other_net_profit": 0}},
             "remaining_adjustments": 0, "adjustments_exclude_se_deduction": True,
             "remaining_other_taxes": 0, "other_taxes_exclude_se_tax": True}}
-    write_json(workspace / "result.json", result)
-
-
-def _apply_qbi(workspace: Path, result: dict) -> None:
-    law = read_json(workspace / LAW)["federal"]
-    form = result["form_1040"]
-    qbi = compute_qbi_deduction(result["schedule_c"]["line_31_net"], 0, rate=law["qbi_deduction_rate"],
-                                taxable_income_before_qbi=form["line_15_taxable_income"],
-                                net_capital_gain=form["line_7_capital_gain"], threshold=law["qbi_threshold"][result["meta"]["filing_status"].lower()],
-                                se_health_insurance=result["schedule_se"].get("schedule_1_line_17_health", 0),
-                                se_retirement=result["schedule_se"].get("schedule_1_line_16_retirement", 0),
-                                half_se_tax=result["schedule_se"]["schedule_1_line_15_deductible_se_tax"], tax_year=YEAR)
-    assert not qbi["over_threshold"]
-    form["line_13a_qbi_deduction"] = qbi["total_deduction"]
-    result["form_8995_qbi"] = {"line_2_total_qbi": qbi["qbi_income"], "line_5_qbi_component": qbi["qbi_component"],
-                               "line_15_qbi_deduction": qbi["total_deduction"]}
     write_json(workspace / "result.json", result)
 
 
@@ -400,8 +386,6 @@ def compute(workspace: Path, *, unread_box_2: bool = False) -> None:
     run(workspace, "return_builder")
     result = read_json(workspace / "result.json")
     if "schedule_c" in result:
-        _apply_qbi(workspace, result)
-        run(workspace, "return_builder")
         record_business_overlap(workspace)
     record_deduction(workspace)
     validate(workspace)

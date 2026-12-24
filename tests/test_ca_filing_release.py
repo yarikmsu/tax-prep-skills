@@ -117,8 +117,6 @@ def test_joint_retirement_review_and_recovery(workspace, health):
         inputs["retirement"]["other_adjustments"] = 1200
     release.write_json(path, result)
     release.run(workspace, "return_builder")
-    release._apply_qbi(workspace, release.read_json(path))
-    release.run(workspace, "return_builder")
     release.record_business_overlap(workspace)
     release.record_deduction(workspace)
     release.validate(workspace)
@@ -129,6 +127,22 @@ def test_joint_retirement_review_and_recovery(workspace, health):
              "schedule_d", "schedule_se.by_owner.primary", "form_8995_qbi"]
     if health:
         forms.append("schedule_se.forms_7206.0")
+        for defect in ("missing", "line", "matching"):
+            changed = release.read_json(path)
+            if defect == "missing":
+                del changed["form_8995_qbi"]
+            else:
+                changed["form_1040"]["line_13a_qbi_deduction"] += 1000
+                if defect == "matching":
+                    changed["form_8995_qbi"]["line_15_qbi_deduction"] += 1000
+            release.write_json(path, changed)
+            release.record_deduction(workspace)
+            assert "8995" in release.run(workspace, "return_builder", "--check", expected=2)
+            _assert_refused(workspace, "return_builder")
+            release.run(workspace, "return_builder")
+            assert release.read_json(path)["form_8995_qbi"] == built["form_8995_qbi"]
+            release.record_deduction(workspace)
+            release.validate(workspace)
     _assert_ready(workspace, [*forms, "california_540"])
     _package(workspace, "--pdf", "--out", "retirement.pdf")
 

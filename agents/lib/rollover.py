@@ -74,6 +74,13 @@ FIELD_MAP: dict[str, dict] = {
         "target_path": "prior_year.qbi_loss_carryforward",
         "transform": "abs",
     },
+    "reit_ptp_loss_carryforward": {
+        "category": "carryforwards",
+        "source_path": "form_8995_qbi.line_17_reit_ptp_loss_carryforward",
+        "target_file": "taxpayer_profile.json",
+        "target_path": "prior_year.reit_ptp_loss_carryforward",
+        "transform": "abs",
+    },
     "unused_ftc_carryforward": {
         "category": "carryforwards",
         "source_path": "form_1116_ftc",
@@ -812,6 +819,18 @@ def _ca_source_path(result: dict, path: str) -> str:
     return path
 
 
+def _form_8995_path(result: dict, path: str) -> str:
+    """Form 8995's two carryforwards change line between years and on Form 8995-A;
+    the name after the number does not."""
+    section, _, key = path.partition(".")
+    block = result.get(section)
+    if section != "form_8995_qbi" or not isinstance(block, dict):
+        return path
+    name = key.split("_", 2)[2]
+    held = [other for other in block if other.endswith("_" + name)]
+    return f"{section}.{next((other for other in held if block[other]), held[0])}" if held else path
+
+
 def _diff_carryforwards(prior: PriorReturn, current: CurrentState) -> list[Change]:
     out: list[Change] = []
     for key, entry in FIELD_MAP.items():
@@ -829,7 +848,7 @@ def _diff_carryforwards(prior: PriorReturn, current: CurrentState) -> list[Chang
         if entry.get("transform") == "ftc_unused":
             out.extend(_ftc_changes(prior, current, entry))
             continue
-        source_path = _ca_source_path(prior.result, entry["source_path"])
+        source_path = _form_8995_path(prior.result, _ca_source_path(prior.result, entry["source_path"]))
         raw = _get_path(prior.result, source_path)
         if raw is None:
             if source_path != entry["source_path"]:

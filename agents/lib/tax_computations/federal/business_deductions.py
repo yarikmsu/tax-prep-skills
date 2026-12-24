@@ -1,6 +1,6 @@
 """Source-backed Schedule 1 deductions allocated to Schedule C activities."""
 
-from agents.lib.tax_computations._shared import _amount
+from agents.lib.tax_computations._shared import _amount, qbi_status_key
 
 W2_DEFERRAL = "w2_elective_deferrals"
 # IRC 404(a)(3) and 404(h)(1): 25% of pay, which for an owner is earnings less
@@ -305,3 +305,214 @@ def health(result, profile, ledger, settled):
             raise ValueError(f"Reconcile {name}.medical_expenses with the reviewed medical costs, without the premiums "
                              "Form 7206 deducts")
     return {"schedule_1_line_17_health": total, "health_by_trade": deductions, "forms_7206": forms}
+
+
+# The TY2025 forms, and the TY2026 drafts (Form 8995 of May 1, 2026 and Form
+# 8995-A of May 26, 2026), which add a minimum deduction and renumber after it.
+_QBI_YEARS = (2025, 2026)
+_QBI_LINES = {
+    ("8995", False): ("line_15_qbi_deduction", "line_16_qbi_loss_carryforward",
+                      "line_17_reit_ptp_loss_carryforward"),
+    ("8995", True): ("line_17_qbi_deduction", "line_18_qbi_loss_carryforward",
+                     "line_19_reit_ptp_loss_carryforward"),
+    ("8995-A", False): ("line_39_qbi_deduction", "schedule_c_line_6_qbi_loss_carryforward",
+                        "line_40_reit_ptp_loss_carryforward"),
+    ("8995-A", True): ("line_41_qbi_deduction", "schedule_c_line_6_qbi_loss_carryforward",
+                       "line_42_reit_ptp_loss_carryforward")}
+
+
+def qbi_deduction_line(section, year):
+    """The line of a recorded Form 8995 or 8995-A that goes to Form 1040."""
+    return _QBI_LINES["8995-A" if section.get("form") == "8995-A" else "8995", year >= 2026][0]
+
+
+def _reit_dividends(result, ledger):
+    total = 0.0
+    for record in ledger:
+        if record.skipped is not None:
+            continue
+        boxes = dict(record.key_boxes)
+        dividend = money(boxes.get("qbi_dividends", 0), "eligible REIT dividends")
+        if dividend > boxes.get("ordinary_dividends", 0):
+            raise ValueError("Reconcile REIT dividends to each Form 1099-DIV")
+        total += dividend
+    total = round(total, 2)
+    reported = (result.get("dividend_detail") or {}).get("total_sec_199a")
+    if reported is not None and money(reported, "Section 199A dividends") != total:
+        raise ValueError("Review eligible Section 199A dividends against the intake ledger")
+    return total
+
+
+def _separate_form(result, inputs, reason, year, limit):
+    """The filer's own worked form, where no rule here computes this return's."""
+    section = result.get("form_8995_qbi")
+    # The builder marks its own form with the year it computed.
+    if (inputs.get("separate_form_reviewed") is not True or not isinstance(section, dict)
+            or section.get("computed_tax_year") is not None):
+        raise ValueError(f"{reason}: work Form 8995 or 8995-A separately, record it in form_8995_qbi and confirm "
+                         "qbi_inputs.separate_form_reviewed")
+    line = qbi_deduction_line(section, year)
+    if money(section.get(line), f"the separate form's {line}") > limit + 1:
+        raise ValueError("The separate Form 8995 deduction is above its income limitation")
+    return section
+
+
+def _trade_incomes(activities, reviews, business):
+    """Each trade's profit less its own share of half the SE tax, plan and health premiums."""
+    if not isinstance(reviews, dict) or set(reviews) != {t["activity_id"] for t in activities}:
+        raise ValueError("Match every Form 8995 trade to Schedule C")
+    details = {}
+    allocated: dict[str, float] = {}
+    for trade in activities:
+        key, person = trade["activity_id"], trade["person"]
+        row = reviews[key]
+        if not isinstance(row, dict) or row.get("person") != person or row.get("qualified") is not True:
+            raise ValueError("Review each trade's QBI eligibility and ownership")
+        half = money(row.get("half_se_tax"), "trade SE allocation")
+        allocated[person] = round(allocated.get(person, 0) + half, 2)
+        health_amount = business.get("health_by_trade", {}).get(key, 0)
+        plan = business.get("retirement_by_trade", {}).get(key, 0)
+        details[key] = dict(person=person, profit=trade["line_31_net"], half_se_tax=half, retirement=plan,
+                            health=health_amount, net=round(trade["line_31_net"] - half - health_amount - plan, 2))
+    for person, half in allocated.items():
+        if half != business["by_owner"][person]["line_13_deductible_half"]:
+            raise ValueError("QBI allocations disagree with the owner's deductible SE tax")
+    return details
+
+
+def _outside_the_rules(result, flags, inputs, activities, business, year):
+    """Why this return's QBI is not only its Schedule C trades and REIT dividends, or None."""
+    from agents.lib.yoy_diff import _section_present
+
+    if year not in _QBI_YEARS:
+        return f"A year other than {_QBI_YEARS[0]} and {_QBI_YEARS[1]}"
+    if inputs.get("other_income_qualified") is not False and (
+            _section_present(result, "schedule_e_rentals") or flags.get("has_k1_income")):
+        return "A rental or a K-1, unless qbi_inputs.other_income_qualified is false"
+    if not activities:
+        return None
+    if flags.get("claims_foreign_earned_income_exclusion") or _section_present(result, "form_2555"):
+        return "Excluded foreign earned income"
+    other_counts = inputs.get("other_income_qualified") is not False
+    owners = {trade["person"] for trade in activities}
+    for person, owner in business["by_owner"].items():
+        # A spouse with no Schedule C can have a partnership whose income does not qualify.
+        if (owner["other_net_profit"] and (person in owners or other_counts)
+                or owner["approved_form_4361"] and person in owners):
+            return "Other self-employment income or a Form 4361 exemption"
+    reviews = inputs.get("trades")
+    if isinstance(reviews, dict) and any(isinstance(row, dict) and row.get("qualified") is False for row in reviews.values()):
+        return "A trade that is not a qualified business"
+    if inputs.get("ordinary_trades_only") is not True:
+        return "A trade that is not an ordinary Schedule C business"
+    if flags.get("has_qualified_tips"):
+        tips = (result.get("schedule_1a") or {}).get("se_tips_deducted")
+        if money(tips, "schedule_1a.se_tips_deducted, 0 for an employee's tips"):
+            return "Self-employed tips"
+    return None
+
+
+def qbi(result, profile, law, ledger, business, form, status, net_gain):
+    """Derive Form 8995, or Form 8995-A for one trade, from settled return inputs.
+
+    None where the return has no such form, and an empty form where the one
+    recorded is this function's own, for income since corrected away."""
+    from agents.lib.yoy_diff import _section_present
+
+    inputs = result.get("qbi_inputs")
+    inputs = inputs if isinstance(inputs, dict) else {}
+    flags, prior = profile.get("flags") or {}, profile.get("prior_year") or {}
+    recorded = result.get("form_8995_qbi") or {}
+    claimed = bool(form.get("line_13a_qbi_deduction")) or _section_present(result, "form_8995_qbi")
+    loss = money(prior.get("qbi_loss_carryforward", 0), "prior QBI loss")
+    reit = _reit_dividends(result, ledger)
+    if reit and prior.get("reit_ptp_loss_carryforward") is None:
+        raise ValueError("Record prior_year.reit_ptp_loss_carryforward, last year's Form 8995 loss of REIT and PTP "
+                         "income, 0 for none")
+    reit_loss = money(prior.get("reit_ptp_loss_carryforward") or 0, "prior REIT and PTP loss")
+    activities = result["schedule_c"]["activities"] if business else []
+    if inputs.get("no_qualified_business") is True:
+        if inputs.get("trades") or flags.get("qbi_active_trade"):
+            raise ValueError("Conflicting qualified business attestations")
+        activities = []
+    year = (result.get("meta") or {}).get("tax_year") or profile.get("tax_year")
+    reason = _outside_the_rules(result, flags, inputs, activities, business, year)
+    if not (activities or reit or loss or reit_loss):
+        if not claimed:
+            return None
+        if not reason:
+            if recorded.get("computed_tax_year") is not None:
+                return {}
+            raise ValueError("Form 8995 and line 13a need supported income or loss carryovers")
+    if inputs.get("reviewed") is not True:
+        raise ValueError("Review each trade and Form 8995 inputs")
+    if type(year) is not int or law.get("tax_year") != year:
+        raise ValueError("Form 8995 needs the covered year's law")
+    federal = law.get("federal") or {}
+    column = qbi_status_key(status)
+    threshold = money((federal.get("qbi_threshold") or {}).get(column), "QBI threshold")
+    rate = _amount(federal.get("qbi_deduction_rate"), "QBI deduction rate")
+    if not threshold or not 0 < rate <= 1:
+        raise ValueError("Check the covered-year QBI rate and threshold")
+    before = max(0.0, round(form["line_11_agi"] - sum(form.get(k, 0) or 0 for k in (
+        "line_12_standard_deduction", "line_13b_schedule_1a_deductions",
+        "line_13c_charitable_non_itemizer")), 2))
+    minimum = federal.get("qbi_minimum") or {}
+    active = year >= 2026 and flags.get("qbi_active_trade") is True
+    floor = money(minimum.get("amount"), "federal.qbi_minimum, the section 70105 minimum deduction") if active else 0.0
+    limit = max(rate * max(0.0, before - net_gain), floor)
+    if reason:
+        return _separate_form(result, inputs, reason, year, limit)
+    details = _trade_incomes(activities, inputs.get("trades"), business) if activities else {}
+    current = round(sum(t["net"] for t in details.values()), 2)
+    options = {}
+    if before > threshold and details:
+        row = next(iter(inputs["trades"].values()))
+        if len(details) > 1:
+            return _separate_form(result, inputs, "Several trades above the threshold", year, limit)
+        if type(row.get("is_sstb")) is not bool:
+            raise ValueError("Confirm SSTB status for Form 8995-A")
+        if row["is_sstb"] and (loss or current <= 0):
+            return _separate_form(result, inputs, "A loss with a specified service trade above the threshold", year, limit)
+        # With one trade, Schedule C (Form 8995-A) nets the prior loss before the wage limit.
+        if current > loss:
+            options = dict(w2_wages=money(row.get("w2_wages"), "trade W-2 wages"),
+                           ubia=money(row.get("ubia"), "trade UBIA"), is_sstb=row["is_sstb"],
+                           phase_in_range=(federal.get("qbi_phase_in_range") or {}).get("mfj" if column == "mfj" else "other"))
+    return _qbi_workpaper(year, details, (current, loss, reit, reit_loss), (before, net_gain, threshold, rate), status,
+                          options, minimum if active and details else None)
+
+
+def _qbi_workpaper(year, details, incomes, limits, status, options, minimum):
+    from agents.lib.tax_computations import compute_qbi_deduction
+
+    current, loss, reit, reit_loss = incomes
+    before, net_gain, threshold, rate = limits
+    net, net_reit = round(current - loss, 2), round(reit - reit_loss, 2)
+    computed = compute_qbi_deduction(net, max(0.0, net_reit), rate=rate, taxable_income_before_qbi=before,
+                                     net_capital_gain=net_gain, threshold=threshold, tax_year=year, filing_status=status,
+                                     qbi_minimum=minimum, active_qualified_trade=minimum is not None, **options)
+    if computed["over_threshold"] and options and not computed.get("form_8995a_applied"):
+        raise ValueError("Form 8995-A is not resolved")
+    if computed.get("qbi_minimum_note"):
+        raise ValueError("Fetch federal.qbi_minimum, the section 70105 minimum deduction")
+    form = "8995-A" if computed["over_threshold"] else "8995"
+    deduction, loss_line, reit_line = _QBI_LINES[form, year >= 2026]
+    capped = round(min(computed["qbi_component"] + computed["reit_component"], computed["income_cap"]), 2)
+    paper = {"form": form, "computed_tax_year": year, "trades": details}
+    if form == "8995":
+        paper |= {"line_2_total_qbi": current, "line_3_prior_loss": -loss,
+                  "line_5_qbi_component": computed["qbi_component"], "line_6_reit_dividends": reit,
+                  "line_7_prior_reit_ptp_loss": -reit_loss, "line_9_reit_component": computed["reit_component"],
+                  "line_11_before_qbi": before, "line_12_net_gain": net_gain, "line_14_limit": computed["income_cap"]}
+    else:
+        paper |= {"form_8995a": computed.get("form_8995a"), "line_27_qbi_component": computed["qbi_component"],
+                  "line_28_reit_dividends": reit, "line_29_prior_reit_ptp_loss": -reit_loss,
+                  "line_31_reit_component": computed["reit_component"], "line_33_before_qbi": before,
+                  "line_34_net_gain": net_gain, "line_36_limit": computed["income_cap"]}
+    if year >= 2026:
+        ordinary, least = (("line_15_before_minimum", "line_16_minimum_deduction") if form == "8995"
+                           else ("line_39_before_minimum", "line_40_minimum_deduction"))
+        paper |= {ordinary: capped, least: computed["qbi_minimum_amount"]}
+    return paper | {deduction: computed["total_deduction"], loss_line: computed["loss_carryforward"],
+                    reit_line: min(0.0, net_reit)}

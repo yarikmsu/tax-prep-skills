@@ -175,6 +175,8 @@ def test_the_misc_remainder_must_exclude_the_derived_schedule_c_net(tmp_path, co
     result['schedule_c'] = {**_schedule_c_lines(80000, gross=80000), 'activities': [
         {'activity_id': 'business-a', 'person': 'primary', 'line_31_net': 80000, 'se_treatment': 'approved_form_4361',
          'approval_confirmed': True, 'ministerial_services': True}]}
+    # This income-routing case assumes an independently reviewed nonqualified activity.
+    result["qbi_inputs"] = {"reviewed": True, "no_qualified_business": True}
     result['schedule_se'] = {'inputs': {'tax_year': 2025, 'remaining_adjustments': 0,
         'adjustments_exclude_se_deduction': True, 'remaining_other_taxes': 0,
         'other_taxes_exclude_se_tax': True,

@@ -237,6 +237,8 @@
     "charitable_carryforward_ledger": {"federal": null, "CA": null},
     "_comment_charitable": "Reviewed end-of-year vintage ledgers from prior worksheets, separate by jurisdiction. Each preserves origin year, category, evidence, expiry, used/lapsed/remaining amounts. An unresolved marker BLOCKS computation; never reconstruct vintages from aggregate totals. See docs/contributing/charitable-carryovers.md.",
     "qbi_loss_carryforward": 0,
+    "reit_ptp_loss_carryforward": null,
+    "_comment_reit_ptp_loss": "Last year's Form 8995 line 17 (Form 8995-A line 40), positive, 0 for none. Null reads as not asked, and a return with section 199A REIT dividends is refused until it is answered. Never add it to qbi_loss_carryforward.",
     "capital_loss_carryforward_short_term": 0,
     "capital_loss_carryforward_long_term": 0,
     "capital_loss_carryforward": 0,
