@@ -719,6 +719,10 @@ def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[lis
             "FBAR determination is PENDING: run /tax-fbar before filing "
             "(it files separately on the BSA system; nonfiling penalties "
             "start around $10K per violation).")
+    elif _section_data(result, "form_8938_fatca").get("accounts"):
+        filing_steps(
+            "The confirmed FBAR inventory is EMPTY, but Form 8938 lists foreign assets in this return. If any of them "
+            "is a financial account, run /tax-fbar again before filing: the FBAR and Schedule B Part III depend on it.")
     else:
         filing_steps(
             "No foreign-account signals in this return. If you DO have "

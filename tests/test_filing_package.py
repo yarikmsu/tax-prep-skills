@@ -549,6 +549,20 @@ def test_fbar_three_way_gating():
         assert shown in "\n".join(FP.attachment_checklist(r6))
 
 
+def test_an_empty_fbar_inventory_beside_form_8938_rows_is_no_all_clear():
+    """The two inventories disagree. Form 8938 also takes assets that are no
+    account, so this asks and does not hold the decision open."""
+    result = _fatca(required=True, accounts=[_asset(120000, 120000)])
+    result.update(fbar_fincen_114={"required": False, "computed_tax_year": 2025},
+                  interest_detail={"foreign_accounts_yes": False})
+    result["meta"]["tax_year"] = 2025
+    lines = "\n".join(FP.attachment_checklist(result))
+    assert "inventory is EMPTY" in lines and "No foreign-account signals" not in lines
+    result["form_8938_fatca"] = {"required": False, "accounts": []}
+    lines = "\n".join(FP.attachment_checklist(result))
+    assert "inventory is EMPTY" not in lines and "No foreign-account signals" in lines
+
+
 @pytest.mark.parametrize("fbar, yes, part_iii, shown", [
     # Schedule B line 7a asks for the account, whatever its value; a required
     # FBAR means there is one.

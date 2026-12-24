@@ -3335,6 +3335,7 @@ def test_ca_flat_schedule_requires_refresh(tmp_path):
     assert any("refresh California schedules" in field for field in report["null_fields"])
 
 
+
 _TREASURY = "https://fiscaldata.treasury.gov/datasets/treasury-reporting-rates-exchange/"
 _FBAR_PATH = "federal.fbar_year_end_rates.EUR"
 _FBAR_RATE = {"record_date": "2025-12-31", "units_per_usd": 2}
@@ -3501,6 +3502,29 @@ def test_fbar_says_when_no_return_holds_the_decision(tmp_path, capsys):
     assert tlf._fbar_main(tmp_path, 2025, convert=False) == 0
     out = capsys.readouterr()
     assert "Nothing marked" in out.out and "recorded in no return" in out.err
+
+
+def test_fbar_says_whether_a_refused_run_left_the_earlier_decision(tmp_path, capsys, monkeypatch):
+    import agents.lib.tax_law_fetcher as tlf
+    from agents.lib.secure_fs import write_secure
+    from agents.lib.workspace import WorkspaceBusy
+
+    earlier = {"meta": {"tax_year": 2025}, "fbar_fincen_114": {"required": False, "computed_tax_year": 2025}}
+    write_secure(tmp_path / "result.json", json.dumps(earlier))
+
+    def busy(*_):
+        raise WorkspaceBusy("another command, tie_out, holds this workspace")
+
+    monkeypatch.setattr(tlf, "hold_workspace", busy)
+    assert tlf._fbar_main(tmp_path, 2025) == 2
+    refused = capsys.readouterr().err
+    assert "tie_out, holds" in refused and "NOT marked pending" in refused
+    assert json.loads((tmp_path / "result.json").read_text()) == earlier
+    # Marked first, then refused for want of an inventory: the decision is open.
+    monkeypatch.setattr(tlf, "hold_workspace", lambda *_: None)
+    assert tlf._fbar_main(tmp_path, 2025) == 2
+    assert "NOT marked pending" not in capsys.readouterr().err
+    assert json.loads((tmp_path / "result.json").read_text())["fbar_fincen_114"]["required"] == "pending"
 
 
 def test_fbar_even_usd_only_requires_verified_threshold(tmp_path):

@@ -3210,6 +3210,7 @@ def _record_fbar(workspace: Path, year: int, required: "bool | None" = None, *, 
 def _fbar_main(workspace: Path, year: int, *, convert: bool = True) -> int:
     from agents.lib.secure_fs import secure_path
 
+    recorded = None
     try:
         hold_workspace(workspace, "tax_law_fetcher")
         recorded = _record_fbar(workspace, year)
@@ -3234,8 +3235,13 @@ def _fbar_main(workspace: Path, year: int, *, convert: bool = True) -> int:
         with atomic_write(folder / "fbar-values.json") as handle:
             json.dump(result, handle, allow_nan=False)
         _record_fbar(workspace, year, result["required"], accounts=bool(result["accounts"]))
-    except (ValueError, TypeError, OSError, AttributeError, OverflowError, WorkspaceError):
-        print("FBAR blocked. Check the inventory, workspace and dated Treasury rates.", file=sys.stderr)
+    except (ValueError, TypeError, OSError, AttributeError, OverflowError, WorkspaceError) as error:
+        cause = (redact(error) if isinstance(error, WorkspaceError)
+                 else "Check the inventory, workspace and dated Treasury rates.")
+        print(f"FBAR blocked. {cause}", file=sys.stderr)
+        if recorded is None:
+            print("The FBAR decision was NOT marked pending. One from an earlier run may still stand in result.json: "
+                  "do not rely on it.", file=sys.stderr)
         return 2
     print("FBAR workpaper written under summaries.")
     return 0

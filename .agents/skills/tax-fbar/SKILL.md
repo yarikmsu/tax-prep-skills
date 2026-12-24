@@ -230,7 +230,8 @@ The run writes the decision into `result.json` and secures it: `"pending"` in
 `interest_detail.foreign_accounts_yes` (Schedule B line 7a), true if the
 inventory holds any account, signature authority included. Never type these.
 On any failure stop: the earlier output is gone and the decision stays
-`"pending"`. On success read `summaries/fbar-values.json` locally. By position,
+`"pending"`, unless the message says it was NOT marked pending; then an earlier
+decision may still stand, so fix the cause and rerun before using it. On success read `summaries/fbar-values.json` locally. By position,
 `form_value_usd` is Form 114 item 15, each maximum rounded UP to a whole dollar,
 and `maximum_unknown` is item 15a, "amount unknown". `required` tests the
 unrounded `aggregate_usd`; it is true with any unknown maximum, because the
