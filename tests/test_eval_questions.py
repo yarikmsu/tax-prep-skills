@@ -88,7 +88,7 @@ def test_the_agent_only_reads_and_the_grader_has_no_tools(monkeypatch):
     assert [command[-1] for command, _ in calls] == ["small", "large"]
     # A read outside the copy asks for permission, and this mode refuses instead of asking.
     assert {command[command.index("--permission-mode") + 1] for command, _ in calls} == {"dontAsk"}
-    assert all("TAX_WORKSPACE" not in kwargs["env"] for _, kwargs in calls)
+    assert all("TAX_WORKSPACE" not in kwargs["env"] and kwargs["encoding"] == "utf-8" for _, kwargs in calls)
     question, grading = (command[2] for command, _ in calls)
     assert "Q?" in question and "step a" not in question and "rule" not in question
     assert "my answer" in grading and "1. step a\n2. step b" in grading

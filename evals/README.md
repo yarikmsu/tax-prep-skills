@@ -19,7 +19,7 @@ and the TY2026 refusal independently.
 
 ## Questions: a rule of a skill in a minute
 
-`run.py` below prepares a whole return and can take an hour. `ask.py` asks one
+`run.py` below prepares a whole return. `ask.py` asks one
 question that a user could type and checks the answer against expected steps.
 
 ```bash

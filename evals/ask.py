@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Ask an agent short questions and grade the answers against expected steps.
 
-`run.py` scores a whole return and takes up to an hour. This asks one question a
-user could type, so a rule that a skill states can be checked in a minute, before
-and after an edit of that skill:
+`run.py` scores a whole return. This asks one question a user could type, so a
+rule that a skill states can be checked in a minute, before and after an edit of
+that skill:
 
     sh agents/lib/run.sh -m evals.ask --case wash_sale_in_ira --rev main
     sh agents/lib/run.sh -m evals.ask --case wash_sale_in_ira
@@ -102,7 +102,7 @@ def copy_of(rev: str, folder: Path) -> None:
     done = subprocess.run(["git", "-C", str(REPO), "archive", rev], capture_output=True)
     if done.returncode:
         raise AskError(f"cannot read revision {rev!r}")
-    with tarfile.open(fileobj=io.BytesIO(done.stdout)) as archive:
+    with tarfile.TarFile(fileobj=io.BytesIO(done.stdout)) as archive:
         archive.extractall(folder, filter="data")
     for name in HIDDEN:
         if (folder / name).is_dir():
@@ -119,7 +119,7 @@ def call(prompt: str, folder: Path, tools: str, model: str | None) -> tuple[str,
         command += ["--model", model]
     env = {key: value for key, value in os.environ.items() if key not in DROPPED}
     try:
-        done = subprocess.run(command, cwd=folder, env=env, stdin=subprocess.DEVNULL, text=True,
+        done = subprocess.run(command, cwd=folder, env=env, stdin=subprocess.DEVNULL, encoding="utf-8",
                               capture_output=True, timeout=TIMEOUT_SECONDS)
         reply = json.loads(done.stdout)
     except (OSError, subprocess.TimeoutExpired, ValueError) as e:
