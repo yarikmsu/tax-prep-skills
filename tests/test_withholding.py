@@ -61,6 +61,30 @@ def test_build_inputs_projects_at_current_pace():
     assert inp.pay_frequency == "biweekly"
 
 
+@pytest.mark.parametrize("in_ytd,ytd,expected", [
+    # Half the year at 10,000 is 20,000 for the year. The bonus adds its own 4,400 once.
+    (0, 10000, 24400), (20000, 14400, 24400), (10000, 12200, 24400)])
+def test_a_bonus_is_counted_once_and_never_scaled(in_ytd, ytd, expected):
+    as_of, amounts = datetime.date(2026, 7, 2), {"federal_withholding": ytd, "state_withholding": ytd}
+    assert proj.elapsed_fraction(as_of) == pytest.approx(0.5, abs=0.002)
+    inputs = {"ytd": amounts, "forecast_overrides": {
+        "year_end_bonus": 15000, "rsu_vesting": 5000, "extra_pay_in_ytd": in_ytd,
+        "extra_pay_federal_withholding": 4400, "extra_pay_state_withholding": 4400}}
+    federal = wh.build_inputs(inputs, as_of, "biweekly")
+    state = wh._state_payments(wh._STATE_TRUE_UP_SPECS["CA"], inputs, as_of)
+    assert federal.projected_full_year_withholding == pytest.approx(expected, abs=60)
+    assert state.projected_withholding == federal.projected_full_year_withholding
+    # The projection answers the same question with the same figure.
+    annual = proj.annualize({**amounts, "wages": 90000}, as_of, "biweekly", inputs["forecast_overrides"], {}, {})
+    assert (annual.federal_withholding, annual.state_withholding) == (
+        federal.projected_full_year_withholding, state.projected_withholding)
+    del inputs["forecast_overrides"]["extra_pay_state_withholding"]
+    for build in (lambda: wh.build_inputs(inputs, as_of, "biweekly"),
+                  lambda: wh._state_payments(wh._STATE_TRUE_UP_SPECS["CA"], inputs, as_of)):
+        with pytest.raises(proj.ProjectionError, match="extra_pay_state_withholding"):
+            build()
+
+
 def test_build_inputs_missing_blocks_default_zero():
     as_of = datetime.date(2026, 6, 30)
     inp = wh.build_inputs({"pay_frequency": "monthly"}, as_of, "monthly")

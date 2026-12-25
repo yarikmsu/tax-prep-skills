@@ -74,6 +74,7 @@ from agents.lib.projection import (  # noqa: E402
     compute_w4_4c,
     resolve_as_of,
     elapsed_fraction,
+    full_year_withholding,
     load_prior_baseline,
     paychecks_available_for_year,
     paychecks_remaining,
@@ -338,7 +339,7 @@ def build_inputs(proj_inputs: dict, as_of: datetime.date,
     # `shortfall + estimates`, so that drift reaches the voucher column too.
     estimates_paid = round(
         _nonneg_num(est.get("federal"), "estimated_payments_made.federal"), 2)
-    proj_wh = round(ytd_wh / frac, 2)
+    proj_wh, _ = full_year_withholding(ytd, proj_inputs.get("forecast_overrides") or {}, frac)
     projected_paid = round(proj_wh + estimates_paid, 2)
     return WithholdingInputs(
         ytd_withholding=round(ytd_wh, 2),
@@ -509,7 +510,7 @@ def _state_payments(spec: StateTrueUpSpec, inputs: dict, as_of: datetime.date):
     # NC preserves its existing raw input until the combined paid figure.
     if spec.round_estimates:
         paid_estimates = round(paid_estimates, 2)
-    projected_wh = round(ytd_wh / frac, 2)
+    _, projected_wh = full_year_withholding(ytd, inputs.get("forecast_overrides") or {}, frac)
     return _StatePayments(round(ytd_wh, 2), projected_wh, paid_estimates,
                           round(projected_wh + paid_estimates, 2))
 
@@ -968,7 +969,8 @@ def render_markdown(r: TrueUpReport) -> str:
     lines.append(f"- Pay frequency: {r.pay_frequency} "
                  f"({i.paychecks_remaining} paychecks remaining)")
     lines.append("- Projected full-year withholding assumes the rest of the year "
-                 "continues at the YTD withholding rate.")
+                 "continues at the YTD withholding rate. The tax withheld from a bonus or "
+                 "vested stock in `forecast_overrides` is counted once.")
     # Shared with projection.render_markdown — see `_prior_baseline_lines` for
     # why "none" is not "no archive" and what the CA gate is doing. Only the
     # attribute path to the CA harbor differs between the two reports.

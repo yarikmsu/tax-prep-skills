@@ -1104,6 +1104,39 @@ def _extra_pay_answers(overrides: dict, extra_pay: float) -> "tuple[float, float
     return amounts[0], amounts[1], amounts[2]
 
 
+def _steady_year(ytd: dict, key: str, frac: float, paid: float = 0.0) -> float:
+    """The full year of a YTD figure at its own rate, without `paid`, the part of
+    it that a past bonus or vest left there and the caller adds back whole.
+
+    _nonneg_num: every YTD figure this annualizes — wages, the three withholding
+    fields, ss_wages — is a quantity that cannot be negative. A sign typo in
+    withholding is the costly one: it makes `required - (negative + estimates)`
+    larger, inflating the voucher schedule and the 4(c) figure, which is the
+    OVER-stating direction AGENTS.md makes a hard error. Capital gains are signed
+    and are read with `_num`, not through here."""
+    steady = _nonneg_num(ytd.get(key), f"ytd.{key}") - paid
+    if round(steady, 2) < 0:
+        raise ProjectionError(f"ytd.{key} is less than the part of the bonus and vested stock that "
+                              "forecast_overrides.extra_pay_in_ytd says it holds. Check both.")
+    return round(steady / frac, 2)
+
+
+def _extra_pay(overrides: dict) -> float:
+    return (_num(overrides.get("year_end_bonus"), "year_end_bonus")
+            + _num(overrides.get("rsu_vesting"), "rsu_vesting"))
+
+
+def full_year_withholding(ytd: dict, overrides: dict, frac: float) -> "tuple[float, float]":
+    """Federal and state income tax withheld over the whole year. The paycheck part
+    goes on at its rate; a bonus or vested stock counts once, with its own tax."""
+    extra_pay = _extra_pay(overrides)
+    *withheld, already_paid = _extra_pay_answers(overrides, extra_pay)
+    paid_share = already_paid / extra_pay if already_paid else 0.0
+    federal, state = (round(_steady_year(ytd, key, frac, extra * paid_share) + extra, 2)
+                      for key, extra in zip(("federal_withholding", "state_withholding"), withheld))
+    return federal, state
+
+
 def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
               overrides: dict, recurring: dict, estimates: dict) -> ProjectedInputs:
     frac = elapsed_fraction(as_of)
@@ -1114,30 +1147,17 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
     recurring = recurring or {}
     estimates = estimates or {}
 
-    extra_pay = (_num(overrides.get("year_end_bonus"), "year_end_bonus")
-                 + _num(overrides.get("rsu_vesting"), "rsu_vesting"))
-    extra_federal, extra_state, already_paid = _extra_pay_answers(overrides, extra_pay)
-    paid_share = already_paid / extra_pay if already_paid else 0.0
+    extra_pay = _extra_pay(overrides)
+    extra_federal, _, already_paid = _extra_pay_answers(overrides, extra_pay)
 
     def ann(key, paid=0.0):
-        # _nonneg_num: every YTD figure this annualizes — wages, the three
-        # withholding fields, ss_wages — is a quantity that cannot be
-        # negative. A sign typo in withholding is the costly one: it makes
-        # `required - (negative + estimates)` larger, inflating the voucher
-        # schedule and the 4(c) figure, which is the OVER-stating direction
-        # AGENTS.md makes a hard error. Capital gains are signed and are read
-        # with `_num` below, not through here.
-        # `paid` is a past bonus or vest: it comes back whole below, never scaled.
-        steady = _nonneg_num(ytd.get(key), f"ytd.{key}") - paid
-        if round(steady, 2) < 0:
-            raise ProjectionError(f"ytd.{key} is less than the part of the bonus and vested stock that "
-                                  "forecast_overrides.extra_pay_in_ytd says it holds. Check both.")
-        return round(steady / frac, 2)
+        return _steady_year(ytd, key, frac, paid)
 
     wages = round(ann("wages", already_paid) + extra_pay, 2)
     ytd_medicare = _nonneg_num(ytd.get("medicare_wages"), "ytd.medicare_wages")
     medicare_wages = round(max(0.0, ytd_medicare - already_paid) / frac + extra_pay, 2) if ytd_medicare else wages
 
+    withheld_federal, withheld_state = full_year_withholding(ytd, overrides, frac)
     cg_legacy = _num(overrides.get("capital_gains"), "capital_gains")
     cg_short = _num(overrides.get("capital_gains_short"), "capital_gains_short")
     cg_long = _num(overrides.get("capital_gains_long"), "capital_gains_long")
@@ -1181,8 +1201,8 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
 
     return ProjectedInputs(
         wages=wages,
-        federal_withholding=round(ann("federal_withholding", extra_federal * paid_share) + extra_federal, 2),
-        state_withholding=round(ann("state_withholding", extra_state * paid_share) + extra_state, 2),
+        federal_withholding=withheld_federal,
+        state_withholding=withheld_state,
         medicare_wages=medicare_wages,
         medicare_withheld=ann("medicare_withheld"),
         # A job that pays no Social Security tax pays none on its bonus either.
