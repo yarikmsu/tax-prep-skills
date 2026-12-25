@@ -16,6 +16,8 @@ FEDERAL = ("income_tax", "self_employment_tax", "additional_medicare_tax")
 ACME = {"employment_income": 146000}
 KIM = {"age": 61, **ACME, "self_employment_income": 50000}
 SAM = {"age": 52, **ACME, "self_employment_income": 50000}
+HOUSE = {"real_estate_taxes": 10700, "home_mortgage_interest": 21000}
+HOUSE_DEBT = {"state_and_local_sales_or_income_tax": 14965, "first_home_mortgage_balance": 480000, "first_home_mortgage_origination_year": 2021}
 ALEX, ROBIN = {"age": 41}, {"age": 39}
 
 # Whole returns: the people, and what belongs to the return. The $1,500 of an employer's HSA money is pay in California only.
@@ -45,6 +47,9 @@ PLANS: "dict[str, tuple[tuple[list[dict], dict], tuple[list[dict], dict]]]" = {
     "consultant": (([KIM], {}), ([KIM | {"self_employed_pension_contributions": 11250 + 9388, "charitable_cash_donations": 1000}], {})),
     "planner": (([SAM | {"self_employed_pension_contributions": 8000}], {}),
                 ([SAM | {"self_employed_pension_contributions": 8000 + 8500 + 8000 + 7388}], {})),
+    "itemizers": (([{"age": 42, **ACME, **HOUSE}, {"age": 41, "employment_income": 98550, "traditional_401k_contributions": 3650}], HOUSE_DEBT),
+                  ([{"age": 42, **ACME, **HOUSE, "real_estate_taxes": 10700 + 5400, "charitable_cash_donations": 3000},
+                    {"age": 41, "employment_income": 98550, "traditional_401k_contributions": 3650 + 3000}], HOUSE_DEBT)),
     "converter": (([{"age": 52, "employment_income": 47450}], {}),
                   ([{"age": 52, "employment_income": 47450, "long_term_capital_gains": -5000, "taxable_ira_distributions": 22050}], {})),
 }
