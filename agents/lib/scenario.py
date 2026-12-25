@@ -92,8 +92,8 @@ SCENARIO_INCOME_VERSION = 3
 
 YEAR_END_SCHEMA = "tax-year-end/v1"
 MOVE_KEYS = {"name", "changes", "by", "cash", "later", "missing", "state_follows", "sep_confirmed"}
-SEP_QUESTION = ("confirm the SEP-IRA: the amount is for the whole year, with what is already paid; no solo 401(k) or other plan of the "
-                 "business shares its limit; one person owns the whole profit; the business has no employees")
+SEP_QUESTION = ("confirm the SEP-IRA: nothing is paid yet for this year into a SEP-IRA, a solo 401(k) or another plan of the business, "
+                "which would share its limit; one person owns the whole profit; the business has no employees")
 
 
 @dataclass(frozen=True)
@@ -972,10 +972,8 @@ def _ny_pension(result: dict) -> bool:
                 or excluded.get("pension_annuity") or excluded.get("government_pensions"))
 
 
-def _earned(inputs: dict, change: float, ss_wage_base: "float | None") -> float:
-    """The owner's profit after `change`, less its part of half the self-employment tax."""
-    held = inputs["held"]
-    profit = round(inputs["self_employment_net"] + change, 2)
+def _earned(held: dict, profit: float, ss_wage_base: "float | None") -> float:
+    """The owner's profit, less its part of half the self-employment tax."""
     if profit <= 0:
         return 0.0
     half = _scenario_se(held, profit, 0.0, ss_wage_base)["deductible_half"]
@@ -989,16 +987,18 @@ def _require_room_in_the_profit(result: dict, inputs: dict, deltas: dict, ss_wag
 
     The deductions for the owner's health insurance (Form 7206) and plan stop at the profit. Held above
     that limit, they would show a saving that the return does not give."""
-    change, paid = deltas.get("self_employment_net", 0.0), -deltas.get("sep_ira", 0.0)
-    if (change >= 0 and paid <= 0) or len(inputs["held"].get("se_owners") or []) != 1:
+    held, paid = inputs["held"], -deltas.get("sep_ira", 0.0)
+    profit = round(inputs["self_employment_net"] + deltas.get("self_employment_net", 0.0), 2)
+    # From the return's own profit: a stacked change counts with the ones before it.
+    if len(held.get("se_owners") or []) != 1 or (profit >= held["se_net"] and paid <= 0):
         return
     sheet = result.get("schedule_se") or {}
-    after = _earned(inputs, change, ss_wage_base)
+    after = _earned(held, profit, ss_wage_base)
     if _known_non_negative(sheet.get("schedule_1_line_17_health")):
         forms = sheet.get("forms_7206") or []
         room = min((_num(form.get("line_13_limit"), "Form 7206 line 13") - _num(form.get("line_14_deduction"), "Form 7206 line 14")
                     for form in forms), default=0.0)
-        if _earned(inputs, 0.0, ss_wage_base) - after + paid > room + .01:
+        if _earned(held, held["se_net"], ss_wage_base) - after + paid > room + .01:
             raise ScenarioError("This change lowers the deduction for the owner's health insurance, which cannot pass the profit "
                                 "(Form 7206), so the real saving is smaller. Price it with /tax-compute on a copy of the return.")
     if (_known_non_negative(sheet.get("schedule_1_line_16_retirement")) or 0.0) > after * EMPLOYER_SHARE + 1:
@@ -1030,7 +1030,7 @@ def _with_a_sep(result: dict, inputs: dict, deltas: dict, tax_law: dict, ss_wage
     if not yearly:
         raise ScenarioError("A SEP-IRA needs the fetched yearly limit, `federal.retirement_401k.total_annual_limit`. "
                             "Run /tax-setup to fetch it.")
-    earned = _earned(inputs, deltas.get("self_employment_net", 0.0), ss_wage_base)
+    earned = _earned(held, round(inputs["self_employment_net"] + deltas.get("self_employment_net", 0.0), 2), ss_wage_base)
     most = min(yearly, math.floor(earned * EMPLOYER_SHARE * 100) / 100)
     if paid > most + .005:
         raise ScenarioError(f"A SEP-IRA can take at most {_money(math.floor(most))} at this profit: 20% of the net profit less "

@@ -139,7 +139,7 @@ def test_a_sep_is_not_ready_before_the_owner_confirms_its_limit(answer):
     """A projection holds the household's profit as one owner's, and no plan money that is already paid."""
     row = _page({**SEP, "sep_confirmed": answer})["moves"][0]
     assert row["federal"] == -800 and not row["ready"]
-    assert all(word in str(row["missing"]) for word in ("whole year", "already paid", "one person", "employees"))
+    assert all(word in str(row["missing"]) for word in ("nothing is paid yet", "solo 401(k)", "one person", "employees"))
     assert _page(SEP)["moves"][0]["missing"] == []
     with pytest.raises(scenario.ScenarioError, match="sep_confirmed"):
         _page({**COST, "sep_confirmed": True})
@@ -164,6 +164,17 @@ def test_a_move_that_shrinks_the_deduction_for_health_premiums_is_refused(change
         _price(changes, no_form)
     assert _price({"wages": -1000}, no_form).diff.delta_agi == -1000
     assert _price({"self_employment_net": 1000}, no_form).diff.delta_agi > 0
+
+
+def test_stacked_costs_are_measured_from_the_return():
+    """Two costs of 4,000 lower the limit of Form 7206 by about 7,435 together, and more profit first gives room back."""
+    start = _with_premiums(3000, 8000)
+    first = scenario._report_to_dict(_price({"self_employment_net": -4000}, start))
+    with pytest.raises(scenario.ScenarioError, match="health insurance"):
+        _price({"self_employment_net": -4000}, start, base=first)
+    full = _with_premiums(3000, 3000)
+    more = scenario._report_to_dict(_price({"self_employment_net": 5000}, full))
+    assert _price({"self_employment_net": -3000}, full, base=more).diff.delta_total_tax < 0
 
 
 def test_a_cost_cannot_leave_a_plan_deduction_above_its_limit():
