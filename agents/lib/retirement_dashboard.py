@@ -51,7 +51,7 @@ from agents.lib.rollover import (  # noqa: E402
     RolloverError,
     _validate_year_arg,
 )
-from agents.lib.capabilities import _USPS_STATES  # noqa: E402
+from agents.lib.capabilities import CapabilityError, _USPS_STATES, age_at_year_end  # noqa: E402
 from agents.lib.irs_dates import next_business_day  # noqa: E402
 from agents.lib.tax_computations._shared import (  # noqa: E402
     _normalize_filing_status,
@@ -953,11 +953,25 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
             f"got {type(address).__name__}"
         )
 
-    age_50 = _strict_bool(flags, "age_50_plus_primary", label="flags")
-    age_55 = _strict_bool(flags, "age_55_plus_primary", label="flags")
-    age_55_spouse = _strict_bool(flags, "age_55_plus_spouse", label="flags")
-    age_60_63 = _strict_bool(flags, "age_60_63_primary", label="flags")
-    age_60_63_spouse = _strict_bool(flags, "age_60_63_spouse", label="flags")
+    def age_answer(name: str, who: str, youngest: int, oldest: int = 200) -> bool:
+        """The birth date decides where the profile has one: the template's `false` can mean that nobody asked."""
+        answer = _strict_bool(flags, f"{name}_{who}", label="flags")
+        year = tax_year if tax_year is not None else profile_year
+        try:
+            age = None if year is None else age_at_year_end(profile, who, year)
+        except CapabilityError as e:
+            raise RetirementError(str(e)) from None
+        if age is None:
+            return answer
+        if answer and not youngest <= age <= oldest:
+            raise RetirementError(f"flags.{name}_{who} is true, but {who}.dob gives another age at the end of {year}. Correct one of them.")
+        return youngest <= age <= oldest
+
+    age_50 = age_answer("age_50_plus", "primary", 50)
+    age_55 = age_answer("age_55_plus", "primary", 55)
+    age_55_spouse = age_answer("age_55_plus", "spouse", 55)
+    age_60_63 = age_answer("age_60_63", "primary", 60, 63)
+    age_60_63_spouse = age_answer("age_60_63", "spouse", 60, 63)
     # Age windows are NESTED: 60-63 ⊂ 55+ ⊂ 50+. A taxpayer who sets only
     # the narrowest applicable flag (e.g. age_60_63_primary, leaving the
     # broader flags at the template's False default) is STILL entitled to

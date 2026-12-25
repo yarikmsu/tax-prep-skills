@@ -25,6 +25,7 @@ ERROR: a typo must not silently unblock nothing (same orphan-guard rationale as
 ptet's rate-override validation).
 """
 
+import datetime
 import json
 import math
 import sys
@@ -774,7 +775,44 @@ _COMMUNITY_PROPERTY_STATES = frozenset(
 _COMMUNITY_PROPERTY_RULE_ID = "community_property_mfs"
 _NY_HOUSEHOLD_RULE_ID = "ny_city_or_yonkers_household_unmodeled"
 # Derived findings a user may acknowledge, beside the registry's rule ids.
-_DERIVED_ACKNOWLEDGEABLE = frozenset({_NY_HOUSEHOLD_RULE_ID})
+_AGE_65_RULE_ID = "age_65_answer_differs"
+_DERIVED_ACKNOWLEDGEABLE = frozenset({_NY_HOUSEHOLD_RULE_ID, _AGE_65_RULE_ID})
+
+
+def _birth_date(profile: dict, who: str, year: int) -> "datetime.date | None":
+    """The recorded birth date of `primary` or `spouse`, or None where there is none. The message never repeats it."""
+    written = (profile.get(who) or {}).get("dob")
+    if written in (None, ""):
+        return None
+    try:
+        born = datetime.date.fromisoformat(written)
+    except (TypeError, ValueError):
+        born = None
+    if born is None or not 0 <= year - born.year <= 130:
+        raise CapabilityError(f"{who}.dob in taxpayer_profile.json must be a real birth date, written YYYY-MM-DD")
+    return born
+
+
+def age_at_year_end(profile: dict, who: str, year: int) -> "int | None":
+    """The age on December 31, from the birth date."""
+    born = _birth_date(profile, who, year)
+    return None if born is None else year - born.year
+
+
+def is_65_by_year_end(profile: dict, who: str, year: int) -> "bool | None":
+    """65 for the larger standard deduction: the law counts it from the day before the birthday, so January 1 counts too."""
+    born = _birth_date(profile, who, year)
+    return None if born is None else born <= datetime.date(year - 64, 1, 1)
+
+
+def _age_65_differs(profile: dict, flags: dict) -> "list[str]":
+    """Each `age_65_plus_*` answer that the birth date contradicts. The template says false, so false can mean "never asked"."""
+    year = profile.get("tax_year")
+    if not isinstance(year, int) or isinstance(year, bool):
+        return []
+    joint = str(profile.get("filing_status") or "").strip().upper() == "MFJ"
+    return [f"flags.age_65_plus_{who}" for who in ("primary", "spouse")[:2 if joint else 1]
+            if is_65_by_year_end(profile, who, year) not in (None, _flag_value(flags, f"age_65_plus_{who}"))]
 
 
 def _ny_household_unmodeled(profile: dict) -> "list[str]":
@@ -1496,6 +1534,17 @@ def evaluate(profile: dict, extra_acknowledged: "set[str] | None" = None) -> Cap
             "a whole year or a second resident spouse OVER-states the tax, and "
             "dropping the flag drops it.",
             _NY_HOUSEHOLD_RULE_ID in acknowledged_ids))
+
+    differs = _age_65_differs(profile, flags)
+    if differs:
+        _place(Finding(
+            _AGE_65_RULE_ID, UNSUPPORTED,
+            "The age-65 answer and the birth date differ",
+            "Form 1040 line 12 / Schedule 1-A senior deduction",
+            f"Correct {' and '.join(differs)}, or the birth date. Age 65 adds to the standard deduction, and it can bring the "
+            "senior deduction and a state credit. Acknowledge this only for a person who died before reaching 65, and "
+            "record that in answers.md.",
+            _AGE_65_RULE_ID in acknowledged_ids))
 
     # Form 8958 community-property income splitting applies to EVERY MFS
     # filer domiciled in a community-property state — not just marriage-year

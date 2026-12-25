@@ -30,6 +30,8 @@ a rule keyed on a flag nothing sets is dead code, and a test enforces it.
 - Filing status: Single, Married Filing Jointly (MFJ), Married Filing Separately (MFS), Head of Household (HoH), Qualifying Surviving Spouse (QSS)
 - Primary taxpayer: full legal name, SSN (last 4 for display), date of birth, occupation
 - If MFJ/MFS: Spouse name, SSN (last 4), DOB, occupation
+- Write each date of birth as `YYYY-MM-DD` in `primary.dob` / `spouse.dob`. It decides the
+  catch-up limits, and `/tax-compute` stops when the age-65 answer differs from it.
 - **If HoH selected — run the qualifying tests (H2) and record each answer in
   `answers.md` as the substantiation trail** (HoH is among the most-audited
   statuses; the IRS asks exactly these):
@@ -943,6 +945,8 @@ federal credit is computed by the engine.
 - For **each individual**, collect prior Form 8606 basis into `prior_year.ira_basis_by_taxpayer` (`primary` / `spouse`), current nondeductible contributions, following-year contribution subset, complete Dec 31 traditional/SEP/SIMPLE accounts and outstanding IRA-to-IRA rollovers. Confirm the 1099-R recipient and each account owner; never pool spouses' balances. Resolve any legacy joint scalar by confirming `ira_basis_owner` and migrate it; `ira_basis_unresolved` blocks until reviewed. Confirm regular worksheet scope and record answers in `answers.md`; inherited/Roth-distribution/special worksheets remain manual. Follow [individual IRA basis](../../../../docs/contributing/individual-ira-basis.md).
 - Backdoor Roth? (If yes: check pro-rata trap — any pre-tax Traditional IRA balance at year-end?)
 - 401(k): Traditional/Roth split? Total deferral amount?
+- Age by December 31, for each spouse. Set `age_50_plus_*`, `age_55_plus_*` and `age_60_63_*` (`primary` / `spouse`) from the
+  date of birth; ask only where there is none. What they are for:
 - Age 50-59 or 64+? (catch-up eligibility for 401k/IRA — amounts from `tax_law JSON` `retirement_401k.catch_up_50_plus` and `ira_limits.catch_up_50_plus`)
 - Age 60-63? (SECURE 2.0 super catch-up for 401k — amount from `tax_law JSON` `retirement_401k.catch_up_60_63`, which **supersedes** the standard catch-up if both apply)
 - **Fetch the SECURE 2.0 §603 high-earner threshold** → `tax_law JSON` `retirement_401k.secure_2_0_high_earner_threshold`: the indexed prior-year plan-determined FICA-wage threshold under IRC §414(v)(7)(A). Required whenever the dashboard evaluates the TY2026+ Roth catch-up rule; there is no annual default. Confirm the source names the contribution year and the relevant prior-year wages.

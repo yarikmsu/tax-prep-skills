@@ -195,6 +195,7 @@
     "age_65_plus_primary": false,
     "age_65_plus_spouse": false,
     "_comment_age_65": "65-or-older by year end. Drives the §63(f) additional standard deduction AND the separate OBBBA §70103 enhanced senior deduction (Schedule 1-A line 13b — they stack). Spouse flag counts only on a JOINT return.",
+    "_comment_age_50": "Ages on December 31, for the catch-up limits of 401(k), IRA and HSA. primary.dob / spouse.dob decide them where recorded; these answers count only without a date of birth.",
     "age_50_plus_primary": false,
     "age_50_plus_spouse": false,
     "age_55_plus_primary": false,
