@@ -373,7 +373,7 @@ def _tax_law_2026():
             "child_tax_credit": {"amount_per_child": 2000, "phase_out_start": {"mfj": 400000, "single": 200000}},
             "additional_medicare_tax": {"rate": 0.009, "threshold": {"single": 200000, "mfj": 250000, "mfs": 125000}},
             "social_security": {"wage_base": 176100},
-            "qbi_deduction_rate": 0.20,
+            "qbi_deduction_rate": 0.20, "qbi_threshold": {"single": 201750, "mfj": 403500},
         },
         "state": {"code": "CA", "standard_deduction": {"mfj": 11000, "single": 5500},
                   "bracket_schedule_by_status": {"single": "x", "mfs": "x", "mfj": "y", "qss": "y", "hoh": "z"},
@@ -439,7 +439,7 @@ def test_a_couples_se_tax_uses_the_owners_own_wages():
     law = _tax_law_2026()
     law["federal"]["social_security"] = {"wage_base": 184500}
     couple = dict(wages=220000, ss_wages=184500, medicare_wages=220000, self_employment_net=60000,
-                  business_owner_ss_wages=None)
+                  business_owner_ss_wages=None, qbi_trade={"w2_wages": 0, "ubia": 0, "is_sstb": False})
 
     def se_tax(profile, **figures):
         return P.project_federal_tax(_proj(**{**couple, **figures}), profile, law).se_tax
@@ -465,7 +465,7 @@ def test_the_owners_wages_agree_with_the_household():
     single = {**_profile_mfj(), "filing_status": "Single"}
 
     def se_tax(profile, household, owner):
-        return P.project_federal_tax(_proj(wages=220000, medicare_wages=220000, self_employment_net=60000,
+        return P.project_federal_tax(_proj(wages=220000, medicare_wages=220000, self_employment_net=60000, qbi_trade={"w2_wages": 0, "ubia": 0, "is_sstb": False},
                                            ss_wages=household, business_owner_ss_wages=owner), profile, law).se_tax
 
     # "0 if none", typed by a single filer whose own job fills the limit: 6,870.84 too much.
@@ -918,37 +918,6 @@ def test_annualize_rejects_legacy_and_split_capital_gains_together():
     with pytest.raises(P.ProjectionError, match="legacy"):
         P.annualize({"wages": 50000}, datetime.date(2026, 7, 1), "biweekly",
                     {"capital_gains": 5000, "capital_gains_long": 5000}, {}, {})
-
-
-def test_project_federal_qbi_over_threshold_flagged_and_rendered():
-    """Codex P2 round 2: the fetched §199A threshold must reach the projection's
-    QBI call so the over-threshold warning (8995-A limits unmodeled) surfaces
-    instead of silently understating projected tax for SSTB taxpayers."""
-    law = _tax_law_2026()
-    law["federal"]["qbi_threshold"] = {"single": 100000, "mfj": 200000}
-    fed = P.project_federal_tax(
-        _proj(wages=250000, medicare_wages=250000, self_employment_net=100000),
-        _profile_mfj(), law)
-    # AGI ≈ 350000 - half-SE; ti_before_qbi far exceeds the 200000 mfj threshold
-    assert fed.qbi_over_threshold is True
-
-    prior = _Prior({"california_540": {"ca_total_tax": 5000}})
-    report = _build_report(
-        {"pay_frequency": "biweekly",
-         "ytd": {"wages": 125000, "federal_withholding": 15000, "medicare_wages": 125000},
-         "forecast_overrides": {"self_employment_net": 100000, "business_owner_ss_wages": 0},
-         "estimated_payments_made": {}},
-        _profile_mfj(), law, prior, 2026, datetime.date(2026, 7, 2))
-    assert report.federal.qbi_over_threshold is True
-    assert "8995-A" in P.render_markdown(report)
-
-
-def test_project_federal_qbi_threshold_absent_no_flag():
-    """No fetched qbi_threshold → flag stays False (degrade, don't crash)."""
-    fed = P.project_federal_tax(
-        _proj(wages=250000, medicare_wages=250000, self_employment_net=100000),
-        _profile_mfj(), _tax_law_2026())
-    assert fed.qbi_over_threshold is False
 
 
 def test_project_federal_applies_ctc():
@@ -3860,7 +3829,7 @@ def test_state_agi_subtracts_half_se_tax():
         prior, law, filing_status="MFJ")
     fed = P.project_federal_tax(
         _proj(wages=0, ss_wages=0, medicare_wages=0,
-              self_employment_net=1_010_000),
+              self_employment_net=1_010_000, qbi_trade={"w2_wages": 0, "ubia": 0, "is_sstb": False}),
         _profile_mfj(), law)
     assert st.agi == fed.agi  # both net the deductible half of SE tax
     assert st.agi < 1_000_000

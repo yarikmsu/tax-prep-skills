@@ -87,6 +87,7 @@ class ProjectedInputs:
     # projection, and each has their own limit (Schedule SE line 8d). None is
     # "not answered".
     business_owner_ss_wages: "float | None" = None
+    qbi_trade: "dict | None" = None  # the business's w2_wages, ubia and is_sstb, for Form 8995-A; None is not answered
     # The deductions the year is projected on, as the taxpayer declares them
     # (AA21): the expected itemized total, federal and state, or 0 for the
     # standard deduction. None is "not answered" and refuses where it is
@@ -151,7 +152,6 @@ class FederalProjection:
     balance: float  # >0 owed, <0 refund
     used_qdcg: bool
     niit: float = 0.0
-    qbi_over_threshold: bool = False
     schedule_1a_unfetched: bool = False
     deduction: float = 0.0       # the standard or the declared itemized, as chosen
     itemized: bool = False       # whether the declared itemized total was it
