@@ -143,6 +143,7 @@ calculation. It prices nothing, and says why, when:
 
 - the plan changes a business, or the profile has a move or income of another state;
 - the profile or the law file no longer gives the saved tax;
+- the mental health tax on high income is not fetched;
 - California AMT can be worked for some of the amounts only.
 
 Every other state keeps the message that its tax comes on top. A generic state's

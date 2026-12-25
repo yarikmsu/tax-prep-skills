@@ -174,3 +174,35 @@ def test_california_amt_never_drops_out_between_two_amounts(monkeypatch):
     monkeypatch.setattr(P, "project_state_tax", later_points_lose_amt)
     effect = _ladder(result, law).state_effect
     assert effect["modeled"] is False and "alternative minimum tax" in effect["limitations"][0]
+
+
+@pytest.mark.parametrize("missing", ["rate", "threshold"])
+def test_an_unfetched_surtax_is_not_priced_as_zero(missing):
+    law = _law()
+    law["state"]["mental_health_surcharge"] = {**SURCHARGE["mental_health_surcharge"], missing: None}
+    effect = _ladder(projected_result(_report(law), FAMILY, LAST), law).state_effect
+    assert effect["modeled"] is False and "mental health" in effect["limitations"][0]
+
+
+def test_a_plan_says_when_a_lost_credit_is_not_in_its_cost():
+    law = _law()
+    said = "a credit that more income takes away is not in the cost"
+    without = _ladder(projected_result(_report(law, last=None), FAMILY, None), law).state_effect
+    assert without["modeled"] and any(said in note for note in without["limitations"])
+    with_credit = _ladder(projected_result(_report(law), FAMILY, LAST), law).state_effect
+    assert not any(said in note for note in with_credit["limitations"])
+
+
+def test_california_is_not_priced_after_the_address_changes():
+    law = _law()
+    result = projected_result(_report(law), FAMILY, LAST)
+    effect = _ladder(result, law, {**FAMILY, "address": {"state": "NV"}}).state_effect
+    assert effect["modeled"] is False and "has changed since it was saved" in effect["limitations"][0]
+
+
+def test_a_californian_without_a_saved_start_is_told_to_save_again():
+    law = _law()
+    result = projected_result(_report(law), FAMILY, LAST)
+    del result["projected_state"]
+    [message] = _ladder(result, law).state_effect["limitations"]
+    assert "Save the projection again" in message and "copy" not in message

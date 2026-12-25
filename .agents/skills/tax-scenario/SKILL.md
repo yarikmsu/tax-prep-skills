@@ -27,8 +27,8 @@ model that does not reproduce every credit/schedule of the filed return.
   step 8, then pass `--result projections/TY{year}_baseline.json` in every command below. The report
   says that it rests on a projection; keep that line whenever you quote a figure from it. California tax
   for a full-year resident comes from the projection's own calculation. Another state's is not priced: to see it,
-  copy `projection_inputs.json` into `projections/`, take out its reviewed AMT, foreign tax credit and Medicare
-  blocks, add the amount to `other_income`, and compare the state tax that `/tax-project` gives for the copy.
+  copy `projection_inputs.json` into `projections/`, add the amount to `other_income`, rework any reviewed AMT,
+  foreign tax credit and Medicare blocks for the new income, and compare the state tax that `/tax-project` gives for the copy.
   Never save a baseline from that copy, or the amount is counted twice.
 - `tax_law_{year}.json` (federal brackets for the filing status), with populated `federal.capital_gains_rates` (both `zero_pct_limit`
   and `fifteen_pct_limit` for the filing status) whenever the return has qualified

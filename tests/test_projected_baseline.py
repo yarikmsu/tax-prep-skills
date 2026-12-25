@@ -195,7 +195,7 @@ def test_the_state_tax_missing_from_a_projected_plan_is_named(tmp_path, capsys, 
     ("TX", {"moved_states_this_year": True}, "Another state", "has no individual income tax"),
     ("TX", {"has_nonresident_source_income": True}, "Another state", "has no individual income tax"),
     ("WA", {}, "Washington's tax on long-term gains is not in these figures", "other_income"),
-    ("CA", {}, "Any state income tax comes on top", "Washington"),
+    ("CO", {}, "Any state income tax comes on top", "Washington"),
 ])
 def test_the_state_message_fits_the_household(state, flags, said, unsaid):
     _, result, profile = _projected()

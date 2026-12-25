@@ -366,9 +366,12 @@ def _without_a_state_return(profile: "dict | None", year: int) -> str:
                 "/tax-compute works that tax from the sales")
     if isinstance(code, str) and _none_type_allowed(code, year):
         return f"{code} has no individual income tax, so none is added here"
+    if code == "CA":
+        return ("California tax comes on top of the figures here, and this projection has no California start. Fetch the "
+                "state's figures if they are missing (/tax-setup). Save the projection again (/tax-project step 8)")
     return ("Any state income tax comes on top of the figures here. To see it, run /tax-project on a copy of "
             "projection_inputs.json in projections/, with the amount added to `other_income` and its reviewed AMT, foreign "
-            "tax credit and Medicare blocks taken out. Never save a baseline from that copy")
+            "tax credit and Medicare blocks reworked for the new income. Never save a baseline from that copy")
 
 
 def _changed_income(original_inputs: dict, points: "list[tuple[dict, dict]]") -> "set[str]":

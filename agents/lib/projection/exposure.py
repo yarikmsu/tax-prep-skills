@@ -429,6 +429,9 @@ def _california_start(report: ProjectionReport, prior_tax_law: "dict | None") ->
     if state.itemized:
         notes.append("California itemized deductions are held as entered. Over California's income limit they shrink as "
                      "income grows, so the cost of more income can read too low.")
+    if not state.exemption_credit:
+        notes.append("No exemption credit is in California's tax here, so a credit that more income takes away is not in the "
+                     "cost of a plan.")
     return {"code": "CA", "tax": state.tax, "inputs": vars(report.proj), "notes": notes,
             "last_year_law": {"tax_year": report.year - 1, "state": {
                 key: last[key] for key in ("code", "type", "personal_exemption", "dependent_exemption",
@@ -440,18 +443,24 @@ def price_california(result: dict, profile: "dict | None", tax_law: dict, agi_ch
     from agents.lib.projection import project_state_tax
     start = result["projected_state"]
     proj = ProjectedInputs(**start["inputs"])
+    surtax = (tax_law.get("state") or {}).get("mental_health_surcharge") or {}
+    if None in (surtax.get("rate"), surtax.get("threshold")):
+        raise ProjectionError("the tax-law file does not have the mental health tax on high income. Run /tax-setup")
+    address = (profile or {}).get("address")
+    resident = address.get("state") if isinstance(address, dict) else None
+    changed = "the profile or the tax-law file has changed since it was saved"
 
     def priced(change: float) -> StateProjection:
         state = project_state_tax(
             replace(proj, other_income=round(proj.other_income + change, 2)), None, tax_law, result["meta"]["filing_status"],
-            resident_state="CA", profile=profile, prior_tax_law=start["last_year_law"])
+            resident_state=resident or "CA", profile=profile, prior_tax_law=start["last_year_law"])
         if state is None:
-            raise ProjectionError("the tax-law file no longer has California's figures")
+            raise ProjectionError(changed)
         return state
 
     now, after = priced(0.0), [priced(change) for change in agi_changes]
     if now.tax != start["tax"]:
-        raise ProjectionError("the profile or the tax-law file has changed since it was saved")
+        raise ProjectionError(changed)
     if any((state.amt is None) != (now.amt is None) for state in after):
         raise ProjectionError("its alternative minimum tax can be worked for some of the amounts only")
     return [state.tax for state in after]
