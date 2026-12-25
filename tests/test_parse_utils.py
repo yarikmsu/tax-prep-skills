@@ -898,9 +898,9 @@ class TestMaskSsn:
         the parse budget is checked only between pages."""
         import time
         line = ("SSN " * 10_000)[:39_988] + _ssn("-")
-        started = time.perf_counter()
+        started = time.process_time()    # its own work: other processes run beside it
         assert mask_ssn(line + "\nX").endswith(f"{MASKED}\nX")
-        assert time.perf_counter() - started < 2
+        assert time.process_time() - started < 2
 
     def test_a_label_line_carrying_a_comb_value_leaves_the_next_line_alone(self):
         comb = " ".join("00000" + LAST4)

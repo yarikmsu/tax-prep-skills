@@ -101,7 +101,11 @@ jobs:
         run: python -m pytest tests/ -n 4 --dist worksteal
       - name: Run tests on the floor
         if: matrix.coverage && github.event_name == 'pull_request'
-        run: python -m pytest tests/ -n 4 --dist worksteal
+        run: |
+          python -m pytest tests/ -n 4 --dist worksteal
+          # One short module: a broken coverage setup must fail here, not on main.
+          python -m coverage run -m pytest tests/test_ci_workflow.py -q
+          python -m coverage xml
       # Coverage on the FLOOR leg only — the interpreter the locks are compiled
       # for. Two runs would produce two reports and no decision about which is
       # the one. Not on a pull request: it measures one process, so it cannot

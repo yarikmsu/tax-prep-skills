@@ -244,11 +244,13 @@ read as unexercised when they are among the most exercised code in the tree. A
 reader who does not know that draws exactly the wrong conclusion from the lowest
 rows. There is no `fail_under`: a threshold picked today becomes the target.
 
-A pull request runs no coverage. Its two test legs split the suite over four
+A pull request makes no coverage report, only a short run that shows coverage still
+works. Its two test legs split the suite over four
 processes (`-n 4 --dist worksteal`), which coverage's one-process report cannot
 measure. The report comes from the runs on `main`, the weekly one and a run
 started by hand. The same flags work locally; a test must therefore not depend on
-another test, or on being the only one that writes to a shared folder.
+another test, on the clock in its name, or on being the only one that writes to a
+shared folder, and a time limit must count the work and not the wait.
 
 ## What running on Windows found
 

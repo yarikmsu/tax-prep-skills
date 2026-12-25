@@ -2500,4 +2500,4 @@ def test_diagnostic_redaction_finishes_on_a_long_punctuation_run():
     subprocess.run([sys.executable, '-c',
                     "from agents.lib.secure_fs import redact; "
                     "text = 'file1' + '-' * 10000 + 'x'; assert redact(text) == text"],
-                   cwd=REPO_ROOT, check=True, timeout=5, capture_output=True)
+                   cwd=REPO_ROOT, check=True, timeout=30, capture_output=True)

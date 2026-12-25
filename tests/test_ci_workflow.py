@@ -1786,8 +1786,10 @@ class TestTheInterpreterFloorIsOneNumber:
         for name in ("Run tests with coverage", "Upload coverage"):
             assert condition[name] == "matrix.coverage&&github.event_name!='pull_request'"
         assert condition["Run tests"] == "!matrix.coverage"
-        assert steps["Run tests"]["run"] == steps["Run tests on the floor"]["run"] == (
-            "python -m pytest tests/ -n 4 --dist worksteal")
+        whole = "python -m pytest tests/ -n 4 --dist worksteal"
+        assert steps["Run tests"]["run"] == whole
+        assert steps["Run tests on the floor"]["run"].splitlines()[0] == whole
+        assert "coverage run -m pytest tests/ -v" in steps["Run tests with coverage"]["run"]
 
     def test_the_floor_leg_and_only_the_floor_leg_runs_coverage(self):
         """Where the floor went when it left the step conditions (W5a).
