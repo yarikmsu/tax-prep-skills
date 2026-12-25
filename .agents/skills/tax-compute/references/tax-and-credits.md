@@ -218,12 +218,14 @@ prior-year Form 8801 carryforward — the TMT is needed even when no AMT is
 due this year). It is a cheap pure function returning $0 harmlessly — a
 "looks unlikely" judgment call is how SALT-only AMT gets silently omitted
 (post-OBBBA a $40K SALT deduction alone is a real trigger in the
-$250-450K band):
+$250-450K band). `return_builder --check` works it again when `form_6251`
+was not filled, and refuses a return that owes it:
 
 - Inputs: `taxable_income` = line 15 — **but when line 15 is $0 because
   deductions exceeded AGI, pass line 11 AGI minus line 14 deductions (a
   NEGATIVE number)** per the Form 6251 line 1 instructions; passing $0
-  overstates AMTI by the shortfall; `regular_tax` = line 16 MINUS the
+  overstates AMTI by the shortfall; `regular_tax` = line 16 PLUS a Form 8962
+  repayment (Schedule 2 line 1z) MINUS the
   Schedule 3 line 1 foreign tax credit; `amt_ftc` = that same FTC on the
   simplified path (the AMT FTC equals the regular FTC when no Form 1116 is
   required); `federal.amt` from tax_law JSON (exemption/phaseout_start by
@@ -234,7 +236,8 @@ $250-450K band):
   through TY2025, **50% from TY2026** per OBBBA §70107). A TY2026 ISO
   exerciser in the phase-out range keeps too much exemption if `tax_year` is
   wrong — pass it explicitly, never default.
-- Addback: `salt_deducted` (Schedule A line 7 = the salt_deductible figure)
+- Addback: `salt_deducted` (Schedule A line 7 = the salt_deductible figure,
+  plus the foreign tax on line 6 under the `deduction` method)
   when itemizing, else `standard_deduction_taken` = line 12 — one or the
   other, never both.
 - `iso_bargain_element`: **prefer the parsed Form 3921s** — /tax-parse
@@ -251,6 +254,9 @@ $250-450K band):
   AMT basis is higher by the old spread) in `other_adjustments` — it
   lowers this year's TMT, which is exactly what frees the Form 8801
   credit. Ask whenever `prior_year.amt_credit_carryforward` > 0.
+- **Taxable state tax refund** (`form_1040.taxable_state_refund`, Form 6251
+  line 2b) and, when itemizing, `schedule_a.obbba_70111_reduction` (it is not
+  made for AMT): include both as NEGATIVE amounts in `other_adjustments`.
 - `senior_deduction`: the OBBBA Schedule 1-A line 37 enhanced senior
   deduction (TY2025+, per eligible spouse — take the amount from the covered
   year's Schedule 1-A instructions rather than from here) is NOT allowed for
@@ -277,7 +283,7 @@ $250-450K band):
 - **Special-rate gains:** `compute_form_6251` prices every gain in Part III at
   15% or 20%. When Schedule D line 18 or 19, or `form_4952_line_4g`, is above
   zero, do not use its result: work Form 6251 in tax software, copy its
-  figures (the exemption, `tmt`, `amt` and both Form 8801 carryforward fields)
+  figures (`amti`, `exemption_allowed`, `tmt`, `amt` and both Form 8801 carryforward fields)
   into `form_6251`, and record `input.amt` as `reviewed`. The filing package
   refuses `computed` and `not_applicable` there.
 - **Form 8801 prior credit:** when `prior_year.amt_credit_carryforward` >
