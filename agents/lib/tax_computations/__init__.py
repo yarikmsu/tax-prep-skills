@@ -3725,6 +3725,14 @@ def _scenario_se(held: dict, net: float, wages: float, ss_wage_base: "float | No
     return totals
 
 
+def _scenario_capital_gain(capital_gains: float, held: "dict | None", loss_limit: float) -> float:
+    """What a scenario's long-term result adds to income.
+
+    `other_income` already holds the year's net short-term gain. A loss comes off
+    that gain first, and only the rest meets the yearly limit."""
+    return max(capital_gains, -(held or {}).get("short_term_gain", 0.0) - loss_limit)
+
+
 def _scenario_social_security(evidence, merged_inputs, *, ss_wage_base, capital_loss_limit, held=None):
     """Reprice recorded benefits from the original worksheet and cumulative deltas."""
     if evidence is None:
@@ -3760,10 +3768,9 @@ def _scenario_social_security(evidence, merged_inputs, *, ss_wage_base, capital_
             if val is None or not math.isfinite(val):
                 raise ValueError("Social Security scenario income must be finite")
             clean[key] = val
-        capital = clean["capital_gains"]
         gross = sum(clean[k] for k in SCENARIO_INPUT_KEYS
                     if k not in {"qualified_dividends", "capital_gains"})
-        gross += capital if capital >= 0 else max(capital, -capital_loss_limit)
+        gross += _scenario_capital_gain(clean["capital_gains"], held, capital_loss_limit)
         half = _scenario_se(held or {}, clean["self_employment_net"], clean["wages"],
                             ss_wage_base)["deductible_half"]
         return gross, half
@@ -3924,8 +3931,7 @@ def compute_scenario(
     # A net capital LOSS offsets ordinary income only up to the annual limit
     # ($3,000; $1,500 MFS); the excess carries forward (not modeled here). A net GAIN
     # flows in full and also feeds the preferential QDCG bucket below.
-    cap_gain_in_gross = (capital_gains if capital_gains >= 0
-                         else max(capital_gains, -capital_loss_limit))
+    cap_gain_in_gross = _scenario_capital_gain(capital_gains, held, capital_loss_limit)
     gross = (wages + taxable_interest + ordinary_dividends + cap_gain_in_gross
              + ira_distribution + other_income + se_net)
     taxable_ss, ss_change = _scenario_social_security(
