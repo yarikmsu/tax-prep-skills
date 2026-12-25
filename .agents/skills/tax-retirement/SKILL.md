@@ -187,7 +187,8 @@ Print the rendered markdown. Then summarize for the user:
   contributed dollars; the user should verify whether matched dollars are
   vested before counting on them.
 - **No SEP/SIMPLE/Solo-401(k)** — v1 covers W-2-employee 401(k) and IRA
-  only. Self-employed retirement vehicles deferred to v2.
+  only. `/tax-scenario` prices a SEP-IRA contribution, and says the most
+  that fits, on its page of year-end moves.
 
 ## projection_inputs.json `retirement_ytd` block
 

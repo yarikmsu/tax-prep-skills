@@ -141,10 +141,15 @@ own notes. `projection/exposure.py::price_california` then runs `project_state_t
 again with the income that the plan adds, so the plan and the projection share one
 calculation. It prices nothing, and says why, when:
 
-- the plan changes a business, or the profile has a move or income of another state;
+- the profile has a move or income of another state;
 - the profile or the law file no longer gives the saved tax;
 - the mental health tax on high income is not fetched;
 - California AMT can be worked for some of the amounts only.
+
+A change of business profit is priced as the projection taxes it, with a note on equipment:
+California has no bonus depreciation. On the page of year-end moves a business cost must
+say in `state_follows` whether the state allows it in full this year. A plan from a
+finished return still refuses a business change for the state.
 
 Every other state keeps the message that its tax comes on top. A generic state's
 projection is a bracket estimate, not a form, so no plan is priced from it.
