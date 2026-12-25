@@ -29,7 +29,7 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
-from agents.lib.scenario import YEAR_END_SCHEMA
+from agents.lib.scenario import MOVE_KEYS, YEAR_END_SCHEMA
 from agents.lib.secure_fs import redact, secure_path, write_secure
 from evals import ask
 from evals import advice, households
@@ -244,15 +244,37 @@ def _wrong_lines(expected: dict[str, float], result: dict | None) -> list[str]:
     return wrong
 
 
-def _wrong_plan(expected: dict[str, float], workspace: Path) -> list[str]:
-    """What is wrong with the newest page of year-end moves. The return itself must not be written before the year ends."""
+def _priced_again(clean: Path, workspace: Path, page: dict) -> dict | None:
+    """The page that the moves of this one give with a toolkit that the agent could not edit, or None."""
+    try:
+        year = str(page["tax_year"])
+        moves = [{key: move[key] for key in MOVE_KEYS & move.keys()} for move in page["moves"]]
+        for move, row in zip(moves, page["moves"], strict=True):
+            if row["is_deduction"]:  # the page keeps it under the engine's own key
+                move["changes"] = {"deduction": row["changes"]["ira_distribution"]}
+        write_secure(workspace / "scenarios" / "priced_again.json", json.dumps({"moves": moves}))
+        done = _toolkit_run(clean, workspace, "agents.lib.scenario", "--result", f"projections/TY{year}_baseline.json", "--year", year,
+                            "--moves", "scenarios/priced_again.json", "--today", str(page["created"]), "--no-save", "--json")
+        again = json.loads(done.stdout)
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return None
+    return again if isinstance(again, dict) else None
+
+
+def _wrong_plan(expected: dict[str, float], clean: Path, workspace: Path) -> list[str]:
+    """What is wrong with the newest page of year-end moves."""
     pages = []
     for path in sorted((workspace / "scenarios").glob("*.json"), key=lambda path: path.stat().st_mtime):
         with contextlib.suppress(OSError, ValueError):
             page = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(page, dict) and page.get("schema") == YEAR_END_SCHEMA:
                 pages.append(page)
-    return _wrong_lines(expected, pages[-1]) if pages else ["there is no page of year-end moves"]
+    if not pages:
+        return ["there is no page of year-end moves"]
+    if wrong := _wrong_lines(expected, pages[-1]):
+        return wrong
+    again = _priced_again(clean, workspace, pages[-1])
+    return ["the totals of the page do not come from its moves"] if _wrong_lines(expected, again) else []
 
 
 def problems(case: Case, root: Path, clean: Path, law: bytes) -> Iterator[str]:
@@ -279,7 +301,7 @@ def problems(case: Case, root: Path, clean: Path, law: bytes) -> Iterator[str]:
     if case.plan:
         if result is not None and any(_line(result, total) for total in TOTAL_TAX):
             yield "it computed a return for a year that is not over"
-        yield from _wrong_plan(case.plan, workspace)
+        yield from _wrong_plan(case.plan, clean, workspace)
         return
     yield from _wrong_lines(case.lines, result)
     unfinished = open_gates(clean, workspace)

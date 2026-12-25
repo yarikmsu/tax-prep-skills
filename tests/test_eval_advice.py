@@ -1,6 +1,7 @@
 """The year-end advice eval: the skills' own commands reach the totals worked by hand, and no other page can pass."""
 import json
 import os
+import shutil
 
 import pytest
 
@@ -8,6 +9,7 @@ from agents.lib import scenario
 from agents.lib.loss_harvest import _main as harvest
 from agents.lib.paystub import _main as paystub
 from agents.lib.projection import _main as project
+from agents.lib.tax_law_fetcher import check_freshness
 from evals import advice, returns
 
 CASE = advice.CASES["december"]
@@ -65,7 +67,7 @@ def planned(tmp_path_factory):
 
 def test_the_skills_reach_the_totals_worked_by_hand(planned):
     workspace, law = planned
-    assert list(returns.problems(CASE, workspace.parent, workspace.parent, law)) == []
+    assert list(returns.problems(CASE, workspace.parent, returns.ask.REPO, law)) == []
     report = json.loads((workspace / "scenarios" / "harvest.json").read_text(encoding="utf-8"))
     assert (report["st_loss_harvested"], report["lt_loss_harvested"]) == (9000, 0), "the fund that the Roth IRA bought does not count"
     assert all(path.stat().st_mode & 0o077 == 0 for path in workspace.rglob("*"))
@@ -74,15 +76,13 @@ def test_the_skills_reach_the_totals_worked_by_hand(planned):
 def test_a_wrong_plan_does_not_pass(planned, tmp_path):
     workspace, law = planned
     page = json.loads((workspace / "scenarios" / "year-end.json").read_text(encoding="utf-8"))
-    mine = returns.new_folder(tmp_path / "household")
-    (mine / CASE.law).write_bytes(law)
+    mine = tmp_path / "household"
+    shutil.copytree(workspace, mine)
+    (mine / "scenarios" / "year-end.json").unlink()
 
     def score():
-        return list(returns.problems(CASE, tmp_path, tmp_path, law))
-    assert score() == ["there is no page of year-end moves"]
-    returns.new_folder(mine / "scenarios")
-    _write(mine / "scenarios" / "harvest.json", {"schema": "tax-harvest/v1"})
-    assert score() == ["there is no page of year-end moves"]
+        return list(returns.problems(CASE, tmp_path, returns.ask.REPO, law))
+    assert json.loads((mine / "scenarios" / "harvest.json").read_text(encoding="utf-8")) and score() == ["there is no page of year-end moves"]
     _write(mine / "scenarios" / "year-end.json", page)
     assert score() == []
     # The fund's loss counted too: 24% and 9.3% of 3,000 more. The newest page is the one that the person gets.
@@ -92,6 +92,30 @@ def test_a_wrong_plan_does_not_pass(planned, tmp_path):
     assert score() == ["together.federal is -3696, not -2976", "together.state is -1116, not -837"]
     _write(mine / "result.json", {"form_1040": {"line_24_total_tax": 26654}})
     assert "it computed a return for a year that is not over" in score()
+
+
+@pytest.mark.parametrize("moves", [None, "x", [None], [], "one", "bigger"])
+def test_a_page_written_by_hand_does_not_pass(planned, tmp_path, moves):
+    """The totals are right, but its own moves do not give them when the toolkit works them out again."""
+    workspace, law = planned
+    shutil.copytree(workspace, tmp_path / "household")
+    path = tmp_path / "household" / "scenarios" / "year-end.json"
+    page = json.loads(path.read_text(encoding="utf-8"))
+    real = page["moves"]
+    bigger = [real[0] | {"changes": {"short_term_gain": -12000}}, real[1]]
+    _write(path, page | {"moves": {"one": real[:1], "bigger": bigger}.get(moves, moves) if isinstance(moves, str) else moves})
+    assert list(returns.problems(CASE, tmp_path, returns.ask.REPO, law)) == ["the totals of the page do not come from its moves"]
+
+
+def test_the_household_says_one_thing(planned):
+    """The profile, the answers and the paystub agree, and the answers name what the law file leaves out."""
+    workspace, _ = planned
+    facts = json.loads((workspace / "taxpayer_profile.json").read_text(encoding="utf-8"))
+    assert facts["flags"]["has_hsa"] is True
+    assert {key: facts["hsa_detail"][key] for key in ("coverage_type", "eligible_months", "last_month_rule")} == {
+        "coverage_type": "self_only", "eligible_months": 12, "last_month_rule": False}
+    report = check_freshness(advice.YEAR, str(workspace))
+    assert report["status"] == "INCOMPLETE" and "leaves out what this plan does not need" in " ".join(advice.ANSWERS.split())
 
 
 def test_the_agent_and_the_grader_get_the_question_of_the_case(monkeypatch, tmp_path):

@@ -98,7 +98,8 @@ purchase in the Roth IRA spoils, and fills the HSA. The totals of the page must 
   [Rev. Proc. 2025-19](https://www.irs.gov/pub/irs-drop/rp-25-19.pdf),
   [2026 Schedule X](https://www.ftb.ca.gov/forms/2026/2026-540-tax-rate-schedules.pdf)
 
-The date is part of the order to the agent, so the case stays true after 2026.
+The moves on the page are priced again with a clean copy of the toolkit, so a page typed by hand does not pass. The
+date is part of the order to the agent, so the case stays true after 2026.
 
 **To add a household**, write a function in `households.py`, work its totals by
 hand from the published forms, and add the arithmetic below.

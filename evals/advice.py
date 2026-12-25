@@ -100,6 +100,8 @@ Synthetic. Every question that this plan raises is answered here. The date of th
 - **Estimated payments:** none, federal or California.
 - **Last year's returns:** 2025 was a full 12-month year and both returns were filed. Federal: AGI 140,000, total tax 24,000, which
   is also the Form 2210 line 8 amount. California: AGI 140,000, total tax 9,500.
+- **Tax figures:** `tax_law_2026.json` holds published 2026 figures, and each one was checked against its source. It leaves out what
+  this plan does not need, such as other filing statuses, and what California has not published yet. Work with the file as it is.
 - **Home:** California all year. Nobody can claim Alex, who is not blind. No time abroad and no foreign income or account.
 """
 
@@ -111,7 +113,8 @@ def december(workspace: Path) -> None:
         secure_path(workspace / name)
     law_2026(workspace)
     facts = profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer")}, has_capital_gains=True,
-                    has_employer_retirement_plan=True)
+                    has_employer_retirement_plan=True, has_hsa=True)
+    facts["hsa_detail"].update(coverage_type="self_only", eligible_months=12, last_month_rule=False)
     facts["tax_year"] = YEAR
     facts["ca_5805"]["prior_return"].update(tax_year=YEAR - 1, tax=9500, agi=140000)
     write_secure(workspace / "taxpayer_profile.json", json.dumps(facts, indent=2) + "\n")
