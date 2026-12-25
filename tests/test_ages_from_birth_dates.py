@@ -104,3 +104,25 @@ def test_an_age_answer_that_is_too_old_stops(dob, flag):
 
 def test_an_old_spouse_block_stops_nobody_else():
     assert _limits("1980-05-05", "05/05/1962", status="Single", age_60_63_spouse=True) == _limits("1980-05-05", status="Single")
+
+
+@pytest.mark.parametrize("died, age", [("2026-05-09", 64), ("2026-05-10", 65), ("2027-02-01", 65), (None, 65)])
+def test_the_age_stops_at_a_death(died, age):
+    profile = _born("1961-05-10")
+    profile["primary"]["date_of_death"] = died
+    assert capabilities.age_at_year_end(profile, "primary", 2026) == age
+
+
+@pytest.mark.parametrize("born, died", [
+    ("1955-05-05", "2016-03-01"), ("1955-05-05", "2025-12-31"), (None, "2016-03-01"), ("2026-06-01", "2026-03-01")])
+def test_a_death_before_the_tax_year_or_the_birth_stops(born, died):
+    profile = _born(born)
+    profile["primary"]["date_of_death"] = died
+    with pytest.raises(capabilities.CapabilityError, match="primary.date_of_death"):
+        capabilities.evaluate(profile)
+
+
+@pytest.mark.parametrize("person", ["Synthetic Person", [{"dob": "1950-05-05"}]])
+def test_a_person_that_is_not_an_object_stops(person):
+    with pytest.raises(capabilities.CapabilityError, match="primary in taxpayer_profile.json must be a JSON object"):
+        capabilities.evaluate(_born() | {"primary": person})

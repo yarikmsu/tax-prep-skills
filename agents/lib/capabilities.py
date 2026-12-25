@@ -780,7 +780,10 @@ _DERIVED_ACKNOWLEDGEABLE = frozenset({_NY_HOUSEHOLD_RULE_ID})
 
 def _own_date(profile: dict, who: str, field: str, year: int) -> "datetime.date | None":
     """A date of `primary` or `spouse`, or None where there is none. The message never repeats it."""
-    written = (profile.get(who) or {}).get(field)
+    person = profile.get(who) or {}
+    if not isinstance(person, dict):
+        raise CapabilityError(f"{who} in taxpayer_profile.json must be a JSON object")
+    written = person.get(field)
     if written in (None, ""):
         return None
     try:
@@ -793,21 +796,29 @@ def _own_date(profile: dict, who: str, field: str, year: int) -> "datetime.date 
     return day
 
 
+def _life(profile: dict, who: str, year: int) -> "tuple[datetime.date | None, datetime.date]":
+    """The birth date, and the last day that counts for an age: December 31, or an earlier death."""
+    born, died = (_own_date(profile, who, field, year) for field in ("dob", "date_of_death"))
+    if died is not None and (died.year < year or born is not None and died < born):
+        raise CapabilityError(f"{who}.date_of_death in taxpayer_profile.json must not be before the tax year or the birth date")
+    return born, min(died or datetime.date.max, datetime.date(year, 12, 31))
+
+
 def age_at_year_end(profile: dict, who: str, year: int) -> "int | None":
-    """The age on December 31, from the birth date."""
-    born = _own_date(profile, who, "dob", year)
-    return None if born is None else year - born.year
+    """The age reached on December 31, or at an earlier death, from the birth date."""
+    born, end = _life(profile, who, year)
+    return None if born is None else end.year - born.year - ((end.month, end.day) < (born.month, born.day))
 
 
 def is_65_by_year_end(profile: dict, who: str, year: int) -> "bool | None":
     """65 for the larger standard deduction. The law counts it from the day before the birthday, so January 1 counts too.
     A person who died must have reached that day (Publication 501)."""
-    born, died = (_own_date(profile, who, field, year) for field in ("dob", "date_of_death"))
+    born, end = _life(profile, who, year)
     if born is None:
         return None
     birthday = datetime.date(born.year + 65, born.month, born.day) if (born.month, born.day) != (2, 29) else (
         datetime.date(born.year + 65, 3, 1))
-    return birthday - datetime.timedelta(days=1) <= min(died or datetime.date.max, datetime.date(year, 12, 31))
+    return birthday - datetime.timedelta(days=1) <= end
 
 
 def _require_age_65_answers(profile: dict, flags: dict) -> None:
