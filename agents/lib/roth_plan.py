@@ -22,12 +22,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from agents.lib import roth_ladder  # noqa: E402
 from agents.lib.projection import _canonical_status, _full_status_key, _validate_tax_law_year  # noqa: E402
 from agents.lib.scenario import (  # noqa: E402
-    ScenarioError, _rate_kwargs, extract_baseline_inputs, read_tax_year, return_deduction, save_scenario,
+    ScenarioError, _niit_params, _rate_kwargs, extract_baseline_inputs, read_tax_year, return_deduction, save_scenario,
     signed_agi,
 )
 from agents.lib.secure_fs import first_non_finite, redact, secure_path, write_secure  # noqa: E402
 from agents.lib.tax_computations import (  # noqa: E402
-    SCENARIO_INPUT_KEYS, compute_form_8606, compute_niit, compute_scenario,
+    SCENARIO_INPUT_KEYS, compute_form_8606, scenario_net_investment_income, compute_scenario,
     compute_se_tax, compute_taxable_ss,
 )
 from agents.lib.tax_computations.federal.irmaa import (  # noqa: E402
@@ -391,9 +391,11 @@ def _year_inputs(row: dict, law: dict, half_se: "float | None" = None) -> tuple[
     inputs.update(wages=row["wages"], other_income=row["other_ordinary_income"] - row["adjustments"],
                   self_employment_net=row["self_employment_net"], ordinary_dividends=row["qualified_dividends"],
                   qualified_dividends=row["qualified_dividends"], capital_gains=row["capital_gains"])
+    inputs["held"] = {"net_investment_income": row["net_investment_income"],
+                      "niit_magi_addbacks": row["niit_magi_addbacks"]}
     if _OWNER_WAGES in row:
-        inputs["held"] = {"se_net": row["self_employment_net"], "se_owners": [
-            {"net": row["self_employment_net"], "ss_wages": row[_OWNER_WAGES], "exempt": False}]}
+        inputs["held"].update(se_net=row["self_employment_net"], se_owners=[
+            {"net": row["self_employment_net"], "ss_wages": row[_OWNER_WAGES], "exempt": False}])
     if row["social_security"]:
         capital = max(row["capital_gains"], -kwargs["capital_loss_limit"])
         ss = row["social_security_inputs"]
@@ -442,8 +444,8 @@ def _anchor_checks(row: dict, result: dict, profile: dict, law: dict) -> tuple[d
     expected = {"wages": inputs["wages"], "other_ordinary_income": aggregate,
         "self_employment_net": inputs["self_employment_net"], "qualified_dividends": inputs["qualified_dividends"],
         "capital_gains": inputs["capital_gains"], "social_security": form.get("line_6a_social_security", 0) or 0,
-        "net_investment_income": max(0.0, roth_ladder._net_investment_income(
-            inputs, inputs["held"]["short_term_gain"], kwargs["capital_loss_limit"]))}
+        "net_investment_income": max(0.0, scenario_net_investment_income(
+            inputs, inputs["held"], kwargs["capital_loss_limit"]))}
     if any(abs(row[key] - value) > 0.01 for key, value in expected.items()) or row["niit_magi_addbacks"] != 0:
         raise PlanError("Filing-year income assumptions must match the anchored ladder; separately model NIIT addbacks")
     if row["irmaa_magi_addbacks"] < (form.get("line_2a_tax_exempt_interest", 0) or 0):
@@ -618,7 +620,7 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
             inputs, kwargs = _anchor_checks(row, result, profile, law)
         else:
             inputs, kwargs, _ = _year_inputs(row, law)
-        threshold, niit_rate = roth_ladder._niit_params(law, status)
+        threshold, niit_rate = _niit_params(law, status)
         if threshold is not None:
             _number(threshold, "NIIT threshold")
             if law.get("federal", {}).get("niit", {}).get("rate") is None:
@@ -658,14 +660,13 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
             if anchored:
                 # The ladder's line 6 is its value less the conversion, so
                 # hand it the year-end value plus the conversion.
-                ladder = roth_ladder.build_ladder(result, profile, law, year,
-                    max_amount=amount, step=amount or 1, name=plan["name"], today=today or datetime.date.today(),
-                    ira_basis=basis, ira_value=round(year_end(amount) + amount, 2), ira_owner=plan["ira"]["owner"],
-                    niit_magi_addbacks=row["niit_magi_addbacks"])
-                if ladder.recompute_agi_gap is not None:
-                    # Its brackets and MAGI would start from the wrong income.
-                    raise PlanError("The filing-year recompute does not reproduce Form 1040 "
-                                    "line 11; use separate reviewed modeling")
+                try:
+                    ladder = roth_ladder.build_ladder(result, profile, law, year,
+                        max_amount=amount, step=amount or 1, name=plan["name"], today=today or datetime.date.today(),
+                        ira_basis=basis, ira_value=round(year_end(amount) + amount, 2), ira_owner=plan["ira"]["owner"],
+                        niit_magi_addbacks=row["niit_magi_addbacks"])
+                except ScenarioError as exc:
+                    raise PlanError(str(exc)) from None
                 rung = ladder.rungs[-1]
                 out = {"agi": rung.agi, "taxable_income": rung.taxable_income,
                        "total_federal_tax": rung.total_tax}
@@ -687,8 +688,6 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
                 # The keystone floors AGI at 0; MAGI and the state start from
                 # the loss a conversion first absorbs.
                 out["agi"] = signed_agi(out)
-                out["total_federal_tax"] += compute_niit(out["agi"] + row["niit_magi_addbacks"],
-                    row["net_investment_income"], threshold, rate=niit_rate)
                 state_tax, state_note = _forecast_state(row, law, out)
                 state_cost = None  # converted to a delta against the annual zero-conversion point below
                 if state_note:

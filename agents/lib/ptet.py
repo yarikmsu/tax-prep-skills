@@ -63,6 +63,7 @@ from agents.lib.rollover import (  # noqa: E402
 )
 from agents.lib.scenario import (  # noqa: E402
     ScenarioError,
+    _foreign_income_gap,
     _rate_kwargs,
     extract_baseline_inputs,
     require_the_return,
@@ -711,13 +712,15 @@ def analyze(
 
     # Anchored federal benefit of deducting the PTET at the entity level (net of
     # any QBI clawback already baked into total_reduction).
-    gross_total = 0.0
+    income_tax_saved = niit_saved = 0.0
     if total_reduction > 0:
-        base_tax = compute_scenario(baseline_inputs, {}, **rate_kwargs)["total_federal_tax"]
-        reduced_tax = compute_scenario(
-            baseline_inputs, {"other_income": -total_reduction}, **rate_kwargs
-        )["total_federal_tax"]
-        gross_total = round(base_tax - reduced_tax, 2)
+        base = compute_scenario(baseline_inputs, {}, **rate_kwargs)
+        # The QBI clawback lowers taxable income only: the 3.8% tax reads AGI,
+        # which falls by the whole PTET.
+        reduced, whole = (compute_scenario(baseline_inputs, {"other_income": -cut}, **rate_kwargs)
+                          for cut in (total_reduction, total_ptet))
+        niit_saved = base["niit"] - whole["niit"]
+        income_tax_saved = (base["total_federal_tax"] - base["niit"]) - (reduced["total_federal_tax"] - reduced["niit"])
 
     # The forgone personal SALT ITEMIZED deduction: only the portion of state tax
     # that would have fit under the remaining cap yields no federal benefit from
@@ -737,12 +740,12 @@ def analyze(
     results: list[StatePtetResult] = []
     for m in modeled_states:
         state, income, ptet_paid = m["state"], m["income"], m["ptet_paid"]
-        # Gross benefit follows the modeled income reduction (QBI-clawed where
-        # applicable); the SALT offset follows the PTET paid (cap is independent
-        # of QBI). Both reconcile to their aggregates.
+        # The income tax saved follows the modeled income reduction (QBI-clawed
+        # where applicable); the 3.8% tax saved and the SALT offset follow the
+        # PTET paid. All reconcile to their aggregates.
         gross_share = (m["income_reduction"] / total_reduction) if total_reduction > 0 else 0.0
         offset_share = (ptet_paid / total_ptet) if total_ptet > 0 else 0.0
-        gross = round(gross_total * gross_share, 2)
+        gross = round(income_tax_saved * gross_share + niit_saved * offset_share, 2)
         offset = round(lost_salt_total * offset_share, 2)
         caveats = []
         if income == 0:
@@ -1175,6 +1178,10 @@ def _main(argv: list) -> int:
             or profile.get("filing_status") or "Single"
         baseline_inputs = extract_baseline_inputs(result)
         rate_kwargs = _rate_kwargs(profile, tax_law, filing_status, result)
+        foreign = _foreign_income_gap(profile.get("flags") or {})
+        if foreign:
+            # MAGI adds that income back, so a saving priced without it reads high.
+            rate_kwargs["niit_threshold"] = None
         # Phantom-income guard bucket (L2): PREFER the dedicated
         # `schedule_e_k1_income` field (the gross positive qualifying K-1
         # distributive income) — the aggregate line 8 also folds in
@@ -1257,6 +1264,9 @@ def _main(argv: list) -> int:
                                    report.total_ptet_paid)
         if note:
             report = replace(report, notes=report.notes + (note,))
+        if foreign:
+            report = replace(report, notes=report.notes + (
+                f"The 3.8% investment tax is not counted: {foreign}. PTET can save more than shown.",))
         print(render_markdown(report))
         return 0
     except (WorkspaceError, PtetError, ProjectionError, ScenarioError, RolloverError, ValueError) as e:

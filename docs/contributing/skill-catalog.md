@@ -333,16 +333,15 @@ no extractor reads. Its extensions are the tie-out's, held equal by test.
   scenario tax is *anchored* to the real `result.json` line 24 (only the marginal effect is
   modeled). `extract_baseline_inputs` also carries a `held` block that no delta touches: the
   other line-10 adjustments, each owner's Schedule SE wages, Medicare wages and Form 8995
-  line 2. A business return that the zero-change recompute does not reproduce is refused by
-  every planner (`require_the_return`), and `tests/test_households.py` checks five complete
+  line 2. A return that the zero-change recompute does not reproduce is refused by every
+  planner (`require_the_return`), and `tests/test_households.py` checks five complete
   returns and their year-end moves against an independent calculator. Writes derived `scenarios/<name>.json` siblings (stackable via `--base`); never
   mutates `result.json`/`taxpayer_profile.json`. Federal only (v1).
 - **`/tax-roth-convert`** — Roth conversion ladder: after `/tax-compute`, sweeps conversion
   amounts `$0..--max` in `--step` increments (default $100K / $5K) via the `compute_scenario`
   keystone, charts the marginal cost per dollar, and flags exactly which rung first trips the
   LTCG 0/15/20% breakpoints, the NIIT threshold, and each IRMAA tier. Tax is *anchored* to
-  `result.json` line 24; NIIT (the one federal component the keystone omits that a conversion
-  can trigger) is layered on outside the keystone via `compute_niit`. Medicare MAGI
+  `result.json` line 24, NIIT included. Medicare MAGI
   is AGI plus line 2a. The IRMAA table comes from the separate cache two years
   after the conversion year. The Part B and D surcharge change from the zero-conversion
   rung is weighted by confirmed enrollment months and shown separately from
@@ -463,7 +462,7 @@ caller. `compute_scenario` (scenario, Roth ladder, Roth plan, harvest, PTET) and
 `federal_tax`. `return_builder` holds the lines a return records, so
 it takes `line_16_tax` and `line_22_tax` and adds up the rest as the form prints it. Put a
 federal rule in it, not in a planner: `tests/test_liability.py` fails when another module
-works out line 16 or the child credit.
+works out line 16, the child credit or the 3.8% tax.
 
 ### Read-only planning skills
 

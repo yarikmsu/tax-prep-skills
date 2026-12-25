@@ -420,8 +420,7 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
 - **Federal only on the anchored side.** State is a marginal estimate.
 - **Holding period uses fixed 365-day comparison.** Leap years may shift the boundary
   by 1 day on lots held very close to one year.
-- **NIIT relief (§1411, 3.8%)** is layered OUTSIDE the keystone via `compute_niit` (the
-  shared keystone deliberately omits NIIT). A high-MAGI taxpayer harvesting capital losses
+- **NIIT relief (§1411, 3.8%)** is part of the federal savings. A high-MAGI taxpayer harvesting capital losses
   gets NIIT relief from a lower NII base AND from MAGI dropping further below (or even
   below) the §1411 threshold; both effects are reflected. NII is interest, ordinary
   dividends and the Schedule D net, short-term gains included; a net loss lowers it up to

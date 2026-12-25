@@ -172,12 +172,10 @@ missing fetched law without the user's explicit plan selection.
   cost can be higher. Medicare MAGI does not add back excluded savings-bond
   interest (Form 8815), so for a Form 8815 filer it can read low.
   [SSA Medicare MAGI and lookback](https://secure.ssa.gov/POMS.NSF/LNX/0601101010)
-- When the recomputed AGI differs from line 11, a banner says so: the recompute
-  reads some income differently. A return with a business is refused instead,
-  when its AGI, taxable income or SE tax is not reproduced. The brackets, long-term-gain rates
-  and credit phase-outs then start from the wrong income, so the federal cost
-  and the long-term-gain crossings can be wrong in either direction.
-- When line 10 holds adjustments beyond half the SE tax, a second banner says
+- A return is refused when the recompute, with no conversion, does not reproduce its
+  line 11, line 15 and self-employment tax: every bracket and limit would start from
+  the wrong income. Run `/tax-compute` again; never edit a line to pass.
+- When line 10 holds adjustments beyond half the SE tax, a banner says
   they are held fixed. One that phases out as income rises (an IRA deduction,
   student-loan interest) makes the federal cost, MAGI and the Medicare cost
   higher than shown.

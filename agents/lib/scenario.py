@@ -44,7 +44,6 @@ from agents.lib.tax_computations import (  # noqa: E402
     _medical_deductible,
     _coerce_numeric,
     _scenario_se,
-    compute_niit,
     compute_scenario,
     compute_taxable_ss,
     net_capital_gains,
@@ -488,6 +487,13 @@ def extract_baseline_inputs(result: dict) -> dict:
     return inputs
 
 
+def _recorded_qbi_component(result: dict) -> float:
+    """The QBI deduction as the return worked it, for one a plan cannot rework."""
+    parts = [_num(_get(result, f"form_8995_qbi.{line}", default=0), f"Form 8995 {line}")
+             for line in ("line_5_qbi_component", "line_9_reit_component")]
+    return max(0.0, sum(parts), _num(_get(result, "form_1040.line_13a_qbi_deduction", default=0), "line 13a"))
+
+
 def _held_from_return(result: dict, inputs: dict) -> dict:
     """What the return recorded beside its income, for the keystone to hold.
 
@@ -504,15 +510,13 @@ def _held_from_return(result: dict, inputs: dict) -> dict:
         or sum(_known_non_negative(lines.get(key)) or 0.0 for key in (
             "line_1_medicare_wages", "line_2_unreported_tips", "line_3_form_8919_wages"))
         or max(0.0, inputs["wages"]))}
-    line_10 = _known_non_negative(form.get("line_10_adjustments")) or 0.0
+    line_10 = max(0.0, _num(form.get("line_10_adjustments"), "Form 1040 line 10"))
     sheet = result.get("schedule_se")
     rows = sheet.get("by_owner") if isinstance(sheet, dict) else None
     if not isinstance(sheet, dict) or not isinstance(rows, dict) or not rows:
         if inputs["self_employment_net"] <= 0:
             held["other_adjustments"] = line_10
-            parts = [_num(_get(result, f"form_8995_qbi.{line}", default=0), f"Form 8995 {line}")
-                     for line in ("line_5_qbi_component", "line_9_reit_component")]
-            held["qbi_component"] = max(0.0, sum(parts), _num(form.get("line_13a_qbi_deduction"), "line 13a"))
+            held["qbi_component"] = _recorded_qbi_component(result)
         return held
     trades = _get(result, "schedule_c.activities", default=None)
     in_business = {row.get("person") for row in trades if isinstance(row, dict)} if isinstance(trades, list) else set()
@@ -529,22 +533,24 @@ def _held_from_return(result: dict, inputs: dict) -> dict:
     qbi = result.get("form_8995_qbi")
     if isinstance(qbi, dict) and (_known_amount(qbi.get("line_2_total_qbi"))
                                   or _known_amount(qbi.get("line_6_reit_dividends"))):
-        held.update(qbi_income=_num(qbi.get("line_2_total_qbi"), "Form 8995 line 2"),
-                    reit_dividends=max(0.0, _num(qbi.get("line_6_reit_dividends"), "Form 8995 line 6")))
+        # Lines 3 and 7 are losses from an earlier year, negative as the form prints them.
+        business, reit = (
+            _num(qbi.get(line), f"Form 8995 {line}") - abs(_num(qbi.get(loss), f"Form 8995 {loss}"))
+            for line, loss in (("line_2_total_qbi", "line_3_prior_loss"),
+                               ("line_6_reit_dividends", "line_7_prior_reit_ptp_loss")))
+        held.update(qbi_income=business, reit_dividends=max(0.0, reit))
+    elif inputs["self_employment_net"] <= 0:
+        # Form 8995-A, or none: what is on line 13a is not from this business.
+        held["qbi_component"] = _recorded_qbi_component(result)
     return held
 
 
 def require_the_return(result: dict, base_out: dict) -> None:
-    """Refuse a business return the plan cannot reproduce with nothing changed.
+    """Refuse a return the plan cannot reproduce with nothing changed.
 
-    A deduction, a wage base or a QBI limit the keystone does not model moves
-    its bracket and its SE tax, so every saving it prices is off. Only a
-    return with self-employment income is held to this; the others keep the
-    caveats of the report they appear in."""
+    An income, a deduction, a wage base or a QBI limit that the plan does not
+    hold moves its bracket, so every saving it prices is off."""
     form = result.get("form_1040") or {}
-    if (base_out["se_tax"] == 0
-            and not _known_amount(_get(result, "schedule_se.schedule_2_line_4_se_tax", default=0))):
-        return
     for name, recorded, planned in (
             ("Form 1040 line 11 (AGI)", form.get("line_11_agi"), signed_agi(base_out)),
             ("Form 1040 line 15 (taxable income)", form.get("line_15_taxable_income"), base_out["taxable_income"]),
@@ -553,7 +559,7 @@ def require_the_return(result: dict, base_out: dict) -> None:
         amount = _known_amount(recorded)
         if amount is not None and abs(amount - planned) >= 1:
             raise ScenarioError(
-                f"Planning does not reproduce this business return: with no change it has {_money(planned)} for "
+                f"Planning does not reproduce this return: with no change it has {_money(planned)} for "
                 f"{name}, and the return has {_money(amount)}. Run /tax-compute again; if they still differ, price "
                 "the change with /tax-compute on a copy of the return.")
 
@@ -591,20 +597,6 @@ def _foreign_income_gap(flags: dict) -> str:
         return ("the profile does not answer `lives_abroad`, and its income limit counts excluded "
                 "foreign income")
     return ""
-
-
-def _net_investment_income(inputs: dict, short_term_gain: float, loss_limit: float) -> float:
-    """NII for NIIT: interest + ordinary dividends + the net capital gain or loss.
-
-    Form 8960 line 5a is Form 1040 line 7, so a net loss counts up to the yearly
-    limit; the total can be below zero, which owes no NIIT. A Roth conversion /
-    IRA distribution is NOT investment income and is excluded. Constant across
-    the ladder's sweep, so NIIT rises there only via MAGI clearing the threshold.
-    """
-    interest = _num(inputs.get("taxable_interest"), "taxable_interest")
-    dividends = _num(inputs.get("ordinary_dividends"), "ordinary_dividends")
-    cap_gain = max(-loss_limit, _num(inputs.get("capital_gains"), "capital_gains") + short_term_gain)
-    return round(interest + dividends + cap_gain, 2)
 
 
 def _niit_params(tax_law: dict, filing_status: "str | None") -> "tuple[float | None, float]":
@@ -687,6 +679,7 @@ def _rate_kwargs(profile: dict, tax_law: dict, filing_status: "str | None",
             f"No federal brackets for status '{full_key}' in tax_law. Run /tax-setup to fetch."
         )
     cg_zero, cg_fifteen = capital_gains_limits(tax_law, filing_status, "scenario")
+    niit_threshold, niit_rate = _niit_params(tax_law, filing_status)
     ctc_cfg = fed.get("child_tax_credit", {}) or {}
     addl_cfg = fed.get("additional_medicare_tax", {}) or {}
     return {
@@ -705,6 +698,8 @@ def _rate_kwargs(profile: dict, tax_law: dict, filing_status: "str | None",
         "qbi_minimum": ({"tax_year": tax_law.get("tax_year"), "qbi_minimum": fed.get("qbi_minimum"),
                          "active_qualified_trade": True}
                         if (profile.get("flags") or {}).get("qbi_active_trade") is True else None),
+        "niit_threshold": niit_threshold,
+        "niit_rate": niit_rate,
         "deduction": return_deduction(result),
     }
 
@@ -832,6 +827,11 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     filing_status = ((result.get("meta", {}) or {}).get("filing_status")
                      or profile.get("filing_status"))
     rate_kwargs = _rate_kwargs(profile, tax_law, filing_status, result)
+    niit_gap = "" if rate_kwargs["niit_threshold"] else "the tax-law cache has no `federal.niit.threshold`"
+    foreign = _foreign_income_gap(profile.get("flags") or {})
+    if foreign:
+        # MAGI adds back excluded foreign income, which the return's lines do not show.
+        rate_kwargs["niit_threshold"], niit_gap = None, foreign
     base = resolve_base(result, base_scenario, year, filing_status)
     if base["anchor"] is not None:
         _require_the_same_deduction(base["anchor"], rate_kwargs["deduction"])
@@ -881,28 +881,11 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     # Binding caps can be re-priced only with confirmed donation classes.
     refuse_where_the_charity_cap_moves(result, return_agi, priced, repriced=repriced)
 
-    # NIIT is on line 24 and not in the keystone. MAGI is line 11 plus each
-    # point's own move.
-    niit_threshold, niit_rate = _niit_params(tax_law, filing_status)
-    niit_gap = "" if niit_threshold is not None else "the tax-law cache has no `federal.niit.threshold`"
-    foreign = _foreign_income_gap(profile.get("flags") or {})
-    if foreign:
-        # MAGI adds back excluded foreign income, which the return's lines do not show.
-        niit_threshold, niit_gap = None, foreign
-    line_11 = _known_amount((result.get("form_1040") or {}).get("line_11_agi"))
-    if line_11 == 0 and abs(return_agi) >= 1:
-        raise ScenarioError("Form 1040 line 11 is 0, the template's placeholder, although the return has "
-                            "income. Run /tax-compute before modeling this return.")
     resolved_inputs = _merged_inputs(base_inputs, deltas)
-    for out, inputs, agi in ((base_out, base_inputs, priced[0]), (scen_out, resolved_inputs, priced[1])):
-        magi = agi + (0.0 if line_11 is None else line_11 - return_agi)
-        nii = _net_investment_income(inputs, original_inputs["held"]["short_term_gain"],
-                                     rate_kwargs["capital_loss_limit"])
-        out["niit"] = compute_niit(magi, nii, niit_threshold, rate=niit_rate)
-        out["total_federal_tax"] = round(out["total_federal_tax"] + out["niit"], 2)
-    # `magi` and `nii` are the scenario's here, the loop's last point.
     added = max(0.0, resolved_inputs["other_income"] - original_inputs["other_income"])
-    niit_if_investment = round(compute_niit(magi, nii + added, niit_threshold, rate=niit_rate) - scen_out["niit"], 2)
+    invested = {**base_inputs, "held": {**base_inputs["held"], "net_investment_income":
+                                        scen_out["net_investment_income"] + added}}
+    niit_if_investment = round(compute_scenario(invested, deltas, **rate_kwargs)["niit"] - scen_out["niit"], 2)
 
     # Anchor is constant across a stack: original result.json line 24 + the zero-delta
     # recompute of the ORIGINAL inputs. For base=result.json we establish it here.
@@ -976,7 +959,7 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
             result, return_agi, priced)),
         schedule_a_repriced=repriced,
         schedule_a_held=held_notes,
-        state_effect=state_effect, niit_modeled=niit_threshold is not None, niit_gap=niit_gap,
+        state_effect=state_effect, niit_modeled=not niit_gap, niit_gap=niit_gap,
         niit_if_investment_income=niit_if_investment,
         se_tax_if_pay_moves=_se_tax_if_pay_moves(resolved_inputs, rate_kwargs["ss_wage_base"]),
     )

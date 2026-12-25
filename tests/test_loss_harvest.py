@@ -457,7 +457,7 @@ def test_build_harvest_raises_when_only_qualified_div_present_and_cg_missing():
     # Even with NO LT cap gain, qualified dividends alone trigger the QDCG
     # worksheet and would be mispriced at ordinary rates. Guard must fire.
     res = _load("result.json")
-    res["form_1040"]["line_7_capital_gain"] = 0
+    _set_line_7(res, 0)
     res["form_1040"]["line_3a_qualified_dividends"] = 8000  # still positive
     res["schedule_d"] = {
         "part_i_short_term": {"line_7_net_short_term": 0},
@@ -477,7 +477,7 @@ def test_build_harvest_allows_missing_cg_when_no_preferential_income():
     # thresholds genuinely don't matter → guard MUST allow the run.
     res = _load("result.json")
     res["form_1040"]["line_3a_qualified_dividends"] = 0
-    res["form_1040"]["line_7_capital_gain"] = 0
+    _set_line_7(res, 0)
     res["schedule_d"] = {
         "part_i_short_term": {"line_7_net_short_term": 0},
         "part_ii_long_term": {"line_15_net_long_term": 0},
@@ -1414,7 +1414,7 @@ def test_build_harvest_loss_exceeds_gains_triggers_3k_cap_and_carryforward():
                          "acquired": "2020-01-01", "quantity": 100,
                          "cost_basis": 60000, "current_value": 50000, "tax_advantaged": False}])  # LT loss 10000
     res = _load("result.json")
-    res["form_1040"]["line_7_capital_gain"] = 0
+    _set_line_7(res, 0)
     res["schedule_d"] = {
         "part_i_short_term": {"line_7_net_short_term": 0},
         "part_ii_long_term": {"line_15_net_long_term": 0},
@@ -1437,7 +1437,7 @@ def test_build_harvest_mfs_uses_1500_loss_cap():
                          "tax_advantaged": False, "owner": "taxpayer"}])
     res = _load("result.json")
     res["meta"]["filing_status"] = "MFS"
-    res["form_1040"]["line_7_capital_gain"] = 0
+    _set_line_7(res, 0)
     res["schedule_d"] = {
         "part_i_short_term": {"line_7_net_short_term": 0},
         "part_ii_long_term": {"line_15_net_long_term": 0},
@@ -1453,10 +1453,18 @@ def test_build_harvest_mfs_uses_1500_loss_cap():
         "short_term": 0, "long_term": 8500, "total": 8500}
 
 
-def _carryover_build(schedule_d, line_7, *, agi=255000, deductions=30000, standard=30000):
+def _set_line_7(res, gain):
+    """Line 7, with line 11 moved by as much: a plan refuses a return whose lines disagree."""
+    form = res["form_1040"]
+    form["line_11_agi"] += gain - form["line_7_capital_gain"]
+    form["line_7_capital_gain"] = gain
+
+
+def _carryover_build(schedule_d, line_7, *, agi=None, deductions=30000, standard=30000):
     res = _load("result.json")
-    res["form_1040"]["line_7_capital_gain"] = line_7
-    res["form_1040"]["line_11_agi"] = agi
+    _set_line_7(res, line_7)
+    if agi is not None:
+        res["form_1040"]["line_11_agi"] = agi
     res["form_1040"]["line_12_standard_deduction"] = standard
     if deductions is not None:
         res["form_1040"]["line_14_total_deductions"] = deductions
@@ -1586,17 +1594,32 @@ def test_a_zero_combined_baseline_is_not_split_by_term(schedule_d, line_7):
     assert "not split by term" in lh.render_markdown(report)
 
 
-@pytest.mark.parametrize("line_7, split", [(0, True), (-2000, False)])
-def test_the_blank_template_schedule_d_is_no_activity(line_7, split):
+def test_the_blank_template_schedule_d_is_no_activity():
     # The template ships blank nets, and the builder leaves them on a return
     # with no sale. An amount on line 7 beside them came from somewhere else.
     template = Path(lh.__file__).parents[1] / "templates" / "result_template.json"
-    report = _carryover_build(json.loads(template.read_text())["schedule_d"], line_7)
-    assert ("not split by term" not in lh.render_markdown(report)) is split
-    assert report.effects["carryforward"]["added"]["total"] == 3250 - line_7
-    if split:
-        added = report.effects["carryforward"]["added"]
-        assert added["short_term"] + added["long_term"] == added["total"] == 3250
+    schedule_d = json.loads(template.read_text())["schedule_d"]
+    report = _carryover_build(schedule_d, 0)
+    assert "not split by term" not in lh.render_markdown(report)
+    added = report.effects["carryforward"]["added"]
+    assert added["short_term"] + added["long_term"] == added["total"] == 3250
+    with pytest.raises(lh.ScenarioError, match="does not reproduce this return.*line 11"):
+        _carryover_build(schedule_d, -2000)
+
+
+def test_a_short_term_loss_lowers_the_investment_tax():
+    # 20,000 of short-term gain at an income far over the limit, less a 5,000
+    # short-term loss: 3.8% of the 5,000.
+    res = _load("result.json")
+    res["schedule_d"] = _by_term(20000, 0)
+    _set_line_7(res, 20000)
+    res["form_1040"]["line_1z_total_wages"] += 200000
+    res["form_1040"]["line_11_agi"] += 200000
+    holdings = _holdings_with([{"id": "ST", "ticker": "X", "account": "A", "acquired": "2026-06-01", "quantity": 10,
+                                "cost_basis": 6000, "current_value": 1000, "tax_advantaged": False}])
+    report = lh.build_harvest(res, _load("taxpayer_profile.json"), _load("tax_law_2026.json"), holdings, 2026,
+                              name="short", today=TODAY)
+    assert report.niit_relief == 190
 
 
 @pytest.mark.parametrize("part", ["part_i_short_term", "part_ii_long_term"])

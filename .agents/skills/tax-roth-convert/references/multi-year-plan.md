@@ -88,8 +88,8 @@ note gives the amount where it held the conversion back.
 Filing-year income, deduction, children, status and Social Security facts must
 match the recorded return. Its federal/state point uses the existing ladder
 unchanged. NIIT addbacks that its anchor cannot represent
-require separate reviewed modeling, and so does a return whose recomputed AGI
-differs from line 11. Do not edit the return to make a plan fit.
+require separate reviewed modeling. A return the plan does not reproduce is
+refused. Do not edit the return to make a plan fit.
 
 ## Covered-year law and named forecasts
 

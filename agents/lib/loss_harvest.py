@@ -92,17 +92,12 @@ from agents.lib.tax_computations import (  # noqa: E402
     qdcg_worksheet_applies,
     _coerce_numeric,
     capital_loss_carryover,
-    compute_niit,
     compute_scenario,
     state_brackets_for_status,
 )
 from agents.lib.secure_fs import redact  # noqa: E402
 # Reuse the NIIT helpers from /tax-roth-convert so the two anchored-skills agree
 # on how baseline NII is defined and how NIIT params are pulled from tax_law.
-from agents.lib.roth_ladder import (  # noqa: E402
-    _net_investment_income,
-    _niit_params,
-)
 from agents.lib.workspace import (  # noqa: E402
     WorkspaceError,
     add_workspace_argument,
@@ -1722,16 +1717,11 @@ class HarvestReport:
     capital_loss_used_against_ordinary: float  # the $3K/$1.5K-MFS portion (>= 0)
     capital_loss_carryforward: float           # Schedule D worksheet total after harvest
 
-    # Federal anchored savings (regular tax + NIIT layered on top)
+    # Federal anchored savings, the 3.8% tax included
     baseline_fed_tax: float
     harvested_fed_tax: float
     fed_savings: float
-    # NIIT (Net Investment Income Tax, §1411) — layered OUTSIDE the keystone in
-    # the same pattern /tax-roth-convert uses. compute_scenario deliberately
-    # omits NIIT; line_24 already includes baseline NIIT (Schedule 2 line 12 →
-    # 1040 line 23 → line 24). We compute baseline & harvested NIIT from the
-    # keystone's AGI + the NII (interest, ordinary dividends and the Schedule D
-    # net) and integrate ONLY the *delta* into the anchor.
+    # NIIT (Net Investment Income Tax, §1411), part of both figures above.
     baseline_niit: float           # for transparency in JSON / markdown
     harvested_niit: float
     niit_relief: float             # = baseline_niit - harvested_niit (>= 0 for a harvest)
@@ -2123,6 +2113,8 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
 
     # Rates needed for est_value_per_dollar (ranking) — based on baseline state
     base_out = compute_scenario(base_inputs, {}, **rate_kwargs)
+    # Before the check below, so a missing Schedule D net is named as that.
+    base_st, base_lt, gains_source = _baseline_capital_gains(result)
     require_the_return(result, base_out)
     baseline_recompute = base_out["total_federal_tax"]
     anchor = {"line_24": line24, "baseline_recompute_total": baseline_recompute}
@@ -2227,7 +2219,6 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
                                and not lot.held_back), 2)
 
     # Baseline Schedule D
-    base_st, base_lt, gains_source = _baseline_capital_gains(result)
     base_cap_input, base_ord_short = _net_capital_gains(base_st, base_lt)
 
     # Post-harvest Schedule D
@@ -2247,16 +2238,9 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         "other_income": round(new_ord_short - base_ord_short, 2),
     }
 
-    # NIIT params + baseline NII pulled BEFORE the no-delta short-circuit so
-    # they're available for the report regardless of whether a harvest is
-    # actually applied (transparency: the user sees baseline NIIT even when
-    # there's nothing to harvest).
-    niit_threshold, niit_rate = _niit_params(tax_law, filing_status)
-    baseline_nii = _net_investment_income(base_inputs, base_ord_short, loss_cap)
     return_agi = signed_agi(base_out)
-    baseline_niit = compute_niit(base_out["agi"], baseline_nii,
-                                 niit_threshold, rate=niit_rate)
-    niit_modeled = niit_threshold is not None
+    baseline_niit = base_out["niit"]
+    niit_modeled = rate_kwargs["niit_threshold"] is not None
 
     if delta["capital_gains"] == 0 and delta["other_income"] == 0:
         # Anchor-invariant: no harvest → harvested = line_24 exactly. baseline
@@ -2268,29 +2252,18 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         harv_out = base_out
         repriced, held_notes = False, []
     else:
-        harv_held = compute_scenario(base_inputs, delta, **rate_kwargs)
+        harvest_inputs = {**base_inputs, "held": {**base_inputs["held"], "short_term_gain": new_ord_short}}
+        harv_held = compute_scenario(harvest_inputs, delta, **rate_kwargs)
         # AA23: the federal side on a Schedule A priced at the harvested AGI,
         # where the return recorded what a re-run needs. The state estimate
         # below keeps the held figure: it prices a federal taxable-income
         # change at a STATE rate, and the federal deduction is not the state's.
         (harv_out,), repriced, held_notes = reprice_outcomes(
-            result, rate_kwargs, return_agi, [(base_inputs, delta)],
+            result, rate_kwargs, return_agi, [(harvest_inputs, delta)],
             [harv_held])
         harvested_agi = signed_agi(harv_out)
-        # Layer NIIT OUTSIDE the keystone (which omits it). The DELTA is what
-        # the anchored figure consumes; we don't subtract baseline_niit (which
-        # would double-count, since line_24 already carries the real baseline
-        # NIIT). Mirrors the architectural pattern from /tax-roth-convert.
-        harvested_inputs = dict(base_inputs)
-        for k, v in delta.items():
-            harvested_inputs[k] = round(
-                _coerce_numeric(harvested_inputs.get(k, 0), default=0) + v, 2)
-        harvested_nii = _net_investment_income(harvested_inputs, new_ord_short, loss_cap)
-        harvested_niit = compute_niit(harv_out["agi"], harvested_nii,
-                                      niit_threshold, rate=niit_rate)
-        niit_delta = round(harvested_niit - baseline_niit, 2)  # <= 0 for a harvest
-        regular_tax_delta = harv_out["total_federal_tax"] - baseline_recompute
-        harvested_anchored = round(line24 + regular_tax_delta + niit_delta, 2)
+        harvested_niit = harv_out["niit"]
+        harvested_anchored = round(line24 + harv_out["total_federal_tax"] - baseline_recompute, 2)
 
     fed_savings = round(line24 - harvested_anchored, 2)
     niit_relief = round(baseline_niit - harvested_niit, 2)
@@ -2853,10 +2826,8 @@ def render_markdown(r: HarvestReport) -> str:
               "ordinary rates on preferential income when either the 0%- or 15%-bracket "
               "threshold is missing, which would INFLATE fed_savings — the scanner "
               "refuses to run in that state. Run `/tax-setup` if /tax-harvest errors out.",
-              "- **NIIT relief (§1411, 3.8%)** is layered OUTSIDE the keystone via "
-              "`compute_niit` (the keystone deliberately omits NIIT, so we recompute it "
-              "for baseline and harvested inputs and integrate only the *delta* into "
-              "the anchor). A high-MAGI taxpayer harvesting capital losses gets relief "
+              "- **NIIT relief (§1411, 3.8%)** is part of the federal "
+              "savings. A high-MAGI taxpayer harvesting capital losses gets relief "
               "both from a lower NII base AND from MAGI dropping further below (or even "
               "below) the §1411 threshold; both are reflected. Net investment income "
               "is interest, ordinary dividends and the Schedule D net: short-term "

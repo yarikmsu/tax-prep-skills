@@ -186,7 +186,11 @@ def harvest_case(gain=500000, loss=10000, *, short_loss=0, taxable=True):
     law['tax_year'] = 2025
     law['state'] = config()
     p.update(address=dict(state='WA'), filing_status='MFJ', washington_inputs=inputs())
+    moved = gain - r['form_1040']['line_7_capital_gain']
     r['form_1040']['line_7_capital_gain'] = gain
+    for line in ('line_11_agi', 'line_15_taxable_income'):
+        if line in r['form_1040']:
+            r['form_1040'][line] += moved
     r['schedule_d']['part_i_short_term']['line_7_net_short_term'] = 0
     r['schedule_d']['part_ii_long_term']['line_15_net_long_term'] = gain
     r['schedule_d']['line_16_combined'] = gain

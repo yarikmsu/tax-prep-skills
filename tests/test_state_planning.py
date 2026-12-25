@@ -114,13 +114,15 @@ def test_nc_medical_floor_and_election_move():
     assert r.state_effect["delta_total_tax"] == 467.50
 
 
-def test_actual_return_agi_frame_and_separation_from_simplified_baseline():
+def test_the_state_effect_starts_from_the_agi_of_the_return():
     result, law = case()
-    result["form_1040"]["line_1z_total_wages"] = 80000  # simplified model's AGI differs
     r = report(result, law)
-    assert r.base_outcome.agi == 80000
     assert [p["agi"] for p in r.state_effect["points"]] == [60000, 61000]
     assert r.state_effect["delta_total_tax"] == 63.75
+    # Wages that line 11 does not have: neither tax can be priced.
+    result["form_1040"]["line_1z_total_wages"] = 80000
+    with pytest.raises(scenario.ScenarioError, match="does not reproduce this return.*line 11"):
+        report(result, law)
 
 
 @pytest.mark.parametrize("code", ["CA", "NC", "NY"])

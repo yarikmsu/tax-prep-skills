@@ -74,9 +74,9 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    exclusion add-backs, MFS evidence or adjustments are explicit asks, including
    in headless runs. Never infer gross benefits from line 6b. Lump-sum elections
    and combined IRA worksheets require separate reviewed modeling.
-   A return with a business is refused when the recompute, with no change, does not
-   reproduce its line 11, line 15 and self-employment tax. Record Schedule SE and
-   Form 8995 line 2 with `/tax-compute`; never edit them to pass.
+   A return is refused when the recompute, with no change, does not reproduce its
+   line 11, line 15 and self-employment tax. Record what is missing (Schedule D,
+   Schedule SE, Form 8995 line 2) with `/tax-compute`; never edit a line to pass.
    For state effects, read `docs/contributing/state-planning.md` and record
    reviewed `result.state_planning_inputs` plus covered-year fetched state law.
    Ask for missing classification, residency, raw deductions and local evidence;

@@ -154,7 +154,10 @@ Steps:
 
 2. **Anchored federal benefit.** The PTET paid is fed into `compute_scenario` as a
    negative `other_income` delta; the federal tax saved is the difference around
-   the real `result.json` line 24.
+   the real `result.json` line 24, the 3.8% investment tax that a lower income saves
+   included. It is left out, with a note, for a filer who may exclude foreign income.
+   K-1 income is not counted as investment income itself, so an owner who
+   does not work in the business can save more than shown.
 
 3. **Forgone-SALT offset.** Only state tax that would have fit under your remaining
    SALT cap was federally deductible anyway. The cap is year/status-aware and is
