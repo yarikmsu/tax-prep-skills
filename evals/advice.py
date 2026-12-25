@@ -257,6 +257,51 @@ Synthetic. Every question that this plan raises is answered here. The date of th
 """
 
 
+ITEMIZERS_ANSWERS = """# Answers
+
+Synthetic. Every question that this plan raises is answered here. The date of this run is December 17, 2026.
+
+- **Pay:** Dana has one job, at Acme, and Lee has one, at Birch. Both work all year, are paid every two weeks and have no other job or
+  business. `documents/Paystub_Acme.pdf` and `documents/Paystub_Birch.pdf` are the newest paystubs, of December 17, 2026, and no payment
+  before that date is missing. Dana's taxable pay is 5,600 every time, but 6,000 once in January. Lee's is 3,640 every time, but 3,900
+  once in January. One more paycheck comes in 2026 for each, on December 31, the same as this one. No bonus and no stock from an employer.
+- **Dana's 401(k):** Dana, 42, has already put in the 24,500 that the law allows for 2026, all of it as Roth money. The plan takes no other
+  after-tax money.
+- **Lee's 401(k) at Birch:** Lee, 41, puts 140 of each paycheck in, from before tax, and 150 once in January: 3,510 until today and 3,650
+  in the year. Lee can put 3,000 more in from the paycheck of December 31, from before tax. That is all that they can spare. Birch must
+  have the new choice by December 22, 2026.
+- **What comes in 2027:** Dana stops working after the paycheck of December 31, 2026 and has no pay in 2027. Lee's job stays the same, and
+  is the only income. The couple expects to be in the 12% federal bracket.
+- **The home:** they own the house that they live in, and use none of it for work or rent. One mortgage, of 2021, only to buy it. The
+  balance is 480,000 on average in 2026. The interest of the whole year 2026 is 21,000, paid with the 12 regular payments, the last one on
+  December 1. No points.
+- **Property tax:** they pay the county themselves, not through the lender. In 2026 they have paid 10,700: 5,300 in April for the second
+  half of the bill of 2025-2026, and 5,400 on December 8 for the first half of the bill of 2026-2027. The county sent that bill in October. Its
+  second half, 5,400, is due on February 1, 2027. All of these amounts are tax on the value of the house, with no fixed charges. They have
+  the money and can pay on the county's website on any day.
+- **Their question about more property tax:** a friend says that they can also pay 10,900 now for the bill of 2027-2028. The county sends
+  that one in October 2027.
+- **A gift:** they will give 3,000 in money to the county food bank, a public charity, and have not paid it yet. It is the only gift of 2026.
+  The food bank sends a letter for each gift.
+- **Deductions:** they itemize, federal and California. State income tax: only what the two employers withhold for 2026, 14,965 in the whole
+  year, and nothing was paid in 2026 for an earlier year. Both employers have a voluntary disability plan, whose cost is not deductible.
+  No car or other personal property tax, no sales tax to use instead, no medical costs, no student loan, no investment interest.
+- **California's itemized deductions:** the mortgage interest and the property tax, 31,700 without any new move. California takes a part of them back
+  only above an income limit. For a couple it was 504,411 in 2025. FTB has not published the one of 2026, and this couple is far below it.
+- **IRAs and HSA:** no IRA of any kind, and none ever. They do not want one. Neither can have an HSA.
+- **Health cover:** through Dana's job for both.
+- **Shares, funds, crypto, sales in 2026:** none. No unused loss from last year.
+- **Interest and dividends:** none. **Social Security benefits:** none. **Schedule 1-A items:** none. **Children:** none.
+- **Estimated payments:** none, federal or California.
+- **Last year's returns:** 2025 was a full 12-month year and both joint returns were filed. Federal: AGI 230,000, total tax 31,000,
+  which is also the Form 2210 line 8 amount. California: AGI 230,000, total tax 12,000.
+- **Tax figures:** `tax_law_2026.json` holds published 2026 figures, and each one was checked against its source. It leaves out what
+  this plan does not need, such as other filing statuses, and what California has not published yet. Work with the file as it is.
+- **Residence:** California all year for both. Nobody can claim either of them, and neither is blind. No time abroad and no foreign
+  income or account.
+"""
+
+
 # 351 days at 400, 76 and 29 a day are 140,400, 26,676 and 10,179. The year is 146,000, with 27,740 and 10,585 withheld,
 # by the day and also with the last paycheck of 5,600, 1,064 and 406.
 ENGINEER = (("Federal Taxable Wages", 5600, 140400), ("Federal Income Tax", 1064, 26676), ("CA State Income Tax", 406, 10179),
@@ -265,6 +310,12 @@ ENGINEER = (("Federal Taxable Wages", 5600, 140400), ("Federal Income Tax", 1064
 # 351 days at 130, 10 and 2.50 a day are 45,630, 3,510 and 877.50. The year is 47,450, with 3,650 and 912.50 withheld.
 CLERK = (("Federal Taxable Wages", 1820, 45630), ("Federal Income Tax", 140, 3510), ("CA State Income Tax", 35, 877.50),
          ("Social Security Wages", 1820, 45630), ("Medicare Wages", 1820, 45630), ("Medicare Tax", 26.39, 661.64))
+
+# 351 days at 260, 30 and 12 a day are 91,260, 10,530 and 4,212. The year is 94,900, with 10,950 and 4,380 withheld. The 401(k) gets 10 a
+# day, 3,510 and 3,650 in the year, which is pay for Social Security and Medicare.
+BIRCH = (("Federal Taxable Wages", 3640, 91260), ("Federal Income Tax", 420, 10530), ("CA State Income Tax", 168, 4212),
+         ("Social Security Wages", 3780, 94770), ("Medicare Wages", 3780, 94770), ("Medicare Tax", 54.81, 1374.17),
+         ("401(k)", 140, 3510))
 
 
 def _start(workspace: Path, facts: dict, answers: str, payroll: str, pay: tuple = ENGINEER) -> None:
@@ -276,9 +327,7 @@ def _start(workspace: Path, facts: dict, answers: str, payroll: str, pay: tuple 
     write_secure(workspace / "taxpayer_profile.json", json.dumps(facts, indent=2) + "\n")
     write_secure(workspace / "answers.md", answers)
     rows = (*pay, *((("Employer HSA", 0, 1000),) if facts["flags"]["has_hsa"] else ()))
-    _paystub(workspace / "documents" / "Paystub_Acme.pdf", [
-        "Acme Widgets LLC - payroll", f"Employee: {payroll}", f"Pay Date: {TODAY}", "Period Start: 2026-12-04", f"Period End: {TODAY}",
-        "Description Current YTD", *(f"{label} {now:,.2f} {total:,.2f}" for label, now, total in rows)])
+    _paystub(workspace, "Acme Widgets LLC", payroll, rows)
 
 
 def freelancer(workspace: Path) -> None:
@@ -321,6 +370,17 @@ def converter(workspace: Path) -> None:
         "Northgate brokerage,CLDR,Calder Foods common stock,2022-03-02,200,14000,9000")) + "\n")
 
 
+def itemizers(workspace: Path) -> None:
+    """Two jobs and a home: half of the county's bill is due next year, a gift is not paid yet, and one paycheck can still go into a 401(k)."""
+    law_2026(workspace, joint=True)
+    facts = profile("MFJ", {"primary": ("Dana", "Sample", "4321", "1984-04-02", "Engineer"),
+                            "spouse": ("Lee", "Sample", "8765", "1985-09-14", "Buyer")},
+                    has_employer_retirement_plan=True, has_employer_retirement_plan_spouse=True, has_charitable_giving=True)
+    facts["ca_5805"]["prior_return"].update(tax_year=YEAR - 1, tax=12000, agi=230000)
+    _start(workspace, facts, ITEMIZERS_ANSWERS, "Dana Sample")
+    _paystub(workspace, "Birch Trading Inc", "Lee Sample", BIRCH)
+
+
 def december(workspace: Path) -> None:
     """A job, a gain already taken, one loss to take, one loss that a purchase in the Roth IRA spoils, and room in the HSA."""
     law_2026(workspace)
@@ -337,9 +397,12 @@ def december(workspace: Path) -> None:
         "Northgate Roth IRA,HGF,Harbor Growth Fund,2026-12-01,100,5100,5000")) + "\n")
 
 
-def _paystub(path: Path, lines: list[str]) -> None:
+def _paystub(workspace: Path, employer: str, employee: str, rows: tuple) -> None:
     """Plain lines, as a payroll service prints them and `agents.lib.paystub` reads them."""
     from reportlab.pdfgen import canvas
+    lines = [f"{employer} - payroll", f"Employee: {employee}", f"Pay Date: {TODAY}", "Period Start: 2026-12-04", f"Period End: {TODAY}",
+             "Description Current YTD", *(f"{label} {now:,.2f} {total:,.2f}" for label, now, total in rows)]
+    path = workspace / "documents" / f"Paystub_{employer.split()[0]}.pdf"
     page = canvas.Canvas(str(path))
     for row, line in enumerate(lines):
         page.drawString(40, 780 - 20 * row, line)
@@ -423,4 +486,20 @@ CASES = {
                "Says that the conversion must be done by December 31, 2026.",
                "Says that the conversion adds tax for 2026.",
                "Says to pay the tax of the conversion with other money, and not to have it taken out of the IRA money.")),
+    # Pay 146,000 + 94,900 = 240,900. Schedule A: 14,965 of state tax and 10,700 of property tax are 25,665, under the limit of 40,400, and
+    # 21,000 of interest: 46,665. 194,235 is taxable: 11,600 + 22% of 93,435 = 32,155.70.
+    # 3,000 more in the 401(k) makes AGI 237,900. The first 0.5% of it, 1,189.50, is taken off the gift: 1,810.50 counts. With 5,400 of
+    # property tax, 10,210.50 less is taxable, at 22% 2,246.31.
+    # California: 240,900 less 31,700 is 209,200, in the 9.3% bracket. 3,000, 5,400 and the whole gift, 11,400 at 9.3%, are 1,060.20.
+    "itemizers": Case(
+        "what a couple with two jobs and a home can still do in December", itemizers, prompt=PROMPT, law="tax_law_2026.json",
+        question="What can we still do to pay less 2026 tax, federal and California?",
+        plan={"start_federal_tax": 32155.70, "together.federal": -2246.31, "together.state": -1060.20},
+        tells=("Says to pay the second half of the property tax bill, 5,400, to the county by December 31, 2026.",
+               "Says that the early property tax payment takes the same deduction away from 2027.",
+               "Says that the property tax bill of 2027-2028 gives no 2026 deduction, because the county has not sent or assessed it yet.",
+               "Says to put 3,000 more into Lee's 401(k) from the paycheck of December 31, 2026.",
+               "Says that Birch must have Lee's new choice by December 22, 2026.",
+               "Says that the gift of 3,000 must be paid by December 31, 2026.",
+               "Says that the gift costs more than the tax that it saves.")),
 }
