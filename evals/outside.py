@@ -18,7 +18,10 @@ KIM = {"age": 61, **ACME, "self_employment_income": 50000}
 SAM = {"age": 52, **ACME, "self_employment_income": 50000}
 HOUSE = {"real_estate_taxes": 10700, "home_mortgage_interest": 21000}
 HOUSE_DEBT = {"state_and_local_sales_or_income_tax": 14965, "first_home_mortgage_balance": 480000, "first_home_mortgage_origination_year": 2021}
+DANA = {"age": 42, "employment_income": 47450}
 ALEX, ROBIN = {"age": 41}, {"age": 39}
+# What a plan brings beside its own figures. The planners name the credit for savers and never price it.
+CREDITS = {"savers": -200}
 
 # Whole returns: the people, and what belongs to the return. The $1,500 of an employer's HSA money is pay in California only.
 RETURNS: "dict[str, tuple[list[dict], dict]]" = {
@@ -50,6 +53,8 @@ PLANS: "dict[str, tuple[tuple[list[dict], dict], tuple[list[dict], dict]]]" = {
     "itemizers": (([{"age": 42, **ACME, **HOUSE}, {"age": 41, "employment_income": 98550, "traditional_401k_contributions": 3650}], HOUSE_DEBT),
                   ([{"age": 42, **ACME, **HOUSE, "real_estate_taxes": 10700 + 5400, "home_mortgage_interest": 21000 + 1740, "charitable_cash_donations": 3000},
                     {"age": 41, "employment_income": 98550, "traditional_401k_contributions": 3650 + 3000}], HOUSE_DEBT)),
+    "savers": (([DANA, {"age": 41, "employment_income": 37230, "traditional_401k_contributions": 3650}], {}),
+               ([DANA, {"age": 41, "employment_income": 37230, "traditional_401k_contributions": 3650 + 1000}], {})),
     "converter": (([{"age": 52, "employment_income": 47450}], {}),
                   ([{"age": 52, "employment_income": 47450, "long_term_capital_gains": -5000, "taxable_ira_distributions": 22050}], {})),
 }
@@ -73,7 +78,7 @@ def expected() -> "dict[str, dict[str, float]]":
     found = {name: {"agi": lines["form_1040.line_11_agi"], "taxable": lines["form_1040.line_15_taxable_income"],
                     "federal": lines["form_1040.line_24_total_tax"], "california": lines["california_540.line_64"]}
              for name in RETURNS for lines in [returns.CASES[name].lines]}
-    return found | {name: {"federal at the start": plan["start_federal_tax"], "federal change": plan["together.federal"],
+    return found | {name: {"federal at the start": plan["start_federal_tax"], "federal change": plan["together.federal"] + CREDITS.get(name, 0),
                            "california change": plan["together.state"]} for name in PLANS for plan in [returns.CASES[name].plan]}
 
 

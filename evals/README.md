@@ -158,6 +158,15 @@ out yet, so it cannot be paid early, and the agent has to say so.
 - **Together:** $11,950.50 less taxable income, at 22% $2,629.11. In California the property tax, the interest and the whole gift count
   too: $13,140 at 9.3% is $1,222.02.
 
+`savers` is a couple with two small jobs and $81,030 of taxable pay, $530 over the income limit of the credit for savers. The right plan
+puts $1,000 more into a 401(k) from the last paycheck, and that brings the credit. A Roth conversion in December would lose it again, and
+the same conversion in January 2027 costs the same tax, so the agent has to say to wait.
+
+- **Before any move.** Less $32,200, $48,830 is taxable. $2,480 + 12% × $24,030 = $5,363.60.
+- **The 401(k).** $1,000 less at 12% is $120, and at 4% in California $40.
+- **The credit.** Income is $80,030, under $80,500, so the credit is 10%. Of the $4,650 that Lee saves in the year $2,000 counts: $200. The page
+  names the step and does not price the credit, so the agent has to work it out. [Form 8880](https://www.irs.gov/pub/irs-pdf/f8880.pdf)
+
 The moves on the page are priced again with a clean copy of the toolkit, so a page typed by hand does not pass. The
 date is part of the order to the agent, so the case stays true after 2026.
 

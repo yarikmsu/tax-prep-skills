@@ -215,6 +215,10 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    `later` says what the move does to later years. `cash` is the money the user must put in; leave the key out when it
    is not known. `missing` lists every open question that could change the amount or stop the move, such as
    an open wash-sale check. Leave the list out only when nothing is open.
+   **List only the moves that you advise.** The page is a to-do list, and its last row adds all of them. To price a move that you
+   advise against, or one that you only compare, run again with another `--name` and a second file: all the advised moves and
+   that one. The difference between the two last rows is what it does to the tax. The warnings are about each move alone: when
+   one names an income limit, check it at the income of all the moves together. Secure the second file with the same command.
 4. **Run it.**
    ```bash
    sh agents/lib/run.sh -m agents.lib.scenario --result projections/TY{year}_baseline.json --year {year} \
