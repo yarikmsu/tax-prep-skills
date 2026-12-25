@@ -14,7 +14,7 @@ The tax math is the easy half. The interesting half is the machinery that stops 
 
 Those five rules are the actual subject of this repository. The [test suite](docs/contributing/test-invariants.md) exists mostly to prove they still hold.
 
-**Start here:** [QUICKSTART](docs/QUICKSTART.md) goes from clone to a real computed number in about fifteen minutes, on bundled fixtures — no personal data, no network. Then [SECURITY.md](SECURITY.md) for what does and does not leave your machine, and [CONTRIBUTING.md](CONTRIBUTING.md) to add a state.
+**Start here:** [START-HERE](docs/START-HERE.md) is one page for people who want help with their own taxes. [QUICKSTART](docs/QUICKSTART.md) goes from clone to a real computed number in about fifteen minutes, on bundled fixtures — no personal data, no network. Then [SECURITY.md](SECURITY.md) for what does and does not leave your machine, and [CONTRIBUTING.md](CONTRIBUTING.md) to add a state.
 
 Runs on **OpenAI Codex, Cursor, Kimi Code, GitHub Copilot and [Claude Code](https://docs.anthropic.com/en/docs/claude-code)**. The first four discover the skills in `.agents/skills/` automatically with no install step; Claude Code works out of the box too, and `agents/install.sh` adds a global install. Each agent has sharp edges worth knowing before your first run — cached web search silently yielding last year's tax brackets, cloud agent modes that retain your documents — all documented in [per-agent compatibility notes](docs/contributing/agents-compat.md).
 
