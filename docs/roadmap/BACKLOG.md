@@ -135,14 +135,11 @@ Trigger and range behavior is documented in
 
 | When | What | Why |
 |---|---|---|
-| **0. Year-end planning through 2026-12-31** | **AA84** when the remaining FTB inputs are available. | A California filer deciding a conversion now sees no state cost. |
-| **1. Example households** | **AA115** — compare the five households in `tests/test_households.py` with commercial software, and add what it lists. | One test covers the return and the advice for each kind of current user. |
-| **2. Filing quality: as FTB and the IRS publish** | **AA83** — the TY2026 Form 540. **AA80** — the TY2026 part-year return. **AA48** — the TY2026 Form 8949 boxes. **Y8** — the 2027 §6621 quarters, the 2026 exchange rates and the TY2026 state tables. | AA83 decides whether any CA resident can file a TY2026 return here. AA48 blocks every TY2026 crypto import. AA80 serves fewer filers. Since AA58, Form 2210 leaves a quarter the cache does not hold uncomputed, so Y8 is the reminder to fetch it. The blocked table dates each check. |
-| **3. Remaining filing cases** | **AA142** — remaining cases. | After April. Until then each one stops or takes the filer's reviewed form. |
-| **4. Filing quality: mandatory forms with low reach** | — | AA120 shipped in #178 and #186: a reviewed Form 8962 reaches a final package. `household_employees` (Schedule H), `pfic_taxable_event` (Form 8621), `rental_income` (Schedule E) and `foreign_asset_reporting` (Form 8938) carry no `required_form`; marking one makes its filers draft-only, so each goes with a route of its own. `kiddie_tax`'s Form 8615 belongs on the child's return. |
-| **5. After-tax outcome** | **AA123** step 2 after the owner's replay. **AA127** step 5b. | The remaining harvest cases concern deferred basis and understated losses. AA147–AA151 cover education follow-ups. |
-| **6. Ease of use** | **AA118** — setup and the support table from one coverage source. **AA117** — one document inventory. **AA119** — one finalization command. **AA135** — evidence-based review. | AA117's Windows path defect blocks every Windows tie-out rather than passing a wrong return. |
-| **7. Parser maintenance and other states** | **AA116** — a committed masking fuzz harness, then only the rules it shows safe. **AA110** — residual identifier layouts. **AA111** — parse cost. **AA79** — TY2026 NY and NC payment forecasts. | AA110 and AA111 measure identifier protection, lost figures and false refusals together. No current user files in New York or North Carolina; AA79 is read the day those instructions publish, since the last 2026 estimate is due 2027-01-15. |
+| **0. Advice before 2026-12-31** | **AA162** — one year-end report. **AA84** when the remaining FTB inputs are available. | The moves that lower the 2026 tax end on December 31, and today their figures are in five separate reports. |
+| **1. Proof on whole households** | **AA115** — the agent prepares whole returns (`evals/returns.py`), more households, and a comparison with commercial software. | The engine is well tested. What an agent does with it was not, until 2026-12-24. |
+| **2. January to April, for the current users** | **AA83** — the TY2026 Form 540. **AA48** — the TY2026 Form 8949 boxes. **Y8** — the 2027 §6621 quarters, the 2026 exchange rates and the TY2026 state tables. **AA117** step 1 — Windows paths. **AA118** step 1 — say before the documents are read that a form year is not reviewed. | AA83 decides whether a California return for TY2026 can be checked here. AA48 blocks every TY2026 crypto import. A tie-out on Windows always stops, and friends may use Windows. The blocked table dates each check. |
+| **3. After that** | **AA135** — findings with evidence in place of a risk rating. **AA123** step 2 after the owner's replay. **AA119** — one finalization command. | AA119 is lower since Q30: commercial software makes the filed package. |
+| **Parked until a user needs it (Q30)** | **AA142**, **AA147–AA151**, **AA127** step 5b, **AA80**, **AA79**, **AA110**, **AA111**, **AA116**. | Each one serves a situation that no current user has. Until then it stops with the name of the form, or the identifier check refuses. |
 | **Owner decision; excluded from the current implementation queue** | **Y1** — enable Discussions on the now-public repository, or demote the distribution goal in writing. | The TY2025 window ended 2026-10-15; the next opens in January 2027. |
 | **Closed** | W7, W8, W9 — declined. Y3 — declined with a re-open trigger. | All three trade a working mechanism for tidiness. |
 
@@ -234,7 +231,8 @@ Trigger and range behavior is documented in
   `/tax-scenario` price no CA tax for TY2026 and print "State/local tax not
   modeled". The degrade under-states, as AGENTS.md §4 allows, but a 2026
   conversion has to be made by December 31, so a CA filer deciding one now sees
-  no state cost. **Live review 2026-12-24.** Published for 2026: the
+  no state cost unless the plan starts from a saved projection, which prices
+  California (#273). **Live review 2026-12-24.** Published for 2026: the
   [rate schedules](https://www.ftb.ca.gov/forms/2026/2026-540-tax-rate-schedules.pdf),
   the [Tax Table](https://www.ftb.ca.gov/forms/2026/2026-540-taxtable.pdf) and the
   [Schedule P (540) instructions](https://www.ftb.ca.gov/forms/2026/2026-540-p-instructions.html)
@@ -511,6 +509,19 @@ Trigger and range behavior is documented in
   PR, and `parse-boundary.md`'s whitespace-grouping paragraph states the narrowed
   rule. Found by #124's review.
 
+- **AA162 (P1, M): One year-end report.** `/tax-harvest`, `/tax-roth-convert`,
+  `/tax-retirement`, `/tax-withholding` and `/tax-scenario` each print a report of
+  their own, and the person has to put them together. The external review of
+  2026-12-23 asks for one page in answer to "what can I still do by December 31?".
+  One row for each move: what to do and until when, the change in this year's federal
+  and California tax, what it costs or saves later, the cash it needs, what was
+  assumed or is missing, and whether the figure is good enough to act on. The figures
+  come from the existing engines and the saved projection; the report adds none.
+  Moves that change each other's result, such as a harvested loss and a conversion,
+  are priced together, not added up.
+- **AA163 (P1, S): Short CI.** One change waited 11 to 20 minutes for its two test
+  legs, and merges go one at a time. The target of the external review is under 10
+  minutes for everything. The suite now runs in four processes.
 - **AA117 (P2, M): Share one source inventory across intake and validation.**
   Four readers decide what a source document is, and they disagree. The scanner
   (`parse_utils.scan_workspace`) reads the top level of `documents/` for .pdf,
