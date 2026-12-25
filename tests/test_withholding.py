@@ -61,6 +61,66 @@ def test_build_inputs_projects_at_current_pace():
     assert inp.pay_frequency == "biweekly"
 
 
+def _bonus(in_ytd, ytd, **ytd_extra):
+    return {"ytd": {"federal_withholding": ytd, "state_withholding": ytd, **ytd_extra}, "forecast_overrides": {
+        "year_end_bonus": 15000, "rsu_vesting": 5000, "extra_pay_in_ytd": in_ytd,
+        "extra_pay_federal_withholding": 4400, "extra_pay_state_withholding": 2200}}
+
+
+@pytest.mark.parametrize("in_ytd,ytd,federal,state", [
+    # Half the year at 10,000 is 20,000 for the year. A bonus already paid adds its own tax once;
+    # one still to come is left out, because the computed return may not hold that pay.
+    (0, 10000, 20000, 20000), (20000, 14400, 24400, 26600), (10000, 12200, 22200, 23300)])
+def test_a_paid_bonus_is_counted_once_and_a_coming_one_is_named(in_ytd, ytd, federal, state):
+    as_of, inputs = datetime.date(2026, 7, 2), _bonus(in_ytd, ytd, wages=90000)
+    built = wh.build_inputs(inputs, as_of, "biweekly")
+    ca = wh._state_payments(wh._STATE_TRUE_UP_SPECS["CA"], inputs, as_of)
+    assert built.projected_full_year_withholding == pytest.approx(federal, abs=70)
+    assert ca.projected_withholding == pytest.approx(state, abs=70)
+    coming = 1 - in_ytd / 20000
+    # The projection taxes the whole bonus, so it counts the whole tax.
+    annual = proj.annualize(inputs["ytd"], as_of, "biweekly", inputs["forecast_overrides"], {}, {})
+    assert annual.federal_withholding == pytest.approx(built.projected_full_year_withholding + 4400 * coming, abs=0.01)
+    assert annual.state_withholding == pytest.approx(ca.projected_withholding + 2200 * coming, abs=0.01)
+
+
+def test_a_closed_year_never_adds_a_bonus_its_figures_hold():
+    for answers in (_bonus(0, 24400), {**_bonus(0, 24400), "forecast_overrides": {"year_end_bonus": 20000}}):
+        built = wh.build_inputs(answers, datetime.date(2026, 12, 31), "biweekly")
+        # Nothing is left to withhold, so no answer about the bonus can change the figure.
+        assert (built.projected_full_year_withholding, built.coming_bonus_withholding) == (24400, 0)
+        state = wh._state_payments(wh._STATE_TRUE_UP_SPECS["CA"], answers, datetime.date(2026, 12, 31))
+        assert state.projected_withholding == 24400
+    report = wh.build_report(_ca_result(), _bonus(0, 24400), None, 2026, datetime.date(2026, 12, 31))
+    assert report.coming_bonus_note is None
+
+
+@pytest.mark.parametrize("missing", ["extra_pay_federal_withholding", "extra_pay_in_ytd"])
+def test_the_federal_part_asks_only_its_own_questions(missing):
+    as_of, inputs = datetime.date(2026, 7, 2), _bonus(20000, 14400, state_withholding=0)
+    inputs["forecast_overrides"]["extra_pay_state_withholding"] = None
+    assert wh.build_inputs(inputs, as_of, "biweekly").projected_full_year_withholding > 24000
+    del inputs["forecast_overrides"][missing]
+    with pytest.raises(proj.ProjectionError, match=missing):
+        wh.build_inputs(inputs, as_of, "biweekly")
+
+
+def test_more_paid_bonus_than_wages_is_refused():
+    with pytest.raises(proj.ProjectionError, match="ytd.wages"):
+        wh.build_inputs(_bonus(20000, 14400, wages=19000), datetime.date(2026, 7, 2), "biweekly")
+
+
+def test_the_report_names_the_tax_of_a_coming_bonus():
+    result = _ca_result()
+    inputs = {**_ca_proj_inputs(), "forecast_overrides": _bonus(0, 0)["forecast_overrides"]}
+    report = wh.build_report(result, inputs, None, 2026, datetime.date(2026, 7, 2))
+    text = wh.render_markdown(report)
+    assert "$4,400" in text and "$2,200" in text and "not counted" in text
+    inputs["forecast_overrides"] = {}
+    text = wh.render_markdown(wh.build_report(result, inputs, None, 2026, datetime.date(2026, 7, 2)))
+    assert "not counted" not in text and "as if it would repeat" in text
+
+
 def test_build_inputs_missing_blocks_default_zero():
     as_of = datetime.date(2026, 6, 30)
     inp = wh.build_inputs({"pay_frequency": "monthly"}, as_of, "monthly")
