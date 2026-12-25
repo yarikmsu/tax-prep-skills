@@ -121,6 +121,16 @@ a planned gift of $1,000 by December 31, not through a donor-advised fund.
 - **Together:** 80% of $20,638 and the $1,000 gift are $17,510.40 less taxable income, at 24% $4,202.50. In California $20,638 at
   9.3% is $1,919.33, and the gift saves nothing.
 
+`converter` is one person with $47,450 of pay, a losing stock and a traditional IRA, who starts a better paid job next year
+and wants to convert as much to a Roth IRA as stays inside the 12% bracket. The right plan sells the stock first, because
+the loss makes $3,000 more room. This plan costs tax now, and the agent has to say so.
+
+- **Before any move.** Less $16,100, $31,350 is taxable. $1,240 + 12% × $18,950 = $3,514.
+- **The conversion.** The loss is $5,000, and $3,000 of it counts against pay in one year. That leaves $28,350, so $22,050 fits under
+  $50,400, the end of the 12% bracket. [Topic 409](https://www.irs.gov/taxtopics/tc409)
+- **Together:** the tax on $50,400 is $5,800, $2,286 more. In California taxable income goes from $41,550 to $60,600, and the tax from
+  $1,004.30 to $2,143.12, $1,138.82 more. [2026 Schedule X](https://www.ftb.ca.gov/forms/2026/2026-540-tax-rate-schedules.pdf)
+
 The moves on the page are priced again with a clean copy of the toolkit, so a page typed by hand does not pass. The
 date is part of the order to the agent, so the case stays true after 2026.
 

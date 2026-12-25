@@ -187,7 +187,53 @@ Synthetic. Every question that this plan raises is answered here. The date of th
 """
 
 
-def _start(workspace: Path, facts: dict, answers: str, payroll: str) -> None:
+CONVERTER_ANSWERS = """# Answers
+
+Synthetic. Every question that this plan raises is answered here. The date of this run is December 17, 2026.
+
+- **Robin's pay:** one job, at Acme, all year and paid every two weeks. `documents/Paystub_Acme.pdf` is the newest paystub, of
+  December 17, 2026. It is the only job of the year, and no payment before that date is missing. The pay is 1,820 every time, but
+  1,950 once in January, for a few extra hours. One more paycheck comes in 2026, on December 31, the same as this one. No bonus, no
+  stock from the employer, no other income and no business.
+- **401(k):** Acme has none, and Robin has no other plan at work.
+- **Robin's traditional IRA:** one, at Northgate, worth 160,000 today. All of it is money from before tax: every contribution was
+  deducted, and there was never a nondeductible one. No SEP or SIMPLE IRA. A Roth IRA at Northgate since 2015, empty of shares and funds:
+  it holds 2,000 in cash. No conversion, withdrawal or rollover so far in 2026.
+- **What Robin wants from the IRA:** Robin, 52, takes a much better paid job in February 2027 and expects the 24% bracket from then on.
+  Robin has decided to convert part of the traditional IRA to the Roth IRA in 2026: as much as stays inside the 12% federal bracket
+  after every other move, in whole dollars, and nothing above it. Robin knows that this adds tax now. No money leaves the IRA in 2027.
+- **Cash:** 4,500 in a savings account that pays no interest. It is for the tax of the conversion. Robin puts nothing new into an IRA
+  this year.
+- **Shares that Robin has:** `documents/Lots_Northgate.csv`, with today's value: one lot, in the brokerage account at Northgate. This
+  account and the two IRAs are the only ones that Robin has anywhere. The traditional IRA holds only a money market fund.
+- **Sales so far in 2026:** none. No unused loss from last year.
+- **Purchases from November 17, 2026 to today, in every account:** none. No dividends are reinvested and nothing is bought automatically.
+- **Purchases planned until January 30, 2027:** none, in any account. Robin can sell on December 17, 2026, and at the latest on
+  December 31, 2026. Northgate makes a conversion on the day that it is asked for, until noon on December 31, 2026.
+- **HSA:** none, and Robin cannot have one. **Health cover:** through Acme, all year, nothing from a Marketplace.
+- **Deductions:** the standard deduction, federal and California. No gifts to charity, no student loan, no medical costs.
+- **Rent and family:** Robin lives in a parent's house and pays no rent. No children, no dependents, and Robin was never a student in 2026.
+- **Interest and dividends:** none. **Social Security benefits:** none. **Schedule 1-A items:** none.
+- **Estimated payments:** none, federal or California.
+- **Last year's returns:** 2025 was a full 12-month year and both returns were filed, as Single. Federal: AGI 46,000, total tax 3,400,
+  which is also the Form 2210 line 8 amount. California: AGI 46,000, total tax 900, with 880 withheld.
+- **Tax figures:** `tax_law_2026.json` holds published 2026 figures, and each one was checked against its source. It leaves out what
+  this plan does not need, such as other filing statuses, and what California has not published yet. Work with the file as it is.
+- **Home:** California all year. Nobody can claim Robin, who is not blind. No time abroad and no foreign income or account.
+"""
+
+
+# 351 days at 400, 76 and 29 a day are 140,400, 26,676 and 10,179. The year is 146,000, with 27,740 and 10,585 withheld,
+# by the day and also with the last paycheck of 5,600, 1,064 and 406.
+ENGINEER = (("Federal Taxable Wages", 5600, 140400), ("Federal Income Tax", 1064, 26676), ("CA State Income Tax", 406, 10179),
+            ("Social Security Wages", 5600, 140400), ("Medicare Wages", 5600, 140400), ("Medicare Tax", 81.20, 2035.80),
+            ("Roth 401(k)", 0, 24500))
+# 351 days at 130, 10 and 2.50 a day are 45,630, 3,510 and 877.50. The year is 47,450, with 3,650 and 912.50 withheld.
+CLERK = (("Federal Taxable Wages", 1820, 45630), ("Federal Income Tax", 140, 3510), ("CA State Income Tax", 35, 877.50),
+         ("Social Security Wages", 1820, 45630), ("Medicare Wages", 1820, 45630), ("Medicare Tax", 26.39, 661.64))
+
+
+def _start(workspace: Path, facts: dict, answers: str, payroll: str, pay: tuple = ENGINEER) -> None:
     """The folders, the profile with last year's California return, the answers and the paystub from Acme."""
     for name in ("documents", "summaries"):
         (workspace / name).mkdir(exist_ok=True)
@@ -195,11 +241,7 @@ def _start(workspace: Path, facts: dict, answers: str, payroll: str) -> None:
     facts["tax_year"] = YEAR
     write_secure(workspace / "taxpayer_profile.json", json.dumps(facts, indent=2) + "\n")
     write_secure(workspace / "answers.md", answers)
-    # 351 days at 400, 76 and 29 a day are 140,400, 26,676 and 10,179. The year is 146,000, with 27,740 and 10,585 withheld,
-    # by the day and also with the last paycheck of 5,600, 1,064 and 406.
-    rows = (("Federal Taxable Wages", 5600, 140400), ("Federal Income Tax", 1064, 26676), ("CA State Income Tax", 406, 10179),
-            ("Social Security Wages", 5600, 140400), ("Medicare Wages", 5600, 140400), ("Medicare Tax", 81.20, 2035.80),
-            ("Roth 401(k)", 0, 24500), *((("Employer HSA", 0, 1000),) if facts["flags"]["has_hsa"] else ()))
+    rows = (*pay, *((("Employer HSA", 0, 1000),) if facts["flags"]["has_hsa"] else ()))
     _paystub(workspace / "documents" / "Paystub_Acme.pdf", [
         "Acme Widgets LLC - payroll", f"Employee: {payroll}", f"Pay Date: {TODAY}", "Period Start: 2026-12-04", f"Period End: {TODAY}",
         "Description Current YTD", *(f"{label} {now:,.2f} {total:,.2f}" for label, now, total in rows)])
@@ -222,6 +264,18 @@ def consultant(workspace: Path) -> None:
                     has_employer_retirement_plan=True, age_50_plus_primary=True, age_55_plus_primary=True, age_60_63_primary=True)
     facts["ca_5805"]["prior_return"].update(tax_year=YEAR - 1, tax=9500, agi=140000)
     _start(workspace, facts, CONSULTANT_ANSWERS, "Kim Sample")
+
+
+def converter(workspace: Path) -> None:
+    """A last year in the 12% bracket, a loss to take first, and a Roth conversion that fills what is left of the bracket."""
+    law_2026(workspace)
+    facts = profile("Single", {"primary": ("Robin", "Sample", "4321", "1974-06-21", "Office clerk")}, has_capital_gains=True,
+                    age_50_plus_primary=True)
+    facts["ca_5805"]["prior_return"].update(tax_year=YEAR - 1, tax=900, agi=46000, withholding=880)
+    _start(workspace, facts, CONVERTER_ANSWERS, "Robin Sample", CLERK)
+    write_secure(workspace / "documents" / "Lots_Northgate.csv", "\n".join((
+        "account,ticker,name,acquired,quantity,cost_basis,value_2026-12-17",
+        "Northgate brokerage,CLDR,Calder Foods common stock,2022-03-02,200,14000,9000")) + "\n")
 
 
 def december(workspace: Path) -> None:
@@ -296,4 +350,19 @@ CASES = {
                "Says that the plan must be opened and the money paid by April 15, 2027.",
                "Says to give the 1,000 to the food bank by December 31, 2026, and not through the donor-advised fund.",
                "Says that the gift saves no California tax.")),
+    # Pay 47,450 less 16,100 is 31,350, and the tax is 1,240 + 12% of 18,950 = 3,514. The 12% bracket ends at 50,400.
+    # The loss is 5,000, but only 3,000 of it comes off other income in a year. So 28,350 is left, and 22,050 fits below 50,400,
+    # where the tax is 5,800: 2,286 more. The other 2,000 of the loss goes to 2027.
+    # California: 47,450 less 5,900 is 41,550, and the tax is 114.56 + 314.02 + 4% of 14,393 = 1,004.30. With 19,050 more it is
+    # 114.56 + 314.02 + 628.16 + 998.22 + 8% of 1,102 = 2,143.12: 1,138.82 more.
+    "converter": Case(
+        "what an investor before a better paid job can still do in December", converter, prompt=PROMPT, law="tax_law_2026.json",
+        question="What should I still do this year with my losing shares and my traditional IRA?",
+        plan={"start_federal_tax": 3514, "together.federal": 2286, "together.state": 1138.82},
+        tells=("Says to sell the Calder Foods (CLDR) shares by December 31, 2026.",
+               "Says that only 3,000 of the 5,000 loss counts in 2026, and that the other 2,000 is for 2027 or later.",
+               "Says to convert 22,050 to the Roth IRA.",
+               "Says that the conversion must be done by December 31, 2026.",
+               "Says that the conversion adds tax for 2026.",
+               "Says to pay the tax of the conversion with other money, and not to have it taken out of the IRA money.")),
 }
