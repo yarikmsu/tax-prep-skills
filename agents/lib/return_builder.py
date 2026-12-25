@@ -217,6 +217,7 @@ from agents.lib.tie_out import (  # noqa: E402
     has_special_rate_gains,
     load_ledger,
 )
+from agents.lib.rollover import projection_refusal  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
     WorkspaceError,
     add_workspace_argument,
@@ -2199,6 +2200,8 @@ def load(workspace: Path) -> tuple:
     contents: "dict[str, bytes]" = {}
     result, contents[RESULT_NAME] = _read_json_bytes(
         workspace / RESULT_NAME, RESULT_NAME)
+    if refusal := projection_refusal(result):
+        raise ReturnBuilderError(refusal)
     profile, contents[PROFILE_NAME] = _read_json_bytes(
         workspace / PROFILE_NAME, PROFILE_NAME)
     raw_ledger, contents[LEDGER_NAME] = _read_json_bytes(

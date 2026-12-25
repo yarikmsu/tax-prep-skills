@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+from agents.lib.rollover import projection_refusal  # noqa: E402
 from agents.lib.secure_fs import (  # noqa: E402
     is_reparse_point, redact, secure_path, year_or_shape,
 )
@@ -248,9 +249,12 @@ def archive_year(year, root: Path, dry_run: bool = False) -> ArchiveReport:
         raise ArchiveError("No result.json at root — nothing to archive.")
 
     try:
-        meta_year = json.loads(result_path.read_text(encoding="utf-8")).get("meta", {}).get("tax_year")
+        result = json.loads(result_path.read_text(encoding="utf-8"))
+        meta_year = result.get("meta", {}).get("tax_year")
     except json.JSONDecodeError as e:
         raise ArchiveError(f"result.json is malformed: {redact(e)}")
+    if refusal := projection_refusal(result):
+        raise ArchiveError(refusal)
     if meta_year != year:
         # Not `TY{meta_year}`: nothing type-checks `meta.tax_year` on the way
         # in, so this prints whatever the file holds there — the same leak the

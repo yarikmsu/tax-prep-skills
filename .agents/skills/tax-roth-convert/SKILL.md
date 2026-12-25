@@ -35,6 +35,12 @@ defines its own explicit annual income and law requirements.
   (NIIT and Medicare MAGI are measured from it) and
   `line_12_standard_deduction` — the deduction the return took, standard or
   itemized, which the engine prices from and refuses without (else: run `/tax-compute`).
+  **Before the return exists** (planning in December), start from the projection: run `/tax-project`
+  step 8, then pass `--result projections/TY{year}_baseline.json` in every command below. The report
+  says that it rests on a projection; keep that line whenever you quote a figure from it. California and
+  other state tax is not priced from a projection. To see it, copy `projection_inputs.json` into
+  `projections/`, add the amount to `other_income` in the copy, and run `/tax-project` on the copy.
+  Never save a baseline from that copy, or the amount is counted twice.
 - `tax_law_{year}.json` (federal brackets, `niit`), with populated `federal.capital_gains_rates` (both `zero_pct_limit`
   and `fifteen_pct_limit` for the filing status) whenever the return has qualified
   dividends or a net long-term gain: the engine REFUSES to price that income at ordinary
@@ -100,9 +106,9 @@ assumptions, keeps individual basis/balances between years and prices Medicare
 against the premium year two years later. Never substitute a hypothetical for
 missing fetched law without the user's explicit plan selection.
 
-1. **Validate prerequisites.** Confirm `result.json`, `taxpayer_profile.json`, and
+1. **Validate prerequisites.** Confirm `result.json` (or the saved projection), `taxpayer_profile.json`, and
    `tax_law_{year}.json` exist. If `result.json` lacks a computed line 11, 12 or 24,
-   stop and tell the user to run `/tax-compute`. Check that `tax_law_{year+2}.json`
+   stop and tell the user to run `/tax-compute`, or `/tax-project` step 8 before the return exists. Check that `tax_law_{year+2}.json`
    exists; if not, tell the user IRMAA will not be modeled. The ladder still shows
    Medicare MAGI, except when the profile reports living or moving abroad this
    year or claims the foreign earned income exclusion, leaves `lives_abroad`

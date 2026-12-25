@@ -346,6 +346,31 @@ def _nc(fagi: float, taxable_ss: float, plan: dict, cfg: dict, status: str, year
     return priced
 
 
+def _shares_residency(profile: "dict | None") -> bool:
+    """Whether another state, or a part-year residence, may tax some of the year's income."""
+    flags = (profile or {}).get("flags") or {}
+    return any(flags.get(key) is True for key in (
+        "moved_states_this_year", "statutory_resident_of_another_state",
+        "has_nonresident_source_income", "moved_abroad_this_year"))
+
+
+def _without_a_state_return(profile: "dict | None", year: int) -> str:
+    """What a plan that starts from a projection, which holds no state return, says about state tax."""
+    from agents.lib.tax_law_fetcher import _none_type_allowed
+    address = (profile or {}).get("address")
+    code = address.get("state") if isinstance(address, dict) else None
+    if _shares_residency(profile):
+        return "Another state may tax part of this year's income, and no state tax is in the figures here"
+    if code == "WA":
+        return ("Washington's tax on long-term gains is not in these figures. Its other income has no state tax. "
+                "/tax-compute works that tax from the sales")
+    if isinstance(code, str) and _none_type_allowed(code, year):
+        return f"{code} has no individual income tax, so none is added here"
+    return ("Any state income tax comes on top of the figures here. To see it, run /tax-project on a copy of "
+            "projection_inputs.json in projections/, with the amount added to `other_income`. Never save a baseline "
+            "from that copy")
+
+
 def price_state_points(result: dict, tax_law: dict, year: int, status: str | None,
                        original_inputs: dict, original_outcome: dict,
                        points: list[tuple[dict, dict]], *, profile: dict | None = None,
@@ -365,6 +390,8 @@ def price_state_points(result: dict, tax_law: dict, year: int, status: str | Non
     except ValueError as exc:
         return {"modeled": False, "limitations": [str(exc)], "fingerprint": None, "points": []}
     plan = result.get("state_planning_inputs")
+    if plan is None and (result.get("meta") or {}).get("projected_as_of"):
+        return {"modeled": False, "limitations": [_without_a_state_return(profile, year)], "fingerprint": None, "points": []}
     if plan is None:
         return {"modeled": False, "limitations": ["State/local tax not modeled: record reviewed state_planning_inputs"],
                 "fingerprint": None, "points": []}
@@ -389,10 +416,7 @@ def price_state_points(result: dict, tax_law: dict, year: int, status: str | Non
             raise StatePlanningError("State planning jurisdiction/type differs from the fetched law")
         if plan.get("residency") != "full_year" or plan.get("scope_confirmed") is not True:
             raise StatePlanningError("Confirm full-year household residency and the supported state scope")
-        flags = (profile or {}).get("flags") or {}
-        if any(flags.get(key) is True for key in (
-                "moved_states_this_year", "statutory_resident_of_another_state",
-                "has_nonresident_source_income", "moved_abroad_this_year")):
+        if _shares_residency(profile):
             raise StatePlanningError("Declared allocation/residency obligations require separate state modeling")
         if code == "NY" and (result.get("meta", {}).get("ny_return_type") == "IT203"
                               or "new_york_it203" in result):

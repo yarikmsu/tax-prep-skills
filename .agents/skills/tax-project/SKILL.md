@@ -445,7 +445,18 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    Then run `sh agents/lib/run.sh -m agents.lib.secure_fs answers.md` in case the write
    replaced the file rather than preserving its existing permissions.
 
-8. **PTET election check (time-sensitive).** If `flags.has_k1_income` is true and any
+8. **Year-end moves (before December 31).** `/tax-harvest`, `/tax-roth-convert` and
+   `/tax-scenario` normally start from a finished return. Before it exists, save this
+   projection for them. **Ask the user** these, and never answer on their behalf. The unused
+   capital losses on last year's return, as positive amounts in `forecast_overrides`:
+   `last_year_capital_loss_short` and `last_year_capital_loss_long`, 0 if none. The projection
+   takes them off this year's gains, so do not net them yourself. And all Social Security
+   benefits of the year, taxable or not (`social_security_benefits`, 0 if none): with benefits
+   it stops. Then run step 5's command with `--save-baseline`. It writes `projections/TY{year}_baseline.json`,
+   owner-only. Save it again after any change to the inputs. It is an estimate, never the
+   return: do not copy it to `result.json`.
+
+9. **PTET election check (time-sensitive).** If `flags.has_k1_income` is true and any
    entry in `flags.k1_states` is **CA / NY / NJ**, the pass-through-entity tax election
    is a SALT-cap workaround worth flagging *while there's still time to elect* — NY's
    election is due March 15 **of the tax year itself**, so a mid-year projection is

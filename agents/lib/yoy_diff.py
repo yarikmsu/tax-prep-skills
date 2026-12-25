@@ -22,6 +22,7 @@ from agents.lib.rollover import (  # noqa: E402
     _read_json,
     _validate_year_arg,
     load_prior,
+    projection_refusal,
 )
 from agents.lib.secure_fs import (  # noqa: E402
     is_reparse_point,
@@ -444,7 +445,10 @@ def render_markdown(report: YoYReport) -> str:
 # --- I/O wrappers (CLI edge) ----------------------------------------------
 
 def _load_current_result(workspace: Path) -> dict:
-    return _read_json(workspace / "result.json")
+    result = _read_json(workspace / "result.json")
+    if refusal := projection_refusal(result):
+        raise RolloverError(refusal)
+    return result
 
 
 def _load_tax_law(workspace: Path, year: int) -> dict:

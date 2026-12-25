@@ -18,6 +18,7 @@ from agents.lib.projection.types import (
     CA_ES_DE_MINIMIS,
     CA_ES_DE_MINIMIS_MFS,
     CA_ES_SCHEDULE,
+    SCHEDULE_1A_UNFETCHED_NOTE,
     CaSafeHarbor,
     ProjectionReport,
     SafeHarbor,
@@ -1015,13 +1016,6 @@ def render_markdown(r: ProjectionReport) -> str:
             "overstated (an SSTB phases to $0), understating projected tax and the "
             "safe-harbor target. Verify against Form 8995-A.")
     if f.schedule_1a_unfetched:
-        lines.append(
-            "- **Schedule 1-A override applied WITHOUT fetched caps:** a "
-            "`forecast_overrides.schedule_1a` amount was subtracted but "
-            "`federal.schedule_1a` (the indexed caps/thresholds) is unfetched, so "
-            "the raw figure was NOT capped or MAGI-phased — the projected deduction "
-            "may exceed the real Schedule 1-A amount, understating projected tax and "
-            "the safe-harbor target. Fetch the block via /tax-setup, or enter the "
-            "already-capped/phased amount.")
+        lines.append(f"- {SCHEDULE_1A_UNFETCHED_NOTE}")
     lines.append("")
     return "\n".join(lines) + "\n"

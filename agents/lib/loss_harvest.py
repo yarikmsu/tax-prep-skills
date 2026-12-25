@@ -79,6 +79,8 @@ from agents.lib.scenario import (  # noqa: E402
     require_the_return,
     medical_floor_caveat,
     medical_floor_may_move,
+    projected_start,
+    projection_banner,
     read_tax_year,
     refuse_where_the_charity_cap_moves,
     reprice_outcomes,
@@ -1790,6 +1792,7 @@ class HarvestReport:
     # relied on, kept in the saved scenario as its record (None when absent).
     unverified_loss: float = 0.0
     transaction_coverage: "dict | None" = None
+    projected: "dict | None" = None  # a saved projection, not a return, is the start
 
 
 _HELD_BACK = "Held back: wash-sale history not confirmed"
@@ -2003,7 +2006,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
       8. Estimate state savings as state_mtr × federal_taxable_income_reduction
          (degraded to $0 when state.brackets is empty).
     """
-    read_tax_year(result, year)
+    read_tax_year(result, year, projection_allowed=True)
     _validate_name(name)
 
     # Cache-year hard-stop guard (Codex round-11 P2, loss_harvest's twin of
@@ -2304,7 +2307,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
     }
     window_closes = as_of + datetime.timedelta(days=WASH_SALE_WINDOW_DAYS)
     return HarvestReport(
-        schema=SCHEMA, name=name, tax_year=year, created=today.isoformat(),
+        schema=SCHEMA, name=name, tax_year=year, created=today.isoformat(), projected=projected_start(result),
         as_of=as_of.isoformat(), as_of_source=as_of_source,
         planned_purchases_through=None if planned_through is None else planned_through.isoformat(),
         window_closes=window_closes.isoformat(),
@@ -2374,7 +2377,7 @@ def _lot_to_dict(l: HoldingLot) -> dict:
 def _report_to_dict(r: HarvestReport) -> dict:
     return {
         "schema": r.schema, "name": r.name, "tax_year": r.tax_year,
-        "created": r.created, "as_of": r.as_of, "as_of_source": r.as_of_source,
+        "created": r.created, "projected": r.projected, "as_of": r.as_of, "as_of_source": r.as_of_source,
         "planned_purchases_through": r.planned_purchases_through,
         "window_closes": r.window_closes, "sale_valid_through": r.sale_valid_through,
         "no_buy_tickers": r.no_buy_tickers, "filing_status": r.filing_status,
@@ -2427,7 +2430,7 @@ def _pct(v) -> str:
 
 
 def render_markdown(r: HarvestReport) -> str:
-    lines = [f"# Tax-Loss Harvest \"{r.name}\" — TY{r.tax_year}", ""]
+    lines = [f"# Tax-Loss Harvest \"{r.name}\" — TY{r.tax_year}", "", *projection_banner(r.projected)]
 
     source = ("`holdings.json` `as_of`" if r.as_of_source == "holdings"
               else "today's date, as `holdings.json` gives no `as_of`")
@@ -2884,7 +2887,7 @@ def _main(argv: list) -> int:
         workspace = resolve_workspace(args.workspace).resolve()
         result_path = _resolve_under(args.result, workspace)
         result = _read_json(result_path)
-        read_tax_year(result, year)
+        read_tax_year(result, year, projection_allowed=True)
 
         profile = _read_json(workspace / "taxpayer_profile.json")
         tax_law_path = workspace / f"tax_law_{year}.json"

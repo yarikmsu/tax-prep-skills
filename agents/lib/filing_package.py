@@ -21,6 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from agents.lib.rollover import (  # noqa: E402
     RolloverError,
+    projection_refusal,
 )
 from agents.lib import pdf_render, receipt  # noqa: E402
 from agents.lib.tax_computations._shared import _normalize_filing_status  # noqa: E402
@@ -1157,6 +1158,8 @@ def _main(argv: list) -> int:
         # file that may no longer be the one being packaged.
         raw = result_path.read_bytes()
         result = json.loads(raw)
+        if refusal := projection_refusal(result):
+            raise FilingPackageError(refusal)
         # V8: the package is assembled from gates that PASSED on the inputs that
         # are here NOW. Without this, a document arriving after Step 12.7 — the
         # second 1099 on Thursday — produced a filing package on a tie-out that

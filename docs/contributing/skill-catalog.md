@@ -355,7 +355,10 @@ no extractor reads. Its extensions are the tie-out's, held equal by test.
   `scenarios/<name>.json` through `save_scenario`. Applies the **Form 8606 pro-rata rule** when `--ira-value` (+ `--ira-basis`,
   default from the selected individual opening profile balance) are supplied: each rung's taxable conversion is diluted
   by the basis fraction via `compute_form_8606`; degrades to full-taxable otherwise.
-- **`/tax-harvest`** — tax-loss harvesting scanner: after `/tax-compute`, reads `holdings.json`
+- **`/tax-harvest`** — tax-loss harvesting scanner: after `/tax-compute` (or, before the return
+  exists, from the projection that `/tax-project --save-baseline` lays out as a return's lines in
+  `projections/TY<year>_baseline.json`; `/tax-roth-convert` and `/tax-scenario` read it too, and every
+  filing, checking and rollover tool refuses it), reads `holdings.json`
   (open lots + recent_transactions). Each lot requires a `tax_advantaged` boolean. On a
   separate return each lot also requires `owner`, either `taxpayer` or `spouse`; one in a
   community-property state is refused (Form 8958). Off a joint return spouse losses are
