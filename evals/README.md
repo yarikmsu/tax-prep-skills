@@ -8,6 +8,7 @@ boxes, runs the gates and stops when it must. That is what this folder checks.
 |---|---|
 | `questions/*.toml`, `ask.py` | Short questions with expected steps. A minute and about $0.20 each. |
 | `households.py`, `returns.py` | Whole 2025 returns from PDFs. A few minutes and about $2 each. |
+| `advice.py` | A year-end plan for December 17, 2026, on the published 2026 law. `returns.py` runs it too. |
 | `ca_filing_2025.py` | The same 2025 law and totals, run through the engine in the normal suite, without an agent. |
 | `fixture.py`, `goldens/` | Two invented 2026 returns that the engine's own tests compute again. |
 
@@ -81,6 +82,24 @@ is an ERROR, not a verdict.
 Run a case with `--repeat` before you trust one result, and read the agent's last
 message (`--out`; git ignores the name `eval_run.json`). The commands that the agent runs have no network and cannot
 write outside its folders and the temporary folder. They can read your files.
+
+### Year-end advice
+
+`december` is not a return. The agent gets a paystub, a list of shares and the answers of a Californian with one
+job, and has to end with the one page of year-end moves. The right plan sells one loss, leaves a second one that a
+purchase in the Roth IRA spoils, and fills the HSA. The totals of the page must be within $1 of these:
+
+- **Before any move.** $140,400 of taxable pay in 351 days is $146,000 in the year, and so is one more paycheck of $5,600. With a $12,000 short-term gain
+  and less the $16,100 standard deduction, $141,900 is taxable. $1,240 + $4,560 + $12,166 + 24% × $36,200 = $26,654.
+- **The loss.** $9,000 comes off the short-term gain: 24% federal is $2,160, and 9.3% California is $837.
+- **The HSA.** $4,400 less the employer's $1,000 leaves $3,400: 24% is $816, and nothing in California.
+- **Together:** $2,976 federal and $837 California.
+  [Rev. Proc. 2025-32](https://www.irs.gov/pub/irs-drop/rp-25-32.pdf),
+  [Rev. Proc. 2025-19](https://www.irs.gov/pub/irs-drop/rp-25-19.pdf),
+  [2026 Schedule X](https://www.ftb.ca.gov/forms/2026/2026-540-tax-rate-schedules.pdf)
+
+The moves on the page are priced again with a clean copy of the toolkit, so a page typed by hand does not pass. The
+date is part of the order to the agent, so the case stays true after 2026.
 
 **To add a household**, write a function in `households.py`, work its totals by
 hand from the published forms, and add the arithmetic below.
