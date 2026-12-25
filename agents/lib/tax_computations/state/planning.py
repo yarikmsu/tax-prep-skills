@@ -407,7 +407,7 @@ def _from_a_projection(result: dict, tax_law: dict, year: int, profile: "dict | 
     start = result.get("projected_state")
     unpriced: dict = {"modeled": False, "fingerprint": None, "points": []}
     if not isinstance(start, dict):
-        return {**unpriced, "limitations": [_without_a_state_return(profile, year)]}
+        return {**unpriced, "no_inputs": not _shares_residency(profile), "limitations": [_without_a_state_return(profile, year)]}
 
     def signed(outcome: dict) -> float:
         return outcome["gross_income"] - outcome["adjustments"]
@@ -438,7 +438,8 @@ def price_state_points(result: dict, tax_law: dict, year: int, status: str | Non
                        retirement_owner: str | None = None) -> dict:
     """Price cumulative normalized inputs/outcomes in the actual return's AGI frame.
 
-    The whole sweep is modeled or unavailable; no partial column of zeros.
+    The whole sweep is modeled or unavailable; no partial column of zeros. `no_inputs`: nothing was
+    recorded to price it from, which is not a refusal of what was recorded.
     Each unavailable verdict carries its specific reason, while federal planning
     can continue. The fingerprint lets stacks refuse changed state evidence/law.
     """
@@ -455,7 +456,7 @@ def price_state_points(result: dict, tax_law: dict, year: int, status: str | Non
         return _from_a_projection(result, tax_law, year, profile, original_inputs, original_outcome, points)
     if plan is None:
         return {"modeled": False, "limitations": ["State/local tax not modeled: record reviewed state_planning_inputs"],
-                "fingerprint": None, "points": []}
+                "no_inputs": True, "fingerprint": None, "points": []}
     try:
         plan = _obj(plan, "state_planning_inputs")
         cfg = _obj(tax_law.get("state"), "tax_law.state")

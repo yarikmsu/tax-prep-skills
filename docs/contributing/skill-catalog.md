@@ -373,8 +373,8 @@ no extractor reads. Its extensions are the tie-out's, held equal by test.
   for character preservation + the $3K/$1.5K-MFS loss cap), and reports federal + state $
   savings. Federal savings is **anchored** to `result.json` line 24 via a `compute_scenario`
   delta (negative `capital_gains` for LT-loss flow, recomputed `other_income` for ST-loss
-  flow); state savings is a simplified estimate (state ordinary marginal rate × federal
-  taxable-income reduction) under the v1 assumption most states tax cap gains as ordinary
+  flow); state savings come from `price_state_points` where it models the start, else a simplified
+  estimate (the federal taxable-income reduction through the state's brackets) under the v1 assumption most states tax cap gains as ordinary
   income. Three-way state outcome via `state_no_income_tax(tax_law)`: MODELED when
   `tax_law.state.brackets` is populated; **$0 — correct and complete** when
   `tax_law.state.type == "none"` (FL, TX, ...) — a positive no-tax declaration, not a gap

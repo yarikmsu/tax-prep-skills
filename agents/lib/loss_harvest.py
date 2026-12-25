@@ -95,9 +95,11 @@ from agents.lib.tax_computations import (  # noqa: E402
     qdcg_worksheet_applies,
     _coerce_numeric,
     capital_loss_carryover,
+    compute_bracket_tax,
     compute_scenario,
     state_brackets_for_status,
 )
+from agents.lib.tax_computations.state.planning import price_state_points  # noqa: E402
 from agents.lib.secure_fs import redact  # noqa: E402
 # Reuse the NIIT helpers from /tax-roth-convert so the two anchored-skills agree
 # on how baseline NII is defined and how NIIT params are pulled from tax_law.
@@ -1777,6 +1779,10 @@ class HarvestReport:
     # deriving the true marginal rate needs the recapture worksheet, not a
     # bracket lookup.
     state_rate_floor_note: "str | None" = None
+    # The shared state calculator priced the savings, and what it does not see.
+    state_refusal: str = ""  # why the recorded state figures cannot be priced
+    state_repriced: bool = False
+    state_limitations: "tuple[str, ...]" = ()
     salt_cap_may_move: bool = True  # gates salt_phasedown_caveat
     medical_floor_may_move: bool = True  # gates medical_floor_caveat
     ctc_refunds: "tuple[float, ...]" = ()  # gates child_refund_caveat: before and after
@@ -2005,7 +2011,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
          capital_gains delta (LT preferential change) and other_income delta
          (ST ordinary change), recovered from re-applying _net_capital_gains.
       7. Anchor harvested federal tax to the real line 24.
-      8. Estimate state savings as state_mtr × federal_taxable_income_reduction
+      8. Work the state tax again at the lower income, or put the federal taxable-income change through the state's brackets
          (degraded to $0 when state.brackets is empty).
     """
     read_tax_year(result, year, projection_allowed=True)
@@ -2146,15 +2152,17 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
     no_income_tax, cache_mismatch = _resolve_state_no_income_tax(
         tax_law, resident_code, year)
 
+    state_brackets: list = []
     if cache_mismatch is not None:
         state_modeled, state_mtr = False, None
     else:
         try:
             state_law = tax_law.get("state") or {}
             # A cache that names no state is priced as the resident's.
-            state_modeled, state_mtr = _state_marginal_rate(
-                dict(tax_law, state=dict(state_law, code=_cache_state_code(state_law) or resident_code)),
-                filing_status, base_out["taxable_income"])
+            named = dict(state_law, code=_cache_state_code(state_law) or resident_code)
+            state_modeled, state_mtr = _state_marginal_rate(dict(tax_law, state=named), filing_status, base_out["taxable_income"])
+            if state_modeled:
+                state_brackets = state_brackets_for_status(named, _full_status_key(filing_status, "state harvest rate"))
         except ValueError as exc:
             # An older or half-fetched California cache. Leaving the state out
             # only under-states the benefit, so the federal figures stand.
@@ -2275,20 +2283,42 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
     fed_savings = round(start_tax - harvested_anchored, 2)
     niit_relief = round(baseline_niit - harvested_niit, 2)
 
-    # State savings — simplified: state taxes (most) capital gains as ordinary,
-    # so the state taxable-income reduction ≈ federal cap-gain AGI reduction,
-    # priced at the state ordinary marginal rate. Falls back to the keystone's
-    # full taxable-income delta when available (cleaner second-order treatment).
+    # State savings: the state calculator of the other planners where it can
+    # price this start. Elsewhere simplified: most states tax capital gains as
+    # ordinary income, so the federal taxable-income change goes through the
+    # state's own brackets. The whole change is a capital gain or loss there.
+    moved = {**base_inputs, "capital_gains": round(base_inputs["capital_gains"] + delta["capital_gains"] + delta["other_income"], 2)}
+    state_effect = ({"modeled": False} if cache_mismatch is not None or wa_price is not None else
+                    price_state_points(result, tax_law, year, filing_status, base_inputs, base_out,
+                                       [(base_inputs, base_out), (moved, harv_out)], profile=profile))
+    state_limitations: "tuple[str, ...]" = ()
+    state_refusal = ""
     if wa_price is not None:
         state_savings = wa_price(sold)
+    elif state_effect["modeled"]:
+        before, after = (point["anchored_total_tax"] for point in state_effect["points"])
+        state_modeled, state_rate_floor_note = True, None
+        state_limitations = tuple(state_effect["limitations"])
+        state_savings = round(before - after, 2)
+    elif state_modeled and not state_effect.get("no_inputs"):
+        # The recorded state figures cannot be priced (a minimum tax, a part-year return), so an estimate could read high.
+        state_savings, state_refusal = 0.0, "; ".join(state_effect["limitations"])
     elif state_modeled:
-        if delta["capital_gains"] == 0 and delta["other_income"] == 0:
-            ti_reduction = 0.0
-        else:
-            ti_reduction = round(base_out["taxable_income"] - harv_held["taxable_income"], 2)
-        state_savings = round(max(0.0, ti_reduction) * (state_mtr or 0.0), 2)
+        state_limitations = tuple(state_effect["limitations"])
+        # Bracket by bracket: one rate for the whole loss reads high where it reaches into a lower bracket.
+        try:
+            state_savings = round(sum(
+                sign * compute_bracket_tax(max(0.0, out["taxable_income"]), state_brackets)[0]
+                for sign, out in ((1, base_out), (-1, harv_held))), 2)
+        except (ValueError, TypeError, KeyError) as exc:
+            state_savings, state_refusal = 0.0, f"the state's brackets cannot be used ({redact(exc)}). Fetch them again with /tax-setup"
     else:
         state_savings = 0.0
+    if state_refusal:
+        # No rate, no ranking weight and no savings. The order stays: every lot with a loss had the same state rate.
+        state_modeled, state_mtr, state_rate_floor_note, state_limitations = False, None, None, ()
+        sorted_lots = [replace(lot, est_value_per_dollar=round(lot.est_value_per_dollar - state_rate_for_ranking, 4))
+                       if lot.allowed_loss > 0 else lot for lot in sorted_lots]
 
     refuse_where_the_charity_cap_moves(result, return_agi, [harvested_agi], repriced=repriced)
     taxable = (base_out["taxable_income"], harv_out["taxable_income"])
@@ -2343,7 +2373,8 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         niit_relief=niit_relief, niit_modeled=niit_modeled,
         state_modeled=state_modeled, state_mtr=state_mtr,
         state_savings=state_savings,
-        state_rate_floor_note=state_rate_floor_note,
+        state_rate_floor_note=state_rate_floor_note, state_repriced=state_effect["modeled"], state_limitations=state_limitations,
+        state_refusal=state_refusal,
         state_excise_unpriced=((tax_law.get("state") or {}).get("code") == "WA" and wa_price is None),
         state_excise_note=excise_note,
         total_savings=total_savings, effects=effects,
@@ -2413,6 +2444,8 @@ def _report_to_dict(r: HarvestReport) -> dict:
         "state_savings": r.state_savings, "total_savings": r.total_savings,
         "effects": r.effects,
         "state_rate_floor_note": r.state_rate_floor_note,
+        "state_repriced": r.state_repriced, "state_refusal": r.state_refusal,
+        "state_limitations": list(r.state_limitations),
         "state_excise_unpriced": r.state_excise_unpriced,
         "state_excise_note": r.state_excise_note,
         "fed_ordinary_mtr": r.fed_ordinary_mtr, "fed_ltcg_mtr": r.fed_ltcg_mtr,
@@ -2502,7 +2535,9 @@ def render_markdown(r: HarvestReport) -> str:
         # print "$0 — correct and complete" for the wrong state's cache.
         lines += [f"> **⚠ State cache mismatch:** {r.state_cache_mismatch}.", ""]
     elif not r.state_modeled:
-        if r.state_no_income_tax and r.nonresident_income_warning:
+        if r.state_refusal:
+            lines += [f"> **State savings are not counted:** {r.state_refusal}", ""]
+        elif r.state_no_income_tax and r.nonresident_income_warning:
             # Codex round-23 P2: with nonresident source-state exposure the
             # resident-state no-tax fact still holds, but "complete" does
             # NOT — the source state's unmodeled tax can change the value
@@ -2814,10 +2849,13 @@ def render_markdown(r: HarvestReport) -> str:
               "clear. Purchases still to come fall in that window too — dividend "
               "reinvestment, automatic investments, RSU vests, ESPP purchases: list them "
               "as planned buys, or stop them.",
-              "- **Federal only on the anchored side.** State savings is a simplified "
-              "estimate (state ordinary marginal rate × federal taxable-income reduction); "
-              "states with preferential capital-gains treatment or non-conformity may "
-              "differ. Degrades to $0 when state brackets aren't fetched.",
+              *(["- **State savings:** the state tax of the start, worked again at the lower income.",
+                 *(f"- {note}" for note in r.state_limitations)] if r.state_repriced else
+                ["- **Federal only on the anchored side.** State savings is a simplified "
+                 "estimate (the federal taxable-income reduction through the state's ordinary brackets); "
+                 "states with preferential capital-gains treatment or non-conformity may "
+                 "differ. Degrades to $0 when state brackets aren't fetched.",
+                 *(f"- Why the state tax is not worked out again: {note}" for note in r.state_limitations)]),
               "- **Holding period uses fixed 365-day comparison** (>365 = long). Leap-year "
               "boundary cases within 1–2 days of one year may differ from a calendar-month "
               "calculation.",
@@ -2853,7 +2891,7 @@ def render_markdown(r: HarvestReport) -> str:
     lines += ["- The earned income credit is not counted, so a change of income that changes it costs or saves more than shown."]
     lines += child_refund_caveat(r.tax_year, *r.ctc_refunds)
     lines += schedule_a_caveat(r.schedule_a_repriced, r.schedule_a_held)
-    if r.schedule_a_repriced and r.state_modeled:
+    if r.schedule_a_repriced and r.state_modeled and not r.state_repriced:
         lines += ["- The state estimate keeps the held deduction: it prices the "
                   "federal taxable-income change at a state rate, and the "
                   "re-priced Schedule A is federal. Where the harvest lowers the "
