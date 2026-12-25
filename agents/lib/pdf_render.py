@@ -200,21 +200,30 @@ _LINES_2026 = {"form_1040": {
     "line_13a_qbi_deduction": "line_13b_qbi_deduction",
     "line_24_total_tax": "line_24a_total_tax",
     "line_27_eic": "line_27a_eic",
+}, "form_8621_pfic": {
+    "line_11_regular_agi": "line_11a_regular_agi",
+    "line_24_regular_total_tax": "line_24a_regular_total_tax",
+    "line_24_addon": "line_24a_addon",
+    "line_24_with_addon": "line_24a_with_addon",
 }, "form_8959_additional_medicare": {
     "line_17_rrta_additional_tax": "line_11_rrta_additional_tax",
+    "line_18_total_additional_tax": "line_12_tax_on_wages_and_rrta_to_schedule_2_line_17b",
     "line_8_se_income": "line_13_se_income",
     "line_9_threshold": "line_14_threshold",
     "line_10_medicare_wages": "line_15_medicare_wages",
     "line_11_remaining_threshold": "line_16_remaining_threshold",
     "line_12_taxable_se_income": "line_17_taxable_se_income",
     "line_13_se_additional_tax": "line_18_se_additional_tax",
-    "line_18_total_additional_tax": "total_additional_tax_on_lines_12_and_18",
 }}
 
 
 def printed_lines(fields: dict, section: str, year: "int | None") -> dict:
     """`fields` with the line numbers that the return year's own form prints, for a page only."""
     table = _LINES_2026.get(section, {}) if type(year) is int and year >= 2026 else {}
+    total = fields.get("line_18_total_additional_tax")
+    if table and isinstance(total, (int, float)):
+        # The 2026 Form 8959 has no line for the total: line 12 leaves out the self-employment tax.
+        fields = {**fields, "line_18_total_additional_tax": round(total - (fields.get("line_13_se_additional_tax") or 0), 2)}
     moved = iter([(new, fields[old]) for old, new in table.items() if old in fields])
     return dict(next(moved) if key in table else (key, value) for key, value in fields.items())
 

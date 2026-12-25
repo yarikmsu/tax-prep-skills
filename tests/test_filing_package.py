@@ -806,19 +806,29 @@ def test_the_2026_form_8959_puts_the_railroad_part_first():
                "line_17_rrta_additional_tax": 170, "line_18_total_additional_tax": 370, "line_22_additional_withholding": 220}
     printed, detail = FP._form_rows(section, "form_8959_additional_medicare", 2026)
     assert [(label.split(" — ")[0], value) for label, value in printed] == [
-        ("Line 7", "$70.00"), ("Line 11", "$170.00"), ("Line 13", "$80.00"), ("Line 14", "$90.00"), ("Line 15", "$100.00"),
+        ("Line 7", "$70.00"), ("Line 11", "$170.00"), ("Line 12", "$240.00"), ("Line 13", "$80.00"), ("Line 14", "$90.00"), ("Line 15", "$100.00"),
         ("Line 16", "$110.00"), ("Line 17", "$120.00"), ("Line 18", "$130.00"), ("Line 22", "$220.00")]
-    # No line of the 2026 form holds the sum of the two taxes.
-    assert detail == [("Total additional tax on lines 12 and 18", "$370.00")]
+    # Line 12 is the tax without self-employment, 370 - 130. No 2026 line holds the sum.
+    assert not detail
+    wages_only = {"line_7_additional_tax": 70, "line_18_total_additional_tax": 70}
+    assert [value for _, value in FP._form_rows(wages_only, "form_8959_additional_medicare", 2026)[0]] == ["$70.00", "$70.00"]
+    pfic = {"line_11_regular_agi": 1, "line_24_regular_total_tax": 2, "line_24_addon": 3, "line_24_with_addon": 4}
+    assert [label.split(" — ")[0] for label, _ in FP._form_rows(pfic, "form_8621_pfic", 2026)[0]] == [
+        "Line 11a", "Line 24a", "Line 24a", "Line 24a"]
     assert dict(FP._form_rows(section, "form_8959_additional_medicare", 2025)[0])["Line 18 — total additional tax"] == "$370.00"
 
 
-@pytest.mark.parametrize("year,line,attached", [
-    (2026, "line_28_refundable_actc", True), (2026, "line_29_refundable_aotc", True), (2026, "line_27_eic", True),
-    (2025, "line_28_refundable_actc", False), (2026, "line_19_ctc", False)])
-def test_a_2026_refundable_credit_names_schedule_3a(year, line, attached):
-    text = "\n".join(FP.attachment_checklist(_result(meta={"tax_year": year}, form_1040={line: 500})))
-    assert ("Schedule 3-A" in text) is attached
+@pytest.mark.parametrize("year,form,flags,stopped", [
+    (2026, {"line_28_refundable_actc": 500}, {}, True), (2026, {"line_29_refundable_aotc": 500}, {}, True),
+    (2026, {"line_27_eic": 500}, {}, True), (2026, {}, {"has_adoption_expenses": True}, True),
+    (2025, {"line_28_refundable_actc": 500}, {"has_adoption_expenses": True}, False),
+    (2026, {"line_19_ctc": 500, "line_28_refundable_actc": 0}, {"has_adoption_expenses": False}, False)])
+def test_a_2026_refundable_credit_stops_the_final_package(year, form, flags, stopped):
+    """Schedule 3-A lowers these credits and nothing here computes it: the refund can read too high."""
+    from agents.lib.tax_computations.federal.applicable_law import filing_issues
+    result = _result(meta={"tax_year": year, "filing_status": "MFJ"}, form_1040=form)
+    issues = filing_issues(result, {"tax_year": year, "flags": flags}, {"tax_year": year})
+    assert any("Schedule 3-A" in issue for issue in issues) is stopped
 
 
 def test_pdf_transfer_mapping_has_one_row_per_assembly_entry(tmp_path, monkeypatch):

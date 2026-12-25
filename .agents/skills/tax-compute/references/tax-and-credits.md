@@ -577,8 +577,8 @@ threshold. When Schedule SE earnings and Medicare wages together exceed the
 threshold, enter the reviewed Form 8959 wage inputs. Use all W-2 box 5 amounts,
 Form 4137 line 6 and Form 8919 line 6. Record line 4 in
 `form_8959_additional_medicare.line_4_total_medicare_wages` if the intake ledger
-does not contain every W-2 box 5. Record any separately computed RRTA tax on
-line 17. Exclude all Form 8959 tax from `schedule_se.inputs.remaining_other_taxes`
+does not contain every W-2 box 5. Record any separately computed RRTA tax in
+`line_17_rrta_additional_tax`, which is line 11 on the 2026 form. Exclude all Form 8959 tax from `schedule_se.inputs.remaining_other_taxes`
 and confirm with `other_taxes_exclude_additional_medicare: true`. The builder
 derives Part II from Schedule SE line 6 for each filer and Form 8959 line 4,
 and carries Form 8959 line 18 through Schedule 2 line 11 to Form 1040 line 23.

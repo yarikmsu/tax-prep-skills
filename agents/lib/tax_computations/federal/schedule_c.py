@@ -504,7 +504,7 @@ def _medicare_for_se(result: dict, business: dict, ledger: Iterable, tax_law: di
     # Part III taxes RRTA compensation over the same threshold, apart from wages.
     rrta_floor = round(rate * max(0.0, _owner_total(by_owner, "rrta_compensation") - threshold), 2)
     if rrta < rrta_floor:
-        raise ValueError("Form 8959 line 17 must include the Additional Medicare Tax on the RRTA "
+        raise ValueError("Form 8959 line_17_rrta_additional_tax must include the Additional Medicare Tax on the RRTA "
                          "compensation listed on Schedule SE")
     tips = _amount(form.get("line_2_unreported_tips", 0), "Form 8959 line 2")
     other_wages = _amount(form.get("line_3_form_8919_wages", 0), "Form 8959 line 3")

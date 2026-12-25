@@ -281,9 +281,9 @@ Trigger and range behavior is documented in
   print the 2026 numbers from one table, `pdf_render._LINES_2026`; the recorded field
   names stay as they are. Schedules 1, SE and D and Forms 6251, 8606, 8889 and 8960
   kept the lines used here. What remains: a new Schedule 3-A gives line 32b, which
-  lowers the refundable credits of lines 27a to 30. The package asks for it and says
-  that the refund can be too high. When the IRS publishes the schedule, work it or
-  stop the returns it changes. Then compare Schedule 3-A, Schedule A, Form 8949 and
+  lowers the refundable credits of lines 27a to 30. A 2026 return with one of them
+  stays a draft, because its refund can be too high. When the IRS publishes the
+  schedule, work it or stop only the returns it changes. Then compare Schedule 3-A, Schedule A, Form 8949 and
   Form 8995 with the 2025 lines. Some messages still name 2025 lines (13b, and the
   senior line of Schedule 1-A), and `prior_return.py` reads a 2026 return in 2027.
 - **AA123 (P2, M): Screen the federal and California refundable credits (Q16).**

@@ -317,6 +317,14 @@ def filing_issues(result: dict, profile: dict, law: dict, *, now: datetime | Non
     if has_multiple_ss_wage_forms(ledger or []):
         fields.update({"federal.social_security.wage_base", "federal.social_security.employee_rate"})
 
+    form = result.get("form_1040") or {}
+    flags = profile.get("flags")
+    if year >= 2026 and (any(_positive(form.get(line)) for line in (
+            "line_27_eic", "line_28_refundable_actc", "line_29_refundable_aotc"))
+            or isinstance(flags, dict) and flags.get("has_adoption_expenses") is True):
+        issues.append("Schedule 3-A lowers the refundable credits of Form 1040 lines 27a, 28, 29 and 30 from 2026, and this "
+                      "toolkit does not compute it: the refund here can be too high. File with tax software.")
+
     ceiling = cache._get_path(law, "federal.tax_table.max_taxable_income")
     floor = cache._get_path(law, "federal.tax_table.worksheet_min_income")
     if ceiling is not None and floor is not None and ceiling != floor:
