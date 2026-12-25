@@ -83,7 +83,9 @@ class ScenarioError(Exception):
 # Delta keys the user may type. roth_conversion is an alias: a Roth conversion is
 # taxable ordinary income, modeled as an IRA distribution.
 DELTA_ALIASES = {"roth_conversion": "ira_distribution"}
-DELTA_KEYS = set(SCENARIO_INPUT_KEYS) | set(DELTA_ALIASES) | {"short_term_gain", "sep_ira"}
+DELTA_KEYS = set(SCENARIO_INPUT_KEYS) | set(DELTA_ALIASES) | {"short_term_gain", "sep_ira", "solo_deferral", "solo_employer"}
+SOLO_KEYS = {"solo_deferral", "solo_employer"}
+PLAN_KEYS = {"sep_ira"} | SOLO_KEYS  # the retirement plans of a business, Schedule 1 line 16
 
 # Earlier anchors may carry Schedule C in both self_employment_net and other_income.
 # Version 1 left out the return's other adjustments and NIIT. Version 2 priced
@@ -91,11 +93,15 @@ DELTA_KEYS = set(SCENARIO_INPUT_KEYS) | set(DELTA_ALIASES) | {"short_term_gain",
 SCENARIO_INCOME_VERSION = 3
 
 YEAR_END_SCHEMA = "tax-year-end/v1"
-MOVE_KEYS = {"name", "changes", "by", "cash", "later", "missing", "state_follows", "sep_confirmed"}
+MOVE_KEYS = {"name", "changes", "by", "cash", "later", "missing", "state_follows", "sep_confirmed", "solo_confirmed",
+             "deferrals_elsewhere"}
 SEP_PAID = "what is already paid into it for this year is in the projection (`sep_ira_deduction`)"
 SEP_NOT_PAID = "nothing is paid yet into it for this year"  # a finished return never reads the projection
 SEP_QUESTION = ("confirm the SEP-IRA: {paid}; nothing is "
                 "paid into a solo 401(k) or another plan of the business, which would share its limit; one person owns the whole profit; the business has no employees")
+SOLO_QUESTION = ("confirm the solo 401(k): one person owns the whole business, with no employees; a plan that is already open got the choice "
+                 "of the deferral by December 31, or a new one will be opened and paid by the filing deadline without an extension; nothing is "
+                 "paid yet into this plan for this year; {paid}, and that SEP-IRA is not on Form 5305-SEP, which allows no other plan")
 
 
 @dataclass(frozen=True)
@@ -992,7 +998,7 @@ def _require_room_in_the_profit(result: dict, inputs: dict, deltas: dict, ss_wag
 
     The deductions for the owner's health insurance (Form 7206) and plan stop at the profit. Held above
     that limit, they would show a saving that the return does not give."""
-    held, paid = inputs["held"], -deltas.get("sep_ira", 0.0)
+    held, paid = inputs["held"], -sum(deltas.get(key, 0.0) for key in PLAN_KEYS)
     profit = round(inputs["self_employment_net"] + deltas.get("self_employment_net", 0.0), 2)
     # From the return's own profit: a stacked change counts with the ones before it.
     if len(held.get("se_owners") or []) != 1 or (profit >= held["se_net"] and paid <= 0):
@@ -1011,38 +1017,63 @@ def _require_room_in_the_profit(result: dict, inputs: dict, deltas: dict, ss_wag
                             "real saving is smaller. Price it with /tax-compute on a copy of the return.")
 
 
-def _with_a_sep(result: dict, inputs: dict, deltas: dict, tax_law: dict, ss_wage_base: "float | None") -> "tuple[dict, dict]":
-    """Price a SEP-IRA contribution: a deduction above the line that also lowers the income of the business.
+def _limits_of(tax_law: dict, *names: str) -> "list[float]":
+    """The fetched yearly limits of a retirement plan, or a refusal that names the missing one."""
+    found = [_known_amount(_get(tax_law, f"federal.retirement_401k.{name}", default=None)) for name in names]
+    for name, amount in zip(names, found):
+        if not amount:
+            raise ScenarioError(f"A retirement plan of a business needs the fetched yearly limit, `federal.retirement_401k.{name}`. "
+                                "Run /tax-setup to fetch it.")
+    return [amount for amount in found if amount]
 
-    The most is 20% of the net profit less half the self-employment tax (Pub. 560's rate worksheet), and the
-    year's limit. A plain deduction would keep the 20% deduction too high, and show a saving that is too large."""
-    if "sep_ira" not in deltas:
+
+def _require_plan_limits(deltas: dict, tax_law: dict, earned: float, already: float) -> None:
+    """Publication 560's deduction worksheet for the self-employed. `already` is in a SEP-IRA, a contribution of the business too.
+
+    The business pays at most 20% of `earned`, what the deferral leaves of the yearly limit, and half of what the
+    deferral leaves of `earned` (steps 7, 10 and 12)."""
+    sep, deferral, employer = (-deltas.get(key, 0.0) for key in ("sep_ira", "solo_deferral", "solo_employer"))
+    [yearly] = _limits_of(tax_law, "total_annual_limit")
+    more = " more" if already else ""
+
+    def require(paid: float, most: float, what: str, why: str) -> None:
+        if paid > max(0.0, most) + .005:
+            raise ScenarioError(f"{what} can take at most {_money(math.floor(max(0.0, most)))}{more} at this profit: {why} Enter that or less.")
+    if deferral:
+        [elective] = _limits_of(tax_law, "elective_deferral")
+        require(deferral, min(elective, yearly - already, earned - 2 * already), "The deferral into a solo 401(k)",
+                "never more than the year's limit for one person, or than the net profit less half the self-employment tax.")
+    most = min(math.floor(earned * EMPLOYER_SHARE * 100) / 100, yearly - deferral, (earned - deferral) / 2) - already
+    require(sep or employer, most, "A SEP-IRA" if sep else "The part that the business pays into a solo 401(k)",
+            "20% of the net profit less half the self-employment tax, less where a deferral uses up the profit or the year's limit.")
+
+
+def _with_a_plan(result: dict, inputs: dict, deltas: dict, tax_law: dict, ss_wage_base: "float | None") -> "tuple[dict, dict]":
+    """Price a SEP-IRA or solo 401(k) contribution: a deduction above the line that also lowers the income of the business.
+
+    A plain deduction would keep the 20% deduction too high, and show a saving that is too large."""
+    given = PLAN_KEYS & set(deltas)
+    if not given:
         return inputs, deltas
-    paid, held = -deltas["sep_ira"], inputs["held"]
-    owners = held.get("se_owners") or []
-    if paid < 0:
-        raise ScenarioError("A SEP-IRA contribution lowers income, so `sep_ira` is below zero.")
+    held, owners = inputs["held"], inputs["held"].get("se_owners") or []
+    if "sep_ira" in given and len(given) > 1:
+        raise ScenarioError("A new SEP-IRA contribution and a solo 401(k) share their limits. Price one of them at a time.")
+    if any(deltas[key] > 0 for key in given):
+        raise ScenarioError("A SEP-IRA or solo 401(k) contribution lowers income, so its amount is below zero.")
     if len(owners) != 1 or owners[0]["exempt"]:
-        raise ScenarioError("A SEP-IRA contribution is priced for one owner who pays the self-employment tax on the profit "
-                            "of the business. Work this one out with /tax-compute on a copy of the return.")
+        raise ScenarioError("A SEP-IRA or solo 401(k) contribution is priced for one owner who pays the self-employment tax on the "
+                            "profit of the business. Work this one out with /tax-compute on a copy of the return.")
     already = _known_amount(_get(result, "schedule_se.schedule_1_line_16_retirement", default=None)) or 0.0
     if already and not projected_start(result):
         raise ScenarioError("The return already deducts a retirement plan of the business (Schedule 1 line 16), and it shares "
-                            "the limit of a SEP-IRA. Change that plan with /tax-compute on a copy of the return.")
+                            "the limit of a SEP-IRA or solo 401(k). Change that plan with /tax-compute on a copy of the return.")
     if _ny_pension(result):
-        raise ScenarioError("New York's pension exclusion would move with a SEP-IRA contribution. Work it out with /tax-compute "
-                            "on a copy of the return.")
-    yearly = _known_amount(_get(tax_law, "federal.retirement_401k.total_annual_limit", default=None))
-    if not yearly:
-        raise ScenarioError("A SEP-IRA needs the fetched yearly limit, `federal.retirement_401k.total_annual_limit`. "
-                            "Run /tax-setup to fetch it.")
+        raise ScenarioError("New York's pension exclusion would move with a SEP-IRA or solo 401(k) contribution. Work it out with "
+                            "/tax-compute on a copy of the return.")
     earned = _earned(held, round(inputs["self_employment_net"] + deltas.get("self_employment_net", 0.0), 2), ss_wage_base)
-    most = min(yearly, math.floor(earned * EMPLOYER_SHARE * 100) / 100)
-    room = max(0.0, most - already)
-    if paid > room + .005:
-        raise ScenarioError(f"A SEP-IRA can take at most {_money(math.floor(room))}{' more' if already else ''} at this profit: 20% of the net profit less "
-                            "half the self-employment tax, and never more than the year's limit. Enter that or less.")
-    priced = {key: amount for key, amount in deltas.items() if key != "sep_ira"}
+    _require_plan_limits(deltas, tax_law, earned, already)
+    paid = -sum(deltas[key] for key in given)
+    priced = {key: amount for key, amount in deltas.items() if key not in given}
     priced["ira_distribution"] = round(priced.get("ira_distribution", 0.0) - paid, 2)
     return {**inputs, "held": {**held, "planned_sep": held.get("planned_sep", 0.0) + paid}}, priced
 
@@ -1086,12 +1117,12 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     if base_scenario is not None and "short_term_gain" in {*deltas, *(d.get("key") for d in base["applied_deltas"])}:
         raise ScenarioError("A `short_term_gain` change is netted with every other sale of the year, so it cannot be stacked. "
                             "Give all the changes in one run, without --base.")
-    if base_scenario is not None and "sep_ira" in {*deltas, *(d.get("key") for d in base["applied_deltas"])}:
-        raise ScenarioError("A SEP-IRA depends on the whole profit of the year, so it cannot be stacked. Give all the changes in "
+    if base_scenario is not None and PLAN_KEYS & {*deltas, *(d.get("key") for d in base["applied_deltas"])}:
+        raise ScenarioError("A SEP-IRA or a solo 401(k) depends on the whole profit of the year, so it cannot be stacked. Give all the changes in "
                             "one run, without --base.")
     moved_inputs, priced_deltas, short_moved = _net_by_term(result, base_inputs, deltas)
     _require_room_in_the_profit(result, moved_inputs, priced_deltas, rate_kwargs["ss_wage_base"])
-    moved_inputs, priced_deltas = _with_a_sep(result, moved_inputs, priced_deltas, tax_law, rate_kwargs["ss_wage_base"])
+    moved_inputs, priced_deltas = _with_a_plan(result, moved_inputs, priced_deltas, tax_law, rate_kwargs["ss_wage_base"])
     if (base_scenario is not None
             and base_inputs.get("schedule_1a_se_tips", 0)
             != original_inputs["schedule_1a_se_tips"]):
@@ -1562,7 +1593,17 @@ def salt_phasedown_caveat(may_move: bool, effect: str) -> "list[str]":
             "filed /tax-compute return applies it exactly."]
 
 
-def _read_move(move, year: int, today: datetime.date, from_projection: bool) -> dict:
+def _require_one_deferral_limit(name: str, deferral: float, elsewhere, elective: "float | None") -> None:
+    """The deferral limit belongs to the person, over every job and plan of the year (IRC 402(g))."""
+    if isinstance(elsewhere, bool) or not isinstance(elsewhere, (int, float)) or not math.isfinite(elsewhere) or elsewhere < 0:
+        raise ScenarioError(f"{name}: say in `deferrals_elsewhere` what the owner puts into the 401(k) or 403(b) of every job this year, "
+                            "Roth money too, 0 if none. All of it shares one limit.")
+    if elective and deferral > max(0.0, elective - elsewhere) + .005:
+        raise ScenarioError(f"{name}: the deferral can be at most {_money(math.floor(max(0.0, elective - elsewhere)))} after what the "
+                            "owner puts into the plans of other jobs.")
+
+
+def _read_move(move, year: int, today: datetime.date, from_projection: bool, elective: "float | None") -> dict:
     """One move of a year-end report, checked. What is not known stays not known."""
     if not isinstance(move, dict) or not isinstance(move.get("name"), str) or not move["name"].strip():
         raise ScenarioError("Each move needs a name, in words.")
@@ -1579,9 +1620,10 @@ def _read_move(move, year: int, today: datetime.date, from_projection: bool) -> 
         raise ScenarioError(f"{name}: `by` must be the last day to act, as YYYY-MM-DD.") from None
     if by < today:
         raise ScenarioError(f"{name}: its last day, {by}, has passed.")
-    later_days = {"deduction": (4, 15), "sep_ira": (10, 15)}  # the filing deadline; for a SEP-IRA, the extended one
+    # The filing deadline; for a SEP-IRA, the extended one.
+    later_days = {"deduction": (4, 15), "sep_ira": (10, 15), "solo_deferral": (4, 15), "solo_employer": (4, 15)}
     late = next((key for key in later_days if key in changes), "")
-    if late and len(changes) > 1:
+    if late and len(changes) > 1 and not set(changes) <= SOLO_KEYS:
         raise ScenarioError(f"{name}: a `{late}` has a later last day than other changes. Give it a move of its own.")
     last = next_business_day(datetime.date(year + 1, *later_days[late])) if late else datetime.date(year, 12, 31)
     if changes and by > last:
@@ -1596,11 +1638,11 @@ def _read_move(move, year: int, today: datetime.date, from_projection: bool) -> 
     for key, amount in [*changes.items(), *([("cash", move["cash"])] if "cash" in move else [])]:
         if isinstance(amount, bool) or not isinstance(amount, (int, float)) or not math.isfinite(amount):
             raise ScenarioError(f"{name}: {redact(key)} must be a number.")
-    if late and changes[late] > 0:
+    if late and max(changes.values()) > 0:
         raise ScenarioError(f"{name}: a deduction lowers income, so its amount is below zero.")
     if late and "state_follows" not in move:
         raise ScenarioError(f"{name}: say in `state_follows` if the state allows this deduction. California does not allow an HSA, "
-                            "and it allows a SEP-IRA.")
+                            "and it allows a SEP-IRA and a solo 401(k).")
     if changes.get("self_employment_net", 0) < 0 and "state_follows" not in move:
         raise ScenarioError(f"{name}: say in `state_follows` if the state allows this cost in full this year. Equipment written off "
                             "at once can save less there: California has no bonus depreciation and a lower limit.")
@@ -1609,8 +1651,15 @@ def _read_move(move, year: int, today: datetime.date, from_projection: bool) -> 
         raise ScenarioError(f"{name}: only a deduction or a business cost can have `state_follows` false.")
     if "sep_confirmed" in move and "sep_ira" not in changes:
         raise ScenarioError(f"{name}: `sep_confirmed` belongs to a `sep_ira` move only.")
+    paid = SEP_PAID if from_projection else SEP_NOT_PAID
     if "sep_ira" in changes and move.get("sep_confirmed") is not True:
-        missing = [*missing, SEP_QUESTION.format(paid=SEP_PAID if from_projection else SEP_NOT_PAID)]
+        missing = [*missing, SEP_QUESTION.format(paid=paid)]
+    if not SOLO_KEYS & set(changes) and {"solo_confirmed", "deferrals_elsewhere"} & set(move):
+        raise ScenarioError(f"{name}: `solo_confirmed` and `deferrals_elsewhere` belong to a solo 401(k) move only.")
+    if "solo_deferral" in changes:
+        _require_one_deferral_limit(name, -changes["solo_deferral"], move.get("deferrals_elsewhere"), elective)
+    if SOLO_KEYS & set(changes) and move.get("solo_confirmed") is not True:
+        missing = [*missing, SOLO_QUESTION.format(paid=paid.replace("into it", "into a SEP-IRA"))]
     # A deduction above the line lowers ordinary income, like a smaller IRA distribution.
     tokens = [f"{'ira_distribution' if key == 'deduction' else key}={amount!r}" for key, amount in changes.items()]
     return {"name": name, "by": by.isoformat(), "cash": move.get("cash"), "later": redact(move["later"]),
@@ -1664,10 +1713,10 @@ def _page_notes(start: ScenarioReport, moves: "list[dict]", has_plan: bool) -> "
             move["changes"].get("capital_gains", 0) < 0 for move in moves):
         notes += ["- A loss entered as `capital_gains` is a long-term loss, so it comes off the long-term gain first. A short-term "
                   "loss can save more: enter that part as `short_term_gain`."]
-    if any("sep_ira" in move["changes"] or has_plan and move["is_deduction"] for move in moves):
-        notes += ["- **A SEP-IRA counts as a plan at work.** Beside a deduction for a traditional IRA, on this list or already in the "
+    if any(PLAN_KEYS & set(move["changes"]) or has_plan and move["is_deduction"] for move in moves):
+        notes += ["- **A SEP-IRA or a solo 401(k) counts as a plan at work.** Beside a deduction for a traditional IRA, on this list or already in the "
                   "figures, work out the deductible part of that IRA again: it can shrink to nothing."]
-    if any(move["is_deduction"] and "sep_ira" not in move["changes"] for move in moves) and any(sum(move["changes"].values()) > 0 for move in moves):
+    if any(move["is_deduction"] and not PLAN_KEYS & set(move["changes"]) for move in moves) and any(sum(move["changes"].values()) > 0 for move in moves):
         notes += ["- **A deduction stands beside a move that raises income.** An IRA deduction can shrink at the higher income. "
                   "Work out its deductible part again at the combined income before you rely on the last row."]
     return notes
@@ -1679,7 +1728,8 @@ def build_year_end(result: dict, profile: dict, tax_law: dict, year: int, moves:
 
     Moves change each other's tax, so the total is a run of its own and never a sum.
     """
-    read = [_read_move(move, year, today, projected_start(result) is not None) for move in moves]
+    elective = _known_amount(_get(tax_law, "federal.retirement_401k.elective_deferral", default=None))
+    read = [_read_move(move, year, today, projected_start(result) is not None, elective) for move in moves]
     if not read:
         raise ScenarioError("No moves given.")
     names = [move["name"] for move in read]
@@ -1774,6 +1824,9 @@ def _open_points(r: ScenarioReport) -> "list[str]":
         lines += ["- **The wage cut is priced as a 401(k) deferral.** If the pay itself falls, the business "
                   f"owner's self-employment tax rises by up to {_money(r.se_tax_if_pay_moves)}, which the "
                   "table leaves out."]
+    if any(d["key"] == "solo_deferral" for d in r.applied_deltas):
+        lines += ["- **The deferral shares one limit with every other 401(k) and 403(b) of the owner this year.** Take off what goes into "
+                  "the plan of a job, Roth money too."]
     lines += schedule_a_caveat(r.schedule_a_repriced, r.schedule_a_held)
     lines += salt_phasedown_caveat(
         r.salt_cap_may_move, "a delta that raises modified AGI above the threshold can "

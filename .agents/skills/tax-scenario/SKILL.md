@@ -40,7 +40,7 @@ model that does not reproduce every credit/schedule of the filed return.
 `KEY=AMOUNT` (signed; a leading `+` on the key or value is allowed). Repeated keys sum.
 Recognized keys: `wages`, `taxable_interest`, `ordinary_dividends`, `qualified_dividends`,
 `capital_gains` (net LTCG), `short_term_gain` (gain or loss; not with `--base`), `ira_distribution`, `roth_conversion` (alias → `ira_distribution`),
-`self_employment_net`, `sep_ira` (a contribution, below zero; not with `--base`), `other_income`. (Withholding/estimated-payment deltas are out of scope
+`self_employment_net`, `sep_ira`, `solo_deferral` and `solo_employer` (contributions, below zero; not with `--base`), `other_income`. (Withholding/estimated-payment deltas are out of scope
 in v1 — this skill reports the tax effect, not the balance due.)
 
 `qualified_dividends` is the qualified SPLIT of `ordinary_dividends` (1040 line 3a ⊆ 3b): it
@@ -149,11 +149,12 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    | HSA, or a deductible IRA | `/tax-retirement` | `deduction`: the deductible part, below zero | the filing deadline in the next year |
    | A business cost paid this year | the order or the bill | `self_employment_net`: the cost, below zero | December 31 |
    | SEP-IRA of a business owner | the owner names the amount; the command refuses more than fits and says the most | `sep_ira`: below zero | the filing deadline, October 15 with an extension |
+   | Solo 401(k) of a business owner | the owner names the amounts; the command refuses more than fits and says the most | `solo_deferral` and `solo_employer`: each below zero | the filing deadline, with no extension |
    | A tax payment, or a new W-4 | `/tax-withholding`, `/tax-project` | `{}`: it does not change the tax | its due date |
 
-   Every `deduction`, `sep_ira` and business cost needs `state_follows`, from the state's covered-year instructions: `false`
-   where the state does not allow it. California does not allow an HSA, and it allows a SEP-IRA. A gift or other Schedule A item is not a `deduction` here.
-   A `deduction` or a `sep_ira` is always a move of its own.
+   Every `deduction`, `sep_ira`, solo 401(k) and business cost needs `state_follows`, from the state's covered-year instructions: `false`
+   where the state does not allow it. California does not allow an HSA, and it allows a SEP-IRA and a solo 401(k). A gift or other Schedule A item is not a `deduction` here.
+   A `deduction`, a `sep_ira` or a solo 401(k) is always a move of its own.
    A business cost must be ordinary, needed, and paid by December 31. A bill paid ahead (insurance, software, rent) counts
    this year only if what it buys lasts no more than 12 months and ends by December 31 of next year (Treas. Reg.
    §1.263(a)-4(f)): ask for both dates. A business that reports income when it is earned has other rules.
@@ -166,8 +167,15 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    `sep_ira_deduction` and never into this move. A page from a finished return never reads the projection, so there
    nothing may be paid yet. Add `"sep_confirmed": true` only when that is so, there is no other plan, one person owns the
    profit and nobody is employed. Else leave it out, and the page says "not yet": its limit and saving can be too large.
-   A SEP-IRA counts as a plan at work, so it can also take away the deduction for a traditional IRA. A new solo 401(k) is
-   not priced here.
+   A solo 401(k) can take more than a SEP-IRA at the same profit, because the owner also defers as an employee: offer it to
+   an owner with no employees. Only pre-tax money is a move here: Roth money saves nothing now. `solo_deferral` is the owner's
+   deferral, `solo_employer` the part of the business. Price it instead of new SEP-IRA money, never beside it. Ask what the
+   owner puts into the 401(k) or 403(b) of every job this year, Roth money too, and enter it as `deferrals_elsewhere`, 0 if none.
+   Add `"solo_confirmed": true` only when one person owns the business, nobody is employed, nothing is paid into the plan yet,
+   the projection holds any SEP-IRA money, and that SEP-IRA is not on Form 5305-SEP, which allows no other plan. A plan that is
+   already open needs the choice of the deferral by December 31. A new one can be opened and paid until the filing deadline,
+   with no extension (Pub. 560): tell the owner to ask a provider early. From age 50 more can fit, which is not priced here.
+   A SEP-IRA or a solo 401(k) counts as a plan at work, so it can also take away the deduction for a traditional IRA.
    A Roth conversion can shrink an IRA deduction. With both on the list, work out the deductible part at the income after
    the conversion, and use that amount.
 3. **Write `scenarios/moves.json`**, then run

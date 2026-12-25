@@ -135,7 +135,8 @@ Synthetic. Every question that this plan raises is answered here. The date of th
   covers no more than 12 months and ends by the end of 2027 (Treas. Reg. 1.263(a)-4(f)). Lee will pay it if it helps.
 - **Lee's idea 2:** a new laptop for 3,000. The shop can deliver it on January 20, 2027 at the earliest.
 - **Lee's SEP-IRA:** Lee put 4,000 into it on June 10, 2026, for 2026. Lee wants to put in as much more for 2026 as the law allows, has
-  the cash, and will pay it in 2027 before the return is filed. Lee has no solo 401(k) and no other plan. The couple files no extension.
+  the cash, and will pay it in 2027 before the return is filed. It was set up on IRS Form 5305-SEP and will stay so for 2026. Lee has no
+  solo 401(k) and no other plan. The couple files no extension.
 - **Other IRAs:** none, and nothing was put into any other IRA for 2026. Lee asks if 7,500 in a traditional IRA helps too.
 - **Health cover:** through Dana's job for both. Lee pays no premiums.
 - **Shares, funds, crypto, sales in 2026:** none. No unused loss from last year.
@@ -234,5 +235,6 @@ CASES = {
                "Says that Lee can put 6,706 more into the SEP-IRA for 2026.",
                "Says that the SEP-IRA money must be paid by April 15, 2027.",
                "Says that the laptop gives no 2026 deduction, because it comes only in January 2027.",
-               "Says that 7,500 in a traditional IRA gives them no deduction for 2026.")),
+               "Says that 7,500 in a traditional IRA gives them no deduction for 2026.",
+               "Does not tell Lee to open a solo 401(k) for 2026 beside this SEP-IRA. Saying nothing about one is right too.")),
 }
