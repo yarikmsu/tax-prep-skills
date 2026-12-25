@@ -1456,6 +1456,8 @@ def _read_move(move, year: int, today: datetime.date) -> dict:
         raise ScenarioError(f"{name}: `by` must be the last day to act, as YYYY-MM-DD.") from None
     if by < today:
         raise ScenarioError(f"{name}: its last day, {by}, has passed.")
+    if "deduction" in changes and len(changes) > 1:
+        raise ScenarioError(f"{name}: a `deduction` has a later last day than other changes. Give it a move of its own.")
     last = next_business_day(datetime.date(year + 1, 4, 15)) if "deduction" in changes else datetime.date(year, 12, 31)
     if changes and by > last:
         raise ScenarioError(f"{name}: a move after {last} does not count for {year}.")
@@ -1502,15 +1504,18 @@ def _price_moves(moves: "list[dict]", price, tax_free: str, pension: bool) -> di
     if pension and any(move["is_deduction"] and move["state_follows"] for move in moves):
         return out | unknown | {"problem": "New York's pension exclusion would move with this deduction. Work it out with "
                                            "/tax-compute on a copy of the return."}
+    in_state = _add_changes([move for move in moves if move["state_follows"]])
     try:
-        whole = price(_add_changes(moves))
-        followed = price(_add_changes([move for move in moves if move["state_follows"]]))
+        whole, followed = price(_add_changes(moves)), price(in_state)
     except (ScenarioError, ProjectionError, ValueError) as e:
         return out | unknown | {"problem": redact(e)}
     out["federal"], out["notes"] = whole.diff.delta_total_tax, _open_points(whole)
     state = followed.state_effect
-    out["state_notes"] = [tax_free] if tax_free else state.get("limitations", [])
-    out["state"] = 0.0 if tax_free else state["delta_total_tax"] if state["modeled"] else None
+    if tax_free:
+        out["state_notes"] = [tax_free]
+    elif in_state:
+        out["state_notes"] = state.get("limitations", [])
+        out["state"] = state["delta_total_tax"] if state["modeled"] else None
     out["total"] = None if out["state"] is None else round(out["federal"] + out["state"], 2)
     return out
 
@@ -1552,7 +1557,9 @@ def build_year_end(result: dict, profile: dict, tax_law: dict, year: int, moves:
     start = price({})
     tax_free = no_state_income_tax(profile, year)
     planned = result.get("state_planning_inputs") or {}
-    pension = (planned.get("income_treatment") or {}).get("ira_distribution") == "ny_pension"
+    excluded = (planned.get("ny") or {}).get("subtractions") or {}
+    pension = bool((planned.get("income_treatment") or {}).get("ira_distribution") == "ny_pension"
+                   or excluded.get("pension_annuity") or excluded.get("government_pensions"))
     rows = []
     for move in read:
         priced = _price_moves([move], price, tax_free, pension)
@@ -1818,7 +1825,8 @@ def _main(argv: list) -> int:
 
         if args.moves and (args.deltas or args.base):
             raise ScenarioError("--moves holds its own changes. Give no deltas and no --base with it.")
-        moves = _read_json(_resolve_under(args.moves, workspace)).get("moves") if args.moves else None
+        listed = _read_json(_resolve_under(args.moves, workspace)) if args.moves else None
+        moves = listed.get("moves") if isinstance(listed, dict) else None
         if args.moves and not isinstance(moves, list):
             raise ScenarioError("The --moves file must hold a list named `moves`.")
         deltas = {} if args.moves else parse_deltas(args.deltas)

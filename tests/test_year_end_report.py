@@ -187,11 +187,26 @@ def test_only_a_whole_year_without_an_income_tax_counts_as_zero(state, flags, fr
 
 
 def test_new_york_does_not_read_a_deduction_as_a_smaller_pension():
-    start = copy.deepcopy(START) | {"state_planning_inputs": {"income_treatment": {"ira_distribution": "ny_pension"}}}
-    report = _year_end(HSA | {"state_follows": True}, DEFER, start=start)
+    for plan in ({"income_treatment": {"ira_distribution": "ny_pension"}},
+                 {"ny": {"subtractions": {"pension_annuity": [{"qualifying_amount": 20000}]}}},
+                 {"ny": {"subtractions": {"government_pensions": 20000}}}):
+        start = copy.deepcopy(START) | {"state_planning_inputs": plan}
+        report = _year_end(HSA | {"state_follows": True}, DEFER, start=start)
+        rows = {row["name"]: row for row in report["moves"]}
+        assert "pension exclusion" in rows[HSA["name"]]["problem"] and rows[HSA["name"]]["total"] is None
+        assert rows[DEFER["name"]]["problem"] == "" and "pension exclusion" in report["together"]["problem"]
+
+
+def test_a_deduction_that_the_state_does_not_allow_needs_no_state_price():
+    """A start with no state figure is no gap for a move that cannot change the state's tax."""
+    away = copy.deepcopy(FAMILY) | {"address": {"state": "OR"}}
+    move = copy.deepcopy(HSA) | {"state_follows": False, "missing": []}
+    report = scenario.build_year_end(START, away, LAW, 2026, [move, copy.deepcopy(DEFER)], DAY)
     rows = {row["name"]: row for row in report["moves"]}
-    assert "pension exclusion" in rows[HSA["name"]]["problem"] and rows[HSA["name"]]["total"] is None
-    assert rows[DEFER["name"]]["problem"] == "" and "pension exclusion" in report["together"]["problem"]
+    assert rows[HSA["name"]]["state"] == 0 and rows[HSA["name"]]["ready"]
+    assert rows[DEFER["name"]]["state"] is None and report["together"]["total"] is None
+    text = scenario.render_year_end(report)
+    assert text.count("State tax is not in this row") == 1
 
 
 def test_the_page_warns_only_about_what_can_be_wrong_here():
@@ -215,6 +230,7 @@ def test_the_page_warns_only_about_what_can_be_wrong_here():
     ({"name": ""}, "name"), ({"name": 5}, "name"), ({"by": "2026-10-01"}, "has passed"), ({"by": "soon"}, "by"), ({"by": None}, "by"),
     ({"changes": {"wage": -1}}, "Unknown"), ({"changes": {"wages": "x"}}, "number"), ({"changes": {"wages": float("nan")}}, "number"),
     ({"changes": {"wages": True}}, "number"), ({"changes": [1]}, "changes"), ({"changes": {"deduction": 3000}}, "below zero"),
+    ({"changes": {"deduction": -3000, "roth_conversion": 20000}, "state_follows": True, "by": "2027-04-15"}, "a move of its own"),
     ({"changes": {"deduction": -3000}}, "state_follows"), ({"by": "2027-01-01"}, "does not count for 2026"),
     ({"changes": {"deduction": -3000}, "state_follows": True, "by": "2027-04-16"}, "does not count for 2026"),
     ({"cash": "1"}, "cash"), ({"later": ""}, "later"), ({"missing": "x"}, "missing"), ({"missing": [""]}, "missing"),
@@ -258,10 +274,12 @@ def test_the_command_prints_the_page_and_saves_it(workspace, capsys):
 
 @pytest.mark.parametrize("args, message", [
     (["--moves", "moves.json", "wages=5"], "--moves"), (["--moves", "moves.json", "--base", "scenarios/year-end.json"], "--moves"),
-    (["--moves", "gone.json"], "gone.json"), (["--moves", "scenarios/mine.json", "--name", "mine"], "replace the --moves file"), (["--base", "scenarios/year-end.json", "wages=5"], "year-end report")])
+    (["--moves", "gone.json"], "gone.json"), (["--moves", "scenarios/mine.json", "--name", "mine"], "replace the --moves file"),
+    (["--moves", "bare.json"], "a list named `moves`"), (["--base", "scenarios/year-end.json", "wages=5"], "year-end report")])
 def test_the_command_refuses_a_mix(workspace, capsys, args, message):
     assert _command(workspace, "--moves", str(workspace / "moves.json"), "--name", "year-end") == 0
     capsys.readouterr()
+    (workspace / "bare.json").write_text(json.dumps([LOSS]), encoding="utf-8")
     (workspace / "scenarios" / "mine.json").write_text(json.dumps({"moves": [LOSS]}), encoding="utf-8")
     args = [str(workspace / arg) if arg.endswith(".json") else arg for arg in args]
     assert _command(workspace, *args) == 1

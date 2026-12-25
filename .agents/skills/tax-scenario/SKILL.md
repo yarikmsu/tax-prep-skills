@@ -150,10 +150,11 @@ one page: each move alone, all of them together, the last day, the cash, and wha
 
    Every `deduction` needs `state_follows`, from the state's covered-year instructions: `false` where the state does not
    allow it. California does not allow an HSA. A gift or other Schedule A item is not a `deduction` here.
+   A `deduction` is always a move of its own.
    A Roth conversion can shrink an IRA deduction. With both on the list, work out the deductible part at the income after
    the conversion, and use that amount.
 3. **Write `scenarios/moves.json`**, then run
-   `sh agents/lib/run.sh -m agents.lib.secure_fs scenarios/moves.json`. The amounts below only show the shape:
+   `sh agents/lib/run.sh -m agents.lib.secure_fs scenarios scenarios/moves.json`. The amounts below only show the shape:
    ```json
    {"moves": [{"name": "Sell the losing fund", "changes": {"capital_gains": -4000}, "by": "2026-12-31", "cash": 0,
                "later": "The new shares have a lower cost, so a later sale is taxed more.",
