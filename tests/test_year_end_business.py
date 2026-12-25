@@ -210,6 +210,35 @@ def test_a_sep_already_paid_saves_what_a_planned_one_saves():
         whole.state_effect["delta_total_tax"] - plan.state_effect["delta_total_tax"], abs=.02)
 
 
+def test_a_sep_already_paid_can_shrink_an_ira_deduction():
+    """The SEP-IRA is a plan at work, if this list pays it or the start already holds it."""
+    ira = {"name": "Pay into an IRA", "changes": {"deduction": -7000}, "by": "2027-04-15", "cash": 7000, "state_follows": True,
+           "later": "Withdrawals are taxed."}
+    told = [("counts as a plan at work" in str(_page(move, start=_start(sep_ira_deduction=paid))["notes"]))
+            for move, paid in ((ira, 5000), (ira, 0), (COST, 5000), (SEP, 0))]
+    assert told == [True, False, False, True]
+    notes = [_report(LAW, self_employment_net=40000, business_owner_ss_wages=0, sep_ira_deduction=sep, ira_deduction=own).adjustments_note
+             or "" for sep, own in ((5000, 7000), (0, 7000), (5000, 0))]
+    assert ["plan at work" in note for note in notes] == [True, False, False]
+
+
+def test_the_question_fits_the_start():
+    """A finished return never reads the projection, so there the paid amount must be on the return."""
+    unsure = {**SEP, "sep_confirmed": False}
+    finished = _start()
+    del finished["meta"]["projected_as_of"]
+    assert "sep_ira_deduction" in str(_page(unsure)["moves"][0]["missing"])
+    asked = str(_page(unsure, start=finished)["moves"][0]["missing"])
+    assert "sep_ira_deduction" not in asked and "nothing is paid yet" in asked and "one person" in asked
+
+
+def test_a_joint_projection_says_whose_limit_it_checked():
+    """20% of 60,000 passes, and is too much for a spouse who earned half of it."""
+    notes = [_report(LAW, self_employment_net=60000, business_owner_ss_wages=0, sep_ira_deduction=paid).business_owner_note
+             for paid in (9000, 0)]
+    assert ["SEP-IRA" in note for note in notes] == [True, False]
+
+
 def test_a_sep_already_paid_uses_up_the_limit():
     """The most is 7,434 at this profit."""
     start = _start(sep_ira_deduction=5000)

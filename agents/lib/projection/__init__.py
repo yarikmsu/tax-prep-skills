@@ -392,6 +392,9 @@ def _business_owner_note(fs: str, federal, proj) -> "str | None":
         # tips row the paystub import leaves out lifts the owner's above it.
         note += (" The owner's Social Security wages entered are more than `ytd.ss_wages` projects for both "
                  "spouses: check both, since a figure too high makes the SE tax too low.")
+    if proj.sep_ira_deduction:
+        note += (" The limit of the SEP-IRA is checked against the whole profit: if both spouses earned it, each can deduct less, and "
+                 "the tax and payments here can be too low.")
     return note
 
 
@@ -419,6 +422,9 @@ def _adjustments_note(proj, state) -> "str | None":
     if proj.ira_deduction or proj.student_loan_interest:
         notes.append("The IRA deduction and the student loan interest are taken as entered. Both shrink as income grows, so "
                      "work them out again for a plan that raises income: it can cost more than shown.")
+    if proj.ira_deduction and proj.sep_ira_deduction:
+        notes.append("A SEP-IRA counts as a plan at work, so the IRA deduction can shrink to nothing. Check that the amount entered "
+                     "is worked out that way, or the tax is too low.")
     added = [name for name in ("hsa_deduction", "hsa_through_payroll") if getattr(proj, name)
              and (code == "CA" or name == "hsa_through_payroll" and code in _TAXES_HSA)]
     if hsa_rule and added:

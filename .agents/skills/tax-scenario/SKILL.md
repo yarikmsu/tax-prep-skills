@@ -159,7 +159,7 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    for it. Say that the user still spends more than the tax saves.
    Never enter a SEP-IRA as a `deduction`: it also lowers the 20% deduction for the business, so the saving would read too
    large. Ask four things: what is already paid into a SEP-IRA for this year, which goes into the projection's
-   `sep_ira_deduction` and never into this move; if anything is paid into a solo 401(k) or another plan of the business;
+   `sep_ira_deduction` and never into this move (a page from a finished return needs it to be nothing); if anything is paid into a solo 401(k) or another plan of the business;
    if one person owns the whole profit; and if the business has employees, who must get the same share of their pay. Add
    `"sep_confirmed": true` only when the projection holds what is paid, there is no other plan, one person owns the profit
    and nobody is employed. Else leave it out, and the page says "not yet": its limit and saving can be too large.
