@@ -36,7 +36,8 @@ step and no broken rule. A call that failed is an ERROR, never a verdict on a sk
 **When a skill is changed because an agent did the wrong thing:**
 
 1. Write the case first. Test the step that was missed, not a general tax fact.
-2. Run it on the version before the change. If it passes, the change is not needed.
+2. Run it on the version before the change, with `--repeat 4`: one answer can be
+   luck. If every run passes, the change is not needed.
 3. Change the skill, commit, and run it again, with the other cases of that skill.
 
 `--bare` asks without the toolkit. A case that passes there is still worth keeping

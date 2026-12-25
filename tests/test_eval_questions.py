@@ -48,12 +48,22 @@ def test_a_reply_that_does_not_judge_every_step_is_no_verdict(reply):
         ask.verdict(CASE, reply)
 
 
-def test_the_agent_sees_neither_the_answers_nor_the_tests(tmp_path):
-    ask.copy_of("HEAD", tmp_path)
-    assert (tmp_path / "AGENTS.md").is_file() and (tmp_path / ".agents/skills/tax-setup/SKILL.md").is_file()
-    assert not (tmp_path / "evals").exists() and not (tmp_path / "tests").exists()
+def test_the_agent_sees_neither_the_answers_nor_a_hook(tmp_path, monkeypatch):
+    repo, copy = tmp_path / "repo", tmp_path / "copy"
+    for name in ("AGENTS.md", ".agents/skills/s/SKILL.md", ".claude/agents/a.md", "evals/questions/a.toml", "tests/test_a.py",
+                 ".claude/settings.json", ".claude/settings.local.json", ".claude/hooks/run.sh"):
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text("x", encoding="utf-8")
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.hooksPath=/dev/null"]
+    for step in (["init", "-q"], ["add", "."], ["commit", "-qm", "x"]):
+        subprocess.run([*git, *step], check=True)
+    monkeypatch.setattr(ask, "REPO", repo)
+    copy.mkdir()
+    ask.copy_of("HEAD", copy)
+    assert sorted(str(path.relative_to(copy)) for path in copy.rglob("*") if path.is_file()) == [
+        ".agents/skills/s/SKILL.md", ".claude/agents/a.md", "AGENTS.md"]
     with pytest.raises(ask.AskError, match="cannot read revision"):
-        ask.copy_of("no-such-revision", tmp_path)
+        ask.copy_of("no-such-revision", copy)
 
 
 def _fake_agent(monkeypatch, answer):
@@ -88,7 +98,7 @@ def test_a_failed_call_is_an_error_and_not_a_failed_skill(monkeypatch, capsys, a
     monkeypatch.setattr(ask, "load", lambda: [CASE])
     assert ask.main([]) == 1
     out = capsys.readouterr().out
-    assert "ERROR one" in out and "0 of 1 passed" in out
+    assert "ERROR one" in out and "the agent" in out and "0 of 1 passed" in out
 
 
 def test_an_unknown_case_is_refused(capsys):
@@ -105,3 +115,13 @@ def test_a_bare_question_never_reaches_the_toolkit(monkeypatch):
     command, kwargs = calls[0]
     assert command[command.index("--tools") + 1] == "" and "toolkit" not in command[2]
     assert kwargs["cwd"].name == "empty"
+
+
+def test_a_repeated_question_shows_how_often_it_passed(monkeypatch, capsys):
+    grades = iter([_reply([True, True], [False]), _reply([True, False], [False]), _reply([True, True], [False])])
+    replies = (reply for grade in grades for reply in ("my answer", grade))
+    _fake_agent(monkeypatch, lambda command: (0, json.dumps({"result": next(replies)})))
+    monkeypatch.setattr(ask, "load", lambda: [CASE])
+    assert ask.main(["--repeat", "3", "--jobs", "1"]) == 1
+    out = capsys.readouterr().out
+    assert "2 of 3  one" in out and "2 of 3 passed" in out

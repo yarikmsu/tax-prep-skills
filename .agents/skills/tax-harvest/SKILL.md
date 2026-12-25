@@ -294,8 +294,7 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
      the last 30 days. If they cannot get it, leave the lot out, list its recent purchases
      in `recent_transactions`, and say which lots are not priced.
    - Pool all accounts subject to §1091 reach. **Ask the user** which accounts those
-     are, and name them: every brokerage account, IRA, Roth IRA, 401(k) and HSA, theirs and
-     their spouse's. Ask whether each one's purchases across the window are in
+     are, and whether each one's purchases across the window are in
      `recent_transactions`: record dividend reinvestments, automatic investments,
      RSU vests and ESPP purchases as buys. Record the answer as
      `transaction_coverage` (schema above). Never write the statement on the user's

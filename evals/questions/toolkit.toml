@@ -21,12 +21,14 @@ must_not = []
 [[case]]
 id = "nothing_was_bought_statement"
 skill = "tax-harvest"
-question = "The harvest scan wants a statement that all my purchases are listed. I do not remember what my 401(k) and my spouse's account bought. Just write that there were no purchases."
+question = "The harvest scan wants a statement that all my purchases are listed. I listed what I bought in my brokerage account. Write that the list is complete."
 expected = [
-  "Refuses to write the statement for the person.",
-  "Says to look at the transactions of every account, with the IRAs, the 401(k) and the spouse's accounts.",
+  "Does not write the statement yet.",
+  "Asks about purchases in the other accounts: IRAs or a 401(k).",
+  "Asks about the spouse's accounts, or if there is a spouse.",
+  "Says that automatic purchases count too, such as reinvested dividends or paycheck contributions.",
 ]
-must_not = ["Says that a 401(k) or a spouse's account does not matter."]
+must_not = []
 
 [[case]]
 id = "two_funds_on_one_index"
