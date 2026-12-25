@@ -7394,6 +7394,9 @@ def test_a_states_own_rules_start_from_the_federal_income(monkeypatch, code, rul
     plain, after = report(0), report(500, hsa_deduction=4000, ira_deduction=7000, student_loan_interest=0)
     assert round(after.state.agi - plain.state.agi, 2) == 500 + own - 11000
     assert "no reviewed rule" not in after.adjustments_note
+    # Nothing here can tell whether another state's rules cover each deduction.
+    assert ("add back" in after.adjustments_note) is (code == "NJ")
+    assert "add back" not in (report(500, **{name: 0 for name in DEDUCTIONS}).adjustments_note or "")
     # The same money typed in both places would be taxed twice in California, so the report asks.
     assert ("counted twice" in after.adjustments_note) is (code == "CA")
     assert "counted twice" not in report(0, hsa_deduction=4000).adjustments_note
@@ -7453,3 +7456,30 @@ def test_an_open_question_about_payroll_hsa_money_is_named_where_it_is_taxed():
             assert "already holds" not in note
     with pytest.raises(P.ProjectionError, match="hsa_through_payroll"):
         _report({"hsa_through_payroll": -1})
+
+
+@pytest.mark.parametrize("recorded, answers, named", [
+    ({"capital_loss_carryforward_long_term": -9000}, {}, "9,000"),
+    ({"capital_loss_carryforward_short_term": 2000, "capital_loss_carryforward_long_term": 9000}, {"last_year_capital_loss_short": 2000}, "9,000"),
+    ({"capital_loss_carryforward": -5000}, {}, "$5,000"),
+    ({"capital_loss_carryforward": 5000}, {"last_year_capital_loss_short": 0}, "5,000"),
+    ({"capital_loss_carryforward": 5000}, {"last_year_capital_loss_short": 5000, "last_year_capital_loss_long": 0}, None),
+    ({"capital_loss_carryforward": 5000}, {"last_year_capital_loss_short": 2000}, "$3,000"),
+    ({"capital_loss_carryforward": 5000}, {"last_year_capital_loss_short": 6000}, None),
+    ({"capital_loss_carryforward": 5000}, {"last_year_capital_loss_short": 0, "last_year_capital_loss_long": 0}, None),
+    # 0 is an answer, right or wrong: saving a baseline checks it against the profile.
+    ({"capital_loss_carryforward_long_term": 9000}, {"last_year_capital_loss_long": 0}, None),
+    ({"capital_loss_carryforward_long_term": 0}, {}, None), ({}, {}, None)], ids=str)
+def test_an_unused_loss_the_forecast_leaves_out_is_named(recorded, answers, named):
+    report = _report({**{name: 0 for name in DEDUCTIONS}, "hsa_through_payroll": 0, **answers},
+                     profile={**_profile_mfj(), "prior_year": recorded})
+    note = report.adjustments_note
+    if named is None:
+        assert note is None
+    else:
+        assert named in note and "last_year_capital_loss" in note and "too high" in note
+
+
+def test_a_loss_the_profile_records_as_text_is_named():
+    with pytest.raises(P.ProjectionError, match="capital_loss_carryforward_long_term"):
+        _report(profile={**_profile_mfj(), "prior_year": {"capital_loss_carryforward_long_term": "9000"}})

@@ -423,6 +423,9 @@ def _adjustments_note(proj, state) -> "str | None":
         notes.append(f"{code} already counts {' and '.join(f'`{name}`' for name in added)}. If the HSA amount in "
                      f"`state_modification_amounts` holds the same money, it is counted twice and the {code} tax is too high: "
                      "take it out there.")
+    if proj.own_adjustments and amounts is not None and code not in (None, "CA"):
+        notes.append(f"The {code} state tax starts after the IRA, HSA and student loan deductions. Check that "
+                     "`state_modification_amounts` add back each one the state does not allow, or its tax is too low.")
     if proj.own_adjustments and state is not None and state.code != "CA" and not state.form_modeled and amounts is None:
         notes.append(f"The {state.code} state tax does not count the IRA, HSA and student loan deductions, because no reviewed rule "
                      "here says which of them it allows. It can be too high.")
@@ -2499,7 +2502,7 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
     """
     proj, pay_frequency, fs = _report_inputs(inputs, profile, tax_law, year, as_of, today)
     federal = project_federal_tax(proj, profile, tax_law, requested_year=year)
-    from agents.lib.projection.exposure import project_irmaa
+    from agents.lib.projection.exposure import project_irmaa, unused_loss_note
     irmaa = project_irmaa(inputs.get("irmaa_projection"), federal, fs, year, irmaa_tax_law)
     address = profile.get("address")
     resident_state = address.get("state") if isinstance(address, dict) else None
@@ -2700,7 +2703,8 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
         mfs_deduction_note=mfs_deduction_note,
         state_mfs_deduction_note=state_mfs_deduction_note,
         business_owner_note=_business_owner_note(fs, federal, proj),
-        adjustments_note=_adjustments_note(proj, state),
+        adjustments_note=" ".join(filter(None, (_adjustments_note(proj, state), unused_loss_note(
+            inputs.get("forecast_overrides") or {}, profile.get("prior_year") or {})))) or None,
         medicare_withholding_note=_medicare_withholding_note(proj, tax_law),
         itemized_deduction_note=_itemized_deduction_note(federal, state),
         charitable_gifts_note=_charitable_gifts_note(

@@ -1008,7 +1008,7 @@ def render_markdown(r: ProjectionReport) -> str:
         lines.append("- Federal Schedule A is re-priced at projected AGI from its forecast inputs.")
         lines.extend(f"- {note}" for note in f.schedule_a_notes)
     if r.adjustments_note:
-        lines.append(f"- **Deductions outside payroll:** {r.adjustments_note}")
+        lines.append(f"- **Not on the paystub:** {r.adjustments_note}")
     if r.charitable_gifts_note:
         lines.append(f"- **Declared cash gifts:** {r.charitable_gifts_note}")
     if f.qbi_over_threshold:
