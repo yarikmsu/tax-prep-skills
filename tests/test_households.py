@@ -81,7 +81,7 @@ def _w2(doc, person, wages, medicare, federal, california, **boxes):
                    state_withholding_ca=california, **boxes)
 
 
-def _business(result, template, profile, person, gross, expenses, home, ss_wages, adjustments, half_se_tax):
+def _business(result, template, profile, person, gross, expenses, home, ss_wages, adjustments, half_se_tax, **trade):
     profile["flags"]["has_self_employment"] = True
     records = [_record("nec", "1099-NEC", person, self_employment_gross=gross),
                _record("books", "business books", person, self_employment_book_gross=gross)]
@@ -108,7 +108,7 @@ def _business(result, template, profile, person, gross, expenses, home, ss_wages
         "remaining_adjustments": adjustments, "adjustments_exclude_se_deduction": True,
         "remaining_other_taxes": 0, "other_taxes_exclude_se_tax": True}}
     result["qbi_inputs"] = {"reviewed": True, "ordinary_trades_only": True, "trades": {
-        "trade": {"person": person, "qualified": True, "half_se_tax": half_se_tax, "is_sstb": False}}}
+        "trade": {"person": person, "qualified": True, "half_se_tax": half_se_tax, "is_sstb": False, **trade}}}
     return records
 
 
@@ -222,6 +222,19 @@ def salary_and_a_failing_business(tmp_path):
         _record("div", "1099-DIV", ordinary_dividends=1500, qbi_dividends=1500),
         *_business(result, template, profile, "primary", 10000, 15000, 0, 176100, 0, 0)], {
         "line_11_agi": 256500, "line_13a_qbi_deduction": 300, "line_15_taxable_income": 240450}, {}
+
+
+def salary_and_a_shop(tmp_path):
+    """Single, a high salary and a shop with one part-time employee."""
+    profile, law, template, result = _start(tmp_path, "Single")
+    # 30,000 * 92.35% * 2.9% = 803.45 of Medicare tax, half 401.72.
+    records = [_w2("w2", "primary", 260000, 260000, 52000, 20000),
+               *_business(result, template, profile, "primary", 60000, 30000, 0, 176100, 0, 401.72, w2_wages=8000, ubia=0)]
+    result["schedule_se"]["inputs"]["other_taxes_exclude_additional_medicare"] = True
+    # Before QBI 273,848.28, over 197,300 + 50,000: half of the 8,000 of wages.
+    return profile, law, result, records, {
+        "line_10_adjustments": 401.72, "line_11_agi": 289598.28, "line_13a_qbi_deduction": 4000,
+        "line_15_taxable_income": 269848.28}, {}
 
 
 ROTH, DEFERRAL = {"ira_distribution": 30000}, {"wages": -10000}
@@ -439,6 +452,147 @@ def test_a_business_loss_over_the_income_limit_keeps_the_reit_deduction(prepared
     result, report = _plan(prepared, salary_and_a_failing_business, DEFERRAL)
     assert report.base_outcome.taxable_income == 240450
     assert report.scenario_outcome.taxable_income == 230450
+
+
+def test_a_plan_starts_from_form_8995_a(prepared):
+    _, _, result, federal, _ = prepared(salary_and_a_shop)
+    assert {key: result["form_1040"][key] for key in federal} == federal
+    # 40,000 less of wages: 36,548.28 over 197,300, so 73.09656% of the way from
+    # 20% of 29,598.28 = 5,919.66 down to 4,000.
+    _, report = _plan(prepared, salary_and_a_shop, {"wages": -40000})
+    assert report.base_outcome.taxable_income == 269848.28
+    assert report.scenario_outcome.taxable_income == pytest.approx(233848.28 - 4516.45, abs=.011)
+    # An earlier loss of 10,000 is netted first: 20% of 19,598.28 is under the wage limit.
+    def after_a_loss(result):
+        result["form_8995_qbi"]["schedule_c_prior_loss"] = -10000
+        result["form_1040"]["line_15_taxable_income"] = round(273848.28 - 3919.66, 2)
+
+    _, report = _plan(prepared, salary_and_a_shop, DEFERRAL, change=after_a_loss)
+    assert report.base_outcome.taxable_income == pytest.approx(273848.28 - 3919.66, abs=.011)
+
+
+def test_a_conversion_over_the_income_limit_shrinks_the_business_deduction(prepared):
+    # 122,415.89 of AGI less 15,750 is 106,665.89; the deduction is 5,483.18.
+    def paid(wages, **facts):
+        return lambda result: result["qbi_inputs"]["trades"]["trade"].update(w2_wages=wages, ubia=0, **facts)
+
+    for change, conversion, deduction in (
+            (paid(0), 200000, 0), (paid(8000), 200000, 4000),
+            # 19,365.89 over 197,300 is 38.73178% of the 50,000 range.
+            (paid(0), 110000, 3359.45), (paid(4000), 110000, 4134.08),
+            (paid(8000, is_sstb=True), 200000, 0),
+            # Under the limit nothing is asked and nothing shrinks.
+            (None, 90000, 5483.18)):
+        _, report = _plan(prepared, side_business, {"ira_distribution": conversion}, change=change)
+        assert report.scenario_outcome.taxable_income == pytest.approx(106665.89 + conversion - deduction, abs=.011)
+
+
+def test_a_plan_over_the_limit_counts_no_wages_that_are_not_recorded(prepared):
+    # The least the deduction can be: 5,483.18 * (1 - .3873178) twice, as for a
+    # service trade, and nothing past the range. More income never reads cheap.
+    def recorded(result, **trade):
+        result["qbi_inputs"]["trades"]["trade"].update(w2_wages=100000, ubia=0, **trade)
+
+    def two(result):
+        recorded(result)
+        result["qbi_inputs"]["trades"]["second"] = dict(result["qbi_inputs"]["trades"]["trade"])
+
+    def a_partnership_too(result):
+        # A separately worked form: the shop's wages are not the partnership's.
+        recorded(result)
+        del result["form_8995_qbi"]["computed_tax_year"]
+
+    for change in (None, two, a_partnership_too):
+        for conversion, deduction in ((110000, 2058.27), (200000, 0)):
+            _, report = _plan(prepared, side_business, {"ira_distribution": conversion}, change=change)
+            assert report.scenario_outcome.taxable_income == pytest.approx(106665.89 + conversion - deduction, abs=.011)
+            assert "priced with no wages" in scenario.render_markdown(report)
+    # Over the limit before the deduction, and under it after.
+    _, report = _plan(prepared, side_business, {"ira_distribution": 91700})
+    assert report.scenario_outcome.taxable_income < 197300
+    assert "priced with no wages" in scenario.render_markdown(report)
+    for household, change, conversion in ((side_business, recorded, 200000), (side_business, None, 90000),
+                                          (investor, None, 200000)):
+        _, report = _plan(prepared, household, {"ira_distribution": conversion}, change=change)
+        assert "priced with no wages" not in scenario.render_markdown(report)
+
+
+def test_a_ladder_says_when_a_rung_counts_no_wages(prepared):
+    def ladder(most, **trade):
+        profile, law, result, *_ = prepared(side_business)
+        result["qbi_inputs"]["trades"]["trade"].update(trade)
+        return roth_ladder.build_ladder(result, profile, law, 2025, max_amount=most, step=50000, name="x", today=TODAY)
+
+    assert "priced with no wages" in roth_ladder.render_markdown(ladder(100000))
+    assert "priced with no wages" not in roth_ladder.render_markdown(ladder(50000))
+    assert "priced with no wages" not in roth_ladder.render_markdown(ladder(100000, w2_wages=0, ubia=0))
+
+
+@pytest.mark.parametrize("service, deduction", [(True, 1359.45), (False, 3483.18)])
+def test_a_service_trade_takes_an_earlier_loss_off_its_reduced_income(prepared, service, deduction):
+    # 27,415.89 of income and a loss of 10,000 before it, at 38.73178% of the
+    # range: 27,415.89 * 61.26822% - 10,000 = 6,797.23, of which 20%. Another
+    # trade with wages enough keeps 20% of 17,415.89.
+    def change(result):
+        result["qbi_inputs"]["trades"]["trade"].update(w2_wages=1000000, ubia=0, is_sstb=service)
+        result["form_8995_qbi"]["line_3_prior_loss"] = -10000
+        result["form_1040"]["line_15_taxable_income"] = round(result["form_1040"]["line_15_taxable_income"] + 2000, 2)
+
+    _, report = _plan(prepared, side_business, {"ira_distribution": 110000}, change=change)
+    assert report.scenario_outcome.taxable_income == pytest.approx(216665.89 - deduction, abs=.011)
+
+
+def test_a_form_8995_a_without_its_earlier_loss_is_worked_again(prepared):
+    # The wage limit gives the same 4,000 with the loss and without it.
+    with pytest.raises(scenario.ScenarioError, match="earlier year.*Run /tax-compute again"):
+        _plan(prepared, salary_and_a_shop, DEFERRAL,
+              change=lambda result: result["form_8995_qbi"].pop("schedule_c_prior_loss"))
+
+
+def test_a_plan_never_starts_from_an_assumed_business_deduction(prepared):
+    # Over the limit already: a deduction of nothing could hide what a change
+    # loses, or show a saving from a deduction that never went.
+    def refused(household, delta, change=None, base=None):
+        with pytest.raises(scenario.ScenarioError, match="Before any change.*w2_wages"):
+            _plan(prepared, household, delta, base=base, change=change)
+
+    def separate(result):
+        result["form_8995_qbi"] = {"form": "8995-A", "line_39_qbi_deduction": 4000}
+
+    def not_qualified(result):
+        result["qbi_inputs"] = {"reviewed": True, "no_qualified_business": True}
+        del result["form_8995_qbi"]
+        result["form_1040"].update(line_13a_qbi_deduction=0, line_15_taxable_income=273848.28)
+
+    for change in (separate, not_qualified):
+        refused(salary_and_a_shop, {"capital_gains": -60000}, change=change)
+    # Nor does a scenario stacked on one that crossed the limit.
+    result, first = _plan(prepared, side_business, {"ira_distribution": 200000})
+    refused(side_business, {"ira_distribution": -110000}, base=scenario._report_to_dict(first))
+
+
+@pytest.mark.parametrize("planner", ["scenario", "ladder", "harvest"])
+def test_a_business_needs_the_income_limit_in_every_planner(prepared, planner):
+    profile, law, result, *_ = prepared(side_business)
+    law["federal"]["qbi_threshold"] = {"single": None, "mfj": None}
+    with pytest.raises(scenario.ScenarioError, match="qbi_threshold.*Run /tax-setup"):
+        if planner == "scenario":
+            scenario.build_report(result, profile, law, 2025, "x", DEFERRAL, None, TODAY)
+        elif planner == "ladder":
+            roth_ladder.build_ladder(result, profile, law, 2025, max_amount=10000, step=5000, name="x", today=TODAY)
+        else:
+            loss_harvest.build_harvest(result, profile, law, {
+                "as_of": TODAY.isoformat(), "lots": [
+                    {"id": "L1", "ticker": "VTSAX", "account": "Brokerage", "acquired": "2023-01-15", "quantity": 100,
+                     "cost_basis": 12000, "current_value": 10500, "tax_advantaged": False}]}, 2025, name="x", today=TODAY)
+
+
+def test_a_business_needs_the_income_limit_of_its_deduction(prepared):
+    profile, law, result, *_ = prepared(investor)
+    law["federal"]["qbi_threshold"] = {"single": None, "mfj": None}
+    scenario.build_report(result, profile, law, 2025, "x", ROTH, None, TODAY)
+    with pytest.raises(scenario.ScenarioError, match="qbi_threshold.*Run /tax-setup"):
+        scenario.build_report(result, profile, law, 2025, "x", BUSINESS, None, TODAY)
 
 
 def test_a_loss_from_an_earlier_year_lowers_the_deduction_of_a_plan(prepared):

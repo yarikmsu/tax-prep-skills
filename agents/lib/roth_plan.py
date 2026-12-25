@@ -22,7 +22,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from agents.lib import roth_ladder  # noqa: E402
 from agents.lib.projection import _canonical_status, _full_status_key, _validate_tax_law_year  # noqa: E402
 from agents.lib.scenario import (  # noqa: E402
-    ScenarioError, _niit_params, _rate_kwargs, extract_baseline_inputs, read_tax_year, return_deduction, save_scenario,
+    QBI_WAGES_NOTE, ScenarioError, _niit_params, _rate_kwargs, extract_baseline_inputs, qbi_trade, read_tax_year, require_a_known_start,
+    return_deduction, save_scenario,
     signed_agi,
 )
 from agents.lib.secure_fs import first_non_finite, redact, secure_path, write_secure  # noqa: E402
@@ -319,6 +320,9 @@ def resolve_law(ref: dict, target: int, laws: dict[int, dict]) -> tuple[dict, st
     law = copy.deepcopy(original)
     if rate is None:
         return law, label
+    if target != base:
+        # The statute sets this range by year, so the source year's is not carried.
+        law.get("federal", {}).pop("qbi_phase_in_range", None)
     if rate == 0:
         law["tax_year"] = target
         law["_meta"] = {"tax_year": target, "source": label, "hypothetical": True}
@@ -339,6 +343,9 @@ def resolve_law(ref: dict, target: int, laws: dict[int, dict]) -> tuple[dict, st
         for status, amount in limits.items():
             if amount is not None:
                 limits[status] = _scale(amount, factor)
+    for status, amount in (fed.get("qbi_threshold") or {}).items():
+        if amount is not None:
+            fed["qbi_threshold"][status] = _scale(amount, factor)
     if fed.get("social_security", {}).get("wage_base") is not None:
         fed["social_security"]["wage_base"] = _scale(fed["social_security"]["wage_base"], factor)
     tiers = fed.get("irmaa", {}).get("tiers", {})
@@ -385,8 +392,9 @@ def _year_inputs(row: dict, law: dict, half_se: "float | None" = None) -> tuple[
     for key in ("qbi_rate", "addl_medicare_rate"):
         if not 0 <= _number(kwargs[key], key) <= 1:
             raise PlanError("Federal rate must be a fraction")
-    if row["self_employment_net"] > 0 and law.get("federal", {}).get("qbi_deduction_rate") is None:
-        raise PlanError("Self-employment planning needs a fetched QBI rate")
+    if row["self_employment_net"] > 0 and (law.get("federal", {}).get("qbi_deduction_rate") is None
+                                           or kwargs["qbi_threshold"] is None):
+        raise PlanError("Self-employment planning needs the fetched QBI rate and threshold")
     inputs: dict = {key: 0.0 for key in SCENARIO_INPUT_KEYS}
     inputs.update(wages=row["wages"], other_income=row["other_ordinary_income"] - row["adjustments"],
                   self_employment_net=row["self_employment_net"], ordinary_dividends=row["qualified_dividends"],
@@ -620,6 +628,8 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
             inputs, kwargs = _anchor_checks(row, result, profile, law)
         else:
             inputs, kwargs, _ = _year_inputs(row, law)
+            # The business as filed: a plan year has no field for its wages.
+            inputs["held"]["qbi_trade"] = qbi_trade(result)
         threshold, niit_rate = _niit_params(law, status)
         if threshold is not None:
             _number(threshold, "NIIT threshold")
@@ -669,7 +679,8 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
                     raise PlanError(str(exc)) from None
                 rung = ladder.rungs[-1]
                 out = {"agi": rung.agi, "taxable_income": rung.taxable_income,
-                       "total_federal_tax": rung.total_tax}
+                       "total_federal_tax": rung.total_tax,
+                       "qbi_limit": "assumed" if ladder.qbi_wages_assumed else ""}
                 state_cost = rung.state_local_cost if row["state"] == "CA" else None
                 state_tax = rung.state_local_tax if row["state"] == "CA" else None
                 if ladder.held_adjustments is not None:
@@ -703,6 +714,11 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
             return answer
 
         base = price(0.0)
+        if not anchored:
+            try:
+                require_a_known_start(base["outcome"])
+            except ScenarioError as exc:
+                raise PlanError(f"{year}: {exc}") from None
         if "conversion" in row:
             conversion = row["conversion"]
             if conversion > balance:
@@ -755,6 +771,10 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
             notes.append("The child tax credit is priced as nonrefundable. Where a conversion only uses up unused "
                          "credit, the refundable additional child tax credit (Schedule 8812) also falls, so the "
                          "federal cost can be higher")
+        if selected["outcome"]["qbi_limit"] == "assumed":
+            notes.append(QBI_WAGES_NOTE)
+        elif selected["outcome"]["qbi_limit"]:
+            notes.append("The business deduction uses the wages and property of the business on the filed return")
         next_basis = selected["worksheet"]["basis_remaining"]
         next_balance = year_end(conversion)
         next_roth = round((roth + conversion) * (1 + growth), 2)

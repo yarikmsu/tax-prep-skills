@@ -77,6 +77,11 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    A return is refused when the recompute, with no change, does not reproduce its
    line 11, line 15 and self-employment tax. Record what is missing (Schedule D,
    Schedule SE, Form 8995 line 2) with `/tax-compute`; never edit a line to pass.
+   When a plan takes taxable income over `federal.qbi_threshold`, the deduction for
+   a business depends on the wages it pays (Form 8995-A). Without `w2_wages`, `ubia`
+   and `is_sstb` for the one business in `result.json` `qbi_inputs.trades`, the plan
+   counts no wages, so the cost can read too high, and says so. A plan that starts
+   over the limit stops without them. Ask the user for them.
    For state effects, read `docs/contributing/state-planning.md` and record
    reviewed `result.state_planning_inputs` plus covered-year fetched state law.
    Ask for missing classification, residency, raw deductions and local evidence;

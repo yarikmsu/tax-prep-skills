@@ -44,6 +44,7 @@ from agents.lib.rollover import (  # noqa: E402
     _validate_year_arg,
 )
 from agents.lib.scenario import (  # noqa: E402
+    QBI_WAGES_NOTE,
     ScenarioError,
     _known_amount,
     _rate_kwargs,
@@ -151,6 +152,7 @@ class LadderReport:
     medicare_magi_warning: str | None = None
     niit_note: str | None = None
     held_adjustments: float | None = None  # line 10 beyond half the SE tax, held fixed
+    qbi_wages_assumed: bool = False  # a rung over the QBI limit, and no wages on record
 
 
 _LIVES_ABROAD_UNANSWERED = "does not answer `lives_abroad`"
@@ -612,7 +614,8 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
         marketplace_credit_warning=medicare.marketplace_warning,
         medicare_magi_warning=medicare.magi_warning,
         niit_note=niit_note,
-        held_adjustments=held_adjustments)
+        held_adjustments=held_adjustments,
+        qbi_wages_assumed=any(scen["qbi_limit"] == "assumed" for scen in scens))
 
 
 def _report_to_dict(r: LadderReport) -> dict:
@@ -627,7 +630,7 @@ def _report_to_dict(r: LadderReport) -> dict:
         "medicare_months": r.medicare_months,
         "marketplace_credit_warning": r.marketplace_credit_warning,
         "medicare_magi_warning": r.medicare_magi_warning,
-        "niit_note": r.niit_note,
+        "niit_note": r.niit_note, "qbi_wages_assumed": r.qbi_wages_assumed,
         "held_adjustments": r.held_adjustments,
         "rungs": [vars(x) for x in r.rungs],
         "crossings": [vars(x) for x in r.crossings],
@@ -676,6 +679,8 @@ def render_markdown(r: LadderReport) -> str:
                                  "run `/tax-setup` to fetch it.")
         lines += [f"> **⚠ NIIT NOT MODELED.** {reason} The 3.8% surtax is **excluded from "
                   "every rung** below; a conversion may incur NIIT this ladder does not show.", ""]
+    if r.qbi_wages_assumed:
+        lines += [f"> **⚠ The business deduction is priced with no wages.** {QBI_WAGES_NOTE}", ""]
     if r.held_adjustments is not None:
         lines += [f"> **⚠ Line 10 holds {_money(r.held_adjustments)} beyond half the "
                   "self-employment tax, held fixed at every rung.** An adjustment that phases "

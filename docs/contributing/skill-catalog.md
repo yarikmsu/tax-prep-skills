@@ -334,7 +334,9 @@ no extractor reads. Its extensions are the tie-out's, held equal by test.
   modeled). `extract_baseline_inputs` also carries a `held` block that no delta touches: the
   other line-10 adjustments, each owner's Schedule SE wages, Medicare wages and Form 8995
   line 2. A return that the zero-change recompute does not reproduce is refused by every
-  planner (`require_the_return`), and `tests/test_households.py` checks five complete
+  planner (`require_the_return`), a plan over the §199A income limit prices Form 8995-A for one
+  business, or counts no wages and says so when they are not recorded (a plan that
+  starts over the limit is refused instead), and `tests/test_households.py` checks five complete
   returns and their year-end moves against an independent calculator. Writes derived `scenarios/<name>.json` siblings (stackable via `--base`); never
   mutates `result.json`/`taxpayer_profile.json`. Federal only (v1).
 - **`/tax-roth-convert`** — Roth conversion ladder: after `/tax-compute`, sweeps conversion

@@ -70,7 +70,8 @@
     "social_security": {
       "wage_base": 176100
     },
-    "qbi_deduction_rate": 0.2
+    "qbi_deduction_rate": 0.2,
+    "qbi_threshold": {"single": 201750, "mfj": 403500}
   },
   "state": {
     "code": "CA",

@@ -33,6 +33,7 @@ def law(year=2025):
         "additional_medicare_tax": {"rate": .009, "threshold": {"single": 200000, "mfj": 400000, "mfs": 100000}},
         "niit": {"rate": .038, "threshold": {"single": 200000, "mfj": 400000, "mfs": 100000}},
         "social_security": {"wage_base": 200000}, "qbi_deduction_rate": .2,
+        "qbi_threshold": {"single": 250000, "mfj": 500000},
         "irmaa": {"lookback_years": 2, "tiers": {"single": tiers, "mfj": copy.deepcopy(tiers), "mfs": copy.deepcopy(tiers[:2])}}}}
 
 
@@ -487,6 +488,57 @@ def test_self_employment_and_qbi_remain_in_the_shared_keystone():
     # Taxable 44,869.63 -> 52,869.63: regular 4,486.96 -> 5,573.93;
     # SE does not change with the IRA conversion. Delta 1,086.97.
     assert row["federal_cost"] == 1086.97
+
+
+def test_a_forecast_over_the_qbi_limit_uses_the_wages_the_business_pays():
+    p = future_plan()
+    p["years"][0].update(wages=400000, self_employment_net=20000)
+    r = result()
+    # The year starts over the limit: with no wages on record its cost could
+    # read too low, from a deduction that the conversion really takes away.
+    with pytest.raises(P.PlanError, match="2026: Before any change.*w2_wages"):
+        build(p, r)
+    taxes = []
+    for wages in (0, 2000, 100000):
+        r["qbi_inputs"] = {"trades": {"shop": {"is_sstb": False, "w2_wages": wages, "ubia": 0}}}
+        r["form_8995_qbi"] = {"form": "8995", "computed_tax_year": 2025, "trades": {"shop": {"net": 1}}}
+        [year] = build(p, r)["years"]
+        assert any("business on the filed return" in note for note in year["notes"])
+        taxes.append(year["federal_tax"])
+    # At 30%: no deduction, half of the 2,000, and the whole 20% of 19,732.18.
+    assert round(taxes[0] - taxes[1], 2) == 300
+    assert taxes[0] - taxes[2] == pytest.approx(1183.93, abs=.011)
+    no_limit = law()
+    del no_limit["federal"]["qbi_threshold"]
+    with pytest.raises(P.PlanError, match="QBI rate and threshold"):
+        build(p, r, laws={2025: no_limit})
+
+
+def test_a_forecast_that_crosses_the_qbi_limit_says_it_counts_no_wages():
+    p = future_plan()
+    p["ira"]["traditional_balance"] = 400000
+    p["years"][0].update(wages=150000, self_employment_net=20000, conversion=300000)
+    [year] = build(p)["years"]
+    assert P.QBI_WAGES_NOTE in year["notes"]
+
+
+def test_a_search_far_over_the_qbi_limit_leaves_no_note():
+    # Filling to 100,000 tries half of the balance first, 5,000,000.
+    p = future_plan()
+    p["ira"]["traditional_balance"] = 10000000
+    del p["years"][0]["conversion"]
+    p["years"][0].update(self_employment_net=20000, fill_to={"kind": "bracket", "rate": .2})
+    [year] = build(p)["years"]
+    assert 0 < year["conversion"] < 100000 and P.QBI_WAGES_NOTE not in year["notes"]
+
+
+def test_an_indexed_year_moves_the_qbi_limit_too():
+    source = law()
+    source["federal"]["qbi_phase_in_range"] = {"other": 50000, "mfj": 100000}
+    indexed, _ = P.resolve_law({"mode": "hypothetical", "basis": "indexed_from_2025_at_0.03"}, 2030, {2025: source})
+    assert indexed["federal"]["qbi_threshold"]["single"] == pytest.approx(250000 * 1.03 ** 5, abs=50)
+    # The statute widens the range from 2026, whatever the source year has.
+    assert "qbi_phase_in_range" not in indexed["federal"]
 
 
 def test_niit_magi_and_irmaa_magi_are_independent_concepts():
@@ -1085,6 +1137,11 @@ def test_the_filing_year_reads_half_the_se_tax_from_the_return():
     planned["years"] = planned["years"][:1]
     planned["years"][0].update(filing_status="MFJ", wages=200000, self_employment_net=100000, adjustments=10000)
     assert build(planned, _freelancer_and_employee(), prof)["years"][0]["magi"] == 290935.22
+    # The conversion takes taxable income over the limit, and no wages are recorded.
+    low = law()
+    low["federal"]["qbi_threshold"]["mfj"] = 275000
+    [year] = build(planned, _freelancer_and_employee(), prof, {2025: low})["years"]
+    assert P.QBI_WAGES_NOTE in year["notes"]
     planned["years"][0]["adjustments"] = 0
     with pytest.raises(P.PlanError, match="`adjustments` must be"):
         build(planned, _freelancer_and_employee(), prof)

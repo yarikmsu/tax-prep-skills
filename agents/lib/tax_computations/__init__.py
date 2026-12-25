@@ -1599,16 +1599,15 @@ def compute_qbi_deduction(
             # the output is advisory AND it under-states). Below the threshold
             # the deduction is 20% for every status and this branch is not
             # reached, so nothing is refused where nothing can differ.
-            if filing_status is None:
+            if filing_status is None and phase_in_range is None:
                 raise ValueError(
                     "filing_status is required once taxable income exceeds the "
                     f"§199A threshold (${_thr8995:,.2f}): the phase-in range "
                     "for MFJ is double every other status's, so assuming one "
                     "halves or doubles the deduction. Pass it from "
                     "result.json meta.filing_status.")
-            is_mfj = _normalize_filing_status(filing_status) == "MFJ"
             rng = phase_in_range if phase_in_range is not None \
-                else _qbi_phase_in_range(tax_year, is_mfj)
+                else _qbi_phase_in_range(tax_year, _normalize_filing_status(filing_status) == "MFJ")
             form_8995a = compute_form_8995a(
                 qbi=qbi_income_net, w2_wages=w2_wages, ubia=ubia, is_sstb=is_sstb,
                 taxable_income_before_qbi=_ti8995, threshold=_thr8995,
@@ -3541,6 +3540,7 @@ class FederalLaw:
     cg_fifteen_limit: "float | None" = None
     qbi_rate: float = 0.20
     qbi_threshold: "float | None" = None
+    qbi_phase_in_range: "float | None" = None
     qbi_minimum: "dict | None" = None
     ctc_per_child: "float | None" = None
     ctc_phase_out_start: "float | None" = None
@@ -3564,6 +3564,8 @@ class FederalFacts:
     net_long_term_gain: float = 0.0     # taxed at the capital-gain rates
     qbi_income: float = 0.0             # Form 8995 line 2, before `half_se_tax`
     half_se_tax: float = 0.0            # left out of `qbi_income` by the caller
+    qbi_trade: "dict | None" = None     # its w2_wages, ubia and is_sstb, for Form 8995-A
+    qbi_prior_loss: float = 0.0         # an earlier year's loss, already in `qbi_income`
     reit_dividends: float = 0.0         # Form 8995 line 6
     qbi_component: float = 0.0          # a component the return worked, held
     ctc_children: int = 0
@@ -3599,14 +3601,23 @@ def line_22_tax(tax: float, schedule_2_part_1: float, credits: float) -> float:
 
 
 def _qbi(facts: FederalFacts, law: FederalLaw, before_qbi: float, net_capital_gain: float) -> "tuple[float, bool]":
-    """Line 13a, and whether income is over the Form 8995-A threshold."""
+    """Line 13a, and whether it needs Form 8995-A facts that `facts` lacks."""
     allowed, over = 0.0, False
     if facts.qbi_income or facts.reit_dividends:
+        qbi_income, limits = facts.qbi_income, {}
+        if facts.qbi_trade is not None and law.qbi_phase_in_range:
+            limits = {**facts.qbi_trade, "phase_in_range": law.qbi_phase_in_range}
+            left = 1 - (before_qbi - (law.qbi_threshold or 0.0)) / law.qbi_phase_in_range
+            if facts.qbi_trade["is_sstb"] and 0 < left < 1:
+                # A service trade counts this share of the year's income, and then
+                # takes the whole earlier loss off it.
+                qbi_income -= facts.qbi_prior_loss * (1 / left - 1)
         priced = compute_qbi_deduction(
-            facts.qbi_income, facts.reit_dividends, rate=law.qbi_rate, taxable_income_before_qbi=before_qbi,
+            qbi_income, facts.reit_dividends, rate=law.qbi_rate, taxable_income_before_qbi=before_qbi,
             net_capital_gain=net_capital_gain, threshold=law.qbi_threshold, half_se_tax=facts.half_se_tax,
-            **(law.qbi_minimum or {}))
-        allowed, over = priced["total_deduction"], bool(priced.get("over_threshold"))
+            **limits, **(law.qbi_minimum or {}))
+        allowed = priced["total_deduction"]
+        over = bool(priced.get("over_threshold")) and not priced.get("form_8995a_applied")
     if facts.qbi_component:
         # The component is the return's, W-2 limits included. Only the cap on
         # taxable income moves with a plan.
@@ -3775,6 +3786,8 @@ def compute_scenario(
     qbi_minimum: "dict | None" = None,
     niit_threshold: "float | None" = None,
     niit_rate: float = 0.038,
+    qbi_threshold: "float | None" = None,
+    qbi_phase_in_range: "float | None" = None,
 ) -> dict:
     """Recompute the federal tax outcome for a normalized income set + a signed delta.
 
@@ -3922,11 +3935,16 @@ def compute_scenario(
     # only make the saving read low.
     medicare_wages = (max(0.0, wages) if held.get("medicare_wages") is None else
                       held["medicare_wages"] + max(0.0, wages - held["wages"]))
+    # With no wages or property on record, count none: the deduction is then the
+    # least it can be. That is safe only for a change that starts under the
+    # limit, so the planners refuse a start that is "assumed" or "unknown".
+    trade = held.get("qbi_trade")
     facts = FederalFacts(
         total_income=gross, adjustments=adjustments, deduction=deduction,
         other_deductions=schedule_1a_deduction, qualified_dividends=eff_qualified,
         net_long_term_gain=max(0.0, capital_gains), qbi_income=qbi_income, half_se_tax=half,
-        reit_dividends=held.get("reit_dividends", 0.0), qbi_component=held.get("qbi_component", 0.0),
+        qbi_trade=trade or {"w2_wages": 0.0, "ubia": 0.0, "is_sstb": True},
+        qbi_prior_loss=held.get("qbi_prior_loss", 0.0), reit_dividends=held.get("reit_dividends", 0.0), qbi_component=held.get("qbi_component", 0.0),
         ctc_children=num_ctc_children, se_tax=se["se_tax"], se_earnings=se["se_earnings"],
         medicare_wages=medicare_wages, magi_addbacks=held.get("niit_magi_addbacks", 0.0),
         net_investment_income=scenario_net_investment_income(
@@ -3936,8 +3954,18 @@ def compute_scenario(
         brackets=brackets, cg_zero_limit=cg_zero_limit, cg_fifteen_limit=cg_fifteen_limit, qbi_rate=qbi_rate,
         qbi_minimum=qbi_minimum, ctc_per_child=ctc_per_child, ctc_phase_out_start=ctc_phase_out_start,
         addl_medicare_threshold=addl_medicare_threshold, addl_medicare_rate=addl_medicare_rate,
-        niit_threshold=niit_threshold, niit_rate=niit_rate)
-    return {**federal_tax(facts, law), "taxable_ss": taxable_ss}
+        niit_threshold=niit_threshold, niit_rate=niit_rate, qbi_threshold=qbi_threshold,
+        qbi_phase_in_range=qbi_phase_in_range)
+    priced = federal_tax(facts, law)
+    limit = ""
+    if qbi_income > half:
+        if qbi_threshold is None:
+            limit = "unknown"
+        elif priced["taxable_income"] + priced["qbi_deduction"] > qbi_threshold:
+            limit = "recorded" if trade else "assumed"
+    # What limits the business deduction: nothing, the wages and property on
+    # record, none of either, or an income limit that was not fetched.
+    return {**priced, "taxable_ss": taxable_ss, "qbi_limit": limit}
 
 
 # ---------------------------------------------------------------------------

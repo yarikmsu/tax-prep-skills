@@ -1,5 +1,6 @@
 """TY2025 household elections from Publication 970 chapters 2 and 7."""
 
+import dataclasses
 import datetime
 import json
 import os
@@ -135,6 +136,22 @@ def test_bill_flexible_scholarship_reprices_the_full_household(california):
     assert (baseline["state_tax_before_credits"], elected["state_tax_before_credits"]) == (704, 864)
     assert elected["state_settlement"] - baseline["state_settlement"] == 160
     assert baseline["combined_settlement"] - elected["combined_settlement"] == 1860
+
+
+def test_a_choice_priced_with_no_business_wages_says_so(california, monkeypatch):
+    row = _student(expenses=5600, assistance=5600, scholarship={
+        "flexible_total": 4400, "included": 0, "recipient_on_return": True})
+    result, profile, law = _case([row])
+    _state(result, profile, law, california, 551)
+    assert education_plan.scenario.QBI_WAGES_NOTE not in _compare(result, profile, law)["notes"]
+    build = education_plan.scenario.build_report
+
+    def over_the_limit(*arguments):
+        report = build(*arguments)
+        return dataclasses.replace(report, scenario_outcome=dataclasses.replace(report.scenario_outcome, qbi_limit="assumed"))
+
+    monkeypatch.setattr(education_plan.scenario, "build_report", over_the_limit)
+    assert education_plan.scenario.QBI_WAGES_NOTE in _compare(result, profile, law)["notes"]
 
 
 def test_qtp_recipient_prices_credit_and_529_tax_together(california):

@@ -1093,7 +1093,8 @@ For TY2025 and TY2026, enter `qbi_inputs.reviewed` and
 `ordinary_trades_only` after reviewing eligibility. Key `trades` by
 Schedule C activity ID. Each record supplies `person`, `qualified` and
 `half_se_tax` assigned to the activity. For a single trade over the
-threshold include `w2_wages`, `ubia` and `is_sstb`. Use an empty map
+threshold include `w2_wages`, `ubia` and `is_sstb`; a year-end plan that goes
+over it reads them too. Use an empty map
 for a REIT-only return. Confirm `no_qualified_business` when no trade
 qualifies; REIT dividends still count. The builder writes `form_8995_qbi`
 (TY2026 with that draft form's line numbers) and Form 1040 line 13a, then

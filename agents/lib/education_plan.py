@@ -603,9 +603,12 @@ def build_education_plan(result: dict, profile: dict, law: dict, year: int, *,
         candidates.sort(key=lambda candidate: candidate["combined_settlement"])
         for rank, candidate in enumerate(candidates, start=1):
             candidate["rank"] = rank
+    notes = _notes(ret, candidates)
+    if any(report.scenario_outcome.qbi_limit == "assumed" for report in reports.values()):
+        notes.append(scenario.QBI_WAGES_NOTE)
     return {"schema": "tax-education-plan/v1", "name": name, "tax_year": year,
             "created": today.isoformat(), "ranked": not reasons, "limitations": sorted(reasons),
-            "notes": _notes(ret, candidates), "candidates": candidates}
+            "notes": notes, "candidates": candidates}
 
 
 def render_markdown(report: dict) -> str:
