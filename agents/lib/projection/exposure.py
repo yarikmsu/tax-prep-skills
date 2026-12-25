@@ -491,6 +491,25 @@ def _business_sections(proj, fed, year: int, profit: float) -> dict:
     return sections
 
 
+def _recorded_losses(prior_year: dict) -> "tuple[dict, float]":
+    """Last year's unused capital losses on the profile, by term, and an older file's single total."""
+    by_term = {term: abs(_number(prior_year.get(f"capital_loss_carryforward_{term}_term") or 0,
+                                 "profile prior capital loss", signed=True)) for term in ("short", "long")}
+    return by_term, abs(_number(prior_year.get("capital_loss_carryforward") or 0, "profile prior capital loss", signed=True))
+
+
+def unused_loss_note(overrides: dict, prior_year: dict) -> "str | None":
+    """The unused loss that the profile records and an unanswered question leaves out."""
+    by_term, old_total = _recorded_losses(prior_year)
+    open_terms = [term for term in by_term if overrides.get(f"last_year_capital_loss_{term}") is None]
+    left_out = sum(by_term[term] for term in open_terms) if any(by_term.values()) else old_total if open_terms else 0
+    if not left_out:
+        return None
+    return (f"The profile records ${left_out:,.0f} of unused capital losses from last year that this projection does not count, "
+            "so the tax can be too high. Check last year's return, then answer `forecast_overrides.last_year_capital_loss_short` "
+            "and `last_year_capital_loss_long`.")
+
+
 def _require_the_answers(overrides: dict, prior_year: dict) -> None:
     """Facts a projection can miss without saying so, each of which moves a plan's saving."""
     from agents.lib.projection import _declared_answer
@@ -503,9 +522,7 @@ def _require_the_answers(overrides: dict, prior_year: dict) -> None:
                 "capital loss (its capital loss carryover) as a positive amount, 0 if none. The projection takes it off "
                 "this year's gains. Left out, a new loss looks worth more than it is.")
         counted[term] = answer
-    recorded = {term: abs(_number(prior_year.get(f"capital_loss_carryforward_{term}_term") or 0,
-                                  "profile prior capital loss", signed=True)) for term in counted}
-    old_total = abs(_number(prior_year.get("capital_loss_carryforward") or 0, "profile prior capital loss", signed=True))
+    recorded, old_total = _recorded_losses(prior_year)
     differs = (any(abs(counted[term] - recorded[term]) >= 1 for term in counted) if any(recorded.values())
                else old_total and abs(sum(counted.values()) - old_total) >= 1)
     if differs:

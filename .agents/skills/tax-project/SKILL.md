@@ -395,7 +395,7 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
      priced for one business owner. Ask whether both spouses have a business; if so, the
      SE tax, balance and payment targets can be too low or too high. Surface it verbatim
      beside them, and settle the wage figures where it questions them.
-   - **`adjustments_note`** — non-null where an IRA, HSA or student loan question has no
+   - **`adjustments_note`** — non-null where an IRA, HSA, student loan or unused capital loss question has no
      answer, where one of the amounts shrinks as income grows, or where the state's tax does
      not count them. Surface it, and ask what is unanswered.
    - **`itemized_deduction_note`** — non-null wherever either projection priced a

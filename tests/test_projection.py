@@ -7453,3 +7453,22 @@ def test_an_open_question_about_payroll_hsa_money_is_named_where_it_is_taxed():
             assert "already holds" not in note
     with pytest.raises(P.ProjectionError, match="hsa_through_payroll"):
         _report({"hsa_through_payroll": -1})
+
+
+@pytest.mark.parametrize("recorded, answers, named", [
+    ({"capital_loss_carryforward_long_term": -9000}, {}, "9,000"),
+    ({"capital_loss_carryforward_short_term": 2000, "capital_loss_carryforward_long_term": 9000}, {"last_year_capital_loss_short": 2000}, "9,000"),
+    ({"capital_loss_carryforward": -5000}, {}, "$5,000"),
+    ({"capital_loss_carryforward": 5000}, {"last_year_capital_loss_short": 0}, "5,000"),
+    ({"capital_loss_carryforward": 5000}, {"last_year_capital_loss_short": 5000, "last_year_capital_loss_long": 0}, None),
+    # 0 is an answer, right or wrong: saving a baseline checks it against the profile.
+    ({"capital_loss_carryforward_long_term": 9000}, {"last_year_capital_loss_long": 0}, None),
+    ({"capital_loss_carryforward_long_term": 0}, {}, None), ({}, {}, None)], ids=str)
+def test_an_unused_loss_the_forecast_leaves_out_is_named(recorded, answers, named):
+    report = _report({**{name: 0 for name in DEDUCTIONS}, "hsa_through_payroll": 0, **answers},
+                     profile={**_profile_mfj(), "prior_year": recorded})
+    note = report.adjustments_note
+    if named is None:
+        assert note is None
+    else:
+        assert named in note and "last_year_capital_loss" in note and "too high" in note
