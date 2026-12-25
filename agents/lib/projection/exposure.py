@@ -487,7 +487,7 @@ def _business_sections(proj, fed, year: int, profit: float) -> dict:
     if profit > 0:
         sections["schedule_se"] = {
             "schedule_1_line_15_deductible_se_tax": round(fed.adjustments - proj.own_adjustments, 2), "schedule_2_line_4_se_tax": fed.se_tax,
-            "schedule_1_line_16_retirement": proj.sep_ira_deduction or 0.0,
+            "schedule_1_line_16_retirement": proj.business_plans, "projected_solo_401k": proj.solo_401k_paid or {},
             "by_owner": {"primary": {"schedule_c_net_subject_to_se": profit, "line_8d_social_security_wages": pay or 0.0}}}
     return sections
 

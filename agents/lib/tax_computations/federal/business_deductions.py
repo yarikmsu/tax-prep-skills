@@ -1,4 +1,5 @@
 """Source-backed Schedule 1 deductions allocated to Schedule C activities."""
+import math
 
 from agents.lib.tax_computations._shared import _amount, qbi_status_key
 
@@ -7,6 +8,15 @@ W2_DEFERRAL = "w2_elective_deferrals"
 # half the SE tax and the deduction itself, so 25/125 of the earnings before it.
 # Unindexed. On a return it only refuses; a plan caps a SEP-IRA with it.
 EMPLOYER_SHARE = 0.25 / 1.25
+
+
+def owner_plan_room(earned: float, deferral: float, employer: float) -> "dict[str, float]":
+    """What the profit alone allows for each part of a one-owner plan (Pub. 560, steps 7, 12 and 16 to 18).
+
+    `earned` is the profit less its half of the SE tax. A SEP-IRA is an `employer` part. The yearly limits are the caller's."""
+    room = {"deferral": earned, "employer": min(math.floor(earned * EMPLOYER_SHARE * 100) / 100, (earned - deferral) / 2),
+            "catch_up": earned - deferral - employer}
+    return {part: max(0.0, most) for part, most in room.items()}
 PRE_TAX, ROTH = "solo_401k_deferrals", "solo_401k_roth_deferrals"
 PLAN_BOXES = {PRE_TAX, ROTH, "solo_401k_employer", "sep_employer", "plan_deduction_reviewed"}
 

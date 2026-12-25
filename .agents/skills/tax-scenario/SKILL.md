@@ -181,11 +181,12 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    and enter `deferral_choice`: `made` when the owner chose it in writing this year and still has to pay it by the filing
    deadline; `by_december_31` for a plan that is open, or opens before the year ends: the choice must be made by then;
    `plan_opens_next_year` for a new plan opened after December 31, whose deferral is chosen and paid by the filing deadline,
-   with no extension (Pub. 560). Tell the owner to ask a provider early. The part of the business can wait for the extended
+   with no extension (Pub. 560), never for a plan that already holds money for this year. Tell the owner to ask a provider early. The part of the business can wait for the extended
    deadline, as a move of its own, if the owner files an extension.
-   Add `"solo_confirmed": true` only when one person owns the business, nobody is employed, nothing is paid yet for this year
-   into this plan or another plan of the business, and no SEP-IRA is on Form 5305-SEP, which allows no other plan. SEP-IRA
-   money already paid must be in the projection; on a page from a finished return there may be none. Else leave it out.
+   Add `"solo_confirmed": true` only when one person owns the business, nobody is employed, nothing is paid into another
+   plan of the business, what is already paid into this plan for this year is in the projection's `solo_401k_paid`, never in this move
+   or in `deferrals_elsewhere`, none of it is Roth money, which uses up the same limits, and no SEP-IRA is on Form 5305-SEP, which
+   allows no other plan. SEP-IRA money already paid must be in the projection; on a page from a finished return nothing may be paid yet into either. Else leave it out.
    An owner who is 50 or older on December 31 can defer more: ask the age, enter it as `owner_age`, and enter the extra as
    `solo_catch_up` (only on this page) in the same move, after `solo_deferral` has used up the normal limit over every job.
    A SEP-IRA or a solo 401(k) counts as a plan at work, so it can also take away the deduction for a traditional IRA.

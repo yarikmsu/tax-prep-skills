@@ -31,6 +31,7 @@ from agents.lib.projection.types import (  # noqa: E402,F401
     CaSafeHarbor,
     FederalProjection,
     OWN_ADJUSTMENTS,
+    SOLO_401K_PARTS,
     ProjectedInputs,
     ProjectionError,
     ProjectionReport,
@@ -49,7 +50,7 @@ from agents.lib.rollover import (  # noqa: E402
     load_prior,
 )
 from agents.lib.tax_computations._shared import qbi_status_key  # noqa: E402
-from agents.lib.tax_computations.federal.business_deductions import EMPLOYER_SHARE  # noqa: E402
+from agents.lib.tax_computations.federal.business_deductions import owner_plan_room  # noqa: E402
 from agents.lib.tax_computations.state.registry import (  # noqa: E402
     BY_CODE as _STATE_REGISTRY,
     STATE_SECTIONS,
@@ -392,8 +393,8 @@ def _business_owner_note(fs: str, federal, proj) -> "str | None":
         # tips row the paystub import leaves out lifts the owner's above it.
         note += (" The owner's Social Security wages entered are more than `ytd.ss_wages` projects for both "
                  "spouses: check both, since a figure too high makes the SE tax too low.")
-    if proj.sep_ira_deduction:
-        note += (" The limit of the SEP-IRA is checked against the whole profit: if both spouses earned it, each can deduct less, and "
+    if proj.business_plans:
+        note += (" The limit of the SEP-IRA or solo 401(k) is checked against the whole profit: if both spouses earned it, each can deduct less, and "
                  "the tax and payments here can be too low.")
     return note
 
@@ -407,10 +408,10 @@ def _adjustments_note(proj, state) -> "str | None":
     code = state.code if state is not None else None
     amounts = proj.state_modification_amounts
     hsa_rule = any(amount for rule, amount in (amounts or {}).items() if "hsa" in rule.lower())
-    unanswered = [f"`forecast_overrides.{name}`" for name in OWN_ADJUSTMENTS if getattr(proj, name) is None
-                  and (name != "sep_ira_deduction" or proj.self_employment_net > 0)]
+    unanswered = [f"`forecast_overrides.{name}`" for name in (*OWN_ADJUSTMENTS, "solo_401k_paid") if getattr(proj, name) is None
+                  and (name not in ("sep_ira_deduction", "solo_401k_paid") or proj.self_employment_net > 0)]
     if unanswered:
-        notes.append(f"Not answered: {', '.join(unanswered)}. Money put into an IRA, a SEP-IRA or an HSA outside payroll, and "
+        notes.append(f"Not answered: {', '.join(unanswered)}. Money put into an IRA, a SEP-IRA, a solo 401(k) or an HSA outside payroll, and "
                      "student loan interest, can lower the tax. They are not counted here, so the tax and every payment can be too "
                      "high. Enter 0 for none.")
     if code in _TAXES_HSA and proj.hsa_through_payroll is None:
@@ -422,8 +423,8 @@ def _adjustments_note(proj, state) -> "str | None":
     if proj.ira_deduction or proj.student_loan_interest:
         notes.append("The IRA deduction and the student loan interest are taken as entered. Both shrink as income grows, so "
                      "work them out again for a plan that raises income: it can cost more than shown.")
-    if proj.ira_deduction and proj.sep_ira_deduction:
-        notes.append("A SEP-IRA counts as a plan at work, so the IRA deduction can shrink to nothing. Check that the amount entered "
+    if proj.ira_deduction and proj.business_plans:
+        notes.append("A SEP-IRA or a solo 401(k) counts as a plan at work, so the IRA deduction can shrink to nothing. Check that the amount entered "
                      "is worked out that way, or the tax is too low.")
     added = [name for name in ("hsa_deduction", "hsa_through_payroll") if getattr(proj, name)
              and (code == "CA" or name == "hsa_through_payroll" and code in _TAXES_HSA)]
@@ -432,11 +433,11 @@ def _adjustments_note(proj, state) -> "str | None":
                      f"`state_modification_amounts` holds the same money, it is counted twice and the {code} tax is too high: "
                      "take it out there.")
     if proj.own_adjustments and amounts is not None and code not in (None, "CA"):
-        notes.append(f"The {code} state tax starts after the IRA, SEP-IRA, HSA and student loan deductions. Check that "
+        notes.append(f"The {code} state tax starts after the IRA, SEP-IRA, solo 401(k), HSA and student loan deductions. Check that "
                      "`state_modification_amounts` add back each one the state does not allow, or its tax is too low.")
     if proj.own_adjustments and state is not None and state.code != "CA" and not state.form_modeled and amounts is None:
-        notes.append(f"The {state.code} state tax does not count the IRA, SEP-IRA, HSA and student loan deductions, because no reviewed rule "
-                     "here says which of them it allows. It can be too high.")
+        notes.append(f"The {state.code} state tax does not count the IRA, SEP-IRA, solo 401(k), HSA and student loan deductions, because "
+                     "no reviewed rule here says which of them it allows. It can be too high.")
     return " ".join(notes) or None
 
 
@@ -937,6 +938,33 @@ def _declared_answer(overrides: dict, key: str) -> "float | None":
     return None if raw is None else _nonneg_num(raw, f"forecast_overrides.{key}")
 
 
+def _solo_401k_paid(overrides: dict) -> "dict[str, float] | None":
+    """What is already paid into a solo 401(k), part by part, with the answers that its limits need. 0 is none, and None was
+    not answered."""
+    raw, field = overrides.get("solo_401k_paid"), "forecast_overrides.solo_401k_paid"
+    if raw is None:
+        return None
+    if not isinstance(raw, bool) and raw == 0:
+        return dict.fromkeys(SOLO_401K_PARTS, 0.0)
+    answers = ("deferrals_elsewhere", "owner_age")
+    if not isinstance(raw, dict) or set(raw) - set(answers) != set(SOLO_401K_PARTS) or any(raw[part] is None for part in SOLO_401K_PARTS):
+        raise ProjectionError(f"{field} must be 0 for none, or hold three amounts: `deferral`, what the owner deferred up to the normal "
+                              "limit; `catch_up`, the extra from age 50; and `employer`, the part that the business paid.")
+    paid = {part: _nonneg_num(raw[part], f"{field}.{part}") for part in SOLO_401K_PARTS}
+    elsewhere, age = (raw.get(key) for key in answers)
+    if paid["deferral"] or paid["catch_up"]:
+        if elsewhere is None:
+            raise ProjectionError(f"{field}.deferrals_elsewhere: say what the owner puts this year into the 401(k), 403(b), SIMPLE IRA or Thrift "
+                                  "Savings Plan of every job, Roth money and what is still planned too, 0 if none. All of it shares one limit.")
+        paid["deferrals_elsewhere"] = _nonneg_num(elsewhere, f"{field}.deferrals_elsewhere")
+    if paid["catch_up"]:
+        if isinstance(age, bool) or not isinstance(age, int) or not 0 < age < 120:
+            raise ProjectionError(f"{field}.owner_age: say how old the owner of the business is on December 31, a whole number: the extra "
+                                  "deferral depends on it.")
+        paid["owner_age"] = age
+    return paid
+
+
 def _fetched_num(value, key: str) -> float:
     """A tax-law figure the projection cannot price without. Absent or None is
     an unfetched cache and refuses: `_num` reads None as 0, and the templates
@@ -1250,6 +1278,7 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
         extra_pay_federal_withholding=round(extra_federal, 2),
         other_income=_num(overrides.get("other_income"), "other_income"),
         **{name: _declared_answer(overrides, name) for name in (*OWN_ADJUSTMENTS, "hsa_through_payroll")},
+        solo_401k_paid=_solo_401k_paid(overrides),
         # _nonneg_num, at the PARSE boundary, named for the JSON field the
         # user actually edits. A negative here is invalid input either way,
         # but `_num` let it through to inflate the shortfall upstream and
@@ -1290,20 +1319,42 @@ def _projected_se(proj: ProjectedInputs, filing_status: "str | None", fed: dict)
                           ss_wage_base=(fed.get("social_security", {}) or {}).get("wage_base"))
 
 
-def _require_a_sep_that_fits(proj: ProjectedInputs, se: dict, fed: dict) -> None:
-    """20% of the profit less half the SE tax, and the year's limit (Pub. 560). More would make every payment too low."""
-    paid, name = proj.sep_ira_deduction or 0.0, "forecast_overrides.sep_ira_deduction"
-    if not paid:
+def _require_plans_that_fit(proj: ProjectedInputs, se: dict, fed: dict) -> None:
+    """The yearly limits and what the profit allows (Pub. 560). More would make every payment too low."""
+    if not proj.business_plans:
         return
-    yearly = _num((fed.get("retirement_401k") or {}).get("total_annual_limit"), "federal.retirement_401k.total_annual_limit")
-    if yearly <= 0:
-        raise ProjectionError(f"{name} needs the fetched yearly limit, `federal.retirement_401k.total_annual_limit`. Run "
-                              "/tax-setup to fetch it.")
-    most = max(0.0, (proj.self_employment_net - se["deductible_half"]) * EMPLOYER_SHARE)
-    # A dollar for a worksheet in whole dollars, as the return's own check allows.
-    if paid > yearly or paid > most + (1 if most else 0):
-        raise ProjectionError(f"{name}: a SEP-IRA can take at most {_money(math.floor(min(yearly, most)))} at the projected profit. Check "
-                              "the profit and what was paid: more than that cannot be deducted.")
+    limits = fed.get("retirement_401k") or {}
+
+    def fetched(key: str) -> float:
+        amount = _num(limits.get(key), f"federal.retirement_401k.{key}")
+        if amount <= 0:
+            raise ProjectionError(f"{name} needs the fetched yearly limit, `federal.retirement_401k.{key}`. Run /tax-setup to fetch it.")
+        return amount
+    paid = proj.solo_401k_paid or {}
+    deferral, catch_up, employer = (paid.get(part, 0.0) for part in SOLO_401K_PARTS)
+    elsewhere, age = paid.get("deferrals_elsewhere", 0.0), paid.get("owner_age", 0)
+    solo = deferral + catch_up + employer
+    name = "forecast_overrides." + ("solo_401k_paid" if solo else "sep_ira_deduction")
+    employer += proj.sep_ira_deduction or 0.0
+    elective, extra = fetched("elective_deferral") if deferral or catch_up else 0.0, 0.0
+    if catch_up:
+        if deferral + elsewhere < elective - .005:
+            raise ProjectionError(f"{name}: `catch_up` starts after the normal limit of {_money(elective)} over every job is full. Move what is "
+                                  "below it to `deferral`.")
+        extra = fetched("catch_up_50_plus") if age >= 50 else 0.0
+        if 60 <= age <= 63 and catch_up > extra:
+            extra = fetched("catch_up_60_63")
+        # What another job took over the normal limit has used the extra.
+        extra = max(0.0, extra - max(0.0, deferral + elsewhere - elective))
+    yearly = {"deferral": max(0.0, elective - elsewhere), "employer": max(0.0, fetched("total_annual_limit") - deferral), "catch_up": extra}
+    room = owner_plan_room(max(0.0, proj.self_employment_net - se["deductible_half"]), deferral, employer)
+    words = {"deferral": "the deferral into a solo 401(k)", "catch_up": "the extra deferral from age 50",
+             "employer": "the part of the business in a solo 401(k), with a SEP-IRA," if solo else "a SEP-IRA"}
+    for part, amount in (("deferral", deferral), ("employer", employer), ("catch_up", catch_up)):
+        # A dollar for a worksheet in whole dollars, as the return's own check allows.
+        if amount > yearly[part] or amount > room[part] + (1 if room[part] else 0):
+            raise ProjectionError(f"{name}: {words[part]} can take at most {_money(math.floor(min(yearly[part], room[part])))} at the projected "
+                                  "profit. Check the profit and what was paid: more than that cannot be deducted.")
 
 
 def active_qbi_minimum(profile: dict, tax_law: dict) -> "dict | None":
@@ -1382,7 +1433,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
     cap_gain_in_gross = cap_input if cap_input >= 0 else max(cap_input, -loss_limit)
 
     se = _projected_se(proj, fs, fed)
-    _require_a_sep_that_fits(proj, se, fed)
+    _require_plans_that_fit(proj, se, fed)
 
     gross = (proj.wages + cap_gain_in_gross + ordinary_short + proj.ordinary_dividends
              + proj.taxable_interest + proj.other_income + proj.self_employment_net)
@@ -1450,8 +1501,8 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
     se_tips_qbi_excl = (
         min(proj.schedule_1a_se_tips, proj.self_employment_net, sch1a)
         if sch1a > 0 else 0.0)
-    # A SEP-IRA comes off the business income too (Reg. §1.199A-3(b)(1)(vi)).
-    qbi_base = max(0.0, proj.self_employment_net - se_tips_qbi_excl - (proj.sep_ira_deduction or 0.0))
+    # A SEP-IRA or solo 401(k) comes off the business income too (Reg. §1.199A-3(b)(1)(vi)).
+    qbi_base = max(0.0, proj.self_employment_net - se_tips_qbi_excl - proj.business_plans)
     cg_zero, cg_fifteen = capital_gains_limits(tax_law, fs, "federal projection")
     children, per_child, phase_out_start = _projected_children(profile, fed, bin_key)
     addl_cfg = fed.get("additional_medicare_tax", {}) or {}

@@ -152,7 +152,9 @@ A solo 401(k) (`solo_deferral`, `solo_employer`) is priced the same way, and `_r
 holds it to Publication 560's deduction worksheet for the self-employed. The deferral limit belongs
 to the person, so a move also gives `deferrals_elsewhere`; `deferral_choice` sets its last day.
 `solo_catch_up` is the extra from age 50, outside those limits (steps 16 to 18).
-Not priced: Roth deferrals, and money already paid into such a plan.
+Money already paid is `solo_401k_paid` in the projection, in three parts, because each has a limit of its own.
+`owner_plan_room` holds what the profit allows, for the projection and for the page.
+Not priced: Roth deferrals.
 A cash gift beside the standard deduction (`cash_gift`, IRC 170(p)) comes off federal taxable income
 only. The state is priced without it, so a filer who itemizes for the state can save more than shown.
 A change of business profit is priced as the projection taxes it, with a note on equipment:
