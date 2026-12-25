@@ -1,0 +1,101 @@
+"""A return that owes the alternative minimum tax and never worked Form 6251 is not finished.
+
+The household files as head of household for 2025: AGI 268,133, itemized 64,310 with 39,673 of state and property tax, 8,788 of
+qualified dividends. Worked by hand, and the same as PolicyEngine US 2.276.19:
+  line 15    203,823; regular tax 39,234.60
+  AMT income 203,823 + 39,673 = 243,496; less the 88,100 exemption = 155,396
+  AMT        26% x (155,396 - 8,788) + 15% x 8,788 = 39,436.28; less 39,234.60 = 201.68
+"""
+import copy
+
+import pytest
+
+from agents.lib import return_builder as RB
+from tests.test_return_builder import _law, _workspace
+
+LAW = {"federal": {
+    "amt": {"exemption": {"single": 88100, "mfj": 137000, "mfs": 68500}, "phaseout_start": {"single": 626350, "mfj": 1252700, "mfs": 626350},
+            "rate_28_breakpoint": 239100, "phaseout_rate": None},
+    "capital_gains_rates": {"zero_pct_limit": {"single": 48350, "mfj": 96700, "mfs": 48350, "hoh": 64750},
+                            "fifteen_pct_limit": {"single": 533400, "mfj": 600050, "mfs": 300000, "hoh": 566700}}}}
+LINES = {"line_3a_qualified_dividends": 8788.0, "line_11_agi": 268133.0, "line_12_standard_deduction": 64310.0,
+         "line_14_total_deductions": 64310.0, "line_16_tax": 39234.60}
+EMPTY = {"iso_bargain_element": 0, "amti": 0, "amt": 0}
+
+
+def _check(form=EMPTY, law=LAW, status="HoH", itemized=True, lines=LINES, nets=(43147, 0), salt=39673, senior=0):
+    result = {"schedule_1a": {"senior": {"allowed": senior}}, "schedule_a": {"use_itemized": itemized, "salt_deductible": salt}, "schedule_d": {
+        "part_i_short_term": {"line_7_net_short_term": nets[0]}, "part_ii_long_term": {"line_15_net_long_term": nets[1]}}}
+    if form is not None:
+        result["form_6251"] = form
+    RB._check_the_amt_was_worked(result, lines, law, status, 2025)
+
+
+@pytest.mark.parametrize("form", [EMPTY, None, {"amt": 0}], ids=["the template's zeros", "no form", "a typed zero"])
+def test_a_missing_minimum_tax_is_refused(form):
+    with pytest.raises(RB.Blocked, match="about 202 of it.*Step 6.5"):
+        _check(form)
+
+
+@pytest.mark.parametrize("form", [{"amti": 243496, "amt": 201.68}, {"amti": 243496, "amt": 0}, {"amt": 201.68}, {"amt": 0, "tmt": 39000},
+                                  {"amt": 0, "exemption_allowed": 88100}], ids=str)
+def test_a_worked_form_passes(form):
+    _check(form)
+
+
+def test_a_return_that_owes_none_passes():
+    _check(status="Single", lines={**LINES, "line_16_tax": 41000})
+    _check(status="QSS")  # the joint exemption: 26% of 97,708 and 15% of 8,788 are 26,722
+    with pytest.raises(RB.Blocked, match="about 1,722 of it"):
+        _check(status="QSS", lines={**LINES, "line_16_tax": 25000.0})
+
+
+def test_a_standard_deduction_is_added_back_too():
+    """Option stock held past the year's end: 200,000 is far more than the exemption."""
+    lines = {**LINES, "line_12_standard_deduction": 23625.0, "line_14_total_deductions": 23625.0, "line_16_tax": 52000.0}
+    _check(itemized=False, lines=lines)
+    # 268,133 + 200,000 - 88,100 = 380,033; 26% to 239,100, 28% of the other 132,145, 15% of 8,788
+    with pytest.raises(RB.Blocked, match="Step 6.5") as said:
+        _check({**EMPTY, "iso_bargain_element": 200000}, itemized=False, lines=lines)
+    assert "about 48,485 of it" in str(said.value)
+
+
+def test_the_senior_deduction_is_added_back():
+    """The minimum tax is 39,436.28; 6,000 more income adds 26% of it, 1,560."""
+    lines = {**LINES, "line_16_tax": 40000.0}
+    _check(lines=lines)
+    with pytest.raises(RB.Blocked, match="about 996 of it"):
+        _check(lines=lines, senior=6000)
+
+
+def test_long_term_gains_keep_their_lower_rate():
+    """With 100,000 of the income at 15% the minimum tax is lower too, so a regular tax of 28,434 leaves none."""
+    _check(nets=(0, 100000), lines={**LINES, "line_16_tax": 28440.0})
+    with pytest.raises(RB.Blocked):
+        _check(nets=(100000, 0), lines={**LINES, "line_16_tax": 28440.0})
+    with pytest.raises(RB.Blocked):  # a short-term loss of 90,000 leaves 10,000 of gain
+        _check(nets=(-90000, 100000), lines={**LINES, "line_16_tax": 28440.0})
+
+
+def test_without_the_years_figures_an_itemizer_is_refused_and_others_are_not():
+    for name in ("exemption", "phaseout_start", "rate_28_breakpoint"):
+        law = copy.deepcopy(LAW)
+        law["federal"]["amt"][name] = None
+        with pytest.raises(RB.Blocked, match="federal.amt"):
+            _check(law=law)
+        with pytest.raises(RB.Blocked, match="federal.amt"):
+            _check({**EMPTY, "iso_bargain_element": 5000}, law=law, itemized=False)
+        _check(law=law, itemized=False)
+        _check(law=law, salt=0)
+
+
+def test_the_final_check_asks_and_the_first_build_does_not(tmp_path, capsys):
+    """The first build runs before Step 6.5. The option spread of 900,000 on 100,000 of wages owes the tax."""
+    law = _law()
+    law["federal"]["amt"] = LAW["federal"]["amt"]
+    ws = _workspace(tmp_path, {"line_12_standard_deduction": 0}, records=[{"wages": 100000.0}], law=law,
+                    extra={"form_6251": {**EMPTY, "iso_bargain_element": 900000}})
+    assert RB._main(["--workspace", str(ws)]) == 0
+    capsys.readouterr()
+    assert RB._main(["--workspace", str(ws), "--check"]) == 2
+    assert "minimum tax was not worked" in capsys.readouterr().err

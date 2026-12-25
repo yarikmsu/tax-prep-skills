@@ -1065,6 +1065,45 @@ def _check_the_amt(result: dict, ptc: "PremiumTaxCredit | None" = None) -> None:
             "into line 17.")
 
 
+def _check_the_amt_was_worked(result: dict, lines: dict, tax_law: dict, filing_status: str, year: int) -> None:
+    """The template's Form 6251 reads 0, so a return that never ran Step 6.5 looked finished with its AMT missing.
+
+    Only the final check asks: the first build runs before that step. Any total recorded on the form means it was worked,
+    here or in tax software."""
+    from agents.lib.tax_computations import compute_form_6251
+    form = _section(result, "form_6251")
+    if any(_maybe_num(form.get(name)) for name in ("amti", "exemption_allowed", "tmt", "amt")):
+        return
+    itemized = _section(result, "schedule_a").get("use_itemized") is True
+    salt = _path_num(result, "schedule_a.salt_deductible", "schedule_a.salt_deductible") if itemized else 0.0
+    options = _maybe_num(form.get("iso_bargain_element")) or 0.0
+    figures, key = (tax_law.get("federal") or {}).get("amt") or {}, _full_status_key(filing_status)
+    key = "single" if key == "hoh" else key
+    exemption, phaseout = ((figures.get(name) or {}).get(key) for name in ("exemption", "phaseout_start"))
+    breakpoint_28 = figures.get("rate_28_breakpoint")
+    if exemption is None or phaseout is None or breakpoint_28 is None:
+        if salt or options:
+            raise Blocked("This return deducts state and local taxes or holds exercised stock options, so the alternative minimum tax "
+                          "must be worked, and the tax-law file does not have `federal.amt`. Run /tax-setup, then Step 6.5.")
+        return
+    short, long = _schedule_d_nets(result)
+    zero, fifteen = capital_gains_limits(tax_law, filing_status, "Form 6251")
+    try:
+        owed = compute_form_6251(
+            round(lines["line_11_agi"] - lines["line_14_total_deductions"], 2), filing_status, year, lines["line_16_tax"],
+            exemption, phaseout, breakpoint_28, salt_deducted=salt,
+            standard_deduction_taken=0.0 if itemized else lines["line_12_standard_deduction"],
+            iso_bargain_element=options,
+            senior_deduction=_maybe_num(_section(_section(result, "schedule_1a"), "senior").get("allowed")) or 0.0,
+            qualified_dividends=lines["line_3a_qualified_dividends"], net_ltcg=max(0.0, min(long, short + long)),
+            zero_pct_limit=zero, fifteen_pct_limit=fifteen, exemption_phaseout_rate=figures.get("phaseout_rate"))["amt"]
+    except ValueError as exc:
+        raise Blocked(f"Work Form 6251, Step 6.5: {exc}") from None
+    if owed >= 1:
+        raise Blocked(f"The alternative minimum tax was not worked, and this return owes about {owed:,.0f} of it. Run Step 6.5, record "
+                      "form_6251, and build again.")
+
+
 def _check_components(lines: dict) -> None:
     """The COMPONENTS, before anything is summed over them.
 
@@ -3245,6 +3284,8 @@ def _main(argv: list) -> int:
                       f"disagree with the components they are computed from:\n"
                       f"{_report(changes)}", file=sys.stderr)
                 return _record_the_check(workspace, inputs, "FAILED", 2)
+            _check_the_amt_was_worked(result, {**result["form_1040"], **derived}, tax_law, _filing_status(profile, result),
+                                      _tax_year(result, profile))
             print(f"All {len(derived)} derived lines of Form 1040 lines 1-38 "
                   "agree with their components.")
             return _record_the_check(workspace, inputs, receipt.PASS, 0)

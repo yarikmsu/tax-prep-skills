@@ -218,7 +218,8 @@ prior-year Form 8801 carryforward — the TMT is needed even when no AMT is
 due this year). It is a cheap pure function returning $0 harmlessly — a
 "looks unlikely" judgment call is how SALT-only AMT gets silently omitted
 (post-OBBBA a $40K SALT deduction alone is a real trigger in the
-$250-450K band):
+$250-450K band). `return_builder --check` works it again when `form_6251`
+holds no totals, and refuses a return that owes it:
 
 - Inputs: `taxable_income` = line 15 — **but when line 15 is $0 because
   deductions exceeded AGI, pass line 11 AGI minus line 14 deductions (a
