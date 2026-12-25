@@ -54,6 +54,23 @@ def test_regular_worksheet_regions_and_negative_changes(other, delta, ss_change)
     assert r.diff.delta_income == delta
 
 
+@pytest.mark.parametrize("short, long, move", [
+    (0, -10000, 15000), (0, -10000, 9000), (8000, 0, -20000), (8000, 5000, -6000)])
+def test_a_short_term_sale_reaches_the_taxable_benefits(short, long, move):
+    """The worksheet starts from the return's own gain or loss, capped at 3,000, and not from the planned one."""
+    def year(short):
+        gain = max(short + long, -3000)
+        result = baseline(20000 + gain)
+        result["form_1040"].update(line_4b_taxable_ira=20000, line_7_capital_gain=gain)
+        result["schedule_d"] = {"part_i_short_term": {"line_7_net_short_term": short},
+                                "part_ii_long_term": {"line_15_net_long_term": long}}
+        return result
+    planned = report(year(short), {"short_term_gain": move}).scenario_outcome
+    real = report(year(short + move)).base_outcome
+    assert planned.taxable_ss == real.taxable_ss != report(year(short)).base_outcome.taxable_ss
+    assert (planned.agi, planned.total_federal_tax) == (real.agi, real.total_federal_tax)
+
+
 def test_tax_anchor_and_marginal_denominator_include_full_cost():
     r = report()
     # Provisional55k ->56k makes850more taxable;1,850income at synthetic20%=370.

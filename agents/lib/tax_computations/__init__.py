@@ -3764,7 +3764,7 @@ def _scenario_social_security(evidence, merged_inputs, *, ss_wage_base, capital_
     if worksheet["ss_benefits"] <= 0:
         raise ValueError("Social Security repayment scenarios require separate reviewed worksheets")
 
-    def gross_and_half(values):
+    def gross_and_half(values, gains):
         clean = {}
         for key in SCENARIO_INPUT_KEYS:
             try:
@@ -3776,13 +3776,15 @@ def _scenario_social_security(evidence, merged_inputs, *, ss_wage_base, capital_
             clean[key] = val
         gross = sum(clean[k] for k in SCENARIO_INPUT_KEYS
                     if k not in {"qualified_dividends", "capital_gains"})
-        gross += _scenario_capital_gain(clean["capital_gains"], clean["other_income"], held, capital_loss_limit)
+        gross += _scenario_capital_gain(clean["capital_gains"], clean["other_income"], gains, capital_loss_limit)
         half = _scenario_se(held or {}, clean["self_employment_net"], clean["wages"],
                             ss_wage_base)["deductible_half"]
         return gross, half
 
-    original_gross, original_half = gross_and_half(original)
-    changed_gross, changed_half = gross_and_half(merged_inputs)
+    # A planned short-term sale changes the held gain. The return's own worksheet had its own.
+    at_start = (held or {}).get("gains_at_start", held)
+    original_gross, original_half = gross_and_half(original, at_start)
+    changed_gross, changed_half = gross_and_half(merged_inputs, held)
     revised = dict(worksheet)
     revised["other_income"] += changed_gross - original_gross
     revised["adjustments"] += changed_half - original_half
