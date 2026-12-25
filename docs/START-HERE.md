@@ -89,8 +89,9 @@ professional before you act on these figures.
 1. `/tax-setup 2026`, if you have not done it for that year. It makes a private
    `documents/` folder and tells you where. For a 2026 California return it stops here
    until the toolkit has the 2026 forms (see above).
-2. Put the forms in that folder: W-2, 1099, 1098 and broker statements. Last year's return
-   goes in `documents/prior_return/`: its unused losses and credits come from there.
+2. Put the forms in that folder: W-2, 1099, 1098 and broker statements. If you have last
+   year's return as a PDF, ask the agent to make `documents/prior_return/` and put it there.
+   Its unused losses and credits come from it.
 3. `/tax-parse`: reads them.
 4. `/tax-compute`: works out the return.
 5. Prepare the return in your tax software and save its PDF, but do not file yet. Save it
