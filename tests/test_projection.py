@@ -7397,6 +7397,9 @@ def test_a_states_own_rules_start_from_the_federal_income(monkeypatch, code, rul
     # The same money typed in both places would be taxed twice in California, so the report asks.
     assert ("counted twice" in after.adjustments_note) is (code == "CA")
     assert "counted twice" not in report(0, hsa_deduction=4000).adjustments_note
+    assert "counted twice" in report(500, hsa_through_payroll=4000).adjustments_note
+    # Money that an older file holds in the state's rule is not missing.
+    assert "already holds" in report(500).adjustments_note
     assert "counted twice" not in (report(500, **{name: 0 for name in DEDUCTIONS}).adjustments_note or "")
 
 
@@ -7420,3 +7423,33 @@ def test_a_separate_filer_deducts_no_student_loan_interest():
     # Zero is an answer: the next stop is the missing table of the test's law file.
     with pytest.raises(P.ProjectionError, match="No federal brackets"):
         _report({"student_loan_interest": 0}, profile=separate)
+
+
+@pytest.mark.parametrize("code", ["CA", "NJ"])
+def test_california_and_new_jersey_tax_the_hsa_money_that_payroll_takes_out(code):
+    home, law = {**_profile_mfj(), "address": {"state": code}}, _tax_law_2026()
+    law["state"]["code"] = code
+    answered = {name: 0 for name in DEDUCTIONS}
+    plain = _report({**answered, "hsa_through_payroll": 0}, profile=home, tax_law=law)
+    after = _report({**answered, "hsa_through_payroll": 8000}, profile=home, tax_law=law)
+    # The paystub's federal wages already leave it out, and it never reaches the federal return.
+    assert after.federal == plain.federal
+    # 8,000 at 5%.
+    assert round(after.state.agi - plain.state.agi, 2) == 8000
+    assert round(after.state.tax - plain.state.tax, 2) == 400
+    assert plain.adjustments_note is None and after.adjustments_note is None
+
+
+def test_an_open_question_about_payroll_hsa_money_is_named_where_it_is_taxed():
+    answered = {name: 0 for name in DEDUCTIONS}
+    law = _tax_law_2026()
+    for code in ("CA", "NJ", "CO"):
+        law["state"]["code"] = code
+        note = _report(answered, profile={**_profile_mfj(), "address": {"state": code}}, tax_law=law).adjustments_note
+        if code == "CO":
+            assert note is None
+        else:
+            assert "forecast_overrides.hsa_through_payroll" in note and f"{code} tax" in note and "too low" in note
+            assert "already holds" not in note
+    with pytest.raises(P.ProjectionError, match="hsa_through_payroll"):
+        _report({"hsa_through_payroll": -1})

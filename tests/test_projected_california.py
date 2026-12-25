@@ -40,7 +40,7 @@ def _ladder(result, law, profile=FAMILY, amount=60000):
 @pytest.mark.parametrize("case", [
     {}, {"wages": 200000}, {"wages": 970000}, {"capital_gains_long": 90000}, {"capital_gains_long": -9000},
     {"state_itemized_deductions": 30000}, {"self_employment_net": 30000, "business_owner_ss_wages": 0}, {"last": None},
-    {"wages": 5000, "other_income": -40000}, {"wages": 200000, "hsa_deduction": 8000, "ira_deduction": 7000},
+    {"wages": 5000, "other_income": -40000}, {"wages": 200000, "hsa_deduction": 4000, "ira_deduction": 7000, "hsa_through_payroll": 4000},
 ], ids=str)
 def test_a_roth_ladder_adds_the_projections_own_california_tax(case):
     law = _law()
