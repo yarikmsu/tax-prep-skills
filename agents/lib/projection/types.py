@@ -117,7 +117,7 @@ class ProjectedInputs:
     hsa_deduction: "float | None" = None
     student_loan_interest: "float | None" = None
     sep_ira_deduction: "float | None" = None  # already paid for the year; it lowers the business income too
-    solo_401k_paid: "dict[str, float] | None" = None  # the same, by `SOLO_401K_PARTS`: each has a limit of its own
+    solo_401k_paid: "dict[str, float] | None" = None  # the same, by `SOLO_401K_PARTS`, with the answers that the limits need
     # HSA money that payroll takes out or the employer adds (W-2 box 12, code W). It is
     # in no wage figure here, and California and New Jersey tax it. None is unanswered.
     hsa_through_payroll: "float | None" = None
@@ -125,7 +125,7 @@ class ProjectedInputs:
     @property
     def business_plans(self) -> float:
         """Schedule 1 line 16: it comes off the income of the business too."""
-        return round((self.sep_ira_deduction or 0.0) + sum((self.solo_401k_paid or {}).values()), 2)
+        return round((self.sep_ira_deduction or 0.0) + sum((self.solo_401k_paid or {}).get(part, 0.0) for part in SOLO_401K_PARTS), 2)
 
     @property
     def own_adjustments(self) -> float:

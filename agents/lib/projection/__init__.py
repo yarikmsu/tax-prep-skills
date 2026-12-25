@@ -50,7 +50,7 @@ from agents.lib.rollover import (  # noqa: E402
     load_prior,
 )
 from agents.lib.tax_computations._shared import qbi_status_key  # noqa: E402
-from agents.lib.tax_computations.federal.business_deductions import normal_deferral, owner_plan_room  # noqa: E402
+from agents.lib.tax_computations.federal.business_deductions import owner_plan_room  # noqa: E402
 from agents.lib.tax_computations.state.registry import (  # noqa: E402
     BY_CODE as _STATE_REGISTRY,
     STATE_SECTIONS,
@@ -423,12 +423,6 @@ def _adjustments_note(proj, state) -> "str | None":
     if proj.ira_deduction or proj.student_loan_interest:
         notes.append("The IRA deduction and the student loan interest are taken as entered. Both shrink as income grows, so "
                      "work them out again for a plan that raises income: it can cost more than shown.")
-    solo = proj.solo_401k_paid or {}
-    if solo.get("deferral") or solo.get("catch_up"):
-        notes.append("The deferral into the solo 401(k) is taken as entered. It shares one yearly limit with the plans of every job "
-                     "of the owner, and Roth money is no deduction. More than that makes the tax too low."
-                     + (" The extra part counts only from age 50, with the higher amount at ages 60 to 63, "
-                        "after the normal limit is used up." if solo["catch_up"] else ""))
     if proj.ira_deduction and proj.business_plans:
         notes.append("A SEP-IRA or a solo 401(k) counts as a plan at work, so the IRA deduction can shrink to nothing. Check that the amount entered "
                      "is worked out that way, or the tax is too low.")
@@ -945,16 +939,30 @@ def _declared_answer(overrides: dict, key: str) -> "float | None":
 
 
 def _solo_401k_paid(overrides: dict) -> "dict[str, float] | None":
-    """What is already paid into a solo 401(k), part by part. 0 is none, and None was not answered."""
+    """What is already paid into a solo 401(k), part by part, with the answers that its limits need. 0 is none, and None was
+    not answered."""
     raw, field = overrides.get("solo_401k_paid"), "forecast_overrides.solo_401k_paid"
     if raw is None:
         return None
     if not isinstance(raw, bool) and raw == 0:
         return dict.fromkeys(SOLO_401K_PARTS, 0.0)
-    if not isinstance(raw, dict) or set(raw) != set(SOLO_401K_PARTS) or None in raw.values():
+    answers = ("deferrals_elsewhere", "owner_age")
+    if not isinstance(raw, dict) or set(raw) - set(answers) != set(SOLO_401K_PARTS) or any(raw[part] is None for part in SOLO_401K_PARTS):
         raise ProjectionError(f"{field} must be 0 for none, or hold three amounts: `deferral`, what the owner deferred up to the normal "
                               "limit; `catch_up`, the extra from age 50; and `employer`, the part that the business paid.")
-    return {part: _nonneg_num(raw[part], f"{field}.{part}") for part in SOLO_401K_PARTS}
+    paid = {part: _nonneg_num(raw[part], f"{field}.{part}") for part in SOLO_401K_PARTS}
+    elsewhere, age = (raw.get(key) for key in answers)
+    if paid["deferral"] or paid["catch_up"]:
+        if elsewhere is None:
+            raise ProjectionError(f"{field}.deferrals_elsewhere: say what the owner puts this year into the 401(k), 403(b), SIMPLE IRA or Thrift "
+                                  "Savings Plan of every job, Roth money and what is still planned too, 0 if none. All of it shares one limit.")
+        paid["deferrals_elsewhere"] = _nonneg_num(elsewhere, f"{field}.deferrals_elsewhere")
+    if paid["catch_up"]:
+        if isinstance(age, bool) or not isinstance(age, int) or not 0 < age < 120:
+            raise ProjectionError(f"{field}.owner_age: say how old the owner of the business is on December 31, a whole number: the extra "
+                                  "deferral depends on it.")
+        paid["owner_age"] = age
+    return paid
 
 
 def _fetched_num(value, key: str) -> float:
@@ -1311,7 +1319,7 @@ def _projected_se(proj: ProjectedInputs, filing_status: "str | None", fed: dict)
                           ss_wage_base=(fed.get("social_security", {}) or {}).get("wage_base"))
 
 
-def _require_plans_that_fit(proj: ProjectedInputs, se: dict, fed: dict, profile: dict) -> None:
+def _require_plans_that_fit(proj: ProjectedInputs, se: dict, fed: dict) -> None:
     """The yearly limits and what the profit allows (Pub. 560). More would make every payment too low."""
     if not proj.business_plans:
         return
@@ -1322,33 +1330,31 @@ def _require_plans_that_fit(proj: ProjectedInputs, se: dict, fed: dict, profile:
         if amount <= 0:
             raise ProjectionError(f"{name} needs the fetched yearly limit, `federal.retirement_401k.{key}`. Run /tax-setup to fetch it.")
         return amount
-    deferral, catch_up, employer = ((proj.solo_401k_paid or {}).get(part, 0.0) for part in SOLO_401K_PARTS)
+    paid = proj.solo_401k_paid or {}
+    deferral, catch_up, employer = (paid.get(part, 0.0) for part in SOLO_401K_PARTS)
+    elsewhere, age = paid.get("deferrals_elsewhere", 0.0), paid.get("owner_age", 0)
     solo = deferral + catch_up + employer
     name = "forecast_overrides." + ("solo_401k_paid" if solo else "sep_ira_deduction")
     employer += proj.sep_ira_deduction or 0.0
-    earned = max(0.0, proj.self_employment_net - se["deductible_half"])
     elective, extra = fetched("elective_deferral") if deferral or catch_up else 0.0, 0.0
     if catch_up:
-        flags, people = profile.get("flags") or {}, ("primary", "spouse") if profile.get("filing_status") == "MFJ" else ("primary",)
-        older, oldest = (any(flags.get(f"{age}_{person}") is True for person in people) for age in ("age_50_plus", "age_60_63"))
-        if not older and not oldest:
-            raise ProjectionError(f"{name}.catch_up counts only for an owner who is 50 or older on December 31. Set `age_50_plus_primary` in "
-                                  "the profile's `flags`, and `age_60_63_primary` for ages 60 to 63 (`_spouse` for a spouse who owns the business).")
-        extra = fetched("catch_up_50_plus")
-        if oldest and catch_up > extra:
+        if deferral + elsewhere < elective - .005:
+            raise ProjectionError(f"{name}: `catch_up` starts after the normal limit of {_money(elective)} over every job is full. Move what is "
+                                  "below it to `deferral`.")
+        extra = fetched("catch_up_50_plus") if age >= 50 else 0.0
+        if 60 <= age <= 63 and catch_up > extra:
             extra = fetched("catch_up_60_63")
-    normal = normal_deferral(deferral, catch_up, elective)
-    yearly = {"deferral": elective, "employer": max(0.0, fetched("total_annual_limit") - normal), "catch_up": extra}
-    room = owner_plan_room(earned, deferral, employer) | {"employer": owner_plan_room(earned, normal, employer)["employer"]}
+        # What another job took over the normal limit has used the extra.
+        extra = max(0.0, extra - max(0.0, deferral + elsewhere - elective))
+    yearly = {"deferral": max(0.0, elective - elsewhere), "employer": max(0.0, fetched("total_annual_limit") - deferral), "catch_up": extra}
+    room = owner_plan_room(max(0.0, proj.self_employment_net - se["deductible_half"]), deferral, employer)
     words = {"deferral": "the deferral into a solo 401(k)", "catch_up": "the extra deferral from age 50",
              "employer": "the part of the business in a solo 401(k), with a SEP-IRA," if solo else "a SEP-IRA"}
-    for part, paid in (("deferral", deferral), ("employer", employer), ("catch_up", catch_up)):
+    for part, amount in (("deferral", deferral), ("employer", employer), ("catch_up", catch_up)):
         # A dollar for a worksheet in whole dollars, as the return's own check allows.
-        if paid > yearly[part] or paid > room[part] + (1 if room[part] else 0):
+        if amount > yearly[part] or amount > room[part] + (1 if room[part] else 0):
             raise ProjectionError(f"{name}: {words[part]} can take at most {_money(math.floor(min(yearly[part], room[part])))} at the projected "
-                                  "profit. Check the profit and what was paid: more than that cannot be deducted."
-                                  + (" The extra from age 50 counts here as a normal deferral until the normal limit is full."
-                                     if normal > deferral else ""))
+                                  "profit. Check the profit and what was paid: more than that cannot be deducted.")
 
 
 def active_qbi_minimum(profile: dict, tax_law: dict) -> "dict | None":
@@ -1427,7 +1433,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
     cap_gain_in_gross = cap_input if cap_input >= 0 else max(cap_input, -loss_limit)
 
     se = _projected_se(proj, fs, fed)
-    _require_plans_that_fit(proj, se, fed, profile)
+    _require_plans_that_fit(proj, se, fed)
 
     gross = (proj.wages + cap_gain_in_gross + ordinary_short + proj.ordinary_dividends
              + proj.taxable_interest + proj.other_income + proj.self_employment_net)

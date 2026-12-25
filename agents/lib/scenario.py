@@ -58,7 +58,7 @@ from agents.lib.tax_computations import (  # noqa: E402
 )
 from agents.lib.tax_computations._shared import qbi_status_key  # noqa: E402
 from agents.lib.tax_computations.federal import government_benefits, misc_income, salt  # noqa: E402
-from agents.lib.tax_computations.federal.business_deductions import EMPLOYER_SHARE, normal_deferral, owner_plan_room  # noqa: E402
+from agents.lib.tax_computations.federal.business_deductions import EMPLOYER_SHARE, owner_plan_room  # noqa: E402
 from agents.lib.tax_computations.federal.gambling_income import WORKSHEET_NOTE  # noqa: E402
 from agents.lib.tax_computations.federal.schedule_c import (  # noqa: E402
     has_business_activity,
@@ -1006,7 +1006,7 @@ def _earned(held: dict, profit: float, ss_wage_base: "float | None") -> float:
     return profit - half * profit / everything
 
 
-def _require_room_in_the_profit(result: dict, inputs: dict, deltas: dict, tax_law: dict, ss_wage_base: "float | None") -> None:
+def _require_room_in_the_profit(result: dict, inputs: dict, deltas: dict, ss_wage_base: "float | None") -> None:
     """Refuse a cost or a SEP-IRA that would shrink a deduction which the plan holds.
 
     The deductions for the owner's health insurance (Form 7206) and plan stop at the profit. Held above
@@ -1027,8 +1027,7 @@ def _require_room_in_the_profit(result: dict, inputs: dict, deltas: dict, tax_la
                                 "(Form 7206), so the real saving is smaller. Price it with /tax-compute on a copy of the return.")
     plans, solo = _known_non_negative(sheet.get("schedule_1_line_16_retirement")) or 0.0, _solo_paid(result)
     owner = solo["deferral"] + solo["catch_up"]
-    most = owner_plan_room(after, solo["deferral"], plans - owner) | {
-        "employer": owner_plan_room(after, _normal_with(solo, 0.0, tax_law), plans - owner)["employer"]}
+    most = owner_plan_room(after, solo["deferral"], plans - owner)
     # Without the parts, as on a finished return, all of it counts as paid by the business.
     if plans > after * EMPLOYER_SHARE + 1 if not owner else any(
             paid > most[part] + 1 for part, paid in (solo | {"employer": plans - owner}).items()):
@@ -1052,14 +1051,14 @@ def _solo_paid(result: dict) -> "dict[str, float]":
     return {part: _known_amount((parts or {}).get(part)) or 0.0 for part in SOLO_401K_PARTS}
 
 
-def _normal_with(solo: "dict[str, float]", deferral: float, tax_law: dict) -> float:
-    """The normal deferral after `deferral` more. It limits what the business can pay."""
-    paid = solo["deferral"] + deferral
-    return normal_deferral(paid, solo["catch_up"], _limits_of(tax_law, "elective_deferral")[0]) if solo["catch_up"] else paid
+def _deferred_at_jobs(result: dict) -> float:
+    """What the projection was told about the same owner's deferrals at other jobs."""
+    return _known_amount(_get(result, "schedule_se.projected_solo_401k.deferrals_elsewhere", default=None)) or 0.0
 
 
-def _require_plan_limits(deltas: dict, tax_law: dict, earned: float, already: float, solo: "dict[str, float]") -> None:
+def _require_plan_limits(deltas: dict, tax_law: dict, earned: float, already: float, solo: "dict[str, float]", elsewhere: float) -> None:
     """Publication 560's deduction worksheet for the self-employed. `already` is all that the start holds, and `solo` its parts.
+    `elsewhere` is what the projection knows about other jobs.
 
     The business pays at most 20% of `earned`, what the deferral leaves of the yearly limit, and half of what the
     deferral leaves of `earned` (steps 7, 10 and 12). The extra deferral from age 50 is outside those limits, and takes at
@@ -1069,18 +1068,18 @@ def _require_plan_limits(deltas: dict, tax_law: dict, earned: float, already: fl
     more = " more" if already else ""
     # A SEP-IRA is a contribution of the business too.
     business = already - solo["deferral"] - solo["catch_up"]
-    deferred, normal = solo["deferral"] + deferral, _normal_with(solo, deferral, tax_law)
+    deferred = solo["deferral"] + deferral
 
     def require(paid: float, most: float, what: str, why: str) -> None:
         if paid > max(0.0, most) + .005:
             raise ScenarioError(f"{what} can take at most {_money(math.floor(max(0.0, most)))}{more} at this profit: {why} Enter that or less.")
     if deferral or extra:
         [elective] = _limits_of(tax_law, "elective_deferral")
-        require(deferral, min(elective, yearly - business, earned - 2 * business, earned - business - solo["catch_up"]) - solo["deferral"],
+        require(deferral, min(elective - elsewhere, yearly - business, earned - 2 * business) - solo["deferral"],
                 "The deferral into a solo 401(k)",
                 "never more than the year's limit for one person, or than the net profit less half the self-employment tax.")
     room = owner_plan_room(earned, deferred, business + employer)
-    most = min(owner_plan_room(earned, normal, business)["employer"], yearly - normal, earned - deferred - solo["catch_up"]) - business
+    most = min(room["employer"], yearly - deferred, earned - deferred - solo["catch_up"]) - business
     require(sep or employer, most, "A SEP-IRA" if sep else "The part that the business pays into a solo 401(k)",
             "20% of the net profit less half the self-employment tax, less where a deferral uses up the profit or the year's limit.")
     if extra:
@@ -1118,7 +1117,7 @@ def _with_a_plan(result: dict, inputs: dict, deltas: dict, tax_law: dict, ss_wag
         raise ScenarioError("The projection already holds money in a solo 401(k), and a new SEP-IRA contribution shares its limits. Price "
                             "more money into the solo 401(k) instead.")
     earned = _earned(held, round(inputs["self_employment_net"] + deltas.get("self_employment_net", 0.0), 2), ss_wage_base)
-    _require_plan_limits(deltas, tax_law, earned, already, solo)
+    _require_plan_limits(deltas, tax_law, earned, already, solo, _deferred_at_jobs(result))
     paid = -sum(deltas[key] for key in given)
     priced = {key: amount for key, amount in deltas.items() if key not in given}
     priced["ira_distribution"] = round(priced.get("ira_distribution", 0.0) - paid, 2)
@@ -1195,7 +1194,7 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
         raise ScenarioError("A SEP-IRA or a solo 401(k) depends on the whole profit of the year, so it cannot be stacked. Give all the changes in "
                             "one run, without --base.")
     moved_inputs, priced_deltas, short_moved = _net_by_term(result, base_inputs, deltas)
-    _require_room_in_the_profit(result, moved_inputs, priced_deltas, tax_law, rate_kwargs["ss_wage_base"])
+    _require_room_in_the_profit(result, moved_inputs, priced_deltas, rate_kwargs["ss_wage_base"])
     moved_inputs, priced_deltas = _with_a_plan(result, moved_inputs, priced_deltas, tax_law, rate_kwargs["ss_wage_base"])
     if base_scenario is not None and "cash_gift" in {*deltas, *(d.get("key") for d in base["applied_deltas"])}:
         raise ScenarioError("A cash gift has one yearly limit, so it cannot be stacked. Give all the changes in one run, without --base.")
@@ -1677,24 +1676,22 @@ def salt_phasedown_caveat(may_move: bool, effect: str) -> "list[str]":
             "filed /tax-compute return applies it exactly."]
 
 
-def _require_one_deferral_limit(name: str, changes: dict, move: dict, tax_law: dict, solo: "dict[str, float]") -> None:
+def _require_one_deferral_limit(name: str, changes: dict, move: dict, tax_law: dict, solo: "dict[str, float]", at_jobs: float) -> None:
     """The deferral limit belongs to the person, over every job and plan of the year (IRC 402(g)).
 
     The extra from age 50 starts where the normal limit is used up, and what another job took over that limit comes off it.
-    `solo` is what the projection already holds in this plan."""
+    `solo` is what the projection already holds in this plan, and `at_jobs` what it was told: the higher answer counts."""
     deferral, extra = (-changes.get(key, 0.0) for key in ("solo_deferral", "solo_catch_up"))
     elsewhere, age = move.get("deferrals_elsewhere"), move.get("owner_age")
     if isinstance(elsewhere, bool) or not isinstance(elsewhere, (int, float)) or not math.isfinite(elsewhere) or elsewhere < 0:
         raise ScenarioError(f"{name}: say in `deferrals_elsewhere` what the owner puts this year into the {JOB_PLANS} of every job, "
                             "Roth money and what is still planned too, 0 if none. All of it shares one limit.")
+    elsewhere = max(elsewhere, at_jobs)
     limits = _get(tax_law, "federal.retirement_401k", default=None) or {}
     elective = _known_amount(limits.get("elective_deferral"))
     if not elective:
         return  # the pricing names the missing limit, on this row only
     normal = max(0.0, elective - elsewhere - solo["deferral"])
-    if solo["catch_up"] and normal > .005:
-        raise ScenarioError(f"{name}: `solo_401k_paid` holds an extra from age 50, but {_money(normal)} of the normal limit is still open. Move "
-                            "that much from `catch_up` to `deferral` in the projection, or correct `deferrals_elsewhere`.")
     if deferral > normal + .005:
         raise ScenarioError(f"{name}: the deferral can be at most {_money(math.floor(normal))} after what the owner puts into the plans of "
                             "other jobs and has already paid into this one.")
@@ -1716,7 +1713,8 @@ def _require_one_deferral_limit(name: str, changes: dict, move: dict, tax_law: d
                             "into the plans of other jobs and has already paid into this one.")
 
 
-def _read_move(move, year: int, today: datetime.date, from_projection: bool, tax_law: dict, given: float, solo: "dict[str, float]") -> dict:
+def _read_move(move, year: int, today: datetime.date, from_projection: bool, tax_law: dict, given: float, solo: "dict[str, float]",
+               at_jobs: float) -> dict:
     """One move of a year-end report, checked. What is not known stays not known."""
     if not isinstance(move, dict) or not isinstance(move.get("name"), str) or not move["name"].strip():
         raise ScenarioError("Each move needs a name, in words.")
@@ -1784,7 +1782,7 @@ def _read_move(move, year: int, today: datetime.date, from_projection: bool, tax
     if not SOLO_KEYS & set(changes) and set(SOLO_ANSWERS) & set(move):
         raise ScenarioError(f"{name}: {', '.join(f'`{key}`' for key in SOLO_ANSWERS)} belong to a solo 401(k) move only.")
     if DEFERRAL_KEYS & set(changes):
-        _require_one_deferral_limit(name, changes, move, tax_law, solo)
+        _require_one_deferral_limit(name, changes, move, tax_law, solo, at_jobs)
     if SOLO_KEYS & set(changes) and move.get("solo_confirmed") is not True:
         missing = [*missing, SOLO_QUESTION.format(solo=SOLO_PAID if from_projection else SOLO_NOT_PAID, paid=paid.replace("into it", "into a SEP-IRA"))]
     # A deduction above the line lowers ordinary income, like a smaller IRA distribution.
@@ -1876,7 +1874,7 @@ def build_year_end(result: dict, profile: dict, tax_law: dict, year: int, moves:
     given = max(_known_amount(_get(result, path, default=None)) or 0.0 for path in (
         "form_1040.line_13c_charitable_non_itemizer", "schedule_a.inputs.charitable_cash"))
     solo = _solo_paid(result)
-    read = [_read_move(move, year, today, projected_start(result) is not None, tax_law, given, solo) for move in moves]
+    read = [_read_move(move, year, today, projected_start(result) is not None, tax_law, given, solo, _deferred_at_jobs(result)) for move in moves]
     if not read:
         raise ScenarioError("No moves given.")
     if sum(bool(DEFERRAL_KEYS & set(move["changes"])) for move in read) > 1:
