@@ -490,15 +490,17 @@ def _itemized_deduction_note(federal, state) -> "str | None":
 
 
 
-def _left_out_notes(federal, overrides: dict) -> "list[str]":
-    """Amounts that this projection knows of and does not price."""
+def _left_out_notes(federal, overrides: dict, counted_benefits: bool = False) -> "list[str]":
+    """Amounts that this projection knows of and does not price. `counted_benefits`: the reviewed NY or NC forecast names the
+    taxable Social Security that `other_income` holds."""
     notes = []
     benefits = _declared_answer(overrides, "social_security_benefits")
-    if benefits:
+    if benefits and not counted_benefits:
         notes.append(f"SOCIAL SECURITY NOT COUNTED: {_money(benefits)} of benefits were entered, and this projection does not add them to "
                      f"income. Up to {_money(benefits * .85)} of them can be taxable. Unless `other_income` already holds the taxable "
                      "part, the federal tax, the balance and every federal payment here can be too low.")
-    unused = round(federal.ctc - max(0.0, federal.tax_before_credits - federal.foreign_tax_credit), 2)
+    # The credit pays AMT too: line 18 is lines 16 and 17.
+    unused = round(federal.ctc - max(0.0, federal.tax_before_credits + (federal.amt or 0.0) - federal.foreign_tax_credit), 2)
     if unused > 0:
         notes.append(f"CHILD CREDIT NOT USED UP: the credit for dependents is {_money(unused)} more than the income tax. For children under "
                      "17, part of that can come back as a refund (Schedule 8812). It is not counted here, so the refund can be too low, "
@@ -2878,7 +2880,8 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
         business_owner_note=_business_owner_note(fs, federal, proj),
         adjustments_note=" ".join(filter(None, (_adjustments_note(proj, state), unused_loss_note(
             inputs.get("forecast_overrides") or {}, profile.get("prior_year") or {})))) or None,
-        left_out_notes=_left_out_notes(federal, inputs.get("forecast_overrides") or {}),
+        left_out_notes=_left_out_notes(federal, inputs.get("forecast_overrides") or {}, counted_benefits=(
+            state_schedule is not None and bool((forecast or {}).get("taxable_social_security")))),
         medicare_withholding_note=_medicare_withholding_note(proj, tax_law),
         itemized_deduction_note=_itemized_deduction_note(federal, state),
         charitable_gifts_note=_charitable_gifts_note(

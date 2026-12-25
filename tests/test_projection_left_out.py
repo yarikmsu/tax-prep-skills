@@ -10,6 +10,7 @@ from agents.lib import projection as P
 from agents.lib.projection.exposure import projected_result
 from tests.test_projected_baseline import _salt_law
 from tests.test_projection import _build_report
+from tests.test_projection_states import build
 
 CHILD = {"relationship": "child", "ctc_eligible": True, "dob": "2017-01-01"}
 
@@ -58,6 +59,35 @@ def test_a_foreign_tax_credit_uses_the_tax_first():
     federal = dataclasses.replace(_report(wages=70000, children=3)[0].federal, foreign_tax_credit=400)
     [note] = P._left_out_notes(federal, {})
     assert "$400 more than the income tax" in note
+
+
+def test_the_child_credit_pays_the_alternative_minimum_tax_too():
+    """4,000 of regular tax and 2,000 of AMT take the 6,000 whole; 1,500 of AMT leaves 500."""
+    federal = _report(children=3)[0].federal
+    assert P._left_out_notes(dataclasses.replace(federal, amt=2000.0), {}) == []
+    [note] = P._left_out_notes(dataclasses.replace(federal, amt=1500.0), {})
+    assert "$500 more than the income tax" in note
+
+
+@pytest.mark.parametrize("taxable, said", [(10000, False), (0, True)])
+def test_benefits_that_a_reviewed_state_forecast_counts_are_not_called_missing(taxable, said):
+    _, inputs, profile, law = build("NC")
+    inputs["ytd"]["wages"] = 50000 * P.elapsed_fraction(datetime.date(2025, 7, 1))
+    inputs["forecast_overrides"].update(other_income=10000, social_security_benefits=20000)
+    forecast = inputs["state_projection"]
+    forecast["taxable_social_security"] = forecast["nc"]["schedule_s"]["taxable_social_security"] = taxable
+    report = P.build_report(inputs, profile, law, None, 2025, datetime.date(2025, 7, 1))
+    assert report.state is not None, report.state_unsupported_note
+    assert any("SOCIAL SECURITY" in note for note in report.left_out_notes) is said
+
+
+def test_a_state_forecast_that_stops_proves_nothing_about_the_benefits():
+    """The amount is more than all the other income, so nobody checked it."""
+    _, inputs, profile, law = build("NC")
+    inputs["forecast_overrides"]["social_security_benefits"] = 20000
+    inputs["state_projection"]["taxable_social_security"] = 10000
+    report = P.build_report(inputs, profile, law, None, 2025, datetime.date(2025, 7, 1))
+    assert report.state is None and any("SOCIAL SECURITY" in note for note in report.left_out_notes)
 
 
 def test_benefits_that_are_no_amount_are_refused():

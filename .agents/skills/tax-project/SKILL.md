@@ -392,8 +392,8 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
      payment recommended here read LOW. Surface each verbatim beside the figure it
      qualifies, and ask how the spouse files before presenting a balance as the amount
      to pay.
-   - **`left_out_notes`** — a list: Social Security benefits (the tax is too low) or a child credit
-     refund (the balance is too high) that no figure here holds. Surface each verbatim.
+   - **`left_out_notes`** — a list: Social Security benefits or a child credit refund that this
+     projection does not count. Each says which way the figures can be wrong. Surface each verbatim.
    - **`medicare_withholding_note`** — non-null means a job may pay over $200,000 and the
      0.9% its employer withholds is not counted, so the balance and payments can read too
      high. Ask for `forecast_overrides.medicare_wages_over_200k` and run again.
