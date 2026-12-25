@@ -17,7 +17,9 @@ Account types modeled (MVP):
   plan_allows_after_tax_401k OR after_tax_ytd > 0 — the latter surfaces an
   over-contribution against a plan that doesn't allow after-tax dollars.)
 
-Marginal-saved semantics:
+With a start file (this year's return or saved projection) the engine of /tax-scenario works out the savings: `price_dashboard`.
+
+Marginal-saved semantics without one:
 - pre_tax: federal + state marginal × remaining
 - hsa_conforming: federal + state marginal × remaining
 - hsa_non_conforming: federal marginal × remaining (CA/NJ state-taxable)
@@ -36,10 +38,11 @@ Architectural lineage:
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import math
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
@@ -616,6 +619,9 @@ class AccountStatus:
     pool_remaining: "float | None" = None
     marginal_eligible_dollars: "float | None" = None
     pool_over_contributed: float = 0.0
+    state_follows: bool = False  # the state allows this deduction too
+    # Federal and state savings worked out from a start file, in place of the rates. The state's is None where it is not modeled.
+    priced: "tuple[float, float | None] | None" = None
 
     @property
     def remaining(self) -> float:
@@ -641,13 +647,21 @@ class AccountStatus:
         return self.remaining
 
     @property
+    def deductible_remaining(self) -> float:
+        return 0.0 if self.kind in ("roth", "after_tax") else self._saved_basis
+
+    @property
     def marginal_fed_saved(self) -> float:
+        if self.priced is not None:
+            return self.priced[0]
         if self.kind in ("roth", "after_tax"):
             return 0.0
         return round(self._saved_basis * self.marginal_fed_rate, 2)
 
     @property
-    def marginal_state_saved(self) -> float:
+    def marginal_state_saved(self) -> "float | None":
+        if self.priced is not None:
+            return self.priced[1]
         if self.kind in ("roth", "after_tax", "hsa_non_conforming"):
             return 0.0
         return round(self._saved_basis * self.marginal_state_rate, 2)
@@ -662,6 +676,9 @@ class DashboardReport:
     marginal_state_rate: float
     modified_agi: float
     accounts: "list[AccountStatus]"
+    priced_together: "tuple[float, float | None] | None" = None
+    banner: "tuple[str, ...]" = ()
+    pricing_notes: "tuple[str, ...]" = ()
 
     def _dedupe_by_pool(self, attr: str) -> float:
         """Sum `attr` across accounts, counting each shared pool ONCE.
@@ -690,11 +707,45 @@ class DashboardReport:
 
     @property
     def total_potential_fed_saved(self) -> float:
+        if self.priced_together is not None:
+            return self.priced_together[0]
         return self._dedupe_by_pool("marginal_fed_saved")
 
     @property
-    def total_potential_state_saved(self) -> float:
+    def total_potential_state_saved(self) -> "float | None":
+        if self.priced_together is not None:
+            return self.priced_together[1]
         return self._dedupe_by_pool("marginal_state_saved")
+
+
+def price_dashboard(report: DashboardReport, start: dict, profile: dict, tax_law: dict, today: datetime.date) -> DashboardReport:
+    """The savings from `start`, a return or a saved projection of this year, with the engine of /tax-scenario.
+
+    One rate for every dollar reads high where the money reaches into a lower bracket. All accounts together are a run of their own."""
+    from agents.lib.scenario import ProjectionError, ScenarioError, move_pricer, projected_start, projection_banner, read_tax_year
+
+    def move(account: AccountStatus) -> dict:
+        # 401(k) money lowers taxed pay. An IRA or HSA deduction lowers ordinary income, like a smaller IRA distribution.
+        key = "wages" if account.name.startswith("401(k)") else "ira_distribution"
+        return {"changes": {key: 0.0 - account.deductible_remaining}, "state_follows": account.state_follows, "is_deduction": key != "wages"}
+
+    def saved(accounts: "list[AccountStatus]") -> "tuple[tuple[float, float | None], list[str]]":
+        out = price([move(a) for a in accounts if a.deductible_remaining])
+        if out["problem"]:
+            raise RetirementError(f"The start file cannot price these contributions: {out['problem']}")
+        return (round(0.0 - out["federal"], 2), None if out["state"] is None else round(0.0 - out["state"], 2)), [*out["state_notes"], *out["notes"]]
+
+    try:
+        read_tax_year(start, report.year, projection_allowed=True)
+        if _status((start.get("meta") or {}).get("filing_status")) != report.filing_status:
+            raise RetirementError("The start file has another filing status than taxpayer_profile.json.")
+        price = move_pricer(start, profile, tax_law, report.year, today)
+        rows = [replace(a, priced=saved([a])[0]) for a in report.accounts]
+        together, notes = saved(report.accounts)
+    except (ScenarioError, ProjectionError, ValueError) as e:
+        raise RetirementError(f"The start file cannot be used: {redact(e)}") from None
+    return replace(report, accounts=rows, priced_together=together, banner=tuple(projection_banner(projected_start(start))),
+                   pricing_notes=tuple(dict.fromkeys(notes)))
 
 
 # ---------------------------------------------------------------------------
@@ -1130,6 +1181,7 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
             annual_limit=base_elective,
             marginal_fed_rate=fed_rate,
             marginal_state_rate=retirement_state_rate,
+            state_follows=retirement_conforms,
             kind="pre_tax",
             note=(
                 f"Catch-up UNAVAILABLE: SECURE 2.0 §603 requires this high "
@@ -1157,6 +1209,7 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
             annual_limit=base_elective,
             marginal_fed_rate=fed_rate,
             marginal_state_rate=retirement_state_rate,
+            state_follows=retirement_conforms,
             kind="pre_tax",
             note=(
                 "Base elective deferral — pre-tax. Catch-up moves to "
@@ -1176,6 +1229,7 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
             annual_limit=catchup_amount,
             marginal_fed_rate=fed_rate,
             marginal_state_rate=retirement_state_rate,
+            state_follows=retirement_conforms,
             kind="pre_tax" if pretax_remaining else "roth",
             marginal_eligible_dollars=pretax_remaining,
             note=(
@@ -1224,6 +1278,7 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
             annual_limit=limit_401k,
             marginal_fed_rate=fed_rate,
             marginal_state_rate=retirement_state_rate,
+            state_follows=retirement_conforms,
             kind="pre_tax",
             note=note_401k,
         ))
@@ -1391,6 +1446,7 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
         annual_limit=ira_limit,
         marginal_fed_rate=fed_rate,
         marginal_state_rate=ira_state_rate,
+        state_follows=ira_conforms,
         kind="pre_tax",
         note=trad_note,
         shared_pool_id="ira",
@@ -1484,6 +1540,7 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
             annual_limit=hsa_limit,
             marginal_fed_rate=fed_rate,
             marginal_state_rate=hsa_state_rate,
+            state_follows=hsa_conforms,
             kind=hsa_kind,
             note=hsa_note,
         ))
@@ -1620,15 +1677,33 @@ def _pct(f: float) -> str:
     return f"{f * 100:.0f}%"
 
 
+def _saved(n: "float | None") -> str:
+    return "not worked out" if n is None else _money(n)
+
+
+def _pricing_caveats(report: DashboardReport) -> "list[str]":
+    if report.priced_together is None:
+        return ["- Marginal rates assume the next dollar contributed stays inside the",
+                "  current bracket. Large contributions may straddle brackets.",
+                "  `--start` works out each saving instead."]
+    return ["- The totals price every account together. They can be less than the rows",
+            "  added up, because the money reaches into lower brackets.",
+            "- Money that the start file already counts, such as a 401(k) deferral that",
+            "  goes on until December, saves nothing more than the start file shows.",
+            *(note if note.startswith("- ") else f"- {note}" for note in report.pricing_notes)]
+
+
 def render_markdown(report: DashboardReport) -> str:
     lines = [
         f"# Retirement Contribution Dashboard — TY{report.year}",
         "",
+        *report.banner,
         f"- Filing status: {report.filing_status}",
         f"- State: {report.state or '(unspecified)'}",
         f"- Modified AGI: {_money(report.modified_agi)}",
-        f"- Marginal rates: federal {_pct(report.marginal_fed_rate)} / "
-        f"state {_pct(report.marginal_state_rate)}",
+        ("- Savings: worked out from the start file, each account alone" if report.priced_together is not None else
+         f"- Marginal rates: federal {_pct(report.marginal_fed_rate)} / "
+         f"state {_pct(report.marginal_state_rate)}"),
         "",
         "## Per-account status",
         "",
@@ -1639,7 +1714,7 @@ def render_markdown(report: DashboardReport) -> str:
         lines.append(
             f"| {a.name} | {_money(a.ytd_contributed)} | {_money(a.annual_limit)} "
             f"| {_money(a.remaining)} | {_pct(a.pct_used)} "
-            f"| {_money(a.marginal_fed_saved)} | {_money(a.marginal_state_saved)} "
+            f"| {_money(a.marginal_fed_saved)} | {_saved(a.marginal_state_saved)} "
             f"| {a.note} |"
         )
     lines += [
@@ -1650,7 +1725,7 @@ def render_markdown(report: DashboardReport) -> str:
         f"- Total potential federal savings (if maxed): "
         f"**{_money(report.total_potential_fed_saved)}**",
         f"- Total potential state savings (if maxed): "
-        f"**{_money(report.total_potential_state_saved)}**",
+        f"**{_saved(report.total_potential_state_saved)}**",
     ]
     # Surface pool over-contributions as a top-level warning since they
     # require corrective action (6% excise tax per year until withdrawn).
@@ -1729,8 +1804,7 @@ def render_markdown(report: DashboardReport) -> str:
         "",
         "## Caveats",
         "",
-        "- Marginal rates assume the next dollar contributed stays inside the",
-        "  current bracket. Large contributions may straddle brackets.",
+        *_pricing_caveats(report),
         "- IRA Traditional deductibility depends on whether you or your spouse",
         "  are covered by an employer retirement plan (set",
         "  `flags.has_employer_retirement_plan` in `taxpayer_profile.json`).",
@@ -1771,9 +1845,11 @@ def _main(argv: "list[str]") -> int:
                         help="path to tax_law_<year>.json")
     add_workspace_argument(parser)
     parser.add_argument("--year", required=True)
-    parser.add_argument("--marginal-fed", required=True, type=float,
+    parser.add_argument("--start", help="this year's result.json or saved projection: work out each saving from it, "
+                        "in place of the two rates")
+    parser.add_argument("--marginal-fed", type=float,
                         help="federal marginal rate as decimal (e.g. 0.24)")
-    parser.add_argument("--marginal-state", required=True, type=float,
+    parser.add_argument("--marginal-state", type=float,
                         help="state marginal rate as decimal (e.g. 0.093 for CA)")
     parser.add_argument("--magi", required=True, type=float,
                         help="modified AGI for phase-out computations")
@@ -1782,6 +1858,9 @@ def _main(argv: "list[str]") -> int:
     args = parser.parse_args(argv)
 
     try:
+        rates = (args.marginal_fed, args.marginal_state)
+        if (rates != (None, None)) if args.start else (None in rates):
+            raise RetirementError("Give --start with this year's return or saved projection, or both --marginal-fed and --marginal-state.")
         year = _validate_year_arg(args.year)
         # `resolve_workspace` refuses a path that is not a usable directory,
         # so the local existence check that stood here is gone with it — one
@@ -1795,6 +1874,7 @@ def _main(argv: "list[str]") -> int:
             profile_path = resolve_under_workspace(args.profile, workspace)
             inputs_path = resolve_under_workspace(args.inputs, workspace)
             law_path = resolve_under_workspace(args.tax_law, workspace)
+            start_path = resolve_under_workspace(args.start, workspace) if args.start else None
         except RolloverError as e:
             raise RetirementError(str(e)) from e
 
@@ -1803,11 +1883,13 @@ def _main(argv: "list[str]") -> int:
         law = _read_json(law_path)
         report = build_dashboard(
             profile, inputs, law,
-            marginal_fed_rate=args.marginal_fed,
-            marginal_state_rate=args.marginal_state,
+            marginal_fed_rate=args.marginal_fed or 0.0,
+            marginal_state_rate=args.marginal_state or 0.0,
             modified_agi=args.magi,
             tax_year=year,
         )
+        if start_path is not None:
+            report = price_dashboard(report, _read_json(start_path), profile, law, datetime.date.today())
     except (WorkspaceError, RetirementError, RolloverError) as e:
         print(f"ERROR: {redact(e)}", file=sys.stderr)
         return 1
@@ -1817,8 +1899,10 @@ def _main(argv: "list[str]") -> int:
             "year": report.year,
             "filing_status": report.filing_status,
             "state": report.state,
-            "marginal_fed_rate": report.marginal_fed_rate,
-            "marginal_state_rate": report.marginal_state_rate,
+            "priced_from_start": args.start is not None,
+            "marginal_fed_rate": args.marginal_fed,
+            "marginal_state_rate": args.marginal_state,
+            "pricing_notes": report.pricing_notes,
             "modified_agi": report.modified_agi,
             "accounts": [
                 {

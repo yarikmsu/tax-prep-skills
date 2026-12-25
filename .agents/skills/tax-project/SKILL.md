@@ -468,7 +468,7 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    replaced the file rather than preserving its existing permissions.
 
 8. **Year-end moves (before December 31).** `/tax-harvest`, `/tax-roth-convert` and
-   `/tax-scenario` normally start from a finished return, and `/tax-scenario` also puts all moves on one page. Before it exists, save this
+   `/tax-scenario` normally start from a finished return, and `/tax-scenario` also puts all moves on one page. `/tax-retirement` takes it too (`--start`). Before it exists, save this
    projection for them. **Ask the user** these, and never answer on their behalf. The unused
    capital losses on last year's return, as positive amounts in `forecast_overrides`:
    `last_year_capital_loss_short` and `last_year_capital_loss_long`, 0 if none. The projection

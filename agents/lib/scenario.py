@@ -1864,6 +1864,14 @@ def _price_moves(moves: "list[dict]", price, tax_free: str, pension: bool) -> di
     return out
 
 
+def move_pricer(result: dict, profile: dict, tax_law: dict, year: int, today: datetime.date):
+    """Prices a list of moves together from this return or saved projection. A move is `changes`, `state_follows` and `is_deduction`."""
+    def price(changes: dict) -> ScenarioReport:
+        return build_report(result, profile, tax_law, year, "year-end", changes, None, today)
+    tax_free, pension = no_state_income_tax(profile, year), _ny_pension(result)
+    return lambda moves: _price_moves(moves, price, tax_free, pension)
+
+
 def _page_notes(start: ScenarioReport, moves: "list[dict]", has_plan: bool, year: int, has_deferral: bool = False) -> "list[str]":
     """What this start or this list of moves can make wrong, beside the engine's own notes."""
     notes = ["- The alternative minimum tax, Medicare premiums, the earned income credit, the credit for savers (Form 8880) and other "
@@ -1912,16 +1920,13 @@ def build_year_end(result: dict, profile: dict, tax_law: dict, year: int, moves:
     if len(set(names)) < len(names):
         raise ScenarioError("Two moves have the same name, or one is listed twice.")
 
-    def price(changes: dict) -> ScenarioReport:
-        return build_report(result, profile, tax_law, year, "year-end", changes, None, today)
-    start = price({})
-    tax_free = no_state_income_tax(profile, year)
-    pension = _ny_pension(result)
+    start = build_report(result, profile, tax_law, year, "year-end", {}, None, today)
+    price = move_pricer(result, profile, tax_law, year, today)
     rows = []
     for move in read:
-        priced = _price_moves([move], price, tax_free, pension)
+        priced = price([move])
         rows.append(move | priced | {"ready": priced["total"] is not None and not move["missing"]})
-    together = _price_moves(read, price, tax_free, pension)
+    together = price(read)
     cash = [move["cash"] for move in read]
     together["cash"] = None if None in cash else round(sum(cash), 2)
     rows.sort(key=lambda row: (row["total"] is None, row["total"] or 0))
