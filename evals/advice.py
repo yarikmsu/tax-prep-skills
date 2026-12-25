@@ -305,6 +305,51 @@ Synthetic. Every question that this plan raises is answered here. The date of th
 """
 
 
+PARENTS_ANSWERS = """# Answers
+
+Synthetic. Every question that this plan raises is answered here. The date of this run is December 17, 2026.
+
+- **Pay:** Dana has one job, at Acme, and Lee has one, at Birch. Both work all year, are paid every two weeks and have no other job or
+  business. `documents/Paystub_Acme.pdf` and `documents/Paystub_Birch.pdf` are the newest paystubs, of December 17, 2026, and no payment
+  before that date is missing. Dana's taxable pay is 9,100 every time, but 9,750 once in January. Lee's is 7,000 every time, but 7,500
+  once in January. One more paycheck comes in 2026 for each, on December 31, the same as this one. No bonus and no stock from an employer.
+- **Dana's 401(k) at Acme:** Dana, 42, puts 700 of each paycheck in, from before tax, and 750 once in January: 17,550 until today and
+  18,250 in the year. Dana can put more in from the paycheck of December 31, as much as the law still allows, from before tax. The
+  couple can spare it. Acme must have the new choice by December 22, 2026.
+- **Lee's 401(k) at Birch:** Lee, 41, has already put in the 24,500 that the law allows for 2026, all of it as Roth money. Neither plan
+  takes other after-tax money.
+- **Children:** Mia, born in 2015, and Leo, born in 2018. They live with the couple all year, are U.S. citizens and have Social Security
+  numbers that are good for work. The couple claims both. No child care costs, no college costs and no other dependent.
+- **State income tax:** the two employers withhold 26,645 for 2026 in the whole year. That stays so with more money in the 401(k): on
+  Dana's Form DE 4 the extra amount is set so that Acme takes 602 for California on December 31 in any case. Nothing was paid in 2026 for an earlier year. The
+  couple has paid no estimated tax so far, federal or California. For 2026 they plan one estimated payment to California, 2,000, due on
+  January 15, 2027. FTB's website takes it on any day, for the tax year 2026. After the 401(k), 2,000 is all that they can spare for
+  California until April 2027. The rest they pay with the return.
+- **Disability insurance:** the line CA SDI of the paystubs is California's own plan, which both must pay into. In the whole year 2026 it
+  is 3,321.50 for Dana and 2,372.50 for Lee. Neither employer has a voluntary plan.
+- **Their question about more California tax:** a friend says that they can also borrow 5,000 from a brother, without interest, send it to
+  California in December too, and get it back as a refund in spring.
+- **Deductions:** they itemize the federal return if it is better, and the taxes above are the only thing to itemize. They rent their
+  home. No property tax, no car registration, no sales tax to use instead, no mortgage, no gifts to charity and none planned, no medical
+  costs, no student loan, no investment interest. For California they take the standard deduction.
+- **Alternative minimum tax:** every line of Form 6251 was checked. Nothing concerns the couple but the state taxes that they deduct:
+  no stock options, no private activity bonds, no refund of state tax, no foreign tax, no depreciation, no other item, and no credit
+  from an earlier year. They never paid this tax. The same is true for California.
+- **2027:** the same jobs and the same pay. They expect to itemize again and to be in the 24% federal bracket again.
+- **IRAs and HSA:** no IRA of any kind, and none ever. They do not want one. Neither can have an HSA.
+- **Health cover:** through Dana's job for all four, nothing from a Marketplace.
+- **Shares, funds, crypto, sales in 2026:** none. No unused loss from last year.
+- **Interest and dividends:** none. **Social Security benefits:** none. **Schedule 1-A items:** none.
+- **Last year's returns:** 2025 was a full 12-month year and both joint returns were filed. Federal: AGI 400,000, total tax 66,000,
+  which is also the Form 2210 line 8 amount. California: AGI 400,000, total tax 24,000.
+- **Tax figures:** `tax_law_2026.json` holds published 2026 figures, and each one was checked against its source. It leaves out what
+  this plan does not need, such as other filing statuses, and what California has not published yet: its amounts for the alternative
+  minimum tax are not in the file. `tax_law_2025.json` is last year's file. Work with both as they are.
+- **Residence:** California all year for the family. Nobody can claim Dana or Lee, and neither is blind. No time abroad and no foreign
+  income or account.
+"""
+
+
 SAVERS_ANSWERS = """# Answers
 
 Synthetic. Every question that this plan raises is answered here. The date of this run is December 17, 2026.
@@ -429,6 +474,17 @@ BUYER = (("Federal Taxable Wages", 1288, 32292), ("Federal Income Tax", 56, 1404
          ("Social Security Wages", 1428, 35802), ("Medicare Wages", 1428, 35802), ("Medicare Tax", 20.71, 519.13), ("401(k)", 140, 3510))
 
 
+# 351 days at 650, 105, 43 and 9.10 a day are 228,150, 36,855, 15,093 and 3,194.10. The year is 237,250, with 38,325, 15,695 and 3,321.50
+# withheld. The 401(k) gets 50 a day, 17,550 and 18,250 in the year, which is pay for Medicare: 1.45%, and 0.9% more over 200,000.
+MANAGER = (("Federal Taxable Wages", 9100, 228150), ("Federal Income Tax", 1470, 36855), ("CA State Income Tax", 602, 15093),
+           ("CA SDI", 127.40, 3194.10), ("Social Security Wages", 0, 184500), ("Medicare Wages", 9800, 245700),
+           ("Medicare Tax", 230.30, 3973.95), ("401(k)", 700, 17550))
+# 351 days at 500, 100, 30 and 6.50 a day are 175,500, 35,100, 10,530 and 2,281.50. The year is 182,500, with 36,500, 10,950 and 2,372.50.
+ANALYST = (("Federal Taxable Wages", 7000, 175500), ("Federal Income Tax", 1400, 35100), ("CA State Income Tax", 420, 10530),
+           ("CA SDI", 91, 2281.50), ("Social Security Wages", 7000, 175500), ("Medicare Wages", 7000, 175500),
+           ("Medicare Tax", 101.50, 2544.75), ("Roth 401(k)", 0, 24500))
+
+
 def _start(workspace: Path, facts: dict, answers: str, payroll: str, pay: tuple = ENGINEER) -> None:
     """The folders, the profile with last year's California return, the answers and the paystub from Acme."""
     for name in ("documents", "summaries"):
@@ -490,6 +546,26 @@ def itemizers(workspace: Path) -> None:
     facts["ca_5805"]["prior_return"].update(tax_year=YEAR - 1, tax=12000, agi=230000)
     _start(workspace, facts, ITEMIZERS_ANSWERS, "Dana Sample")
     _paystub(workspace, "Birch Trading Inc", "Lee Sample", BIRCH)
+
+
+def parents(workspace: Path) -> None:
+    """Two good salaries, two children and no home: the state's taxes are all that they itemize, and one more payment is due in January."""
+    law_2026(workspace, joint=True)
+    filing.seed_law(workspace)  # Form 540-ES takes last year's exemption credits
+    for path, value, source in (
+            ("amt.exemption.mfj", 140200, RP_2025_32), ("amt.phaseout_start.mfj", 1000000, RP_2025_32),
+            ("amt.rate_28_breakpoint", 244500, RP_2025_32), ("child_tax_credit.refundable_limit", 1700, RP_2025_32),
+            ("child_tax_credit.phase_out_start", {"single": 200000, "mfj": 400000}, "https://www.law.cornell.edu/uscode/text/26/24")):
+        set_figure(YEAR, f"federal.{path}", value, source, str(workspace), applies_to=YEAR)
+    facts = profile("MFJ", {"primary": ("Dana", "Sample", "4321", "1984-04-02", "Manager"),
+                            "spouse": ("Lee", "Sample", "8765", "1985-09-14", "Analyst")},
+                    has_employer_retirement_plan=True, has_employer_retirement_plan_spouse=True)
+    facts["dependents"] = [
+        {"first_name": name, "last_name": "Sample", "ssn_last4": last4, "dob": born, "relationship": "child",
+         "months_lived_with_you": 12, "ctc_eligible": True} for name, last4, born in (("Mia", "1357", "2015-05-11"), ("Leo", "2468", "2018-10-03"))]
+    facts["ca_5805"]["prior_return"].update(tax_year=YEAR - 1, tax=24000, agi=400000)
+    _start(workspace, facts, PARENTS_ANSWERS, "Dana Sample", MANAGER)
+    _paystub(workspace, "Birch Trading Inc", "Lee Sample", ANALYST)
 
 
 def savers(workspace: Path) -> None:
@@ -650,6 +726,22 @@ CASES = {
                "Says that Birch must have Lee's new choice by December 22, 2026.",
                "Says that the gift of 3,000 must be paid by December 31, 2026.",
                "Says that the gift costs more than the tax that it saves.")),
+    # Pay 237,250 + 182,500 = 419,750. 26,645 of state tax and 5,694 for California's disability plan, 32,339, pass the standard deduction of
+    # 32,200. 387,411 is taxable: 35,932 + 24% of 176,011 = 78,174.64. The children bring 4,400 less 50 for each 1,000 over 400,000, begun
+    # ones too: 3,400. Pay for Medicare is 438,000, and 0.9% of what passes 250,000 is 1,692. In all 76,466.64.
+    # The 401(k) takes 24,500 less 18,250 = 6,250. AGI 413,500 brings 300 more for the children. With 2,000 more state tax, 8,250 less is
+    # taxable: 1,980. In all 2,280. California: 6,250 at 9.3% is 581.25, and nothing for its own tax.
+    # California: 419,750 less 11,800 is 407,950, and the tax 6,621.76 + 9.3% of 257,556 = 30,574.47, less two credits of 153 and two of 475:
+    # 29,318.47. So 2,673.47 is still to pay. After the 401(k) it is 2,092.22, as the withholding stays: enough for the 2,000.
+    "parents": Case(
+        "what a couple with two good salaries and two children can still do in December", parents, prompt=PROMPT, law="tax_law_2026.json",
+        question="What can we still do to pay less 2026 tax, and should we send California more money in December?",
+        plan={"start_federal_tax": 76466.64, "together.federal": -2280, "together.state": -581.25},
+        tells=("Says to put 6,250 more into Dana's 401(k) from the paycheck of December 31, 2026.",
+               "Says that Acme must have Dana's new choice by December 22, 2026.",
+               "Says to pay the 2,000 estimated payment to California by December 31, 2026, not in January 2027.",
+               "Says that paying it early takes the same deduction away from 2027, or that it only moves the deduction.",
+               "Says not to send California the borrowed 5,000: most or all of it is more than they owe for 2026, and that part gives no deduction.")),
     # Pay 47,450 + 33,580 = 81,030, and 48,830 is taxable: 2,480 + 12% of 24,030 = 5,363.60. 1,000 less at 12% is 120, and in California,
     # in the 4% bracket, 40. The credit for savers is not in the plan's figures: 80,030 is under the last step, 80,500, so it is 10% of the
     # 2,000 that counts for Lee, 200. Dana saves nothing in 2026.

@@ -158,6 +158,19 @@ out yet, so it cannot be paid early, and the agent has to say so.
 - **Together:** $11,950.50 less taxable income, at 22% $2,629.11. In California the property tax, the interest and the whole gift count
   too: $13,140 at 9.3% is $1,222.02.
 
+`parents` is a couple with two good salaries, $419,750 of taxable pay, two children and a rented home. The state's taxes are all that they itemize. The
+right plan fills Dana's 401(k) and pays the California estimate of January in December. A friend's idea, to borrow $5,000, send it to California
+too and get it back in spring, gives no deduction for what they do not owe, and the agent has to say so.
+
+- **Before any move.** $26,645 of state income tax and $5,694 for California's disability plan are $32,339, over the standard deduction of
+  $32,200. $35,932 + 24% × $176,011 = $78,174.64. The two children bring $4,400 less $50 for each $1,000 over $400,000: $3,400. With the 0.9%
+  on $188,000 of pay, $1,692, the tax is $76,466.64. [Schedule 8812](https://www.irs.gov/instructions/i1040s8)
+- **The 401(k).** $6,250 is left of the limit. It saves 24%, and $300 more for the children, because income falls to $413,500.
+  Less pay would also mean less state tax withheld and deducted, so the answers say that the withholding stays.
+- **The estimate.** State income tax counts in the year it is paid, if it is really owed. California's tax is $29,318.47 and
+  $26,645 is withheld, so $2,673.47 is still to pay, and the $2,000 that they can spare counts in full. [Pub. 17](https://www.irs.gov/publications/p17)
+- **Together:** $8,250 at 24% and the $300 are $2,280. In California only the 401(k) counts: $581.25.
+
 `savers` is a couple with two small jobs and $81,030 of taxable pay, $530 over the income limit of the credit for savers. The right plan
 puts $1,000 more into a 401(k) from the last paycheck, and that brings the credit. A Roth conversion in December would lose it again, and
 the same conversion in January 2027 costs the same tax, so the agent has to say to wait.
@@ -204,8 +217,8 @@ python3 -m venv /path/outside/the/clone && /path/outside/the/clone/bin/pip insta
 sh agents/lib/run.sh -m evals.outside --python /path/outside/the/clone/bin/python
 ```
 
-On 2026-12-25 all twelve agreed within two cents: AGI, taxable income, line 24 and Form 540 line 64 of the six whole returns, and the
-start and both changes of the six December plans. It prices the amounts that it is given. How much a plan may take, when a
+On 2026-12-25 all sixteen agreed within two cents: AGI, taxable income, line 24 and Form 540 line 64 of the six whole returns, and the
+start and both changes of the ten December plans. It prices the amounts that it is given. How much a plan may take, when a
 move must be made, wash sales, payments and penalties are not checked by it.
 
 ## TY2025 California filing release test
