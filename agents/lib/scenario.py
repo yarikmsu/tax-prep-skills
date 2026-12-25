@@ -944,12 +944,13 @@ def _net_by_term(result: dict, inputs: dict, deltas: dict) -> "tuple[dict, dict,
         return inputs, deltas, 0.0
     recorded = result.get("schedule_d")
     sched: dict = recorded if isinstance(recorded, dict) else {}
-    if not ("part_i_short_term" in sched or "part_ii_long_term" in sched) and inputs["capital_gains"]:
-        raise ScenarioError("The return gives one capital gain or loss, not its short-term and long-term parts, so a "
-                            "`short_term_gain` change cannot be netted. Run /tax-compute with Schedule D by term.")
-    short, long = (_num(_get(sched, line, default=0), name) for line, name in (
-        ("part_i_short_term.line_7_net_short_term", "short_term_gain"),
-        ("part_ii_long_term.line_15_net_long_term", "capital_gains")))
+    nets = [_get(sched, line, default=None) for line in (
+        "part_i_short_term.line_7_net_short_term", "part_ii_long_term.line_15_net_long_term")]
+    # Neither term is a year with no sale, unless a total is on record: one of 0 can hide two terms.
+    if None in nets and (nets != [None, None] or inputs["capital_gains"] or sched.get("line_16_combined") is not None):
+        raise ScenarioError("Schedule D does not give both the short-term and long-term result (lines 7 and 15), so a "
+                            "`short_term_gain` change cannot be netted. Run /tax-compute with both lines, 0 if none.")
+    short, long = (_num(net or 0, name) for net, name in zip(nets, ("short_term_gain", "capital_gains"), strict=True))
     before, before_short = _net_capital_gains(short, long)
     after, after_short = _net_capital_gains(short + deltas["short_term_gain"], long + deltas.get("capital_gains", 0.0))
     moved = round(after_short - before_short, 2)

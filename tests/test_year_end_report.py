@@ -121,10 +121,21 @@ def test_a_short_term_sale_is_not_stacked_and_needs_the_split_by_term():
     for first, second in ((sale, pay), (pay, sale)):
         with pytest.raises(scenario.ScenarioError, match="short_term_gain.*one run"):
             build(second, scenario._report_to_dict(build(first)))
-    combined = copy.deepcopy(START)
-    combined["schedule_d"] = {"line_16_combined": 12000}
-    with pytest.raises(scenario.ScenarioError, match="short-term and long-term"):
-        build(sale, start=combined)
+    short, long = ({part: {line: amount}} for part, line, amount in (
+        ("part_i_short_term", "line_7_net_short_term", 12000), ("part_ii_long_term", "line_15_net_long_term", 0)))
+    for recorded in ({}, {"line_16_combined": 12000}, {"line_16_combined": 0}, short, long,
+                     {**short, "part_ii_long_term": {"line_15_net_long_term": None}}):
+        start = copy.deepcopy(START)
+        start["schedule_d"] = recorded
+        start["form_1040"]["line_7_capital_gain"] = 12000
+        with pytest.raises(scenario.ScenarioError, match="short-term and long-term"):
+            build(sale, start=start)
+    # No sale at all in the year is a split that is known: nothing and nothing.
+    empty = _gains(0, 0)
+    expected = build(sale, start=empty).diff.delta_total_tax
+    for recorded in ({}, {"part_i_short_term": {"line_7_net_short_term": None}, "line_16_combined": None}):
+        empty["schedule_d"] = recorded
+        assert build(sale, start=empty).diff.delta_total_tax == expected < 0
 
 
 def test_the_page_says_that_the_moves_change_each_other():
