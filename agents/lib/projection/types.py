@@ -570,6 +570,7 @@ class ProjectionReport:
     # gifts qualify; set wherever it was taken. See `_charitable_gifts_note`.
     charitable_gifts_note: "str | None" = None
     adjustments_note: "str | None" = None  # the unanswered ones of `OWN_ADJUSTMENTS`
+    left_out_notes: "list[str]" = field(default_factory=list)  # answered or known, and in no figure here: `_left_out_notes`
 
 
 def _money(v) -> str:

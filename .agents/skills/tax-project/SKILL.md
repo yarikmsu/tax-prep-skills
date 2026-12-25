@@ -273,7 +273,7 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
 
    **`as_of_date` must be null, not empty, to mean "absent".** In an OPEN year every PRESENT value is validated and a malformed one is refused outright — the run produces no report at all, because substituting today's date would silently relabel the YTD figures beside it. A workspace created from an older template may carry `"as_of_date": ""` (or `0`), which used to fall through to today's date and now blocks: edit it to `null`, to the MM-DD the YTD figures are current to, or pass `--as-of MM-DD` for this run.
 
-   **Read these 25 things out of the payload before you summarize anything.** The
+   **Read these 26 things out of the payload before you summarize anything.** The
    markdown in the next step carries them in prose, but the audit line below is written
    from HERE, and `safe_harbor.covered` alone is not the verdict:
 
@@ -392,6 +392,8 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
      payment recommended here read LOW. Surface each verbatim beside the figure it
      qualifies, and ask how the spouse files before presenting a balance as the amount
      to pay.
+   - **`left_out_notes`** — a list: Social Security benefits (the tax is too low) or a child credit
+     refund (the balance is too high) that no figure here holds. Surface each verbatim.
    - **`medicare_withholding_note`** — non-null means a job may pay over $200,000 and the
      0.9% its employer withholds is not counted, so the balance and payments can read too
      high. Ask for `forecast_overrides.medicare_wages_over_200k` and run again.

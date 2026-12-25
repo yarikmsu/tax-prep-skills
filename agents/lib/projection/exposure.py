@@ -471,7 +471,7 @@ def _tax_notes(report: ProjectionReport) -> "list[str]":
     return [note for note in (
         report.federal.amt_note or AMT_HELD, SCHEDULE_1A_UNFETCHED_NOTE if report.federal.schedule_1a_unfetched else None,
         report.mfs_deduction_note, report.itemized_deduction_note, report.charitable_gifts_note, report.business_owner_note,
-        report.adjustments_note) if note]
+        report.adjustments_note, *report.left_out_notes) if note]
 
 
 def _business_sections(proj, fed, year: int, profit: float) -> dict:
