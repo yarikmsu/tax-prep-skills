@@ -182,6 +182,20 @@ def test_import_publishes_evidence_and_preserves_forecast_overrides(tmp_path, pd
         assert (tmp_path / "summaries").stat().st_mode & 0o777 == 0o700
 
 
+@pytest.mark.parametrize("folder, options", [("return", []), ("return", ["--workspace", "."]), (".", ["--workspace", "return"])])
+def test_the_workspace_can_be_the_current_folder_or_a_relative_path(tmp_path, monkeypatch, folder, options):
+    """With no option and no TAX_WORKSPACE a command reads the folder that it runs in, and every import from there was refused."""
+    workspace = tmp_path / "return"
+    workspace.mkdir()
+    manifest = make_workspace(workspace)
+    write_secure(workspace / "documents/manifest.json", json.dumps(manifest))
+    monkeypatch.delenv("TAX_WORKSPACE", raising=False)
+    monkeypatch.chdir(tmp_path / folder)
+    assert _main([*options, "--manifest", "documents/manifest.json"]) == 0
+    [job] = json.loads((workspace / "summaries/paystub_import.json").read_text(encoding="utf-8"))["jobs"]
+    assert "documents/stub.csv" in json.dumps(job), "the source keeps its name inside the workspace"
+
+
 def test_new_paystub_figures_ask_again_how_much_of_the_bonus_they_hold(tmp_path, capsys):
     """The answer is about the old figures. Kept, it counted a bonus paid since then twice."""
     manifest = make_workspace(tmp_path)
