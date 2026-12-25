@@ -3978,7 +3978,8 @@ def _projected_ca_tax(taxable: float, federal_agi: float, filing_status: "str | 
         # The words `build_report` reads to leave out California alone.
         raise ValueError(f"Refresh California figures with /tax-setup: {exc}") from None
     note = None
-    if unanswered or lines["exemption_source"] is None:
+    lines["exemption_left_out"] = bool(unanswered) or lines["exemption_source"] is None
+    if lines["exemption_left_out"]:
         note = ("California's exemption credits are left out, so its tax here reads high. To count them, "
                 + (f"complete the profile: {unanswered}." if unanswered else
                    "fetch last year's Form 540 exemption credits into last year's tax-law file: Form 540-ES "
@@ -4213,13 +4214,13 @@ def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
         except ValueError as exc:
             raise ProjectionError(str(exc)) from None
     state_ti = max(0.0, state_agi - state_deduction)
-    credit, credit_note, amt, amt_note = 0.0, None, None, None
+    credit, credit_note, credit_left_out, amt, amt_note = 0.0, None, False, None, None
     if code == "CA":
         from agents.lib.projection.exposure import projected_ca_amt
         lines, credit_note = _projected_ca_tax(
             state_ti, federal_agi, filing_status, dict(state_cfg, code=code), profile,
             _last_ca_law(prior_tax_law, _cache_year(tax_law, None)))
-        credit = lines["line_32"]
+        credit, credit_left_out = lines["line_32"], lines["exemption_left_out"]
         amt, amt_note = projected_ca_amt(
             proj.amt_projection, state_cfg, state_agi - state_deduction, lines["line_31"],
             status_key, state_deduction, state_itemized, profile)
@@ -4235,6 +4236,7 @@ def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
         estimates_paid=round(proj.estimated_state_paid, 2), balance=balance,
         agi=round(state_agi, 2), deduction=round(state_deduction, 2),
         itemized=state_itemized, exemption_credit=credit, exemption_note=credit_note,
+        exemption_left_out=credit_left_out,
         amt=amt, amt_note=amt_note,
     )
 

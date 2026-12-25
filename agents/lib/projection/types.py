@@ -167,6 +167,7 @@ class StateProjection:
     use_tax: float = 0.0
     exemption_credit: float = 0.0          # Form 540 line 32, already off `tax`
     exemption_note: "str | None" = None    # where that credit comes from, or why it is left out
+    exemption_left_out: bool = False       # no credit could be counted, unlike one that income took to 0
     amt: "float | None" = None             # Form 540 line 61, already in `tax`; None is unmodeled, never zero
     amt_note: "str | None" = None
 

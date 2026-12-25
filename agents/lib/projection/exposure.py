@@ -429,7 +429,7 @@ def _california_start(report: ProjectionReport, prior_tax_law: "dict | None") ->
     if state.itemized:
         notes.append("California itemized deductions are held as entered. Over California's income limit they shrink as "
                      "income grows, so the cost of more income can read too low.")
-    if not state.exemption_credit:
+    if state.exemption_left_out:
         notes.append("No exemption credit is in California's tax here, so a credit that more income takes away is not in the "
                      "cost of a plan.")
     return {"code": "CA", "tax": state.tax, "inputs": vars(report.proj), "notes": notes,
@@ -440,14 +440,14 @@ def _california_start(report: ProjectionReport, prior_tax_law: "dict | None") ->
 
 def price_california(result: dict, profile: "dict | None", tax_law: dict, agi_changes: "list[float]") -> "list[float]":
     """California's tax after each change of federal AGI, from the projection's own calculation."""
-    from agents.lib.projection import project_state_tax
+    from agents.lib.projection import _normalize_state_code, project_state_tax
     start = result["projected_state"]
     proj = ProjectedInputs(**start["inputs"])
     surtax = (tax_law.get("state") or {}).get("mental_health_surcharge") or {}
     if None in (surtax.get("rate"), surtax.get("threshold")):
         raise ProjectionError("the tax-law file does not have the mental health tax on high income. Run /tax-setup")
     address = (profile or {}).get("address")
-    resident = address.get("state") if isinstance(address, dict) else None
+    resident = _normalize_state_code(address.get("state") if isinstance(address, dict) else None)
     changed = "the profile or the tax-law file has changed since it was saved"
 
     def priced(change: float) -> StateProjection:

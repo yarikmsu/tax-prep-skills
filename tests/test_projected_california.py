@@ -8,7 +8,7 @@ from dataclasses import replace
 import pytest
 
 from agents.lib import projection as P, roth_ladder, scenario
-from agents.lib.projection.exposure import projected_result, save_baseline
+from agents.lib.projection.exposure import price_california, projected_result, save_baseline
 from tests.test_ca_one_calculator import FAMILY, _exemptions, _last_year
 from tests.test_projected_baseline import ANSWERS, DAY, _salt_law
 from tests.test_projection import _build_report
@@ -189,8 +189,16 @@ def test_a_plan_says_when_a_lost_credit_is_not_in_its_cost():
     said = "a credit that more income takes away is not in the cost"
     without = _ladder(projected_result(_report(law, last=None), FAMILY, None), law).state_effect
     assert without["modeled"] and any(said in note for note in without["limitations"])
+    unclear = {**FAMILY, "flags": {**FAMILY["flags"], "ca_has_blind_exemption": not FAMILY["flags"]["ca_has_blind_exemption"]}}
+    unanswered = _ladder(projected_result(_report(law, profile=unclear), unclear, LAST), law, unclear).state_effect
+    assert unanswered["modeled"] and any(said in note for note in unanswered["limitations"])
     with_credit = _ladder(projected_result(_report(law), FAMILY, LAST), law).state_effect
     assert not any(said in note for note in with_credit["limitations"])
+    # Over the income limit the credit is counted, and it is 0: nothing is left to lose.
+    report = _report(law, wages=970000)
+    assert report.state.exemption_credit == 0
+    gone = _ladder(projected_result(report, FAMILY, LAST), law).state_effect
+    assert gone["modeled"] and not any(said in note for note in gone["limitations"])
 
 
 def test_california_is_not_priced_after_the_address_changes():
@@ -198,6 +206,14 @@ def test_california_is_not_priced_after_the_address_changes():
     result = projected_result(_report(law), FAMILY, LAST)
     effect = _ladder(result, law, {**FAMILY, "address": {"state": "NV"}}).state_effect
     assert effect["modeled"] is False and "has changed since it was saved" in effect["limitations"][0]
+
+
+@pytest.mark.parametrize("state", ["ca", "California", None])
+def test_a_state_that_is_not_a_code_does_not_read_as_a_move(state):
+    law = _law()
+    result = projected_result(_report(law), FAMILY, LAST)
+    assert price_california(result, {**FAMILY, "address": {"state": state}}, law, [5000]) == price_california(
+        result, FAMILY, law, [5000])
 
 
 def test_a_californian_without_a_saved_start_is_told_to_save_again():
