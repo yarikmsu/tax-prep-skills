@@ -145,7 +145,7 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    leaves one unanswered: `forecast_overrides.itemized_deductions`, the itemized
    deductions the taxpayer expects (the Schedule A total, after its caps), or 0 to take
    the standard deduction; `forecast_overrides.state_itemized_deductions`, the state's
-   (California's Schedule CA total), or 0 for the state's standard deduction; and, from
+   (California's Schedule CA total), or 0 for the state's standard deduction, with `state_itemized_cut_included`: true if California's cut at high income is already off it, else false; and, from
    TY2026, `forecast_overrides.charitable_cash_gifts`, the cash the taxpayer expects to
    give to charity this year, not to a donor-advised fund or a supporting organization,
    or 0 for none. A gift that `/tax-scenario` should price as a year-end move stays out of it, and out of `schedule_a_inputs.charitable_cash`. An itemizer is asked for the gifts too: they can make the standard
@@ -174,7 +174,7 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    defaults, and the defaults step 2 offers for the deductions, never over an answer the
    taxpayer gave: federal, `form_1040.line_12_standard_deduction` when
    `schedule_a.use_itemized` is true and line 13c is zero, else 0; state, for California
-   only, `schedule_ca_itemized.itemized_total` when that section itemized, else 0. No
+   only, `schedule_ca_itemized`'s `itemized_total` plus `phaseout_reduction` (with `state_itemized_cut_included` false) when that section itemized, else 0. No
    other state's archive records a state itemized total, so there the state figure has no
    default and is asked. The gifts default to
    `form_1040.line_13c_charitable_non_itemizer` where that is nonzero, the capped
@@ -392,8 +392,8 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
      payment recommended here read LOW. Surface each verbatim beside the figure it
      qualifies, and ask how the spouse files before presenting a balance as the amount
      to pay.
-   - **`left_out_notes`** — a list: Social Security benefits or a child credit refund that this
-     projection does not count. Each says which way the figures can be wrong. Surface each verbatim.
+   - **`left_out_notes`** — a list: Social Security benefits, a child credit refund or California's
+     cut of itemized deductions that this projection does not count. Each says which way the figures can be wrong. Surface each verbatim.
    - **`medicare_withholding_note`** — non-null means a job may pay over $200,000 and the
      0.9% its employer withholds is not counted, so the balance and payments can read too
      high. Ask for `forecast_overrides.medicare_wages_over_200k` and run again.

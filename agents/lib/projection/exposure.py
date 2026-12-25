@@ -426,7 +426,7 @@ def _california_start(report: ProjectionReport, prior_tax_law: "dict | None") ->
     last = _last_ca_law(prior_tax_law, report.year)
     notes = [note for note in (state.exemption_note, state.amt_note, report.state_mfs_deduction_note,
                                report.nonresident_income_warning) if note]
-    if state.itemized:
+    if state.itemized and not state.itemized_cut:
         notes.append("California itemized deductions are held as entered. Over California's income limit they shrink as "
                      "income grows, so the cost of more income can read too low.")
     if state.exemption_left_out:
@@ -435,7 +435,7 @@ def _california_start(report: ProjectionReport, prior_tax_law: "dict | None") ->
     return {"code": "CA", "tax": state.tax, "inputs": vars(report.proj), "notes": notes,
             "last_year_law": {"tax_year": report.year - 1, "state": {
                 key: last[key] for key in ("code", "type", "personal_exemption", "dependent_exemption",
-                                           "exemption_phaseout") if key in last}} if last else None}
+                                           "exemption_phaseout", "itemized_phaseout") if key in last}} if last else None}
 
 
 def price_california(result: dict, profile: "dict | None", tax_law: dict, agi_changes: "list[float]") -> "list[float]":
@@ -450,15 +450,26 @@ def price_california(result: dict, profile: "dict | None", tax_law: dict, agi_ch
     resident = _normalize_state_code(address.get("state") if isinstance(address, dict) else None)
     changed = "the profile or the tax-law file has changed since it was saved"
 
-    def priced(change: float) -> StateProjection:
+    def priced(change: float, worksheet: "dict | None" = proj.amt_projection) -> StateProjection:
         state = project_state_tax(
-            replace(proj, other_income=round(proj.other_income + change, 2)), None, tax_law, result["meta"]["filing_status"],
+            replace(proj, other_income=round(proj.other_income + change, 2), amt_projection=worksheet), None, tax_law, result["meta"]["filing_status"],
             resident_state=resident or "CA", profile=profile, prior_tax_law=start["last_year_law"])
         if state is None:
             raise ProjectionError(changed)
         return state
 
-    now, after = priced(0.0), [priced(change) for change in agi_changes]
+    now = priced(0.0)
+
+    def moved(change: float) -> StateProjection:
+        """The state tax after a change. California's minimum tax adds the cut back, so a larger cut moves the reviewed answers by as much."""
+        state = priced(change)
+        if now.amt is None or not (now.itemized and state.itemized) or state.itemized_cut == now.itemized_cut:
+            return state
+        reviewed = {**(proj.amt_projection or {}), "california_deduction_at_review": state.deduction}
+        reviewed["california_adjustments"] = round(reviewed["california_adjustments"] - (state.itemized_cut - now.itemized_cut), 2)
+        return priced(change, reviewed)
+
+    after = [moved(change) for change in agi_changes]
     if now.tax != start["tax"]:
         raise ProjectionError(changed)
     if any((state.amt is None) != (now.amt is None) for state in after):

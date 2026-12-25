@@ -7098,7 +7098,7 @@ def test_a_declared_itemized_total_is_flagged_as_held():
     medical floor move with the projected AGI: a total worked out at another
     income reads the tax high or low. Set wherever either side itemized."""
     ns = types.SimpleNamespace
-    std, item = ns(itemized=False), ns(itemized=True)
+    std, item = ns(itemized=False, itemized_cut=0), ns(itemized=True, itemized_cut=0)
     assert P._itemized_deduction_note(std, None) is None
     assert P._itemized_deduction_note(std, std) is None
     assert "SALT cap's phasedown" in P._itemized_deduction_note(item, None)

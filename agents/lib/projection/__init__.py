@@ -477,15 +477,17 @@ def _itemized_deduction_note(federal, state) -> "str | None":
     state_held = state is not None and state.itemized and not getattr(state, "form_modeled", False)
     if not (federal_held or state_held):
         return None
+    cut = state.itemized_cut if state is not None else 0
+    made = f" California's cut at high income is made here: {_money(cut)} is off the state total you entered." if cut else ""
     if getattr(federal, "schedule_a_repriced", False) and not federal_held:
         return ("The state itemized total is held as entered; its state-specific "
                 "limits are not re-worked at projected income. Federal Schedule A "
-                "is re-priced from its forecast inputs.")
+                "is re-priced from its forecast inputs." + made)
     return ("This projection prices the itemized deductions you declared as "
             "entered. Parts of them move with income, the SALT cap's phasedown "
             "and the medical-expense floor among them, and are not re-worked "
             "at the projected AGI: a total worked out at a different income "
-            "makes the tax and the payments here read high or low.")
+            "makes the tax and the payments here read high or low." + made)
 
 
 
@@ -509,6 +511,63 @@ def _left_out_notes(federal, overrides: dict, counted_benefits: bool = False) ->
                      "17, part of that can come back as a refund (Schedule 8812). It is not counted here, so the refund can be too low, "
                      "or the balance too high.")
     return notes
+
+
+def _california_limit(filing_status: "str | None", law: dict, last_year: dict) -> "tuple[float | None, bool]":
+    """The federal income over which California cuts itemized deductions (R&TC §17077), and whether it is last year's."""
+    status = _full_status_key(filing_status)
+    for block, old in ((law, False), (last_year, True)):
+        limits = block.get("itemized_phaseout")
+        amount = limits.get("single" if status == "mfs" else status) if isinstance(limits, dict) else None
+        if isinstance(amount, (int, float)) and not isinstance(amount, bool) and math.isfinite(amount) and amount > 0:
+            return float(amount), old
+    return None, False
+
+
+def _california_cut(federal_agi: float, itemized: float, limit: float, outside: "float | None" = None) -> float:
+    """`outside`: the medical costs and investment interest in the total, which the cut leaves alone."""
+    from agents.lib.tax_computations.state.ca import _CA_ITEMIZED_PHASEOUT_MAX, _CA_ITEMIZED_PHASEOUT_RATE
+    return round(min(_CA_ITEMIZED_PHASEOUT_RATE * max(0.0, federal_agi - limit), _CA_ITEMIZED_PHASEOUT_MAX * max(0.0, itemized - (outside or 0.0))), 2)
+
+
+def _california_cut_made_note(federal_agi: float, state, proj, limit: float, old: bool) -> "str | None":
+    """What can be wrong in the cut that `project_state_tax` made, also where the standard deduction won after it."""
+    total, outside = proj.state_itemized_deductions or 0.0, proj.state_itemized_outside_cut
+    cut = _california_cut(federal_agi, total, limit, outside)
+    if cut <= 0 or total <= state.deduction:
+        return None
+    doubts = []
+    if old:
+        doubts.append(f"It uses last year's income limit, {_money(limit)}, because this year's is not in the tax-law file. A higher limit makes it "
+                      "smaller.")
+    if outside is None and _california_cut(federal_agi, math.inf, limit) > cut:
+        doubts.append("It is the most that California can take, 80% of the total. Medical costs and investment interest are outside it: enter "
+                      "what the total holds of them in `forecast_overrides.state_itemized_outside_cut`, 0 for none.")
+    return " ".join([f"CALIFORNIA'S CUT OF ITEMIZED DEDUCTIONS is made here: {_money(cut)}, so the California tax, balance and 540-ES "
+                     "payments can be too high.", *doubts]) if doubts else None
+
+
+def _california_cut_note(federal, state, proj, filing_status: "str | None", law: dict, last_year: dict) -> "str | None":
+    """The warning where the declared total can be too large, because nobody said whether the cut is in it."""
+    if state is None or state.code != "CA" or proj.state_itemized_cut_included:
+        return None
+    limit, old = _california_limit(filing_status, law, last_year)
+    if limit is not None and proj.state_itemized_cut_included is False:
+        return _california_cut_made_note(federal.agi, state, proj, limit, old)
+    if not state.itemized:
+        return None
+    cut = _california_cut(federal.agi, state.deduction, limit or 0.0, proj.state_itemized_outside_cut)
+    if cut <= 0:
+        return None
+    ends = ("Unless the total you entered already has the cut, the California tax, balance and 540-ES payments here can be too low. "
+            "Answer `forecast_overrides.state_itemized_cut_included`: true if it has, false if not")
+    if limit is None:
+        return ("CALIFORNIA'S CUT OF ITEMIZED DEDUCTIONS WAS NOT CHECKED: over an income limit that FTB publishes each year, California "
+                f"takes back a part of them, never more than {_money(cut)} here. The federal income is {_money(federal.agi)}, and the limit is "
+                f"not in the tax-law file (`state.itemized_phaseout`): run /tax-setup. {ends}.")
+    whose = "last year's" if old else "the"
+    return (f"CALIFORNIA'S CUT OF ITEMIZED DEDUCTIONS: the federal income here is over {whose} limit of "
+            f"{_money(limit)}, so California takes back up to {_money(cut)} of them. {ends}, and the projection then makes the cut.")
 
 
 def _charitable_gifts_note(federal, declared: "float | None") -> "str | None":
@@ -959,6 +1018,14 @@ def _declared_answer(overrides: dict, key: str) -> "float | None":
     return None if raw is None else _nonneg_num(raw, f"forecast_overrides.{key}")
 
 
+def _yes_no(overrides: dict, key: str) -> "bool | None":
+    """An answer of true or false, or None when the question was not answered."""
+    raw = overrides.get(key)
+    if raw is not None and not isinstance(raw, bool):
+        raise ProjectionError(f"forecast_overrides.{key} must be true or false, or null when it is not answered")
+    return raw
+
+
 def _solo_401k_paid(overrides: dict) -> "dict[str, float] | None":
     """What is already paid into a solo 401(k), part by part, with the answers that its limits need. 0 is none, and None was
     not answered."""
@@ -1284,6 +1351,8 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
         itemized_deductions=_declared_answer(overrides, "itemized_deductions"),
         state_itemized_deductions=_declared_answer(
             overrides, "state_itemized_deductions"),
+        state_itemized_cut_included=_yes_no(overrides, "state_itemized_cut_included"),
+        state_itemized_outside_cut=_declared_answer(overrides, "state_itemized_outside_cut"),
         charitable_cash_gifts=_declared_answer(overrides, "charitable_cash_gifts"),
         schedule_a_inputs=overrides.get("schedule_a_inputs"),
         schedule_a_charitable_limits_confirmed=overrides.get(
@@ -2883,8 +2952,10 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
         business_owner_note=_business_owner_note(fs, federal, proj),
         adjustments_note=" ".join(filter(None, (_adjustments_note(proj, state), unused_loss_note(
             inputs.get("forecast_overrides") or {}, profile.get("prior_year") or {})))) or None,
-        left_out_notes=_left_out_notes(federal, inputs.get("forecast_overrides") or {}, counted_benefits=(
-            state_schedule is not None and bool((forecast or {}).get("taxable_social_security")))),
+        left_out_notes=[
+            *_left_out_notes(federal, inputs.get("forecast_overrides") or {}, counted_benefits=(
+                state_schedule is not None and bool((forecast or {}).get("taxable_social_security")))),
+            *filter(None, [_california_cut_note(federal, state, proj, fs, tax_law.get("state") or {}, _last_ca_law(prior_tax_law, year))])],
         medicare_withholding_note=_medicare_withholding_note(proj, tax_law),
         itemized_deduction_note=_itemized_deduction_note(federal, state),
         charitable_gifts_note=_charitable_gifts_note(
@@ -4451,6 +4522,13 @@ def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
                 tax_law["tax_year"])["state_agi"]
         except ValueError as exc:
             raise ProjectionError(str(exc)) from None
+    cut = 0.0
+    if code == "CA" and state_itemized and proj.state_itemized_cut_included is False:
+        limit, _ = _california_limit(filing_status, state_cfg, _last_ca_law(prior_tax_law, _cache_year(tax_law, None)))
+        if limit is not None:
+            cut = _california_cut(federal_agi, state_deduction, limit, proj.state_itemized_outside_cut)
+            state_itemized = state_deduction - cut > std
+            state_deduction = max(std, round(state_deduction - cut, 2))
     state_ti = max(0.0, state_agi - state_deduction)
     credit, credit_note, credit_left_out, amt, amt_note = 0.0, None, False, None, None
     if code == "CA":
@@ -4473,7 +4551,7 @@ def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
         tax=round(tax, 2), withholding=round(proj.state_withholding, 2),
         estimates_paid=round(proj.estimated_state_paid, 2), balance=balance,
         agi=round(state_agi, 2), deduction=round(state_deduction, 2),
-        itemized=state_itemized, exemption_credit=credit, exemption_note=credit_note,
+        itemized=state_itemized, itemized_cut=cut if state_itemized else 0.0, exemption_credit=credit, exemption_note=credit_note,
         exemption_left_out=credit_left_out,
         amt=amt, amt_note=amt_note,
     )
