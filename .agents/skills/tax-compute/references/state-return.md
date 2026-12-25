@@ -307,7 +307,7 @@ Read taxpayer's state from `taxpayer_profile.json`. Compute state return:
     line34; `ca_lump_sum_tax` supplies the remaining line34 tax. The builder
     excludes both distribution taxes, includes lines48/61/62 and only that
     interest, and uses withholding lines71+73. Review `prior_return` (preceding
-    `tax_year`, `filed`, `full_year`, PartII `tax`, CA `agi`, `withholding`,
+    `tax_year`, `filing_status`, `filed`, `full_year`, PartII `tax`, CA `agi`, `withholding`,
     `confirmed`), rather than copying aggregate total tax. If no return was filed,
     review the prior-year liability/floor separately from the current-year
     annual-payment prong. An unknown prior floor cannot mean a positive penalty. Unknown prior facts

@@ -3341,22 +3341,13 @@ def test_the_ca_notes_hand_over_the_floors_prior_year_half():
     assert "19136(c)(2)" in zero_note and "EITHER year" not in zero_note
 
 
-def test_the_degraded_ca_note_no_longer_offers_a_confirmation_route():
-    """Degraded now has exactly ONE cause, and the note must say that one.
-
-    While the $0 gate existed, "no usable prior-year CA baseline" had two
-    causes and the note named the second. With the gate gone a computed $0 is
-    used, so degraded means the baseline really is absent — and a note still
-    offering a confirmation flag would send a taxpayer to set a key nothing
-    reads.
-    """
+def test_the_degraded_ca_note_names_what_is_missing():
+    """Degraded means that neither the archive nor the profile holds last year's return, a computed $0 included."""
     csh = P.compute_ca_safe_harbor(20000.0, None, None, 200000.0, "MFJ",
                                    withholding=0.0, estimates_paid=0.0)
     assert csh.degraded
     note = "\n".join(P._ca_notes(csh))
-    assert "confirm" not in note.lower(), (
-        "the degraded CA note still asks for a confirmation; nothing reads one")
-    assert "archive/{year-1}/" in note and "template scaffold" in note, (
+    assert all(part in note for part in ("archive/{year-1}/", "template scaffold", "`ca_5805.prior_return`")), (
         "the degraded CA note must name what is actually missing")
 
 
@@ -6167,32 +6158,16 @@ class TestTheCaPriorYearFloorIsProvedByTheFigureAlreadyHeld:
         assert "**Degraded:**" not in notes
 
     def test_the_degraded_note_offers_only_a_remedy_that_exists(self):
-        """It advertised a manual CA baseline that nothing reads.
+        """It once asked for a figure that nothing read. A remedy that does nothing is worse than none.
 
-        The federal degraded line names `prior_year_form_2210_tax_base`, a real
-        `projection_inputs.json` key. The CA one told the user to "supply the
-        prior Form 540 total tax and CA AGI" — `_prior_ca_tax_agi` takes the
-        archive and nothing else, there is no such key, and supplying the
-        figures could not change a rerun. A remedy that does nothing is worse
-        than none: it reads as an answer and costs the user the lookup.
+        So the test takes the remedy that the note names, and the baseline is there.
         """
         notes = "\n".join(P._ca_notes(self._harbor(None)))
-        assert "supply the prior" not in notes
-        assert "/tax-archive" in notes
-        assert "no `projection_inputs.json` field" in notes, (
-            "the note must say the manual route does not exist, not merely "
-            "stop offering it — a reader who tried it deserves the reason")
-        assert "computed outside this toolkit cannot supply the prong" in notes
-
-        # The premise, pinned where it lives. The note's claim is not about
-        # wording — it is that the CA prong has exactly one source. Give
-        # `_prior_ca_tax_agi` an override parameter and the note starts lying
-        # in the other direction, with every assertion above still green.
-        params = list(inspect.signature(P._prior_ca_tax_agi).parameters)
-        assert params == ["prior"], (
-            f"_prior_ca_tax_agi now takes {params} — if a hand-entered CA "
-            "baseline has become an input, the degraded note above says it "
-            "has not and must be rewritten to name the field")
+        assert "supply the prior" not in notes and "projection_inputs.json" not in notes
+        assert all(fact in notes for fact in ("`ca_5805.prior_return`", "tax base", "CA AGI", "filed", "12 months", "confirmed"))
+        facts = {"tax_year": 2025, "tax": 8000, "agi": 120000, "withholding": 100, "filed": True, "full_year": True, "confirmed": True,
+                 "filing_status": "MFJ"}
+        assert P.ca_prior_year(None, {"ca_5805": {"prior_return": facts}}, 2026, "MFJ") == (8000, 120000, 100, True, True)
 
     def test_the_bound_the_prong_rests_on_is_a_property_of_the_template(self):
         """The suppression above is only sound while `ca_total_tax` is composed

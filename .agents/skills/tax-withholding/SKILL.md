@@ -55,7 +55,8 @@ Returns with neither section get the federal report plus a caveat naming both.
   and `fifteen_pct_limit` for the filing status) whenever the return has qualified
   dividends or a net long-term gain: the engine REFUSES to price that income at ordinary
   rates and names `/tax-setup` as the fix. A wages-only return runs without them.
-- Optional: `archive/{year-1}/` — supplies CA prior-return data. It does NOT supply
+- Optional: `archive/{year-1}/` — supplies CA prior-return data; without it they come from
+  the profile's `ca_5805.prior_return`, once every fact there is confirmed and the filing status is the same. It does NOT supply
   the federal prior-year AGI: that is paired explicitly via `prior_year_form_2210_agi`,
   from the same return the tax base was composed from.
   The federal 100%/110%-of-prior prong additionally requires
@@ -162,7 +163,7 @@ NC legal-holiday dates; the engine rolls weekends only conservatively.
    asking only the citizenship question bills a filer the ordinary prong already covers 90%
    of this year's tax.
    **California asks neither question.** A prior-year Form 540 total tax of exactly $0
-   read from `archive/{year-1}/` is used as-is: R&TC §19136(c)(2) is a California rule,
+   read from `archive/{year-1}/` or the profile is used as-is: R&TC §19136(c)(2) is a California rule,
    not a conformity modification of §6654(e)(2), and it carries no citizenship, no
    residency and no 12-month condition — either year's tax less credits under $500
    ($250 MFS) means no CA underpayment penalty. The report says so in its own note.
@@ -265,9 +266,10 @@ NC legal-holiday dates; the engine rolls weekends only conservatively.
      federal line-8 base, so the two disagree in both directions: an archive can be present
      with the federal prong still unresolved (the ordinary case), and an explicit
      `prior_year_form_2210_tax_base` can resolve it with no archive at all. Read it to
-     answer "is there a prior return to go back to?" — false means the CA prior-year prong
-     had no source either, and the remedy is `/tax-rollover` or the archive, not another
-     input. Do NOT read it as a claim that a prior-year CA harbor was computed: that is
+     answer "is there a prior return to go back to?" — false leaves one source for the
+     CA prior-year test, the confirmed `ca_5805.prior_return` of the profile, and
+     `ca.safe_harbor.prior_from_profile` is true when it was used. When both are missing,
+     the remedy is `/tax-rollover`, the archive or those facts. Do NOT read it as a claim that a prior-year CA harbor was computed: that is
      `ca.safe_harbor.prior_based`. Unlike the /tax-project field of the same name it drives
      no warning of its own here — this report annualizes no income, so there is no
      `recurring_from_prior` to have silently defaulted to $0.

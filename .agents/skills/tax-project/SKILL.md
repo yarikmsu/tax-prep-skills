@@ -32,7 +32,8 @@ normally reports the projected MAGI and "IRMAA not modeled", not a dollar figure
   dividends or a net long-term gain: the engine REFUSES to price that income at ordinary
   rates and names `/tax-setup` as the fix. A wages-only return runs without them.
 - Optional: `archive/{year-1}/` (from `/tax-archive`) — supplies recurring-income
-  defaults and CA prior-return data. It does NOT supply the federal prior-year AGI:
+  defaults and CA prior-return data; without it the CA data come from the profile's
+  `ca_5805.prior_return`, once every fact there is confirmed and the filing status is the same. It does NOT supply the federal prior-year AGI:
   that is paired explicitly via `prior_year_form_2210_agi`, from the same return the
   tax base was composed from. The federal 100%/110%-of-prior prong additionally requires
   `projection_inputs.json.prior_year_form_2210_tax_base`, completed under the covered
@@ -240,7 +241,7 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    a full 12-month return showing $0 is covered by the ordinary prong, and asking only
    the citizenship question bills them 90% of this year's tax.
    **California asks neither question.** A prior-year Form 540 total tax of exactly $0
-   read from `archive/{year-1}/` is used as-is: R&TC §19136(c)(2) is a California rule,
+   read from `archive/{year-1}/` or the profile is used as-is: R&TC §19136(c)(2) is a California rule,
    not a conformity modification of §6654(e)(2), and it carries no citizenship, no
    residency and no 12-month condition — either year's tax less credits under $500
    ($250 MFS) means no CA underpayment penalty. The report says so in its own note.
@@ -359,7 +360,8 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
      federal line-8 base, and the two disagree in both directions. False here also means
      `recurring_from_prior` (interest/dividends) was never pre-filled and defaults to $0 —
      the report carries that warning, and real recurring income left at $0 understates the
-     projection, so confirm the figures rather than reporting the shortfall as final. The
+     projection, so confirm the figures rather than reporting the shortfall as final.
+     `ca_safe_harbor.prior_from_profile` true: last year's CA figures are the profile's. The
      /tax-withholding payload carries the same field for the same provenance, but drives no
      warning there: that report annualizes no income.
    - **`stale_as_of_note`** — non-null means `projection_inputs.json` held a MALFORMED

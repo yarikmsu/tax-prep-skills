@@ -605,7 +605,8 @@ work the federal tax-benefit worksheet before subtracting the taxable part.
   FTB5805/5805F worksheet; eligible FTB billing is an explicit election.
   Ask about annualized income, farming/fishing, waivers, disaster/special
   deadlines, fiscal years and estate/trust methods before confirming regular.
-  For regular pricing collect the preceding CA return's year, filed/full-year
+  For regular pricing collect the preceding CA return's year, filing status (Single, MFJ,
+  MFS, HoH or QSS; the mid-year reports use these facts only when it has not changed), filed/full-year
   facts, reviewed PartII tax base, CA AGI and withholding. Confirm the current
   line34 split between lump-sum and accumulation-distribution taxes and line63's
   actual IRC453A interest. Choose deemed withholding or reconcile every actual

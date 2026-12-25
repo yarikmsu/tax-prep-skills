@@ -101,7 +101,7 @@ def profile(status: str, people: dict, **flags: bool) -> dict:
     out["ca_5805"].update(
         method="regular", regular_method_confirmed=True, current_tax_components_confirmed=True, section_453a_interest=0,
         accumulation_distribution_tax=0, withholding_method="deemed", actual_withholding=[], balance_payments=[],
-        early_return=None, prior_return={"tax_year": filing.YEAR - 1, "filed": True, "full_year": True, "tax": 0, "agi": 0,
+        early_return=None, prior_return={"tax_year": filing.YEAR - 1, "filing_status": status, "filed": True, "full_year": True, "tax": 0, "agi": 0,
                                          "withholding": 0, "confirmed": True})
     return out
 

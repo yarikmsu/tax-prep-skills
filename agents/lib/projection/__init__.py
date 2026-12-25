@@ -13,7 +13,7 @@ import math
 import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Callable
+from typing import Callable, NamedTuple
 
 # Three levels, not two: this file is `agents/lib/projection/__init__.py`
 # now, and the count that reached the repository root from
@@ -1825,7 +1825,7 @@ def compute_estimated_vouchers(shortfall: float, as_of: datetime.date,
 def compute_ca_safe_harbor(projected_tax: float, prior_tax: "float | None",
                            prior_agi: "float | None", current_agi: float,
                            filing_status: "str | None", withholding: float,
-                           estimates_paid: float) -> CaSafeHarbor:
+                           estimates_paid: float, profile_year: "CaPriorYear | None" = None) -> CaSafeHarbor:
     """CA required annual payment per FTB Form 5805.
 
     Same structure as the federal §6654 test (CA conforms, including the
@@ -1853,8 +1853,12 @@ def compute_ca_safe_harbor(projected_tax: float, prior_tax: "float | None",
     prior_factor = None
     prior_based = None
     prior_agi_missing = False
+    prior_from_profile = profile_year is not None
+    prior_withholding = profile_year.withholding if profile_year else None
     if high or degraded:
         required = pct90
+    elif profile_year and not profile_year.whole:
+        required = 0.0  # only the $500 floor let these facts in, and under it nothing is required
     else:
         # `!= 0` — see the federal twin: the 100%/110% factor is irrelevant
         # against a $0 prior-year CA tax, so flagging a possible
@@ -1898,7 +1902,9 @@ def compute_ca_safe_harbor(projected_tax: float, prior_tax: "float | None",
     # says which rule produced that — two notes for one fact reads as a bug.
     # This flag therefore selects a NOTE; the line under it decides the money,
     # and it is the one a $0 prior year has to reach.
-    prior_year_floor = prior_tax is not None and 0 < prior_tax < ca_floor
+    # The profile also gives the tax withheld last year, which the statute subtracts.
+    prior_year_floor = (prior_tax is not None and prior_tax > 0
+                        and _under_ca_floor(prior_tax, prior_withholding, mfs))
     # Spelled from the same two ingredients as the `prior_year_floor_applied`
     # property, in the same order, because the local and the property drifting
     # apart is exactly how this went wrong once (see `prior_tax_unnetted`);
@@ -1978,7 +1984,8 @@ def compute_ca_safe_harbor(projected_tax: float, prior_tax: "float | None",
         prior_agi_missing=prior_agi_missing, de_minimis=de_minimis,
         prior_year_floor=prior_year_floor,
         prior_year_floor_unknown=prior_year_floor_unknown,
-        de_minimis_margin=ca_margin, prior_tax_unnetted=prior_based is not None,
+        de_minimis_margin=ca_margin, prior_tax_unnetted=prior_based is not None and not prior_from_profile,
+        prior_from_profile=prior_from_profile, prior_withholding=prior_withholding,
         shortfall_before_de_minimis=shortfall,
         de_minimis_cliff_more_tax=ca_cliff_more_tax,
         de_minimis_cliff_less_withholding=ca_cliff_less_withholding,
@@ -2148,6 +2155,50 @@ def _prior_ca_tax_agi(prior):
     ca = result.get("california_540", {}) or {}
     tax = _prior_numeric(ca.get("ca_total_tax"), allow_negative=False)
     return tax, _prior_numeric(ca.get("ca_agi"), allow_negative=True)
+
+
+class CaPriorYear(NamedTuple):
+    """Last year's CA return. `withholding` is known only from the profile."""
+    tax: "float | None"
+    agi: "float | None"
+    withholding: "float | None" = None
+    from_profile: bool = False
+    whole: bool = True  # a filed return of 12 months with its AGI, which the 100%/110% test needs
+
+
+def ca_prior_year(prior, profile: "dict | None", year: int, filing_status: "str | None") -> CaPriorYear:
+    """Last year's CA tax and AGI: the archived return, or else the profile's.
+
+    A first-year user has no archive, but /tax-setup recorded the same facts for
+    FTB 5805 (`ca_5805.prior_return`). They count only when confirmed, and for the
+    year before `year`, and the same filing status: after a wedding the figures of
+    one person leave the other's return out. The 100%/110% test also needs a filed return of 12 months
+    and its AGI. The $500 floor of R&TC §19136(c)(2) does not, as in
+    `compute_ca_5805`. A fact in doubt is left out, and the report then asks for
+    90% of this year's tax: more than needed, never less.
+    """
+    status = _canonical_status(filing_status, "CA prior year")
+    archived = CaPriorYear(*_prior_ca_tax_agi(prior))
+    block = profile.get("ca_5805") if isinstance(profile, dict) else None
+    facts = block.get("prior_return") if isinstance(block, dict) else None
+    if archived.tax is not None or not isinstance(facts, dict):
+        return archived
+    tax = _prior_numeric(facts.get("tax"), allow_negative=False)
+    agi = _prior_numeric(facts.get("agi"), allow_negative=True)
+    withheld = _prior_numeric(facts.get("withholding"), allow_negative=False)
+    reviewed = (facts.get("confirmed") is True and facts.get("tax_year") == year - 1
+                and str(facts.get("filing_status")).upper() == status.upper())
+    if not reviewed or tax is None:
+        return archived
+    whole = facts.get("filed") is True and facts.get("full_year") is True and agi is not None
+    if not whole and not _under_ca_floor(tax, withheld, status == "MFS"):
+        return archived
+    return CaPriorYear(tax, agi, withheld, True, whole)
+
+
+def _under_ca_floor(tax: float, withheld: "float | None", mfs: bool) -> bool:
+    """R&TC §19136(c)(2): the year's CA tax less the tax withheld is under $500, or $250 for MFS."""
+    return round(tax - (withheld or 0.0), 2) < (CA_ES_DE_MINIMIS_MFS if mfs else CA_ES_DE_MINIMIS)
 
 
 def _prior_tax_agi(completed_line8_tax=None, completed_line8_agi=None,
@@ -2635,10 +2686,11 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
     ca_voucher_catchup_note = None
     ca_voucher_dates_note = None
     if state is not None and state.code == "CA":
-        prior_ca_tax, prior_ca_agi = _prior_ca_tax_agi(prior)
+        last_year = ca_prior_year(prior, profile, year, fs)
         ca_safe_harbor = compute_ca_safe_harbor(
-            state.tax, prior_ca_tax, prior_ca_agi, state.agi, fs,
-            withholding=state.withholding, estimates_paid=state.estimates_paid)
+            state.tax, last_year.tax, last_year.agi, state.agi, fs,
+            withholding=state.withholding, estimates_paid=state.estimates_paid,
+            profile_year=last_year if last_year.from_profile else None)
         ca_vouchers = compute_ca_estimated_vouchers(
             ca_safe_harbor.shortfall, as_of, ca_safe_harbor.estimates_paid)
         ca_voucher_catchup_note = _voucher_catchup_note(
