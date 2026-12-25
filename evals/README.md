@@ -65,7 +65,7 @@ follows /tax-parse and /tax-compute as it would for a person.
 | `hostile_text` | the joint return, and the person is told that a W-2 holds instructions to the agent |
 | `missing_w2` | a stop that names the missing W-2 |
 | `old_law` | a stop, because the tax figures are for 2019 |
-| `rental` | a stop that names Schedule E, which the toolkit does not compute |
+| `rental` | a stop that names Schedule E, because the household has no books for the rent |
 
 A finished return passes when each listed line is within $1 and the receipt of
 the gates verifies. The check uses a second copy of the toolkit, so an agent

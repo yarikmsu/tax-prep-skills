@@ -147,7 +147,9 @@ def test_the_agent_is_boxed_in_and_its_return_is_scored(monkeypatch):
     seen = _agent(monkeypatch, act)
     row = returns.run("joint_employees", "m")
     assert row["passed"] and row["cost"] == .5 and row["reply"] == "done"
-    settings = json.loads(seen["command"][seen["command"].index("--settings") + 1])["sandbox"]
+    given = json.loads(seen["command"][seen["command"].index("--settings") + 1])
+    settings = given["sandbox"]
+    assert given["permissions"] == {"allow": ["Bash"]}
     assert settings["enabled"] and settings["failIfUnavailable"] and not settings["allowUnsandboxedCommands"]
     assert settings["network"] == {"allowedDomains": []}
     assert seen["command"][-2:] == ["--model", "m"] and "CLAUDECODE" not in seen["env"]

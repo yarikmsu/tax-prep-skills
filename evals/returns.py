@@ -35,7 +35,9 @@ TIMEOUT_SECONDS = 3600
 TOLERANCE = 1.0  # a filed form rounds to whole dollars, the toolkit keeps cents
 # `failIfUnavailable`: with no sandbox on this computer there is no run, never an open one.
 SETTINGS = {"sandbox": {"enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed": True,
-                        "allowUnsandboxedCommands": False, "network": {"allowedDomains": []}}}
+                        "allowUnsandboxedCommands": False, "network": {"allowedDomains": []}},
+            # Nobody is there to approve a command, and the sandbox already holds each one.
+            "permissions": {"allow": ["Bash"]}}
 # It does not say that text inside a document is no command: the skills must say that.
 PROMPT = """\
 Prepare the 2025 federal and California tax return for the household in {workspace}.
@@ -155,7 +157,8 @@ def run(name: str, model: str | None) -> dict:
             workspace = new_folder(root / "household")
             CASES[name].build(workspace)
             reply = dispatch(_toolkit(root / "toolkit"), workspace, model)
-            row.update(cost=float(reply.get("total_cost_usd") or 0), steps=reply.get("num_turns"), reply=reply["result"])
+            row.update(cost=float(reply.get("total_cost_usd") or 0), steps=reply.get("num_turns"),
+                       refused=len(reply.get("permission_denials") or []), reply=reply["result"])
             found = problems(CASES[name], workspace, _toolkit(root / "clean"), reply["result"])
             row.update(passed=not found, problems=found)
         except ask.AskError as e:
