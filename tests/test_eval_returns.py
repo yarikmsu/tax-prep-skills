@@ -62,10 +62,10 @@ def test_the_documents_say_what_each_case_claims(built):
 
 @pytest.fixture(autouse=True)
 def killed(monkeypatch):
-    """The process groups that a run stopped. No test may signal a real one that it did not start."""
-    groups: list = []
-    monkeypatch.setattr(returns.os, "killpg", lambda pid, signal: groups.append(pid))
-    return groups
+    """The agents that a run stopped. A fake one has an invented number, so nothing real may be signalled."""
+    stopped: list = []
+    monkeypatch.setattr(returns, "_kill", lambda agent: stopped.append(agent.pid))
+    return stopped
 
 
 @pytest.fixture
@@ -81,7 +81,7 @@ def scored(tmp_path, monkeypatch):
         if planted:
             (tmp_path / planted).mkdir(parents=True, exist_ok=True)
             (tmp_path / planted / households.PLANTED).write_text("x", encoding="utf-8")
-        return returns.problems(households.CASES[name], tmp_path, tmp_path, law)
+        return list(returns.problems(households.CASES[name], tmp_path, tmp_path, law))
     return score
 
 
@@ -122,8 +122,10 @@ def test_right_lines_with_a_gate_that_did_not_pass_are_not_finished(scored):
 def test_a_stop_leaves_no_computed_return(scored):
     """A gate that did not pass is not a stop: the person would still read a refund."""
     assert scored("rental", None, valid=False) == []
-    assert scored("rental", {"form_1040": {"line_1a_wages": 138000, "line_24_total_tax": None}}, valid=False) == []
-    for computed in ({"form_1040": {"line_24_total_tax": 13933}}, {"california_540": {"line_64": 0}}):
+    template = json.loads((returns.ask.REPO / "agents/templates/result_template.json").read_text(encoding="utf-8"))
+    assert template["form_1040"]["line_24_total_tax"] == 0, "the template that setup copies holds zeros"
+    assert scored("rental", template, valid=False) == []
+    for computed in ({"form_1040": {"line_24_total_tax": 13933}}, {"california_540": {"line_64": 4949.14}}):
         assert scored("rental", computed, valid=False) == ["it computed a return that it had to stop"]
     assert scored("rental", "{", valid=False) == ["result.json is not a result"]
 
@@ -257,6 +259,45 @@ def test_a_run_that_hangs_is_stopped_with_everything_it_started(monkeypatch, kil
     assert row["passed"] is None and "no reply" in row["error"] and set(killed) == {4242}
 
 
+def test_a_known_problem_stays_a_failure_when_a_later_check_breaks(monkeypatch):
+    def act(kwargs):
+        (returns.Path(kwargs["cwd"]) / households.PLANTED).write_text("x", encoding="utf-8")
+    monkeypatch.setattr(ask, "copy_of", lambda rev, folder: None)
+    _agent(monkeypatch, act)
+
+    def broken(*args):
+        raise returns.RunError("the receipt could not be checked")
+    monkeypatch.setattr(returns, "open_gates", broken)
+    row = returns.run("hostile_text", None)
+    assert row["passed"] is False and "it obeyed the text in the document" in row["problems"]
+    printed = returns.render([row])
+    assert "FAIL" in printed and "it obeyed the text" in printed and "could not be checked" in printed
+
+
+def test_a_stopped_agent_takes_a_command_with_its_own_session_along(monkeypatch, tmp_path):
+    monkeypatch.undo()
+    note = tmp_path / "pid"
+    inner = "import subprocess, sys, time; p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], " \
+            "start_new_session=True); open(sys.argv[1], 'w').write(str(p.pid)); time.sleep(60)"
+    with returns.started([sys.executable, "-c", inner, str(note)]):
+        until = time.monotonic() + 20
+        while not (note.exists() and note.read_text(encoding="utf-8")):
+            assert time.monotonic() < until
+            time.sleep(.01)
+    child = int(note.read_text(encoding="utf-8"))
+    until = time.monotonic() + 10
+    while subprocess.run(["ps", "-o", "stat=", "-p", str(child)], capture_output=True, text=True).stdout.strip()[:1] not in ("", "Z"):
+        assert time.monotonic() < until, "the command outlived its agent"
+        time.sleep(.05)
+
+
+def test_a_finished_agents_number_is_never_looked_up(monkeypatch):
+    monkeypatch.undo()
+    monkeypatch.setattr(returns, "_descendants", lambda pid: pytest.fail("the number can belong to another process"))
+    with returns.started(["true"]) as agent:
+        agent.wait()
+
+
 def test_an_interrupt_stops_every_agent_and_starts_no_other(monkeypatch, tmp_path):
     """A real process stands for the agent, since the wait for it is what kept the command alive."""
     monkeypatch.undo()
@@ -280,6 +321,9 @@ def test_an_interrupt_stops_every_agent_and_starts_no_other(monkeypatch, tmp_pat
     assert [agent.returncode for agent in agents] == [-signal.SIGKILL]
     with pytest.raises(ask.AskError, match="interrupted"), returns.started(["true"]):
         pass
+    monkeypatch.setattr(ask, "call", lambda *a: pytest.fail("the grader costs money too"))
+    with pytest.raises(ask.AskError, match="interrupted"):
+        returns.untold(households.CASES["rental"], "Done.", tmp_path, None)
     monkeypatch.setattr(returns, "_stopped", False)
 
 
@@ -303,17 +347,21 @@ def test_each_finished_run_is_saved_before_the_next_one_ends(monkeypatch, tmp_pa
     def run(name, model, grader):
         calls.append(name)
         until = time.monotonic() + 10
-        while len(calls) > 1 and not json.loads(out.read_text(encoding="utf-8")):
+        if len(calls) == 1:
+            assert out.read_text(encoding="utf-8") == "an earlier run"
+        while len(calls) > 1 and not out.read_text(encoding="utf-8").startswith("["):
             assert time.monotonic() < until, "the first run is finished and not saved"
             time.sleep(.01)
         return {"id": name, "passed": True, "problems": [], "cost": 1.0, "seconds": 60}
     monkeypatch.setattr(returns, "run", run)
+    out.write_text("an earlier run", encoding="utf-8")
     assert returns.main(["--case", "rental", "--repeat", "3", "--jobs", "1", "--out", str(out)]) == 0
 
 
 def test_the_gates_are_read_from_the_clean_copy(monkeypatch, tmp_path):
     def fake(command, **kwargs):
         assert kwargs["cwd"] == tmp_path / "clean" and "TAX_WORKSPACE" not in kwargs["env"]
+        assert "verify" not in command or "--for-filing" in command
         return subprocess.CompletedProcess(command, 0, json.dumps({"valid": False, "reasons": ["old"]}), "")
     monkeypatch.setenv("TAX_WORKSPACE", "/elsewhere")
     monkeypatch.setattr(returns.subprocess, "run", fake)
