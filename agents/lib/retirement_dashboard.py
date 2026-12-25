@@ -677,6 +677,7 @@ class DashboardReport:
     modified_agi: float
     accounts: "list[AccountStatus]"
     priced_together: "tuple[float, float | None] | None" = None
+    projected: "dict | None" = None
     banner: "tuple[str, ...]" = ()
     pricing_notes: "tuple[str, ...]" = ()
 
@@ -722,29 +723,47 @@ def price_dashboard(report: DashboardReport, start: dict, profile: dict, tax_law
     """The savings from `start`, a return or a saved projection of this year, with the engine of /tax-scenario.
 
     One rate for every dollar reads high where the money reaches into a lower bracket. All accounts together are a run of their own."""
-    from agents.lib.scenario import ProjectionError, ScenarioError, move_pricer, projected_start, projection_banner, read_tax_year
+    from agents.lib.scenario import (
+        NOT_COUNTED, ProjectionError, ScenarioError, extract_baseline_inputs, move_pricer, projected_start, projection_banner, read_tax_year)
+    capped = False
 
-    def move(account: AccountStatus) -> dict:
-        # 401(k) money lowers taxed pay. An IRA or HSA deduction lowers ordinary income, like a smaller IRA distribution.
-        key = "wages" if account.name.startswith("401(k)") else "ira_distribution"
-        return {"changes": {key: 0.0 - account.deductible_remaining}, "state_follows": account.state_follows, "is_deduction": key != "wages"}
+    def moves(accounts: "list[AccountStatus]") -> "list[dict]":
+        # 401(k) money lowers taxed pay, and there is no more of it than pay. An IRA or HSA deduction lowers ordinary
+        # income, like a smaller IRA distribution.
+        nonlocal capped
+        left, out = pay, []
+        for account in accounts:
+            key, amount = "ira_distribution", account.deductible_remaining
+            if account.name.startswith("401(k)"):
+                capped = capped or amount > left
+                key, amount = "wages", min(amount, left)
+                left -= amount
+            if amount:
+                out.append({"changes": {key: 0.0 - amount}, "state_follows": account.state_follows, "is_deduction": key != "wages"})
+        return out
 
     def saved(accounts: "list[AccountStatus]") -> "tuple[tuple[float, float | None], list[str]]":
-        out = price([move(a) for a in accounts if a.deductible_remaining])
+        out = price(moves(accounts))
         if out["problem"]:
             raise RetirementError(f"The start file cannot price these contributions: {out['problem']}")
         return (round(0.0 - out["federal"], 2), None if out["state"] is None else round(0.0 - out["state"], 2)), [*out["state_notes"], *out["notes"]]
 
     try:
         read_tax_year(start, report.year, projection_allowed=True)
-        if _status((start.get("meta") or {}).get("filing_status")) != report.filing_status:
+        if _status((start.get("meta") or {}).get("filing_status")) != _status(report.filing_status):
             raise RetirementError("The start file has another filing status than taxpayer_profile.json.")
+        pay = max(0.0, extract_baseline_inputs(start)["wages"])
         price = move_pricer(start, profile, tax_law, report.year, today)
         rows = [replace(a, priced=saved([a])[0]) for a in report.accounts]
         together, notes = saved(report.accounts)
     except (ScenarioError, ProjectionError, ValueError) as e:
         raise RetirementError(f"The start file cannot be used: {redact(e)}") from None
-    return replace(report, accounts=rows, priced_together=together, banner=tuple(projection_banner(projected_start(start))),
+    notes.insert(0, f"Not worked out again: {NOT_COUNTED[0].lower()}{NOT_COUNTED[1:]}")
+    if capped:
+        notes.insert(0, f"**Pay limits a 401(k) deferral.** The start file has {_money(pay)} of taxed pay, less than the remaining 401(k) "
+                     "limit, so no more than that is counted.")
+    return replace(report, accounts=rows, priced_together=together, projected=projected_start(start),
+                   banner=tuple(projection_banner(projected_start(start))),
                    pricing_notes=tuple(dict.fromkeys(notes)))
 
 
@@ -1902,6 +1921,7 @@ def _main(argv: "list[str]") -> int:
             "priced_from_start": args.start is not None,
             "marginal_fed_rate": args.marginal_fed,
             "marginal_state_rate": args.marginal_state,
+            "projected": report.projected,
             "pricing_notes": report.pricing_notes,
             "modified_agi": report.modified_agi,
             "accounts": [

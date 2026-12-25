@@ -2,6 +2,7 @@
 
 The expected saving is always two whole projections, before and after the money is paid in."""
 import copy
+import dataclasses
 import json
 
 import pytest
@@ -34,11 +35,11 @@ def _start(**overrides):
     return projected_result(_report(LAW, wages=62000, profile=PROFILE, **overrides), PROFILE, LAST)
 
 
-def _dashboard(start=None, magi=66900, law=LAW, **ytd):
+def _dashboard(start=None, magi=66900, law=LAW, profile=PROFILE, **ytd):
     return rd.price_dashboard(
-        rd.build_dashboard(PROFILE, {"tax_year": 2026, "retirement_ytd": {**YTD, **ytd}}, law, modified_agi=magi, tax_year=2026,
+        rd.build_dashboard(profile, {"tax_year": 2026, "retirement_ytd": {**YTD, **ytd}}, law, modified_agi=magi, tax_year=2026,
                            marginal_fed_rate=0, marginal_state_rate=0),
-        start or _start(), PROFILE, law, DAY)
+        start or _start(), profile, law, DAY)
 
 
 def _saving(federal_only=0, **overrides):
@@ -65,6 +66,44 @@ def test_the_total_is_a_run_of_its_own():
     state = _saving(other_income=-13500 - 7000)[1]
     assert (report.total_potential_fed_saved, report.total_potential_state_saved) == (federal, state)
     assert federal < sum(a.marginal_fed_saved for a in report.accounts)
+
+
+@pytest.mark.parametrize("status", ["Single", "HoH", "mfj"])
+def test_the_profile_may_spell_its_status_any_way(status):
+    profile, law, start = {**PROFILE, "filing_status": status}, copy.deepcopy(LAW), _start()
+    law["federal"]["filing_statuses"].setdefault("hoh", law["federal"]["filing_statuses"]["mfj"])
+    start["meta"]["filing_status"] = status
+    assert _dashboard(start, law=law, profile=profile).total_potential_fed_saved > 0
+
+
+def test_a_deferral_is_never_more_than_the_pay():
+    """20,000 of pay and 60,000 of other income: the unused limit of 23,500 cannot all come out of pay."""
+    def report(pay, other):
+        return _report(LAW, wages=pay, profile=PROFILE, other_income=other)
+    before = report(20000, 60000)
+    start = projected_result(before, PROFILE, LAST)
+    after = report(20000, 60000 - start["form_1040"]["line_1z_total_wages"])
+    dashboard = _dashboard(start, magi=80000)
+    job = next(a for a in dashboard.accounts if a.name == "401(k) employee")
+    assert job.marginal_fed_saved == round(before.federal.total_tax - after.federal.total_tax, 2)
+    assert job.marginal_state_saved == round(before.state.tax - after.state.tax, 2)
+    assert "Pay limits a 401(k) deferral" in rd.render_markdown(dashboard)
+    assert "Pay limits a 401(k) deferral" not in rd.render_markdown(_dashboard())
+    # A high earner has a base row and a catch-up row, and both come out of the same pay.
+    rows = [dataclasses.replace(job, name=name, annual_limit=15000) for name in ("401(k) employee (base)", "401(k) catch-up (Roth/pre-tax)")]
+    both = rd.price_dashboard(dataclasses.replace(dashboard, accounts=rows), start, PROFILE, LAW, DAY)
+    assert (both.total_potential_fed_saved, both.total_potential_state_saved) == (job.marginal_fed_saved, job.marginal_state_saved)
+
+
+def test_a_start_with_the_minimum_tax_says_that_it_is_held():
+    start = _start()
+    assert "stays as it is" not in rd.render_markdown(_dashboard(start))
+    form = start["form_1040"]
+    form["line_17_schedule2_part1"] = 900
+    form["line_24_total_tax"] += 900
+    text = rd.render_markdown(_dashboard(start))
+    assert "The $900 on Form 1040 line 17 stays as it is" in text
+    assert "Not worked out again: the alternative minimum tax" in text
 
 
 def test_only_the_deductible_part_of_an_ira_counts():
@@ -118,6 +157,7 @@ def test_the_command_takes_a_start_or_both_rates(tmp_path, capsys):
     assert _run(tmp_path, "--start", "start.json", "--json") == 0
     out = json.loads(capsys.readouterr().out)
     assert out["priced_from_start"] is True and out["marginal_fed_rate"] is None
+    assert out["projected"]["as_of"] and any("minimum tax" in note for note in out["pricing_notes"])
     assert out["total_potential_fed_saved"] == _dashboard().total_potential_fed_saved
     for args in ((), ("--marginal-fed", "0.2"), ("--start", "start.json", "--marginal-fed", "0.2")):
         assert _run(tmp_path, *args) == 1
