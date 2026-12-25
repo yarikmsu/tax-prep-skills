@@ -5617,3 +5617,9 @@ together than the two figures added up, so the page never adds them. A move that
 be priced stays on the page with its reason. A later change let the projection take the
 IRA, HSA and student loan amounts that no paystub shows; without them a saving could read
 too high.
+
+## AA147 — every education credit is checked (#280)
+
+The tie-out works Form 8863 again from each student's expenses, with or without a 529
+plan, and checks that line 20 holds the credit together with the foreign tax credit. An
+amount on line 20 with no Form 8863 behind it is still not explained.
