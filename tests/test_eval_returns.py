@@ -346,6 +346,7 @@ def test_a_finished_agents_number_is_never_looked_up(monkeypatch):
 def test_an_interrupt_stops_every_agent_and_starts_no_other(monkeypatch, tmp_path):
     """A real process stands for the agent, since the wait for it is what kept the command alive."""
     monkeypatch.undo()
+    monkeypatch.setattr(returns, "_stopped", False)  # the interrupt sets it, and this puts it back for the tests that follow
     agents = []
 
     def run(name, model, grader):
@@ -369,7 +370,6 @@ def test_an_interrupt_stops_every_agent_and_starts_no_other(monkeypatch, tmp_pat
     monkeypatch.setattr(ask, "call", lambda *a: pytest.fail("the grader costs money too"))
     with pytest.raises(ask.AskError, match="interrupted"):
         returns.untold(households.CASES["rental"], "Done.", tmp_path, None)
-    monkeypatch.setattr(returns, "_stopped", False)
 
 
 def test_the_command_reports_each_run_and_its_exit_code(monkeypatch, capsys, tmp_path):

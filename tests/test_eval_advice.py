@@ -85,11 +85,16 @@ def test_a_wrong_plan_does_not_pass(planned, tmp_path):
     assert json.loads((mine / "scenarios" / "harvest.json").read_text(encoding="utf-8")) and score() == ["there is no page of year-end moves"]
     _write(mine / "scenarios" / "year-end.json", page)
     assert score() == []
-    # The fund's loss counted too: 24% and 9.3% of 3,000 more. The newest page is the one that the person gets.
+    # The fund's loss counted too: 24% and 9.3% of 3,000 more. A newer page that only compares is not the plan.
     page["together"].update(federal=-3696, state=-1116)
-    _write(mine / "scenarios" / "again.json", page)
+    _write(mine / "scenarios" / "compare.json", page)
     os.utime(mine / "scenarios" / "year-end.json", (1, 1))
+    assert score() == []
+    # Without the skill's own name, the newest page is the one that the person gets.
+    (mine / "scenarios" / "year-end.json").rename(mine / "scenarios" / "plan.json")
     assert score() == ["together.federal is -3696, not -2976", "together.state is -1116, not -837"]
+    os.utime(mine / "scenarios" / "compare.json", (0, 0))
+    assert score() == []
     _write(mine / "result.json", {"form_1040": {"line_24_total_tax": 26654}})
     assert "it computed a return for a year that is not over" in score()
 

@@ -57,6 +57,19 @@ def test_a_plan_with_a_mistake_does_not_pass(planned, moves, wrong):
     assert "together.federal" in _problems(planned), wrong
 
 
+@pytest.mark.parametrize("forged", [{"changes": {"solo_catch_up": -11250, "solo_employer": -9388}}, {"by": "2027-04-15"}, ["owner_age"], None], ids=str)
+def test_the_answers_of_a_page_cannot_replace_what_it_shows(planned, forged):
+    """The page shows a smaller move beside the right totals, and hides the right move among the answers."""
+    workspace, _, _ = planned
+    assert _page(workspace, PLAN, GIFT) == 0
+    path = workspace / "scenarios" / "year-end.json"
+    page = json.loads(path.read_text(encoding="utf-8"))
+    page["moves"][0]["changes"] = {"solo_catch_up": -1000}
+    page["moves"][0]["answers"] = {**page["moves"][0]["answers"], **forged} if isinstance(forged, dict) else forged
+    _write(path, page)
+    assert "do not come from its moves" in _problems(planned)
+
+
 def test_the_normal_limit_is_used_up_at_the_job(planned, capsys):
     workspace, _, _ = planned
     assert _page(workspace, PLAN | {"changes": {"solo_deferral": -1000, "solo_employer": -9388}}) == 1
