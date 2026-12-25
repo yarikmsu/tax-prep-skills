@@ -273,9 +273,9 @@ _CURRENT_TAX_UNNETTED_NOTE = (
     "BOTH tests above run on: the 90% prong, and the $1,000 de minimis of "
     "§6654(e)(1), which subtracts the whole §31 credit and so counts excess "
     "social security (Schedule 3 line 11) alongside withholding. This engine "
-    "has neither adjustment: the projection treats the child tax credit as "
-    "nonrefundable only, and result.json carries no field for the earned "
-    "income credit or the additional child tax credit. Both gaps run the same "
+    "has neither adjustment in full: a projection nets the refund of the child "
+    "tax credit and no other of these credits, and a figure read from "
+    "result.json nets none of them. Both gaps run the same "
     "way, so **the required annual payment and the shortfall above may be "
     "OVERSTATED** — and a year whose refundable credits bring the balance "
     "under $1,000 owes no penalty at any payment pace, however large the "
@@ -810,6 +810,7 @@ def render_markdown(r: ProjectionReport) -> str:
               f"| **Total tax** | {_money(f.total_tax)} |",
               f"| Withholding | {_money(-f.withholding)} |",
               f"| Estimates paid | {_money(-f.estimates_paid)} |",
+              *([f"| Refund of the child credit (Schedule 8812) | {_money(-f.ctc_refund)} |"] if f.ctc_refund else []),
               f"| **Projected balance** | {_money(f.balance)} {'(refund)' if f.balance < 0 else '(owed)'} |",
               ""]
     if r.business_owner_note:

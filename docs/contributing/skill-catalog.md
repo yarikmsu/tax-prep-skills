@@ -1298,8 +1298,8 @@ works out line 16, the child credit or the 3.8% tax.
   **The current-year tax is a line-24 total, and §6654 measures Form 2210 line 4.**
   `compute_form_2210` states that contract on its own argument — line 24 MINUS the part-IV
   refundable credits — and neither caller of `compute_safe_harbor` can meet it:
-  `project_federal_tax` applies the CTC as a nonrefundable credit only and models no EIC or
-  ACTC, and result.json carries a field for neither. Line 4 can only be LOWER, and the
+  the projection nets the refund of the child credit (Schedule 8812) and models no EIC,
+  and `/tax-withholding` nets no credit at all. Line 4 can only be LOWER, and the
   floor's other side is understated the same way (§6654(e)(1) subtracts the whole §31
   credit, which includes excess social security on Schedule 3 line 11), so the 90% prong
   and the floor test both come out too high: $5,000 of tax, $1,000 of refundable AOTC and
