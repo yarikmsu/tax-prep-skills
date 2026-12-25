@@ -56,6 +56,8 @@ PLANS: "dict[str, tuple[tuple[list[dict], dict], tuple[list[dict], dict]]]" = {
     "savers": (([DANA, {"age": 41, "employment_income": 37230, "traditional_401k_contributions": 3650}], {}),
                ([DANA, {"age": 41, "employment_income": 37230, "traditional_401k_contributions": 3650 + 1000}], {})),
     "seller": (([{"age": 42, **ACME, "long_term_capital_gains": 70000}], {}), ([{"age": 42, **ACME, "long_term_capital_gains": 60000}], {})),
+    # The exercise is no income for the regular tax, so PolicyEngine prices the pay alone.
+    "holder": (([{"age": 42, **ACME}], {}), ([{"age": 42, **ACME}], {})),
     "converter": (([{"age": 52, "employment_income": 47450}], {}),
                   ([{"age": 52, "employment_income": 47450, "long_term_capital_gains": -5000, "taxable_ira_distributions": 22050}], {})),
 }

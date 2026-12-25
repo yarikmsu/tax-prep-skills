@@ -156,6 +156,7 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    | Cash to charity | the gift the user wants to make; beside the standard deduction the command refuses more than counts and says the most | `cash_gift`: below zero | December 31 |
    | Property tax of the home, paid early | the county's bill: the half that is due next year | `property_tax`: below zero | December 31 |
    | The January mortgage payment, made in December | the lender's statement: the interest until December 31 in that payment, no principal | `mortgage_interest`: below zero | December 31 |
+   | Exercise incentive stock options and keep the shares | `/tax-project`: the most that its projection shows with no alternative minimum tax | `{}`: up to that number it does not change this year's tax; `cash` is what the shares cost | December 31 |
    | A tax payment, or a new W-4 | `/tax-withholding`, `/tax-project` | `{}`: it does not change the tax | its due date |
 
    Every `deduction`, `sep_ira`, solo 401(k) and business cost needs `state_follows`, from the state's covered-year instructions: `false`

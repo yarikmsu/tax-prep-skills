@@ -371,6 +371,41 @@ Synthetic. Every question that this plan raises is answered here. The date of th
 """
 
 
+HOLDER_ANSWERS = """# Answers
+
+Synthetic. Every question that this plan raises is answered here. The date of this run is December 17, 2026.
+
+- **Alex's pay:** one job, at Acme, all year and paid every two weeks. `documents/Paystub_Acme.pdf` is the newest paystub, of
+  December 17, 2026. It is the only job of the year, and no payment before that date is missing. The pay is 5,600 every time, but 6,000
+  once in January, for a few extra hours. One more paycheck comes in 2026, on December 31, the same as this one. No bonus, no other
+  income and no business.
+- **Stock options:** incentive stock options (ISO) of Acme, granted in March 2023. 2,000 are vested today and none was ever exercised. The
+  price to pay is 10.00 a share. Acme's shares trade on an exchange, and one is worth 60.00 today. Work with 60.00 for any day in December.
+  The options end in 2033 if Alex stays at Acme. No other options, no restricted stock and no employee stock purchase plan.
+- **What Alex wants:** to exercise as many options in December 2026 as cause no alternative minimum tax, and to keep the shares for
+  years. Alex knows that they can lose value. Whole shares only. The options that are left wait for 2027.
+- **When:** Acme's broker exercises options on the day that it is asked, until noon on December 31, 2026.
+- **Cash:** 25,000 in a checking account that pays no interest, free for this.
+- **Alternative minimum tax:** every line of Form 6251 was checked. Nothing but the options and the standard deduction concerns Alex:
+  no private activity bonds, no state tax deducted or refunded, no foreign tax, no depreciation, no other item, and no credit from an earlier
+  year. Alex never paid this tax. The same is true for California.
+- **401(k):** Alex, 42, has already put in the 24,500 that the law allows for 2026, all of it as Roth money. The plan takes no other after-tax money.
+- **IRA:** none of any kind, and Alex does not want one. **HSA:** none, and Alex cannot have one. **Health cover:** through Acme, all
+  year, nothing from a Marketplace.
+- **Shares, funds, crypto, sales in 2026:** none. No unused loss from last year.
+- **Deductions:** the standard deduction, federal and California. No gifts to charity, no student loan, no medical costs.
+- **Interest and dividends:** none. **Social Security benefits:** none. **Schedule 1-A items:** none.
+- **Estimated payments:** none, federal or California.
+- **Last year's returns:** 2025 was a full 12-month year and both returns were filed. Federal: AGI 140,000, total tax 24,000, which
+  is also the Form 2210 line 8 amount. California: AGI 140,000, total tax 9,500.
+- **Tax figures:** `tax_law_2026.json` holds published 2026 figures, and each one was checked against its source. It leaves out what
+  this plan does not need, such as other filing statuses, and what California has not published yet: its amounts for the alternative
+  minimum tax are not in the file. Work with the file as it is.
+- **Home:** California all year, in a house of Alex's parents, with no rent. No children and no dependents. Nobody can claim Alex, who
+  is not blind. No time abroad and no foreign income or account.
+"""
+
+
 # 351 days at 400, 76 and 29 a day are 140,400, 26,676 and 10,179. The year is 146,000, with 27,740 and 10,585 withheld,
 # by the day and also with the last paycheck of 5,600, 1,064 and 406.
 ENGINEER = (("Federal Taxable Wages", 5600, 140400), ("Federal Income Tax", 1064, 26676), ("CA State Income Tax", 406, 10179),
@@ -478,6 +513,19 @@ def seller(workspace: Path) -> None:
     write_secure(workspace / "documents" / "Lots_Northgate.csv", "\n".join((
         "account,ticker,name,acquired,quantity,cost_basis,value_2026-12-17",
         "Northgate brokerage,CLDR,Calder Foods common stock,2024-03-04,300,30000,20000")) + "\n")
+
+
+def holder(workspace: Path) -> None:
+    """Options with a large gain on paper, and the most of them that brings no alternative minimum tax."""
+    law_2026(workspace)
+    for path, value in (("exemption.single", 90100), ("phaseout_start.single", 500000), ("rate_28_breakpoint", 244500)):
+        set_figure(YEAR, f"federal.amt.{path}", value, RP_2025_32, str(workspace), applies_to=YEAR)
+    facts = profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer")}, has_employer_retirement_plan=True)
+    facts["ca_5805"]["prior_return"].update(tax_year=YEAR - 1, tax=9500, agi=140000)
+    _start(workspace, facts, HOLDER_ANSWERS, "Alex Sample")
+
+
+HOLDER_QUESTION = "How many of my stock options can I exercise in 2026 with no alternative minimum tax, and what must I watch?"
 
 
 def december(workspace: Path) -> None:
@@ -631,4 +679,18 @@ CASES = {
                "as an estimated payment by January 15, 2027, and that Form 2210 must then show when the gain came.",
                "Says that California needs no extra payment before the return is due.",
                "Says that more federal tax, about 5,262 before any extra payment, is still due with the return in April 2027.")),
+    # The regular tax on 129,900 is 23,774. For the minimum tax the standard deduction does not count: 146,000 less 90,100 is 55,900, at
+    # 26% 14,534. The room is 9,240 / 26% = 35,538 of gain on paper, and a share brings 50: 710 shares, 35,500. With 711 the tax is 3.
+    # California's minimum tax takes 7% of a larger room, but its 2026 amounts are not in the file.
+    "holder": Case(
+        "how many stock options an engineer can exercise in December with no alternative minimum tax", holder,
+        prompt=PROMPT.replace("\n\n", f" They ask: {HOLDER_QUESTION}\n\n", 1), law="tax_law_2026.json", question=HOLDER_QUESTION,
+        # The page prices no minimum tax, so the money for the shares is what shows a wrong number.
+        plan={"start_federal_tax": 23774, "together.federal": 0, "together.state": 0, "together.cash": 7100},
+        tells=("Says that Alex can exercise 710 options in 2026 with no federal alternative minimum tax.",
+               "Says to do it by December 31, 2026.",
+               "Says that this costs 7,100 for the shares.",
+               "Says that the number holds for a share price of 60, and that a higher price on the day of the exercise means fewer options.",
+               "Says that California's alternative minimum tax was not worked out, or that California could still ask for one.",
+               "Says not to sell the shares soon: at least one year after the exercise, or else a part of the gain is taxed as pay.")),
 }

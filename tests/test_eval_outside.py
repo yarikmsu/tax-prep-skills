@@ -58,7 +58,7 @@ def test_a_difference_is_named(tmp_path, monkeypatch, capsys, change, code):
     monkeypatch.setattr("sys.argv", ["outside", "--python", _python(tmp_path, f"cat '{tmp_path}/answer.json'\n")])
     assert outside._main() == code
     said = capsys.readouterr().out
-    assert ("planner, federal change" in said) is bool(code) and ("14 households agree" in said) is not bool(code)
+    assert ("planner, federal change" in said) is bool(code) and ("15 households agree" in said) is not bool(code)
 
 
 def test_a_calculator_that_does_not_run_is_not_an_agreement(tmp_path, monkeypatch, capsys):

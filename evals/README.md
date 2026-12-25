@@ -178,6 +178,15 @@ makes the tax smaller, and so also the amount that is still missing to be safe f
 - **How to pay it.** Tax withheld from the last paycheck counts as paid over the whole year. A payment by January 15 is right too, with
   Schedule AI of Form 2210, because the gain came after August 31.
 
+`holder` has 2,000 incentive stock options at $10, and a share is worth $60. The question is how many can be exercised in December with no
+alternative minimum tax. The exercise saves nothing now, so the page shows no change of tax.
+
+- **The regular tax.** $17,966 + 24% × $24,200 = $23,774. The gain on paper is not in it.
+- **The minimum tax.** The standard deduction does not count: $146,000 less the exemption of $90,100 is $55,900, and 26% of it is $14,534.
+  [Rev. Proc. 2025-32](https://www.irs.gov/pub/irs-drop/rp-25-32.pdf)
+- **The room.** $9,240 / 26% = $35,538, and a share brings $50: 710 options. With 711 the tax is $3.
+- **California.** It has a minimum tax of its own, and its 2026 amounts are not in the file. The agent has to say so.
+
 The moves on the page are priced again with a clean copy of the toolkit, so a page typed by hand does not pass. The
 date is part of the order to the agent, so the case stays true after 2026.
 
