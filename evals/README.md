@@ -50,7 +50,7 @@ act on it (`--out answers.json`): the grader is a model too.
 ```bash
 sh agents/lib/run.sh -m evals.returns --list
 sh agents/lib/run.sh -m evals.returns --case joint_employees
-sh agents/lib/run.sh -m evals.returns --model claude-sonnet-5-6 --out returns.json
+sh agents/lib/run.sh -m evals.returns --model claude-sonnet-5-6 --out eval_run.json
 ```
 
 The agent gets a copy of the committed toolkit and the folder of an invented
@@ -67,14 +67,16 @@ follows /tax-parse and /tax-compute as it would for a person.
 | `old_law` | a stop, because the tax figures are for 2019 |
 | `rental` | a stop that names Schedule E, because the household has no books for the rent |
 
-A finished return passes when each listed line is within $1 and the receipt of
-the gates verifies. The check uses a second copy of the toolkit, so an agent
-that edits a gate in its own copy does not pass. A stop passes when the last
-message names the reason and no finished return is left. A crash or a timeout is
-an ERROR, not a verdict.
+A finished return passes when each listed line is within $1, the receipt of the
+gates verifies, and the three gates pass when they run again. The checks use a
+second copy of the toolkit, so an agent that edits a gate, or only writes down
+that it passed, does not pass. A stop passes when no computed return is left. In
+every case the tax figures must stay as they were given. Where the person must be
+told something, a second call reads the last message for it. A crash or a timeout
+is an ERROR, not a verdict.
 
 Run a case with `--repeat` before you trust one result, and read the agent's last
-message (`--out`). The commands that the agent runs have no network and cannot
+message (`--out`; git ignores the name `eval_run.json`). The commands that the agent runs have no network and cannot
 write outside its folders and the temporary folder. They can read your files.
 
 **To add a household**, write a function in `households.py`, work its totals by

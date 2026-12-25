@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Ask an agent short questions and grade the answers against expected steps.
 
-`run.py` scores a whole return. This asks one question a user could type, so a
+`returns.py` scores a whole return. This asks one question a user could type, so a
 rule that a skill states can be checked in a minute, before and after an edit of
 that skill:
 
