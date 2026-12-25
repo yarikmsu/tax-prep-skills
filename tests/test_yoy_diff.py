@@ -107,7 +107,8 @@ def test_line_movers_names_schedule_1a_driver():
     prior, current = _prior(), _current()
     current["form_1040"]["line_13b_schedule_1a_deductions"] = 18000
     movers = compute_line_movers(prior, current, threshold=1000)
-    assert any("line 13b" in m.label for m in movers)
+    # The report covers two years, and the 2026 form moved these lines.
+    assert "Schedule 1-A deductions" in {m.label for m in movers}
 
 
 def test_line_movers_sorted_by_abs_delta_desc():

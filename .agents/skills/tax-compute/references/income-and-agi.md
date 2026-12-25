@@ -562,7 +562,7 @@ qualified-dividend or LTCG path (that understates):
   income (normal rates); `total_1291_addon` (deferred tax at each prior PFIC
   year's highest ordinary rate + the §6621 interest charge) → an **add-on to Form
   1040 TOTAL TAX line 24** (deferred tax to the LEFT of line 24, interest via
-  Schedule 2 line 17p → line 23), added AFTER nonrefundable credits and NOT re-run
+  Schedule 2 line 17p, or 19a on the 2026 form → line 23), added AFTER nonrefundable credits and NOT re-run
   through brackets — see Step 6b/6c for the exact placement (folding it into line 16
   would let the CTC and other nonrefundable credits erode the §1291 charge). Write
   per-fund detail to `form_8621_pfic`. **For EVERY fund sold at a positive gain

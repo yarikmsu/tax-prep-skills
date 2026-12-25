@@ -11,7 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from agents.lib import capabilities, filing_package as FP, material_evidence, receipt  # noqa: E402
-from agents.lib import parse_records, return_builder, tie_out  # noqa: E402
+from agents.lib import parse_records, pdf_render, return_builder, tie_out  # noqa: E402
 from tests.filing_law import write_synthetic_filing_inputs, write_synthetic_filing_law  # noqa: E402
 
 
@@ -777,8 +777,61 @@ def test_pdf_shows_new_deduction_labels_and_charitable_detail(tmp_path):
     FP.render_pdf(result, path, checked=receipt.VerifyReport(True, []), result_sha256="a" * 64)
     pages, _ = _package_pdf_pages(path)
     page = pages[1]
-    assert page.index("Line 13a") < page.index("Line 13b") < page.index("Line 13c")
+    # The 2026 form moved the gifts to 12f and put Schedule 1-A ahead of the business deduction.
+    assert (page.index("Line 12f — charitable") < page.index("Line 13a — schedule 1a")
+            < page.index("Line 13b — qbi"))
+    assert "Line 13c" not in page
     assert "Eligible cash contributions $150.00" in page
+
+
+@pytest.mark.parametrize("year,numbers", [
+    (2025, ["7", "11", "12", "13a", "13b", "24", "27", "33"]),
+    (2026, ["7a", "11a", "12e", "12f", "13a", "13b", "24a", "27a", "33"]),
+])
+def test_both_pdfs_print_the_lines_of_that_years_form(year, numbers):
+    form = {"line_7_capital_gain": 1, "line_11_agi": 2, "line_12_standard_deduction": 3, "line_13a_qbi_deduction": 4,
+            "line_13b_schedule_1a_deductions": 5, "line_13c_charitable_non_itemizer": 6 if year == 2026 else 0,
+            "line_24_total_tax": 7, "line_27_eic": 8, "line_33_total_payments": 9}
+    package, detail = FP._form_rows(form, "form_1040", year)
+    summary = pdf_render._rows(pdf_render.printed_lines(form, "form_1040", year), section="form_1040")
+    printed = [label.split(" — ")[0].removeprefix("Line ") for label, _ in package]
+    assert printed == numbers and not detail
+    assert [row for row in summary if row[1] != "$0.00"] == package
+    assert dict(package)[f"Line {'13b' if year == 2026 else '13a'} — qbi deduction"] == "$4.00"
+
+
+def test_the_2026_form_8959_puts_the_railroad_part_first():
+    section = {"line_7_additional_tax": 70, "line_8_se_income": 80, "line_9_threshold": 90, "line_10_medicare_wages": 100,
+               "line_11_remaining_threshold": 110, "line_12_taxable_se_income": 120, "line_13_se_additional_tax": 130,
+               "line_17_rrta_additional_tax": 170, "line_18_total_additional_tax": 370, "line_22_additional_withholding": 220}
+    printed, detail = FP._form_rows(section, "form_8959_additional_medicare", 2026)
+    assert [(label.split(" — ")[0], value) for label, value in printed] == [
+        ("Line 7", "$70.00"), ("Line 11", "$170.00"), ("Line 12", "$240.00"), ("Line 13", "$80.00"), ("Line 14", "$90.00"), ("Line 15", "$100.00"),
+        ("Line 16", "$110.00"), ("Line 17", "$120.00"), ("Line 18", "$130.00"), ("Line 22", "$220.00")]
+    # Line 12 is the tax without self-employment, 370 - 130. No 2026 line holds the sum.
+    assert not detail
+    wages_only = {"line_7_additional_tax": 70, "line_18_total_additional_tax": 70}
+    assert [value for _, value in FP._form_rows(wages_only, "form_8959_additional_medicare", 2026)[0]] == ["$70.00", "$70.00"]
+    pfic = {"line_11_regular_agi": 1, "line_24_regular_total_tax": 2, "line_24_addon": 3, "line_24_with_addon": 4}
+    assert [label.split(" — ")[0] for label, _ in FP._form_rows(pfic, "form_8621_pfic", 2026)[0]] == [
+        "Line 11a", "Line 24a", "Line 24a", "Line 24a"]
+    assert dict(FP._form_rows(section, "form_8959_additional_medicare", 2025)[0])["Line 18 — total additional tax"] == "$370.00"
+
+
+@pytest.mark.parametrize("year,form,flags,stopped", [
+    (2026, {"line_28_refundable_actc": 500}, {}, True), (2026, {"line_29_refundable_aotc": 500}, {}, True),
+    (2026, {"line_27_eic": 500}, {}, True), (2026, {}, {"has_adoption_expenses": True}, True),
+    (2025, {"line_28_refundable_actc": 500}, {"has_adoption_expenses": True}, False),
+    (2026, {"line_19_ctc": 500, "line_28_refundable_actc": 0}, {"has_adoption_expenses": False}, False)])
+def test_a_2026_refundable_credit_stops_the_final_package(year, form, flags, stopped):
+    """Schedule 3-A lowers these credits and nothing here computes it: the refund can read too high."""
+    from agents.lib.tax_computations.federal.applicable_law import filing_issues
+    result = _result(meta={"tax_year": year, "filing_status": "MFJ"}, form_1040=form)
+    issues = filing_issues(result, {"tax_year": year, "flags": flags}, {"tax_year": year})
+    assert any("Schedule 3-A" in issue for issue in issues) is stopped
+    # /tax-compute reads the tie-out, and quotes the refund before any package exists.
+    report = tie_out.evaluate([], result, [], profile_flags=flags)
+    assert any("Schedule 3-A" in note for note in report.advisories) is stopped
 
 
 def test_pdf_transfer_mapping_has_one_row_per_assembly_entry(tmp_path, monkeypatch):

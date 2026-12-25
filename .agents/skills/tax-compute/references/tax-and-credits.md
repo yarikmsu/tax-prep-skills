@@ -197,7 +197,7 @@ aggregate `total_1291_addon` (Σ funds' deferred tax at each prior PFIC year's t
 rate + the §6621 interest charge) is an ADDITIONAL TAX added AFTER nonrefundable
 credits: per the IRS Instructions for Form 8621 (Rev. Dec 2025, Part V line 16), the
 deferred tax is entered to the LEFT of Form 1040 line 24 and the interest on Schedule
-2 line 17p (→ Schedule 2 Part II → Form 1040 line 23 → line 24). **Do NOT add it to
+2 line 17p, or 19a on the 2026 form (→ Schedule 2 Part II → Form 1040 line 23 → line 24). **Do NOT add it to
 line 16** — line 16 feeds the pre-credit base (line 22 = line 16 + line 17 − credits),
 so a §1291 charge on line 16 would be reduced by the CTC and other nonrefundable
 credits and UNDERSTATE the tax. Set **`form_1040.line_24_total_tax` =
@@ -577,11 +577,13 @@ threshold. When Schedule SE earnings and Medicare wages together exceed the
 threshold, enter the reviewed Form 8959 wage inputs. Use all W-2 box 5 amounts,
 Form 4137 line 6 and Form 8919 line 6. Record line 4 in
 `form_8959_additional_medicare.line_4_total_medicare_wages` if the intake ledger
-does not contain every W-2 box 5. Record any separately computed RRTA tax on
-line 17. Exclude all Form 8959 tax from `schedule_se.inputs.remaining_other_taxes`
+does not contain every W-2 box 5. Record any separately computed RRTA tax in
+`line_17_rrta_additional_tax`, which is line 11 on the 2026 form. Exclude all Form 8959 tax from `schedule_se.inputs.remaining_other_taxes`
 and confirm with `other_taxes_exclude_additional_medicare: true`. The builder
 derives Part II from Schedule SE line 6 for each filer and Form 8959 line 4,
 and carries Form 8959 line 18 through Schedule 2 line 11 to Form 1040 line 23.
+The 2026 forms split that total: wages on Form 8959 line 12 to Schedule 2 line 17b,
+self-employment on line 18 to Schedule 2 line 11. The sum on line 23 is the same.
 It refuses a line 4 below the parsed box 5 amounts plus boxes 3 and 7 of any
 W-2 without box 5, lines 2 and 3 below the Form 4137 and Form 8919 amounts on
 Schedule SE, and a line 17 below the tax on listed RRTA compensation. A

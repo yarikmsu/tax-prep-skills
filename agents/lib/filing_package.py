@@ -998,6 +998,7 @@ def _form_rows(values: dict, section: str, year: int | None) -> tuple[list, list
         qbi = "line_13a_qbi_deduction"
         if year is not None and year < 2025 and qbi in fields:
             fields.setdefault("line_13_qbi_deduction", fields.pop(qbi))
+    fields = pdf_render.printed_lines(fields, section, year)
 
     numbered: list[tuple[tuple[int, str], list]] = []
     supporting = {}
