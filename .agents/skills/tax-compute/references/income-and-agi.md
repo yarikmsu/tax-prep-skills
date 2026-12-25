@@ -747,7 +747,9 @@ Line 12: Standard deduction (from tax_law JSON = the §63(c) BASE for the
              65+ AND one per blind person, for filers taking the STANDARD
              deduction. Fetch `federal.additional_standard_deduction` and add
              `additional_standard_deduction(status, boxes, amounts)`, with
-             `age_and_blind_boxes(profile, status)` for the boxes. On MFS add
+             `age_and_blind_boxes(profile, status)` for the boxes. If
+             `ca_exemptions.primary_blind` or, on a joint return,
+             `spouse_blind` is null, ask first, in any state. On MFS add
              the spouse's boxes too when the spouse has no income, files no
              return and cannot be claimed. Leaving it out overstates taxable
              income for a 65+/blind filer.

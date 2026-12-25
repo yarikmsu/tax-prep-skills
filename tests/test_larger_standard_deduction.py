@@ -10,6 +10,7 @@ from agents.lib.tax_computations.federal import applicable_law
 from agents.lib.tax_law_fetcher import TaxLawSetError, check_freshness
 from tests.test_ca_one_calculator import FAMILY
 from tests.test_projected_california import _law, _report
+from tests.test_projection import _forecast_law, _proj, _schedule_a_forecast
 from tests.test_tax_law_fetcher import _fresh_cache, _read, _set, _write_cache
 
 ADDED = {"married": 1600, "unmarried": 2000}  # 2025
@@ -80,6 +81,45 @@ def test_the_projection_counts_it():
     assert base.total_tax - both.total_tax == 660  # 20% in the made-up law
     itemized = _report(law, profile=_older(), itemized_deductions=base.deduction + 1000).federal
     assert not itemized.itemized and itemized.deduction == one.deduction
+
+
+@pytest.mark.parametrize("mortgage, itemized", [(31000, False), (40000, True)])
+@pytest.mark.parametrize("entered", [30000, 31650])
+def test_a_schedule_a_forecast_can_hold_the_basic_amount(entered, mortgage, itemized):
+    law = _forecast_law()
+    law["federal"]["additional_standard_deduction"] = {"married": 1650}
+    inputs = _schedule_a_forecast(mortgage_interest=mortgage) | {"standard_deduction": entered}
+    priced = projection.project_federal_tax(_proj(schedule_a_inputs=inputs), {"filing_status": "MFJ", **OLD}, law)
+    assert (priced.itemized, priced.deduction) == (itemized, 40000 if itemized else 31650)
+
+
+def test_a_schedule_a_forecast_with_another_amount_stops():
+    law = _forecast_law()
+    law["federal"]["additional_standard_deduction"] = {"married": 1650}
+    inputs = _schedule_a_forecast(mortgage_interest=31000) | {"standard_deduction": 28350}
+    with pytest.raises(projection.ProjectionError, match="standard deduction differs"):
+        projection.project_federal_tax(_proj(schedule_a_inputs=inputs), {"filing_status": "MFJ", **OLD}, law)
+
+
+@pytest.mark.parametrize("changes, asked", [
+    ({}, []),
+    ({"ca_exemptions": {"primary_blind": None, "spouse_blind": False}}, ["ca_exemptions.primary_blind"]),
+    ({"ca_exemptions": {"primary_blind": False}}, ["ca_exemptions.spouse_blind"]),
+    ({"ca_exemptions": {"primary_blind": False}, "filing_status": "Single"}, []),
+    ({"flags": {}}, ["primary.dob", "spouse.dob"]),
+    ({"flags": {}, "primary": {"dob": "1980-01-02"}, "spouse": {"dob": "1980-01-02"}}, []),
+])
+def test_the_projection_asks_for_an_answer_nobody_gave(changes, asked):
+    profile = FAMILY | changes
+    note = projection._larger_deduction_note(profile, profile["filing_status"])
+    assert ("" if note is None else note).count("`") == 2 * len(asked)
+    assert all(f"`{name}`" in note for name in asked)
+
+
+def test_a_separate_return_names_the_boxes_of_the_spouse():
+    assert "spouse has no income" in projection._larger_deduction_note(FAMILY, "MFS")
+    unanswered = FAMILY | {"ca_exemptions": {}}
+    assert "ca_exemptions.primary_blind" in projection.render_markdown(_report(_law(), profile=unanswered))
 
 
 def test_the_projection_names_the_missing_amount():

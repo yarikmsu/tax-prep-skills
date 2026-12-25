@@ -544,6 +544,23 @@ def _senior_deduction_note(profile: dict, fs: str, overrides: dict, year: "int |
             "`compute_schedule_1a` and enter the total there.")
 
 
+def _larger_deduction_note(profile: dict, fs: str) -> "str | None":
+    """What the larger standard deduction can still lack, because nobody answered."""
+    flags, exemptions = profile.get("flags") or {}, profile.get("ca_exemptions") or {}
+    asked = []
+    for who in ("primary", "spouse")[:2 if fs == "MFJ" else 1]:
+        if type(exemptions.get(f"{who}_blind")) is not bool:
+            asked.append(f"`ca_exemptions.{who}_blind`")
+        if type(flags.get(f"age_65_plus_{who}")) is not bool and not (profile.get(who) or {}).get("dob"):
+            asked.append(f"`{who}.dob`")
+    notes = [f"Not answered: {', '.join(asked)}. Age 65 or blindness adds to the standard deduction in every state, and without an "
+             "answer it is not counted, so the federal tax can be too high."] if asked else []
+    if fs == "MFS":
+        notes.append("If the spouse has no income, files no return and nobody can claim them, their age 65 or blindness adds to this "
+                     "standard deduction too. It is not counted here, so the federal tax can be too high.")
+    return " ".join(notes) or None
+
+
 def _left_out_notes(federal, overrides: dict, counted_benefits: bool = False, year: "int | None" = None) -> "list[str]":
     """Amounts that this projection knows of and does not price. `counted_benefits`: the reviewed NY or NC forecast names the
     taxable Social Security that `other_income` holds."""
@@ -1244,8 +1261,8 @@ def _schedule_a_deductions(schedule_a: dict) -> tuple[float, bool, float]:
 
 def _forecast_schedule_a(proj: ProjectedInputs, agi: float, fs: str,
                          year: "int | None", standard: float, fed: dict,
-                         haircut_base: float = 0.0) -> dict:
-    """Price a complete, explicitly supplied forecast; never borrow prior-year law."""
+                         haircut_base: float = 0.0, added: float = 0.0) -> dict:
+    """Price a complete, explicitly supplied forecast (`added`: the part of `standard` for age 65 and blindness); never borrow prior-year law."""
     inputs = proj.schedule_a_inputs
     if not isinstance(inputs, dict):
         raise ProjectionError("forecast_overrides.schedule_a_inputs must be an object")
@@ -1255,8 +1272,10 @@ def _forecast_schedule_a(proj: ProjectedInputs, agi: float, fs: str,
             or inputs.get("tax_year") != year
             or _canonical_status(inputs.get("filing_status"), "Schedule A forecast") != fs):
         raise ProjectionError("Schedule A forecast inputs must name this tax year and filing status")
-    if inputs.get("standard_deduction") != standard:
+    # The forecast can hold the basic amount: age 65 and blindness are added here.
+    if inputs.get("standard_deduction") not in (standard, standard - added):
         raise ProjectionError("Schedule A forecast standard deduction differs from this year's fetched amount")
+    inputs = {**inputs, "standard_deduction": standard}
     cap_key = "mfs_amount" if fs == "MFS" else "amount"
     cap = (fed.get("salt_cap") or {}).get(cap_key)
     if inputs.get("salt_cap") != _fetched_num(cap, f"federal.salt_cap.{cap_key}"):
@@ -1591,10 +1610,11 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
                        f"federal.filing_statuses.{full_key}.standard_deduction")
     proj_year = _cache_year(tax_law, requested_year)
     try:
-        std += additional_standard_deduction(fs, age_and_blind_boxes(_with_ages(profile, proj_year), fs),
-                                             fed.get("additional_standard_deduction"))
+        added = additional_standard_deduction(fs, age_and_blind_boxes(_with_ages(profile, proj_year), fs),
+                                              fed.get("additional_standard_deduction"))
     except ValueError as e:
         raise ProjectionError(str(e)) from None
+    std += added
     schedule_a = None
     if proj.schedule_a_inputs is None:
         deduction, itemized, charitable = _federal_deduction(
@@ -1621,7 +1641,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
     agi = max(0.0, gross - adjustments)
 
     if proj.schedule_a_inputs is not None:
-        schedule_a = _forecast_schedule_a(proj, agi, fs, proj_year, std, fed)
+        schedule_a = _forecast_schedule_a(proj, agi, fs, proj_year, std, fed, added=added)
         deduction, itemized, charitable = _schedule_a_deductions(schedule_a)
 
     net_ltcg = max(0.0, cap_input)
@@ -1743,7 +1763,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
         # that provisional deduction, then re-compute QBI against final line 12.
         top = max(brackets, key=lambda b: b.get("rate", 0))
         base = max(0.0, agi - sch1a - tax["qbi_deduction"] - _num(top.get("min"), "top bracket"))
-        schedule_a = _forecast_schedule_a(proj, agi, fs, proj_year, std, fed, base)
+        schedule_a = _forecast_schedule_a(proj, agi, fs, proj_year, std, fed, base, added)
         deduction, itemized, charitable = _schedule_a_deductions(schedule_a)
         tax = price(deduction, charitable)
     over_limit = has_business and tax["taxable_income"] + tax["qbi_deduction"] > (qbi_limit or 0)
@@ -3072,7 +3092,8 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
             *_left_out_notes(federal, inputs.get("forecast_overrides") or {}, counted_benefits=(
                 state_schedule is not None and bool((forecast or {}).get("taxable_social_security"))),
                 year=year),
-            *filter(None, [_senior_deduction_note(profile, fs, inputs.get("forecast_overrides") or {}, year),
+            *filter(None, [_larger_deduction_note(profile, fs),
+                           _senior_deduction_note(profile, fs, inputs.get("forecast_overrides") or {}, year),
                            _california_cut_note(federal, state, proj, fs, tax_law.get("state") or {}, _last_ca_law(prior_tax_law, year))])],
         medicare_withholding_note=_medicare_withholding_note(proj, tax_law),
         itemized_deduction_note=_itemized_deduction_note(federal, state),

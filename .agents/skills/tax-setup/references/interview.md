@@ -550,8 +550,8 @@ do not ask age again. Re-use `has_1099g_state_refund` for state refunds and
 work the federal tax-benefit worksheet before subtracting the taxable part.
 
 - Is either filer eligible for the California blind exemption? → `ca_has_blind_exemption`.
-  Record each person's eligibility as `ca_exemptions.primary_blind` and,
-  on a joint return, `spouse_blind`. Ask whether another taxpayer **can** claim
+  Re-use the blindness answers in `ca_exemptions.primary_blind` and
+  `spouse_blind`; do not ask again. Ask whether another taxpayer **can** claim
   either filer, even if they will not, and record `primary_can_be_claimed` /
   `spouse_can_be_claimed` in `ca_exemptions`. Explicit booleans are required;
   the builder combines them with the existing senior flags and dependent list.
@@ -923,6 +923,10 @@ federal credit is computed by the engine.
     separately (§70203 is unavailable to MFS). Ask for the VIN and the GVWR;
     route an unknown/over-14,000-lb vehicle to manual verification (don't set
     the flag).
+- **Legally blind** (either spouse) by year end? Ask every filer, in every
+  state → `ca_exemptions.primary_blind` and, for a married couple,
+  `spouse_blind`: an explicit yes or no for each. Blindness adds to the
+  FEDERAL standard deduction (§63(f)), so the answer is not only for California.
 - **Age 65 or older** (either spouse) by year end? → sets
   `age_65_plus_primary` / `age_65_plus_spouse`. Drives BOTH the §63(f)
   additional standard deduction AND the separate OBBBA §70103 enhanced senior

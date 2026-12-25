@@ -71,6 +71,7 @@
     "ftb_bill_eligible_confirmed": null
   },
   "ca_exemptions": {
+    "_comment_blind": "primary_blind / spouse_blind are for every filer, in every state: legally blind by year end adds to the federal standard deduction. Record true or false.",
     "primary_can_be_claimed": null,
     "primary_schedule_p_child": null,
     "spouse_can_be_claimed": null,
