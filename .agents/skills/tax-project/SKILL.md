@@ -94,6 +94,11 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    and — for TY2025-2028 — the OBBBA **Schedule 1-A** total via `forecast_overrides.schedule_1a`,
    estimated with `compute_schedule_1a`: tips + overtime premium + car-loan + senior, a
    below-AGI deduction that lowers projected taxable income but not AGI).
+   Enter a bonus and vesting stock for the whole year, past vests included, and ask what
+   federal and state income tax is withheld from them (`forecast_overrides.
+   extra_pay_federal_withholding`, `extra_pay_state_withholding`) and how much of that pay
+   `ytd.wages` already holds (`extra_pay_in_ytd`): the engine refuses without them. Where a
+   job pays over $200,000, ask for `medicare_wages_over_200k`, as the template explains.
    With wages and self-employment profit, also ask for `ytd.ss_wages`: the year-to-date
    Social Security wages and tips (W-2 boxes 3 and 7). On a joint projection, ask too
    for the full-year figure of the spouse who owns the business, 0 if none, and enter
@@ -254,7 +259,7 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
 
    **`as_of_date` must be null, not empty, to mean "absent".** In an OPEN year every PRESENT value is validated and a malformed one is refused outright — the run produces no report at all, because substituting today's date would silently relabel the YTD figures beside it. A workspace created from an older template may carry `"as_of_date": ""` (or `0`), which used to fall through to today's date and now blocks: edit it to `null`, to the MM-DD the YTD figures are current to, or pass `--as-of MM-DD` for this run.
 
-   **Read these 22 things out of the payload before you summarize anything.** The
+   **Read these 23 things out of the payload before you summarize anything.** The
    markdown in the next step carries them in prose, but the audit line below is written
    from HERE, and `safe_harbor.covered` alone is not the verdict:
 
@@ -370,6 +375,9 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
      payment recommended here read LOW. Surface each verbatim beside the figure it
      qualifies, and ask how the spouse files before presenting a balance as the amount
      to pay.
+   - **`medicare_withholding_note`** — non-null means a job may pay over $200,000 and the
+     0.9% its employer withholds is not counted, so the balance and payments can read too
+     high. Ask for `forecast_overrides.medicare_wages_over_200k` and run again.
    - **`business_owner_note`** — non-null on a joint projection with SE tax, which is
      priced for one business owner. Ask whether both spouses have a business; if so, the
      SE tax, balance and payment targets can be too low or too high. Surface it verbatim

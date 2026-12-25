@@ -393,6 +393,33 @@ def _business_owner_note(fs: str, federal, proj) -> "str | None":
     return note
 
 
+def _employer_medicare_limit(tax_law: dict) -> "float | None":
+    """§3102(f)(1): an employer withholds the 0.9% on what it pays over $200,000,
+    whatever the filing status. The cache holds that amount as a single filer's."""
+    return additional_medicare_threshold(tax_law, "Single")
+
+
+def _medicare_withholding(proj, tax_law: dict) -> float:
+    """Form 8959 line 24, a payment on Form 1040 line 25c."""
+    limit = _employer_medicare_limit(tax_law)
+    if not proj.medicare_wages_over_200k or limit is None:
+        return 0.0
+    rate = (tax_law["federal"]["additional_medicare_tax"] or {}).get("rate", 0.009)
+    # Never on more than the wages this projection prices.
+    over = min(proj.medicare_wages_over_200k, max(0.0, (proj.medicare_wages or proj.wages) - limit))
+    return round(over * rate, 2)
+
+
+def _medicare_withholding_note(proj, tax_law: dict) -> "str | None":
+    limit = _employer_medicare_limit(tax_law)
+    if proj.medicare_wages_over_200k is not None or limit is None or (proj.medicare_wages or proj.wages) <= limit:
+        return None
+    return ("An employer also withholds a 0.9% Medicare tax from what it pays one person over $200,000. That is not "
+            "counted here, so the balance and the payments can read too high. Enter "
+            "`forecast_overrides.medicare_wages_over_200k`: each job's full-year Medicare wages above 200,000, "
+            "added together, 0 if no job pays that much.")
+
+
 def _itemized_deduction_note(federal, state) -> "str | None":
     """The banner for a declared itemized total, which is priced as entered.
     Parts of it move with income and the projection holds them, so a total
@@ -1016,6 +1043,28 @@ def _forecast_schedule_a(proj: ProjectedInputs, agi: float, fs: str,
         raise ProjectionError(f"Cannot re-price Schedule A forecast: {redact(exc)}") from None
 
 
+def _extra_pay_answers(overrides: dict, extra_pay: float) -> "tuple[float, float, float]":
+    """The federal and state income tax withheld from the year's bonus and vested
+    stock, and how much of that pay the paystub already holds. Left out, the first
+    two over-state the balance and every payment, and the third counts a past vest
+    twice, so an unanswered one refuses."""
+    questions = {
+        "extra_pay_federal_withholding": "the federal income tax withheld from it over the year, 0 if none",
+        "extra_pay_state_withholding": "the state income tax withheld from it over the year, with any New York City "
+                                       "or Yonkers tax, 0 if none",
+        "extra_pay_in_ytd": "how much of it `ytd.wages` already holds, 0 if none has been paid yet"}
+    amounts = []
+    for key, question in questions.items():
+        amount = _declared_answer(overrides, key)
+        if amount is None and extra_pay:
+            raise ProjectionError(f"forecast_overrides.{key} is not set. This projection counts a bonus or vested "
+                                  f"stock, so enter {question}. The paystub of an earlier bonus or vest shows it.")
+        if (amount or 0) > max(0.0, extra_pay):
+            raise ProjectionError(f"forecast_overrides.{key} is more than the bonus and vested stock entered.")
+        amounts.append(amount or 0.0)
+    return amounts[0], amounts[1], amounts[2]
+
+
 def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
               overrides: dict, recurring: dict, estimates: dict) -> ProjectedInputs:
     frac = elapsed_fraction(as_of)
@@ -1026,7 +1075,12 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
     recurring = recurring or {}
     estimates = estimates or {}
 
-    def ann(key):
+    extra_pay = (_num(overrides.get("year_end_bonus"), "year_end_bonus")
+                 + _num(overrides.get("rsu_vesting"), "rsu_vesting"))
+    extra_federal, extra_state, already_paid = _extra_pay_answers(overrides, extra_pay)
+    paid_share = already_paid / extra_pay if already_paid else 0.0
+
+    def ann(key, paid=0.0):
         # _nonneg_num: every YTD figure this annualizes — wages, the three
         # withholding fields, ss_wages — is a quantity that cannot be
         # negative. A sign typo in withholding is the costly one: it makes
@@ -1034,13 +1088,16 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
         # schedule and the 4(c) figure, which is the OVER-stating direction
         # AGENTS.md makes a hard error. Capital gains are signed and are read
         # with `_num` below, not through here.
-        return round(_nonneg_num(ytd.get(key), f"ytd.{key}") / frac, 2)
+        # `paid` is a past bonus or vest: it comes back whole below, never scaled.
+        steady = _nonneg_num(ytd.get(key), f"ytd.{key}") - paid
+        if round(steady, 2) < 0:
+            raise ProjectionError(f"ytd.{key} is less than the part of the bonus and vested stock that "
+                                  "forecast_overrides.extra_pay_in_ytd says it holds. Check both.")
+        return round(steady / frac, 2)
 
-    extra_pay = (_num(overrides.get("year_end_bonus"), "year_end_bonus")
-                 + _num(overrides.get("rsu_vesting"), "rsu_vesting"))
-    wages = round(ann("wages") + extra_pay, 2)
+    wages = round(ann("wages", already_paid) + extra_pay, 2)
     ytd_medicare = _nonneg_num(ytd.get("medicare_wages"), "ytd.medicare_wages")
-    medicare_wages = round(ytd_medicare / frac, 2) if ytd_medicare else wages
+    medicare_wages = round(max(0.0, ytd_medicare - already_paid) / frac + extra_pay, 2) if ytd_medicare else wages
 
     cg_legacy = _num(overrides.get("capital_gains"), "capital_gains")
     cg_short = _num(overrides.get("capital_gains_short"), "capital_gains_short")
@@ -1083,12 +1140,13 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
 
     return ProjectedInputs(
         wages=wages,
-        federal_withholding=ann("federal_withholding"),
-        state_withholding=ann("state_withholding"),
+        federal_withholding=round(ann("federal_withholding", extra_federal * paid_share) + extra_federal, 2),
+        state_withholding=round(ann("state_withholding", extra_state * paid_share) + extra_state, 2),
         medicare_wages=medicare_wages,
         medicare_withheld=ann("medicare_withheld"),
         # A job that pays no Social Security tax pays none on its bonus either.
-        ss_wages=(round(ann("ss_wages") + extra_pay, 2) if ann("ss_wages")
+        # The yearly limit can stop the paystub's line below the bonus it holds.
+        ss_wages=(round(ann("ss_wages", min(already_paid, ytd["ss_wages"])) + extra_pay, 2) if ann("ss_wages")
                   else None if ytd.get("ss_wages") is None else 0.0),
         capital_gains=cg_legacy,
         capital_gains_short=cg_short,
@@ -1110,6 +1168,8 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
         taxable_interest=_num(recurring.get("taxable_interest"), "taxable_interest"),
         self_employment_net=_num(overrides.get("self_employment_net"), "self_employment_net"),
         business_owner_ss_wages=_declared_answer(overrides, "business_owner_ss_wages"),
+        medicare_wages_over_200k=_declared_answer(overrides, "medicare_wages_over_200k"),
+        extra_pay_federal_withholding=round(extra_federal, 2),
         other_income=_num(overrides.get("other_income"), "other_income"),
         # _nonneg_num, at the PARSE boundary, named for the JSON field the
         # user actually edits. A negative here is invalid input either way,
@@ -1338,13 +1398,14 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
         schedule_a = _forecast_schedule_a(proj, agi, fs, proj_year, std, fed, base)
         deduction, itemized, charitable = _schedule_a_deductions(schedule_a)
         tax = price(deduction, charitable)
-    balance = round(tax["total_federal_tax"] - proj.federal_withholding - proj.estimated_fed_paid, 2)
+    withholding = round(proj.federal_withholding + _medicare_withholding(proj, tax_law), 2)
+    balance = round(tax["total_federal_tax"] - withholding - proj.estimated_fed_paid, 2)
 
     federal = FederalProjection(
         gross_income=tax["gross_income"], adjustments=tax["adjustments"], agi=tax["agi"],
         taxable_income=tax["taxable_income"], tax_before_credits=tax["tax_before_credits"],
         ctc=tax["ctc"], se_tax=tax["se_tax"], additional_medicare=tax["additional_medicare"],
-        total_tax=tax["total_federal_tax"], withholding=round(proj.federal_withholding, 2),
+        total_tax=tax["total_federal_tax"], withholding=withholding,
         estimates_paid=round(proj.estimated_fed_paid, 2), balance=balance, used_qdcg=tax["used_qdcg"],
         niit=tax["niit"], qbi_over_threshold=tax["qbi_over_threshold"],
         schedule_1a_unfetched=schedule_1a_unfetched,
@@ -2587,6 +2648,7 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
         mfs_deduction_note=mfs_deduction_note,
         state_mfs_deduction_note=state_mfs_deduction_note,
         business_owner_note=_business_owner_note(fs, federal, proj),
+        medicare_withholding_note=_medicare_withholding_note(proj, tax_law),
         itemized_deduction_note=_itemized_deduction_note(federal, state),
         charitable_gifts_note=_charitable_gifts_note(
             federal, None if federal.schedule_a_repriced else proj.itemized_deductions))
@@ -3708,6 +3770,7 @@ def _report_to_dict(r: ProjectionReport) -> dict:
         "mfs_deduction_note": r.mfs_deduction_note,
         "state_mfs_deduction_note": r.state_mfs_deduction_note,
         "business_owner_note": r.business_owner_note,
+        "medicare_withholding_note": r.medicare_withholding_note,
         "itemized_deduction_note": r.itemized_deduction_note,
         "charitable_gifts_note": r.charitable_gifts_note,
     }

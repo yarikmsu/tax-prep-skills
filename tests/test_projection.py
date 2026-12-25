@@ -145,6 +145,9 @@ def test_validate_pay_frequency_rejects_unknown():
         P.validate_pay_frequency("annually")
 
 
+_NOTHING_WITHHELD = {"extra_pay_federal_withholding": 0, "extra_pay_state_withholding": 0, "extra_pay_in_ytd": 0}
+
+
 def _ytd_half_year():
     return {
         "wages": 50000, "federal_withholding": 6000, "state_withholding": 2000,
@@ -155,7 +158,7 @@ def _ytd_half_year():
 def test_annualize_scales_steady_items_and_adds_overrides_full_year():
     as_of = datetime.date(2026, 7, 2)  # day 183 of 365
     frac = P.elapsed_fraction(as_of)
-    overrides = {"year_end_bonus": 10000, "rsu_vesting": 5000, "capital_gains": 3000,
+    overrides = {"year_end_bonus": 10000, "rsu_vesting": 5000, "capital_gains": 3000, **_NOTHING_WITHHELD,
                  "self_employment_net": 0, "other_income": 1000, "schedule_1a": 8000}
     recurring = {"taxable_interest": 800, "ordinary_dividends": 1200, "qualified_dividends": 900}
     proj = P.annualize(_ytd_half_year(), as_of, "biweekly", overrides, recurring,
@@ -202,6 +205,124 @@ def test_annualize_carries_estimates_and_defaults_medicare_wages_to_wages():
     assert proj.estimated_fed_paid == 1500
     assert proj.estimated_state_paid == 300
     assert proj.medicare_wages == proj.wages
+
+
+@pytest.mark.parametrize("medicare_ytd", [120000, 126000, None])
+def test_a_bonus_and_vested_stock_count_as_medicare_wages(medicare_ytd):
+    """A paystub's Medicare wages stop at its date. The bonus and the stock still to
+    come were added to wages and Social Security wages only, so the 0.9% tax on
+    them was missing: here (126,000 + 200,000 + 100,000 - 250,000) x 0.9%."""
+    proj = P.annualize({"wages": 120000, "ss_wages": 120000, "medicare_wages": medicare_ytd},
+                       datetime.date(2026, 12, 31), "biweekly",
+                       {"year_end_bonus": 200000, "rsu_vesting": 100000, **_NOTHING_WITHHELD,
+                        "itemized_deductions": 0, "charitable_cash_gifts": 0}, {}, {})
+    assert proj.medicare_wages == (medicare_ytd or 120000) + 300000
+    federal = P.project_federal_tax(proj, _profile_mfj(), _tax_law_2026())
+    assert federal.additional_medicare == (1584.0 if medicare_ytd == 126000 else 1530.0)
+
+
+def test_the_tax_withheld_from_a_bonus_and_stock_is_counted():
+    """100,000 of stock raised the tax and left the withholding where the paystub had
+    it, so the balance and the W-4 advice read too high by all the tax withheld from it."""
+    stock = {"rsu_vesting": 100000}
+    californian = {**_profile_mfj(), "address": {"state": "CA"}}
+    none, some = (_report({**stock, **withheld}, profile=californian) for withheld in (
+        _NOTHING_WITHHELD, {**_NOTHING_WITHHELD, "extra_pay_federal_withholding": 22000,
+                            "extra_pay_state_withholding": 6600}))
+    assert round(some.federal.withholding - none.federal.withholding, 2) == 22000
+    assert round(none.federal.balance - some.federal.balance, 2) == 22000
+    assert round(none.state.balance - some.state.balance, 2) == 6600
+    assert some.safe_harbor.withholding == some.federal.withholding
+
+
+@pytest.mark.parametrize("answers, missing", [
+    ({}, "extra_pay_federal_withholding"),
+    ({"extra_pay_federal_withholding": 0}, "extra_pay_state_withholding"),
+    ({"extra_pay_federal_withholding": None, "extra_pay_state_withholding": 0}, "extra_pay_federal_withholding"),
+    ({"extra_pay_federal_withholding": 0, "extra_pay_state_withholding": 0}, "extra_pay_in_ytd"),
+])
+def test_a_bonus_without_its_withholding_is_refused(answers, missing):
+    for pay in ({"year_end_bonus": 10000}, {"rsu_vesting": 10000}):
+        with pytest.raises(P.ProjectionError, match=f"{missing} is not set"):
+            _report({**pay, **answers})
+    assert _report(answers).federal.withholding == _report({}).federal.withholding
+
+
+@pytest.mark.parametrize("pay", [{}, {"year_end_bonus": 10000}])
+def test_no_more_is_withheld_from_a_bonus_than_the_bonus(pay):
+    for name in _NOTHING_WITHHELD:
+        with pytest.raises(P.ProjectionError, match=f"{name} is more than"):
+            _report({**pay, **_NOTHING_WITHHELD, name: 10000.01})
+
+
+def _quarterly_vests(paid=50000, **changes):
+    """80,000 of salary and four vests of 25,000, each with 5,500 federal and 2,500
+    state tax withheld. The paystub at exactly half a year holds two of them."""
+    ytd = {"wages": 90000, "ss_wages": 90000, "medicare_wages": 92000,
+           "federal_withholding": 5000 + 11000, "state_withholding": 1500 + 5000, **changes}
+    return P.annualize(ytd, datetime.date(2026, 7, 2), "biweekly",
+                       {"rsu_vesting": 100000, "extra_pay_federal_withholding": 22000,
+                        "extra_pay_state_withholding": 10000, "extra_pay_in_ytd": paid}, {}, {})
+
+
+def test_stock_already_on_the_paystub_is_counted_once(monkeypatch):
+    monkeypatch.setattr(P, "elapsed_fraction", lambda _as_of: 0.5)
+    proj = _quarterly_vests()
+    assert (proj.wages, proj.ss_wages, proj.medicare_wages) == (180000, 180000, 184000)
+    assert (proj.federal_withholding, proj.state_withholding) == (32000, 13000)
+    # The Social Security limit stops that line early on a paystub with a large vest.
+    assert _quarterly_vests(ss_wages=40000).ss_wages == 100000
+
+
+@pytest.mark.parametrize("paid, changes, reason", [
+    (100000.01, {"wages": 200000}, "extra_pay_in_ytd is more than"),
+    (90000.01, {}, "ytd.wages is less than"),
+    (50000, {"federal_withholding": 10999}, "ytd.federal_withholding is less than"),
+    (50000, {"state_withholding": 4999}, "ytd.state_withholding is less than"),
+])
+def test_a_paystub_that_cannot_hold_the_stock_is_refused(paid, changes, reason):
+    with pytest.raises(P.ProjectionError, match=reason):
+        _quarterly_vests(paid, **changes)
+
+
+def test_missing_paystub_withholding_is_named_beside_a_bonus():
+    def says(withheld):
+        report = _build_report(
+            {"pay_frequency": "biweekly", "ytd": {"wages": 60000, "federal_withholding": withheld},
+             "forecast_overrides": {"rsu_vesting": 100000, **_NOTHING_WITHHELD, "extra_pay_federal_withholding": 22000}},
+            _profile_mfj(), _tax_law_2026(), None, 2026, datetime.date(2026, 7, 2))
+        return "verify YTD withholding was entered" in P.render_markdown(report)
+    assert says(None) and not says(5000)
+
+
+def _credit(over, wages=420000, status="Single"):
+    federal = P.project_federal_tax(_proj(wages=wages, medicare_wages=wages, medicare_wages_over_200k=over),
+                                    {"filing_status": status, "dependents": []}, _tax_law_2026())
+    return federal.additional_medicare, round(federal.withholding - 12000, 2), federal
+
+
+def test_the_medicare_tax_an_employer_withholds_over_200000_is_counted():
+    """Form 8959 line 24. One job of 420,000: (420,000 - 200,000) x 0.9% is both the
+    tax and the withholding. A couple's tax starts at 250,000 and the withholding does not."""
+    tax, withheld, federal = _credit(220000)
+    assert (tax, withheld) == (1980.0, 1980.0)
+    assert federal.balance == round(federal.total_tax - 12000 - 1980, 2)
+    assert _credit(220000, status="MFJ")[:2] == (1530.0, 1980.0)
+    assert _credit(0)[:2] == (1980.0, 0.0)          # two jobs, neither over 200,000
+    assert _credit(300000)[1] == 1980.0             # never more than the wages priced allow
+    assert _credit(5000, wages=150000)[1] == 0.0
+
+
+def test_unanswered_medicare_withholding_is_named():
+    def note(wages, **answers):
+        return _build_report({"pay_frequency": "biweekly", "ytd": {"wages": wages}, "forecast_overrides": answers},
+                             _profile_mfj(), _tax_law_2026(), None, 2026, datetime.date(2026, 12, 31))
+    report = note(220000)
+    assert "medicare_wages_over_200k" in report.medicare_withholding_note
+    assert "too high" in report.medicare_withholding_note
+    assert report.medicare_withholding_note in P.render_markdown(report)
+    assert note(200000).medicare_withholding_note is None
+    assert note(220000, medicare_wages_over_200k=0).medicare_withholding_note is None
 
 
 def _sch1a_full_limits():
@@ -344,7 +465,7 @@ def test_a_bonus_and_stock_pay_fill_the_social_security_limit():
     # 50,000 in half a year is about 100,000; pay of 84,500 more reaches the limit.
     # A job that pays no Social Security tax pays none on its bonus.
     as_of = datetime.date(2026, 7, 2)
-    ytd, extra = _ytd_half_year(), {"year_end_bonus": 20000, "rsu_vesting": 64500}
+    ytd, extra = _ytd_half_year(), {"year_end_bonus": 20000, "rsu_vesting": 64500, **_NOTHING_WITHHELD}
     plain, more = (P.annualize(ytd, as_of, "biweekly", overrides, {}, {}).ss_wages for overrides in ({}, extra))
     assert round(more - plain, 2) == 84500
     for answer in (None, 0):
@@ -5459,7 +5580,7 @@ def test_the_payload_field_count_matches_the_bullets_that_follow_it(skill):
              "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
              "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
              "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20,
-             "21": 21, "22": 22}
+             "21": 21, "22": 22, "23": 23}
     text = skill_text(skill)
     stated = re.search(
         r"Read these (\w+) things out of the payload", text)

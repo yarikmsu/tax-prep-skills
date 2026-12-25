@@ -50,7 +50,8 @@ Keep all payments outside state raw inputs. Enter actual YTD withholding in
 `ytd.state_withholding` and all estimated payments/eligible prior overpayments
 in `estimated_payments_made.state`, explicit zeroes when none. **For NY the
 withholding is State, NYC and Yonkers together** (boxes 17 and applicable 19),
-matching all four taxes covered by IT-2105. Do not add the same payments again
+matching all four taxes covered by IT-2105, and so is
+`forecast_overrides.extra_pay_state_withholding` for a bonus or vested stock. Do not add the same payments again
 as credits. Keep generic `state_modification_amounts` and
 `state_local_applicability` absent; this path uses its dedicated worksheets.
 NY requires `ny.all_withholding_confirmed: true` after verifying that the

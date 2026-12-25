@@ -729,8 +729,8 @@ def render_markdown(r: ProjectionReport) -> str:
     lines.append(f"- Elapsed fraction of year: {r.proj.elapsed_fraction:.0%}")
     lines.append(f"- Pay frequency: {r.pay_frequency} ({r.proj.paychecks_remaining} paychecks remaining)")
     lines.append("- Steady wages and withholding are annualized from YTD (assumes the rest of the "
-                 "year continues at the YTD rate); bonuses, vesting, and capital gains are taken "
-                 "as the full-year amounts you entered.")
+                 "year continues at the YTD rate); bonuses and vesting, with the tax withheld from "
+                 "them, and capital gains are taken as the full-year amounts you entered.")
     lines += _prior_baseline_lines(
         r.baseline_source, r.year,
         ca_prior_resolved=(r.ca_safe_harbor is not None
@@ -747,8 +747,8 @@ def render_markdown(r: ProjectionReport) -> str:
             "defaults to $0 unless entered directly in "
             "`projection_inputs.json` — real recurring income left at $0 "
             "understates the projection.")
-    if r.proj.federal_withholding == 0:
-        lines.append("- **Note:** projected federal withholding is $0 — verify YTD withholding was entered.")
+    if r.proj.federal_withholding == r.proj.extra_pay_federal_withholding:
+        lines.append("- **Note:** the paystub's federal withholding is $0 — verify YTD withholding was entered.")
     lines.append(
         "- **Second-order effects (use /tax-compute for the exact figures):** "
         "the standard deduction is the base amount — no §63(f) age-65/blind "
@@ -797,6 +797,8 @@ def render_markdown(r: ProjectionReport) -> str:
               ""]
     if r.business_owner_note:
         lines += [f"> **⚠ {r.business_owner_note}**", ""]
+    if r.medicare_withholding_note:
+        lines += [f"> **⚠ {r.medicare_withholding_note}**", ""]
     if r.mfs_deduction_note:
         lines += [f"> **⚠ {r.mfs_deduction_note}**", ""]
 
