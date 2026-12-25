@@ -945,11 +945,11 @@ def render_markdown(r: ProjectionReport) -> str:
                   f"| Status | {_ca_status(csh)} |", ""]
         lines += _ca_notes(csh)
         # The §19136.3 test above ran on a PROXY CA AGI (federal-composition
-        # income; no CA adjustments like the HSA add-back) — say so, and get
+        # income; the HSA money entered is its one CA adjustment) — say so, and get
         # loud near the cliff where the proxy could mask a crossing.
         lines.append(
-            "- Projected CA AGI here is a federal-composition proxy (CA "
-            "adjustments such as the HSA add-back are not modeled) — verify "
+            "- Projected CA AGI here is a federal-composition proxy (of the CA "
+            "adjustments, only the HSA money you entered is counted) — verify "
             "against Schedule CA when near the §19136.3 threshold.")
         if (r.state is not None and not csh.high_income_90_only
                 and csh.high_income_threshold > 0

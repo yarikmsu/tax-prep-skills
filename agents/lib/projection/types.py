@@ -115,6 +115,9 @@ class ProjectedInputs:
     ira_deduction: "float | None" = None
     hsa_deduction: "float | None" = None
     student_loan_interest: "float | None" = None
+    # HSA money that payroll takes out or the employer adds (W-2 box 12, code W). It is
+    # in no wage figure here, and California taxes it. None is unanswered.
+    hsa_through_payroll: "float | None" = None
 
     @property
     def own_adjustments(self) -> float:
