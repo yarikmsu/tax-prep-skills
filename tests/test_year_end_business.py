@@ -154,7 +154,7 @@ def _with_premiums(deducted, limit):
     return start
 
 
-@pytest.mark.parametrize("changes, room", [({"sep_ira": -5000}, 5000), ({"self_employment_net": -5000}, 4646.76)])
+@pytest.mark.parametrize("changes, room", [({"sep_ira": -5000}, 5000), ({"solo_deferral": -4000, "solo_employer": -1000}, 5000), ({"self_employment_net": -5000}, 4646.76)])
 def test_a_move_that_shrinks_the_deduction_for_health_premiums_is_refused(changes, room):
     """Form 7206 stops at the profit less half the SE tax and the plan, so there the deduction falls by what the move takes."""
     assert _price(changes, _with_premiums(3000, 3000 + room)).diff.delta_total_tax < 0

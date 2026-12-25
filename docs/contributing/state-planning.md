@@ -148,6 +148,10 @@ calculation. It prices nothing, and says why, when:
 
 A SEP-IRA contribution already paid is `sep_ira_deduction` in the projection. It lowers the
 income of the business too, and a planned one adds to it under one limit.
+A solo 401(k) (`solo_deferral`, `solo_employer`) is priced the same way, and `_require_plan_limits`
+holds it to Publication 560's deduction worksheet for the self-employed. The deferral limit belongs
+to the person, so a move also gives `deferrals_elsewhere`; `deferral_choice` sets its last day.
+Not priced: the extra amount from age 50, Roth deferrals, and money already paid into such a plan.
 A change of business profit is priced as the projection taxes it, with a note on equipment:
 California has no bonus depreciation. On the page of year-end moves a business cost must
 say in `state_follows` whether the state allows it in full this year. A plan from a
