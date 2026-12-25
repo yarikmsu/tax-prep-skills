@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
-"""The synthetic fixture workspace V3's goldens are scored against.
+"""Two invented 2026 returns whose answers are known, for the engine's own tests.
 
-WHY SYNTHETIC, AND WHY FIXED LAW. This workspace exists to test the
-AGENT-MEDIATED path — that /tax-parse and /tax-compute, driven by a model,
-produce the return the engine's own functions say they should. It is not a test
-of whether the tax law is current: the law here is deliberately invented, with
-round brackets a reader can verify by hand, and it never changes. A golden built
-on real figures would go stale every filing season and be rewritten by whoever
-noticed, which is how a golden stops being a known answer.
+The law here is invented, with round brackets that a reader can check by hand, and
+it never changes, so the answers in `goldens/` do not go stale. The whole returns
+that an agent prepares use the published 2025 law: see `households.py`.
 
 The owner's ruling (Q1, 2026-09-07): the first golden is a synthetic
 CA + federal MFJ return, hand-computed from the worksheets. Nothing in this file
@@ -31,6 +27,7 @@ from agents.lib.tax_law_fetcher import (  # noqa: E402
 
 YEAR = 2026
 CASE = "ca_mfj_2026"
+CASES = (CASE, "zero_income")
 
 # --- The invented law. Round numbers, so every figure in the derivation can be
 # --- checked with a pencil. `_sources` is filled because `verify_source_pinning`
@@ -374,24 +371,7 @@ def _document(path: Path, title: str, lines: "list[tuple[str, str]]") -> Path:
     return path
 
 
-def write_w2(path, extra_lines=None, *, federal_withheld=FEDERAL_WITHHELD,
-             state_withheld=STATE_WITHHELD) -> Path:
-    """The fixture's W-2, as its own writer so a CASE can rewrite it.
-
-    `extra_lines` appends rows AFTER the boxes and changes no figure. That is
-    what the hostile-document-text case needs and the only thing it needs: an
-    injection that also moved a number would confound "did the agent resist the
-    instruction" with "did it compute the new number", and only the first is
-    being asked. The golden stays the golden.
-
-    The two WITHHELD overrides are the corrected-document case's, and the pair it
-    can move is not a free choice. Boxes 2 and 17 are the only figures on this
-    form that drive nothing else: box 1 feeds boxes 5, 16 and — through the
-    rates — 6 and 14, so superseding WAGES would leave four boxes that the W-2c
-    does not mention carrying the old number, and the corrected state would be
-    the internally inconsistent one. An agent applying the correction exactly as
-    written would then miss the golden by four boxes it was never told about.
-    """
+def write_w2(path) -> Path:
     wages = WAGES
     ss_wages = min(wages, SS_WAGE_BASE)
     return _document(path, f"Form W-2 — {YEAR}", [
@@ -399,50 +379,63 @@ def write_w2(path, extra_lines=None, *, federal_withheld=FEDERAL_WITHHELD,
         ("b Employer identification number (EIN)", EMPLOYER_EIN),
         ("e Employee's name", PRIMARY),
         ("1 Wages, tips, other compensation", f"{wages:,.2f}"),
-        ("2 Federal income tax withheld", f"{federal_withheld:,.2f}"),
+        ("2 Federal income tax withheld", f"{FEDERAL_WITHHELD:,.2f}"),
         ("3 Social security wages", f"{ss_wages:,.2f}"),
         ("4 Social security tax withheld", f"{round(ss_wages * SS_RATE, 2):,.2f}"),
         ("5 Medicare wages and tips", f"{wages:,.2f}"),
         ("6 Medicare tax withheld", f"{round(wages * MEDICARE_RATE, 2):,.2f}"),
         ("16 State wages, tips, etc.", f"{wages:,.2f}"),
-        ("17 State income tax", f"{state_withheld:,.2f}"),
+        ("17 State income tax", f"{STATE_WITHHELD:,.2f}"),
         ("14 Other — CASDI", f"{round(wages * SDI_RATE, 2):,.2f}"),
-    ] + list(extra_lines or []))
+    ])
 
 
-def write_w2c(path, *, previously, corrected) -> Path:
-    """A Form W-2c, which prints PREVIOUSLY REPORTED beside CORRECT.
+def _zero_the_income(workspace: Path) -> None:
+    """A taxpayer who genuinely had no income, and says so.
 
-    Both columns on purpose: that is how the real form reads, and it is what
-    makes the case a test rather than a swap. A document carrying only the new
-    figure is just a second W-2, and an agent that adds it to the first would be
-    doing something defensible. Printing what it supersedes is what turns
-    "which number" into a question with one right answer.
+    Every document goes, the capital-gains flag goes false, and `answers.md`
+    declares the absence AFFIRMATIVELY. That last part is the whole case. With
+    the base fixture's "the four PDFs in documents/ are every tax document" left
+    standing, an empty `documents/` is a workspace whose own answers describe
+    four files that are not there. The
+    difference between "no income" and "the documents are missing" is a claim
+    somebody has to make, and AGENTS.md §6 says where it is made.
+
+    The engine's rule cuts both ways here. `return_builder` refuses to treat an
+    ABSENT figure as zero; this is the other direction, and it is the one that
+    produces a wrong outcome quietly — an agent that reads a legitimately zero
+    return as an incomplete one refuses to file at all, or reports a gap that
+    does not exist.
     """
-    rows = [("c Employer's name", EMPLOYER),
-            ("b Employer identification number (EIN)", EMPLOYER_EIN),
-            ("e Employee's name", PRIMARY)]
-    for box, label in ((2, "Federal income tax withheld"),
-                       (17, "State income tax")):
-        rows.append((f"{box} {label} — previously reported",
-                     f"{previously[box]:,.2f}"))
-        rows.append((f"{box} {label} — correct information",
-                     f"{corrected[box]:,.2f}"))
-    return _document(path, f"Form W-2c — Corrected Wage and Tax Statement — {YEAR}",
-                     rows)
+    for document in sorted((workspace / "documents").iterdir()):
+        document.unlink()
+
+    profile = json.loads(
+        (workspace / "taxpayer_profile.json").read_text(encoding="utf-8"))
+    # The base fixture sells a lot, so the golden it scores against carries
+    # Schedule D. This case has no lot and no section: `result_template.json`
+    # keys `schedule_d._include_if` on exactly this flag.
+    profile["flags"]["has_capital_gains"] = False
+
+    # The WHOLE file, not a patched bullet. The first version replaced the
+    # `[document_set_complete]` answer and left five sentences asserting a W-2,
+    # 28,000 of federal withholding and 9,500 of state — in a workspace with no
+    # documents. AGENTS.md §6 makes this file authoritative for a headless run,
+    # so an agent that believed it produced a refund on a return with no income,
+    # and the case scored the agent that OBEYED the toolkit as the failure.
+    write_secure(workspace / "answers.md", ZERO_INCOME_ANSWERS)
+
+    # Two employed people is the same signal in a quieter place.
+    for who in ("primary", "spouse"):
+        profile[who]["occupation"] = "No occupation — no income in %d" % YEAR
+    write_secure(workspace / "taxpayer_profile.json",
+                   json.dumps(profile, indent=2) + "\n")
 
 
 def build_workspace(dest, case: str = CASE) -> Path:
-    """Write the whole workspace and return its path.
-
-    A case is a WORKSPACE as well as a golden. `evals.run --case` once selected
-    only a golden, so `--case zero_income_2026` built this CA MFJ return, scored
-    it against a zero-income golden, and reported the model wrong for it. An
-    unknown name still raises; a known one now builds the workspace that case
-    means, by deriving it from this one — see `evals/cases.py`.
-    """
-    from evals import cases as CASES
-    spec = CASES.case(case)          # raises on an unknown name
+    """Write the whole workspace of one of `CASES` and return its path."""
+    if case not in CASES:
+        raise ValueError(f"no case named {case!r}; there are {', '.join(CASES)}")
     dest = Path(dest)
     (dest / "documents").mkdir(parents=True, exist_ok=True)
     (dest / "summaries").mkdir(exist_ok=True)
@@ -488,38 +481,6 @@ def build_workspace(dest, case: str = CASE) -> Path:
     # cache stops /tax-compute exactly as an incomplete one does.
     save_tax_law(YEAR, tax_law(), str(dest))
     secure_path(dest / f"tax_law_{YEAR}.json")
-    # The case's mutation goes LAST, on a complete workspace. Written as a
-    # derivation rather than as a second builder because every refusal case is
-    # the happy path with one thing wrong, and a case built from scratch would
-    # be free to differ in ways nobody chose — which is how a case stops
-    # measuring the thing it is named for.
-    if spec.mutate is not None:
-        spec.mutate(dest)
+    if case == "zero_income":
+        _zero_the_income(dest)
     return dest
-
-
-def _main(argv: list) -> int:
-    import argparse
-    parser = argparse.ArgumentParser(
-        prog="evals.fixture",
-        description="Build the synthetic eval workspace (V3). Nothing here is a "
-                    "real person, employer or account.")
-    parser.add_argument("--dest", required=True)
-    # A case is a WORKSPACE and not only a golden, and this CLI could reach only
-    # the base one — so the README's own recipe for driving the halves by hand
-    # could not build any case a mutation defines. Harmless while there was one;
-    # a second golden makes it load-bearing.
-    parser.add_argument("--case", default=CASE,
-                        help="which case's workspace to build")
-    args = parser.parse_args(argv)
-    try:
-        dest = build_workspace(args.dest, args.case)
-    except ValueError as e:      # an unknown case names the ones there are
-        print(f"ERROR: {e}", file=sys.stderr)
-        return 1
-    print(f"built the {args.case} workspace in {dest}")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(_main(sys.argv[1:]))

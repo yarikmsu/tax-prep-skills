@@ -145,10 +145,11 @@ def test_the_agent_is_boxed_in_and_its_return_is_scored(monkeypatch):
     monkeypatch.setattr(returns, "receipt_reasons", lambda clean, workspace: checked.append(clean) or [])
     monkeypatch.setenv("CLAUDECODE", "1")
     seen = _agent(monkeypatch, act)
-    row = returns.run("joint_employees", "HEAD", "m")
+    row = returns.run("joint_employees", "m")
     assert row["passed"] and row["cost"] == .5 and row["reply"] == "done"
     settings = json.loads(seen["command"][seen["command"].index("--settings") + 1])["sandbox"]
-    assert settings["enabled"] and not settings["allowUnsandboxedCommands"] and settings["network"] == {"allowedDomains": []}
+    assert settings["enabled"] and settings["failIfUnavailable"] and not settings["allowUnsandboxedCommands"]
+    assert settings["network"] == {"allowedDomains": []}
     assert seen["command"][-2:] == ["--model", "m"] and "CLAUDECODE" not in seen["env"]
     assert "Web" not in seen["command"][seen["command"].index("--tools") + 1]
     assert checked and checked[0] != seen["cwd"], "the gates are checked with a copy that the agent could not edit"
@@ -159,7 +160,7 @@ def test_the_agent_is_boxed_in_and_its_return_is_scored(monkeypatch):
                                          ('{"result": "x"}', 1)])
 def test_an_agent_that_failed_gives_no_verdict(monkeypatch, reply, code):
     _agent(monkeypatch, lambda kwargs: None, reply, code)
-    row = returns.run("rental", "HEAD", None)
+    row = returns.run("rental", None)
     assert row["passed"] is None and row["error"]
 
 
@@ -179,13 +180,13 @@ def test_a_run_that_hangs_is_stopped_with_everything_it_started(monkeypatch):
     monkeypatch.setattr(returns.subprocess, "Popen", Agent)
     monkeypatch.setattr(ask, "copy_of", lambda rev, folder: None)
     monkeypatch.setattr(returns.os, "killpg", lambda pid, signal: killed.append(pid))
-    row = returns.run("rental", "HEAD", None)
+    row = returns.run("rental", None)
     assert row["passed"] is None and "no reply" in row["error"] and killed == [4242]
 
 
 def test_the_command_reports_each_run_and_its_exit_code(monkeypatch, capsys, tmp_path):
     rows = iter([{"passed": True, "problems": []}, {"passed": False, "problems": ["line x"]}, {"passed": None, "error": "gone"}])
-    monkeypatch.setattr(returns, "run", lambda name, rev, model: {"id": name, "cost": 1.0, "seconds": 60, **next(rows)})
+    monkeypatch.setattr(returns, "run", lambda name, model: {"id": name, "cost": 1.0, "seconds": 60, **next(rows)})
     out = tmp_path / "runs.json"
     assert returns.main(["--case", "rental", "--repeat", "3", "--jobs", "1", "--out", str(out)]) == 1
     printed = capsys.readouterr().out

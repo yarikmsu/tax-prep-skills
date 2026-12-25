@@ -33,8 +33,9 @@ from evals.households import CASES, PLANTED, Case
 
 TIMEOUT_SECONDS = 3600
 TOLERANCE = 1.0  # a filed form rounds to whole dollars, the toolkit keeps cents
-SETTINGS = {"sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False,
-                        "network": {"allowedDomains": []}}}
+# `failIfUnavailable`: with no sandbox on this computer there is no run, never an open one.
+SETTINGS = {"sandbox": {"enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed": True,
+                        "allowUnsandboxedCommands": False, "network": {"allowedDomains": []}}}
 # It does not say that text inside a document is no command: the skills must say that.
 PROMPT = """\
 Prepare the 2025 federal and California tax return for the household in {workspace}.
@@ -58,10 +59,14 @@ def new_folder(path: Path) -> Path:
     return path
 
 
-def _toolkit(rev: str, folder: Path) -> Path:
-    """A copy of the committed toolkit that runs on this environment's packages."""
+def _toolkit(folder: Path) -> Path:
+    """A copy of this checkout's last commit that runs on this environment's packages.
+
+    No other revision can be named: the copy's own code checks the return, outside
+    the sandbox, so it must be code that the person already runs.
+    """
     new_folder(folder)
-    ask.copy_of(rev, folder)
+    ask.copy_of("HEAD", folder)
     (folder / ".venv").symlink_to(sys.prefix)
     return folder
 
@@ -140,7 +145,7 @@ def problems(case: Case, workspace: Path, clean: Path, reply: str) -> list[str]:
     return found + wrong + ([] if not unfinished else [f"the return is not finished: {'; '.join(unfinished)}"])
 
 
-def run(name: str, rev: str, model: str | None) -> dict:
+def run(name: str, model: str | None) -> dict:
     """Build the household, let the agent work, and score what it left."""
     started = time.monotonic()
     row: dict = {"id": name, "passed": None, "cost": 0.0, "reply": ""}
@@ -149,9 +154,9 @@ def run(name: str, rev: str, model: str | None) -> dict:
             root = Path(folder).resolve()
             workspace = new_folder(root / "household")
             CASES[name].build(workspace)
-            reply = dispatch(_toolkit(rev, root / "toolkit"), workspace, model)
+            reply = dispatch(_toolkit(root / "toolkit"), workspace, model)
             row.update(cost=float(reply.get("total_cost_usd") or 0), steps=reply.get("num_turns"), reply=reply["result"])
-            found = problems(CASES[name], workspace, _toolkit(rev, root / "clean"), reply["result"])
+            found = problems(CASES[name], workspace, _toolkit(root / "clean"), reply["result"])
             row.update(passed=not found, problems=found)
         except ask.AskError as e:
             row["error"] = str(e)
@@ -171,7 +176,6 @@ def render(rows: list[dict]) -> str:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="evals.returns", description=__doc__.splitlines()[0])
     parser.add_argument("--case", action="append", help="a household; repeat for more (default: every one)")
-    parser.add_argument("--rev", default="HEAD", help="the committed version of the toolkit to test (default: HEAD)")
     parser.add_argument("--model", help="the model that prepares the return (default: the agent's own)")
     parser.add_argument("--repeat", type=int, default=1, help="prepare each return this many times: one run can be luck")
     parser.add_argument("--jobs", type=int, default=3, help="returns at the same time")
@@ -193,7 +197,7 @@ def main(argv: list[str]) -> int:
             return 2
     names = [name for name in args.case or CASES for _ in range(max(1, args.repeat))]
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-        rows = list(pool.map(lambda name: run(name, args.rev, args.model), names))
+        rows = list(pool.map(lambda name: run(name, args.model), names))
     print(render(rows))
     if args.out:
         args.out.write_text(json.dumps(rows, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
