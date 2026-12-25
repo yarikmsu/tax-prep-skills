@@ -3375,8 +3375,16 @@ def _qtp_filing_status(result: dict, profile: dict) -> str:
     return statuses.pop()
 
 
-def _qtp_credit_check(result: dict, profile: dict, rows: "list[dict]") -> None:
-    """Tie the credit the return claims to the worksheets' allocations.
+def _one_row_per_student(students: list) -> None:
+    """Two rows for one person would claim two credits, which section 25A does not allow."""
+    ids = [row.get("student_id") for row in students if isinstance(row, dict)]
+    named = [value.strip() for value in ids if isinstance(value, str) and value.strip()]
+    if len(students) > 1 and len(set(named)) != len(students):
+        raise ValueError("give each student one row in form_8863.students, with a student_id of its own")
+
+
+def _education_credit_check(result: dict, profile: dict, rows: "list[dict]") -> None:
+    """Tie the credit the return claims to its students. `rows` are the coordinated 529 worksheets.
 
     An allocation is what the credit takes into account (Pub 970 ch. 7), and
     it raises the student's taxable earnings. So Form 8863 must be computed
@@ -3384,13 +3392,16 @@ def _qtp_credit_check(result: dict, profile: dict, rows: "list[dict]") -> None:
     is refused: none on an MFS return or past the phase-out, and no LLC
     expenses past the $10,000 the return's credit can take.
     """
-    section = result["form_8863"]
+    section = result.get("form_8863")
+    if not isinstance(section, dict) or not section.get("students"):
+        raise ValueError("record each student of the education credit in form_8863.students")
     magi = section.get("magi")
     credits = compute_education_credits(
         0 if magi is None else magi, _qtp_filing_status(result, profile), section["students"],
         no_refundable_aotc=section.get("no_refundable_aotc_checkbox") is True)
     claimed = [row for row in rows if row["qualified_expenses"] > 0]
     if claimed or credits["aotc_tentative"] or credits["llc_tentative"]:
+        _one_row_per_student(section["students"])
         # Taxable 529 earnings raise AGI, so a MAGI from before them
         # leaves any student's credit too high, not only a 529 student's.
         agi = _get_num(result, "form_1040.line_11_agi")
@@ -3409,6 +3420,9 @@ def _qtp_credit_check(result: dict, profile: dict, rows: "list[dict]") -> None:
             > credits["nonrefundable_credit"]):
         raise ValueError("compute Form 8863 from form_8863.students, coordinated rows included, "
                          "and carry its line 29 to Form 1040")
+    nonrefundable = _get_num(section, "nonrefundable_credit_schedule3_line3") or 0.0
+    if round((_get_num(result, "form_1040.line_20_schedule3_line8") or 0.0) - nonrefundable, 2) < 0:
+        raise ValueError("carry the education credit of Schedule 3 line 3 to Form 1040 line 20")
     if not claimed:
         return
     if not credits["allowed"] or credits["phase_out_ratio"] == 0:
@@ -3425,7 +3439,7 @@ def _qtp_checks(ledger: "list[LedgerRecord]", result: dict, profile: dict) -> li
     try:
         rows = _qtp_workpapers(ledger, result)
         if rows:
-            _qtp_credit_check(result, profile, rows)
+            _education_credit_check(result, profile, rows)
         if any(row["qtp_over_distribution_on_return"] for row in rows):
             try:
                 state = _filing_state(profile)
@@ -3437,6 +3451,23 @@ def _qtp_checks(ledger: "list[LedgerRecord]", result: dict, profile: dict) -> li
                 return ["QTP over-distribution: set flags.ca_has_other_taxes for FTB 3805P review"]
     except (ValueError, TypeError, OverflowError) as exc:
         return [f"Form 1099-Q: {redact(exc)}"]
+    return []
+
+
+def _form_8863_checks(result: dict, profile: dict) -> list[str]:
+    """An education credit without a 529 plan. With one, `_qtp_checks` makes the same check."""
+    try:
+        section = result.get("form_8863")
+        figures = [section.get(key) for key in (
+            "aotc_tentative", "llc_tentative", "refundable_aotc_line29", "nonrefundable_credit_schedule3_line3",
+        )] if isinstance(section, dict) else []
+        form = result.get("form_1040")
+        figures.append(form.get("line_29_refundable_aotc") if isinstance(form, dict) else None)
+        claimed = any(figure not in (None, 0) for figure in figures)
+        if claimed and not qtp_student_rows(result):
+            _education_credit_check(result, profile, [])
+    except (ValueError, TypeError, OverflowError) as exc:
+        return [f"Form 8863: {redact(exc)}"]
     return []
 
 
@@ -4071,6 +4102,7 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
     missing_targets.extend(_rental_checks(ledger, result, profile, tax_law))
     missing_targets.extend(_schedule1_other_checks(ledger, result, profile))
     missing_targets.extend(_qtp_checks(ledger, result, profile or {}))
+    missing_targets.extend(_form_8863_checks(result, profile or {}))
     missing_targets.extend(_government_income_checks(ledger, result, profile))
     missing_targets.extend(_ca_return_checks(
         result, profile, sums.get("state_refund_1099g", 0) > 0, tolerance))

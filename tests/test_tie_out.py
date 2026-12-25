@@ -251,6 +251,7 @@ def _claimed_case(*rows, magi=100000, agi=100000, status="mfj"):
     credits = T.compute_education_credits(magi, status, students)
     result = {"meta": {"tax_year": 2025},
               "form_1040": {"line_8_schedule1_other": 0, "line_11_agi": agi,
+                            "line_20_schedule3_line8": credits["nonrefundable_credit"],
                             "line_29_refundable_aotc": credits["refundable_aotc"]},
               "form_8863": {"students": students, "magi": magi, "aotc_tentative": credits["aotc_tentative"],
                             "llc_tentative": credits["llc_tentative"],
@@ -278,7 +279,7 @@ def test_qtp_parents_claim_the_credit_the_worksheet_allocated():
     disagreeing = {**result, "meta": {"tax_year": 2025, "filing_status": "MFS"}}
     assert any("one filing status" in problem for problem in _qtp_problems(ledger, disagreeing, profile))
     # Form 8863 line 7: the under-24 rules move the refundable 40% back.
-    checked = {**result, "form_1040": {**result["form_1040"], "line_29_refundable_aotc": 0},
+    checked = {**result, "form_1040": {**result["form_1040"], "line_29_refundable_aotc": 0, "line_20_schedule3_line8": 2500},
                "form_8863": {**result["form_8863"], "no_refundable_aotc_checkbox": True,
                              "refundable_aotc_line29": 0, "nonrefundable_credit_schedule3_line3": 2500}}
     assert _qtp_problems(ledger, checked, profile) == []
@@ -291,7 +292,7 @@ def test_qtp_return_without_a_credit_needs_no_magi():
     ledger, result = _qtp_case(on_return=False)
     del result["form_8863"]["magi"]
     assert _qtp_problems(ledger, result) == []
-    result["form_8863"]["students"].append({"qualified_expenses": 4000, "aotc_eligible": True})
+    result["form_8863"]["students"].append({"student_id": "plain", "qualified_expenses": 4000, "aotc_eligible": True})
     result["form_8863"]["aotc_tentative"] = 2500
     assert any("form_8863.magi must be recorded" in problem for problem in _qtp_problems(ledger, result))
 
@@ -309,8 +310,9 @@ def test_qtp_students_own_return_carries_the_parents_allocation():
 def test_qtp_plain_student_rows_join_the_tentative_credits():
     row = _qtp_row(on_return=False, credit="LLC", credit_expenses_allocated=4000, credit_on_return=True)
     ledger, result, profile = _claimed_case(row)
-    students = result["form_8863"]["students"] + [{"qualified_expenses": 4000, "aotc_eligible": True}]
+    students = result["form_8863"]["students"] + [{"student_id": "plain", "qualified_expenses": 4000, "aotc_eligible": True}]
     credits = T.compute_education_credits(100000, "mfj", students)
+    result["form_1040"]["line_20_schedule3_line8"] = credits["nonrefundable_credit"]
     result["form_8863"].update(students=students, aotc_tentative=2500, refundable_aotc_line29=1000,
                                nonrefundable_credit_schedule3_line3=credits["nonrefundable_credit"])
     result["form_1040"]["line_29_refundable_aotc"] = 1000
@@ -342,8 +344,9 @@ def test_qtp_claimed_credit_needs_magi_at_least_line_11():
     # taxable 529 earnings, is held to the same floor.
     row = _qtp_row(9000, 950, on_return=True)
     ledger, result, profile = _claimed_case(row, magi=165000, agi=165000)
-    students = result["form_8863"]["students"] + [{"qualified_expenses": 4000, "aotc_eligible": True}]
+    students = result["form_8863"]["students"] + [{"student_id": "plain", "qualified_expenses": 4000, "aotc_eligible": True}]
     credits = T.compute_education_credits(165000, "mfj", students)
+    result["form_1040"]["line_20_schedule3_line8"] = credits["nonrefundable_credit"]
     result["form_8863"].update(students=students, aotc_tentative=2500,
                                refundable_aotc_line29=credits["refundable_aotc"],
                                nonrefundable_credit_schedule3_line3=credits["nonrefundable_credit"])
@@ -373,11 +376,80 @@ def test_qtp_llc_allocations_share_the_returns_10000_limit():
     row = _qtp_row(8000, 2000, on_return=False, tax_free_assistance=0, credit="LLC",
                    credit_expenses_allocated=44.05, credit_on_return=True)
     ledger, result, profile = _claimed_case(row)
-    result["form_8863"]["students"] += [{"qualified_expenses": amount, "aotc_eligible": False}
+    result["form_8863"]["students"] += [{"student_id": str(amount), "qualified_expenses": amount, "aotc_eligible": False}
                                         for amount in (1565.41, 8390.54)]
+    result["form_1040"]["line_20_schedule3_line8"] = 2000
     result["form_8863"]["llc_tentative"] = 2000
     result["form_8863"]["nonrefundable_credit_schedule3_line3"] = 2000
     assert _qtp_problems(ledger, result, profile) == []
+
+
+def _credit_only(*students, magi=100000, status="mfj"):
+    """A return that claims a credit and has no 529 plan."""
+    ledger = _ledger(_record())
+    credits = T.compute_education_credits(magi, status, list(students))
+    result = _result()
+    result["form_1040"].update(line_11_agi=magi, line_20_schedule3_line8=credits["nonrefundable_credit"],
+                               line_29_refundable_aotc=credits["refundable_aotc"])
+    result["form_8863"] = {"students": list(students), "magi": magi, "aotc_tentative": credits["aotc_tentative"],
+                           "llc_tentative": credits["llc_tentative"], "refundable_aotc_line29": credits["refundable_aotc"],
+                           "nonrefundable_credit_schedule3_line3": credits["nonrefundable_credit"]}
+    return ledger, result, {"filing_status": status}
+
+
+FRESHMAN = {"student_id": "first", "qualified_expenses": 4000, "aotc_eligible": True}
+
+
+def _credit_problems(ledger, result, profile):
+    report = T.evaluate(ledger, result, [rec.file for rec in ledger], profile=profile)
+    return [problem for problem in report.missing_result_targets if problem.startswith("Form 8863: ")]
+
+
+def test_an_education_credit_without_a_529_plan_is_recomputed():
+    ledger, result, profile = _credit_only(FRESHMAN)
+    assert (result["form_1040"]["line_29_refundable_aotc"], result["form_1040"]["line_20_schedule3_line8"]) == (1000, 1500)
+    assert _credit_problems(ledger, result, profile) == []
+    for section, key, value in [("form_8863", "aotc_tentative", 3000), ("form_8863", "refundable_aotc_line29", 2500),
+                                ("form_1040", "line_29_refundable_aotc", 2500), ("form_8863", "magi", 90000),
+                                ("form_8863", "nonrefundable_credit_schedule3_line3", 2500), ("form_8863", "students", []),
+                                ("form_1040", "line_20_schedule3_line8", 0)]:
+        changed = {**result, section: {**result[section], key: value}}
+        assert _credit_problems(ledger, changed, profile), key
+
+
+def test_a_credit_line_with_no_form_8863_is_refused():
+    ledger, result, profile = _credit_only(FRESHMAN)
+    del result["form_8863"]["students"]
+    assert "form_8863.students" in _credit_problems(ledger, result, profile)[0]
+    del result["form_8863"]
+    assert "form_8863.students" in _credit_problems(ledger, result, profile)[0]
+
+
+@pytest.mark.parametrize("magi, status", [(180000, "mfj"), (90000, "single"), (50000, "mfs")])
+def test_a_credit_that_the_income_or_the_status_ends_is_refused(magi, status):
+    ledger, result, profile = _credit_only(FRESHMAN)
+    result["form_1040"]["line_11_agi"] = result["form_8863"]["magi"] = magi
+    assert _credit_problems(ledger, result, {"filing_status": status})
+
+
+def test_one_student_cannot_have_two_rows():
+    twin = FRESHMAN | {"student_id": "second"}
+    assert _credit_problems(*_credit_only(FRESHMAN, twin)) == []
+    for other in (FRESHMAN, twin | {"student_id": " first "}, {k: v for k, v in twin.items() if k != "student_id"}):
+        assert "student_id" in _credit_problems(*_credit_only(FRESHMAN, other))[0]
+    # A 529 student and a plain row for the same student.
+    row = _qtp_row(on_return=False, credit="AOTC", credit_expenses_allocated=4000, credit_on_return=True)
+    ledger, result, profile = _claimed_case(row)
+    result["form_8863"]["students"].append(FRESHMAN | {"student_id": "student-0"})
+    assert any("student_id" in problem for problem in _qtp_problems(ledger, result, profile))
+
+
+def test_a_return_without_a_credit_needs_no_form_8863_figures():
+    ledger, result, profile = _credit_only(FRESHMAN)
+    result["form_1040"].update(line_20_schedule3_line8=0, line_29_refundable_aotc=0)
+    result["form_8863"] = {"students": [], "magi": 0, "aotc_tentative": 0, "llc_tentative": 0,
+                           "refundable_aotc_line29": 0, "nonrefundable_credit_schedule3_line3": 0}
+    assert _credit_problems(ledger, result, profile) == []
 
 
 def test_ca_qtp_over_distribution_requires_the_3805p_capability_flag(monkeypatch):

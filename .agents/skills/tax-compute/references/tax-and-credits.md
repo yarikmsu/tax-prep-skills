@@ -439,9 +439,10 @@ for any credits claimed on this return.
    `recipient_on_return`. Keep all forms for a beneficiary in one row;
    nothing checks this. Record the whole output in `form_8863.students`
    with a unique local `student_id`, and pass that list unchanged to the
-   credit computation below: a student with a 1099-Q has only that row,
-   which nothing checks either. The tie-out recomputes the tentative
-   credits and line 29 from it. Preserve the worksheet for recipients
+   credit computation below. Each student has one row, also without a
+   1099-Q: when two or more are listed, every row needs its own
+   `student_id`. The tie-out recomputes the tentative credits and line 29
+   from the list for every return that claims a credit. Preserve the worksheet for recipients
    filing separately and tell them which earnings their own return must
    account for.
 
@@ -511,9 +512,10 @@ for any credits claimed on this return.
    checking the box on "student under 24" alone denies up to $1,000.
 6. Write the `form_8863` section to result.json, retaining the students'
    coordinated worksheets. Record step 3's `magi` and set
-   `no_refundable_aotc_checkbox` to step 5's answer: with a 1099-Q, the
-   tie-out recomputes the credit from them and refuses a `magi` below
-   Form 1040 line 11 whenever a credit shows. Subtract Schedule 3 line 3
+   `no_refundable_aotc_checkbox` to step 5's answer: the tie-out
+   recomputes the credit from them, refuses a `magi` below Form 1040
+   line 11 whenever a credit shows, and refuses a Form 1040 line 20 that
+   is less than the credit on Schedule 3 line 3. Subtract Schedule 3 line 3
    from the CTC's Credit Limit Worksheet amount above.
 7. For an election comparison, confirm `llc_eligible` per student and
    record `aotc_qualified_expenses` and `llc_qualified_expenses` for credits
