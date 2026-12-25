@@ -426,7 +426,7 @@ def _california_start(report: ProjectionReport, prior_tax_law: "dict | None") ->
     last = _last_ca_law(prior_tax_law, report.year)
     notes = [note for note in (state.exemption_note, state.amt_note, report.state_mfs_deduction_note,
                                report.nonresident_income_warning) if note]
-    if state.itemized:
+    if state.itemized and not state.itemized_cut:
         notes.append("California itemized deductions are held as entered. Over California's income limit they shrink as "
                      "income grows, so the cost of more income can read too low.")
     if state.exemption_left_out:
@@ -435,7 +435,7 @@ def _california_start(report: ProjectionReport, prior_tax_law: "dict | None") ->
     return {"code": "CA", "tax": state.tax, "inputs": vars(report.proj), "notes": notes,
             "last_year_law": {"tax_year": report.year - 1, "state": {
                 key: last[key] for key in ("code", "type", "personal_exemption", "dependent_exemption",
-                                           "exemption_phaseout") if key in last}} if last else None}
+                                           "exemption_phaseout", "itemized_phaseout") if key in last}} if last else None}
 
 
 def price_california(result: dict, profile: "dict | None", tax_law: dict, agi_changes: "list[float]") -> "list[float]":

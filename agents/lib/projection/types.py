@@ -94,6 +94,7 @@ class ProjectedInputs:
     # tax and the payments the projection recommends.
     itemized_deductions: "float | None" = None
     state_itemized_deductions: "float | None" = None
+    state_itemized_cut_included: "bool | None" = None  # whether California's cut at high income is already in that total
     # The year's expected cash gifts to charity (AA22), read from TY2026 for
     # §170(p)'s deduction for non-itemizers. None refuses there, as above.
     charitable_cash_gifts: "float | None" = None
@@ -189,6 +190,7 @@ class StateProjection:
     local_income_tax: float = 0.0
     refundable_credits: float = 0.0
     use_tax: float = 0.0
+    itemized_cut: float = 0.0              # California's cut at high income, already off `deduction`
     exemption_credit: float = 0.0          # Form 540 line 32, already off `tax`
     exemption_note: "str | None" = None    # where that credit comes from, or why it is left out
     exemption_left_out: bool = False       # no credit could be counted, unlike one that income took to 0
