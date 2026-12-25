@@ -145,7 +145,7 @@ def test_validate_pay_frequency_rejects_unknown():
         P.validate_pay_frequency("annually")
 
 
-_NOTHING_WITHHELD = {"extra_pay_federal_withholding": 0, "extra_pay_state_withholding": 0}
+_NOTHING_WITHHELD = {"extra_pay_federal_withholding": 0, "extra_pay_state_withholding": 0, "extra_pay_in_ytd": 0}
 
 
 def _ytd_half_year():
@@ -227,7 +227,8 @@ def test_the_tax_withheld_from_a_bonus_and_stock_is_counted():
     stock = {"rsu_vesting": 100000}
     californian = {**_profile_mfj(), "address": {"state": "CA"}}
     none, some = (_report({**stock, **withheld}, profile=californian) for withheld in (
-        _NOTHING_WITHHELD, {"extra_pay_federal_withholding": 22000, "extra_pay_state_withholding": 6600}))
+        _NOTHING_WITHHELD, {**_NOTHING_WITHHELD, "extra_pay_federal_withholding": 22000,
+                            "extra_pay_state_withholding": 6600}))
     assert round(some.federal.withholding - none.federal.withholding, 2) == 22000
     assert round(none.federal.balance - some.federal.balance, 2) == 22000
     assert round(none.state.balance - some.state.balance, 2) == 6600
@@ -238,6 +239,7 @@ def test_the_tax_withheld_from_a_bonus_and_stock_is_counted():
     ({}, "extra_pay_federal_withholding"),
     ({"extra_pay_federal_withholding": 0}, "extra_pay_state_withholding"),
     ({"extra_pay_federal_withholding": None, "extra_pay_state_withholding": 0}, "extra_pay_federal_withholding"),
+    ({"extra_pay_federal_withholding": 0, "extra_pay_state_withholding": 0}, "extra_pay_in_ytd"),
 ])
 def test_a_bonus_without_its_withholding_is_refused(answers, missing):
     for pay in ({"year_end_bonus": 10000}, {"rsu_vesting": 10000}):
@@ -251,6 +253,46 @@ def test_no_more_is_withheld_from_a_bonus_than_the_bonus(pay):
     for name in _NOTHING_WITHHELD:
         with pytest.raises(P.ProjectionError, match=f"{name} is more than"):
             _report({**pay, **_NOTHING_WITHHELD, name: 10000.01})
+
+
+def _quarterly_vests(paid=50000, **changes):
+    """80,000 of salary and four vests of 25,000, each with 5,500 federal and 2,500
+    state tax withheld. The paystub at exactly half a year holds two of them."""
+    ytd = {"wages": 90000, "ss_wages": 90000, "medicare_wages": 92000,
+           "federal_withholding": 5000 + 11000, "state_withholding": 1500 + 5000, **changes}
+    return P.annualize(ytd, datetime.date(2026, 7, 2), "biweekly",
+                       {"rsu_vesting": 100000, "extra_pay_federal_withholding": 22000,
+                        "extra_pay_state_withholding": 10000, "extra_pay_in_ytd": paid}, {}, {})
+
+
+def test_stock_already_on_the_paystub_is_counted_once(monkeypatch):
+    monkeypatch.setattr(P, "elapsed_fraction", lambda _as_of: 0.5)
+    proj = _quarterly_vests()
+    assert (proj.wages, proj.ss_wages, proj.medicare_wages) == (180000, 180000, 184000)
+    assert (proj.federal_withholding, proj.state_withholding) == (32000, 13000)
+    # The Social Security limit stops that line early on a paystub with a large vest.
+    assert _quarterly_vests(ss_wages=40000).ss_wages == 100000
+
+
+@pytest.mark.parametrize("paid, changes, reason", [
+    (100000.01, {"wages": 200000}, "extra_pay_in_ytd is more than"),
+    (90000.01, {}, "ytd.wages is less than"),
+    (50000, {"federal_withholding": 10999}, "ytd.federal_withholding is less than"),
+    (50000, {"state_withholding": 4999}, "ytd.state_withholding is less than"),
+])
+def test_a_paystub_that_cannot_hold_the_stock_is_refused(paid, changes, reason):
+    with pytest.raises(P.ProjectionError, match=reason):
+        _quarterly_vests(paid, **changes)
+
+
+def test_missing_paystub_withholding_is_named_beside_a_bonus():
+    def says(withheld):
+        report = _build_report(
+            {"pay_frequency": "biweekly", "ytd": {"wages": 60000, "federal_withholding": withheld},
+             "forecast_overrides": {"rsu_vesting": 100000, **_NOTHING_WITHHELD, "extra_pay_federal_withholding": 22000}},
+            _profile_mfj(), _tax_law_2026(), None, 2026, datetime.date(2026, 7, 2))
+        return "verify YTD withholding was entered" in P.render_markdown(report)
+    assert says(None) and not says(5000)
 
 
 def _credit(over, wages=420000, status="Single"):

@@ -747,8 +747,8 @@ def render_markdown(r: ProjectionReport) -> str:
             "defaults to $0 unless entered directly in "
             "`projection_inputs.json` — real recurring income left at $0 "
             "understates the projection.")
-    if r.proj.federal_withholding == 0:
-        lines.append("- **Note:** projected federal withholding is $0 — verify YTD withholding was entered.")
+    if r.proj.federal_withholding == r.proj.extra_pay_federal_withholding:
+        lines.append("- **Note:** the paystub's federal withholding is $0 — verify YTD withholding was entered.")
     lines.append(
         "- **Second-order effects (use /tax-compute for the exact figures):** "
         "the standard deduction is the base amount — no §63(f) age-65/blind "

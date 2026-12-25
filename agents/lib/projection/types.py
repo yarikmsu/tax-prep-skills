@@ -96,6 +96,7 @@ class ProjectedInputs:
     foreign_tax_credit_projection: dict | None = None
     # Each job's full-year Medicare wages above 200,000, added together. None is unanswered.
     medicare_wages_over_200k: "float | None" = None
+    extra_pay_federal_withholding: float = 0.0  # a bonus's or a vest's, already in federal_withholding
 
 
 @dataclass(frozen=True)

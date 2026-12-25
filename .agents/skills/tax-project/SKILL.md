@@ -94,9 +94,10 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    and — for TY2025-2028 — the OBBBA **Schedule 1-A** total via `forecast_overrides.schedule_1a`,
    estimated with `compute_schedule_1a`: tips + overtime premium + car-loan + senior, a
    below-AGI deduction that lowers projected taxable income but not AGI).
-   With a bonus or vesting stock, also ask what federal and state income tax will be
-   withheld from it (`forecast_overrides.extra_pay_federal_withholding` and
-   `extra_pay_state_withholding`, 0 if none): the engine refuses without them. Where a
+   Enter a bonus and vesting stock for the whole year, past vests included, and ask what
+   federal and state income tax is withheld from them (`forecast_overrides.
+   extra_pay_federal_withholding`, `extra_pay_state_withholding`) and how much of that pay
+   `ytd.wages` already holds (`extra_pay_in_ytd`): the engine refuses without them. Where a
    job pays over $200,000, ask for `medicare_wages_over_200k`, as the template explains.
    With wages and self-employment profit, also ask for `ytd.ss_wages`: the year-to-date
    Social Security wages and tips (W-2 boxes 3 and 7). On a joint projection, ask too

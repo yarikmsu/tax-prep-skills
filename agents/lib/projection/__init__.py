@@ -1043,23 +1043,26 @@ def _forecast_schedule_a(proj: ProjectedInputs, agi: float, fs: str,
         raise ProjectionError(f"Cannot re-price Schedule A forecast: {redact(exc)}") from None
 
 
-def _extra_pay_withholding(overrides: dict, extra_pay: float) -> "list[float]":
-    """The federal and state income tax withheld from the bonus and the vested
-    stock. The annualized paystub does not hold it, and left out it over-states
-    the balance and every payment by that much, so an unanswered one refuses."""
+def _extra_pay_answers(overrides: dict, extra_pay: float) -> "tuple[float, float, float]":
+    """The federal and state income tax withheld from the year's bonus and vested
+    stock, and how much of that pay the paystub already holds. Left out, the first
+    two over-state the balance and every payment, and the third counts a past vest
+    twice, so an unanswered one refuses."""
+    questions = {
+        "extra_pay_federal_withholding": "the federal income tax withheld from it over the year, 0 if none",
+        "extra_pay_state_withholding": "the state income tax withheld from it over the year, with any New York City "
+                                       "or Yonkers tax, 0 if none",
+        "extra_pay_in_ytd": "how much of it `ytd.wages` already holds, 0 if none has been paid yet"}
     amounts = []
-    for name in ("federal", "state"):
-        key = f"extra_pay_{name}_withholding"
+    for key, question in questions.items():
         amount = _declared_answer(overrides, key)
         if amount is None and extra_pay:
-            raise ProjectionError(
-                f"forecast_overrides.{key} is not set. This projection counts a bonus or vested stock, so enter the "
-                f"{name} income tax that will be withheld from it for the year, 0 if none. The paystub of an earlier "
-                "bonus or vest shows the rate.")
+            raise ProjectionError(f"forecast_overrides.{key} is not set. This projection counts a bonus or vested "
+                                  f"stock, so enter {question}. The paystub of an earlier bonus or vest shows it.")
         if (amount or 0) > max(0.0, extra_pay):
             raise ProjectionError(f"forecast_overrides.{key} is more than the bonus and vested stock entered.")
         amounts.append(amount or 0.0)
-    return amounts
+    return amounts[0], amounts[1], amounts[2]
 
 
 def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
@@ -1072,7 +1075,12 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
     recurring = recurring or {}
     estimates = estimates or {}
 
-    def ann(key):
+    extra_pay = (_num(overrides.get("year_end_bonus"), "year_end_bonus")
+                 + _num(overrides.get("rsu_vesting"), "rsu_vesting"))
+    extra_federal, extra_state, already_paid = _extra_pay_answers(overrides, extra_pay)
+    paid_share = already_paid / extra_pay if already_paid else 0.0
+
+    def ann(key, paid=0.0):
         # _nonneg_num: every YTD figure this annualizes — wages, the three
         # withholding fields, ss_wages — is a quantity that cannot be
         # negative. A sign typo in withholding is the costly one: it makes
@@ -1080,14 +1088,16 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
         # schedule and the 4(c) figure, which is the OVER-stating direction
         # AGENTS.md makes a hard error. Capital gains are signed and are read
         # with `_num` below, not through here.
-        return round(_nonneg_num(ytd.get(key), f"ytd.{key}") / frac, 2)
+        # `paid` is a past bonus or vest: it comes back whole below, never scaled.
+        steady = _nonneg_num(ytd.get(key), f"ytd.{key}") - paid
+        if round(steady, 2) < 0:
+            raise ProjectionError(f"ytd.{key} is less than the part of the bonus and vested stock that "
+                                  "forecast_overrides.extra_pay_in_ytd says it holds. Check both.")
+        return round(steady / frac, 2)
 
-    extra_pay = (_num(overrides.get("year_end_bonus"), "year_end_bonus")
-                 + _num(overrides.get("rsu_vesting"), "rsu_vesting"))
-    extra_federal, extra_state = _extra_pay_withholding(overrides, extra_pay)
-    wages = round(ann("wages") + extra_pay, 2)
+    wages = round(ann("wages", already_paid) + extra_pay, 2)
     ytd_medicare = _nonneg_num(ytd.get("medicare_wages"), "ytd.medicare_wages")
-    medicare_wages = round(ytd_medicare / frac + extra_pay, 2) if ytd_medicare else wages
+    medicare_wages = round(max(0.0, ytd_medicare - already_paid) / frac + extra_pay, 2) if ytd_medicare else wages
 
     cg_legacy = _num(overrides.get("capital_gains"), "capital_gains")
     cg_short = _num(overrides.get("capital_gains_short"), "capital_gains_short")
@@ -1130,12 +1140,13 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
 
     return ProjectedInputs(
         wages=wages,
-        federal_withholding=round(ann("federal_withholding") + extra_federal, 2),
-        state_withholding=round(ann("state_withholding") + extra_state, 2),
+        federal_withholding=round(ann("federal_withholding", extra_federal * paid_share) + extra_federal, 2),
+        state_withholding=round(ann("state_withholding", extra_state * paid_share) + extra_state, 2),
         medicare_wages=medicare_wages,
         medicare_withheld=ann("medicare_withheld"),
         # A job that pays no Social Security tax pays none on its bonus either.
-        ss_wages=(round(ann("ss_wages") + extra_pay, 2) if ann("ss_wages")
+        # The yearly limit can stop the paystub's line below the bonus it holds.
+        ss_wages=(round(ann("ss_wages", min(already_paid, ytd["ss_wages"])) + extra_pay, 2) if ann("ss_wages")
                   else None if ytd.get("ss_wages") is None else 0.0),
         capital_gains=cg_legacy,
         capital_gains_short=cg_short,
@@ -1158,6 +1169,7 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
         self_employment_net=_num(overrides.get("self_employment_net"), "self_employment_net"),
         business_owner_ss_wages=_declared_answer(overrides, "business_owner_ss_wages"),
         medicare_wages_over_200k=_declared_answer(overrides, "medicare_wages_over_200k"),
+        extra_pay_federal_withholding=round(extra_federal, 2),
         other_income=_num(overrides.get("other_income"), "other_income"),
         # _nonneg_num, at the PARSE boundary, named for the JSON field the
         # user actually edits. A negative here is invalid input either way,
