@@ -155,8 +155,15 @@ to the person, so a move also gives `deferrals_elsewhere`; `deferral_choice` set
 Money already paid is `solo_401k_paid` in the projection, in three parts, because each has a limit of its own.
 `owner_plan_room` holds what the profit allows, for the projection and for the page.
 Not priced: Roth deferrals.
-A cash gift beside the standard deduction (`cash_gift`, IRC 170(p)) comes off federal taxable income
-only. The state is priced without it, so a filer who itemizes for the state can save more than shown.
+A cash gift (`cash_gift`) and a property tax bill paid early (`property_tax`) never change AGI. With worked
+`schedule_a_inputs`, `reprice_outcomes` adds them to Schedule A and weighs both sides of the election again; without
+them, only a gift beside the standard deduction (IRC 170(p)) is priced. `price_california` adds both to the projection's own
+California itemized total. It does not where that total is 0, and the page says so. California counts gifts up to half of
+the federal AGI, so above that its part stays open. It also stays open where the cut at high income takes 80% of an addition,
+where nobody said if the cut is in the total, with a worked California minimum tax, and where a separate filer's choice to itemize
+would change. The baseline keeps `minimum_tax_room`, how far the regular tax can fall before the federal minimum tax starts,
+and a property tax payment or a gift is held to it, with the other changes of the run at their worst: more income raises that
+tax by up to 42%, and a gift lowers it by at least 26%.
 A change of business profit is priced as the projection taxes it, with a note on equipment:
 California has no bonus depreciation. On the page of year-end moves a business cost must
 say in `state_follows` whether the state allows it in full this year. A plan from a
