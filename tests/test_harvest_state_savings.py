@@ -63,7 +63,7 @@ def test_without_the_calculator_a_loss_still_moves_down_the_brackets():
     assert "simplified" in loss_harvest.render_markdown(crossed)
 
 
-def _finished(treatment="taxable", state="CA", short=0, home="CA", reviewed=True, recorded=8840, screen=1000000):
+def _finished(treatment="taxable", state="CA", short=0, home="CA", reviewed=True, recorded=8840, screen=1000000, brackets=None, table=None):
     """A finished California return with its state inputs reviewed: 10% flat, and an exemption credit that shrinks from 100,000."""
     result, law = case("CA", 102000)
     result["state_planning_inputs"]["income_treatment"]["capital_gains"] = treatment
@@ -71,6 +71,9 @@ def _finished(treatment="taxable", state="CA", short=0, home="CA", reviewed=True
     result["form_1040"]["line_1z_total_wages"] -= short  # the gain is part of the same AGI
     result["schedule_d"] = {"part_i_short_term": {"line_7_net_short_term": short}, "part_ii_long_term": {"line_15_net_long_term": 0}}
     law["state"]["code"], law["state"]["amt_screening"] = state, {"mfj": screen}
+    law["state"]["tax_table"] = table or law["state"]["tax_table"]
+    if brackets is not None:
+        law["state"]["brackets"] = dict.fromkeys(law["state"]["brackets"], brackets)
     if not reviewed:
         del result["state_planning_inputs"]
     holdings = json.loads(json.dumps(HOLDINGS).replace("2025-", "2024-").replace("2026-", "2025-"))
@@ -102,6 +105,25 @@ def test_a_refused_state_return_counts_nothing_and_says_why(change, reason):
     assert (report.state_modeled, report.state_savings, report.total_savings) == (False, 0, report.fed_savings)
     assert reason in report.state_refusal and reason in loss_harvest.render_markdown(report)
     assert loss_harvest._report_to_dict(report)["state_refusal"] == report.state_refusal
+    # Each lot loses the state's 10% as well, and keeps its place.
+    counted = _finished(reviewed=False)[0]
+    assert [(lot.id, lot.est_value_per_dollar) for lot in report.lots] == [
+        (lot.id, round(lot.est_value_per_dollar - .1, 4) if lot.allowed_loss > 0 else 0) for lot in counted.lots]
+
+
+def test_brackets_that_stop_too_early_leave_the_federal_figures():
+    closed = [{"rate": .1, "min": 0, "max": 50000}]
+    report, _ = _finished(reviewed=False, brackets=closed)
+    assert (report.state_modeled, report.state_savings) == (False, 0) and report.fed_savings > 0
+    assert "brackets cannot be used" in loss_harvest.render_markdown(report)
+
+
+def test_the_tax_table_alone_can_price_the_state():
+    """The rate schedules are still the empty template, and the income is inside the published table."""
+    rows = [{"min": low, "max": low + 100, "tax": {"mfj": low / 10}} for low in range(0, 100000, 100)]
+    report, _ = _finished(brackets=[], table={"max_taxable_income": 100000, "rows": rows})
+    assert report.state_repriced and report.state_modeled and report.state_savings > 0
+    assert "not modeled" not in loss_harvest.render_markdown(report).lower().split("state tax savings")[1].splitlines()[0]
 
 
 def test_losses_against_a_short_term_gain_need_the_same_review():

@@ -2297,21 +2297,28 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         state_savings = wa_price(sold)
     elif state_effect["modeled"]:
         before, after = (point["anchored_total_tax"] for point in state_effect["points"])
-        state_rate_floor_note = None
+        state_modeled, state_rate_floor_note = True, None
         state_limitations = tuple(state_effect["limitations"])
         state_savings = round(before - after, 2)
     elif state_modeled and not state_effect.get("no_inputs"):
         # The recorded state figures cannot be priced (a minimum tax, a part-year return), so an estimate could read high.
-        state_modeled, state_mtr, state_rate_floor_note, state_savings = False, None, None, 0.0
-        state_refusal = "; ".join(state_effect["limitations"])
+        state_savings, state_refusal = 0.0, "; ".join(state_effect["limitations"])
     elif state_modeled:
         state_limitations = tuple(state_effect["limitations"])
         # Bracket by bracket: one rate for the whole loss reads high where it reaches into a lower bracket.
-        state_savings = round(sum(
-            sign * compute_bracket_tax(max(0.0, out["taxable_income"]), state_brackets)[0]
-            for sign, out in ((1, base_out), (-1, harv_held))), 2)
+        try:
+            state_savings = round(sum(
+                sign * compute_bracket_tax(max(0.0, out["taxable_income"]), state_brackets)[0]
+                for sign, out in ((1, base_out), (-1, harv_held))), 2)
+        except (ValueError, TypeError, KeyError) as exc:
+            state_savings, state_refusal = 0.0, f"the state's brackets cannot be used ({redact(exc)}). Fetch them again with /tax-setup"
     else:
         state_savings = 0.0
+    if state_refusal:
+        # No rate, no ranking weight and no savings. The order stays: every lot with a loss had the same state rate.
+        state_modeled, state_mtr, state_rate_floor_note, state_limitations = False, None, None, ()
+        sorted_lots = [replace(lot, est_value_per_dollar=round(lot.est_value_per_dollar - state_rate_for_ranking, 4))
+                       if lot.allowed_loss > 0 else lot for lot in sorted_lots]
 
     refuse_where_the_charity_cap_moves(result, return_agi, [harvested_agi], repriced=repriced)
     taxable = (base_out["taxable_income"], harv_out["taxable_income"])
