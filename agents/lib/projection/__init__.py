@@ -495,7 +495,10 @@ def _left_out_notes(federal, overrides: dict, counted_benefits: bool = False) ->
     taxable Social Security that `other_income` holds."""
     notes = []
     benefits = _declared_answer(overrides, "social_security_benefits")
-    if benefits and not counted_benefits:
+    if benefits is None and not counted_benefits:
+        notes.append("Not answered: `forecast_overrides.social_security_benefits`. If anyone on this return gets Social Security benefits, "
+                     "they are not counted here, and the federal tax can be too low. Enter the year's total, 0 for none.")
+    elif benefits and not counted_benefits:
         notes.append(f"SOCIAL SECURITY NOT COUNTED: {_money(benefits)} of benefits were entered, and this projection does not add them to "
                      f"income. Up to {_money(benefits * .85)} of them can be taxable. Unless `other_income` already holds the taxable "
                      "part, the federal tax, the balance and every federal payment here can be too low.")
