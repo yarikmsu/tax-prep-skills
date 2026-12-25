@@ -1065,29 +1065,33 @@ def _check_the_amt(result: dict, ptc: "PremiumTaxCredit | None" = None) -> None:
             "into line 17.")
 
 
-def _recorded_amt_stands(result: dict, regular_tax: float) -> bool:
-    """Whether Form 6251 was worked, here or in tax software, and its own totals agree that `amt` is what is owed."""
-    if _amt(result):
-        return True
-    minimum = _path_num(result, "form_6251.tmt", "form_6251.tmt")
-    regular = regular_tax - _path_num(result, "form_1040.schedule_3_line_1_foreign_tax_credit", "schedule_3_line_1_foreign_tax_credit")
-    if minimum - regular >= 1:
-        raise Blocked(f"form_6251 shows a tentative minimum tax of {minimum:,.2f}, above the regular tax of {regular:,.2f}, and an `amt` "
-                      "of 0. Enter the difference as `amt`, and build again.")
-    return minimum > 0
+def _recorded_amt_stands(result: dict, regular: float) -> bool:
+    """Whether Form 6251 was worked, here or in tax software, and its own totals agree with its `amt`."""
+    minimum, income, exemption = (_path_num(result, f"form_6251.{name}", f"form_6251.{name}")
+                                  for name in ("tmt", "amti", "exemption_allowed"))
+    if not minimum:
+        # Line 7 is really 0 where the exemption covers all of the income.
+        return _amt(result) > 0 or 0 < income <= exemption
+    owed = max(0.0, minimum - regular)
+    if abs(owed - _amt(result)) >= 2:  # whole-dollar lines may each drop cents
+        raise Blocked(f"form_6251 shows a tentative minimum tax of {minimum:,.2f}. The regular tax for its line 10 is {regular:,.2f}, so "
+                      f"`amt` must be {owed:,.2f}, and it reads {_amt(result):,.2f}. Work Step 6.5 again.")
+    return True
 
 
 def _amt_additions(result: dict, itemized: bool) -> dict:
-    """What Form 6251 lines 2a, 2b and 2i change in the taxable income, as `compute_form_6251` names it."""
-    taxes = 0.0
+    """What Form 6251 lines 2a, 2b, 2i and 3 change in the taxable income, as `compute_form_6251` names it."""
+    taxes = cut = 0.0
     if itemized:
+        # The section 68 cut is not made for this tax (section 56(b)(1)(E)).
+        cut = _path_num(result, "schedule_a.obbba_70111_reduction", "schedule_a.obbba_70111_reduction")
         taxes = _path_num(result, "schedule_a.salt_deductible", "schedule_a.salt_deductible")
         if _section(result, "form_1116_ftc").get("method") == "deduction":  # Schedule A line 6, inside line 7
             taxes += max(_path_num(result, f"form_1116_ftc.{name}", name)
                          for name in ("foreign_tax_paid_usd", "foreign_tax_paid_on_statements_usd"))
     return {"salt_deducted": taxes,
             "iso_bargain_element": _path_num(result, "form_6251.iso_bargain_element", "form_6251.iso_bargain_element"),
-            "other_adjustments": -_path_num(result, "form_1040.taxable_state_refund", "form_1040.taxable_state_refund"),
+            "other_adjustments": -cut - _path_num(result, "form_1040.taxable_state_refund", "form_1040.taxable_state_refund"),
             "senior_deduction": _section_151_add_back(result)}
 
 
@@ -1096,7 +1100,9 @@ def _check_the_amt_was_worked(result: dict, lines: dict, tax_law: dict, filing_s
 
     Only the final check asks: the first build runs before that step."""
     from agents.lib.tax_computations import compute_form_6251
-    regular_tax = lines["line_16_tax"]
+    credit = _path_num(result, "form_1040.schedule_3_line_1_foreign_tax_credit", "schedule_3_line_1_foreign_tax_credit")
+    # Form 6251 line 10: Schedule 2 line 1z, the Form 8962 repayment here, counts as regular tax.
+    regular_tax = max(0.0, lines["line_16_tax"] + lines[AMT_FIELD] - _amt(result) - credit)
     if _recorded_amt_stands(result, regular_tax):
         return
     itemized = _section(result, "schedule_a").get("use_itemized") is True
@@ -1118,18 +1124,18 @@ def _check_the_amt_was_worked(result: dict, lines: dict, tax_law: dict, filing_s
     try:
         worked = compute_form_6251(
             round(lines["line_11_agi"] - lines["line_14_total_deductions"], 2), filing_status, year, regular_tax,
-            exemption, phaseout, breakpoint_28, **additions,
+            exemption, phaseout, breakpoint_28, **additions, amt_ftc=credit,
             standard_deduction_taken=0.0 if itemized else lines["line_12_standard_deduction"],
             qualified_dividends=lines["line_3a_qualified_dividends"], net_ltcg=max(0.0, min(long, short + long)),
             zero_pct_limit=zero, fifteen_pct_limit=fifteen, exemption_phaseout_rate=figures.get("phaseout_rate"))
     except ValueError as exc:
         raise Blocked(f"Work Form 6251, Step 6.5: {exc}") from None
-    # Priced above at 0%, 15% or 20%. Form 6251 taxes these gains at no more than 28%.
-    special = sum(max(0.0, _path_num(result, path, path)) for path in (
-        f"schedule_d.{LINE_18}", f"schedule_d.{LINE_19}", "schedule_a.form_4952_line_4g"))
+    # Priced above at 0%, 15% or 20%. Form 6251 taxes these gains at no more than 28%, and only what the exemption leaves.
+    special = min(max(0.0, worked["amti"] - worked["exemption_allowed"]), sum(max(0.0, _path_num(result, path, path)) for path in (
+        f"schedule_d.{LINE_18}", f"schedule_d.{LINE_19}", "schedule_a.form_4952_line_4g")))
     if special and worked["tmt"] + 0.28 * special - regular_tax >= 1:
         raise Blocked("This return can owe the alternative minimum tax, and it has gains with a special rate (Schedule D line 18 or 19, or "
-                      "Form 4952 line 4g) that Step 6.5 does not work. Work Form 6251 in tax software and copy its totals, `tmt` included.")
+                      "Form 4952 line 4g) that Step 6.5 does not work. Work Form 6251 in tax software and copy `amti`, `exemption_allowed`, `tmt` and `amt`.")
     if worked["amt"] >= 1:
         raise Blocked(f"The alternative minimum tax was not worked, and this return owes about {worked['amt']:,.0f} of it. Run Step 6.5, "
                       "record form_6251, and build again.")

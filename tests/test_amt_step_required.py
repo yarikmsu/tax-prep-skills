@@ -21,7 +21,7 @@ LAW = {"federal": {
     "capital_gains_rates": {"zero_pct_limit": {"single": 48350, "mfj": 96700, "mfs": 48350, "hoh": 64750},
                             "fifteen_pct_limit": {"single": 533400, "mfj": 600050, "mfs": 300000, "hoh": 566700}}}}
 LINES = {"line_3a_qualified_dividends": 8788.0, "line_11_agi": 268133.0, "line_12_standard_deduction": 64310.0,
-         "line_14_total_deductions": 64310.0, "line_15_taxable_income": 203823.0, "line_16_tax": 39234.60}
+         "line_14_total_deductions": 64310.0, "line_15_taxable_income": 203823.0, "line_16_tax": 39234.60, RB.AMT_FIELD: 0.0}
 EMPTY = {"iso_bargain_element": 0, "amti": 0, "amt": 0}
 
 
@@ -41,7 +41,7 @@ def test_a_missing_minimum_tax_is_refused(form):
         _check(form)
 
 
-@pytest.mark.parametrize("form", [{"amti": 243496, "amt": 201.68}, {"amt": 201.68}, {"amt": 0, "tmt": 39000}], ids=str)
+@pytest.mark.parametrize("form", [{"amti": 243496, "amt": 201.68}, {"amt": 201.68}, {"amt": 0, "tmt": 39000}, {"amt": 0, "tmt": 0, "amti": 80000, "exemption_allowed": 88100}], ids=str)
 def test_a_worked_form_passes(form):
     _check(form)
 
@@ -49,10 +49,36 @@ def test_a_worked_form_passes(form):
 def test_a_form_copied_in_part_does_not_pass():
     with pytest.raises(RB.Blocked, match="about 202 of it"):
         _check({"amti": 243496, "exemption_allowed": 88100, "amt": 0})
-    with pytest.raises(RB.Blocked, match="minimum tax of 39,436.28, above the regular tax of 39,234.60"):
+    with pytest.raises(RB.Blocked, match=r"39,436.28.*39,234.60, so `amt` must be 201.68, and it reads 0.00"):
         _check({"amti": 243496, "tmt": 39436.28, "amt": 0})
-    with pytest.raises(RB.Blocked, match="above the regular tax of 38,934.60"):  # Form 6251 line 10 is after the foreign tax credit
+    with pytest.raises(RB.Blocked, match="line 10 is 38,934.60"):  # Form 6251 line 10 is after the foreign tax credit
         _check({"tmt": 39000, "amt": 0}, form_1040={"schedule_3_line_1_foreign_tax_credit": 300})
+
+
+@pytest.mark.parametrize("amt", [20.17, 2016.8, 199])
+def test_an_amount_that_its_own_form_contradicts_is_refused(amt):
+    with pytest.raises(RB.Blocked, match="must be 201.68"):
+        _check({"tmt": 39436.28, "amt": amt}, lines={**LINES, RB.AMT_FIELD: amt})
+    _check({"tmt": 39437, "amt": 201}, lines={**LINES, RB.AMT_FIELD: 201})  # whole dollars
+
+
+def test_an_insurance_credit_repayment_counts_as_regular_tax():
+    """Form 6251 line 10 adds Schedule 2 line 1z: 100 of it leaves 101.68, and 300 leaves none."""
+    with pytest.raises(RB.Blocked, match="about 102 of it"):
+        _check(lines={**LINES, RB.AMT_FIELD: 100.0})
+    _check(lines={**LINES, RB.AMT_FIELD: 300.0})
+    _check({"tmt": 39436.28, "amt": 101.68}, lines={**LINES, RB.AMT_FIELD: 201.68})
+
+
+def test_a_foreign_tax_credit_comes_off_both_taxes():
+    with pytest.raises(RB.Blocked, match="about 202 of it"):
+        _check(form_1040={"schedule_3_line_1_foreign_tax_credit": 300})
+
+
+def test_the_high_income_cut_is_not_made_for_this_tax():
+    """26% of 500 is 130, and only an itemizer has the cut."""
+    with pytest.raises(RB.Blocked, match="about 72 of it"):
+        _check(schedule_a={"obbba_70111_reduction": 500})
 
 
 def test_a_taxable_state_refund_comes_off():
@@ -78,6 +104,13 @@ def test_a_gain_with_a_special_rate_needs_tax_software(section, line):
     with pytest.raises(RB.Blocked, match="tax software"):
         _check(lines=lines, **{section: {line: 1000}})
     _check({"amt": 0, "tmt": 39500}, lines=lines, **{section: {line: 1000}})
+
+
+def test_a_special_gain_inside_the_exemption_is_left_alone():
+    """65,750 of income is under the 88,100, so there is no minimum tax at any rate."""
+    lines = {**LINES, "line_3a_qualified_dividends": 0.0, "line_11_agi": 65750.0, "line_12_standard_deduction": 15750.0,
+             "line_14_total_deductions": 15750.0, "line_15_taxable_income": 50000.0, "line_16_tax": 6000.0}
+    _check(itemized=False, status="Single", nets=(0, 50000), lines=lines, schedule_d={RB.LINE_19: 50000})
 
 
 def test_an_amount_that_cannot_be_read_stops_the_check():
