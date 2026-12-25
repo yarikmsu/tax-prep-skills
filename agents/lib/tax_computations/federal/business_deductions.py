@@ -509,7 +509,7 @@ def _qbi_workpaper(year, details, incomes, limits, status, options, minimum):
                   "line_7_prior_reit_ptp_loss": -reit_loss, "line_9_reit_component": computed["reit_component"],
                   "line_11_before_qbi": before, "line_12_net_gain": net_gain, "line_14_limit": computed["income_cap"]}
     else:
-        paper |= {"form_8995a": computed.get("form_8995a"), "line_27_qbi_component": computed["qbi_component"],
+        paper |= {"form_8995a": computed.get("form_8995a"), "schedule_c_prior_loss": -loss, "line_27_qbi_component": computed["qbi_component"],
                   "line_28_reit_dividends": reit, "line_29_prior_reit_ptp_loss": -reit_loss,
                   "line_31_reit_component": computed["reit_component"], "line_33_before_qbi": before,
                   "line_34_net_gain": net_gain, "line_36_limit": computed["income_cap"]}

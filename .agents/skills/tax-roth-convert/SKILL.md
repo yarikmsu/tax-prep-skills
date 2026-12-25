@@ -175,6 +175,12 @@ missing fetched law without the user's explicit plan selection.
 - A return is refused when the recompute, with no conversion, does not reproduce its
   line 11, line 15 and self-employment tax: every bracket and limit would start from
   the wrong income. Run `/tax-compute` again; never edit a line to pass.
+- A conversion that takes taxable income over `federal.qbi_threshold` can shrink the
+  deduction for a business (Form 8995-A). Without `w2_wages`, `ubia` and `is_sstb` for
+  the one business in `qbi_inputs.trades`, the ladder counts no wages, so the cost can
+  read too high, and says so. A year that starts over the limit stops without them.
+  Ask the user for them. A forecast year of a multi-year plan uses the wages of the
+  business on the filed return.
 - When line 10 holds adjustments beyond half the SE tax, a banner says
   they are held fixed. One that phases out as income rises (an IRA deduction,
   student-loan interest) makes the federal cost, MAGI and the Medicare cost

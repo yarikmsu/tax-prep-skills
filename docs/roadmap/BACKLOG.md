@@ -95,6 +95,11 @@ intake and education credits, remain outside the current queue.
 (#238), and AA142's appraisal, Form 8938, Tax Table, FBAR and Marketplace gaps
 (#241–#244, #246).
 
+**One federal calculator (AA161).** The planners and the projection price lines 11
+to 24 with `federal_tax`, and the return builder takes lines 16 and 22 from it
+(#265). Every plan starts from the return and is refused when it does not reproduce
+its lines 11 and 15 (#263, #266).
+
 **What the toolkit is for (owner, 2026-12-23, Q30).** Commercial software
 files the return. This toolkit reads the documents, checks the return and gives
 year-end advice, for California households with W-2 and 1099 income,
@@ -130,7 +135,7 @@ Trigger and range behavior is documented in
 | **0. Year-end planning through 2026-12-31** | **AA84** when the remaining FTB inputs are available. | A California filer deciding a conversion now sees no state cost. |
 | **1. Example households** | **AA115** — compare the five households in `tests/test_households.py` with commercial software, and add what it lists. | One test covers the return and the advice for each kind of current user. |
 | **2. Filing quality: as FTB and the IRS publish** | **AA83** — the TY2026 Form 540. **AA80** — the TY2026 part-year return. **AA48** — the TY2026 Form 8949 boxes. **Y8** — the 2027 §6621 quarters, the 2026 exchange rates and the TY2026 state tables. | AA83 decides whether any CA resident can file a TY2026 return here. AA48 blocks every TY2026 crypto import. AA80 serves fewer filers. Since AA58, Form 2210 leaves a quarter the cache does not hold uncomputed, so Y8 is the reminder to fetch it. The blocked table dates each check. |
-| **3. Planning for business owners** | **AA161** — plan from the return builder. **AA142** — remaining cases. | After April. Until then a plan that does not reproduce a business return is refused. |
+| **3. Remaining filing cases** | **AA142** — remaining cases. | After April. Until then each one stops or takes the filer's reviewed form. |
 | **4. Filing quality: mandatory forms with low reach** | — | AA120 shipped in #178 and #186: a reviewed Form 8962 reaches a final package. `household_employees` (Schedule H), `pfic_taxable_event` (Form 8621), `rental_income` (Schedule E) and `foreign_asset_reporting` (Form 8938) carry no `required_form`; marking one makes its filers draft-only, so each goes with a route of its own. `kiddie_tax`'s Form 8615 belongs on the child's return. |
 | **5. After-tax outcome** | **AA123** step 2 after the owner's replay. **AA127** step 5b. | The remaining harvest cases concern deferred basis and understated losses. AA147–AA151 cover education follow-ups. |
 | **6. Ease of use** | **AA118** — setup and the support table from one coverage source. **AA117** — one document inventory. **AA119** — one finalization command. **AA135** — evidence-based review. | AA117's Windows path defect blocks every Windows tie-out rather than passing a wrong return. |
@@ -1088,15 +1093,6 @@ Trigger and range behavior is documented in
   profile flag and an interview question, as AGENTS.md §4 requires, would let
   the filer acknowledge the limit and file a draft. Found by #192's review.
 
-### After April 2027 — 2026-12-23
-
-- **AA161 (P2, L) — Plan business owners from the return builder.** The planning
-  tools price a change with `compute_scenario`, a second, simpler calculator.
-  Since #260 a plan starts from the filed return and is refused when it does not
-  reproduce a business return. Price each option by rebuilding the return
-  instead, starting with the business household in `tests/test_households.py`,
-  and remove the second calculator when every planner has moved.
-
 ### Autonomous develop, review and merge — 2026-12-20
 
 - **AA159 (P1, M) — Let agents take the queue to merged pull requests.** The owner's
@@ -1483,9 +1479,10 @@ merge.
 | AA139 | #152, #153, #154, #155 | Every dollar of Box 1a is routed, with a reviewed personal routing on any business return; an overlap needs a separate bound evidence file; each received form clears one expected entry; a long PDF and each crypto CSV bind to one digest. A rental 1099-K has no route, books are required only for the NEC and K pair across the household, and the intake prompt lists a missing payer once; a 1099 inside a consolidated statement is AA140's; the crypto JSON's digests are self-reported. |
 | AA140 | #159, #160, #161 | Excess Social Security is grouped by W-2 Box b EIN, a positive credit needing one on each of that employee's W-2s; an included 1099-NEC or 1099-K carries its amount, which the consolidated statement must cover, and a statement's own Box 1a is routed and counts as a 1099-K; a balance-due row beside a late installment and a following-year estimate beside line 10 need separate remittances, and line 10 off a joint return needs the Form 4868 ownership. A railroad bound by employer, a mistyped EIN, an included 1099-MISC and two payment row shapes are AA141's. |
 | AA142 | #222, #225, #226, #241, #242, #243, #244, #246, #261 | OPEN: employers, railroad tax, payments, donated goods, Form 8938, the Tax Table ceiling, the FBAR rate, Marketplace screening and the special-rate gain stops shipped. Forms 1116 and 8962 keep the gaps in Open. |
+| AA161 | #263, #265, #266 | A plan over the business deduction's income limit prices Form 8995-A for one business. Two of them, a separately worked form and a business that does not qualify are refused by name; a deduction held from a K-1 does not shrink there, so the cost reads low. A plan holds the return's lines 17, 20 and 23. |
 | AA143 | #261 | Closed as a stop: a Form 2555 claim holds the return. The worksheet itself was not built (#251). |
 | AA144 | #229 | — |
-| AA145 | #260 | A net capital loss does not lower the 3.8% tax in a plan, up to $114 too small a saving; the multi-year Roth plan still refuses a return with HSA, SEP or IRA deductions. |
+| AA145 | #260, #263 | A forecast year of the multi-year Roth plan leaves out the business deduction from REIT dividends. |
 | AA146 | #231 | — |
 | AA152 | #233 | — |
 | AA153 | #234 | — |

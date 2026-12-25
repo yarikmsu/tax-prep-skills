@@ -140,7 +140,10 @@ def test_one_trade_above_the_threshold_nets_its_losses():
     # 20% × (10,000 - 4,000), and above the range half of the 1,000 of wages.
     assert _case(agi=300000, loss=4000, wages=9000)["line_39_qbi_deduction"] == 1200
     assert _case(agi=300000, loss=4000, wages=1000)["line_39_qbi_deduction"] == 500
-    assert _case(agi=300000, loss=12000, wages=1000)["schedule_c_line_6_qbi_loss_carryforward"] == -2000
+    paper = _case(agi=300000, loss=12000, wages=1000)
+    assert paper["schedule_c_line_6_qbi_loss_carryforward"] == -2000
+    # A plan nets it again when the business income moves.
+    assert paper["schedule_c_prior_loss"] == -12000
 
 
 OWN_FORM = {"form": "8995-A", "line_39_qbi_deduction": 700}

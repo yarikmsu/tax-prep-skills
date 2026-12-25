@@ -1,5 +1,6 @@
 """The one federal tax computation, on round figures worked by hand."""
 import ast
+import dataclasses
 
 import pytest
 
@@ -44,6 +45,17 @@ def test_the_qbi_cap_leaves_out_dividends_and_gains(business):
     out = federal_tax(FederalFacts(total_income=100000, adjustments=0, deduction=20000, qualified_dividends=10000,
                                    net_long_term_gain=20000, **business), LAW)
     assert (out["qbi_deduction"], out["taxable_income"]) == (10000, 70000)
+
+
+def test_the_wage_limit_comes_in_over_the_range_of_its_year():
+    # 25,000 over the limit takes a third of a 75,000 range: 20% of 30,000 less a third.
+    law = dataclasses.replace(LAW, qbi_threshold=200000, qbi_phase_in_range=75000)
+    facts = FederalFacts(total_income=240000, adjustments=0, deduction=15000, qbi_income=30000,
+                         qbi_trade={"w2_wages": 0, "ubia": 0, "is_sstb": False})
+    out = federal_tax(facts, law)
+    assert (out["qbi_deduction"], out["qbi_over_threshold"]) == (4000, False)
+    # Without the facts it cannot be worked, and says so.
+    assert federal_tax(dataclasses.replace(facts, qbi_trade=None), law)["qbi_over_threshold"] is True
 
 
 def test_a_credit_never_reaches_the_self_employment_tax():

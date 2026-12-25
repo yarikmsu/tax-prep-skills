@@ -43,12 +43,14 @@ from agents.lib.tax_computations import (  # noqa: E402
     SCENARIO_INPUT_KEYS,
     _medical_deductible,
     _coerce_numeric,
+    _qbi_phase_in_range,
     _scenario_se,
     compute_scenario,
     compute_taxable_ss,
     net_capital_gains,
     rerun_schedule_a,
 )
+from agents.lib.tax_computations._shared import qbi_status_key  # noqa: E402
 from agents.lib.tax_computations.federal import government_benefits, misc_income, salt  # noqa: E402
 from agents.lib.tax_computations.federal.gambling_income import WORKSHEET_NOTE  # noqa: E402
 from agents.lib.tax_computations.federal.schedule_c import (  # noqa: E402
@@ -98,6 +100,7 @@ class Outcome:
     used_qdcg: bool
     taxable_ss: float = 0.0
     niit: float = 0.0
+    qbi_limit: str = ""      # "recorded" or "assumed": whose wages limit the business deduction
 
 
 @dataclass(frozen=True)
@@ -494,6 +497,56 @@ def _recorded_qbi_component(result: dict) -> float:
     return max(0.0, sum(parts), _num(_get(result, "form_1040.line_13a_qbi_deduction", default=0), "line 13a"))
 
 
+QBI_WAGES_NOTE = (
+    "Taxable income goes over the limit where the deduction for a business depends on the wages and property of that "
+    "business, and the return does not record them. This plan counts none, so the cost of more income can read too "
+    "high. For one business, record `w2_wages`, `ubia` and `is_sstb` in `qbi_inputs.trades`.")
+
+
+def _worked_trades(result: dict) -> "list[dict]":
+    """The trades of a Form 8995 that the builder worked, not of a reviewed separate form."""
+    form = result.get("form_8995_qbi")
+    if not isinstance(form, dict) or form.get("computed_tax_year") is None or not isinstance(form.get("trades"), dict):
+        return []
+    rows = list(form["trades"].values())
+    return rows if all(isinstance(row, dict) and _known_amount(row.get("net")) is not None for row in rows) else []
+
+
+def qbi_trade(result: dict) -> "dict | None":
+    """What Form 8995-A asks about the return's business: one, with every answer recorded."""
+    trades = _get(result, "qbi_inputs.trades", default=None)
+    if len(_worked_trades(result)) != 1 or not isinstance(trades, dict) or len(trades) != 1:
+        return None
+    [row] = trades.values()
+    paid = {name: _known_non_negative(_get(row, name, default=None)) for name in ("w2_wages", "ubia")}
+    sstb = _get(row, "is_sstb", default=None)
+    return None if None in paid.values() or type(sstb) is not bool else {**paid, "is_sstb": sstb}
+
+
+def _recorded_business_income(result: dict) -> dict:
+    """The business income and REIT dividends behind the return's QBI deduction,
+    each less the loss from an earlier year, or empty when it records neither.
+
+    A loss is negative as the form prints it."""
+    qbi = result.get("form_8995_qbi")
+    if not isinstance(qbi, dict):
+        return {}
+    trades = _worked_trades(result) if qbi.get("form") == "8995-A" else []
+    if trades:
+        if qbi.get("schedule_c_prior_loss") is None:
+            raise ScenarioError("Form 8995-A does not record the earlier year's loss it took off. Run /tax-compute again.")
+        current = sum(_num(row["net"], "Form 8995-A business income") for row in trades)
+        prior, dividends, prior_dividends = "schedule_c_prior_loss", "line_28_reit_dividends", "line_29_prior_reit_ptp_loss"
+    elif _known_amount(qbi.get("line_2_total_qbi")) or _known_amount(qbi.get("line_6_reit_dividends")):
+        current = _num(qbi.get("line_2_total_qbi"), "Form 8995 line 2")
+        prior, dividends, prior_dividends = "line_3_prior_loss", "line_6_reit_dividends", "line_7_prior_reit_ptp_loss"
+    else:
+        return {}
+    loss = abs(_num(qbi.get(prior), prior))
+    reit = _num(qbi.get(dividends), dividends) - abs(_num(qbi.get(prior_dividends), prior_dividends))
+    return {"qbi_income": round(current - loss, 2), "qbi_prior_loss": loss, "reit_dividends": max(0.0, reit)}
+
+
 def _held_from_return(result: dict, inputs: dict) -> dict:
     """What the return recorded beside its income, for the keystone to hold.
 
@@ -530,19 +583,33 @@ def _held_from_return(result: dict, inputs: dict) -> dict:
                       "ss_wages": _num(row.get("line_8d_social_security_wages"), "Schedule SE line 8d"),
                       "exempt": bool(row.get("approved_form_4361"))})
             for person, row in rows.items()) if owner["net"] or person in in_business])
-    qbi = result.get("form_8995_qbi")
-    if isinstance(qbi, dict) and (_known_amount(qbi.get("line_2_total_qbi"))
-                                  or _known_amount(qbi.get("line_6_reit_dividends"))):
-        # Lines 3 and 7 are losses from an earlier year, negative as the form prints them.
-        business, reit = (
-            _num(qbi.get(line), f"Form 8995 {line}") - abs(_num(qbi.get(loss), f"Form 8995 {loss}"))
-            for line, loss in (("line_2_total_qbi", "line_3_prior_loss"),
-                               ("line_6_reit_dividends", "line_7_prior_reit_ptp_loss")))
-        held.update(qbi_income=business, reit_dividends=max(0.0, reit))
-    elif inputs["self_employment_net"] <= 0:
-        # Form 8995-A, or none: what is on line 13a is not from this business.
+    held["qbi_trade"] = qbi_trade(result)
+    recorded = _recorded_business_income(result)
+    held.update(recorded)
+    if not recorded and inputs["self_employment_net"] <= 0:
+        # What is on line 13a is not from this business.
         held["qbi_component"] = _recorded_qbi_component(result)
     return held
+
+
+def require_the_qbi_limit(outcome: dict) -> None:
+    if outcome["qbi_limit"] == "unknown":
+        raise ScenarioError("A business needs the fetched `federal.qbi_threshold`, the income limit of its deduction. "
+                            "Run /tax-setup to fetch it.")
+
+
+def require_a_known_start(outcome: dict) -> None:
+    """Refuse to measure a change from a business deduction that is a guess.
+
+    Counting no wages is the least the deduction can be. At the start of a
+    change it can hide a deduction lost, or show one won back that never went."""
+    require_the_qbi_limit(outcome)
+    if outcome["qbi_limit"] == "assumed":
+        raise ScenarioError(
+            "Before any change, taxable income is already over the limit where the deduction for a business depends on "
+            "the wages and property of that business. A plan prices one business there: record its `w2_wages`, `ubia` "
+            "and `is_sstb` in `qbi_inputs.trades` and run /tax-compute. It does not price several businesses, a "
+            "separately worked Form 8995-A or a business that does not qualify.")
 
 
 def require_the_return(result: dict, base_out: dict) -> None:
@@ -550,6 +617,7 @@ def require_the_return(result: dict, base_out: dict) -> None:
 
     An income, a deduction, a wage base or a QBI limit that the plan does not
     hold moves its bracket, so every saving it prices is off."""
+    require_a_known_start(base_out)
     form = result.get("form_1040") or {}
     for name, recorded, planned in (
             ("Form 1040 line 11 (AGI)", form.get("line_11_agi"), signed_agi(base_out)),
@@ -682,6 +750,7 @@ def _rate_kwargs(profile: dict, tax_law: dict, filing_status: "str | None",
     niit_threshold, niit_rate = _niit_params(tax_law, filing_status)
     ctc_cfg = fed.get("child_tax_credit", {}) or {}
     addl_cfg = fed.get("additional_medicare_tax", {}) or {}
+    qbi_column = qbi_status_key(filing_status)
     return {
         "brackets": brackets,
         "cg_zero_limit": cg_zero,
@@ -700,6 +769,10 @@ def _rate_kwargs(profile: dict, tax_law: dict, filing_status: "str | None",
                         if (profile.get("flags") or {}).get("qbi_active_trade") is True else None),
         "niit_threshold": niit_threshold,
         "niit_rate": niit_rate,
+        "qbi_threshold": (fed.get("qbi_threshold") or {}).get(qbi_column),
+        "qbi_phase_in_range": _qbi_phase_in_range(
+            tax_law.get("tax_year"), qbi_column == "mfj",
+            (fed.get("qbi_phase_in_range") or {}).get("mfj" if qbi_column == "mfj" else "other")),
         "deduction": return_deduction(result),
     }
 
@@ -710,7 +783,7 @@ def _outcome(d: dict) -> Outcome:
         taxable_income=d["taxable_income"], tax_before_credits=d["tax_before_credits"],
         ctc=d["ctc"], se_tax=d["se_tax"], additional_medicare=d["additional_medicare"],
         total_federal_tax=d["total_federal_tax"], used_qdcg=d["used_qdcg"],
-        taxable_ss=d.get("taxable_ss", 0.0), niit=d.get("niit", 0.0),
+        taxable_ss=d.get("taxable_ss", 0.0), niit=d.get("niit", 0.0), qbi_limit=d.get("qbi_limit", ""),
     )
 
 
@@ -871,6 +944,8 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     return_agi = signed_agi(original_out)
     priced = [signed_agi(base_out), signed_agi(scen_out)]
     require_the_return(result, original_out)
+    require_a_known_start(base_out)
+    require_the_qbi_limit(scen_out)
     # AA23: Schedule A re-priced at each AGI where the return recorded what a
     # re-run needs. AGI does not depend on the deduction, so each side is
     # priced again at the AGI it already has; anywhere the re-run refuses,
@@ -1383,6 +1458,8 @@ def render_markdown(r: ScenarioReport) -> str:
                       if r.niit_modeled else
                       f"**The 3.8% NIIT is NOT modeled**: {r.niit_gap}. Above the limit the tax reads low."),
               "- IRMAA and AMT thresholds are not flagged."]
+    if "assumed" in (r.base_outcome.qbi_limit, r.scenario_outcome.qbi_limit):
+        lines += [f"- **The business deduction is priced with no wages.** {QBI_WAGES_NOTE}"]
     if r.niit_if_investment_income > 0:
         lines += ["- **`other_income` is priced without the 3.8% NIIT.** If it is a short-term gain or "
                   f"other investment income, add {_money(r.niit_if_investment_income)}."]

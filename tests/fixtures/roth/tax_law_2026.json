@@ -180,7 +180,8 @@
       "rate": 0.153,
       "net_earnings_factor": 0.9235
     },
-    "qbi_deduction_rate": 0.2
+    "qbi_deduction_rate": 0.2,
+    "qbi_threshold": {"single": 201750, "mfj": 403500}
   },
   "state": {},
   "exchange_rates": {}
