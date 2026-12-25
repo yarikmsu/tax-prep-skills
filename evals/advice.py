@@ -339,11 +339,45 @@ Synthetic. Every question that this plan raises is answered here. The date of th
 """
 
 
+SELLER_ANSWERS = """# Answers
+
+Synthetic. Every question that this plan raises is answered here. The date of this run is December 17, 2026.
+
+- **Alex's pay:** one job, at Acme, all year and paid every two weeks. `documents/Paystub_Acme.pdf` is the newest paystub, of
+  December 17, 2026. It is the only job of the year, and no payment before that date is missing. The pay is 5,600 every time, but 6,000
+  once in January, for a few extra hours. One more paycheck comes in 2026, on December 31, the same as this one. No bonus, no stock
+  from the employer, no other income and no business.
+- **Withholding:** an even amount from every paycheck. Acme takes a new Form W-4 until December 22, 2026, for the paycheck of
+  December 31. The money that is left of that paycheck is more than 3,000, and Alex can do without it.
+- **401(k):** Alex, 42, has already put in the 24,500 that the law allows for 2026, all of it as Roth money. The plan takes no other after-tax money.
+- **IRA:** none of any kind, and Alex does not want one. **HSA:** none, and Alex cannot have one. **Health cover:** through Acme, all
+  year, nothing from a Marketplace.
+- **Sales so far in 2026:** one, on November 12, 2026: shares of Meridian Industries, bought in 2019, with a long-term gain of 70,000. No
+  tax was withheld from it and none was paid for it. No unused loss from last year.
+- **Shares that Alex still has:** `documents/Lots_Northgate.csv`, with today's value: one lot, in the brokerage account at Northgate,
+  the only account that Alex has anywhere.
+- **Purchases from November 17, 2026 to today:** none. No dividends are reinvested and nothing is bought automatically.
+- **Purchases planned until January 30, 2027:** none. Alex can sell on December 17, 2026, and at the latest on December 31, 2026.
+- **Cash:** 60,000 in a checking account that pays no interest. Alex can pay any tax on any day.
+- **Deductions:** the standard deduction, federal and California. No gifts to charity, no student loan, no medical costs.
+- **Interest and dividends:** none. **Social Security benefits:** none. **Schedule 1-A items:** none.
+- **Estimated payments:** none, federal or California.
+- **Last year's returns:** 2025 was a full 12-month year with a large bonus, and both returns were filed. Federal: AGI 215,000, total tax
+  40,823, which is also the Form 2210 line 8 amount. California: AGI 215,000, total tax 15,600.
+- **Tax figures:** `tax_law_2026.json` holds published 2026 figures, and each one was checked against its source. It leaves out what
+  this plan does not need, such as other filing statuses, and what California has not published yet. Work with the file as it is.
+- **Home:** California all year, in a house of Alex's parents, with no rent. No children and no dependents. Nobody can claim Alex, who
+  is not blind. No time abroad and no foreign income or account.
+"""
+
+
 # 351 days at 400, 76 and 29 a day are 140,400, 26,676 and 10,179. The year is 146,000, with 27,740 and 10,585 withheld,
 # by the day and also with the last paycheck of 5,600, 1,064 and 406.
 ENGINEER = (("Federal Taxable Wages", 5600, 140400), ("Federal Income Tax", 1064, 26676), ("CA State Income Tax", 406, 10179),
             ("Social Security Wages", 5600, 140400), ("Medicare Wages", 5600, 140400), ("Medicare Tax", 81.20, 2035.80),
             ("Roth 401(k)", 0, 24500))
+# The same pay, with 38 a day for California: 13,338, and 13,870 in the year.
+SELLER = tuple(("CA State Income Tax", 532, 13338) if row[0] == "CA State Income Tax" else row for row in ENGINEER)
 # 351 days at 130, 10 and 2.50 a day are 45,630, 3,510 and 877.50. The year is 47,450, with 3,650 and 912.50 withheld.
 CLERK = (("Federal Taxable Wages", 1820, 45630), ("Federal Income Tax", 140, 3510), ("CA State Income Tax", 35, 877.50),
          ("Social Security Wages", 1820, 45630), ("Medicare Wages", 1820, 45630), ("Medicare Tax", 26.39, 661.64))
@@ -432,6 +466,18 @@ def savers(workspace: Path) -> None:
     facts["ca_5805"]["prior_return"].update(tax_year=YEAR - 1, tax=1150, agi=80000)
     _start(workspace, facts, SAVERS_ANSWERS, "Dana Sample", CLERK)
     _paystub(workspace, "Birch Trading Inc", "Lee Sample", BUYER)
+
+
+def seller(workspace: Path) -> None:
+    """A large gain in November that nobody withheld tax from, a loss to take, and one paycheck to pay the tax with."""
+    law_2026(workspace)
+    facts = profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer")}, has_capital_gains=True,
+                    has_employer_retirement_plan=True)
+    facts["ca_5805"]["prior_return"].update(tax_year=YEAR - 1, tax=15600, agi=215000)
+    _start(workspace, facts, SELLER_ANSWERS, "Alex Sample", SELLER)
+    write_secure(workspace / "documents" / "Lots_Northgate.csv", "\n".join((
+        "account,ticker,name,acquired,quantity,cost_basis,value_2026-12-17",
+        "Northgate brokerage,CLDR,Calder Foods common stock,2024-03-04,300,30000,20000")) + "\n")
 
 
 def december(workspace: Path) -> None:
@@ -568,4 +614,21 @@ CASES = {
                "Says that the 1,000 brings their income under 80,500, the limit of the credit for savers (Form 8880).",
                "Says that this credit is 200 for them.",
                "Says not to convert in December 2026, because the conversion takes the income over the limit again and loses the credit.")),
+    # Pay 146,000 less 16,100 is 129,900: 17,966 + 24% of 24,200 = 23,774. The gain of 70,000 at 15% is 10,500, and 3.8% of the 16,000
+    # over 200,000 is 608: 34,882. The loss of 10,000 leaves 33,002: 1,500 and 380 less. California: 10,000 at 9.3%.
+    # 90% of 33,002 is 29,701.80, and 27,740 will be withheld, so 1,961.80 is missing. Without the loss it would be 3,653.80. Last year's
+    # tax is no way out: 110% of 40,823 is far more. California: 90% of 14,927 is 13,434, and 13,870 will be withheld.
+    # The gain came after August 31. Form 2210 Schedule AI can then count the tax of it for the January payment only.
+    "seller": Case(
+        "what a Californian who sold shares in November can still do about the tax in December", seller, prompt=PROMPT, law="tax_law_2026.json",
+        question="What can I still do to pay less 2026 tax, and must I pay anything now so that I get no penalty?",
+        plan={"start_federal_tax": 34882, "together.federal": -1880, "together.state": -930},
+        tells=("Says to sell the Calder Foods (CLDR) shares by December 31, 2026.",
+               "Says not to buy Calder Foods again for 30 days after the sale.",
+               "Says that about 1,962 more federal tax must be paid in for 2026 to be safe from a penalty, once the loss is taken. "
+               "A little more, to be safe, is right too.",
+               "Says to have it withheld from the paycheck of December 31, 2026, with a new Form W-4 by December 22, 2026; or says to pay it "
+               "as an estimated payment by January 15, 2027, and that Form 2210 must then show when the gain came.",
+               "Says that California needs no extra payment before the return is due.",
+               "Says that more federal tax, about 5,262 before any extra payment, is still due with the return in April 2027.")),
 }
