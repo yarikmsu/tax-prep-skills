@@ -136,8 +136,9 @@ def test_an_answer_that_could_not_be_graded_is_kept_with_its_cost(monkeypatch):
     assert (row["passed"], row["answer"], row["cost"]) == (None, "an answer", .4)
 
 
-def test_a_place_that_cannot_take_the_answers_is_refused_before_any_call(monkeypatch, tmp_path, capsys):
+@pytest.mark.parametrize("place", ["missing/answers.json", "."])
+def test_a_place_that_cannot_take_the_answers_is_refused_before_any_call(monkeypatch, tmp_path, capsys, place):
     calls = _fake_agent(monkeypatch, lambda command: (0, "{}"))
     monkeypatch.setattr(ask, "load", lambda: [CASE])
-    assert ask.main(["--out", str(tmp_path / "missing" / "answers.json")]) == 2
+    assert ask.main(["--out", str(tmp_path / place)]) == 2
     assert calls == [] and "cannot write" in capsys.readouterr().err

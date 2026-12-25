@@ -218,7 +218,7 @@ def main(argv: list[str]) -> int:
         return 0
     if args.out:
         try:
-            args.out.touch()
+            args.out.open("a", encoding="utf-8").close()
         except OSError as e:
             print(f"cannot write {args.out}: {e.strerror}", file=sys.stderr)
             return 2
