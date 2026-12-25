@@ -13,6 +13,7 @@ import pytest
 
 from agents.lib import projection as P
 from agents.lib.projection.exposure import projected_result
+from agents.lib.projection.render import render_markdown
 from agents.lib.scenario import extract_baseline_inputs, qbi_trade
 from tests.test_projection import _Prior, _build_report, _proj, _profile_mfj, _tax_law_2026
 
@@ -84,7 +85,24 @@ def test_a_profit_that_went_into_the_owners_plan_needs_no_answer():
     assert _priced(self_employment_net=20000, solo_401k_paid=paid).qbi_deduction == 0
 
 
-@pytest.mark.parametrize("limit, said", [(None, "/tax-setup"), ("much", "qbi_threshold")])
+def test_an_answer_that_changes_nothing_is_not_asked_for():
+    """The deduction is at most 20% of the income that is not a long-term gain. Here every dollar of it is."""
+    gain = {"wages": 0, "medicare_wages": 0, "self_employment_net": 20000, "capital_gains_long": 500000}
+    assert _priced(**gain).qbi_deduction == 0
+    assert _priced({**NO_WAGES, "w2_wages": 1000000}, **gain).total_tax == _priced(**gain).total_tax
+
+
+def test_the_report_names_the_answers_that_set_the_deduction():
+    """At 0 the table has no row for it, so a wrong answer would not show."""
+    text = render_markdown(_report(SERVICE, joint=100000))
+    assert ("- **Business deduction:** The taxable income is over the limit of $100,000 for the 20% deduction (Form 8995-A). It uses your "
+            "answers: wages the business paid $0, its property $0, a service business. The deduction is $0.") in text
+    assert "property $400,000, not a service business. The deduction is $" in render_markdown(_report({**NO_WAGES, "ubia": 400000}))
+    assert "Business deduction:" not in render_markdown(_report(SERVICE, joint=400000))
+    assert _priced(joint=100000, self_employment_net=0).qbi_limit_note is None
+
+
+@pytest.mark.parametrize("limit, said", [(None, "/tax-setup"), ("much", "qbi_threshold"), (0, "above 0.*/tax-setup"), (-1, "above 0")])
 def test_a_business_needs_the_income_limit(limit, said):
     for trade in (None, SERVICE):
         with pytest.raises(P.ProjectionError, match=said):

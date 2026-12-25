@@ -1065,6 +1065,15 @@ def _solo_401k_paid(overrides: dict) -> "dict[str, float] | None":
     return paid
 
 
+def _qbi_limit_note(limit: float, trade: "dict | None", deduction: float) -> str:
+    """The answers that set the 20% deduction over the income limit, so a wrong one can be seen."""
+    answers = "" if trade is None else (
+        f"It uses your answers: wages the business paid {_money(trade['w2_wages'])}, its property {_money(trade['ubia'])}, "
+        f"{'a service business' if trade['is_sstb'] else 'not a service business'}. ")
+    return (f"The taxable income is over the limit of {_money(limit)} for the 20% deduction (Form 8995-A). {answers}"
+            f"The deduction is {_money(deduction)}.")
+
+
 def _fetched_num(value, key: str) -> float:
     """A tax-law figure the projection cannot price without. Absent or None is
     an unfetched cache and refuses: `_num` reads None as 0, and the templates
@@ -1612,8 +1621,11 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
     niit_thr_map = niit_cfg.get("threshold") or {}
     qbi_column = qbi_status_key(fs)
     qbi_limit = (fed.get("qbi_threshold") or {}).get(qbi_column)
-    if qbi_limit is not None or qbi_base > se["deductible_half"]:
+    has_business = qbi_base > se["deductible_half"]
+    if qbi_limit is not None or has_business:
         qbi_limit = _fetched_num(qbi_limit, f"federal.qbi_threshold.{qbi_column}")
+        if has_business and qbi_limit <= 0:
+            raise ProjectionError(f"federal.qbi_threshold.{qbi_column} must be above 0. Run /tax-setup to fetch current rates.")
     try:
         phase_in_range = _qbi_phase_in_range(proj_year, qbi_column == "mfj",
                                              (fed.get("qbi_phase_in_range") or {}).get("mfj" if qbi_column == "mfj" else "other"))
@@ -1665,7 +1677,9 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
         schedule_a = _forecast_schedule_a(proj, agi, fs, proj_year, std, fed, base)
         deduction, itemized, charitable = _schedule_a_deductions(schedule_a)
         tax = price(deduction, charitable)
-    if tax["qbi_over_threshold"] and qbi_base > se["deductible_half"]:
+    over_limit = has_business and tax["taxable_income"] + tax["qbi_deduction"] > (qbi_limit or 0)
+    # With no answer this is the most the deduction can be, so at 0 the answer changes nothing.
+    if over_limit and proj.qbi_trade is None and tax["qbi_deduction"]:
         raise ProjectionError(
             f"The taxable income is over the limit of {_money(qbi_limit)} where the 20% deduction for a business depends on the wages and "
             "property of the business and on what it does (Form 8995-A). Answer `forecast_overrides.qbi_trade`, as the template explains.")
@@ -1682,6 +1696,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
         schedule_1a_unfetched=schedule_1a_unfetched,
         deduction=round(deduction, 2), itemized=itemized,
         schedule_1a_deduction=round(sch1a, 2), qbi_deduction=tax["qbi_deduction"],
+        qbi_limit_note=_qbi_limit_note(qbi_limit, proj.qbi_trade, tax["qbi_deduction"]) if over_limit else None,
         charitable_non_itemizer_deduction=round(charitable, 2),
         schedule_a_repriced=schedule_a is not None,
         schedule_a_notes=[] if schedule_a is None else schedule_a["notes"],
