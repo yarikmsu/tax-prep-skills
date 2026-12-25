@@ -366,7 +366,7 @@ def no_state_income_tax(profile: "dict | None", year: int) -> str:
     return f"{code} has no individual income tax, so none is added here"
 
 
-def _without_a_state_return(profile: "dict | None", year: int) -> str:
+def _without_a_state_return(profile: "dict | None", year: int, itemized: bool = False) -> str:
     """What a plan that starts from a projection, which holds no state return, says about state tax."""
     address = (profile or {}).get("address")
     code = address.get("state") if isinstance(address, dict) else None
@@ -380,6 +380,10 @@ def _without_a_state_return(profile: "dict | None", year: int) -> str:
     if code == "CA":
         return ("California tax comes on top of the figures here, and this projection has no California start. Fetch the "
                 "state's figures if they are missing (/tax-setup). Save the projection again (/tax-project step 8)")
+    if itemized:
+        return ("Any state income tax comes on top of the figures here. A property tax payment or a gift lowers it only if the user itemizes for the "
+                "state. To see it, run /tax-project on a copy of projection_inputs.json in projections/, with the amount in `schedule_a_inputs` and in "
+                "the state's own itemized deductions, and never in `other_income`. Never save a baseline from that copy")
     return ("Any state income tax comes on top of the figures here. To see it, run /tax-project on a copy of "
             "projection_inputs.json in projections/, with the amount added to `other_income` and its reviewed AMT, foreign "
             "tax credit and Medicare blocks reworked for the new income. Never save a baseline from that copy")
@@ -407,7 +411,9 @@ _CA_TOTAL_MISSING = ("No California saving is counted for the gift or the proper
 def _require_room_for_gifts(result: dict, gift: float, agi: float) -> None:
     """California counts gifts up to half of the federal AGI, and the federal return counts more."""
     recorded = (result.get("schedule_a") or {}).get("inputs") or {}
-    given = sum(recorded.get(key) or 0.0 for key in ("charitable_cash", "charitable_noncash"))
+    # Without Schedule A inputs, the projection still holds the cash gifts of the year.
+    given = max(sum(recorded.get(key) or 0.0 for key in ("charitable_cash", "charitable_noncash")),
+                result["projected_state"]["inputs"].get("charitable_cash_gifts") or 0.0)
     if gift and given + gift > _CA_CHARITY_CASH_AGI_CAP * agi:
         raise StatePlanningError("its gifts pass half of the income, which is California's limit")
 
@@ -421,7 +427,7 @@ def _from_a_projection(result: dict, tax_law: dict, year: int, profile: "dict | 
     start = result.get("projected_state")
     unpriced: dict = {"modeled": False, "fingerprint": None, "points": []}
     if not isinstance(start, dict):
-        return {**unpriced, "no_inputs": not _shares_residency(profile), "limitations": [_without_a_state_return(profile, year)]}
+        return {**unpriced, "no_inputs": not _shares_residency(profile), "limitations": [_without_a_state_return(profile, year, bool(itemized_moves))]}
 
     def signed(outcome: dict) -> float:
         return outcome["gross_income"] - outcome["adjustments"]

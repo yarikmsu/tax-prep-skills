@@ -7,7 +7,7 @@ import datetime
 import pytest
 
 from agents.lib import projection as P, scenario
-from agents.lib.projection.exposure import projected_result
+from agents.lib.projection.exposure import AMT_HELD, projected_result
 from tests.test_ca_one_calculator import FAMILY
 from tests.test_projected_baseline import DAY, _schedule_a
 from tests.test_projected_california import LAST, _report
@@ -28,8 +28,8 @@ LIMIT = {**LAST, "state": {**LAST["state"], "itemized_phaseout": {"single": 1000
 def _start(state=30000, wages=240000, law=LAW, more=None, **expenses):
     """`state`: California's own itemized total."""
     return projected_result(_report(
-        law, wages=wages, itemized_deductions=None, schedule_a_inputs=_schedule_a(wages, **{**HOME, **expenses}),
-        state_itemized_deductions=state, state_itemized_cut_included=False, **(more or {})), FAMILY, LAST)
+        law, last=LIMIT, wages=wages, itemized_deductions=None, schedule_a_inputs=_schedule_a(wages, **{**HOME, **expenses}),
+        state_itemized_deductions=state, state_itemized_cut_included=False, **(more or {})), FAMILY, LIMIT)
 
 
 def _price(changes, start=None, law=LAW, base=None):
@@ -56,7 +56,7 @@ def _saves(report, before, after):
     ("California cuts the total", {"wages": 330000}, True),
     ("only California itemizes", {"mortgage_interest": 9000, "state": 15000}, False),
     ("the tax tips the choice", {"mortgage_interest": 12000, "state": 18000}, True),
-    ("under both standard deductions", {"mortgage_interest": 1000, "state": 7000, "state_local_income_taxes": 0}, False),
+    ("under both standard deductions", {"mortgage_interest": 1000, "state": 10000, "state_local_income_taxes": 0}, False),
 ])
 def test_a_property_tax_saves_what_a_whole_new_projection_saves(case, start, federal_moves):
     before = _start(**start)
@@ -164,7 +164,68 @@ def test_a_property_tax_stops_where_the_minimum_tax_starts():
         else:
             with pytest.raises(scenario.ScenarioError, match="alternative minimum tax"):
                 _price({"property_tax": -6000}, start)
-    assert _price({"cash_gift": -4000}, start).diff.delta_total_tax < 0
+
+
+def test_added_income_does_not_hide_the_fall_from_a_property_tax():
+    """20,000 more income can raise the minimum tax by 8,400, and the regular tax by about 6,000."""
+    start, moves = _start(), {"property_tax": -6000, "ira_distribution": 20000}
+    start["minimum_tax_room"] = 500
+    with pytest.raises(scenario.ScenarioError, match="alternative minimum tax"):
+        _price(moves, start)
+    start["minimum_tax_room"] = 9000
+    assert _price(moves, start).diff.delta_total_tax > 0
+
+
+def test_a_pay_cut_is_not_trusted_to_lower_the_minimum_tax():
+    """Under its exemption that tax is zero already, so the whole fall of the regular tax needs room."""
+    start, moves = _start(), {"property_tax": -6000, "wages": -20000}
+    whole = _price(moves, start)
+    fall = whole.base_outcome.tax_before_credits - whole.scenario_outcome.tax_before_credits
+    start["minimum_tax_room"] = round(fall + .01, 2)
+    assert _price(moves, start).diff == whole.diff
+    start["minimum_tax_room"] = round(fall - 1, 2)
+    with pytest.raises(scenario.ScenarioError, match="alternative minimum tax"):
+        _price(moves, start)
+
+
+def test_a_gift_lowers_the_minimum_tax_less_than_a_high_regular_tax():
+    """The gift counts for 26% there. Whatever its regular saving is above that needs room."""
+    start = _start(charitable_cash=3000, wages=330000)
+    whole = _price({"cash_gift": -20000}, start)
+    over = whole.base_outcome.tax_before_credits - whole.scenario_outcome.tax_before_credits + .26 * whole.diff.delta_taxable_income
+    assert over > 100
+    for room, fits in ((over + .01, True), (over - .02, False)):
+        start["minimum_tax_room"] = round(room, 2)
+        if fits:
+            assert _price({"cash_gift": -20000}, start).diff == whole.diff
+        else:
+            with pytest.raises(scenario.ScenarioError, match="alternative minimum tax"):
+                _price({"cash_gift": -20000}, start)
+
+
+@pytest.mark.parametrize("other, rise", [({"property_tax": -6000}, 0), ({"ira_distribution": 1000}, 420)])
+def test_only_the_part_of_a_gift_that_counts_lowers_the_minimum_tax(other, rise):
+    """The first 0.5% of the income is taken off the gift, also beside another move."""
+    start, moves = _start(), {"cash_gift": -4000, **other}
+    alone = {key: value for key, value in other.items() if key != "property_tax"}
+    counted = _price(alone, start).scenario_outcome.taxable_income - _price({**alone, "cash_gift": -4000}, start).scenario_outcome.taxable_income
+    assert 2000 < counted < 3000
+    whole = _price(moves, start)
+    needed = whole.base_outcome.tax_before_credits - whole.scenario_outcome.tax_before_credits + rise - .26 * counted
+    start["minimum_tax_room"] = round(needed + 5, 2)
+    assert _price(moves, start).diff == whole.diff
+    start["minimum_tax_room"] = round(needed - 25, 2)
+    with pytest.raises(scenario.ScenarioError, match="alternative minimum tax"):
+        _price(moves, start)
+
+
+def test_an_older_baseline_with_a_worked_minimum_tax_is_saved_again():
+    start = _start()
+    start["meta"]["projection_notes"] = [AMT_HELD]
+    for key in ("property_tax", "cash_gift"):
+        with pytest.raises(scenario.ScenarioError, match="Save it again"):
+            _price({key: -1000}, start)
+    assert _price({"wages": -1000}, start).diff.delta_total_tax < 0
 
 
 def test_the_baseline_keeps_the_room_above_the_minimum_tax():
@@ -207,6 +268,26 @@ def test_gifts_over_half_of_the_income_get_no_california_price():
     assert _price({"property_tax": -500}, _start(charitable_cash=127000)).state_effect["modeled"], "no new gift"
 
 
+@pytest.mark.parametrize("gift, modeled", [(100000, True), (102000, False)])
+def test_earlier_gifts_count_without_schedule_a_inputs(gift, modeled):
+    """25,000 is already in the projection, and half of the AGI is 126,178.81."""
+    start = projected_result(_report(LAW, wages=240000, charitable_cash_gifts=25000, state_itemized_deductions=30000,
+                                     state_itemized_cut_included=False), FAMILY, LAST)
+    assert "schedule_a" not in start
+    assert _price({"cash_gift": -gift}, start).state_effect["modeled"] is modeled
+
+
+def test_another_state_is_not_told_to_enter_a_deduction_as_income():
+    profile = {**FAMILY, "address": {"state": "CO"}}
+    law = copy.deepcopy(LAW)
+    law["state"]["code"] = "CO"
+    start = projected_result(_report(law, wages=240000, profile=profile, itemized_deductions=None,
+                                     schedule_a_inputs=_schedule_a(240000, **HOME)), profile, None)
+    for changes, told in (({"property_tax": -6000}, "never in `other_income`"), ({"wages": -6000}, "added to `other_income`")):
+        [note] = scenario.build_report(start, profile, law, 2026, "s", changes, None, DAY).state_effect["limitations"]
+        assert told in note
+
+
 @pytest.mark.parametrize("key", ["property_tax", "cash_gift"])
 @pytest.mark.parametrize("case, total, included, wages, modeled", [
     ("the cut takes 80%", 1500, True, 330000, False), ("the cut takes 6% of the income over the limit", 30000, True, 330000, True),
@@ -221,6 +302,17 @@ def test_california_counts_an_addition_only_where_all_of_it_counts(key, case, to
     assert effect["modeled"] is modeled, (case, effect["limitations"])
     if not modeled:
         assert "cut at high income" in effect["limitations"][0]
+
+
+@pytest.mark.parametrize("total, modeled", [(20000, False), (30000, True)])
+def test_a_missing_california_limit_is_not_read_as_no_cut(total, modeled):
+    """6% of the income of 342,357.63 is 20,541. That is more than 80% of 20,000, and less than 80% of 30,000."""
+    law = copy.deepcopy(LAW)
+    law["state"].pop("itemized_phaseout", None)
+    start = projected_result(_report(law, last=None, wages=330000, itemized_deductions=None, schedule_a_inputs=_schedule_a(330000, **HOME),
+                                     state_itemized_deductions=total, state_itemized_cut_included=False), FAMILY, None)
+    effect = _price({"property_tax": -4000}, start, law=law).state_effect
+    assert effect["modeled"] is modeled and ("run /tax-setup" in effect["limitations"][0]) is not modeled
 
 
 def _separate(mortgage, state):

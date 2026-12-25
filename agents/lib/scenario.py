@@ -1183,12 +1183,26 @@ def _state_itemized_total(result: dict) -> float:
     return _known_amount(_get(result, "projected_state.inputs.state_itemized_deductions", default=None)) or 0.0
 
 
-def _require_room_under_the_minimum_tax(result: dict, before: dict, after: dict) -> None:
-    """The alternative minimum tax takes no deduction for property tax, so the regular tax can fall only to its level."""
+def _require_room_under_the_minimum_tax(result: dict, before: dict, without_property_tax: dict, after: dict, gift: float) -> None:
+    """Refuse a payment or a gift that the alternative minimum tax can take back.
+
+    That tax takes no deduction for property tax. The other changes move it too, so its new level is held to the most it can be: more income
+    raises it by up to 42% (28%, and half as much again while its exemption shrinks), and a gift lowers it by at least 26%."""
+    from agents.lib.projection.exposure import AMT_HELD
     room = _known_amount(result.get("minimum_tax_room"))
-    if room is not None and before["tax_before_credits"] - after["tax_before_credits"] > room + .005:
-        raise ScenarioError(f"The alternative minimum tax starts when the regular tax falls by {_money(room)}, and it takes no deduction for "
-                            "property tax. Pay less early, or project the year with the payment and a new `amt_projection` (/tax-project).")
+    if room is None:
+        if AMT_HELD in (result["meta"].get("projection_notes") or []):
+            raise ScenarioError("This projection was saved before it kept how close the alternative minimum tax is. Save it again "
+                                "(/tax-project step 8).")
+        return
+    more_income = signed_agi(without_property_tax) - signed_agi(before)
+    # Less income can also shrink the cut of itemized deductions at the top rate, which the minimum tax does not have: only a gift counts.
+    counted = min(gift, max(0.0, before["taxable_income"] - without_property_tax["taxable_income"] + more_income))
+    rise = .42 * max(0.0, more_income) - .26 * counted
+    if before["tax_before_credits"] - after["tax_before_credits"] + rise > room + .005:
+        raise ScenarioError("The alternative minimum tax can take back a part of this saving: it takes no deduction for property tax, and the "
+                            f"regular tax is only {_money(room)} above it. Enter less, or project the year with the change and a new "
+                            "`amt_projection` (/tax-project).")
 
 
 def _over_the_gift_limit(room: float, already: float) -> ScenarioError:
@@ -1314,8 +1328,11 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
         [(base_inputs, {}), (moved_inputs, priced_deltas)], [base_out, scen_out])
     if moved_inputs["held"].get("needs_schedule_a") and not repriced:
         raise ScenarioError(SCHEDULE_A_NEEDED)
-    if "property_tax" in deltas:
-        _require_room_under_the_minimum_tax(result, base_out, scen_out)
+    if {"property_tax", "cash_gift"} & set(deltas) and projected_start(result):
+        others = {**moved_inputs, "held": {**moved_inputs["held"], "planned_property_tax": 0.0}}
+        held_out = compute_scenario(others, priced_deltas, **rate_kwargs)
+        [without], _, _ = reprice_outcomes(result, rate_kwargs, return_agi, [(others, priced_deltas)], [held_out])
+        _require_room_under_the_minimum_tax(result, base_out, without, scen_out, -deltas.get("cash_gift", 0.0))
     # Binding caps can be re-priced only with confirmed donation classes.
     refuse_where_the_charity_cap_moves(result, return_agi, priced, repriced=repriced)
 

@@ -457,8 +457,12 @@ def _require_a_whole_addition(result: dict, proj: ProjectedInputs, now: StatePro
     if proj.state_itemized_cut_included is None and cut:
         raise ProjectionError("nobody said if California's cut at high income is in the itemized total: answer "
                               "`forecast_overrides.state_itemized_cut_included`")
+    counted = total - (proj.state_itemized_outside_cut or 0.0)
+    if proj.state_itemized_cut_included is False and limit is None and cut >= .8 * counted:
+        raise ProjectionError("California's cut at high income can take 80% of an added deduction here, and its income limit is not in the "
+                              "tax-law file (`state.itemized_phaseout`): run /tax-setup. If this year's is not published, last year's tax-law file serves")
     # The cut takes at most 80%. There, the entered total is the 20% that is left, and only 20% of an addition counts.
-    if proj.state_itemized_cut_included and cut >= 4 * max(0.0, total - (proj.state_itemized_outside_cut or 0.0)):
+    if proj.state_itemized_cut_included and cut >= 4 * counted:
         raise ProjectionError("California's cut at high income takes 80% of an added deduction here: enter the itemized total before the cut, "
                               "with `state_itemized_cut_included` false")
 
