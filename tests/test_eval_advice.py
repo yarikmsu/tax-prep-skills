@@ -107,6 +107,23 @@ def test_a_page_written_by_hand_does_not_pass(planned, tmp_path, moves):
     assert list(returns.problems(CASE, tmp_path, returns.ask.REPO, law)) == ["the totals of the page do not come from its moves"]
 
 
+def test_a_move_without_an_amount_of_cash_is_not_wrong(planned, tmp_path):
+    """The skill leaves `cash` out when it is not known, and the page then says null."""
+    workspace, law = planned
+    shutil.copytree(workspace, tmp_path / "household")
+    path = tmp_path / "household" / "scenarios" / "year-end.json"
+    page = json.loads(path.read_text(encoding="utf-8"))
+    _write(path, page | {"moves": [move | {"cash": None} for move in page["moves"]]})
+    assert list(returns.problems(CASE, tmp_path, returns.ask.REPO, law)) == []
+
+
+def test_a_toolkit_that_does_not_run_is_not_the_agents_mistake(planned, tmp_path):
+    workspace, law = planned
+    shutil.copytree(workspace, tmp_path / "household")
+    with pytest.raises(returns.RunError, match="could not be priced again"):
+        list(returns.problems(CASE, tmp_path, tmp_path, law))
+
+
 def test_the_household_says_one_thing(planned):
     """The profile, the answers and the paystub agree, and the answers name what the law file leaves out."""
     workspace, _ = planned

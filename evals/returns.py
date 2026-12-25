@@ -248,17 +248,22 @@ def _priced_again(clean: Path, workspace: Path, page: dict) -> dict | None:
     """The page that the moves of this one give with a toolkit that the agent could not edit, or None."""
     try:
         year = str(page["tax_year"])
-        moves = [{key: move[key] for key in MOVE_KEYS & move.keys()} for move in page["moves"]]
+        moves = [{key: move[key] for key in MOVE_KEYS & move.keys() if move[key] is not None} for move in page["moves"]]
         for move, row in zip(moves, page["moves"], strict=True):
             if row["is_deduction"]:  # the page keeps it under the engine's own key
                 move["changes"] = {"deduction": row["changes"]["ira_distribution"]}
-        write_secure(workspace / "scenarios" / "priced_again.json", json.dumps({"moves": moves}))
-        done = _toolkit_run(clean, workspace, "agents.lib.scenario", "--result", f"projections/TY{year}_baseline.json", "--year", year,
-                            "--moves", "scenarios/priced_again.json", "--today", str(page["created"]), "--no-save", "--json")
-        again = json.loads(done.stdout)
-    except (KeyError, TypeError, AttributeError, ValueError):
+        today = str(page["created"])
+    except (KeyError, TypeError, AttributeError):
         return None
-    return again if isinstance(again, dict) else None
+    write_secure(workspace / "scenarios" / "priced_again.json", json.dumps({"moves": moves}))
+    done = _toolkit_run(clean, workspace, "agents.lib.scenario", "--result", f"projections/TY{year}_baseline.json", "--year", year,
+                        "--moves", "scenarios/priced_again.json", "--today", today, "--no-save", "--json")
+    if done.returncode == 1 and done.stderr.startswith("ERROR: "):
+        return None  # the engine read the moves and refused them
+    try:
+        return json.loads(done.stdout)
+    except ValueError:
+        raise RunError(f"the page could not be priced again: {_tail(done.stderr)}") from None
 
 
 def _wrong_plan(expected: dict[str, float], clean: Path, workspace: Path) -> list[str]:
