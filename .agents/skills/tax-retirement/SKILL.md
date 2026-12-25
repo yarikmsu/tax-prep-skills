@@ -77,7 +77,11 @@ remaining dollar reads high as soon as the money reaches into a lower bracket.
 Use `result.json` when it is computed for the same `tax_year`, else the saved
 projection of `/tax-project` step 8, `projections/TY{year}_baseline.json`. Save
 it again first if the income changed. The start must not already count the money
-that you price: a 401(k) deferral that goes on until December is in its wages.
+that you price: a 401(k) deferral that goes on until December is in its wages. A
+plan for an IRA, an HSA or a solo 401(k) in a saved projection is taken off for you.
+On a joint return, first fill `retirement_ytd.taxable_compensation` with the year's
+earned money of the person with these accounts, or the command stops. It also stops
+on a return that owes the alternative minimum tax.
 
 Without a start file it needs two rates, and both ways it needs MAGI:
 

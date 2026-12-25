@@ -52,6 +52,7 @@ from agents.lib.rollover import (  # noqa: E402
     _validate_year_arg,
 )
 from agents.lib.capabilities import _USPS_STATES  # noqa: E402
+from agents.lib.irs_dates import next_business_day  # noqa: E402
 from agents.lib.tax_computations._shared import (  # noqa: E402
     _normalize_filing_status,
 )
@@ -677,6 +678,8 @@ class DashboardReport:
     modified_agi: float
     accounts: "list[AccountStatus]"
     priced_together: "tuple[float, float | None] | None" = None
+    own_compensation: "float | None" = None  # the year's earned money of the person with these accounts
+    household_compensation: "float | None" = None  # with the spouse's on a joint return: what an IRA can come from
     projected: "dict | None" = None
     banner: "tuple[str, ...]" = ()
     pricing_notes: "tuple[str, ...]" = ()
@@ -719,49 +722,96 @@ class DashboardReport:
         return self._dedupe_by_pool("marginal_state_saved")
 
 
+def _payable(report: DashboardReport, start: dict, today: datetime.date):
+    """What can still be paid in and deducted, for a list of accounts paid in together, and the reasons for each cut.
+
+    Every cut can only lower a saving. The limits of the accounts themselves are already in `deductible_remaining`."""
+    from agents.lib.scenario import _solo_paid, extract_baseline_inputs
+    inputs = extract_baseline_inputs(start)
+    wages, profit = (max(0.0, inputs[key]) for key in ("wages", "self_employment_net"))
+    if _status(report.filing_status) == "MFJ":
+        if report.own_compensation is None:
+            raise RetirementError("On a joint return, `--start` needs retirement_ytd.taxable_compensation: the year's earned money of the person "
+                                  "with these accounts. The start file has the pay of both spouses together.")
+        wages = min(wages, max(0.0, report.own_compensation - profit))
+    earned = wages + profit if report.household_compensation is None else report.household_compensation
+    paid = {a.name: a.ytd_contributed for a in report.accounts}
+    earned -= paid.get("Traditional IRA", 0.0) + paid.get("Roth IRA", 0.0)
+    held = start.get("projected_contributions") or {"hsa": (start.get("form_8889") or {}).get("line_13_hsa_deduction") or 0.0}
+    solo = _solo_paid(start)
+    planned = {"401(k)": solo["deferral"] + solo["catch_up"],
+               "Traditional IRA": max(0.0, held.get("ira", 0.0) - paid.get("Traditional IRA", 0.0)),
+               "HSA": max(0.0, held.get("hsa", 0.0) - paid.get("HSA", 0.0))}
+    last_day = dict.fromkeys(planned, next_business_day(datetime.date(report.year + 1, 4, 15))) | {"401(k)": datetime.date(report.year, 12, 31)}
+    reasons: "dict[str, None]" = {}
+
+    def amounts(accounts: "list[AccountStatus]") -> "list[tuple[AccountStatus, float]]":
+        pay_left, earned_left, planned_left, out = wages, earned, dict(planned), []
+        for account in accounts:
+            kind = "401(k)" if account.name.startswith("401(k)") else account.name
+            amount = account.deductible_remaining
+            if not amount:
+                continue
+            counted = min(amount, planned_left[kind])
+            planned_left[kind] -= counted
+            amount -= counted
+            if counted:
+                reasons[f"**The start file already counts {_money(planned[kind])} more for the {kind} than the year-to-date figure.** "
+                        "That part saves nothing more, so it is not in the savings."] = None
+            if today > last_day[kind]:
+                amount = 0.0
+                reasons[f"**The last day for {kind} money of {report.year} was {last_day[kind].isoformat()}**, so it saves nothing here."] = None
+            if kind == "401(k)":
+                if amount > pay_left:
+                    reasons[f"**Pay limits a 401(k) deferral.** The start file has {_money(wages)} of own pay, so no more than that is counted. "
+                            "On a joint return that is `taxable_compensation` less the business profit."] = None
+                amount = min(amount, pay_left)
+                pay_left -= amount
+                earned_left -= amount
+            elif kind == "Traditional IRA" and amount > max(0.0, earned_left):
+                amount = max(0.0, earned_left)
+                reasons["**An IRA needs earned money that did not go into the 401(k).** With both filled, less of the IRA counts, so the total "
+                        "has less than the row."] = None
+            if amount:
+                out.append((account, round(amount, 2)))
+        return out
+    return amounts, reasons
+
+
 def price_dashboard(report: DashboardReport, start: dict, profile: dict, tax_law: dict, today: datetime.date) -> DashboardReport:
     """The savings from `start`, a return or a saved projection of this year, with the engine of /tax-scenario.
 
     One rate for every dollar reads high where the money reaches into a lower bracket. All accounts together are a run of their own."""
-    from agents.lib.scenario import (
-        NOT_COUNTED, ProjectionError, ScenarioError, extract_baseline_inputs, move_pricer, projected_start, projection_banner, read_tax_year)
-    capped = False
-
-    def moves(accounts: "list[AccountStatus]") -> "list[dict]":
-        # 401(k) money lowers taxed pay, and there is no more of it than pay. An IRA or HSA deduction lowers ordinary
-        # income, like a smaller IRA distribution.
-        nonlocal capped
-        left, out = pay, []
-        for account in accounts:
-            key, amount = "ira_distribution", account.deductible_remaining
-            if account.name.startswith("401(k)"):
-                capped = capped or amount > left
-                key, amount = "wages", min(amount, left)
-                left -= amount
-            if amount:
-                out.append({"changes": {key: 0.0 - amount}, "state_follows": account.state_follows, "is_deduction": key != "wages"})
-        return out
+    from agents.lib.scenario import NOT_COUNTED, ProjectionError, ScenarioError, move_pricer, projected_start, projection_banner, read_tax_year
 
     def saved(accounts: "list[AccountStatus]") -> "tuple[tuple[float, float | None], list[str]]":
-        out = price(moves(accounts))
+        moves = []
+        for account, amount in amounts(accounts):
+            # 401(k) money lowers taxed pay. An IRA or HSA deduction lowers ordinary income, like a smaller IRA distribution.
+            key = "wages" if account.name.startswith("401(k)") else "ira_distribution"
+            moves.append({"changes": {key: 0.0 - amount}, "state_follows": account.state_follows, "is_deduction": key != "wages"})
+        out = price(moves)
         if out["problem"]:
             raise RetirementError(f"The start file cannot price these contributions: {out['problem']}")
         return (round(0.0 - out["federal"], 2), None if out["state"] is None else round(0.0 - out["state"], 2)), [*out["state_notes"], *out["notes"]]
 
+    if not isinstance(start, dict) or not isinstance(start.get("form_1040"), dict):
+        raise RetirementError("The start file is not a return or a saved projection.")
     try:
         read_tax_year(start, report.year, projection_allowed=True)
-        if _status((start.get("meta") or {}).get("filing_status")) != _status(report.filing_status):
+        if _status(start["meta"].get("filing_status")) != _status(report.filing_status):
             raise RetirementError("The start file has another filing status than taxpayer_profile.json.")
-        pay = max(0.0, extract_baseline_inputs(start)["wages"])
+        if (start.get("form_6251") or {}).get("amt"):
+            raise RetirementError("This return owes the alternative minimum tax. That tax rises when a deduction lowers the regular tax, and it is "
+                                  "not worked out again here, so every saving would read high. Run /tax-compute on a copy of the return "
+                                  "with the contribution in it.")
+        amounts, reasons = _payable(report, start, today)
         price = move_pricer(start, profile, tax_law, report.year, today)
         rows = [replace(a, priced=saved([a])[0]) for a in report.accounts]
         together, notes = saved(report.accounts)
     except (ScenarioError, ProjectionError, ValueError) as e:
         raise RetirementError(f"The start file cannot be used: {redact(e)}") from None
-    notes.insert(0, f"Not worked out again: {NOT_COUNTED[0].lower()}{NOT_COUNTED[1:]}")
-    if capped:
-        notes.insert(0, f"**Pay limits a 401(k) deferral.** The start file has {_money(pay)} of taxed pay, less than the remaining 401(k) "
-                     "limit, so no more than that is counted.")
+    notes = [*reasons, f"Not worked out again: {NOT_COUNTED[0].lower()}{NOT_COUNTED[1:]}", *notes]
     return replace(report, accounts=rows, priced_together=together, projected=projected_start(start),
                    banner=tuple(projection_banner(projected_start(start))),
                    pricing_notes=tuple(dict.fromkeys(notes)))
@@ -1681,6 +1731,8 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
         marginal_state_rate=state_rate,
         modified_agi=magi,
         accounts=accounts,
+        own_compensation=taxable_compensation,
+        household_compensation=None if taxable_compensation is None else available_compensation,
     )
 
 
@@ -1707,8 +1759,9 @@ def _pricing_caveats(report: DashboardReport) -> "list[str]":
                 "  `--start` works out each saving instead."]
     return ["- The totals price every account together. They can be less than the rows",
             "  added up, because the money reaches into lower brackets.",
-            "- Money that the start file already counts, such as a 401(k) deferral that",
-            "  goes on until December, saves nothing more than the start file shows.",
+            "- A 401(k) deferral comes out of pay that is still to come this year. Money that",
+            "  the start file already counts, such as a deferral that goes on until",
+            "  December, saves nothing more than the start file shows.",
             *(note if note.startswith("- ") else f"- {note}" for note in report.pricing_notes)]
 
 
