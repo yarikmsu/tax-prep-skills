@@ -30,6 +30,7 @@ from agents.lib.projection.types import (  # noqa: E402,F401
     CA_ES_SCHEDULE,
     CaSafeHarbor,
     FederalProjection,
+    OWN_ADJUSTMENTS,
     ProjectedInputs,
     ProjectionError,
     ProjectionReport,
@@ -391,6 +392,14 @@ def _business_owner_note(fs: str, federal, proj) -> "str | None":
         note += (" The owner's Social Security wages entered are more than `ytd.ss_wages` projects for both "
                  "spouses: check both, since a figure too high makes the SE tax too low.")
     return note
+
+
+def _adjustments_note(proj) -> "str | None":
+    unanswered = [f"`forecast_overrides.{name}`" for name in OWN_ADJUSTMENTS if getattr(proj, name) is None]
+    if not unanswered:
+        return None
+    return (f"Not answered: {', '.join(unanswered)}. Money put into an IRA or an HSA outside payroll, and student loan "
+            "interest, can lower the tax. They are not counted here, so the tax and every payment can be too high. Enter 0 for none.")
 
 
 def _employer_medicare_limit(tax_law: dict) -> "float | None":
@@ -1173,6 +1182,7 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
         medicare_wages_over_200k=_declared_answer(overrides, "medicare_wages_over_200k"),
         extra_pay_federal_withholding=round(extra_federal, 2),
         other_income=_num(overrides.get("other_income"), "other_income"),
+        **{name: _declared_answer(overrides, name) for name in OWN_ADJUSTMENTS},
         # _nonneg_num, at the PARSE boundary, named for the JSON field the
         # user actually edits. A negative here is invalid input either way,
         # but `_num` let it through to inflate the shortfall upstream and
@@ -1289,7 +1299,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
 
     gross = (proj.wages + cap_gain_in_gross + ordinary_short + proj.ordinary_dividends
              + proj.taxable_interest + proj.other_income + proj.self_employment_net)
-    adjustments = se["deductible_half"]
+    adjustments = round(se["deductible_half"] + proj.own_adjustments, 2)
     agi = max(0.0, gross - adjustments)
 
     if proj.schedule_a_inputs is not None:
@@ -2660,6 +2670,7 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
         mfs_deduction_note=mfs_deduction_note,
         state_mfs_deduction_note=state_mfs_deduction_note,
         business_owner_note=_business_owner_note(fs, federal, proj),
+        adjustments_note=_adjustments_note(proj),
         medicare_withholding_note=_medicare_withholding_note(proj, tax_law),
         itemized_deduction_note=_itemized_deduction_note(federal, state),
         charitable_gifts_note=_charitable_gifts_note(
@@ -3783,6 +3794,7 @@ def _report_to_dict(r: ProjectionReport) -> dict:
         "mfs_deduction_note": r.mfs_deduction_note,
         "state_mfs_deduction_note": r.state_mfs_deduction_note,
         "business_owner_note": r.business_owner_note,
+        "adjustments_note": r.adjustments_note,
         "medicare_withholding_note": r.medicare_withholding_note,
         "itemized_deduction_note": r.itemized_deduction_note,
         "charitable_gifts_note": r.charitable_gifts_note,
@@ -4204,7 +4216,10 @@ def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
     se_deduction = _projected_se(proj, filing_status, tax_law.get("federal", {}) or {})["deductible_half"]
     federal_agi = state_agi = (proj.wages + cap_in_income + proj.ordinary_dividends
                  + proj.taxable_interest + proj.other_income
-                 + proj.self_employment_net - se_deduction)
+                 + proj.self_employment_net - se_deduction - proj.own_adjustments)
+    if code == "CA" or state_cfg.get("hsa_conformity") is False:
+        # California taxes the money put into an HSA (Schedule CA (540), Part I, Section C, line 13); the other two follow the federal return.
+        state_agi += proj.hsa_deduction or 0.0
     if "modifications" in state_cfg:
         try:
             rules = state_rules_for_year(tax_law, tax_law.get("tax_year"), "modifications")

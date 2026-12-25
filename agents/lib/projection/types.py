@@ -45,6 +45,9 @@ SCHEDULE_1A_UNFETCHED_NOTE = (
     "already-capped/phased amount.")
 
 
+OWN_ADJUSTMENTS = ("ira_deduction", "hsa_deduction", "student_loan_interest")
+
+
 @dataclass(frozen=True)
 class ProjectedInputs:
     wages: float
@@ -107,6 +110,15 @@ class ProjectedInputs:
     # Each job's full-year Medicare wages above 200,000, added together. None is unanswered.
     medicare_wages_over_200k: "float | None" = None
     extra_pay_federal_withholding: float = 0.0  # a bonus's or a vest's, already in federal_withholding
+    # The year's deductible amounts that no paycheck shows, off income before AGI
+    # (Schedule 1 Part II). None is unanswered: nothing comes off, and the report says so.
+    ira_deduction: "float | None" = None
+    hsa_deduction: "float | None" = None
+    student_loan_interest: "float | None" = None
+
+    @property
+    def own_adjustments(self) -> float:
+        return round(sum(getattr(self, name) or 0.0 for name in OWN_ADJUSTMENTS), 2)
 
 
 @dataclass(frozen=True)
@@ -542,6 +554,7 @@ class ProjectionReport:
     # §170(p)'s deduction takes the declared gifts as entered, and only some
     # gifts qualify; set wherever it was taken. See `_charitable_gifts_note`.
     charitable_gifts_note: "str | None" = None
+    adjustments_note: "str | None" = None  # the unanswered ones of `OWN_ADJUSTMENTS`
 
 
 def _money(v) -> str:

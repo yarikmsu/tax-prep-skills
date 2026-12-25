@@ -99,6 +99,11 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    extra_pay_federal_withholding`, `extra_pay_state_withholding`) and how much of that pay
    `ytd.wages` already holds (`extra_pay_in_ytd`): the engine refuses without them. Where a
    job pays over $200,000, ask for `medicare_wages_over_200k`, as the template explains.
+   Ask what the taxpayer put, or will put, into a traditional IRA and into an HSA outside
+   payroll, and the student loan interest paid. Work out how much of each can be deducted at
+   the projected income from the year's fetched limits, and enter `forecast_overrides.
+   ira_deduction`, `hsa_deduction` and `student_loan_interest`, 0 for none. Unanswered ones
+   are left out and the report says so; an amount that cannot be deducted makes the tax read low.
    With wages and self-employment profit, also ask for `ytd.ss_wages`: the year-to-date
    Social Security wages and tips (W-2 boxes 3 and 7). On a joint projection, ask too
    for the full-year figure of the spouse who owns the business, 0 if none, and enter

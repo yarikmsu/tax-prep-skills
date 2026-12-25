@@ -7318,3 +7318,49 @@ def test_a_charitable_deduction_says_which_gifts_qualify():
     itemizer = _report({"charitable_cash_gifts": 1500,
                         "itemized_deductions": 45000}, tax_law=_gift_law())
     assert itemizer.charitable_gifts_note is None
+
+
+DEDUCTIONS = {"ira_deduction": 7000, "hsa_deduction": 4000, "student_loan_interest": 2500}
+
+
+def test_money_put_away_outside_payroll_lowers_the_projected_income():
+    plain, after = _report(), _report(DEDUCTIONS)
+    assert after.federal.gross_income == plain.federal.gross_income
+    assert after.federal.adjustments == 13500
+    assert round(plain.federal.agi - after.federal.agi, 2) == 13500
+    # The couple is in the 20% bracket here: 13,500 * 20%.
+    assert round(plain.federal.total_tax - after.federal.total_tax, 2) == 2700
+
+
+def test_california_gives_no_hsa_deduction():
+    plain, after = _report(profile={**_profile_mfj(), "address": {"state": "CA"}}), _report(
+        DEDUCTIONS, profile={**_profile_mfj(), "address": {"state": "CA"}})
+    # The IRA and the student loan interest count there: 9,500 at 5%.
+    assert round(plain.state.agi - after.state.agi, 2) == 9500
+    assert round(plain.state.tax - after.state.tax, 2) == 475
+    # Its exemption credit shrinks with the federal income, which the HSA does lower.
+    seen = []
+    real = P._projected_ca_tax
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(P, "_projected_ca_tax", lambda taxable, agi, *a: seen.append(agi) or real(taxable, agi, *a))
+        for overrides in ({}, DEDUCTIONS):
+            _report(overrides, profile={**_profile_mfj(), "address": {"state": "CA"}})
+    assert round(seen[0] - seen[1], 2) == 13500
+
+
+def test_the_business_deduction_is_not_lowered_by_an_ira():
+    business = {"self_employment_net": 20000, "business_owner_ss_wages": 0}
+    plain, after = _report(business), _report({**business, **DEDUCTIONS})
+    assert after.federal.qbi_deduction == plain.federal.qbi_deduction > 0
+    assert after.federal.se_tax == plain.federal.se_tax
+    assert round(after.federal.adjustments - plain.federal.adjustments, 2) == 13500
+
+
+@pytest.mark.parametrize("key", sorted(DEDUCTIONS))
+def test_a_deduction_nobody_asked_about_is_named(key):
+    unanswered = _report({**DEDUCTIONS, key: None})
+    assert f"forecast_overrides.{key}" in unanswered.adjustments_note
+    assert unanswered.adjustments_note in P.render_markdown(unanswered)
+    assert _report({name: 0 for name in DEDUCTIONS}).adjustments_note is None
+    with pytest.raises(P.ProjectionError, match=key):
+        _report({key: -1})
