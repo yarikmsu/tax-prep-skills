@@ -34,6 +34,16 @@ def test_a_projection_start_saves_what_a_whole_new_projection_saves(wages, gain)
     assert "California tax is the projection's own estimate" in text
 
 
+def test_a_projection_without_a_california_start_is_simplified_unless_another_state_shares_the_income():
+    start = projected_result(_report(LAW, capital_gains_long=50000), FAMILY, LAST)
+    del start["projected_state"]
+    report = _harvest(start)
+    assert report.state_savings > 0 and not report.state_repriced
+    assert "Save the projection again" in loss_harvest.render_markdown(report)
+    shared = _harvest(start, {**FAMILY, "flags": {**FAMILY["flags"], "has_nonresident_source_income": True}})
+    assert shared.state_savings == 0 and "Another state may tax" in shared.state_refusal
+
+
 def _crossing(depth):
     """The finished return of the fixtures, with a California bracket that ends `depth` under its taxable income."""
     law, profile = _load("tax_law_2026.json"), _load("taxpayer_profile.json")
@@ -53,14 +63,16 @@ def test_without_the_calculator_a_loss_still_moves_down_the_brackets():
     assert "simplified" in loss_harvest.render_markdown(crossed)
 
 
-def _finished(treatment="taxable", state="CA", short=0, home="CA"):
+def _finished(treatment="taxable", state="CA", short=0, home="CA", reviewed=True, recorded=8840, screen=1000000):
     """A finished California return with its state inputs reviewed: 10% flat, and an exemption credit that shrinks from 100,000."""
     result, law = case("CA", 102000)
     result["state_planning_inputs"]["income_treatment"]["capital_gains"] = treatment
-    result["california_540"]["ca_total_tax"] = 8840  # 10% of 92,000, less a credit of 400 that is 40 smaller
+    result["california_540"]["ca_total_tax"] = recorded  # 8,840: 10% of 92,000, less a credit of 400 that is 40 smaller
     result["form_1040"]["line_1z_total_wages"] -= short  # the gain is part of the same AGI
     result["schedule_d"] = {"part_i_short_term": {"line_7_net_short_term": short}, "part_ii_long_term": {"line_15_net_long_term": 0}}
-    law["state"]["code"] = state
+    law["state"]["code"], law["state"]["amt_screening"] = state, {"mfj": screen}
+    if not reviewed:
+        del result["state_planning_inputs"]
     holdings = json.loads(json.dumps(HOLDINGS).replace("2025-", "2024-").replace("2026-", "2025-"))
     profile = {"filing_status": "MFJ", "address": {"state": home}, "flags": {}}
     day = datetime.date(2025, 12, 15)
@@ -74,9 +86,22 @@ def test_a_finished_return_uses_the_same_calculator():
     assert report.state_repriced
 
 
-def test_a_gain_that_the_state_was_not_reviewed_for_is_simplified():
-    report, _ = _finished("unreviewed")
+def test_without_reviewed_inputs_the_estimate_says_why():
+    report, _ = _finished(reviewed=False)
     assert not report.state_repriced and report.state_savings == 300
+    assert "record reviewed state_planning_inputs" in loss_harvest.render_markdown(report)
+
+
+@pytest.mark.parametrize("change, reason", [
+    ({"treatment": "unreviewed"}, "income_treatment for capital_gains"),
+    ({"recorded": 9999}, "do not reproduce the recorded liability"),
+    ({"screen": 90000}, "Schedule P"),  # a minimum tax can take the saving back
+])
+def test_a_refused_state_return_counts_nothing_and_says_why(change, reason):
+    report, _ = _finished(**change)
+    assert (report.state_modeled, report.state_savings, report.total_savings) == (False, 0, report.fed_savings)
+    assert reason in report.state_refusal and reason in loss_harvest.render_markdown(report)
+    assert loss_harvest._report_to_dict(report)["state_refusal"] == report.state_refusal
 
 
 def test_losses_against_a_short_term_gain_need_the_same_review():

@@ -1780,6 +1780,7 @@ class HarvestReport:
     # bracket lookup.
     state_rate_floor_note: "str | None" = None
     # The shared state calculator priced the savings, and what it does not see.
+    state_refusal: str = ""  # why the recorded state figures cannot be priced
     state_repriced: bool = False
     state_limitations: "tuple[str, ...]" = ()
     salt_cap_may_move: bool = True  # gates salt_phasedown_caveat
@@ -2291,6 +2292,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
                     price_state_points(result, tax_law, year, filing_status, base_inputs, base_out,
                                        [(base_inputs, base_out), (moved, harv_out)], profile=profile))
     state_limitations: "tuple[str, ...]" = ()
+    state_refusal = ""
     if wa_price is not None:
         state_savings = wa_price(sold)
     elif state_effect["modeled"]:
@@ -2298,7 +2300,12 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         state_rate_floor_note = None
         state_limitations = tuple(state_effect["limitations"])
         state_savings = round(before - after, 2)
+    elif state_modeled and not state_effect.get("no_inputs"):
+        # The recorded state figures cannot be priced (a minimum tax, a part-year return), so an estimate could read high.
+        state_modeled, state_mtr, state_rate_floor_note, state_savings = False, None, None, 0.0
+        state_refusal = "; ".join(state_effect["limitations"])
     elif state_modeled:
+        state_limitations = tuple(state_effect["limitations"])
         # Bracket by bracket: one rate for the whole loss reads high where it reaches into a lower bracket.
         state_savings = round(sum(
             sign * compute_bracket_tax(max(0.0, out["taxable_income"]), state_brackets)[0]
@@ -2360,6 +2367,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         state_modeled=state_modeled, state_mtr=state_mtr,
         state_savings=state_savings,
         state_rate_floor_note=state_rate_floor_note, state_repriced=state_effect["modeled"], state_limitations=state_limitations,
+        state_refusal=state_refusal,
         state_excise_unpriced=((tax_law.get("state") or {}).get("code") == "WA" and wa_price is None),
         state_excise_note=excise_note,
         total_savings=total_savings, effects=effects,
@@ -2429,7 +2437,7 @@ def _report_to_dict(r: HarvestReport) -> dict:
         "state_savings": r.state_savings, "total_savings": r.total_savings,
         "effects": r.effects,
         "state_rate_floor_note": r.state_rate_floor_note,
-        "state_repriced": r.state_repriced,
+        "state_repriced": r.state_repriced, "state_refusal": r.state_refusal,
         "state_limitations": list(r.state_limitations),
         "state_excise_unpriced": r.state_excise_unpriced,
         "state_excise_note": r.state_excise_note,
@@ -2520,7 +2528,9 @@ def render_markdown(r: HarvestReport) -> str:
         # print "$0 — correct and complete" for the wrong state's cache.
         lines += [f"> **⚠ State cache mismatch:** {r.state_cache_mismatch}.", ""]
     elif not r.state_modeled:
-        if r.state_no_income_tax and r.nonresident_income_warning:
+        if r.state_refusal:
+            lines += [f"> **State savings are not counted:** {r.state_refusal}", ""]
+        elif r.state_no_income_tax and r.nonresident_income_warning:
             # Codex round-23 P2: with nonresident source-state exposure the
             # resident-state no-tax fact still holds, but "complete" does
             # NOT — the source state's unmodeled tax can change the value
@@ -2837,7 +2847,8 @@ def render_markdown(r: HarvestReport) -> str:
                 ["- **Federal only on the anchored side.** State savings is a simplified "
                  "estimate (the federal taxable-income reduction through the state's ordinary brackets); "
                  "states with preferential capital-gains treatment or non-conformity may "
-                 "differ. Degrades to $0 when state brackets aren't fetched."]),
+                 "differ. Degrades to $0 when state brackets aren't fetched.",
+                 *(f"- Why the state tax is not worked out again: {note}" for note in r.state_limitations)]),
               "- **Holding period uses fixed 365-day comparison** (>365 = long). Leap-year "
               "boundary cases within 1–2 days of one year may differ from a calendar-month "
               "calculation.",
