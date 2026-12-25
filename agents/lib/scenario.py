@@ -197,6 +197,7 @@ class ScenarioReport:
     se_tax_if_pay_moves: float = 0.0
     projected: "dict | None" = None  # a saved projection, not a return, is the start
     savers_note: str = ""  # the credit for savers at the income before and after the change
+    savers_most: "tuple[float, float]" = (0.0, 0.0)  # the most that it can be there
 
 
 def parse_deltas(tokens: "list[str]") -> dict:
@@ -1444,6 +1445,7 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
         projected=projected_start(result),
         savers_note=_savers_note(tax_law, filing_status, year, agi_before, agi_after, bool(foreign),
                                  original_inputs["held"].get("schedule_3_credits", 0.0)),
+        savers_most=savers_credit_steps(tax_law, filing_status, year, agi_before, agi_after)[:2],
     )
 
 
@@ -1957,7 +1959,7 @@ def _price_moves(moves: "list[dict]", price, tax_free: str, pension: bool) -> di
 
     `tax_free` says why there is no state income tax, when there is none. `pension`: New York would
     read a deduction, which this module prices as a smaller IRA distribution, as a smaller pension."""
-    out: dict = {"federal": 0.0, "state": 0.0, "total": 0.0, "problem": "", "state_notes": [], "notes": []}
+    out: dict = {"federal": 0.0, "state": 0.0, "total": 0.0, "problem": "", "state_notes": [], "notes": [], "savers_most": None}
     if not any(move["changes"] for move in moves):
         return out
     unknown = {"federal": None, "state": None, "total": None}
@@ -1969,7 +1971,7 @@ def _price_moves(moves: "list[dict]", price, tax_free: str, pension: bool) -> di
         whole, followed = price(_add_changes(moves)), price(in_state)
     except (ScenarioError, ProjectionError, ValueError) as e:
         return out | unknown | {"problem": redact(e)}
-    out["federal"], out["notes"] = whole.diff.delta_total_tax, _open_points(whole)
+    out["federal"], out["notes"], out["savers_most"] = whole.diff.delta_total_tax, _open_points(whole), whole.savers_most
     state = followed.state_effect
     if tax_free:
         out["state_notes"] = [tax_free]
@@ -2076,11 +2078,24 @@ def _move_lines(row: dict, shown: "set[str]") -> "list[str]":
     elif row["state"] is None:
         lines.append(f"  **State tax is not in this row:** {' '.join(row['state_notes'])}")
     lines += [f"  **Still needed:** {item}" for item in row["missing"]]
+    before, after = row["savers_most"] or (0, 0)
+    hidden = [note for note in row["notes"] if note in shown]
     for note in row["notes"]:
         if note not in shown:
             shown.add(note)
             lines.append("  " + note)
+    if before != after and any(SAVERS_STEP in note for note in hidden):
+        lines.append(f"  - It crosses a step of the credit for savers: up to {_money(before)} before it, up to {_money(after)} after it.")
     return lines
+
+
+def _savers_together(rows: "list[dict]", together: dict) -> "list[str]":
+    """The credit for savers after the whole list, when a single move ends somewhere else. Its own note would read as the end."""
+    most = together["savers_most"]
+    if most is None or all(row["savers_most"] in (None, most) for row in rows):
+        return []
+    return [f"**All moves together: the credit for savers (Form 8880) can be up to {_money(most[0])} before them and up to {_money(most[1])} "
+            "after them.** That is not in the figures. A note under a move below is about that move alone.", ""]
 
 
 def render_year_end(report: dict) -> str:
@@ -2104,6 +2119,7 @@ def render_year_end(report: dict) -> str:
                   "another one saves or costs.", ""]
     if together["state"] is None and not together["problem"]:
         lines += ["**The last row is federal tax only.** " + " ".join(together["state_notes"]), ""]
+    lines += _savers_together(rows, together)
     lines += ["## Each move", ""]
     shown = set(together["notes"])
     for row in rows:
@@ -2116,6 +2132,9 @@ def render_year_end(report: dict) -> str:
 
 
 SAVERS_ABROAD = " Income from abroad that is left out of the return counts for these steps: add it first."
+
+
+SAVERS_STEP = "This change crosses a step of the credit for savers (Form 8880)"
 
 
 def savers_credit_steps(tax_law: dict, filing_status: "str | None", year: int, before: float, after: float) -> "tuple[float, float, float]":
@@ -2146,7 +2165,7 @@ def _savers_note(tax_law: dict, filing_status: "str | None", year: int, before: 
            + (f" The {_money(claimed)} of credits on Form 1040 line 20 stay as they are in both figures. If this credit is already there, do not "
               "add it again: only its change is missing." if claimed else ""))
     if old != new:
-        return (f"- **This change crosses a step of the credit for savers (Form 8880).** The credit can be up to {_money(old)} before the change "
+        return (f"- **{SAVERS_STEP}.** The credit can be up to {_money(old)} before the change "
                 f"and up to {_money(new)} after it. That is not in the figures. {who}")
     if rate and before != after:
         each = _money(tax_law["federal"]["savers_credit"]["max_contribution"])
