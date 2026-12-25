@@ -3725,12 +3725,16 @@ def _scenario_se(held: dict, net: float, wages: float, ss_wage_base: "float | No
     return totals
 
 
-def _scenario_capital_gain(capital_gains: float, held: "dict | None", loss_limit: float) -> float:
+def _scenario_capital_gain(capital_gains: float, other_income: float, held: "dict | None", loss_limit: float) -> float:
     """What a scenario's long-term result adds to income.
 
     `other_income` already holds the year's net short-term gain. A loss comes off
-    that gain first, and only the rest meets the yearly limit."""
-    return max(capital_gains, -(held or {}).get("short_term_gain", 0.0) - loss_limit)
+    that gain first, and only the rest meets the yearly limit. A plan that cuts
+    `other_income` may have removed the gain, so the cut leaves less for a loss."""
+    held = held or {}
+    short = held.get("short_term_gain", 0.0)
+    cut = max(0.0, held.get("other_income_at_start", other_income) - other_income)
+    return max(capital_gains, -max(0.0, short - cut) - loss_limit)
 
 
 def _scenario_social_security(evidence, merged_inputs, *, ss_wage_base, capital_loss_limit, held=None):
@@ -3770,7 +3774,7 @@ def _scenario_social_security(evidence, merged_inputs, *, ss_wage_base, capital_
             clean[key] = val
         gross = sum(clean[k] for k in SCENARIO_INPUT_KEYS
                     if k not in {"qualified_dividends", "capital_gains"})
-        gross += _scenario_capital_gain(clean["capital_gains"], held, capital_loss_limit)
+        gross += _scenario_capital_gain(clean["capital_gains"], clean["other_income"], held, capital_loss_limit)
         half = _scenario_se(held or {}, clean["self_employment_net"], clean["wages"],
                             ss_wage_base)["deductible_half"]
         return gross, half
@@ -3931,7 +3935,7 @@ def compute_scenario(
     # A net capital LOSS offsets ordinary income only up to the annual limit
     # ($3,000; $1,500 MFS); the excess carries forward (not modeled here). A net GAIN
     # flows in full and also feeds the preferential QDCG bucket below.
-    cap_gain_in_gross = _scenario_capital_gain(capital_gains, held, capital_loss_limit)
+    cap_gain_in_gross = _scenario_capital_gain(capital_gains, other_income, held, capital_loss_limit)
     gross = (wages + taxable_interest + ordinary_dividends + cap_gain_in_gross
              + ira_distribution + other_income + se_net)
     taxable_ss, ss_change = _scenario_social_security(

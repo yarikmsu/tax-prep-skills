@@ -517,6 +517,7 @@ def extract_baseline_inputs(result: dict) -> dict:
     inputs["held"] = _held_from_return(result, inputs)
     # Ordinary income to the brackets, investment income to the 3.8% tax.
     inputs["held"]["short_term_gain"] = max(0.0, ordinary_short)
+    inputs["held"]["other_income_at_start"] = inputs["other_income"]
     return inputs
 
 
