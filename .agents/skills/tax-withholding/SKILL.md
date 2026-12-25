@@ -99,7 +99,9 @@ NC-4 accepts an additional amount per pay period; NC-40 uses equal quarters.
 Use tax belongs to the D-400 balance target, not the income-tax harbor. Confirm
 NC legal-holiday dates; the engine rolls weekends only conservatively.
 
-1. **Validate prerequisites.** A bonus or vested stock in `forecast_overrides` needs
+1. **Validate prerequisites.** Ask whether the year-to-date figures hold a bonus or
+   vested stock. If they do, enter it in `forecast_overrides`: left out, its tax is
+   scaled as if it would repeat, and the payment still needed reads too low. It needs
    its `extra_pay_*` answers, as in `/tax-project`: the tax withheld from the part
    already paid counts once, and the paycheck tax goes on at its own rate. When the
    year-to-date figures change, update `extra_pay_in_ytd` with them. Confirm `result.json`, `projection_inputs.json`, and

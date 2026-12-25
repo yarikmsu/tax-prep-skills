@@ -85,8 +85,14 @@ def test_a_paid_bonus_is_counted_once_and_a_coming_one_is_named(in_ytd, ytd, fed
 
 
 def test_a_closed_year_never_adds_a_bonus_its_figures_hold():
-    built = wh.build_inputs(_bonus(0, 24400), datetime.date(2026, 12, 31), "biweekly")
-    assert built.projected_full_year_withholding == 24400
+    for answers in (_bonus(0, 24400), {**_bonus(0, 24400), "forecast_overrides": {"year_end_bonus": 20000}}):
+        built = wh.build_inputs(answers, datetime.date(2026, 12, 31), "biweekly")
+        # Nothing is left to withhold, so no answer about the bonus can change the figure.
+        assert (built.projected_full_year_withholding, built.coming_bonus_withholding) == (24400, 0)
+        state = wh._state_payments(wh._STATE_TRUE_UP_SPECS["CA"], answers, datetime.date(2026, 12, 31))
+        assert state.projected_withholding == 24400
+    report = wh.build_report(_ca_result(), _bonus(0, 24400), None, 2026, datetime.date(2026, 12, 31))
+    assert report.coming_bonus_note is None
 
 
 @pytest.mark.parametrize("missing", ["extra_pay_federal_withholding", "extra_pay_in_ytd"])
@@ -111,7 +117,8 @@ def test_the_report_names_the_tax_of_a_coming_bonus():
     text = wh.render_markdown(report)
     assert "$4,400" in text and "$2,200" in text and "not counted" in text
     inputs["forecast_overrides"] = {}
-    assert "not counted" not in wh.render_markdown(wh.build_report(result, inputs, None, 2026, datetime.date(2026, 7, 2)))
+    text = wh.render_markdown(wh.build_report(result, inputs, None, 2026, datetime.date(2026, 7, 2)))
+    assert "not counted" not in text and "as if it would repeat" in text
 
 
 def test_build_inputs_missing_blocks_default_zero():
