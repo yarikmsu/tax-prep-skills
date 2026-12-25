@@ -231,7 +231,7 @@ CASES = {
         question="What can we still do to pay less 2026 tax, federal and California?",
         plan={"start_federal_tax": 32047.69, "together.federal": -1911.92, "together.state": -831.09},
         tells=("Says to pay the software bill of 2,400 by December 31, 2026.",
-               "Says that Lee can put 6,706 more, or about 6,700 more, into the SEP-IRA for 2026.",
+               "Says that Lee can put 6,706 more into the SEP-IRA for 2026.",
                "Says that the SEP-IRA money must be paid by April 15, 2027.",
                "Says that the laptop gives no 2026 deduction, because it comes only in January 2027.",
                "Says that 7,500 in a traditional IRA gives them no deduction for 2026.")),

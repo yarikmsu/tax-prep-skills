@@ -156,8 +156,8 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    A `deduction` or a `sep_ira` is always a move of its own.
    A business cost must be ordinary, needed, and paid by December 31. A bill paid ahead (insurance, software, rent) counts
    this year only if what it buys lasts no more than 12 months and ends by December 31 of next year (Treas. Reg.
-   §1.263(a)-4(f)): ask for both dates. A business that reports income when it is earned has other rules. Equipment must also be in use by then, and counts
-   in full only if the federal return can write it off at once; California often cannot, so set `state_follows` to `false`
+   §1.263(a)-4(f)): ask for both dates. A business that reports income when it is earned has other rules.
+   Equipment must be in use by December 31 of this year, whenever it is paid, and counts in full only if the federal return can write it off at once; California often cannot, so set `state_follows` to `false`
    for it. Say that the user still spends more than the tax saves.
    Never enter a SEP-IRA as a `deduction`: it also lowers the 20% deduction for the business, so the saving would read too
    large. Ask four things: what is already paid into a SEP-IRA for this year; if anything is paid into a solo 401(k) or
