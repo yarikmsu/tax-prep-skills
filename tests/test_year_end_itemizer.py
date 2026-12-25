@@ -81,6 +81,81 @@ def test_a_gift_of_an_itemizer_saves_what_a_whole_new_projection_saves(case, sta
     assert federal < 0 and state < 0, case
 
 
+MORTGAGE = {"name": "Make the January mortgage payment", "changes": {"mortgage_interest": -2000}, "by": "2026-12-31", "cash": 4500,
+            "mortgage_interest_confirmed": True, "later": "2027 holds one payment less."}
+
+
+@pytest.mark.parametrize("case, start, federal_moves", [
+    ("a small loan", {"average_mortgage_balance": 480000}, True),
+    ("over the federal limit for a loan", {"average_mortgage_balance": 900000}, True),
+    ("only California itemizes", {"average_mortgage_balance": 480000, "mortgage_interest": 9000, "state": 15000}, False),
+    ("the interest tips the choice", {"average_mortgage_balance": 480000, "mortgage_interest": 16000, "state": 22000}, True),
+])
+def test_december_interest_saves_what_a_whole_new_projection_saves(case, start, federal_moves):
+    """The federal return counts 750 of 900 at a loan of 900,000. California's own limit is 1,000,000."""
+    before = _start(**start)
+    after = _start(**{**start, "state": start.get("state", 30000) + 2000, "mortgage_interest": start.get("mortgage_interest", 24000) + 2000})
+    federal, state = _saves(_price({"mortgage_interest": -2000}, before), before, after)
+    assert (federal < 0) is federal_moves and state < 0, case
+
+
+def test_a_loan_over_the_limit_of_california_leaves_its_part_open():
+    for balance, modeled in ((1000000, True), (1000001, False)):
+        effect = _price({"mortgage_interest": -2000}, _start(average_mortgage_balance=balance)).state_effect
+        assert effect["modeled"] is modeled and ("1,000,000" in effect["limitations"][0]) is not modeled
+
+
+def test_the_limit_of_california_is_half_for_a_separate_filer():
+    for balance, modeled in ((500000, True), (500001, False)):
+        start, profile, law, _ = _separate(40000, 50000, balance)
+        effect = scenario.build_report(start, profile, law, 2026, "s", {"mortgage_interest": -2000}, None, DAY).state_effect
+        assert effect["modeled"] is modeled and ("500,000" in effect["limitations"][0]) is not modeled
+
+
+@pytest.mark.parametrize("balance", [None, 0, 0.0])
+def test_the_interest_needs_the_balance_of_the_loan(balance):
+    """Without it, or with a zero left in its place, Schedule A takes all of the interest, whatever the loan is."""
+    with pytest.raises(scenario.ScenarioError, match="average_mortgage_balance"):
+        _price({"mortgage_interest": -2000}, _start(average_mortgage_balance=balance))
+
+
+def test_interest_lowers_the_minimum_tax_as_a_gift_does():
+    start = _start(average_mortgage_balance=480000)
+    whole = _price({"mortgage_interest": -2000}, start)
+    needed = whole.base_outcome.tax_before_credits - whole.scenario_outcome.tax_before_credits + .26 * whole.diff.delta_taxable_income
+    for room, fits in ((needed + .01, True), (needed - .02, False)):
+        start["minimum_tax_room"] = round(room, 2)
+        if fits:
+            assert _price({"mortgage_interest": -2000}, start).diff == whole.diff
+        else:
+            with pytest.raises(scenario.ScenarioError, match="alternative minimum tax"):
+                _price({"mortgage_interest": -2000}, start)
+
+
+def test_the_page_asks_what_the_mortgage_payment_holds():
+    start = _start(average_mortgage_balance=480000)
+    for answer in (None, False, "yes"):
+        [row] = _page({**MORTGAGE, "mortgage_interest_confirmed": answer}, start=start)["moves"]
+        assert not row["ready"]
+        for word in ("until December 31", "principal", "Form 1098", "rental", "`mortgage_interest`", "state_itemized_deductions"):
+            assert word in str(row["missing"]), word
+    page = _page(MORTGAGE, start=start)
+    assert page["moves"][0]["ready"] and page["moves"][0]["answers"] == {"mortgage_interest_confirmed": True}
+    with pytest.raises(scenario.ScenarioError, match="mortgage_interest_confirmed"):
+        _page({**TAX, "mortgage_interest_confirmed": True})
+    with pytest.raises(scenario.ScenarioError, match="does not count"):
+        _page({**MORTGAGE, "by": "2027-01-01"}, start=start)
+    for text in (str(page["notes"]), scenario.render_markdown(_price(MORTGAGE["changes"], start))):
+        assert "one payment less" in text and "already billed" not in text
+    assert "one payment less" not in str(_page(TAX)["notes"])
+
+
+def test_all_three_moves_share_one_deduction():
+    before = _start(average_mortgage_balance=480000)
+    after = _start(average_mortgage_balance=480000, state=42000, real_estate_taxes=12000, charitable_cash=4000, mortgage_interest=26000)
+    _saves(_price({"property_tax": -6000, "cash_gift": -4000, "mortgage_interest": -2000}, before), before, after)
+
+
 def test_the_two_moves_share_one_deduction():
     before = _start()
     after = _start(state=40000, real_estate_taxes=12000, charitable_cash=4000)
@@ -125,13 +200,13 @@ def _held(**changes):
     return start
 
 
-@pytest.mark.parametrize("key", ["property_tax", "cash_gift"])
+@pytest.mark.parametrize("key", ["property_tax", "mortgage_interest", "cash_gift"])
 @pytest.mark.parametrize("case, message", [
     ("only a total", "schedule_a_inputs"), ("no Schedule A", "schedule_a_inputs"), ("a finished return", "projection"),
     ("above zero", "below zero"), ("stacked", "stacked"), ("tax cannot be worked again", "schedule_a_inputs"),
 ])
 def test_a_move_that_cannot_be_priced_is_refused(key, case, message):
-    start, amount, base = _start(), -500, None
+    start, amount, base = _start(average_mortgage_balance=480000), -500, None
     if case == "only a total":
         start["schedule_a"] = {"use_itemized": True, "itemized_total": 40000}
     elif case == "no Schedule A":
@@ -315,24 +390,25 @@ def test_a_missing_california_limit_is_not_read_as_no_cut(total, modeled):
     assert effect["modeled"] is modeled and ("run /tax-setup" in effect["limitations"][0]) is not modeled
 
 
-def _separate(mortgage, state):
+def _separate(mortgage, state, balance=300000):
     law, profile = copy.deepcopy(LAW), {**FAMILY, "filing_status": "MFS"}
     for block in (law["federal"]["filing_statuses"], law["federal"]["capital_gains_rates"]["zero_pct_limit"],
                   law["federal"]["capital_gains_rates"]["fifteen_pct_limit"], law["state"]["standard_deduction"]):
         block.setdefault("mfs", block["single"])
-    inputs = {**_schedule_a(100000, mortgage_interest=mortgage), "filing_status": "MFS", "salt_cap": 20200,
+    inputs = {**_schedule_a(100000, mortgage_interest=mortgage, average_mortgage_balance=balance), "filing_status": "MFS", "salt_cap": 20200,
               "standard_deduction": law["federal"]["filing_statuses"]["mfs"]["standard_deduction"]}
     report = _report(law, wages=100000, profile=profile, itemized_deductions=None, schedule_a_inputs=inputs,
                      state_itemized_deductions=state, state_itemized_cut_included=False)
     return projected_result(report, profile, LAST), profile, law, inputs["standard_deduction"]
 
 
-def test_a_separate_filer_gets_no_price_for_a_changed_choice():
+@pytest.mark.parametrize("key", ["property_tax", "mortgage_interest"])
+def test_a_separate_filer_gets_no_price_for_a_changed_choice(key):
     """Both spouses must itemize, or neither."""
     standard = _separate(1000, 0)[3]
     def price(mortgage, state):
         start, profile, law, _ = _separate(mortgage, state)
-        return scenario.build_report(start, profile, law, 2026, "s", {"property_tax": -3000}, None, DAY)
+        return scenario.build_report(start, profile, law, 2026, "s", {key: -3000}, None, DAY)
     with pytest.raises(scenario.ScenarioError, match="same choice as the spouse"):
         price(standard - 1000, 0)
     assert price(standard + 1000, 40000).state_effect["modeled"], "both itemize before and after"

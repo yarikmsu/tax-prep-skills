@@ -86,7 +86,8 @@ class ScenarioError(Exception):
 # Delta keys the user may type. roth_conversion is an alias: a Roth conversion is
 # taxable ordinary income, modeled as an IRA distribution.
 DELTA_ALIASES = {"roth_conversion": "ira_distribution"}
-DELTA_KEYS = set(SCENARIO_INPUT_KEYS) | set(DELTA_ALIASES) | {"short_term_gain", "sep_ira", "solo_deferral", "solo_catch_up", "solo_employer", "cash_gift", "property_tax"}
+DELTA_KEYS = set(SCENARIO_INPUT_KEYS) | set(DELTA_ALIASES) | {"short_term_gain", "sep_ira", "solo_deferral", "solo_catch_up", "solo_employer", "cash_gift", "property_tax", "mortgage_interest"}
+SCHEDULE_A_MOVES = ("property_tax", "mortgage_interest", "cash_gift")
 DEFERRAL_KEYS = {"solo_deferral", "solo_catch_up"}  # the owner's own money; the second is the extra from age 50
 SOLO_KEYS = DEFERRAL_KEYS | {"solo_employer"}
 PLAN_KEYS = {"sep_ira"} | SOLO_KEYS  # the retirement plans of a business, Schedule 1 line 16
@@ -108,14 +109,20 @@ PROPERTY_TAX_QUESTION = ("confirm the property tax: the county has already bille
                          "not); it is a tax on the value of the home, with no fixed charges or special assessments; the home is the user's own, not a "
                          "rental or an office; the user pays the county directly, not through the lender; and this payment is not yet in the "
                          "projection, in `real_estate_taxes` or in the state's total (`state_itemized_deductions`)")
-SCHEDULE_A_NEEDED = ("A property tax payment, or a gift of a filer who itemizes, changes Schedule A. Price it from a saved projection (/tax-project "
+MORTGAGE_NOTE = ("- **The January mortgage payment, made in December, moves a deduction.** Next year then holds one payment less, unless the user does "
+                 "the same next December. Pay early enough that the lender books it by December 31, and check box 1 of Form 1098.")
+MORTGAGE_QUESTION = ("confirm the mortgage interest: the January payment pays for the days until December 31, and only that interest is entered, with no "
+                     "principal and no escrow; the lender will book it this year, on this year's Form 1098; the loan paid for the user's own "
+                     "home, not a rental or an office; and this payment is not yet in the projection, in `mortgage_interest` or in the state's total "
+                     "(`state_itemized_deductions`)")
+SCHEDULE_A_NEEDED = ("A property tax or mortgage payment, or a gift of a filer who itemizes, changes Schedule A. Price it from a saved projection (/tax-project "
                      "step 8) that holds `schedule_a_inputs`, not only a total, and no investment interest.")
 
 YEAR_END_SCHEMA = "tax-year-end/v1"
 MOVE_KEYS = {"name", "changes", "by", "cash", "later", "missing", "state_follows", "sep_confirmed", "solo_confirmed",
-             "deferrals_elsewhere", "deferral_choice", "owner_age", "gift_is_new", "property_tax_confirmed"}
+             "deferrals_elsewhere", "deferral_choice", "owner_age", "gift_is_new", "property_tax_confirmed", "mortgage_interest_confirmed"}
 SOLO_ANSWERS = ("solo_confirmed", "deferrals_elsewhere", "deferral_choice", "owner_age")
-ANSWERS = (*SOLO_ANSWERS, "sep_confirmed", "gift_is_new", "property_tax_confirmed")  # what the person said about a move: the saved page keeps it
+ANSWERS = (*SOLO_ANSWERS, "sep_confirmed", "gift_is_new", "property_tax_confirmed", "mortgage_interest_confirmed")  # what the person said about a move: the saved page keeps it
 DEFERRAL_CHOICES = ("made", "by_december_31", "plan_opens_next_year")  # only a plan opened after the year may choose after it
 # What shares the owner's yearly limit of elective deferrals (IRC 402(g)(3)).
 JOB_PLANS = "401(k), 403(b), SIMPLE IRA or Thrift Savings Plan"
@@ -1165,17 +1172,22 @@ def _worked_schedule_a(result: dict) -> dict:
     return inputs if isinstance(inputs, dict) else {}
 
 
-def _with_a_property_tax(result: dict, inputs: dict, deltas: dict) -> "tuple[dict, dict]":
-    """A property tax bill paid this year. `reprice_outcomes` adds it to Schedule A, under the limit for state and local taxes."""
-    if "property_tax" not in deltas:
+def _with_home_costs(result: dict, inputs: dict, deltas: dict) -> "tuple[dict, dict]":
+    """A property tax bill and mortgage interest paid this year. `reprice_outcomes` adds them to Schedule A, under its limits."""
+    planned = {key: -deltas[key] for key in ("property_tax", "mortgage_interest") if key in deltas}
+    if not planned:
         return inputs, deltas
-    paid, held = -deltas["property_tax"], inputs["held"]
-    if paid < 0:
-        raise ScenarioError("A property tax payment is a deduction, so `property_tax` is below zero.")
-    if not _worked_schedule_a(result):
+    for key, paid in planned.items():
+        if paid < 0:
+            raise ScenarioError(f"A payment for the home is a deduction, so `{key}` is below zero.")
+    worked = _worked_schedule_a(result)
+    if not worked:
         raise ScenarioError(SCHEDULE_A_NEEDED)
-    return ({**inputs, "held": {**held, "planned_property_tax": paid, "needs_schedule_a": True}},
-            {key: amount for key, amount in deltas.items() if key != "property_tax"})
+    if "mortgage_interest" in planned and not (worked.get("average_mortgage_balance") or 0) > 0:
+        raise ScenarioError("Interest counts only up to a limit of the loan, and the projection does not hold `average_mortgage_balance`. Work "
+                            "`schedule_a_inputs` again with it (/tax-project).")
+    return ({**inputs, "held": {**inputs["held"], **{f"planned_{key}": paid for key, paid in planned.items()}, "needs_schedule_a": True}},
+            {key: amount for key, amount in deltas.items() if key not in planned})
 
 
 def _state_itemized_total(result: dict) -> float:
@@ -1183,11 +1195,12 @@ def _state_itemized_total(result: dict) -> float:
     return _known_amount(_get(result, "projected_state.inputs.state_itemized_deductions", default=None)) or 0.0
 
 
-def _require_room_under_the_minimum_tax(result: dict, before: dict, without_property_tax: dict, after: dict, gift: float) -> None:
+def _require_room_under_the_minimum_tax(result: dict, before: dict, without_property_tax: dict, after: dict, allowed: float) -> None:
     """Refuse a payment or a gift that the alternative minimum tax can take back.
 
     That tax takes no deduction for property tax. The other changes move it too, so its new level is held to the most it can be: more income
-    raises it by up to 42% (28%, and half as much again while its exemption shrinks), and a gift lowers it by at least 26%."""
+    raises it by up to 42% (28%, and half as much again while its exemption shrinks), and what it does allow, a gift or mortgage interest
+    (`allowed`), lowers it by at least 26%."""
     from agents.lib.projection.exposure import AMT_HELD
     room = _known_amount(result.get("minimum_tax_room"))
     if room is None:
@@ -1196,8 +1209,8 @@ def _require_room_under_the_minimum_tax(result: dict, before: dict, without_prop
                                 "(/tax-project step 8).")
         return
     more_income = signed_agi(without_property_tax) - signed_agi(before)
-    # Less income can also shrink the cut of itemized deductions at the top rate, which the minimum tax does not have: only a gift counts.
-    counted = min(gift, max(0.0, before["taxable_income"] - without_property_tax["taxable_income"] + more_income))
+    # Less income can also shrink the cut of itemized deductions at the top rate, which the minimum tax does not have: only `allowed` counts.
+    counted = min(allowed, max(0.0, before["taxable_income"] - without_property_tax["taxable_income"] + more_income))
     rise = .42 * max(0.0, more_income) - .26 * counted
     if before["tax_before_credits"] - after["tax_before_credits"] + rise > room + .005:
         raise ScenarioError("The alternative minimum tax can take back a part of this saving: it takes no deduction for property tax, and the "
@@ -1291,10 +1304,10 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     moved_inputs, priced_deltas, short_moved = _net_by_term(result, base_inputs, deltas)
     _require_room_in_the_profit(result, moved_inputs, priced_deltas, rate_kwargs["ss_wage_base"])
     moved_inputs, priced_deltas = _with_a_plan(result, moved_inputs, priced_deltas, tax_law, rate_kwargs["ss_wage_base"])
-    if base_scenario is not None and {"cash_gift", "property_tax"} & {*deltas, *(d.get("key") for d in base["applied_deltas"])}:
-        raise ScenarioError("A cash gift and a property tax payment have yearly limits, so they cannot be stacked. Give all the changes in one "
+    if base_scenario is not None and set(SCHEDULE_A_MOVES) & {*deltas, *(d.get("key") for d in base["applied_deltas"])}:
+        raise ScenarioError("A cash gift, a property tax payment and mortgage interest have yearly limits, so they cannot be stacked. Give all the changes in one "
                             "run, without --base.")
-    moved_inputs, priced_deltas = _with_a_property_tax(result, moved_inputs, priced_deltas)
+    moved_inputs, priced_deltas = _with_home_costs(result, moved_inputs, priced_deltas)
     moved_inputs, priced_deltas = _with_a_gift(result, moved_inputs, priced_deltas, tax_law, year, filing_status)
     if (base_scenario is not None
             and base_inputs.get("schedule_1a_se_tips", 0)
@@ -1328,11 +1341,12 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
         [(base_inputs, {}), (moved_inputs, priced_deltas)], [base_out, scen_out])
     if moved_inputs["held"].get("needs_schedule_a") and not repriced:
         raise ScenarioError(SCHEDULE_A_NEEDED)
-    if {"property_tax", "cash_gift"} & set(deltas) and projected_start(result):
+    if set(SCHEDULE_A_MOVES) & set(deltas) and projected_start(result):
         others = {**moved_inputs, "held": {**moved_inputs["held"], "planned_property_tax": 0.0}}
         held_out = compute_scenario(others, priced_deltas, **rate_kwargs)
         [without], _, _ = reprice_outcomes(result, rate_kwargs, return_agi, [(others, priced_deltas)], [held_out])
-        _require_room_under_the_minimum_tax(result, base_out, without, scen_out, -deltas.get("cash_gift", 0.0))
+        _require_room_under_the_minimum_tax(result, base_out, without, scen_out,
+                                             -deltas.get("cash_gift", 0.0) - deltas.get("mortgage_interest", 0.0))
     # Binding caps can be re-priced only with confirmed donation classes.
     refuse_where_the_charity_cap_moves(result, return_agi, priced, repriced=repriced)
 
@@ -1397,7 +1411,7 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
         [(base_inputs, base_out), (_merged_inputs({**resolved_inputs, "held": base_inputs["held"], "schedule_1a_deduction": round(
             resolved_inputs["schedule_1a_deduction"] - moved_inputs["held"].get("planned_gift_beside_standard", 0.0), 2)}, {
             "other_income": -short_moved, "capital_gains": short_moved}), scen_out)], profile=profile,
-        itemized_moves={key: -deltas[key] for key in ("property_tax", "cash_gift") if key in deltas})
+        itemized_moves={key: -deltas[key] for key in SCHEDULE_A_MOVES if key in deltas})
     if base_scenario is not None:
         prior = base_scenario.get("state_effect") or {}
         if (prior.get("modeled", False) != state_effect["modeled"]
@@ -1651,11 +1665,12 @@ def reprice_outcomes(result: dict, rate_kwargs: dict, keystone_agi: float,
         # residue here could buy a one-cent medical deduction and flip the election.
         agi = _return_frame(result, keystone_agi, [signed_agi(raw)])[1][0]
         # A planned gift counts on both sides of the election, beside the gifts of the return.
-        gift, tax = (income["held"].get(key, 0.0) for key in ("planned_gift", "planned_property_tax"))
+        gift, tax, interest = (income["held"].get(key, 0.0) for key in ("planned_gift", "planned_property_tax", "planned_mortgage_interest"))
         counted = income["held"].get("planned_gift_beside_standard", 0.0)
         given = (charity or 0.0) + counted if gift else charity
         own = {**inputs, **{key: _coerce_numeric(inputs.get(key), default=0) + more
-                            for key, more in (("charitable_cash", gift), ("real_estate_taxes", tax)) if more}}
+                            for key, more in (("charitable_cash", gift), ("real_estate_taxes", tax),
+                                              ("mortgage_interest", interest)) if more}}
         unreduced = rerun_schedule_a(own, agi, top_bracket_income=0.0,
                                     non_itemizer_charitable=given)
         # Beside the standard deduction, a limit of Schedule A that the planned gift passes changes nothing.
@@ -1675,7 +1690,7 @@ def reprice_outcomes(result: dict, rate_kwargs: dict, keystone_agi: float,
         out = rerun_schedule_a(own, agi, top_bracket_income=base,
                               non_itemizer_charitable=given)
         d, c = deductions(out)
-        if (gift or tax) and out["use_itemized"] != regime and _full_status_key(meta.get("filing_status"), "return") == "mfs":
+        if (gift or tax or interest) and out["use_itemized"] != regime and _full_status_key(meta.get("filing_status"), "return") == "mfs":
             raise ScenarioError("This move changes the choice between the standard deduction and itemizing, and a married person who files "
                                 "separately must make the same choice as the spouse. Work out both returns with it (/tax-project).")
         if not out["use_itemized"] and counted < gift and not income["held"]["gift_counts_in_state"]:
@@ -1891,6 +1906,10 @@ def _read_move(move, year: int, today: datetime.date, from_projection: bool, tax
         raise ScenarioError(f"{name}: `property_tax_confirmed` belongs to a `property_tax` move only.")
     if "property_tax" in changes and move.get("property_tax_confirmed") is not True:
         missing = [*missing, PROPERTY_TAX_QUESTION]
+    if "mortgage_interest_confirmed" in move and "mortgage_interest" not in changes:
+        raise ScenarioError(f"{name}: `mortgage_interest_confirmed` belongs to a `mortgage_interest` move only.")
+    if "mortgage_interest" in changes and move.get("mortgage_interest_confirmed") is not True:
+        missing = [*missing, MORTGAGE_QUESTION]
     if "cash_gift" in changes and (given or state_total) and move.get("gift_is_new") is not True:
         holds = " or ".join([*([f"the {_money(given)} of gifts"] if given else []),
                              *([f"the {_money(state_total)} of state itemized deductions"] if state_total else [])])
@@ -1981,6 +2000,8 @@ def _page_notes(start: ScenarioReport, moves: "list[dict]", has_plan: bool, year
         notes += [GIFT_NOTE]
     if any("property_tax" in move["changes"] for move in moves):
         notes += [PROPERTY_TAX_NOTE]
+    if any("mortgage_interest" in move["changes"] for move in moves):
+        notes += [MORTGAGE_NOTE]
     deadline = next_business_day(datetime.date(year + 1, 4, 15)).isoformat()
     if any(move["changes"] and move["by"] > deadline for move in moves):
         notes += [f"- **A day after {deadline} needs an extension.** File it by {deadline}. Without it, the money must be paid by that day too, "
@@ -2112,6 +2133,8 @@ def _open_points(r: ScenarioReport) -> "list[str]":
         lines += [GIFT_NOTE]
     if any(d["key"] == "property_tax" for d in r.applied_deltas):
         lines += [PROPERTY_TAX_NOTE]
+    if any(d["key"] == "mortgage_interest" for d in r.applied_deltas):
+        lines += [MORTGAGE_NOTE]
     if any(d["key"] == "solo_deferral" for d in r.applied_deltas):
         lines += ["- **The deferral shares one limit with every other 401(k) of the owner this year.** Take off what goes into "
                   f"the {JOB_PLANS} of a job, Roth money too."]

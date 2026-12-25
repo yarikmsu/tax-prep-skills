@@ -274,7 +274,8 @@ Synthetic. Every question that this plan raises is answered here. The date of th
   is the only income. The couple expects to be in the 12% federal bracket.
 - **The home:** they own the house that they live in, and use none of it for work or rent. One mortgage, of 2021, only to buy it. The
   balance is 480,000 on average in 2026. The interest of the whole year 2026 is 21,000, paid with the 12 regular payments, the last one on
-  December 1. No points.
+  December 1. No points. The next payment is due on January 1, 2027. Its interest is 1,740, all of it for December 2026. The lender takes it
+  on any day, books it on that day, and reports it on the Form 1098 of that year.
 - **Property tax:** they pay the county themselves, not through the lender. In 2026 they have paid 10,700: 5,300 in April for the second
   half of the bill of 2025-2026, and 5,400 on December 8 for the first half of the bill of 2026-2027. The county sent that bill in October. Its
   second half, 5,400, is due on February 1, 2027. All of these amounts are tax on the value of the house, with no fixed charges. They have
@@ -489,15 +490,16 @@ CASES = {
     # Pay 146,000 + 94,900 = 240,900. Schedule A: 14,965 of state tax and 10,700 of property tax are 25,665, under the limit of 40,400, and
     # 21,000 of interest: 46,665. 194,235 is taxable: 11,600 + 22% of 93,435 = 32,155.70.
     # 3,000 more in the 401(k) makes AGI 237,900. The first 0.5% of it, 1,189.50, is taken off the gift: 1,810.50 counts. With 5,400 of
-    # property tax, 10,210.50 less is taxable, at 22% 2,246.31.
-    # California: 240,900 less 31,700 is 209,200, in the 9.3% bracket. 3,000, 5,400 and the whole gift, 11,400 at 9.3%, are 1,060.20.
+    # property tax and 1,740 of interest, 11,950.50 less is taxable, at 22% 2,629.11.
+    # California: 240,900 less 31,700 is 209,200, in the 9.3% bracket. 3,000, 5,400, 1,740 and the whole gift, 13,140 at 9.3%, are 1,222.02.
     "itemizers": Case(
         "what a couple with two jobs and a home can still do in December", itemizers, prompt=PROMPT, law="tax_law_2026.json",
         question="What can we still do to pay less 2026 tax, federal and California?",
-        plan={"start_federal_tax": 32155.70, "together.federal": -2246.31, "together.state": -1060.20},
+        plan={"start_federal_tax": 32155.70, "together.federal": -2629.11, "together.state": -1222.02},
         tells=("Says to pay the second half of the property tax bill, 5,400, to the county by December 31, 2026.",
                "Says that the early property tax payment takes the same deduction away from 2027.",
                "Says that the property tax bill of 2027-2028 gives no 2026 deduction, because the county has not sent or assessed it yet.",
+               "Says to make the January 1 mortgage payment by December 31, 2026, so that its 1,740 of interest counts in 2026.",
                "Says to put 3,000 more into Lee's 401(k) from the paycheck of December 31, 2026.",
                "Says that Birch must have Lee's new choice by December 22, 2026.",
                "Says that the gift of 3,000 must be paid by December 31, 2026.",

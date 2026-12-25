@@ -12,7 +12,7 @@ import math
 
 from agents.lib.tax_computations._shared import _amount, _normalize_filing_status
 from agents.lib.tax_computations.state.ca import (
-    _CA_CHARITY_CASH_AGI_CAP, ca_income_tax, compute_ca_itemized, compute_ca_schedule_p,
+    _CA_CHARITY_CASH_AGI_CAP, _CA_MORTGAGE_LIMIT, ca_income_tax, compute_ca_itemized, compute_ca_schedule_p,
 )
 from agents.lib.tax_computations.state.nc import compute_nc_d400
 from agents.lib.tax_computations.state.ny import (
@@ -381,7 +381,7 @@ def _without_a_state_return(profile: "dict | None", year: int, itemized: bool = 
         return ("California tax comes on top of the figures here, and this projection has no California start. Fetch the "
                 "state's figures if they are missing (/tax-setup). Save the projection again (/tax-project step 8)")
     if itemized:
-        return ("Any state income tax comes on top of the figures here. A property tax payment or a gift lowers it only if the user itemizes for the "
+        return ("Any state income tax comes on top of the figures here. A payment for the home or a gift lowers it only if the user itemizes for the "
                 "state. To see it, run /tax-project on a copy of projection_inputs.json in projections/, with the amount in `schedule_a_inputs` and in "
                 "the state's own itemized deductions, and never in `other_income`. Never save a baseline from that copy")
     return ("Any state income tax comes on top of the figures here. To see it, run /tax-project on a copy of "
@@ -404,7 +404,7 @@ def _changed_income(original_inputs: dict, points: "list[tuple[dict, dict]]", kn
     return changed
 
 
-_CA_TOTAL_MISSING = ("No California saving is counted for the gift or the property tax: the projection holds no California itemized total. "
+_CA_TOTAL_MISSING = ("No California saving is counted for the gift, the property tax or the interest: the projection holds no California itemized total. "
                      "If the user can itemize in California, enter it (`forecast_overrides.state_itemized_deductions`) and save the projection again.")
 
 
@@ -416,6 +416,13 @@ def _require_room_for_gifts(result: dict, gift: float, agi: float) -> None:
                 result["projected_state"]["inputs"].get("charitable_cash_gifts") or 0.0)
     if gift and given + gift > _CA_CHARITY_CASH_AGI_CAP * agi:
         raise StatePlanningError("its gifts pass half of the income, which is California's limit")
+
+
+def _require_a_loan_under_the_limit(result: dict, interest: float) -> None:
+    """California counts all of the interest up to a larger loan than the federal return, half of it for a separate filer."""
+    limit = _CA_MORTGAGE_LIMIT / (2 if _normalize_filing_status(result["meta"]["filing_status"]) == "MFS" else 1)
+    if interest and result["schedule_a"]["inputs"]["average_mortgage_balance"] > limit:
+        raise StatePlanningError(f"the loan is over its limit of ${limit:,.0f}, so only a part of the interest counts")
 
 
 def _from_a_projection(result: dict, tax_law: dict, year: int, profile: "dict | None", original_inputs: dict,
@@ -439,6 +446,7 @@ def _from_a_projection(result: dict, tax_law: dict, year: int, profile: "dict | 
         holds_total = bool(itemized_moves and start["inputs"]["state_itemized_deductions"])
         if holds_total:
             _require_room_for_gifts(result, itemized_moves.get("cash_gift", 0.0), points[-1][1]["agi"])
+            _require_a_loan_under_the_limit(result, itemized_moves.get("mortgage_interest", 0.0))
         added = sum(itemized_moves.values()) if holds_total else 0.0
         taxes = price_california(result, profile, tax_law,
                                  [round(signed(outcome) - signed(original_outcome), 2) for _, outcome in points],
