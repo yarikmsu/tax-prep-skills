@@ -618,6 +618,57 @@ def compute_ca_exemption_credit(
                 reduction_per_head=round(reduction, 2))
 
 
+def _ca_line_32(federal_agi: float, filing_status: str, state_law: dict, personal_count: int,
+                dependent_count: int, estimate: bool, last_year: dict | None) -> tuple[str | None, dict]:
+    """The exemption credit and the form its figures come from."""
+    sources = {"form_540": state_law}
+    if estimate:
+        sources["form_540_es"] = last_year or {}
+    for source, block in sources.items():
+        try:
+            return source, compute_ca_exemption_credit(
+                federal_agi, filing_status, personal_count, dependent_count,
+                block.get("personal_exemption", {}).get("amount"),
+                block.get("dependent_exemption", {}).get("amount"), block.get("exemption_phaseout", {}))
+        except (ValueError, AttributeError):
+            if not estimate:
+                raise
+    return None, {"exemption_credit": 0.0}
+
+
+def ca_income_tax(taxable: float, federal_agi: float, filing_status: str, state_law: dict, *,
+                  personal_count: int, dependent_count: int, estimate: bool = False,
+                  last_year: dict | None = None) -> dict:
+    """Form 540 lines 31, 32, 33 and 62. The return, the planners and the
+    projection take California's tax from here, so a rule changes in one place.
+
+    `personal_count` covers lines 7 to 9. `estimate` is for a forecast, made
+    before the year's Form 540 instructions are out. It uses the rate schedule
+    where no Tax Table row is fetched. Until the year's own credit is fetched
+    it uses the one in `last_year`, the prior year's California law: Form
+    540-ES has a resident enter "the exemption credit amount from the 2025
+    instructions for Form 540" for 2026.
+    `exemption_source` is None where no credit could be counted: the tax then
+    reads high, never low.
+    """
+    status = _normalize_filing_status(filing_status).lower()
+    from agents.lib.tax_computations.state.planning import _ca_tax
+    tax = _ca_tax(taxable, status, state_law, estimate=estimate)
+    source, exemption = _ca_line_32(federal_agi, filing_status, state_law, personal_count, dependent_count, estimate,
+                                     last_year)
+    surcharge = state_law.get("mental_health_surcharge") or {}
+    rate, threshold = surcharge.get("rate"), surcharge.get("threshold")
+    if estimate and None in (rate, threshold):
+        rate = threshold = 0
+    rate = _amount(rate, "state.mental_health_surcharge.rate")
+    if rate > 1:
+        raise ValueError("state.mental_health_surcharge.rate must be a fraction")
+    over = max(0.0, taxable - _amount(threshold, "state.mental_health_surcharge.threshold"))
+    return {"line_31": tax, "line_32": exemption["exemption_credit"],
+            "line_33": round(max(0.0, tax - exemption["exemption_credit"]), 2),
+            "line_62": round(over * rate, 2), "exemption_worksheet": exemption, "exemption_source": source}
+
+
 def compute_excess_sdi(
     sdi_by_employer: list,
     sdi_wages_by_employer: list,
@@ -1318,7 +1369,6 @@ def compute_ca_540(
     deduction and the separately supplied ISO spread. See state-module-ca.md.
     """
     normalized_status = _normalize_filing_status(filing_status)
-    from agents.lib.tax_computations.state.planning import _ca_tax
     if isinstance(tax_year, bool) or not isinstance(tax_year, int) or tax_year not in _CA_540_REVIEWED_YEARS:
         raise ValueError("Form 540 line map has not been reviewed for this tax year")
     status = normalized_status.lower()
@@ -1377,12 +1427,10 @@ def compute_ca_540(
     out["line_17"] = round(out["line_15"] + adds, 2)
     signed_taxable = round(out["line_17"] - elected, 2)
     out["line_19"] = max(0.0, signed_taxable)
-    out["line_31"] = _ca_tax(out["line_19"], status, state_law)
-    validate_ca_exemption_phaseout(state_law.get("exemption_phaseout"))
-    exemption = compute_ca_exemption_credit(agi, filing_status, sum(counts[:3]), dependent_count,
-        personal, dependent, state_law["exemption_phaseout"])
-    out["line_32"] = exemption["exemption_credit"]
-    out["line_33"] = round(max(0.0, out["line_31"] - out["line_32"]), 2)
+    income_tax = ca_income_tax(out["line_19"], agi, filing_status, state_law,
+                               personal_count=sum(counts[:3]), dependent_count=dependent_count)
+    out.update({key: income_tax[key] for key in ("line_31", "line_32", "line_33", "line_62")})
+    exemption = income_tax["exemption_worksheet"]
     out["line_35"] = round(out["line_33"] + out["line_34"], 2)
     adj = _amount(ca_preference_adjustments, "ca_preference_adjustments", allow_negative=True)
     if deduction_method in ("standard", "dependent_worksheet"):
@@ -1411,14 +1459,6 @@ def compute_ca_540(
     out["line_47"] = round(sum(out[f"line_{n}"] for n in (40, 43, 44, 45, 46)), 2)
     out["line_48"] = round(max(0.0, out["line_35"] - out["line_47"]), 2)
     out["line_61"] = schedule_p["ca_amt"]
-    surcharge = state_law.get("mental_health_surcharge")
-    if not isinstance(surcharge, dict):
-        raise ValueError("state.mental_health_surcharge is missing")
-    rate = _amount(surcharge.get("rate"), "state.mental_health_surcharge.rate")
-    if rate > 1:
-        raise ValueError("state.mental_health_surcharge.rate must be a fraction")
-    out["line_62"] = round(max(0, out["line_19"] - _amount(surcharge.get("threshold"),
-        "state.mental_health_surcharge.threshold")) * rate, 2)
     out["line_64"] = round(sum(out[f"line_{n}"] for n in (48, 61, 62, 63)), 2)
     out["line_78"] = round(sum(out[f"line_{n}"] for n in range(71, 78)), 2)
     out["line_93"] = round(max(0, out["line_78"] - out["line_91"]), 2)

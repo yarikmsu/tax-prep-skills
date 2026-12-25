@@ -8693,6 +8693,7 @@ class TestEveryEngineEntryPointValidatesItsFilingStatus:
         "tax_computations/federal/schedule_c.py::medicare_status_key": "direct",
         "tax_computations/state/ca.py::compute_ca_schedule_p": "direct",
         "tax_computations/state/ca.py::compute_ca_exemption_credit": "direct",
+        "tax_computations/state/ca.py::ca_income_tax": "direct",
         "tax_computations/state/ca.py::compute_ca_540": "direct",
         "tax_computations/state/ca.py::compute_ca_5805": "direct",
         "tax_computations/state/ca_nonresident.py::compute_ca_540nr": "direct",

@@ -254,7 +254,7 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
 
    **`as_of_date` must be null, not empty, to mean "absent".** In an OPEN year every PRESENT value is validated and a malformed one is refused outright — the run produces no report at all, because substituting today's date would silently relabel the YTD figures beside it. A workspace created from an older template may carry `"as_of_date": ""` (or `0`), which used to fall through to today's date and now blocks: edit it to `null`, to the MM-DD the YTD figures are current to, or pass `--as-of MM-DD` for this run.
 
-   **Read these 21 things out of the payload before you summarize anything.** The
+   **Read these 22 things out of the payload before you summarize anything.** The
    markdown in the next step carries them in prose, but the audit line below is written
    from HERE, and `safe_harbor.covered` alone is not the verdict:
 
@@ -358,6 +358,11 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
      is: the qualification first existed only in the markdown and in the closed-year
      `w4_lever_note`, so on an OPEN year an agent reading `--json` first — as this step
      instructs — saw a bare `state.balance` with nothing marking it an estimate.
+   - **`state.exemption_note`** — California only. Until this year's exemption credits are
+     fetched the projection uses last year's, as Form 540-ES directs, from
+     `tax_law_{year-1}.json` (the workspace's or the archived one). Where the note says
+     they are left out, the tax and payments read HIGH: surface it beside `state.tax`
+     and offer the fetch or the profile answer it asks for.
    - **`mfs_deduction_note`** and **`state_mfs_deduction_note`** — non-null only for a
      married-filing-separately taxpayer, whose spouse's choice can force the deduction
      the projection did not take. Each names the rule; where it binds, the tax and every

@@ -11,7 +11,7 @@ import json
 import math
 
 from agents.lib.tax_computations._shared import _amount, _normalize_filing_status
-from agents.lib.tax_computations.state.ca import compute_ca_exemption_credit, compute_ca_itemized, compute_ca_schedule_p
+from agents.lib.tax_computations.state.ca import ca_income_tax, compute_ca_itemized, compute_ca_schedule_p
 from agents.lib.tax_computations.state.nc import compute_nc_d400
 from agents.lib.tax_computations.state.ny import (
     compute_city_and_yonkers_total,
@@ -78,14 +78,10 @@ def _finite_tree(value) -> None:
             _finite_tree(child)
 
 
-def _ca_tax(taxable: float, status: str, cfg: dict) -> float:
-    from agents.lib.tax_computations import compute_bracket_tax, state_brackets_for_status
-    try:
-        brackets = state_brackets_for_status(cfg, status)
-    except ValueError as exc:
-        raise StatePlanningError(str(exc)) from exc
+def _ca_table_tax(taxable: float, status: str, value) -> float | None:
+    """The published Tax Table amount, or None above the table's ceiling."""
     # The table has published amounts, rather than an assumed midpoint rule.
-    table = _obj(cfg.get("tax_table"), "state.tax_table")
+    table = _obj(value, "state.tax_table")
     ceiling = _number(table.get("max_taxable_income"), "CA table ceiling", positive=True)
     rows = validate_ca_tax_rows(table.get("rows"))
     if taxable <= 0:
@@ -98,6 +94,24 @@ def _ca_tax(taxable: float, status: str, cfg: dict) -> float:
                 return _number(_obj(row.get("tax"), "CA table row tax").get(status),
                                "CA published table tax")
         raise StatePlanningError("CA Tax Table row is not fetched for this income")
+    return None
+
+
+def _ca_tax(taxable: float, status: str, cfg: dict, *, estimate: bool = False) -> float:
+    """Form 540 line 31. An `estimate` uses the rate schedule for a missing table row."""
+    from agents.lib.tax_computations import compute_bracket_tax, state_brackets_for_status
+    try:
+        brackets = state_brackets_for_status(cfg, status)
+    except ValueError as exc:
+        raise StatePlanningError(str(exc)) from exc
+    try:
+        published = _ca_table_tax(taxable, status, cfg.get("tax_table"))
+    except ValueError:
+        if not estimate:
+            raise
+        published = None
+    if published is not None:
+        return published
     if not isinstance(brackets, list) or not brackets:
         raise StatePlanningError("CA rate schedule is not fetched")
     previous = 0.0
@@ -165,15 +179,13 @@ def _ca(fagi: float, taxable_ss: float, plan: dict, cfg: dict, status: str, year
         phaseout_threshold=_number(cfg.get("itemized_phaseout", {}).get(key), "CA itemized phaseout"))
     elected = deduction["itemized_total"] if deduction["use_itemized"] else standard
     taxable = round(max(0.0, agi - elected), 2)
-    tax = _ca_tax(taxable, status, cfg)
-    credit = compute_ca_exemption_credit(
-        fagi, status,
-        _count(p.get("personal_blind_senior_count"), "CA personal/blind/senior count"),
-        _count(p.get("dependent_count"), "CA dependent count"),
-        cfg.get("personal_exemption", {}).get("amount"),
-        cfg.get("dependent_exemption", {}).get("amount"),
-        _obj(cfg.get("exemption_phaseout"), "state.exemption_phaseout"))["exemption_credit"]
-    regular = max(0.0, tax - credit)
+    _obj(cfg.get("exemption_phaseout"), "state.exemption_phaseout")
+    _obj(cfg.get("mental_health_surcharge"), "CA mental health surcharge")
+    lines = ca_income_tax(
+        taxable, fagi, status, cfg,
+        personal_count=_count(p.get("personal_blind_senior_count"), "CA personal/blind/senior count"),
+        dependent_count=_count(p.get("dependent_count"), "CA dependent count"))
+    regular = lines["line_33"]
     if agi > ceiling:
         # Use the entire CA AGI as an AMTI ceiling when a standard-deduction
         # filer confirms no preferences. Keep only points at which even that
@@ -191,12 +203,10 @@ def _ca(fagi: float, taxable_ss: float, plan: dict, cfg: dict, status: str, year
             tmt_rate=amt.get("tmt_rate"), phaseout_rate=amt.get("phaseout_rate"),
         )["ca_amt"]:
             raise StatePlanningError("CA Schedule P general AMT/credit limitations need a separate worksheet")
-    surcharge = _obj(cfg.get("mental_health_surcharge"), "CA mental health surcharge")
-    extra = round(max(0.0, taxable - _number(surcharge.get("threshold"), "CA surcharge threshold"))
-                  * _number(surcharge.get("rate"), "CA surcharge rate"), 2)
-    total = round(regular + extra, 2)
+    total = round(regular + lines["line_62"], 2)
     return dict(agi=agi, deduction=elected, taxable_income=taxable,
-                tax_before_credits=tax, state_tax=total, local_tax=0.0, total_tax=total, exemption_credit=credit)
+                tax_before_credits=lines["line_31"], state_tax=total, local_tax=0.0, total_tax=total,
+                exemption_credit=lines["line_32"])
 
 
 def _ny(fagi: float, taxable_ss: float, retirement_delta: float,

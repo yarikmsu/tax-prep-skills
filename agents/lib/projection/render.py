@@ -889,12 +889,16 @@ def render_markdown(r: ProjectionReport) -> str:
         lines += ["| Item | Amount |", "|---|---:|",
                   f"| State ({s.code}) deduction ({'itemized' if s.itemized else 'standard'}) | {state_money(s.deduction)} |",
                   f"| State ({s.code}) taxable income | {state_money(s.taxable_income)} |",
+                  *([f"| State ({s.code}) exemption credits | {state_money(-s.exemption_credit)} |"]
+                    if s.exemption_credit else []),
                   f"| State tax{' and local taxes/use tax' if s.form_modeled else ''} | {state_money(s.tax)} |",
                   f"| State withholding | {state_money(-s.withholding)} |",
                   *([f"| Refundable credits | {state_money(-s.refundable_credits)} |"] if s.form_modeled else []),
                   f"| State estimates paid | {state_money(-s.estimates_paid)} |",
                   f"| **State balance** | {state_money(s.balance)} "
                   f"{'(refund)' if s.balance < 0 else '(owed)'} |"]
+        if s.exemption_note:
+            lines += ["", f"> {s.exemption_note}"]
         if r.state_bracket_estimate_note:
             lines += ["", f"> **⚠ {r.state_bracket_estimate_note}**"]
         if r.state_mfs_deduction_note:
