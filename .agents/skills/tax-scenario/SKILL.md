@@ -134,8 +134,9 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
 Use this when the user asks what they can still do for this year. It puts the moves that the other skills found on
 one page: each move alone, all of them together, the last day, the cash, and what is still missing.
 
-1. **Start.** Before the return exists, save the projection (`/tax-project` step 8). It must hold this year's pay, the
-   gains and losses already taken, and the money already put into the 401(k), IRA and HSA.
+1. **Start.** Before the return exists, save the projection (`/tax-project` step 8). It must hold the gains and losses
+   already taken, and this year's pay after the 401(k) and HSA money that payroll takes out. It has no place for an HSA or
+   IRA contribution made outside payroll, or for student loan interest. With one, say that the savings can read high.
 2. **Collect the moves.** Run each skill that fits the household, and take the amount from its report. Never type an
    amount that no report or document gave.
 
@@ -144,11 +145,13 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    | Sell at a loss | `/tax-harvest` | `capital_gains`: the loss that its report lets the user take, below zero | December 31 |
    | Convert to Roth | `/tax-roth-convert` | `roth_conversion`: the taxable part | December 31 |
    | More pre-tax 401(k) | `/tax-retirement` | `wages`: below zero | the last payroll of the year |
-   | HSA, or a deductible IRA | `/tax-retirement` | `deduction`: the deductible part, below zero | the day the report gives, in the next year |
+   | HSA, or a deductible IRA | `/tax-retirement` | `deduction`: the deductible part, below zero | the filing deadline in the next year |
    | A tax payment, or a new W-4 | `/tax-withholding`, `/tax-project` | `{}`: it does not change the tax | its due date |
 
-   The state does not follow every deduction: California taxes HSA money. Set `state_follows` to `false` for
-   such a deduction, from the state's covered-year instructions. A gift or other Schedule A item is not a `deduction` here.
+   Every `deduction` needs `state_follows`, from the state's covered-year instructions: `false` where the state does not
+   allow it. California does not allow an HSA. A gift or other Schedule A item is not a `deduction` here.
+   A Roth conversion can shrink an IRA deduction. With both on the list, work out the deductible part at the income after
+   the conversion, and use that amount.
 3. **Write `scenarios/moves.json`**, then run
    `sh agents/lib/run.sh -m agents.lib.secure_fs scenarios/moves.json`. The amounts below only show the shape:
    ```json
@@ -166,7 +169,7 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    ```
    With a finished return, pass `--result result.json`. Save the page as `scenarios/year-end.md` and secure it as in step 4 above.
 5. **Show the page as it is.** Do not add the rows: the last row is worked out on its own, because one move changes what another
-   saves. When it has no figure, say why. A move that is "not yet" ready is not a recommendation until its open points are closed.
+   saves. When it has no figure, or no state tax, say why. A move that is "not yet" ready is not a recommendation until its open points are closed.
    Say first which move has the nearest last day.
 
 ## Security & safety

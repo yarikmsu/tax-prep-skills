@@ -8,6 +8,7 @@ import pytest
 
 from agents.lib import scenario
 from agents.lib.projection.exposure import projected_result
+from agents.lib.tax_computations.state.planning import no_state_income_tax
 from tests.test_ca_one_calculator import FAMILY
 from tests.test_projected_baseline import DAY
 from tests.test_projected_california import LAST, _law, _report
@@ -102,7 +103,9 @@ def test_a_move_that_cannot_be_priced_is_named_and_the_rest_stands(monkeypatch):
     assert report["together"]["total"] is None and report["together"]["problem"]
     text = scenario.render_year_end(report)
     assert "Do not add" in text and "None" not in text
-    assert [limit for limit in report["state_limits"] if limit not in text] == [] != report["state_limits"]
+    raised = {note for row in report["moves"] for note in row["notes"] + row["state_notes"]}
+    assert raised and [note for note in raised if note not in text] == []
+    assert all(text.count(note) == 1 for note in raised)
     real = scenario.build_report
 
     def refuse(result, profile, law, year, name, deltas, base, today):
@@ -128,16 +131,97 @@ def test_without_a_state_price_the_total_is_not_called_complete():
     assert row["federal"] < 0 and row["state"] is None and row["total"] is None and not row["ready"]
     text = scenario.render_year_end(report)
     assert "federal tax only" in text and "None" not in text
+    assert text.count("this projection has no California start") == 2, "the last row and the move both say why"
+
+
+def test_a_state_that_refuses_one_move_gives_its_own_reason(monkeypatch):
+    """The run with no change is priced, so its notes are not the reason."""
+    real = scenario.build_report
+
+    def refuse(result, profile, law, year, name, deltas, base, today):
+        report = real(result, profile, law, year, name, deltas, base, today)
+        if "wages" in deltas:
+            report.state_effect.update(modeled=False, limitations=["the state has no rule for this pay"])
+        return report
+    monkeypatch.setattr(scenario, "build_report", refuse)
+    report = _year_end(LOSS, DEFER)
+    rows = {row["name"]: row for row in report["moves"]}
+    assert rows[LOSS["name"]]["ready"] and not rows[DEFER["name"]]["ready"]
+    text = scenario.render_year_end(report)
+    after = text[text.index("**" + DEFER["name"]):]
+    assert "State tax is not in this row:** the state has no rule for this pay" in after
+    assert "The last row is federal tax only.** the state has no rule for this pay" in text
+
+
+def test_a_state_without_an_income_tax_is_a_zero_and_not_a_gap():
+    texan = copy.deepcopy(FAMILY) | {"address": {"state": "TX"}}
+    start = copy.deepcopy(START)
+    for key in [key for key in start if "california" in key or "state" in key]:
+        start.pop(key)
+    report = scenario.build_year_end(start, texan, LAW, 2026, [copy.deepcopy(DEFER)], DAY)
+    row = report["moves"][0]
+    assert row["state"] == 0 and row["total"] == row["federal"] < 0 and row["ready"]
+    text = scenario.render_year_end(report)
+    assert text.count("TX has no individual income tax") == 1 and "federal tax only" not in text
+
+
+def test_a_finished_return_says_why_there_is_no_state_tax(monkeypatch):
+    """Its own reason would be a missing worksheet, which a state without an income tax never needs."""
+    real = scenario.build_report
+
+    def finished(*args):
+        report = real(*args)
+        report.state_effect.update(modeled=False, limitations=["record reviewed state_planning_inputs"])
+        return report
+    monkeypatch.setattr(scenario, "build_report", finished)
+    texan = copy.deepcopy(FAMILY) | {"address": {"state": "TX"}}
+    text = scenario.render_year_end(scenario.build_year_end(START, texan, LAW, 2026, [copy.deepcopy(DEFER)], DAY))
+    assert "TX has no individual income tax" in text and "record reviewed" not in text
+
+
+@pytest.mark.parametrize("state, flags, free", [
+    ("TX", {}, True), ("CA", {}, False), ("WA", {}, False), (None, {}, False), ("TX", {"moved_states_this_year": True}, False),
+    ("TX", {"has_nonresident_source_income": True}, False)])
+def test_only_a_whole_year_without_an_income_tax_counts_as_zero(state, flags, free):
+    assert bool(no_state_income_tax({"address": {"state": state}, "flags": flags}, 2026)) is free
+
+
+def test_new_york_does_not_read_a_deduction_as_a_smaller_pension():
+    start = copy.deepcopy(START) | {"state_planning_inputs": {"income_treatment": {"ira_distribution": "ny_pension"}}}
+    report = _year_end(HSA | {"state_follows": True}, DEFER, start=start)
+    rows = {row["name"]: row for row in report["moves"]}
+    assert "pension exclusion" in rows[HSA["name"]]["problem"] and rows[HSA["name"]]["total"] is None
+    assert rows[DEFER["name"]]["problem"] == "" and "pension exclusion" in report["together"]["problem"]
+
+
+def test_the_page_warns_only_about_what_can_be_wrong_here():
+    def notes(*moves, **overrides):
+        start = projected_result(_report(LAW, **overrides), FAMILY, LAST) if overrides else START
+        return " ".join(_year_end(*moves, start=start)["notes"])
+    assert "outside payroll" in notes(DEFER)
+    assert "short-term loss comes off" not in notes(LOSS)
+    assert "short-term loss comes off" not in notes(LOSS, capital_gains_long=9000)
+    assert "short-term loss comes off" in notes(LOSS, capital_gains_short=9000, capital_gains_long=9000)
+    assert "short-term loss comes off" not in notes(DEFER, capital_gains_short=9000, capital_gains_long=9000)
+    assert "can shrink at the higher income" in notes(HSA, CONVERT)
+    assert "can shrink at the higher income" not in notes(HSA, DEFER) + notes(CONVERT)
+    plain = scenario.build_report(START, FAMILY, LAW, 2026, "s", {}, None, DAY)
+    assert "seniors" not in notes(CONVERT)
+    plain.inputs["schedule_1a_deduction"] = 6000
+    assert "seniors" in " ".join(scenario._page_notes(plain, []))
 
 
 @pytest.mark.parametrize("change, message", [
     ({"name": ""}, "name"), ({"name": 5}, "name"), ({"by": "2026-10-01"}, "has passed"), ({"by": "soon"}, "by"), ({"by": None}, "by"),
     ({"changes": {"wage": -1}}, "Unknown"), ({"changes": {"wages": "x"}}, "number"), ({"changes": {"wages": float("nan")}}, "number"),
     ({"changes": {"wages": True}}, "number"), ({"changes": [1]}, "changes"), ({"changes": {"deduction": 3000}}, "below zero"),
+    ({"changes": {"deduction": -3000}}, "state_follows"), ({"by": "2027-01-01"}, "does not count for 2026"),
+    ({"changes": {"deduction": -3000}, "state_follows": True, "by": "2027-04-16"}, "does not count for 2026"),
     ({"cash": "1"}, "cash"), ({"later": ""}, "later"), ({"missing": "x"}, "missing"), ({"missing": [""]}, "missing"),
     ({"state_follows": "no"}, "state_follows"), ({"state_follows": False, "changes": {"wages": -5}}, "only a deduction"),
     ({"deadline": "2026-12-31"}, "deadline")], ids=str)
 def test_a_broken_move_is_refused(change, message):
+    """Each one alone makes a good move bad."""
     with pytest.raises(scenario.ScenarioError, match=message):
         _year_end(DEFER | change)
 
@@ -174,10 +258,12 @@ def test_the_command_prints_the_page_and_saves_it(workspace, capsys):
 
 @pytest.mark.parametrize("args, message", [
     (["--moves", "moves.json", "wages=5"], "--moves"), (["--moves", "moves.json", "--base", "scenarios/year-end.json"], "--moves"),
-    (["--moves", "gone.json"], "gone.json"), (["--base", "scenarios/year-end.json", "wages=5"], "year-end report")])
+    (["--moves", "gone.json"], "gone.json"), (["--moves", "scenarios/mine.json", "--name", "mine"], "replace the --moves file"), (["--base", "scenarios/year-end.json", "wages=5"], "year-end report")])
 def test_the_command_refuses_a_mix(workspace, capsys, args, message):
     assert _command(workspace, "--moves", str(workspace / "moves.json"), "--name", "year-end") == 0
     capsys.readouterr()
+    (workspace / "scenarios" / "mine.json").write_text(json.dumps({"moves": [LOSS]}), encoding="utf-8")
     args = [str(workspace / arg) if arg.endswith(".json") else arg for arg in args]
     assert _command(workspace, *args) == 1
     assert message in capsys.readouterr().err
+    assert json.loads((workspace / "scenarios" / "mine.json").read_text(encoding="utf-8")) == {"moves": [LOSS]}
