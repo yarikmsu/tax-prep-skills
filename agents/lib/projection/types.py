@@ -94,6 +94,8 @@ class ProjectedInputs:
     amt_projection: dict | None = None
     # Independently reviewed regular FTC when AMT remains unmodeled (AA78).
     foreign_tax_credit_projection: dict | None = None
+    # Each job's full-year Medicare wages above 200,000, added together. None is unanswered.
+    medicare_wages_over_200k: "float | None" = None
 
 
 @dataclass(frozen=True)
@@ -518,6 +520,8 @@ class ProjectionReport:
     # The projection holds one profit figure and one wage limit, so a joint one
     # with two businesses is off either way. See `_business_owner_note`.
     business_owner_note: "str | None" = None
+    # Set while the 0.9% employers withhold may be left out. See `_medicare_withholding_note`.
+    medicare_withholding_note: "str | None" = None
     # A declared itemized total is priced as entered while parts of it move
     # with income, so it can read either way; the payload says so wherever
     # either projection itemized. See `_itemized_deduction_note`.
