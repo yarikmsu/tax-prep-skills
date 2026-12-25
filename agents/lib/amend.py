@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from agents.lib.rollover import (  # noqa: E402
     RolloverError,
     _validate_subpath,
+    projection_refusal,
 )
 from agents.lib.secure_fs import redact  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
@@ -84,6 +85,8 @@ def _num(section: dict, field: str) -> float:
 def _computed_1040(result: dict, which: str) -> dict:
     if not isinstance(result, dict):
         raise AmendError(f"{which} result must be a JSON object")
+    if refusal := projection_refusal(result):
+        raise AmendError(refusal)
     if not (result.get("meta") or {}).get("limitations"):
         raise AmendError(
             f"{which} result.json shows no compute evidence "

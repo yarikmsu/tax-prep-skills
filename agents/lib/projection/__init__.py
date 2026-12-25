@@ -1108,6 +1108,8 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
             "'capital_gains_short'/'capital_gains_long' split — use one or the "
             "other (the legacy field is treated as long-term)."
         )
+    cg_short = round(cg_short - (_declared_answer(overrides, "last_year_capital_loss_short") or 0.0), 2)
+    cg_long = round(cg_long - (_declared_answer(overrides, "last_year_capital_loss_long") or 0.0), 2)
 
     qualified = _nonneg_num(recurring.get("qualified_dividends"), "qualified_dividends")
     ordinary = _nonneg_num(recurring.get("ordinary_dividends"), "ordinary_dividends")
@@ -3893,7 +3895,7 @@ def _main(argv: list) -> int:
         report = build_report(inputs, profile, tax_law, prior, year, as_of,
                               today=today, irmaa_tax_law=irmaa_law, prior_tax_law=prior_law)
         if args.save_baseline:
-            from agents.lib.projection.baseline import save_baseline
+            from agents.lib.projection.exposure import save_baseline
             saved = save_baseline(workspace, report, inputs, profile)
             print(f"# Saved projections/{redact(saved.name)}", file=sys.stderr)
     except (ProjectionError, ValueError) as e:

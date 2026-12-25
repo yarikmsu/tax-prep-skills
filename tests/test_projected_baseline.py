@@ -3,6 +3,7 @@
 The harvest, Roth and scenario tools start from a finished return, and their
 moves must be made by December 31. The projection's own figures, laid out as a
 return's lines, let them start from it."""
+import dataclasses
 import datetime
 import json
 import os
@@ -12,11 +13,12 @@ from pathlib import Path
 import pytest
 
 from agents.lib import (
-    filing_package, loss_harvest, pdf_render, projection as P, return_builder, rollover, roth_ladder, scenario,
-    tie_out, withholding)
-from agents.lib.projection.baseline import projected_result
+    amend, archive, filing_package, loss_harvest, pdf_render, projection as P, return_builder, rollover, roth_ladder, scenario,
+    tie_out, withholding, yoy_diff)
+from agents.lib.projection.exposure import projected_result
 from agents.lib import tax_computations as TC
 from tests.test_projection import _build_report, _profile_mfj, _tax_law_2026
+from tests.test_projection_exposure import amt_case
 
 FIXTURES = Path(__file__).parent / "fixtures"
 DAY = datetime.date(2026, 12, 20)
@@ -54,7 +56,7 @@ def _projected(status="MFJ", children=(), recurring=None, flags=None, **override
     return report, projected_result(report, profile), profile
 
 
-ANSWERS = {"last_year_capital_loss_counted": 0, "social_security_in_other_income": 0}
+ANSWERS = {"last_year_capital_loss_short": 0, "last_year_capital_loss_long": 0, "social_security_benefits": 0}
 HOUSEHOLDS = {
     "pay": {}, "long-term gain": {"capital_gains_long": 20000}, "short-term gain": {"capital_gains_short": 15000},
     "gain and loss": {"capital_gains_long": 20000, "capital_gains_short": -8000},
@@ -189,6 +191,20 @@ def test_the_state_tax_missing_from_a_projected_plan_is_named(tmp_path, capsys, 
     assert "TX has no individual income tax" in out and "comes on top" not in out
 
 
+@pytest.mark.parametrize("state, flags, said, unsaid", [
+    ("TX", {"moved_states_this_year": True}, "Another state", "has no individual income tax"),
+    ("TX", {"has_nonresident_source_income": True}, "Another state", "has no individual income tax"),
+    ("WA", {}, "Washington's tax on long-term gains is not in these figures", "other_income"),
+    ("CA", {}, "Any state income tax comes on top", "Washington"),
+])
+def test_the_state_message_fits_the_household(state, flags, said, unsaid):
+    _, result, profile = _projected()
+    plan = scenario.build_report(result, {**profile, "address": {"state": state}, "flags": flags}, _salt_law(), 2026,
+                                 "s", {"capital_gains": 50000}, None, DAY)
+    [message] = plan.state_effect["limitations"]
+    assert said in message and unsaid not in message
+
+
 def test_a_harvest_from_the_projection_saves_tax(tmp_path, capsys):
     common = _workspace(tmp_path, capital_gains_long=20000)
     P._main(["--inputs", "projection_inputs.json", "--save-baseline", *common])
@@ -205,32 +221,101 @@ def test_a_finished_return_carries_no_banner(tmp_path, capsys):
     assert not (tmp_path / "projections").exists()
 
 
+LOSS = {"last_year_capital_loss_short": 5000, "last_year_capital_loss_long": 15000}
+
+
 @pytest.mark.parametrize("answers, named", [
-    ({"last_year_capital_loss_counted": None}, "last_year_capital_loss_counted"),
+    ({"last_year_capital_loss_short": None}, "last_year_capital_loss_short"),
+    ({"last_year_capital_loss_long": None}, "last_year_capital_loss_long"),
     # The profile records 20,000: a new loss would look worth more than it is.
-    ({"last_year_capital_loss_counted": 0}, "last_year_capital_loss_counted"),
-    ({"last_year_capital_loss_counted": 12000}, "last_year_capital_loss_counted"),
-    ({"last_year_capital_loss_counted": 20000, "social_security_in_other_income": None},
-     "social_security_in_other_income"),
-    # More income makes more of the benefits taxable, which a projection does not rework.
-    ({"last_year_capital_loss_counted": 20000, "social_security_in_other_income": 10000}, "Social Security"),
+    ({"last_year_capital_loss_short": 0, "last_year_capital_loss_long": 0}, "last_year_capital_loss"),
+    ({"last_year_capital_loss_long": 7000}, "last_year_capital_loss"),
+    ({"social_security_benefits": None}, "social_security_benefits"),
+    # More income makes more of the benefits taxable, also where none is today.
+    ({"social_security_benefits": 40000}, "Social Security"),
 ])
 @pytest.mark.parametrize("recorded", [{"capital_loss_carryforward": 20000}, {
     "capital_loss_carryforward_short_term": 5000, "capital_loss_carryforward_long_term": 15000}])
-def test_the_baseline_needs_two_answers(tmp_path, capsys, recorded, answers, named):
-    common = _workspace(tmp_path, capital_gains_long=20000, **answers)
-    path = tmp_path / "taxpayer_profile.json"
-    profile = json.loads(path.read_text())
-    profile["prior_year"] = {**profile.get("prior_year", {}), **recorded}
-    path.write_text(json.dumps(profile))
+def test_the_baseline_needs_its_answers(tmp_path, capsys, recorded, answers, named):
+    common = _workspace(tmp_path, **{"capital_gains_long": 20000, **LOSS, **answers})
+    _edit(tmp_path / "taxpayer_profile.json", lambda p: p.setdefault("prior_year", {}).update(recorded))
     save = ["--inputs", "projection_inputs.json", "--save-baseline", *common]
     assert P._main(save) == 1
     assert named in capsys.readouterr().err
     assert not (tmp_path / "projections").exists()
-    inputs = json.loads((tmp_path / "projection_inputs.json").read_text())
-    inputs["forecast_overrides"].update(last_year_capital_loss_counted=20000, social_security_in_other_income=0)
-    (tmp_path / "projection_inputs.json").write_text(json.dumps(inputs))
+    _edit(tmp_path / "projection_inputs.json",
+          lambda i: i["forecast_overrides"].update(LOSS, social_security_benefits=0))
     assert P._main(save) == 0
+
+
+def test_a_loss_of_the_wrong_kind_is_refused(tmp_path, capsys):
+    common = _workspace(tmp_path, last_year_capital_loss_short=15000, last_year_capital_loss_long=5000)
+    _edit(tmp_path / "taxpayer_profile.json", lambda p: p.setdefault("prior_year", {}).update(
+        capital_loss_carryforward_short_term=5000, capital_loss_carryforward_long_term=15000))
+    assert P._main(["--inputs", "projection_inputs.json", "--save-baseline", *common]) == 1
+    assert "last_year_capital_loss" in capsys.readouterr().err
+
+
+def _edit(path, change):
+    data = json.loads(path.read_text())
+    change(data)
+    path.write_text(json.dumps(data))
+
+
+def test_last_years_loss_is_taken_off_this_years_gains():
+    counted, _, _ = _projected(capital_gains_short=2000, capital_gains_long=20000, **LOSS)
+    by_hand, _, _ = _projected(capital_gains_short=-3000, capital_gains_long=5000)
+    assert counted.federal == by_hand.federal and counted.proj == by_hand.proj
+    old_field, _, _ = _projected(capital_gains=20000, last_year_capital_loss_long=15000)
+    assert old_field.federal.total_tax == _projected(capital_gains=5000)[0].federal.total_tax
+
+
+def test_an_old_loss_leaves_nothing_for_a_new_one_to_save(tmp_path, capsys):
+    # 3,000 of the 20,000 is already this year's limit, so a new loss saves nothing until next year.
+    common = _workspace(tmp_path, **LOSS)
+    P._main(["--inputs", "projection_inputs.json", "--save-baseline", *common])
+    capsys.readouterr()
+    assert loss_harvest._main(["--result", "projections/TY2026_baseline.json", "--holdings", "holdings.json",
+                               "--json", *common]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["fed_savings"] == 0
+
+
+def test_an_unused_business_loss_from_last_year_is_refused():
+    report, _, profile = _projected(**BUSINESS)
+    with pytest.raises(P.ProjectionError, match="unused business loss"):
+        projected_result(report, {**profile, "prior_year": {"qbi_loss_carryforward": 30000}})
+    projected_result(report, {**profile, "prior_year": {"qbi_loss_carryforward": 0}})
+
+
+def _with_amt(exemption=50000, **worksheet):
+    proj, profile, law = amt_case(**worksheet)
+    law["federal"]["amt"]["exemption"]["mfj"] = exemption
+    report, _, _ = _projected()
+    return dataclasses.replace(report, proj=proj, federal=P.project_federal_tax(proj, profile, law, requested_year=2026)
+                               ), profile
+
+
+@pytest.mark.parametrize("worksheet, amt, credit", [
+    ({}, 50000, 0), ({"exemption": 150000, "iso_bargain_element": 0, "prior_minimum_tax_credit": 9000}, 0, 9000),
+], ids=["AMT", "credit for old AMT"])
+def test_a_plan_does_not_start_where_amt_moves_the_other_way(worksheet, amt, credit):
+    report, profile = _with_amt(**worksheet)
+    assert (report.federal.amt, report.federal.minimum_tax_credit) == (amt, credit)
+    with pytest.raises(P.ProjectionError, match="alternative minimum tax"):
+        projected_result(report, profile)
+
+
+def test_a_plan_says_that_amt_is_not_worked_again():
+    report, profile = _with_amt(exemption=150000, iso_bargain_element=0)
+    assert report.federal.amt == 0
+    [note] = projected_result(report, profile)["meta"]["projection_notes"]
+    assert "alternative minimum tax" in note
+
+
+def test_a_plan_repeats_the_warning_about_two_businesses():
+    report, result, _ = _projected(**BUSINESS)
+    assert report.business_owner_note and report.business_owner_note in result["meta"]["projection_notes"]
 
 
 @pytest.mark.skipif(os.name != "posix", reason="needs a symbolic link")
@@ -278,7 +363,10 @@ def test_a_projection_is_never_taken_for_the_return(tmp_path, capsys):
             (pdf_render.PdfRenderError, lambda: pdf_render.render(result, tmp_path / "summary.pdf")),
             (withholding.WithholdingError, lambda: withholding.read_liability(result, 2026)),
             (rollover.RolloverError, lambda: rollover.load_prior(tmp_path, 2026)),
-            (scenario.ScenarioError, lambda: scenario.read_tax_year(result, 2026))]:
+            (scenario.ScenarioError, lambda: scenario.read_tax_year(result, 2026)),
+            (amend.AmendError, lambda: amend.three_column(result, result)),
+            (archive.ArchiveError, lambda: archive.archive_year(2026, tmp_path)),
+            (rollover.RolloverError, lambda: yoy_diff._load_current_result(tmp_path))]:
         with pytest.raises(error, match="projection, not a finished return"):
             use()
     assert filing_package._main(["--result", "result.json", "--workspace", str(tmp_path), "--draft"]) == 1

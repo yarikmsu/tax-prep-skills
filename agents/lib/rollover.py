@@ -259,7 +259,7 @@ def _read_json(path: Path) -> dict:
 def projection_refusal(result) -> "str | None":
     """Why `result` is not a return: a projection saved for December planning.
 
-    `projection.baseline` lays a full-year estimate out as a return's lines. It
+    `projection.exposure` lays a full-year estimate out as a return's lines. It
     has no documents, payments or credits behind it, so a tool that files,
     checks or carries a return forward raises this as its own error."""
     meta = result.get("meta") if isinstance(result, dict) else None
