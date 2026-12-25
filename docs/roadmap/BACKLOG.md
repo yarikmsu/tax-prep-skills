@@ -141,7 +141,7 @@ Trigger and range behavior is documented in
 |---|---|---|
 | **0. Advice before 2026-12-31** | **AA84** when the remaining FTB inputs are available. | The moves that lower the 2026 tax end on December 31. The year-end page shows them, and its California figures wait for these inputs. |
 | **1. Proof on whole households** | **AA115** — an agent prepares whole returns of invented households, first on the TY2025 law, and the five in `tests/test_households.py` are compared with commercial software. | The engine is well tested. What an agent does with it is not. |
-| **2. January to April, for the current users** | **AA83** — the TY2026 Form 540. **AA48** — the TY2026 Form 8949 boxes. **Y8** — the 2027 §6621 quarters, the 2026 exchange rates and the TY2026 state tables. | AA83 decides whether a California return for TY2026 can be checked here. AA48 blocks every TY2026 crypto import. The blocked table dates each check. |
+| **2. January to April, for the current users** | **AA164** — the 2026 Form 1040's own line numbers. **AA83** — the TY2026 Form 540. **AA48** — the TY2026 Form 8949 boxes. **Y8** — the 2027 §6621 quarters, the 2026 exchange rates and the TY2026 state tables. | AA83 decides whether a California return for TY2026 can be checked here. AA48 blocks every TY2026 crypto import. The blocked table dates each check. |
 | **3. After that** | **AA123** step 2 — the federal earned income credit screen, after the owner's replay. | The California screen shipped in #190. |
 | **Parked until a user needs it (Q30)** | **AA142**, **AA148–AA151**, **AA127** step 5b, **AA80**, **AA79**. | Each one serves a situation that no current user has. They do not all stop: the gaps in Forms 1116 and 8962 (AA142) and New York's 529 add-back (AA150) can let a too-low tax pass. Take the item before a household that needs it files. |
 | **Owner decision; excluded from the current implementation queue** | **Y1** — enable Discussions on the now-public repository, or demote the distribution goal in writing. | The TY2025 window ended 2026-10-15; the next opens in January 2027. |
@@ -275,6 +275,20 @@ Trigger and range behavior is documented in
   | High income and itemized deductions | NIIT, Additional Medicare Tax, AMT, mortgage interest, property tax, SALT and gifts |
   | HSA, estimates and prior-year credit | CA conformity adjustments, payment ownership and timing, Form 2210 and FTB 5805 |
 
+- **AA164 (P1, M): Name the lines of the 2026 Form 1040.** The IRS published the
+  [2026 Form 1040](https://www.irs.gov/pub/irs-pdf/f1040.pdf) (read 2026-12-25), and
+  several lines moved. The gift deduction without itemizing is line 12f, and the
+  toolkit says 13c. Schedule 1-A is line 13a and the business income deduction
+  line 13b, and the toolkit has them the other way round, as on the 2025 form.
+  Total tax is 24a, new 24b takes Form 1062 and 24c adds them; lines 33 to 37 use
+  24c. Refundable credits are 32a, a new Schedule 3-A gives 32b, and 32c is what
+  counts. Schedule 2 moved its other taxes from line 17 to line 13. The amounts do
+  not change, but a 2026 filing package, `/tax-verify` and the reports would name
+  the wrong line. Keep the recorded field names, and print the line number from one
+  table keyed by year. Read Schedule 3-A and its instructions first: it can lower
+  the refundable credits of a filer, and a return it touches has to stop until it
+  is worked. Schedule 3-A, Schedule A, Form 8949 and Form 8995 for 2026 were not
+  out on that day.
 - **AA123 (P2, M): Screen the federal and California refundable credits (Q16).**
   The capability rule `earned_income_credit` (`agents/lib/capabilities.py`)
   discloses the federal EIC and FTB 3514's CalEITC, Young Child and Foster Youth
