@@ -2715,19 +2715,19 @@ SAVERS_CREDIT_LAST_YEAR = 2026
 
 def check_savers_credit(block) -> dict:
     """The complete table of Form 8880, line 9, or a TaxLawSetError. An empty column would read as no credit."""
-    path = "federal.savers_credit"
+    table = "federal.savers_credit"
     limits = block.get("agi_limits") if isinstance(block, dict) else None
     if (not isinstance(block, dict) or set(block) != {"max_contribution", "rates", "agi_limits"}
             or not isinstance(limits, dict) or set(limits) != {"mfj", "hoh", "other"}):
-        raise TaxLawSetError(f"{path}: write the complete block: max_contribution, rates, and agi_limits for mfj, hoh and other")
+        raise TaxLawSetError(f"{table}: write the complete block: max_contribution, rates, and agi_limits for mfj, hoh and other")
     most = block["max_contribution"]
     if not _is_number(most) or most <= 0 or int(most) != most:
-        raise TaxLawSetError(f"{path}.max_contribution: expected a positive whole-dollar amount")
+        raise TaxLawSetError(f"{table}.max_contribution: expected a positive whole-dollar amount")
     for name, steps in {"rates": block["rates"], **{f"agi_limits.{key}": column for key, column in limits.items()}}.items():
         is_rate = name == "rates"
         if (not isinstance(steps, list) or len(steps) != 3 or not all(_is_number(v) and v > 0 for v in steps)
                 or steps != sorted(set(steps), reverse=is_rate) or any(v >= 1 if is_rate else int(v) != v for v in steps)):
-            raise TaxLawSetError(f"{path}.{name}: expected the three steps of Form 8880, line 9: "
+            raise TaxLawSetError(f"{table}.{name}: expected the three steps of Form 8880, line 9: "
                                  + ("the rates as fractions, highest first" if is_rate else "whole-dollar income limits, lowest first"))
     return block
 

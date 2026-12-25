@@ -1442,7 +1442,8 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
         niit_if_investment_income=niit_if_investment,
         se_tax_if_pay_moves=_se_tax_if_pay_moves(resolved_inputs, rate_kwargs["ss_wage_base"]),
         projected=projected_start(result),
-        savers_note=_savers_note(tax_law, filing_status, year, agi_before, agi_after, bool(foreign)),
+        savers_note=_savers_note(tax_law, filing_status, year, agi_before, agi_after, bool(foreign),
+                                 original_inputs["held"].get("schedule_3_credits", 0.0)),
     )
 
 
@@ -2135,12 +2136,15 @@ def savers_credit_steps(tax_law: dict, filing_status: "str | None", year: int, b
     return round(rate(before) * most, 2), round(rate(after) * most, 2), rate(after)
 
 
-def _savers_note(tax_law: dict, filing_status: "str | None", year: int, before: float, after: float, foreign: bool) -> str:
+def _savers_note(tax_law: dict, filing_status: "str | None", year: int, before: float, after: float, foreign: bool,
+                 claimed: float) -> str:
     """The planner does not know who may take the credit, so it never prices it. It names a step that the change crosses."""
     old, new, rate = savers_credit_steps(tax_law, filing_status, year, before, after)
     who = (f"It is for the person's own money put into a 401(k) or an IRA, not for a SEP-IRA or what an employer or a business pays in, less what was taken out of such accounts since January 1, {year - 2} (a rollover does "
            "not count), and it is never more than the income tax. A full-time student, a dependent or a person under 18 cannot take it."
-           + (SAVERS_ABROAD if foreign else ""))
+           + (SAVERS_ABROAD if foreign else "")
+           + (f" The {_money(claimed)} of credits on Form 1040 line 20 stay as they are in both figures. If this credit is already there, do not "
+              "add it again: only its change is missing." if claimed else ""))
     if old != new:
         return (f"- **This change crosses a step of the credit for savers (Form 8880).** The credit can be up to {_money(old)} before the change "
                 f"and up to {_money(new)} after it. That is not in the figures. {who}")

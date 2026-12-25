@@ -164,16 +164,29 @@ def test_the_ladder_counts_income_from_abroad():
     """Form 8880 adds it back. A confirmed amount moves the step, and without one the ladder says so."""
     abroad = {**FAMILY, "flags": {"claims_foreign_earned_income_exclusion": True}}
 
-    def label(**more):
-        ladder = roth_ladder.build_ladder(_at(50000), abroad, SAVERS, 2026, max_amount=4000, step=4000, name="r", today=DAY, **more)
-        return [item.label for item in ladder.crossings if item.kind == "savers"]
-    assert "Income from abroad" in label()[0]
-    assert label(niit_magi_addbacks=60000) == []
-    [text] = label(niit_magi_addbacks=29000)
-    assert "from up to $400 to up to $0" in text and "Income from abroad" not in text
+    def ladder(profile, agi=50000, law=SAVERS, **more):
+        report = roth_ladder.build_ladder(_at(agi), profile, law, 2026, max_amount=4000, step=4000, name="r", today=DAY, **more)
+        return [item.label for item in report.crossings if item.kind == "savers"], "Income from abroad" in roth_ladder.render_markdown(report)
+    assert ladder(abroad)[1]
+    assert ladder(abroad, 36000) == ([], True), "no step on the income of the return, and maybe one with the rest"
+    assert ladder(abroad, law=LAW)[1] is False
+    assert ladder(abroad, niit_magi_addbacks=60000) == ([], False)
+    [text], said = ladder(abroad, niit_magi_addbacks=29000)
+    assert "from up to $400 to up to $0" in text and not said
     home = {**FAMILY, "flags": {"lives_abroad": False, "moved_abroad_this_year": False, "claims_foreign_earned_income_exclusion": False}}
-    ladder = roth_ladder.build_ladder(_at(50000), home, SAVERS, 2026, max_amount=4000, step=4000, name="r", today=DAY)
-    assert "Income from abroad" not in str(ladder.crossings) and "savers" in str(ladder.crossings)
+    labels, said = ladder(home)
+    assert labels and not said
+
+
+@pytest.mark.parametrize("agi", [70000, 80500])
+def test_a_credit_that_the_return_already_claims_is_not_counted_twice(agi):
+    """Line 20 is held, so both figures already have it taken off."""
+    start = _at(agi)
+    assert "line 20" not in _note(scenario.build_report(start, FAMILY, SAVERS, 2026, "s", {"ira_distribution": 1000}, None, DAY))
+    start["form_1040"]["line_20_schedule3_line8"] = 400
+    start["form_1040"]["line_24_total_tax"] -= 400
+    note = _note(scenario.build_report(start, FAMILY, SAVERS, 2026, "s", {"ira_distribution": 1000}, None, DAY))
+    assert "$400 of credits on Form 1040 line 20" in note and "do not add it again" in note
 
 
 @pytest.mark.parametrize("case, value", [
