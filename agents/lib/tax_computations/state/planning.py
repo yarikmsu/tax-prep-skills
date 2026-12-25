@@ -359,7 +359,7 @@ def no_state_income_tax(profile: "dict | None", year: int) -> str:
     from agents.lib.tax_law_fetcher import _none_type_allowed
     address = (profile or {}).get("address")
     code = address.get("state") if isinstance(address, dict) else None
-    if _shares_residency(profile) or code == "WA" or not isinstance(code, str) or not _none_type_allowed(code, year):
+    if _shares_residency(profile) or not isinstance(code, str) or not _none_type_allowed(code, year):
         return ""
     return f"{code} has no individual income tax, so none is added here"
 
