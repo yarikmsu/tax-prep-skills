@@ -171,7 +171,7 @@ def test_additional_medicare_and_niit_have_distinct_status_groupings(status, med
     # Form 8959 but joint for Form 8960 (TY2025 instructions, pages 1 and 2).
     row = annual()
     row["filing_status"] = status
-    _, kwargs, _ = P._year_inputs(row, law())
+    _, kwargs, _ = P._year_inputs(row, law(), None)
     assert kwargs["addl_medicare_threshold"] == medicare
     assert scenario._niit_params(law(), status)[0] == niit
 
@@ -767,6 +767,14 @@ def test_child_credit_years_count_the_refund_of_the_credit():
     p["years"][0]["ctc_children"] = 2
     assert any("refund of an unused child credit" in note for note in build(p)["years"][0]["notes"])
     assert any("refund of the child credit" in line for line in P.LIMITATIONS)
+
+
+def test_a_forecast_year_of_a_form_2555_filer_has_no_refund():
+    p = future_plan()
+    p["years"][0].update(ctc_children=2, wages=20000)
+    abroad = profile()
+    abroad["flags"] = {**(abroad.get("flags") or {}), "claims_foreign_earned_income_exclusion": True}
+    assert build(p, prof=abroad)["years"][0]["federal_tax"] == 0 > build(p)["years"][0]["federal_tax"]
 
 
 def test_a_forecast_loss_cannot_ride_in_other_ordinary_income():

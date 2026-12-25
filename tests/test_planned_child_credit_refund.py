@@ -4,15 +4,19 @@ Schedule 8812, with synthetic law: 2,200 a child, of which 1,700 can be
 refunded, 15% of earned income over 2,500. The one bracket is 10%.
 """
 import copy
+import dataclasses
+import datetime
+import json
+from pathlib import Path
 
 import pytest
 
-from agents.lib import roth_ladder, scenario
+from agents.lib import loss_harvest, roth_ladder, scenario
+from agents.lib.projection.exposure import projected_result
 from agents.lib.tax_computations import compute_scenario
 from tests.test_ca_one_calculator import FAMILY
 from tests.test_projected_baseline import DAY
-from tests.test_projected_california import _law
-from tests.test_year_end_business import _start
+from tests.test_projected_california import LAST, _law, _report
 
 LAW = {"brackets": [{"min": 0, "max": None, "rate": 0.10}], "deduction": 30000, "num_ctc_children": 3,
        "ctc_per_child": 2200, "ctc_phase_out_start": 400000, "ctc_refundable_limit": 1700}
@@ -84,7 +88,7 @@ def _family(profile=CHILDREN, limit=1700):
     law = copy.deepcopy(_law())
     law["federal"]["child_tax_credit"] = {"amount_per_child": 2200, "refundable_limit": limit,
                                           "phase_out_start": {"mfj": 400000, "single": 200000}}
-    return _start(profit=0, law=law, wages=60000), profile, law
+    return projected_result(_report(law, wages=60000, profile=profile), profile, LAST), profile, law
 
 
 def test_the_year_end_page_charges_a_conversion_for_the_lost_refund():
@@ -107,7 +111,94 @@ def test_the_roth_ladder_charges_it_too():
     assert ladder.rungs[-1].cumulative_cost == 1000
 
 
+def test_a_partners_pay_is_earned_income():
+    # 60,000 of guaranteed payments: SE tax 8,477.73, half 4,238.87. Income tax
+    # 10% x (60,000 - 4,238.87 - 30,000) = 2,576.11, unused credit 4,023.89.
+    partner = {"net": 60000, "ss_wages": 0, "exempt": False}
+    out = _price(other_income=60000, held={"wages": 0, "se_net": 0, "se_half": 4238.87, "se_owners": [partner]})
+    assert out["ctc_refund"] == pytest.approx(4023.89, abs=0.02)
+
+
+def test_the_credits_of_schedule_3_come_first():
+    # Tax 3,000 less 1,200 of dependent care credit leaves 1,800 for the child
+    # credit, so 4,800 is unused. Line 22 is 0 with or without them.
+    held = {"wages": 60000, "schedule_3_credits": 1200}
+    assert _price(wages=60000, held=held)["ctc_refund"] == 4800
+    # Tax 7,000 less 1,200 and 5,800 of the child credit.
+    out = _price(wages=100000, held={**held, "wages": 100000})
+    assert (out["ctc_refund"], out["total_federal_tax"]) == (800, -800)
+
+
+def test_an_older_dependent_uses_up_some_of_the_tax():
+    # One child and one 17-year-old: 2,200 + 500 less a tax of 800 leaves
+    # 1,900, and one child can get back 1,700.
+    law = {**LAW, "num_ctc_children": 1, "num_other_dependents": 1}
+    before, after = _price(law=law, wages=38000), _price({"wages": -1000}, law=law, wages=38000)
+    assert before["ctc_refund"] == after["ctc_refund"] == 1700
+    # 500 for a parent alone, and nothing comes back.
+    out = _price(law={**LAW, "num_ctc_children": 0, "num_other_dependents": 1}, wages=60000)
+    assert (out["ctc_refund"], out["total_federal_tax"]) == (0, 2500)
+
+
+def test_the_planner_reads_both_from_the_return():
+    start, profile, law = _family({**CHILDREN, "dependents": [
+        *CHILDREN["dependents"], {"name": "Older", "ctc_eligible": False}, {"name": "Not answered"}]})
+    start["form_1040"]["line_20_schedule3_line8"] = 900
+    assert scenario.extract_baseline_inputs(start)["held"]["schedule_3_credits"] == 900
+    assert scenario._rate_kwargs(profile, law, "MFJ", start)["num_other_dependents"] == 1
+
+
+def test_each_total_is_line_24_less_the_refund():
+    start, profile, law = _family()
+    report = scenario.build_report(start, profile, law, 2026, "s", CONVERT["changes"], None, DAY)
+    refunds = report.base_outcome.ctc_refund, report.scenario_outcome.ctc_refund
+    # The credit is more than the tax on both sides, so line 24 is 0.
+    assert start["form_1040"]["line_24_total_tax"] == 0
+    assert (report.diff.baseline_anchored_total_tax, report.diff.anchored_scenario_total_tax) == (-refunds[0], -refunds[1])
+    ladder = roth_ladder.build_ladder(start, profile, law, 2026, max_amount=5000, step=5000, name="r", today=DAY)
+    assert [rung.total_tax for rung in ladder.rungs] == [-refunds[0], -refunds[1]]
+    for text in (scenario.render_markdown(report), roth_ladder.render_markdown(ladder)):
+        assert "Every federal total here is line 24 less that refund" in text
+        assert "Schedule 3-A" in text
+
+
+def test_only_a_plan_with_a_refund_talks_about_it():
+    assert scenario.child_refund_caveat(2026, 0.0, 0.0) == []
+    assert "Schedule 3-A" not in scenario.child_refund_caveat(2025, 100.0, 0.0)[0]
+
+
+@pytest.mark.parametrize("change", ["limit", "form 2555"])
+def test_a_stack_keeps_one_refund_limit(change):
+    start, profile, law = _family()
+    saved = scenario._report_to_dict(scenario.build_report(start, profile, law, 2026, "s", CONVERT["changes"], None, DAY))
+    if change == "limit":
+        law["federal"]["child_tax_credit"]["refundable_limit"] = 1800
+    else:
+        profile = {**profile, "flags": {**profile["flags"], "claims_foreign_earned_income_exclusion": True}}
+    with pytest.raises(scenario.ScenarioError, match="child credit"):
+        scenario.build_report(start, profile, law, 2026, "t", CONVERT["changes"], saved, DAY)
+
+
 def test_a_page_without_the_limit_says_what_to_fetch():
     start, profile, law = _family(limit=None)
     with pytest.raises((scenario.ScenarioError, ValueError), match="refundable_limit"):
         scenario.build_report(start, profile, law, 2026, "s", CONVERT["changes"], None, DAY)
+
+
+def test_a_harvest_that_raises_the_refund_saves_it():
+    start, profile, law = _family()
+    holdings = json.loads((Path(__file__).parent / "fixtures" / "harvest" / "holdings.json").read_text())
+    report = loss_harvest.build_harvest(start, profile, law, holdings, 2026, name="h", today=datetime.date(2026, 12, 15))
+    before, after = report.ctc_refunds
+    # The losses take 3,000 off income at 20%, and line 24 is 0 on both sides.
+    assert report.fed_savings == round(after - before, 2) == 600
+    assert (report.baseline_fed_tax, report.harvested_fed_tax) == (-before, -after)
+    text = loss_harvest.render_markdown(report)
+    assert "Every federal total here is line 24 less that refund" in text and "line 24 ($0)" in text
+
+
+def test_a_projection_hands_over_its_foreign_tax_credit():
+    law = _family()[2]
+    report = _report(law, wages=60000, profile=CHILDREN)
+    report = dataclasses.replace(report, federal=dataclasses.replace(report.federal, foreign_tax_credit=250.0))
+    assert projected_result(report, CHILDREN, LAST)["form_1040"]["line_20_schedule3_line8"] == 250

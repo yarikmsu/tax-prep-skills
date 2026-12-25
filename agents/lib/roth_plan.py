@@ -356,7 +356,7 @@ def resolve_law(ref: dict, target: int, laws: dict[int, dict]) -> tuple[dict, st
     return law, label
 
 
-def _year_inputs(row: dict, law: dict, half_se: "float | None" = None) -> tuple[dict, dict, dict]:
+def _year_inputs(row: dict, law: dict, flags: "dict | None", half_se: "float | None" = None) -> tuple[dict, dict, dict]:
     """Construct the existing keystone's regular SS evidence from annual facts.
 
     `half_se` is the filing year's own deductible half of SE tax."""
@@ -367,7 +367,7 @@ def _year_inputs(row: dict, law: dict, half_se: "float | None" = None) -> tuple[
     # _rate_kwargs's return contract rejects a zero placeholder. A forecast's
     # explicit zero is legitimate; use a positive carrier then replace it.
     carrier = {"form_1040": {"line_12_standard_deduction": deduction or 1}}
-    profile = {"filing_status": status, "dependents": [{"ctc_eligible": True}] * row["ctc_children"]}
+    profile = {"filing_status": status, "dependents": [{"ctc_eligible": True}] * row["ctc_children"], "flags": flags}
     kwargs = _rate_kwargs(profile, law, status, carrier)
     kwargs["deduction"] = deduction
     previous = 0.0
@@ -445,7 +445,7 @@ def _anchor_checks(row: dict, result: dict, profile: dict, law: dict) -> tuple[d
     if abs((form.get("line_10_adjustments", 0) or 0) - half_se - row["adjustments"]) > 0.01:
         raise PlanError("Filing-year `adjustments` must be the return's Form 1040 line 10 less the deductible half of "
                         "self-employment tax")
-    forecast, kwargs, _ = _year_inputs(row, law, half_se)
+    forecast, kwargs, _ = _year_inputs(row, law, profile.get("flags"), half_se)
     taxable_ss = form.get("line_6b_taxable_ss", 0) or 0
     aggregate = (inputs["taxable_interest"] + inputs["ordinary_dividends"] - inputs["qualified_dividends"]
                  + inputs["ira_distribution"] + inputs["other_income"] - taxable_ss)
@@ -627,7 +627,7 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
         if anchored:
             inputs, kwargs = _anchor_checks(row, result, profile, law)
         else:
-            inputs, kwargs, _ = _year_inputs(row, law)
+            inputs, kwargs, _ = _year_inputs(row, law, profile.get("flags"))
             # The business as filed: a plan year has no field for its wages.
             inputs["held"]["qbi_trade"] = qbi_trade(result)
         threshold, niit_rate = _niit_params(law, status)
@@ -768,7 +768,8 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
         if threshold is None and row["net_investment_income"]:
             notes.append("NIIT not modeled; federal forecast excludes this cost")
         if row["ctc_children"]:
-            notes.append("The federal tax counts the refund of an unused child credit (Schedule 8812), so it can be below zero")
+            notes.append("The federal tax is after the refund of an unused child credit (Schedule 8812), so it can be below zero"
+                         + (". From 2026 the new Schedule 3-A can lower this refund, and nothing here works it" if year >= 2026 else ""))
         if selected["outcome"]["qbi_limit"] == "assumed":
             notes.append(QBI_WAGES_NOTE)
         elif selected["outcome"]["qbi_limit"]:
