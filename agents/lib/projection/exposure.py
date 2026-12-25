@@ -493,17 +493,22 @@ def _business_sections(proj, fed, year: int, profit: float) -> dict:
 
 def _recorded_losses(prior_year: dict) -> "tuple[dict, float]":
     """Last year's unused capital losses on the profile, by term, and an older file's single total."""
-    by_term = {term: abs(_number(prior_year.get(f"capital_loss_carryforward_{term}_term") or 0,
-                                 "profile prior capital loss", signed=True)) for term in ("short", "long")}
-    return by_term, abs(_number(prior_year.get("capital_loss_carryforward") or 0, "profile prior capital loss", signed=True))
+    def recorded(key: str) -> float:
+        return abs(_number(prior_year.get(key) or 0, f"profile prior_year.{key}", signed=True))
+    return ({term: recorded(f"capital_loss_carryforward_{term}_term") for term in ("short", "long")},
+            recorded("capital_loss_carryforward"))
 
 
 def unused_loss_note(overrides: dict, prior_year: dict) -> "str | None":
     """The unused loss that the profile records and an unanswered question leaves out."""
     by_term, old_total = _recorded_losses(prior_year)
     open_terms = [term for term in by_term if overrides.get(f"last_year_capital_loss_{term}") is None]
-    left_out = sum(by_term[term] for term in open_terms) if any(by_term.values()) else old_total if open_terms else 0
-    if not left_out:
+    if any(by_term.values()):
+        left_out = sum(by_term[term] for term in open_terms)
+    else:
+        entered = sum(_number(overrides.get(f"last_year_capital_loss_{term}") or 0, "last year's loss") for term in by_term)
+        left_out = old_total - entered if open_terms else 0
+    if left_out <= 0:
         return None
     return (f"The profile records ${left_out:,.0f} of unused capital losses from last year that this projection does not count, "
             "so the tax can be too high. Check last year's return, then answer `forecast_overrides.last_year_capital_loss_short` "
