@@ -336,7 +336,8 @@ no extractor reads. Its extensions are the tie-out's, held equal by test.
   line 2. A return that the zero-change recompute does not reproduce is refused by every
   planner (`require_the_return`), a plan over the §199A income limit prices Form 8995-A for one
   business, or counts no wages and says so when they are not recorded (a plan that
-  starts over the limit is refused instead), and `tests/test_households.py` checks five complete
+  starts over the limit is refused instead; a K-1's deduction shrinks by the most it
+  can, `_held_qbi_loss`), and `tests/test_households.py` checks five complete
   returns and their year-end moves against an independent calculator. Writes derived `scenarios/<name>.json` siblings (stackable via `--base`); never
   mutates `result.json`/`taxpayer_profile.json`. Federal only (v1).
 - **`/tax-roth-convert`** — Roth conversion ladder: after `/tax-compute`, sweeps conversion

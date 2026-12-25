@@ -180,7 +180,7 @@ missing fetched law without the user's explicit plan selection.
   the one business in `qbi_inputs.trades`, the ladder counts no wages, so the cost can
   read too high, and says so. A year that starts over the limit stops without them.
   Ask the user for them. A forecast year of a multi-year plan uses the wages of the
-  business on the filed return.
+  business on the filed return. A K-1's deduction shrinks by the most it can.
 - When line 10 holds adjustments beyond half the SE tax, a banner says
   they are held fixed. One that phases out as income rises (an IRA deduction,
   student-loan interest) makes the federal cost, MAGI and the Medicare cost

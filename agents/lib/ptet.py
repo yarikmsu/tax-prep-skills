@@ -530,10 +530,13 @@ def _est_marginal_fed(baseline_inputs: dict, rate_kwargs: dict) -> float:
     An income probe also moves AGI-gated credits and misprices a SALT dollar.
     The existing keystone deduction parameter is the deduction-only knob (X7).
     Bound the probe by the deduction so it never prices a negative line 12.
+    A K-1's QBI deduction stays at the return's amount: the election lowers
+    income, and a plan holds that deduction there.
     """
     probe = min(_MARGINAL_PROBE, rate_kwargs["deduction"])
     if probe <= 0:
         return 0.0
+    baseline_inputs = {**baseline_inputs, "held": {**(baseline_inputs.get("held") or {}), "qbi_component_limited": 0.0}}
     base = compute_scenario(baseline_inputs, {}, **rate_kwargs)["total_federal_tax"]
     bumped = compute_scenario(
         baseline_inputs, {}, **{**rate_kwargs, "deduction": rate_kwargs["deduction"] - probe}

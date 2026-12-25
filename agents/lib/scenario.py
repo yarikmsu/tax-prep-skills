@@ -490,17 +490,26 @@ def extract_baseline_inputs(result: dict) -> dict:
     return inputs
 
 
-def _recorded_qbi_component(result: dict) -> float:
+def _recorded_qbi_component(result: dict) -> dict:
     """The QBI deduction as the return worked it, for one a plan cannot rework."""
-    parts = [_num(_get(result, f"form_8995_qbi.{line}", default=0), f"Form 8995 {line}")
-             for line in ("line_5_qbi_component", "line_9_reit_component")]
-    return max(0.0, sum(parts), _num(_get(result, "form_1040.line_13a_qbi_deduction", default=0), "line 13a"))
+    business, reit, on_8995_a = (
+        _num(_get(result, f"form_8995_qbi.{line}", default=0), f"Form 8995 {line}")
+        for line in ("line_5_qbi_component", "line_9_reit_component", "line_31_reit_component"))
+    line_13a, line_15 = (_num(_get(result, f"form_1040.{line}", default=0), line)
+                         for line in ("line_13a_qbi_deduction", "line_15_taxable_income"))
+    total = max(0.0, business + reit, line_13a)
+    loss = max(abs(_num(_get(result, f"form_8995_qbi.{line}", default=0), f"Form 8995 {line}"))
+               for line in ("line_3_prior_loss", "schedule_c_prior_loss"))
+    return {"qbi_component": total, "qbi_component_income": line_15 + line_13a, "qbi_component_prior_loss": loss,
+            # The income limit leaves the REIT part alone.
+            "qbi_component_limited": max(0.0, total - max(0.0, reit, on_8995_a))}
 
 
 QBI_WAGES_NOTE = (
     "Taxable income goes over the limit where the deduction for a business depends on the wages and property of that "
     "business, and the return does not record them. This plan counts none, so the cost of more income can read too "
-    "high. For one business, record `w2_wages`, `ubia` and `is_sstb` in `qbi_inputs.trades`.")
+    "high. For one business of your own, record `w2_wages`, `ubia` and `is_sstb` in `qbi_inputs.trades`. For a K-1, "
+    "price the change with /tax-compute on a copy of the return.")
 
 
 def _worked_trades(result: dict) -> "list[dict]":
@@ -569,7 +578,7 @@ def _held_from_return(result: dict, inputs: dict) -> dict:
     if not isinstance(sheet, dict) or not isinstance(rows, dict) or not rows:
         if inputs["self_employment_net"] <= 0:
             held["other_adjustments"] = line_10
-            held["qbi_component"] = _recorded_qbi_component(result)
+            held.update(_recorded_qbi_component(result))
         return held
     trades = _get(result, "schedule_c.activities", default=None)
     in_business = {row.get("person") for row in trades if isinstance(row, dict)} if isinstance(trades, list) else set()
@@ -588,7 +597,7 @@ def _held_from_return(result: dict, inputs: dict) -> dict:
     held.update(recorded)
     if not recorded and inputs["self_employment_net"] <= 0:
         # What is on line 13a is not from this business.
-        held["qbi_component"] = _recorded_qbi_component(result)
+        held.update(_recorded_qbi_component(result))
     return held
 
 
@@ -609,7 +618,8 @@ def require_a_known_start(outcome: dict) -> None:
             "Before any change, taxable income is already over the limit where the deduction for a business depends on "
             "the wages and property of that business. A plan prices one business there: record its `w2_wages`, `ubia` "
             "and `is_sstb` in `qbi_inputs.trades` and run /tax-compute. It does not price several businesses, a "
-            "separately worked Form 8995-A or a business that does not qualify.")
+            "separately worked Form 8995-A or a business that does not qualify. With a K-1, price the whole change in "
+            "one scenario from result.json.")
 
 
 def require_the_return(result: dict, base_out: dict) -> None:
