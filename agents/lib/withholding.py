@@ -534,7 +534,7 @@ def _ca_requirement(spec, result, tax, agi, payments, prior, inputs,
     harbor = compute_ca_safe_harbor(
         tax, last_year.tax, last_year.agi, agi, filing_status,
         withholding=payments.projected_withholding, estimates_paid=payments.estimates_paid,
-        prior_withholding=last_year.withholding, prior_from_profile=last_year.from_profile)
+        profile_year=last_year if last_year.from_profile else None)
     return _StateRequirement(harbor.required_annual, harbor.shortfall, tax,
                              {"safe_harbor": harbor}, harbor)
 

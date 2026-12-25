@@ -6165,8 +6165,9 @@ class TestTheCaPriorYearFloorIsProvedByTheFigureAlreadyHeld:
         notes = "\n".join(P._ca_notes(self._harbor(None)))
         assert "supply the prior" not in notes and "projection_inputs.json" not in notes
         assert all(fact in notes for fact in ("`ca_5805.prior_return`", "tax base", "CA AGI", "filed", "12 months", "confirmed"))
-        facts = {"tax_year": 2025, "tax": 8000, "agi": 120000, "withholding": 100, "filed": True, "full_year": True, "confirmed": True}
-        assert P.ca_prior_year(None, {"ca_5805": {"prior_return": facts}}, 2026, "MFJ") == (8000, 120000, 100, True)
+        facts = {"tax_year": 2025, "tax": 8000, "agi": 120000, "withholding": 100, "filed": True, "full_year": True, "confirmed": True,
+                 "filing_status": "MFJ"}
+        assert P.ca_prior_year(None, {"ca_5805": {"prior_return": facts}}, 2026, "MFJ") == (8000, 120000, 100, True, True)
 
     def test_the_bound_the_prong_rests_on_is_a_property_of_the_template(self):
         """The suppression above is only sound while `ca_total_tax` is composed

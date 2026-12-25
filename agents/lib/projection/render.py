@@ -703,6 +703,7 @@ def _ca_notes(csh: CaSafeHarbor) -> list:
                      "all-zero template scaffold is not one). Without that "
                      "archive, record last year's reviewed figures in "
                      "`taxpayer_profile.json`, `ca_5805.prior_return`: the year, the "
+                     "filing status, which must be this year's too, the "
                      "FTB 5805 tax base, CA AGI, the CA tax withheld, and that the return was "
                      "filed, for 12 months, and confirmed. The §19136(c)(2) floor is a "
                      "separate question, and one the same Form 540 still "

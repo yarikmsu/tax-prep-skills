@@ -9,7 +9,8 @@ from agents.lib import withholding as W
 from agents.lib.projection import render
 from tests.test_projection import _Prior, _declared_standard, _profile_mfj, _tax_law_2026
 
-FACTS = {"tax_year": 2025, "filed": True, "full_year": True, "tax": 1500, "agi": 90000, "withholding": 900, "confirmed": True}
+FACTS = {"tax_year": 2025, "filed": True, "full_year": True, "tax": 1500, "agi": 90000, "withholding": 900, "confirmed": True,
+         "filing_status": "MFJ"}
 ARCHIVE = _Prior({"california_540": {"ca_total_tax": 2500, "ca_agi": 200000}})
 
 
@@ -54,7 +55,7 @@ def test_a_confirmed_return_with_no_tax_asks_for_nothing(run):
 @BOTH
 @pytest.mark.parametrize("change", [
     {"confirmed": None}, {"confirmed": "true"}, {"filed": False}, {"full_year": None}, {"tax_year": 2024}, {"tax_year": None},
-    {"tax_year": True}, {"filed": False, "withholding": None}, {"tax": None}, {"tax": -1}, {"tax": True}, {"tax": float("nan")}, {"agi": None}, {"agi": float("inf")},
+    {"tax_year": True}, {"filing_status": None}, {"filing_status": "MFS"}, {"filing_status": "MFS", "withholding": 1400}, {"filed": False, "withholding": None}, {"tax": None}, {"tax": -1}, {"tax": True}, {"tax": float("nan")}, {"agi": None}, {"agi": float("inf")},
 ], ids=str)
 def test_an_open_or_wrong_fact_is_not_used(run, change):
     """Without the figure the report asks for more, never for less."""
@@ -72,6 +73,8 @@ def test_less_than_500_after_withholding_last_year_ends_the_question(run, change
     """R&TC 19136(c)(2), the same test that compute_ca_5805 makes on the return."""
     said = run(_with(FACTS | change))
     harbor = _harbor(said)
+    if {"filed", "full_year", "agi"} & set(change):
+        assert (harbor.prior_based, harbor.required_annual) == (None, 0), "no 100% test without a filed return of 12 months"
     assert (harbor.shortfall, harbor.covered, harbor.degraded, harbor.prior_from_profile) == (0, True, False, True)
     assert all(voucher.amount == 0 for voucher in (said.ca_vouchers if run is _projected else said.ca.vouchers_penalty))
 
@@ -81,21 +84,21 @@ def test_500_after_withholding_is_not_under_the_floor(run):
     assert _harbor(run(_with(FACTS | {"withholding": 1000}))).shortfall > 0
     # An unknown withholding is not guessed.
     assert _harbor(run(_with(FACTS | {"withholding": None}))).shortfall > 0
-    alone = P.ca_prior_year(None, _with(FACTS | {"withholding": 1200, "filed": False}), 2026, "MFS")
+    alone = P.ca_prior_year(None, _with(FACTS | {"withholding": 1200, "filed": False, "filing_status": "MFS"}), 2026, "MFS")
     assert alone.tax is None, "300 is over the 250 of a married person who files alone"
-    assert P.ca_prior_year(None, _with(FACTS | {"withholding": 1251, "filed": False}), 2026, "MFS").tax == 1500
+    assert P.ca_prior_year(None, _with(FACTS | {"withholding": 1251, "filed": False, "filing_status": "MFS"}), 2026, "MFS").tax == 1500
 
 
 def test_a_married_person_who_files_alone_has_a_lower_floor():
     def shortfall(withheld):
         return P.compute_ca_safe_harbor(9000, 1500, 90000, 100000, "MFS", withholding=0, estimates_paid=0,
-                                        prior_withholding=withheld, prior_from_profile=True).shortfall
+                                        profile_year=P.CaPriorYear(1500, 90000, withheld, True)).shortfall
     assert (shortfall(1250), shortfall(1250.01)) == (1650, 0), "110% above 75,000, until 250 is left"
 
 
 def test_the_floor_holds_at_a_high_income_too():
     harbor = P.compute_ca_safe_harbor(90000, 1500, 90000, 2_000_000, "MFJ", withholding=0, estimates_paid=0,
-                                      prior_withholding=1400, prior_from_profile=True)
+                                      profile_year=P.CaPriorYear(1500, 90000, 1400, True))
     notes = "\n".join(render._ca_notes(harbor))
     assert harbor.shortfall == 0 and render._CA_PRIOR_PROFILE_FLOOR_NOTE in notes
     assert "Form 540 total tax is under" not in notes, "the total was 1,500: only the withholding brings it under"
@@ -104,6 +107,7 @@ def test_the_floor_holds_at_a_high_income_too():
 @BOTH
 @pytest.mark.parametrize("block", [None, [], "x", {}, {"prior_return": None}, {"prior_return": [1]}], ids=str)
 def test_a_profile_without_the_facts_still_gives_a_report(run, block):
+    assert P.ca_prior_year(None, [block], 2026, "MFJ").tax is None, "a profile that is no object"
     assert _harbor(run(_profile_mfj() | {"ca_5805": block})).degraded
 
 

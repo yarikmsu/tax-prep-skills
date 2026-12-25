@@ -56,7 +56,7 @@ Returns with neither section get the federal report plus a caveat naming both.
   dividends or a net long-term gain: the engine REFUSES to price that income at ordinary
   rates and names `/tax-setup` as the fix. A wages-only return runs without them.
 - Optional: `archive/{year-1}/` — supplies CA prior-return data; without it they come from
-  the profile's `ca_5805.prior_return`, once every fact there is confirmed. It does NOT supply
+  the profile's `ca_5805.prior_return`, once every fact there is confirmed and the filing status is the same. It does NOT supply
   the federal prior-year AGI: that is paired explicitly via `prior_year_form_2210_agi`,
   from the same return the tax base was composed from.
   The federal 100%/110%-of-prior prong additionally requires

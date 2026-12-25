@@ -33,7 +33,7 @@ normally reports the projected MAGI and "IRMAA not modeled", not a dollar figure
   rates and names `/tax-setup` as the fix. A wages-only return runs without them.
 - Optional: `archive/{year-1}/` (from `/tax-archive`) — supplies recurring-income
   defaults and CA prior-return data; without it the CA data come from the profile's
-  `ca_5805.prior_return`, once every fact there is confirmed. It does NOT supply the federal prior-year AGI:
+  `ca_5805.prior_return`, once every fact there is confirmed and the filing status is the same. It does NOT supply the federal prior-year AGI:
   that is paired explicitly via `prior_year_form_2210_agi`, from the same return the
   tax base was composed from. The federal 100%/110%-of-prior prong additionally requires
   `projection_inputs.json.prior_year_form_2210_tax_base`, completed under the covered

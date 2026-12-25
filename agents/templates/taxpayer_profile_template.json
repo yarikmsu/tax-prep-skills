@@ -60,7 +60,7 @@
     "balance_payments_confirmed": null,
     "early_return": null,
     "prior_return": {
-      "tax_year": null, "filed": null, "full_year": null,
+      "tax_year": null, "filing_status": null, "filed": null, "full_year": null,
       "tax": null, "agi": null, "withholding": null, "confirmed": null
     },
     "manual_form": null,
