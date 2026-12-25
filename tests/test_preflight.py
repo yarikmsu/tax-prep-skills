@@ -2760,6 +2760,23 @@ class TestEngineCheck:
                      "agents.lib.crypto_importer"):
             assert leaf in checked
 
+    @staticmethod
+    def _use_hollow(tmp_path, monkeypatch):
+        """Make `tmp_path/hollow` the engine, whichever test ran before.
+
+        Every fixture here builds a package called `hollow` in a tmp_path of
+        its own, and the FIRST one to be imported wins: `sys.modules["hollow"]`
+        keeps a `__path__` into the previous test's directory, so the second
+        fixture's submodule is simply not found. A test that matches a message of
+        the FILE checks, which read the patched `_HERE`, still passes then, while
+        the import it is supposed to get past never reached its fixture at all."""
+        for cached in [m for m in sys.modules
+                       if m == "hollow" or m.startswith("hollow.")]:
+            monkeypatch.delitem(sys.modules, cached, raising=False)
+        importlib.invalidate_caches()
+        monkeypatch.syspath_prepend(str(tmp_path))
+        monkeypatch.setattr(P, "_HERE", tmp_path / "hollow")
+
     def test_a_present_but_empty_module_blocks(self, tmp_path, monkeypatch):
         """PRESENT and IMPORTABLE is not USABLE.
 
@@ -2777,8 +2794,7 @@ class TestEngineCheck:
         pkg.mkdir()
         _complete_package(pkg)
         (pkg / "tie_out.py").write_text("")            # imports, exposes nothing
-        monkeypatch.syspath_prepend(str(tmp_path))
-        monkeypatch.setattr(P, "_HERE", pkg)
+        self._use_hollow(tmp_path, monkeypatch)
         report = P.check(modules=(("hollow.tie_out", "the tie-out gate",
                                    "load_ledger"),))
         assert report.blocking, "an empty engine module was certified usable"
@@ -2795,19 +2811,7 @@ class TestEngineCheck:
             "def compute_bracket_tax(income, brackets):\n"
             "    return 0.0, []\n")
         (inner / "__main__.py").write_text(main_source)
-        # Every fixture here builds a package called `hollow` in a tmp_path of
-        # its own, and the FIRST one to be imported wins: `sys.modules["hollow"]`
-        # keeps a `__path__` into the previous test's directory, so the second
-        # fixture's submodule is simply not found. Left uncleared, the assertion
-        # would still pass — the message it matches is produced by the FILE
-        # checks, which read the freshly patched `_HERE` — while the import it
-        # is supposed to get past never reached this fixture at all.
-        for cached in [m for m in sys.modules
-                       if m == "hollow" or m.startswith("hollow.")]:
-            monkeypatch.delitem(sys.modules, cached, raising=False)
-        importlib.invalidate_caches()
-        monkeypatch.syspath_prepend(str(tmp_path))
-        monkeypatch.setattr(P, "_HERE", pkg)
+        self._use_hollow(tmp_path, monkeypatch)
         return P.check(modules=(("hollow.tax_computations", "the tax math",
                                  "compute_bracket_tax"),))
 
@@ -2851,12 +2855,7 @@ if _ROOT not in sys.path:
         (inner / "__init__.py").write_text(
             "def compute_bracket_tax(income, brackets):\n"
             "    return 0.0, []\n")
-        for cached in [m for m in sys.modules
-                       if m == "hollow" or m.startswith("hollow.")]:
-            monkeypatch.delitem(sys.modules, cached, raising=False)
-        importlib.invalidate_caches()
-        monkeypatch.syspath_prepend(str(tmp_path))
-        monkeypatch.setattr(P, "_HERE", pkg)
+        self._use_hollow(tmp_path, monkeypatch)
         report = P.check(modules=(("hollow.tax_computations", "the tax math",
                                    "compute_bracket_tax"),))
         assert report.blocking, "a package with no entry point was certified"
