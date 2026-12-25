@@ -144,7 +144,7 @@ differences separate the legs, not two.
 | lock | holds | installed by |
 |---|---|---|
 | `requirements.txt` | the four runtime dependencies | every job that runs the engine |
-| `requirements-test.txt` | pytest, coverage | the test jobs |
+| `requirements-test.txt` | pytest, pytest-xdist, coverage | the test jobs |
 | `requirements-dev.txt` | ruff, mypy, pip-audit | lint and audit |
 
 The test lock exists because a single dev lock could not be installed beside the
@@ -243,6 +243,14 @@ whole of `test_preflight` — so `preflight.py`, every `_main` and every CLI arm
 read as unexercised when they are among the most exercised code in the tree. A
 reader who does not know that draws exactly the wrong conclusion from the lowest
 rows. There is no `fail_under`: a threshold picked today becomes the target.
+
+A pull request makes no coverage report, only a short run that shows coverage still
+works. Its two test legs split the suite over four
+processes (`-n 4 --dist worksteal`), which coverage's one-process report cannot
+measure. The report comes from the runs on `main`, the weekly one and a run
+started by hand. The same flags work locally; a test must therefore not depend on
+another test, on the clock in its name, or on being the only one that writes to a
+shared folder, and a time limit must count the work and not the wait.
 
 ## What running on Windows found
 

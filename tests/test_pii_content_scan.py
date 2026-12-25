@@ -1663,38 +1663,23 @@ def test_no_unredacted_patch_survives_the_scan(tmp_path):
     system temp directory. One work directory, removed by one trap, is what
     makes "no file outlives the run" checkable.
 
-    The temp parent is discovered by running `mktemp -d` the way the scanner
-    does, NOT by setting TMPDIR: BSD `mktemp` (macOS) ignores TMPDIR and uses a
-    per-user confstr path, so a TMPDIR-based version of this test passed
-    vacuously on the platform it was written on and would only ever have run on
-    Linux. Detection keys on the SSN itself, which no unrelated process's
-    scratch file can contain.
+    A `mktemp` in front of the real one writes down each path it hands out, so
+    the test looks at this scan's own files: the system folder is shared with
+    the scans that other tests run at the same time.
     """
-    probe = subprocess.run(["mktemp", "-d"], capture_output=True, text=True,
-                           check=True).stdout.strip()
-    parent = Path(probe)
-    shutil.rmtree(parent, ignore_errors=True)
-    parent = parent.parent
-
-    def _entries():
-        return set(parent.glob("tmp.*"))
-
+    tools, log = tmp_path / "tools", tmp_path / "handed-out"
+    tools.mkdir()
+    (tools / "mktemp").write_text(f'#!/bin/sh\nmade=$({shutil.which("mktemp")} "$@") || exit\n'
+                                  f'echo "$made" >> "{log}"\necho "$made"\n', encoding="utf-8")
+    (tools / "mktemp").chmod(0o755)
     repo = _make_repo(tmp_path)
     _stage(repo, "notes.md", f"ssn {FAKE_SSN}\n")
-    before = _entries()
-    r = _run(repo)
+    r = subprocess.run(["bash", "scripts/pre-commit-pii-scan.sh"], cwd=repo, capture_output=True, text=True,
+                       env=os.environ | {"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"})
     assert r.returncode == 1
-
-    leaked = []
-    for entry in _entries() - before:
-        try:
-            files = [entry] if entry.is_file() else list(entry.rglob("*"))
-            for f in files:
-                if f.is_file() and FAKE_SSN in f.read_text(errors="ignore"):
-                    leaked.append(str(f))
-        except OSError:
-            continue
-    assert not leaked, f"unredacted value survived in temporary files: {leaked}"
+    made = log.read_text(encoding="utf-8").split()
+    assert made, "the scan no longer asks mktemp for its folder: this test sees nothing"
+    assert not [path for path in made if Path(path).exists()], "unredacted value survived in a temporary folder"
 
 
 # A sha256 is 64 hex characters, and one containing a maximal run of EXACTLY
@@ -3332,8 +3317,12 @@ def test_long_added_lines_finish_and_still_scan_the_tail(tmp_path, secret, fill)
     repo = _make_repo(tmp_path)
     tail = ' ' + FAKE_SSN if secret else ' ordinary work'
     _stage(repo, 'notes.md', fill * 100_000 + tail + '\n')
+    before = os.times()
     result = subprocess.run(['bash', 'scripts/pre-commit-pii-scan.sh'], cwd=repo,
-                            capture_output=True, text=True, timeout=8)
+                            capture_output=True, text=True, timeout=60)
+    after = os.times()
+    # The scan's own work, not the clock: the suite runs in several processes.
+    assert after.children_user + after.children_system - before.children_user - before.children_system < 8
     assert result.returncode == int(secret)
     assert FAKE_SSN not in result.stdout + result.stderr
 

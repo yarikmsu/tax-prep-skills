@@ -1613,7 +1613,7 @@ class TestThirdFinalRoundFindings:
                                                  "effort": "e"}, tmp_path)
         assert not (tmp_path / ap.UNMEASURED).exists()  # nothing was spent
 
-    @pytest.mark.parametrize("reset", [0, NOW - 1])
+    @pytest.mark.parametrize("reset", [0, NOW - 1], ids=["zero", "a second before"])
     def test_a_reset_before_the_reading_is_malformed(self, tmp_path, reset):
         snap = tmp_path / "status.json"
         snap.write_text(json.dumps({"rate_limits": {
