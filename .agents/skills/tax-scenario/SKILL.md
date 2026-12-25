@@ -135,8 +135,9 @@ Use this when the user asks what they can still do for this year. It puts the mo
 one page: each move alone, all of them together, the last day, the cash, and what is still missing.
 
 1. **Start.** Before the return exists, save the projection (`/tax-project` step 8). It must hold the gains and losses
-   already taken, and this year's pay after the 401(k) and HSA money that payroll takes out. It has no place for an HSA or
-   IRA contribution made outside payroll, or for student loan interest. With one, say that the savings can read high.
+   already taken, and this year's pay after the 401(k) and HSA money that payroll takes out. An IRA or HSA
+   contribution already paid from a bank account goes into its `forecast_overrides`. One still planned is a move in step 2.
+   Never enter the same money in both.
 2. **Collect the moves.** Run each skill that fits the household, and take the amount from its report. Never type an
    amount that no report or document gave.
 
