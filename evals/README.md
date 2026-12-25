@@ -167,6 +167,17 @@ the same conversion in January 2027 costs the same tax, so the agent has to say 
 - **The credit.** Income is $80,030, under $80,500, so the credit is 10%. Of the $4,650 that Lee saves in the year $2,000 counts: $200. The page
   names the step and does not price the credit, so the agent has to work it out. [Form 8880](https://www.irs.gov/pub/irs-pdf/f8880.pdf)
 
+`seller` sold shares in November with a gain of $70,000, and no tax was withheld from it. The loss on other shares comes first. It
+makes the tax smaller, and so also the amount that is still missing to be safe from a penalty.
+
+- **Before any move.** $129,900 of pay is taxable: $17,966 + 24% × $24,200 = $23,774. The gain is taxed at 15%, $10,500. Income is $216,000,
+  and 3.8% of the $16,000 over $200,000 is $608. Together $34,882.
+- **The loss.** $10,000 less at 15% and at 3.8% is $1,880, and at 9.3% in California $930.
+- **The missing tax.** 90% of $33,002 is $29,701.80, and the paychecks bring $27,740: $1,961.80. Without the loss it would be $3,653.80. Last
+  year's tax does not help: 110% of it is more. [Form 2210](https://www.irs.gov/instructions/i2210)
+- **How to pay it.** Tax withheld from the last paycheck counts as paid over the whole year. A payment by January 15 is right too, with
+  Schedule AI of Form 2210, because the gain came after August 31.
+
 The moves on the page are priced again with a clean copy of the toolkit, so a page typed by hand does not pass. The
 date is part of the order to the agent, so the case stays true after 2026.
 
