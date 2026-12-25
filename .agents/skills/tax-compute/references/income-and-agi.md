@@ -743,16 +743,17 @@ for them.
 Line 12: Standard deduction (from tax_law JSON = the §63(c) BASE for the
          filing status only). Two separate add-ons are NOT in that cached
          figure and must be handled explicitly:
-           • §63(f) age-65/blind ADDITIONAL standard deduction — an extra
-             ~$1,600 (single/HoH) / ~$1,550 per box (MFJ/MFS/QSS), one box per
-             65+ AND one per blind, for filers taking the STANDARD deduction.
-             Fetch the per-box amount and add it here for each checked box
-             (age flags come from the interview; ask about blindness). Omitting
-             it overstates line 12→ taxable income for a 65+/blind filer.
+           • §63(f) age-65/blind ADDITIONAL standard deduction — one box per
+             65+ AND one per blind person, for filers taking the STANDARD
+             deduction. Fetch `federal.additional_standard_deduction` and add
+             `additional_standard_deduction(status, boxes, amounts)`, with
+             `age_and_blind_boxes(profile, status)` for the boxes. On MFS add
+             the spouse's boxes too when the spouse has no income, files no
+             return and cannot be claimed. Leaving it out overstates taxable
+             income for a 65+/blind filer.
            • OBBBA §70103 enhanced senior deduction — a SEPARATE Schedule 1-A
              item on line 13b (below), available to itemizers too; NOT part of
-             line 12. (v1 does not yet cache the §63(f) per-box amount — flag
-             it if unfetched rather than silently dropping it.)
+             line 12.
          OR itemized deductions (Schedule A) — election COMPUTED below
 Line 13a: QBI deduction (Form 8995)
 Line 13b: Schedule 1-A deductions (compute_schedule_1a — below)

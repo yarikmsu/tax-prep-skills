@@ -768,8 +768,6 @@ def render_markdown(r: ProjectionReport) -> str:
         lines.append("- **Note:** the paystub's federal withholding is $0 — verify YTD withholding was entered.")
     lines.append(
         "- **Second-order effects (use /tax-compute for the exact figures):** "
-        "the standard deduction is the base amount — no §63(f) age-65/blind "
-        "add-on (slightly overstates the safe-harbor target near a threshold). "
         "Self-employed §224 tips are removed from the QBI base ONLY when you "
         "supply `forecast_overrides.schedule_1a_se_tips`; if a Schedule 1-A "
         "override includes SE tips but that split is omitted, those dollars "

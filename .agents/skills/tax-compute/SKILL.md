@@ -284,7 +284,8 @@ reviewed Schedule A worksheet. For a dependent's limit or the age or blindness
 addition, use `--deduction-method standard_worksheet` and attach the reviewed
 worksheet. The profile must record the fact (`age_65_plus_*`, or
 `ca_exemptions.*_blind` / `*_can_be_claimed`): without one the basic amount
-applies, and `standard` is refused when one is recorded. Line 12 is never zero
+applies, and `standard` is refused when one is recorded. For age and blindness
+the gate checks the exact amount against `federal.additional_standard_deduction`. Line 12 is never zero
 on either route.
 
 Record these outcomes when the corresponding worksheets apply:

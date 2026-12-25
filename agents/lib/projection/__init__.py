@@ -67,6 +67,8 @@ from agents.lib.tax_computations import (  # noqa: E402
     _return_due_date,
     _coerce_numeric,
     prior_year_prong,
+    additional_standard_deduction,
+    age_and_blind_boxes,
     compute_bracket_tax,
     compute_charitable_non_itemizer,
     choose_schedule_a_deduction,
@@ -515,6 +517,31 @@ def _with_child_refund(federal: FederalProjection, children: int, others: int, p
     refund = child_credit_refund(children, others, per_child, federal.agi, phase_out_start, limit,
                                  tax_left=_tax_for_child_credit(federal), earned=earned)
     return replace(federal, ctc_refund=refund, balance=round(federal.balance - refund, 2))
+
+
+def _with_ages(profile: dict, year: "int | None") -> dict:
+    """The profile with the age-65 answers for `year`. A birth date decides, since the answer can be last year's."""
+    from agents.lib.capabilities import CapabilityError, is_65_by_year_end
+    if year is None:
+        return profile
+    joint = _canonical_status(profile.get("filing_status"), "federal projection") == "MFJ"
+    try:
+        ages = {f"age_65_plus_{who}": is_65_by_year_end(profile, who, year) for who in ("primary", "spouse")[:2 if joint else 1]}
+    except CapabilityError as e:
+        raise ProjectionError(str(e)) from None
+    return {**profile, "flags": {**(profile.get("flags") or {}), **{name: age for name, age in ages.items() if age is not None}}}
+
+
+def _senior_deduction_note(profile: dict, fs: str, overrides: dict, year: "int | None") -> "str | None":
+    """The deduction of Schedule 1-A for people of 65 or older is a separate one, and only the taxpayer's own total holds it."""
+    flags = _with_ages(profile, year).get("flags") or {}
+    older = flags.get("age_65_plus_primary") is True or (fs == "MFJ" and flags.get("age_65_plus_spouse") is True)
+    if (not older or fs == "MFS" or overrides.get("schedule_1a")
+            or not _SCH1A_EFFECTIVE_FROM <= (year or 0) <= _SCH1A_EFFECTIVE_THROUGH):
+        return None
+    return ("SENIOR DEDUCTION NOT COUNTED: a person of 65 or older can have one more deduction, on Schedule 1-A, which shrinks as income "
+            "grows. `forecast_overrides.schedule_1a` is 0, so the federal tax here can be too high. Work it out with "
+            "`compute_schedule_1a` and enter the total there.")
 
 
 def _left_out_notes(federal, overrides: dict, counted_benefits: bool = False, year: "int | None" = None) -> "list[str]":
@@ -1563,6 +1590,11 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
     std = _fetched_num(fstatus.get("standard_deduction"),
                        f"federal.filing_statuses.{full_key}.standard_deduction")
     proj_year = _cache_year(tax_law, requested_year)
+    try:
+        std += additional_standard_deduction(fs, age_and_blind_boxes(_with_ages(profile, proj_year), fs),
+                                             fed.get("additional_standard_deduction"))
+    except ValueError as e:
+        raise ProjectionError(str(e)) from None
     schedule_a = None
     if proj.schedule_a_inputs is None:
         deduction, itemized, charitable = _federal_deduction(
@@ -3040,7 +3072,8 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
             *_left_out_notes(federal, inputs.get("forecast_overrides") or {}, counted_benefits=(
                 state_schedule is not None and bool((forecast or {}).get("taxable_social_security"))),
                 year=year),
-            *filter(None, [_california_cut_note(federal, state, proj, fs, tax_law.get("state") or {}, _last_ca_law(prior_tax_law, year))])],
+            *filter(None, [_senior_deduction_note(profile, fs, inputs.get("forecast_overrides") or {}, year),
+                           _california_cut_note(federal, state, proj, fs, tax_law.get("state") or {}, _last_ca_law(prior_tax_law, year))])],
         medicare_withholding_note=_medicare_withholding_note(proj, tax_law),
         itemized_deduction_note=_itemized_deduction_note(federal, state),
         charitable_gifts_note=_charitable_gifts_note(

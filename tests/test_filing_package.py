@@ -2251,7 +2251,8 @@ def test_a_spouses_w2s_support_no_credit_off_a_joint_return(status, profile):
 ])
 def test_the_deduction_election_follows_the_profile_facts(profile, method, amount, accepted):
     result = {"meta": {"filing_status": "MFJ"}, "form_1040": {"line_12_standard_deduction": amount}}
-    problem = material_evidence._deduction_problem(result, {"filing_status": "MFJ", **profile}, _LAW_2025, method)
+    law = {"federal": {**_LAW_2025["federal"], "additional_standard_deduction": {"married": 1600, "unmarried": 2000}}}
+    problem = material_evidence._deduction_problem(result, {"filing_status": "MFJ", **profile}, law, method)
     assert (problem == "") is accepted, problem
 
 
