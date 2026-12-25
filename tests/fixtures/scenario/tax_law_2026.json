@@ -54,6 +54,7 @@
     },
     "child_tax_credit": {
       "amount_per_child": 2000,
+      "refundable_limit": 1700,
       "phase_out_start": {
         "mfj": 400000,
         "single": 200000

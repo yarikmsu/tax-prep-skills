@@ -75,6 +75,7 @@ from agents.lib.scenario import (  # noqa: E402
     _net_capital_gains,
     _rate_kwargs,
     _validate_name,
+    child_refund_caveat,
     extract_baseline_inputs,
     require_the_return,
     medical_floor_caveat,
@@ -1778,6 +1779,7 @@ class HarvestReport:
     state_rate_floor_note: "str | None" = None
     salt_cap_may_move: bool = True  # gates salt_phasedown_caveat
     medical_floor_may_move: bool = True  # gates medical_floor_caveat
+    ctc_refunds: "tuple[float, ...]" = ()  # gates child_refund_caveat: before and after
     # AA23: Schedule A re-priced at the harvested AGI, and what that still held.
     schedule_a_repriced: bool = False
     # Same-day purchase order changes which replacement takes the loss; the
@@ -2119,7 +2121,9 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
     # Before the check below, so a missing Schedule D net is named as that.
     base_st, base_lt, gains_source = _baseline_capital_gains(result)
     require_the_return(result, base_out)
-    baseline_recompute = base_out["total_federal_tax"]
+    # Line 24 is before the refund of the child credit, and each total here is after it.
+    baseline_recompute = round(base_out["total_federal_tax"] + base_out["ctc_refund"], 2)
+    start_tax = round(line24 - base_out["ctc_refund"], 2)
     anchor = {"line_24": line24, "baseline_recompute_total": baseline_recompute}
 
     base_brackets = rate_kwargs["brackets"]
@@ -2246,9 +2250,9 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
     niit_modeled = rate_kwargs["niit_threshold"] is not None
 
     if delta["capital_gains"] == 0 and delta["other_income"] == 0:
-        # Anchor-invariant: no harvest → harvested = line_24 exactly. baseline
+        # Anchor-invariant: no harvest → harvested = the start exactly. baseline
         # and harvested NIIT are the same (no marginal effect to add).
-        harvested_anchored = line24
+        harvested_anchored = start_tax
         harvested_niit = baseline_niit
         harvested_agi = return_agi
         harv_held = base_out
@@ -2268,7 +2272,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         harvested_niit = harv_out["niit"]
         harvested_anchored = round(line24 + harv_out["total_federal_tax"] - baseline_recompute, 2)
 
-    fed_savings = round(line24 - harvested_anchored, 2)
+    fed_savings = round(start_tax - harvested_anchored, 2)
     niit_relief = round(baseline_niit - harvested_niit, 2)
 
     # State savings — simplified: state taxes (most) capital gains as ordinary,
@@ -2333,7 +2337,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         baseline_capital_loss_used_against_ordinary=round(baseline_loss_deduction, 2),
         capital_loss_used_against_ordinary=round(harvested_loss_deduction, 2),
         capital_loss_carryforward=carryforward["after"]["total"],
-        baseline_fed_tax=line24, harvested_fed_tax=harvested_anchored,
+        baseline_fed_tax=start_tax, harvested_fed_tax=harvested_anchored,
         fed_savings=fed_savings,
         baseline_niit=baseline_niit, harvested_niit=harvested_niit,
         niit_relief=niit_relief, niit_modeled=niit_modeled,
@@ -2352,6 +2356,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         salt_cap_may_move=(not repriced and salt_cap_may_move(
             result, tax_law, year, filing_status, return_agi,
             [harvested_agi])),
+        ctc_refunds=(base_out["ctc_refund"], harv_out["ctc_refund"]),
         medical_floor_may_move=(not repriced and medical_floor_may_move(
             result, return_agi, [harvested_agi])),
         schedule_a_repriced=repriced, schedule_a_held=held_notes,
@@ -2416,6 +2421,7 @@ def _report_to_dict(r: HarvestReport) -> dict:
         "nonresident_income_warning": r.nonresident_income_warning,
         "salt_cap_may_move": r.salt_cap_may_move,
         "medical_floor_may_move": r.medical_floor_may_move,
+        "ctc_refunds": list(r.ctc_refunds),
         "schedule_a_repriced": r.schedule_a_repriced,
         "replacement_basis_by_order": r.replacement_basis_by_order,
         "purchase_order_matters": r.purchase_order_matters,
@@ -2453,7 +2459,7 @@ def render_markdown(r: HarvestReport) -> str:
               f"- Federal ordinary marginal rate: **{_pct(r.fed_ordinary_mtr)}**; "
               f"LTCG rate at current income: **{_pct(r.fed_ltcg_mtr)}**",
               f"- Federal tax at each plan is **anchored** to your real "
-              f"`result.json` line 24 ({_money(r.baseline_fed_tax)}); only the "
+              f"`result.json` line 24 ({_money(r.anchor['line_24'])}); only the "
               "marginal effect of harvesting is computed.", ""]
 
     held = [l for l in r.lots if l.held_back]
@@ -2844,6 +2850,8 @@ def render_markdown(r: HarvestReport) -> str:
               "- OBBBA Schedule 1-A (line 13b) deductions are held at the baseline "
               "amount: a harvest that lowers MAGI through a phase-out restores "
               "deduction this report does not, so it may save more than shown."]
+    lines += ["- The earned income credit is not counted, so a change of income that changes it costs or saves more than shown."]
+    lines += child_refund_caveat(r.tax_year, *r.ctc_refunds)
     lines += schedule_a_caveat(r.schedule_a_repriced, r.schedule_a_held)
     if r.schedule_a_repriced and r.state_modeled:
         lines += ["- The state estimate keeps the held deduction: it prices the "

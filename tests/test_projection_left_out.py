@@ -100,3 +100,48 @@ def test_a_state_forecast_that_stops_proves_nothing_about_the_benefits():
 def test_benefits_that_are_no_amount_are_refused():
     with pytest.raises(P.ProjectionError, match="social_security_benefits"):
         _report(social_security_benefits=-5)
+
+
+OLDER = {"relationship": "child", "ctc_eligible": False, "dob": "2008-01-01"}
+
+
+def _older(dependents, wages=70000, phase_out_start=None):
+    law = _salt_law()
+    if phase_out_start:
+        law["federal"]["child_tax_credit"]["phase_out_start"]["mfj"] = phase_out_start
+    pay = {"wages": wages, "ss_wages": wages, "medicare_wages": wages, "federal_withholding": 5000}
+    return _build_report({"pay_frequency": "biweekly", "ytd": pay, "forecast_overrides": NO_BENEFITS},
+                         {"filing_status": "MFJ", "dependents": dependents}, law, None, 2026, datetime.date(2026, 12, 31))
+
+
+def test_an_older_dependent_brings_500():
+    """The tax on 40,000 is 6,000. One child is 2,000 and one 18-year-old 500."""
+    alone, both = _older([OLDER]).federal, _older([CHILD, OLDER]).federal
+    assert (alone.ctc, alone.total_tax) == (500, 5500)
+    assert (both.ctc, both.total_tax, both.balance) == (2500, 3500, -1500)
+    assert "Credit for children and other dependents" in P.render_markdown(_older([OLDER]))
+
+
+def test_the_500_shrinks_with_income_beside_the_child_credit():
+    # 70,000 is 3,000 over the limit: 3 x 50 off the 2,500.
+    assert _older([CHILD, OLDER], phase_out_start=67000).federal.ctc == 2350
+
+
+def test_a_dependent_with_no_answer_brings_nothing():
+    assert _older([{"relationship": "child", "dob": "2008-01-01"}]).federal.ctc == 0
+
+
+def test_an_unused_500_promises_no_refund():
+    """Income under the deduction: no tax, and Schedule 8812 refunds nothing without a child under 17."""
+    assert _older([OLDER], wages=20000).left_out_notes == []
+    [note] = _older([CHILD, OLDER], wages=20000).left_out_notes
+    assert "$2,500 more than the income tax" in note
+
+
+def test_a_missing_limit_stops_an_older_dependent_too():
+    law = _salt_law()
+    law["federal"]["child_tax_credit"]["phase_out_start"]["mfj"] = None
+    pay = {"wages": 70000, "ss_wages": 70000, "medicare_wages": 70000}
+    with pytest.raises(P.ProjectionError, match="phase_out_start"):
+        _build_report({"pay_frequency": "biweekly", "ytd": pay, "forecast_overrides": NO_BENEFITS},
+                      {"filing_status": "MFJ", "dependents": [OLDER]}, law, None, 2026, datetime.date(2026, 12, 31))

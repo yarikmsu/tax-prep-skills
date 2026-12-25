@@ -393,7 +393,8 @@ def projected_result(report: ProjectionReport, profile: dict, prior_tax_law: "di
             # Line 11 keeps a loss; the projection's own AGI stops at 0.
             "line_11_agi": round(fed.gross_income - fed.adjustments, 2),
             **below_agi, "line_14_total_deductions": round(sum(below_agi.values()), 2),
-            "line_15_taxable_income": fed.taxable_income, "line_24_total_tax": fed.total_tax},
+            "line_15_taxable_income": fed.taxable_income, "line_20_schedule3_line8": fed.foreign_tax_credit,
+            "line_24_total_tax": fed.total_tax},
         "schedule_d": {
             "part_i_short_term": {"line_7_net_short_term": proj.capital_gains_short},
             # The old single gain field is long-term.

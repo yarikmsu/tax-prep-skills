@@ -493,7 +493,7 @@ def _itemized_deduction_note(federal, state) -> "str | None":
 
 
 
-def _left_out_notes(federal, overrides: dict, counted_benefits: bool = False) -> "list[str]":
+def _left_out_notes(federal, overrides: dict, counted_benefits: bool = False, has_child: bool = True) -> "list[str]":
     """Amounts that this projection knows of and does not price. `counted_benefits`: the reviewed NY or NC forecast names the
     taxable Social Security that `other_income` holds."""
     notes = []
@@ -507,7 +507,7 @@ def _left_out_notes(federal, overrides: dict, counted_benefits: bool = False) ->
                      "part, the federal tax, the balance and every federal payment here can be too low.")
     # The credit pays AMT too: line 18 is lines 16 and 17.
     unused = round(federal.ctc - max(0.0, federal.tax_before_credits + (federal.amt or 0.0) - federal.foreign_tax_credit), 2)
-    if unused > 0:
+    if unused > 0 and has_child:
         notes.append(f"CHILD CREDIT NOT USED UP: the credit for dependents is {_money(unused)} more than the income tax. For children under "
                      "17, part of that can come back as a refund (Schedule 8812). It is not counted here, so the refund can be too low, "
                      "or the balance too high.")
@@ -1477,18 +1477,27 @@ def active_qbi_minimum(profile: dict, tax_law: dict) -> "dict | None":
             "qbi_minimum": (tax_law.get("federal") or {}).get("qbi_minimum")}
 
 
+def num_other_dependents(profile: dict) -> int:
+    """Dependents that the profile says are too old for the child credit, or not a child. The template's blank row is nobody."""
+    return sum(1 for d in profile.get("dependents") or [] if isinstance(d, dict) and d.get("ctc_eligible") is False
+               and not d.get("_template_placeholder"))
+
+
 def _projected_children(profile: dict, fed: dict, bin_key: str) -> "tuple[int, float, float]":
     """The children who count for the credit, its amount and where it starts to
-    shrink. The year's figures are required only when there is such a child."""
+    shrink. The year's figures are required only when there is such a child, and
+    the last one also for any other dependent, whose credit shrinks with it."""
     children = sum(1 for d in profile.get("dependents") or [] if isinstance(d, dict) and d.get("ctc_eligible"))
-    if not children:
+    if not children and not num_other_dependents(profile):
         return 0, 0.0, 0.0
     ctc_cfg = fed.get("child_tax_credit", {}) or {}
     if not isinstance(ctc_cfg, dict):
         raise ProjectionError("Fetch federal.child_tax_credit as the covered-year cache object")
-    amount = _nonneg_num(_fetched_num(ctc_cfg.get("amount_per_child"),
-                          "federal.child_tax_credit.amount_per_child"), "federal.child_tax_credit.amount_per_child")
-    if amount <= 0:
+    amount = 0.0
+    if children:
+        amount = _nonneg_num(_fetched_num(ctc_cfg.get("amount_per_child"),
+                              "federal.child_tax_credit.amount_per_child"), "federal.child_tax_credit.amount_per_child")
+    if amount <= 0 and not num_other_dependents(profile):
         return 0, 0.0, 0.0
     phases = ctc_cfg.get("phase_out_start")
     key = f"federal.child_tax_credit.phase_out_start.{bin_key}"
@@ -1652,6 +1661,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
             # §199A(c)(4) / Reg. §1.199A-3(b)(1)(vi): QBI is net of the deductible
             # half of SE tax. SE health insurance is not a projection input.
             qbi_income=qbi_base, half_se_tax=se["deductible_half"], ctc_children=children,
+            other_dependents=num_other_dependents(profile),
             qbi_trade=proj.qbi_trade,
             se_tax=se["se_tax"], se_earnings=se["se_earnings"], medicare_wages=proj.medicare_wages or proj.wages,
             # Form 8960 line 5a is the net gain/loss AS INCLUDED IN AGI — a net capital
@@ -2991,7 +3001,8 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
             inputs.get("forecast_overrides") or {}, profile.get("prior_year") or {})))) or None,
         left_out_notes=[
             *_left_out_notes(federal, inputs.get("forecast_overrides") or {}, counted_benefits=(
-                state_schedule is not None and bool((forecast or {}).get("taxable_social_security")))),
+                state_schedule is not None and bool((forecast or {}).get("taxable_social_security"))),
+                has_child=any(isinstance(d, dict) and d.get("ctc_eligible") for d in profile.get("dependents") or [])),
             *filter(None, [_california_cut_note(federal, state, proj, fs, tax_law.get("state") or {}, _last_ca_law(prior_tax_law, year))])],
         medicare_withholding_note=_medicare_withholding_note(proj, tax_law),
         itemized_deduction_note=_itemized_deduction_note(federal, state),

@@ -50,6 +50,7 @@ from agents.lib.scenario import (  # noqa: E402
     _rate_kwargs,
     _return_frame,
     _validate_name,
+    child_refund_caveat,
     extract_baseline_inputs,
     require_the_return,
     medical_floor_caveat,
@@ -143,6 +144,7 @@ class LadderReport:
     crossings: "list[ThresholdCrossing]"
     salt_cap_may_move: bool = True  # gates salt_phasedown_caveat
     medical_floor_may_move: bool = True  # gates medical_floor_caveat
+    ctc_refunds: "tuple[float, ...]" = ()  # gates child_refund_caveat: one for each rung
     # AA23: Schedule A re-priced at each rung's AGI, and what that still held.
     schedule_a_repriced: bool = False
     schedule_a_held: "list[str]" = field(default_factory=list)
@@ -420,7 +422,9 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
                          .get("line_24_total_tax")), "line_24"), 2)
     base_out = compute_scenario(base_inputs, {}, **rate_kwargs)
     require_the_return(result, base_out)
-    baseline_recompute = base_out["total_federal_tax"]
+    # Line 24 is before the refund of the child credit, and each total here is after it.
+    baseline_recompute = round(base_out["total_federal_tax"] + base_out["ctc_refund"], 2)
+    start_tax = round(line24 - base_out["ctc_refund"], 2)
     anchor = {"line_24": line24, "baseline_recompute_total": baseline_recompute}
     line_11 = _known_amount((result.get("form_1040") or {}).get("line_11_agi"))
     if line_11 is None:
@@ -580,7 +584,7 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
         if state_effect["modeled"]:
             state_tax = state_effect["points"][index]["anchored_total_tax"]
             state_cost = round(state_tax - state_effect["recorded_liability"], 2)
-            combined_cost = round(total - line24 + state_cost, 2)
+            combined_cost = round(total - start_tax + state_cost, 2)
             combined_marginal = (round((combined_cost - prev_combined) / rung_delta, 4)
                                 if prev_combined is not None and rung_delta else None)
             prev_combined = combined_cost
@@ -590,7 +594,7 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
             # can sit up to $0.99 off line 11 and still pass the gap check.
             agi=return_agis[index], taxable_income=scen["taxable_income"],
             fed_tax_anchored=fed_anchored, niit_addon=niit_addon, total_tax=total,
-            cumulative_cost=round(total - line24, 2), marginal_rate=marginal, flags=flags,
+            cumulative_cost=round(total - start_tax, 2), marginal_rate=marginal, flags=flags,
             state_local_tax=state_tax, state_local_cost=state_cost,
             combined_cost=combined_cost, combined_marginal_rate=combined_marginal,
             medicare_magi=medicare_magi, medicare_premium_cost=medicare_cost))
@@ -610,6 +614,7 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
             result, tax_law, year, filing_status, unfloored_agi, priced)),
         medical_floor_may_move=(not repriced and medical_floor_may_move(
             result, unfloored_agi, priced)),
+        ctc_refunds=tuple(scen["ctc_refund"] for scen in scens),
         schedule_a_repriced=repriced, schedule_a_held=held_notes, state_effect=state_effect,
         ira_owner=ira_owner or ("primary" if basis_modeled else None),
         irmaa_note=medicare.note,
@@ -641,6 +646,7 @@ def _report_to_dict(r: LadderReport) -> dict:
         "crossings": [vars(x) for x in r.crossings],
         "salt_cap_may_move": r.salt_cap_may_move,
         "medical_floor_may_move": r.medical_floor_may_move,
+        "ctc_refunds": list(r.ctc_refunds),
         "schedule_a_repriced": r.schedule_a_repriced,
         "schedule_a_held": r.schedule_a_held,
         "state_effect": r.state_effect,
@@ -786,6 +792,8 @@ def render_markdown(r: LadderReport) -> str:
               "regular-worksheet inputs. Gross benefits, tax-exempt interest, exclusion "
               "add-backs and non-SE adjustments stay fixed. Lump-sum and combined IRA "
               "worksheets require separate review."]
+    lines += ["- The earned income credit is not counted, so a change of income that changes it costs or saves more than shown."]
+    lines += child_refund_caveat(r.tax_year, *r.ctc_refunds)
     lines += schedule_a_caveat(r.schedule_a_repriced, r.schedule_a_held)
     lines += salt_phasedown_caveat(
         r.salt_cap_may_move, "rungs that carry modified AGI above the threshold can cost "
