@@ -98,7 +98,9 @@ intake and education credits, remain outside the current queue.
 **One federal calculator (AA161).** The planners and the projection price lines 11
 to 24 with `federal_tax`, and the return builder takes lines 16 and 22 from it
 (#265). Every plan starts from the return and is refused when it does not reproduce
-its lines 11 and 15 (#263, #266).
+its lines 11 and 15 (#263, #266). **California has one too:** the return, the planners
+and the projection take Form 540 lines 31 to 33 and 62 from `ca_income_tax`
+(`agents/lib/tax_computations/state/ca.py`).
 
 **What the toolkit is for (owner, 2026-12-23, Q30).** Commercial software
 files the return. This toolkit reads the documents, checks the return and gives

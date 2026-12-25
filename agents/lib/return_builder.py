@@ -2533,9 +2533,11 @@ def ca_credit_inputs(profile: dict, ledger, state: dict, tax_year: int | None) -
             "ptet_first_tax_year": first}
 
 
-def _ca_exemption_facts(profile: dict, status: str) -> tuple[dict, bool]:
-    """540NR exemption eligibility facts, never inferred from mailing data."""
-    status = _full_status_key(status)
+def ca_exemption_counts(profile: dict, status: "str | None") -> tuple[dict, bool]:
+    """Form 540 and 540NR lines 7 to 10's head counts, and whether anyone can be
+    claimed. For the returns and the projection; never inferred from mailing data."""
+    # Not `_full_status_key`, which reads a surviving spouse as a couple.
+    status = _canonical_status(status, "California exemption credits").lower()
     flags, eligibility = profile.get("flags"), profile.get("ca_exemptions")
     if not isinstance(flags, dict) or not isinstance(eligibility, dict):
         raise ValueError("record California exemption eligibility and age answers")
@@ -2586,6 +2588,16 @@ def _ca_nr_federal_components(result: dict, ledger, profile: dict) -> dict:
     return components
 
 
+def ca_resident_exemption_counts(profile: dict, status: "str | None") -> dict:
+    """Form 540's head counts, for the return and the projection."""
+    counts, _ = ca_exemption_counts(profile, status)
+    # The screening flag and the per-person answers describe one fact;
+    # disagreeing, the line 8 credit would follow whichever was wrong.
+    if profile["flags"].get("ca_has_blind_exemption") is not (counts["blind"] > 0):
+        raise ValueError("flags.ca_has_blind_exemption must agree with the eligible blind filers in ca_exemptions")
+    return counts
+
+
 def _build_ca_540nr(result: dict, tax_law: dict, ledger, profile: dict) -> dict:
     from dataclasses import asdict
     from agents.lib.tie_out import _ca_input
@@ -2606,7 +2618,7 @@ def _build_ca_540nr(result: dict, tax_law: dict, ledger, profile: dict) -> dict:
     state = tax_law.get("state")
     if not isinstance(state, dict):
         raise ValueError("fetch the covered California law block")
-    counts, dependent = _ca_exemption_facts(profile, fs)
+    counts, dependent = ca_exemption_counts(profile, fs)
     deductions, amt = ca.get("deduction_inputs"), ca.get("amt_inputs")
     if not isinstance(deductions, dict) or deductions.get("dependent_filer") is not dependent:
         raise ValueError("Form540NR dependent-deduction answer disagrees with eligibility facts")
@@ -2755,40 +2767,16 @@ def build_california(result: dict, tax_law: dict, ledger, profile: dict) -> dict
             raise ValueError("Form 540 with a different CA filing status needs a separate pro-forma federal return; "
                              "this builder cannot reuse the federal AGI/status for it")
         flags = profile.get("flags", {})
-        eligibility = profile.get("ca_exemptions")
-        if not isinstance(eligibility, dict):
-            raise ValueError("record ca_exemptions eligibility in the profile")
-
-        def fact(key, source=eligibility):
-            value = source.get(key)
-            if not isinstance(value, bool):
-                raise ValueError(f"answer California exemption eligibility: {key}")
-            return value
-
-        own_claimed = fact("primary_can_be_claimed")
-        if fs == "qss" and own_claimed:
-            raise ValueError("resolve QSS eligibility before counting personal exemptions")
-        own_blind = fact("primary_blind")
-        own_senior = fact("age_65_plus_primary", flags)
-        spouse_claimed = fact("spouse_can_be_claimed") if fs == "mfj" else True
-        spouse_blind = fact("spouse_blind") if fs == "mfj" else False
-        spouse_senior = fact("age_65_plus_spouse", flags) if fs == "mfj" else False
-        personal = (2 if fs == "qss" else int(not own_claimed))
-        if fs == "mfj":
-            personal += int(not spouse_claimed)
-        blind = int(own_blind and not own_claimed) + int(spouse_blind and not spouse_claimed)
-        senior = int(own_senior and not own_claimed) + int(spouse_senior and not spouse_claimed)
-        # The screening flag and the per-person answers describe one fact;
-        # disagreeing, the line 8 credit would follow whichever was wrong.
-        if flags.get("ca_has_blind_exemption") is not (blind > 0):
-            raise ValueError("flags.ca_has_blind_exemption must agree with the eligible blind filers in ca_exemptions")
+        counts = ca_resident_exemption_counts(profile, status)
         # Schedule P line 22 limits a child's exemption (under 19, or a full-time
         # student under 24, not filing jointly) to earned income plus a yearly
         # base. The builder applies the full exemption, so it cannot price one.
-        if fs != "mfj" and own_claimed and fact("primary_schedule_p_child"):
+        child = profile["ca_exemptions"].get("primary_schedule_p_child")
+        if fs != "mfj" and not counts["personal"] and child is not False:
+            if child is not True:
+                raise ValueError("answer California exemption eligibility: primary_schedule_p_child")
             raise ValueError("Schedule P line 22's child exemption limit is not computed; prepare Form 540 "
                              "line 61 and Schedule P outside this toolkit")
-        count = confirmed_dependents(profile.get("dependents"))
         if ca.get("ca_preference_adjustments_confirmed") is not True:
             raise ValueError("work and confirm all Schedule P Part I adjustments, including signed reductions")
         adjustments = ca.get("schedule_ca_adjustments")
@@ -2834,7 +2822,7 @@ def build_california(result: dict, tax_law: dict, ledger, profile: dict) -> dict
             schedule_ca_additions=_num(adjustments.get("total_additions"), "Schedule CA additions"),
             schedule_ca_subtractions=_num(adjustments.get("total_subtractions"), "Schedule CA subtractions"),
             deduction=_num(ca.get("ca_deduction"), "CA deduction"), deduction_method=method,
-            personal_count=personal, blind_count=blind, senior_count=senior, dependent_count=count,
+            **{f"{name}_count": count for name, count in counts.items()},
             ca_preference_adjustments=_num(ca.get("ca_preference_adjustments"), "CA Schedule P adjustments"),
             lump_sum_tax=_num(ca.get("ca_lump_sum_tax"), "CA Schedule G-1 tax in line 34"),
             iso_bargain_element=_num((ca.get("schedule_p") or {}).get("iso_bargain_element"), "CA ISO spread"),

@@ -151,6 +151,8 @@ class StateProjection:
     local_income_tax: float = 0.0
     refundable_credits: float = 0.0
     use_tax: float = 0.0
+    exemption_credit: float = 0.0          # Form 540 line 32, already off `tax`
+    exemption_note: "str | None" = None    # where that credit comes from, or why it is left out
 
 
 @dataclass(frozen=True)

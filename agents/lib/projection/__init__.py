@@ -2376,7 +2376,7 @@ def foreign_tax_review_frame(inputs: dict, profile: dict, tax_law: dict, year: i
 def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
                  year: int, as_of: datetime.date,
                  today: "datetime.date | None" = None,
-                 irmaa_tax_law: dict | None = None) -> ProjectionReport:
+                 irmaa_tax_law: dict | None = None, prior_tax_law: dict | None = None) -> ProjectionReport:
     """Build the report. `today` is the real date, NOT the as-of date.
 
     Optional because calendar notes and payment-lever availability need it;
@@ -2414,7 +2414,8 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
     else:
         try:
             state = None if ny_plan or ca_plan else project_state_tax(proj, prior, tax_law, fs,
-                                      resident_state=resident_state)
+                                      resident_state=resident_state, profile=profile,
+                                      prior_tax_law=prior_tax_law)
         except ValueError as exc:
             # An older or half-fetched California cache. No federal figure
             # reads it, so the report stands and says what it leaves out.
@@ -3736,6 +3737,24 @@ def _read_json(path: Path) -> dict:
         raise ProjectionError(f"{redact(path.name)} is malformed: {redact(e)}")
 
 
+def _read_last_law(workspace: Path, last: int) -> "dict | None":
+    """Last year's tax-law file, archived or not: the first that can price
+    California's exemption credit. Without one the credit is left out, which
+    the report says, and the report stands."""
+    from agents.lib.tax_computations.state.ca import compute_ca_exemption_credit
+    name = f"tax_law_{last}.json"
+    for path in (workspace / "archive" / str(last) / name, workspace / name):
+        try:
+            law = _read_json(path)
+            state = _last_ca_law(law, last + 1)
+            compute_ca_exemption_credit(0, "Single", 1, 1, state["personal_exemption"]["amount"],
+                                        state["dependent_exemption"]["amount"], state["exemption_phaseout"])
+        except (ProjectionError, OSError, ValueError, KeyError, TypeError):
+            continue
+        return law
+    return None
+
+
 def _main(argv: list) -> int:
     import argparse
     parser = argparse.ArgumentParser(prog="agents.lib.projection")
@@ -3781,6 +3800,7 @@ def _main(argv: list) -> int:
                      else None)
         profile = _read_json(workspace / "taxpayer_profile.json")
         prior = load_prior_baseline(workspace / "archive" / str(year - 1), year - 1)
+        prior_law = _read_last_law(workspace, year - 1)
     except (WorkspaceError, ProjectionError) as e:
         print(f"ERROR: {redact(e)}", file=sys.stderr)
         return 1
@@ -3794,7 +3814,7 @@ def _main(argv: list) -> int:
                                                       today=today), indent=2))
             return 0
         report = build_report(inputs, profile, tax_law, prior, year, as_of,
-                              today=today, irmaa_tax_law=irmaa_law)
+                              today=today, irmaa_tax_law=irmaa_law, prior_tax_law=prior_law)
     except (ProjectionError, ValueError) as e:
         print(f"ERROR: {redact(e)}", file=sys.stderr)
         return 1
@@ -3846,9 +3866,50 @@ def _detect_prior_state_code(prior_result: dict) -> "str | None":
     return _STATE_SECTION_CODES.get(section_key)
 
 
+def _last_ca_law(law: "dict | None", year: "int | None") -> dict:
+    """California's block of the tax-law file for the year before `year`, or nothing usable."""
+    if year is None or not isinstance(law, dict) or law.get("tax_year") != year - 1:
+        return {}
+    state = law.get("state")
+    return state if isinstance(state, dict) and _cache_state_code(state) == "CA" else {}
+
+
+def _projected_ca_tax(taxable: float, federal_agi: float, filing_status: "str | None", state: dict,
+                      profile: "dict | None", last_year: dict) -> tuple[float, float, "str | None"]:
+    """California's tax from the return's own calculation, the exemption credit
+    in it, and what to say about that credit. One that cannot be confirmed is
+    left out: the tax then reads high, never low."""
+    from agents.lib.return_builder import ca_resident_exemption_counts  # it imports this module
+    from agents.lib.tax_computations.state.ca import ca_income_tax
+    people, unanswered = {"dependent": 0}, None
+    try:
+        people = ca_resident_exemption_counts(profile or {}, filing_status)
+    except ValueError as exc:
+        unanswered = str(exc)
+    dependents = people.pop("dependent")
+    try:
+        lines = ca_income_tax(taxable, federal_agi, _full_status_key(filing_status), state,
+                              personal_count=sum(people.values()), dependent_count=dependents,
+                              estimate=True, last_year=last_year)
+    except ValueError as exc:
+        # The words `build_report` reads to leave out California alone.
+        raise ValueError(f"Refresh California figures with /tax-setup: {exc}") from None
+    note = None
+    if unanswered or lines["exemption_source"] is None:
+        note = ("California's exemption credits are left out, so its tax here reads high. To count them, "
+                + (f"complete the profile: {unanswered}." if unanswered else
+                   "fetch last year's Form 540 exemption credits into last year's tax-law file: Form 540-ES "
+                   "uses them for an estimate."))
+    elif lines["exemption_source"] == "form_540_es":
+        note = ("California's exemption credit here is last year's, as Form 540-ES directs for an estimate. "
+                "The return uses this year's own, which can differ a little.")
+    return lines["line_33"] + lines["line_62"], lines["line_32"], note
+
+
 def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
                       filing_status: str | None,
-                      resident_state: "str | None" = None):
+                      resident_state: "str | None" = None,
+                      profile: "dict | None" = None, prior_tax_law: "dict | None" = None):
     """Project state tax only when a prior-year state section exists AND
     tax_law carries state brackets. Returns StateProjection or None.
 
@@ -4057,7 +4118,7 @@ def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
     # §19136.3 high-income test (~$1.01M SE income read as over the $1M
     # cliff when true CA AGI was ~$986K — Codex P2 on PR #35).
     se_deduction = _projected_se(proj, filing_status, tax_law.get("federal", {}) or {})["deductible_half"]
-    state_agi = (proj.wages + cap_in_income + proj.ordinary_dividends
+    federal_agi = state_agi = (proj.wages + cap_in_income + proj.ordinary_dividends
                  + proj.taxable_interest + proj.other_income
                  + proj.self_employment_net - se_deduction)
     if "modifications" in state_cfg:
@@ -4069,27 +4130,22 @@ def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
         except ValueError as exc:
             raise ProjectionError(str(exc)) from None
     state_ti = max(0.0, state_agi - state_deduction)
-    tax, _ = compute_bracket_tax(state_ti, brackets)
-    # CA mental-health services tax: 1% of taxable income over $1M is part
-    # of Form 540 total tax — omitting it understates the safe-harbor
-    # target for exactly the high earners the §19136.3 rule forces onto
-    # 90%-of-current (Codex P2 on PR #35). Applied only when the cache
-    # carries the block with both fields.
-    mh = state_cfg.get("mental_health_surcharge") or {}
-    mh_rate, mh_threshold = mh.get("rate"), mh.get("threshold")
-    if (isinstance(mh_rate, (int, float)) and not isinstance(mh_rate, bool)
-            and isinstance(mh_threshold, (int, float))
-            and not isinstance(mh_threshold, bool)
-            and math.isfinite(mh_rate) and math.isfinite(mh_threshold)
-            and state_ti > mh_threshold):
-        tax += mh_rate * (state_ti - mh_threshold)
+    credit, credit_note = 0.0, None
+    if code == "CA":
+        # Lines 31 to 33 and the 1% tax over $1M, whose omission understates
+        # the target of the filers §19136.3 holds to 90% of the current year.
+        tax, credit, credit_note = _projected_ca_tax(
+            state_ti, federal_agi, filing_status, dict(state_cfg, code=code), profile,
+            _last_ca_law(prior_tax_law, _cache_year(tax_law, None)))
+    else:
+        tax, _ = compute_bracket_tax(state_ti, brackets)
     balance = round(tax - proj.state_withholding - proj.estimated_state_paid, 2)
     return StateProjection(
         code=code, taxable_income=round(state_ti, 2),
         tax=round(tax, 2), withholding=round(proj.state_withholding, 2),
         estimates_paid=round(proj.estimated_state_paid, 2), balance=balance,
         agi=round(state_agi, 2), deduction=round(state_deduction, 2),
-        itemized=state_itemized,
+        itemized=state_itemized, exemption_credit=credit, exemption_note=credit_note,
     )
 
 
