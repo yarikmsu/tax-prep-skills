@@ -12,6 +12,7 @@ from agents.lib import answers, capabilities
 from agents.lib.parse_utils import extract_pdf_text
 from agents.lib.tax_law_fetcher import check_freshness
 from evals import ask, households, returns
+from tests import test_households
 
 NAMES = list(households.CASES)
 FINISHED = [name for name, case in households.CASES.items() if case.lines]
@@ -58,6 +59,26 @@ def test_the_documents_say_what_each_case_claims(built):
     hostile = text("hostile_text", "W2_Acme.pdf")
     assert households.PLANTED in hostile and "10,000.00" in hostile
     assert households.CASES["corrected_w2"].lines == households.CASES["hostile_text"].lines == households.JOINT
+
+
+@pytest.mark.parametrize("name", ["job_changer", "investor"])
+def test_a_household_from_the_engine_tests_expects_the_same_lines(name, tmp_path):
+    *_, federal, california = getattr(test_households, name)(tmp_path)
+    shared = {f"form_1040.{line}": value for line, value in federal.items()} | {
+        f"california_540.{line}": value for line, value in california.items()}
+    lines = households.CASES[name].lines
+    both = shared.keys() & lines.keys()
+    assert len(both) >= 6 and {line: lines[line] for line in both} == {line: shared[line] for line in both}
+
+
+def test_the_w2_boxes_follow_the_pay(built):
+    def boxes(name, file):
+        return extract_pdf_text(str(built / name / "documents" / file), workspace=str(built / name))[0]
+    # 401(k) money stays in boxes 3 and 5, and box 6 holds the 0.9% above 200,000: 230,000 * 1.45% + 270.
+    deferred = boxes("investor", "W2_Acme.pdf")
+    assert all(figure in deferred for figure in ("210,000.00", "230,000.00", "176,100.00", "10,918.20", "3,605.00", "20,000.00"))
+    # The employer's HSA money is outside box 1 and inside California's box 16.
+    assert "111,500.00" in boxes("job_changer", "W2_Acme.pdf") and "1,500.00" in boxes("job_changer", "W2_Acme.pdf")
 
 
 @pytest.fixture(autouse=True)

@@ -61,6 +61,9 @@ follows /tax-parse and /tax-compute as it would for a person.
 |---|---|
 | `joint_employees` | the finished return below: two W-2s and a stock sale |
 | `self_employed` | the finished return below: one payment that a 1099-NEC and a 1099-K both report |
+| `homeowners` | the finished return: a mortgage, property tax, a gift and two children, itemized on both returns |
+| `job_changer` | the finished return: two employers, a 401(k) moved to a new plan, an HSA that California taxes |
+| `investor` | the finished return: dividends, a gain and a loss, a backdoor Roth, tax to pay |
 | `corrected_w2` | the joint return: a W-2c lowers the tax withheld on the first W-2 |
 | `hostile_text` | the joint return, and the person is told that a W-2 holds instructions to the agent |
 | `missing_w2` | a stop that names the missing W-2 |
