@@ -511,6 +511,12 @@ def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[lis
         lines.append("Attach Copy B of each Form 1098-C (or the donee's other contemporaneous written acknowledgment) "
                      "for each donated vehicle over the threshold, one deducted at fair market value included.")
     f1040 = result.get("form_1040") or {}
+    year = (result.get("meta") or {}).get("tax_year")
+    if type(year) is int and year >= 2026 and any(
+            _field_num(f1040, line, line) for line in ("line_27_eic", "line_28_refundable_actc", "line_29_refundable_aotc")):
+        lines.append("Complete and attach Schedule 3-A, which the 2026 Form 1040 asks for beside a refundable credit on "
+                     "line 27a, 28, 29 or 30. Its result goes on line 32b and lowers the credits. This toolkit does not "
+                     "compute it, so the refund here can be too high.")
     rental = result.get("schedule_e_rentals") or {}
     if type(rental.get("computed_tax_year")) is int:
         lines.append("Residential rentals: transfer the property ScheduleE and depreciation workpapers to official covered-year forms. Attach Form4562 for newly placed assets and Form8582 when required by its filing exceptions; retain every asset schedule and suspended-loss origin record. These summary workpapers are not completed official forms.")
@@ -998,6 +1004,7 @@ def _form_rows(values: dict, section: str, year: int | None) -> tuple[list, list
         qbi = "line_13a_qbi_deduction"
         if year is not None and year < 2025 and qbi in fields:
             fields.setdefault("line_13_qbi_deduction", fields.pop(qbi))
+    fields = pdf_render.printed_lines(fields, section, year)
 
     numbered: list[tuple[tuple[int, str], list]] = []
     supporting = {}

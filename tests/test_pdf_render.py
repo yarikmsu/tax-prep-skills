@@ -159,7 +159,7 @@ class TestWhatIsOnThePageCameFromTheResult:
         """The field names encode the official line numbers, and a summary that
         drops them makes every figure unfindable on the real form."""
         text = _text(_render(tmp_path, _result()))
-        assert "Line 1a — wages" in text and "Line 11 — agi" in text
+        assert "Line 1a — wages" in text and "Line 11a — agi" in text
 
     def test_a_new_york_return_prints_its_form_numbers_as_form_numbers(
             self, tmp_path):

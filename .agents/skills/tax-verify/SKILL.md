@@ -222,6 +222,13 @@ Read `result.json` and the extracted software return. Compare every line.
   tax software enters it; beyond $1 there is a discrepancy, not a convention
 - Flag anything beyond $1 tolerance as a **discrepancy** (unless marked as expected from Step 1.5)
 
+**A 2026 return prints other numbers.** The table below and the recorded field names
+use the 2025 form. On the 2026 Form 1040, compare 7 with 7a, 11 with 11a, 12 with
+12e, 13a (business income) with 13b, 13b (Schedule 1-A) with 13a, 13c with 12f, and
+24 with 24a. The filing package already prints the 2026 numbers, for Form 8959 too.
+Line 33 counts 32c, which is the refundable credits less Schedule 3-A. This toolkit
+does not compute Schedule 3-A: name a difference there, do not call it an error.
+
 **Key lines to verify (Form 1040):**
 | Line | Description | result.json field |
 |------|-------------|-------------------|

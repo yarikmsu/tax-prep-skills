@@ -582,6 +582,8 @@ line 17. Exclude all Form 8959 tax from `schedule_se.inputs.remaining_other_taxe
 and confirm with `other_taxes_exclude_additional_medicare: true`. The builder
 derives Part II from Schedule SE line 6 for each filer and Form 8959 line 4,
 and carries Form 8959 line 18 through Schedule 2 line 11 to Form 1040 line 23.
+The 2026 forms split that total: wages on Form 8959 line 12 to Schedule 2 line 17b,
+self-employment on line 18 to Schedule 2 line 11. The sum on line 23 is the same.
 It refuses a line 4 below the parsed box 5 amounts plus boxes 3 and 7 of any
 W-2 without box 5, lines 2 and 3 below the Form 4137 and Form 8919 amounts on
 Schedule SE, and a line 17 below the tax on listed RRTA compensation. A

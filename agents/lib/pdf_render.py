@@ -188,6 +188,37 @@ _NOT_THE_OFFICIAL_LINE = {
         "1099-B Box D (Schedule D line 8a, or 8b via Form 8949 if adjusted)",
 }
 
+# The recorded names carry the 2025 numbers. These lines moved on the 2026 forms
+# (irs.gov/pub/irs-pdf, f1040.pdf and f8959.pdf, read 2026-12-25). Each table is
+# in the order of its 2026 form.
+_LINES_2026 = {"form_1040": {
+    "line_7_capital_gain": "line_7a_capital_gain",
+    "line_11_agi": "line_11a_agi",
+    "line_12_standard_deduction": "line_12e_standard_deduction",
+    "line_13c_charitable_non_itemizer": "line_12f_charitable_non_itemizer",
+    "line_13b_schedule_1a_deductions": "line_13a_schedule_1a_deductions",
+    "line_13a_qbi_deduction": "line_13b_qbi_deduction",
+    "line_24_total_tax": "line_24a_total_tax",
+    "line_27_eic": "line_27a_eic",
+}, "form_8959_additional_medicare": {
+    "line_17_rrta_additional_tax": "line_11_rrta_additional_tax",
+    "line_8_se_income": "line_13_se_income",
+    "line_9_threshold": "line_14_threshold",
+    "line_10_medicare_wages": "line_15_medicare_wages",
+    "line_11_remaining_threshold": "line_16_remaining_threshold",
+    "line_12_taxable_se_income": "line_17_taxable_se_income",
+    "line_13_se_additional_tax": "line_18_se_additional_tax",
+    "line_18_total_additional_tax": "total_additional_tax_on_lines_12_and_18",
+}}
+
+
+def printed_lines(fields: dict, section: str, year: "int | None") -> dict:
+    """`fields` with the line numbers that the return year's own form prints, for a page only."""
+    table = _LINES_2026.get(section, {}) if type(year) is int and year >= 2026 else {}
+    moved = iter([(new, fields[old]) for old, new in table.items() if old in fields])
+    return dict(next(moved) if key in table else (key, value) for key, value in fields.items())
+
+
 # The same printed line number is monetary in another worksheet. Keep units
 # scoped to the full path, including the ISO counterfactual ScheduleP.
 _CA_NR_RATIO_PATHS = frozenset({
@@ -560,6 +591,8 @@ def build_story(result: dict, styles, *,
             sections.append((key, {"gross_to_1040": section.get("gross_to_1040"),
                                    "taxable_to_1040": section.get("taxable_to_1040")},
                              "IRA totals to Form 1040"))
+        elif isinstance(section, dict):
+            sections.append((key, printed_lines(section, key, year), _title(key)))
         else:
             sections.append((key, section, _title(key)))
     for key, section, heading in sections:
