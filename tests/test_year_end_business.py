@@ -253,11 +253,14 @@ def test_a_sep_already_paid_uses_up_the_limit():
                                               (600000, 72000, True), (600000, 72001, False)])
 def test_a_projection_refuses_a_sep_above_its_limit(profit, paid, ok):
     """A deduction above the limit would make the tax, and every payment, too low."""
+    facts = {"self_employment_net": profit, "business_owner_ss_wages": 0, "sep_ira_deduction": paid}
+    if profit >= 600000:  # over the limit of the 20% deduction, which then needs its own answer
+        facts["qbi_trade"] = {"w2_wages": 0, "ubia": 0, "is_sstb": False}
     if ok:
-        assert _report(LAW, self_employment_net=profit, business_owner_ss_wages=0, sep_ira_deduction=paid).federal.adjustments > paid
+        assert _report(LAW, **facts).federal.adjustments > paid
     else:
         with pytest.raises(ProjectionError, match="sep_ira_deduction"):
-            _report(LAW, self_employment_net=profit, business_owner_ss_wages=0, sep_ira_deduction=paid)
+            _report(LAW, **facts)
 
 
 def test_a_sep_needs_the_years_limit():
