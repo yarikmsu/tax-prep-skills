@@ -92,8 +92,8 @@ SCENARIO_INCOME_VERSION = 3
 
 YEAR_END_SCHEMA = "tax-year-end/v1"
 MOVE_KEYS = {"name", "changes", "by", "cash", "later", "missing", "state_follows", "sep_confirmed"}
-SEP_QUESTION = ("confirm the SEP-IRA: nothing is paid yet for this year into a SEP-IRA, a solo 401(k) or another plan of the business, "
-                "which would share its limit; one person owns the whole profit; the business has no employees")
+SEP_QUESTION = ("confirm the SEP-IRA: what is already paid into it for this year is in the projection (`sep_ira_deduction`); nothing is "
+                "paid into a solo 401(k) or another plan of the business, which would share its limit; one person owns the whole profit; the business has no employees")
 
 
 @dataclass(frozen=True)
@@ -633,6 +633,9 @@ def _held_from_return(result: dict, inputs: dict) -> dict:
     held["qbi_trade"] = qbi_trade(result)
     recorded = _recorded_business_income(result)
     held.update(recorded)
+    if not recorded:
+        # Form 8995 line 2 is already net of the plan of the business. The profit is not.
+        held["planned_sep"] = _known_non_negative(sheet.get("schedule_1_line_16_retirement")) or 0.0
     if not recorded and inputs["self_employment_net"] <= 0:
         # What is on line 13a is not from this business.
         held.update(_recorded_qbi_component(result))
@@ -1020,7 +1023,8 @@ def _with_a_sep(result: dict, inputs: dict, deltas: dict, tax_law: dict, ss_wage
     if len(owners) != 1 or owners[0]["exempt"]:
         raise ScenarioError("A SEP-IRA contribution is priced for one owner who pays the self-employment tax on the profit "
                             "of the business. Work this one out with /tax-compute on a copy of the return.")
-    if _known_amount(_get(result, "schedule_se.schedule_1_line_16_retirement", default=None)):
+    already = _known_amount(_get(result, "schedule_se.schedule_1_line_16_retirement", default=None)) or 0.0
+    if already and not projected_start(result):
         raise ScenarioError("The return already deducts a retirement plan of the business (Schedule 1 line 16), and it shares "
                             "the limit of a SEP-IRA. Change that plan with /tax-compute on a copy of the return.")
     if _ny_pension(result):
@@ -1032,12 +1036,13 @@ def _with_a_sep(result: dict, inputs: dict, deltas: dict, tax_law: dict, ss_wage
                             "Run /tax-setup to fetch it.")
     earned = _earned(held, round(inputs["self_employment_net"] + deltas.get("self_employment_net", 0.0), 2), ss_wage_base)
     most = min(yearly, math.floor(earned * EMPLOYER_SHARE * 100) / 100)
-    if paid > most + .005:
-        raise ScenarioError(f"A SEP-IRA can take at most {_money(math.floor(most))} at this profit: 20% of the net profit less "
+    room = max(0.0, most - already)
+    if paid > room + .005:
+        raise ScenarioError(f"A SEP-IRA can take at most {_money(math.floor(room))}{' more' if already else ''} at this profit: 20% of the net profit less "
                             "half the self-employment tax, and never more than the year's limit. Enter that or less.")
     priced = {key: amount for key, amount in deltas.items() if key != "sep_ira"}
     priced["ira_distribution"] = round(priced.get("ira_distribution", 0.0) - paid, 2)
-    return {**inputs, "held": {**held, "planned_sep": paid}}, priced
+    return {**inputs, "held": {**held, "planned_sep": held.get("planned_sep", 0.0) + paid}}, priced
 
 
 def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: str,

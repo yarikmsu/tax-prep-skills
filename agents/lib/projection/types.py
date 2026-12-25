@@ -45,7 +45,7 @@ SCHEDULE_1A_UNFETCHED_NOTE = (
     "already-capped/phased amount.")
 
 
-OWN_ADJUSTMENTS = ("ira_deduction", "hsa_deduction", "student_loan_interest")
+OWN_ADJUSTMENTS = ("ira_deduction", "hsa_deduction", "student_loan_interest", "sep_ira_deduction")
 
 
 @dataclass(frozen=True)
@@ -115,6 +115,7 @@ class ProjectedInputs:
     ira_deduction: "float | None" = None
     hsa_deduction: "float | None" = None
     student_loan_interest: "float | None" = None
+    sep_ira_deduction: "float | None" = None  # already paid for the year; it lowers the business income too
     # HSA money that payroll takes out or the employer adds (W-2 box 12, code W). It is
     # in no wage figure here, and California and New Jersey tax it. None is unanswered.
     hsa_through_payroll: "float | None" = None
