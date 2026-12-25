@@ -83,11 +83,12 @@ Resolution order (pick the cheapest reliable source):
 
 - If `result.json` is fully computed for the same `tax_year`, read its
   taxable income / AGI and look up brackets in
-  `tax_law_<year>.json.federal.filing_statuses.<status>.brackets`
+  `tax_law_<year>.json.federal.filing_statuses.<status>.brackets`. For `--magi`,
+  add back the IRA deduction and the student loan interest (Schedule 1 lines 20 and 21)
 - Else, if `projection_inputs.json` has full-year forecast figures
   (`forecast_overrides` + `recurring_from_prior` + `ytd` annualized), run
   `sh agents/lib/run.sh -m agents.lib.projection --inputs projection_inputs.json --year {year} --json`
-  and read `federal.agi`, `federal.taxable_income` and `state.taxable_income`
+  and read `federal.agi`, `federal.ira_magi` (for `--magi`), `federal.taxable_income` and `state.taxable_income`
   (ask for the state rate when `state` is null), then look up each bracket.
   Never re-derive them by hand: the engine takes half of SE tax off before AGI
   and prices every deduction it models between AGI and taxable income, from the

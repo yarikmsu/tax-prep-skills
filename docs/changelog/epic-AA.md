@@ -5608,3 +5608,18 @@ The parse cost that #124 added was cut with a benchmark, `scripts/bench_masking.
 
 CI runs the suite in four processes. A test leg takes about 5 minutes where it took
 11 to 20, which matters because merges go one at a time.
+
+## AA162 — the year-end page (#279)
+
+`/tax-scenario` prices each planned move alone and all moves together, federal and
+California, from a finished return or a saved projection. Two moves can save less
+together than the two figures added up, so the page never adds them. A move that cannot
+be priced stays on the page with its reason. A later change let the projection take the
+IRA, HSA and student loan amounts that no paystub shows; without them a saving could read
+too high.
+
+## AA147 — every education credit is checked (#280)
+
+The tie-out works Form 8863 again from each student's expenses, with or without a 529
+plan, and checks that line 20 holds the credit together with the foreign tax credit. An
+amount on line 20 with no Form 8863 behind it is still not explained.

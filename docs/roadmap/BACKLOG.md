@@ -139,9 +139,9 @@ Trigger and range behavior is documented in
 
 | When | What | Why |
 |---|---|---|
-| **0. Advice before 2026-12-31** | **AA162** — one year-end report. **AA84** when the remaining FTB inputs are available. | The moves that lower the 2026 tax end on December 31, and today their figures are in five separate reports. |
+| **0. Advice before 2026-12-31** | **AA84** when the remaining FTB inputs are available. | The moves that lower the 2026 tax end on December 31. The year-end page shows them, and its California figures wait for these inputs. |
 | **1. Proof on whole households** | **AA115** — an agent prepares whole returns of invented households, first on the TY2025 law, and the five in `tests/test_households.py` are compared with commercial software. | The engine is well tested. What an agent does with it is not. |
-| **2. January to April, for the current users** | **AA83** — the TY2026 Form 540. **AA48** — the TY2026 Form 8949 boxes. **AA147** — check every education credit. **Y8** — the 2027 §6621 quarters, the 2026 exchange rates and the TY2026 state tables. | AA83 decides whether a California return for TY2026 can be checked here. AA48 blocks every TY2026 crypto import. The blocked table dates each check. AA147 is here because nothing stops a wrong one: an education credit without a 529 plan rests on hand figures. |
+| **2. January to April, for the current users** | **AA83** — the TY2026 Form 540. **AA48** — the TY2026 Form 8949 boxes. **Y8** — the 2027 §6621 quarters, the 2026 exchange rates and the TY2026 state tables. | AA83 decides whether a California return for TY2026 can be checked here. AA48 blocks every TY2026 crypto import. The blocked table dates each check. |
 | **3. After that** | **AA123** step 2 — the federal earned income credit screen, after the owner's replay. | The California screen shipped in #190. |
 | **Parked until a user needs it (Q30)** | **AA142**, **AA148–AA151**, **AA127** step 5b, **AA80**, **AA79**. | Each one serves a situation that no current user has. They do not all stop: the gaps in Forms 1116 and 8962 (AA142) and New York's 529 add-back (AA150) can let a too-low tax pass. Take the item before a household that needs it files. |
 | **Owner decision; excluded from the current implementation queue** | **Y1** — enable Discussions on the now-public repository, or demote the distribution goal in writing. | The TY2025 window ended 2026-10-15; the next opens in January 2027. |
@@ -275,16 +275,6 @@ Trigger and range behavior is documented in
   | High income and itemized deductions | NIIT, Additional Medicare Tax, AMT, mortgage interest, property tax, SALT and gifts |
   | HSA, estimates and prior-year credit | CA conformity adjustments, payment ownership and timing, Form 2210 and FTB 5805 |
 
-- **AA162 (P1, M): One year-end report.** `/tax-harvest`, `/tax-roth-convert`,
-  `/tax-retirement`, `/tax-withholding` and `/tax-scenario` each print a report of
-  their own, and the person has to put them together. The external review of
-  2026-12-23 asks for one page in answer to "what can I still do by December 31?".
-  One row for each move: what to do and until when, the change in this year's federal
-  and California tax, what it costs or saves later, the cash it needs, what was
-  assumed or is missing, and whether the figure is good enough to act on. The figures
-  come from the existing engines and the saved projection; the report adds none.
-  Moves that change each other's result, such as a harvested loss and a conversion,
-  are priced together, not added up.
 - **AA123 (P2, M): Screen the federal and California refundable credits (Q16).**
   The capability rule `earned_income_credit` (`agents/lib/capabilities.py`)
   discloses the federal EIC and FTB 3514's CalEITC, Young Child and Foster Youth
@@ -459,17 +449,6 @@ Trigger and range behavior is documented in
   with no repayment limitation, joins the tests when the TY2026 instructions
   publish.
   Found by the reviews of #164-#186.
-
-- **AA147 (P2, M): Tie every education credit to Form 8863's students.** Not
-  yet written to the queue standard. The tie-out recomputes Form 8863 only on a
-  return with a coordinated 529 row, so a return claiming the AOTC or LLC
-  without a 529 carries hand figures nothing checks; and even with one, the bound on `form_8863.nonrefundable_credit_schedule3_line3` stops
-  there, Schedule 3 line 3 and Form 1040 line 20 untied. Rows carry no
-  beneficiary key: `student_id` is unique among coordinated rows only, so a
-  plain row for a coordinated student, which can claim a second credit for one
-  person, passes. Recompute Form 8863 whenever `form_8863` claims a credit,
-  carry its nonrefundable credit through Schedule 3 to line 20, and refuse two
-  rows for one student. Found by #192's review.
 
 - **AA148 (P3, S): Name Form 5329 and FTB 3805P in the attachment checklist.**
   Not yet written to the queue standard. Since #192 the federal review requires
@@ -873,7 +852,7 @@ merge.
 | AA99 | #97 | A run governed on neither the original page nor the cleaned one still prints, as on main. A figure whose digits match a run governed on the original page masks wherever it prints, the safe direction. |
 | AA98 | #96 | A value is a label's own only within `_BESIDE` heights of the label or its dot leader. One further along its row leaves the label governing the line under it, which masks an identifier-shaped figure there, the safe direction. The overlay pass still decides which copies to keep as page text reads labels. |
 | AA127 | #128, #146, #158, #185, #188, #189, #220 | OPEN: no lot clears §1091 until `transaction_coverage` covers the window (#128); a purchase of another ticker needs a reviewed decision and a shared purchase holds the later lot (#146); every lot states `tax_advantaged`, a separate return each owner, and an unsold lot's own purchase holds the lots it may replace (#158); the report names the sale it assumes and the dates its figures hold for (#185); the effects by year (#188); matching in the order of the plan's sales, each order the file leaves open priced or held (#189). Step 5a holds ambiguous harvest inputs. Step 5b remains open. |
-| AA125 | #130, #192, #221 | the summed savings line is gone (#130); each 1099-Q is reconciled to its student's worksheet and the credit it serves, and Form 8863 recomputed where one exists (#192). Household education elections are compared together. AA147–AA151 track the follow-ups. |
+| AA125 | #130, #192, #221 | the summed savings line is gone (#130); each 1099-Q is reconciled to its student's worksheet and the credit it serves, and Form 8863 recomputed where one exists (#192). Household education elections are compared together. AA147 shipped; AA148–AA151 track the other follow-ups. |
 | AA118 | #131, #197, #198 | `reviewed_years` in the state registry is the one source of form years; `capabilities --coverage` runs at setup, and a year nobody reviewed stops before the documents are read. |
 | AA117 | #194, #195, #196 | — |
 | AA119 | #199, #200, #201, #202 | — |
@@ -897,6 +876,8 @@ merge.
 | AA142 | #222, #225, #226, #241, #242, #243, #244, #246, #261 | OPEN: employers, railroad tax, payments, donated goods, Form 8938, the Tax Table ceiling, the FBAR rate, Marketplace screening and the special-rate gain stops shipped. Forms 1116 and 8962 keep the gaps in Open. |
 | AA161 | #263, #265, #266 | A plan over the business deduction's income limit prices Form 8995-A for one business. Two of them, a separately worked form and a business that does not qualify are refused by name; a deduction held from a K-1 shrinks there by the most it can, so the cost can read high. A plan holds the return's lines 17, 20 and 23. |
 | AA163 | #275 | — |
+| AA162 | #279 | One page answers "what can I still do by December 31?": each move alone and all of them together, federal and California. |
+| AA147 | #280 | Form 8863 is worked again from each student's expenses on every return that claims a credit. |
 | AA143 | #261 | Closed as a stop: a Form 2555 claim holds the return. The worksheet itself was not built (#251). |
 | AA144 | #229 | — |
 | AA145 | #260, #263 | A forecast year of the multi-year Roth plan leaves out the business deduction from REIT dividends. |

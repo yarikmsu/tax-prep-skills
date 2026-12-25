@@ -213,7 +213,11 @@ def test_the_page_warns_only_about_what_can_be_wrong_here():
     def notes(*moves, **overrides):
         start = projected_result(_report(LAW, **overrides), FAMILY, LAST) if overrides else START
         return " ".join(_year_end(*moves, start=start)["notes"])
-    assert "outside payroll" in notes(DEFER)
+    # The projection says it, and only while a question about it is open.
+    answered = {"ira_deduction": 0, "hsa_deduction": 3000, "student_loan_interest": 0}
+    for overrides, said in (({"other_income": 0}, True), (answered, False)):
+        start = projected_result(_report(LAW, **overrides), FAMILY, LAST)
+        assert ("outside payroll" in scenario.render_year_end(_year_end(DEFER, start=start))) is said
     assert "short-term loss comes off" not in notes(LOSS)
     assert "short-term loss comes off" not in notes(LOSS, capital_gains_long=9000)
     assert "short-term loss comes off" in notes(LOSS, capital_gains_short=9000, capital_gains_long=9000)

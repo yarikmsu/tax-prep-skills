@@ -309,8 +309,8 @@ def test_a_plan_does_not_start_where_amt_moves_the_other_way(worksheet, amt, cre
 def test_a_plan_says_that_amt_is_not_worked_again():
     report, profile = _with_amt(exemption=150000, iso_bargain_element=0)
     assert report.federal.amt == 0
-    [note] = projected_result(report, profile)["meta"]["projection_notes"]
-    assert "alternative minimum tax" in note
+    note, unanswered = projected_result(report, profile)["meta"]["projection_notes"]
+    assert "alternative minimum tax" in note and unanswered == report.adjustments_note
 
 
 def test_a_plan_repeats_the_warning_about_two_businesses():
@@ -371,3 +371,18 @@ def test_a_projection_is_never_taken_for_the_return(tmp_path, capsys):
             use()
     assert filing_package._main(["--result", "result.json", "--workspace", str(tmp_path), "--draft"]) == 1
     assert "projection, not a finished return" in capsys.readouterr().err
+
+
+def test_a_plan_keeps_the_deductions_of_the_projection():
+    """An HSA and an IRA of the taxpayer's own sit beside the self-employment deduction on line 10."""
+    for business in ({}, BUSINESS):
+        saved = {"ira_deduction": 7000, "hsa_deduction": 4000, "student_loan_interest": 0}
+        report, result, profile = _projected(**business, **saved)
+        after, _, _ = _projected(**business, **saved, other_income=10000)
+        law = _salt_law()
+        plan = scenario.build_report(result, profile, law, 2026, "s", {"other_income": 10000}, None, DAY)
+        assert plan.diff.delta_total_tax == round(after.federal.total_tax - report.federal.total_tax, 2)
+        if business:
+            assert result["schedule_se"]["schedule_1_line_15_deductible_se_tax"] == round(report.federal.adjustments - 11000, 2)
+    _, unanswered, _ = _projected()
+    assert any("ira_deduction" in note for note in unanswered["meta"]["projection_notes"])

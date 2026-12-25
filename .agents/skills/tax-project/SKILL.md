@@ -99,6 +99,12 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    extra_pay_federal_withholding`, `extra_pay_state_withholding`) and how much of that pay
    `ytd.wages` already holds (`extra_pay_in_ytd`): the engine refuses without them. Where a
    job pays over $200,000, ask for `medicare_wages_over_200k`, as the template explains.
+   Ask what the taxpayer has already put into a traditional IRA and into an HSA outside
+   payroll, and the year's student loan interest. A contribution still planned stays out: it is a
+   move on the year-end page (`/tax-scenario`), which would count it twice. Work out how much of each can be deducted at
+   the projected income from the year's fetched limits, and enter `forecast_overrides.
+   ira_deduction`, `hsa_deduction` and `student_loan_interest`, 0 for none. Unanswered ones
+   are left out and the report says so; an amount that cannot be deducted makes the tax read low.
    With wages and self-employment profit, also ask for `ytd.ss_wages`: the year-to-date
    Social Security wages and tips (W-2 boxes 3 and 7). On a joint projection, ask too
    for the full-year figure of the spouse who owns the business, 0 if none, and enter
@@ -113,7 +119,8 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    computes provisional QBI before the haircut, and makes the itemization election.
    If the state's cache carries `state.modifications`, collect the reviewed
    full-year amount for every rule, including explicit zeroes, in
-   `forecast_overrides.state_modification_amounts`. Fetch eligibility and caps
+   `forecast_overrides.state_modification_amounts`. For California, leave out what
+   `hsa_deduction` holds: the engine adds it back by itself. Fetch eligibility and caps
    before entering these worksheet outputs; they are not YTD values and are
    not annualized. For `state.local`, answer every jurisdiction with an explicit
    boolean in `forecast_overrides.state_local_applicability`. An applicable
@@ -259,7 +266,7 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
 
    **`as_of_date` must be null, not empty, to mean "absent".** In an OPEN year every PRESENT value is validated and a malformed one is refused outright — the run produces no report at all, because substituting today's date would silently relabel the YTD figures beside it. A workspace created from an older template may carry `"as_of_date": ""` (or `0`), which used to fall through to today's date and now blocks: edit it to `null`, to the MM-DD the YTD figures are current to, or pass `--as-of MM-DD` for this run.
 
-   **Read these 23 things out of the payload before you summarize anything.** The
+   **Read these 25 things out of the payload before you summarize anything.** The
    markdown in the next step carries them in prose, but the audit line below is written
    from HERE, and `safe_harbor.covered` alone is not the verdict:
 
@@ -274,6 +281,8 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
      credit and preserve the AMT caveat together. The same command with
      `--review-frame` in place of `--json` prints only the figures that
      worksheet must match.
+   - **`ira_magi`** (in `federal`) — the income that the IRA limits read: AGI with the IRA
+     deduction and the student loan interest added back. Use it, not `federal.agi`, for them.
    - **`irmaa`** — read `modeled`, `note`, income/premium years, MAGI and beneficiary
      count. Report modeled annual surcharges per beneficiary and household separately
      from income tax. An unavailable premium-year cache gives no verified future
@@ -382,6 +391,9 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
      priced for one business owner. Ask whether both spouses have a business; if so, the
      SE tax, balance and payment targets can be too low or too high. Surface it verbatim
      beside them, and settle the wage figures where it questions them.
+   - **`adjustments_note`** — non-null where the IRA, HSA or student loan question has no
+     answer, where one of the amounts shrinks as income grows, or where the state's tax does
+     not count them. Surface it, and ask what is unanswered.
    - **`itemized_deduction_note`** — non-null wherever either projection priced a
      declared itemized total, which it holds as entered while parts of it move with
      income, so the tax and payments can read high or low. Surface it verbatim, and

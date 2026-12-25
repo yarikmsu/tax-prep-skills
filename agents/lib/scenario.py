@@ -1523,9 +1523,6 @@ def _price_moves(moves: "list[dict]", price, tax_free: str, pension: bool) -> di
 def _page_notes(start: ScenarioReport, moves: "list[dict]") -> "list[str]":
     """What this start or this list of moves can make wrong, beside the engine's own notes."""
     notes = ["- The alternative minimum tax, Medicare premiums and refundable credits."]
-    if start.projected:
-        notes += ["- An HSA or IRA contribution made outside payroll, and student loan interest: the projection has no place "
-                  "for them. With one, its tax and the savings here can read high."]
     if start.inputs["schedule_1a_deduction"]:
         notes += ["- The deductions for seniors, tips, overtime and car loans stay as they are. A move that raises income can "
                   "shrink them, so it can cost more than shown."]

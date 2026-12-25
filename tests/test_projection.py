@@ -5580,7 +5580,7 @@ def test_the_payload_field_count_matches_the_bullets_that_follow_it(skill):
              "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
              "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
              "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20,
-             "21": 21, "22": 22, "23": 23}
+             "21": 21, "22": 22, "23": 23, "24": 24, "25": 25}
     text = skill_text(skill)
     stated = re.search(
         r"Read these (\w+) things out of the payload", text)
@@ -7318,3 +7318,105 @@ def test_a_charitable_deduction_says_which_gifts_qualify():
     itemizer = _report({"charitable_cash_gifts": 1500,
                         "itemized_deductions": 45000}, tax_law=_gift_law())
     assert itemizer.charitable_gifts_note is None
+
+
+DEDUCTIONS = {"ira_deduction": 7000, "hsa_deduction": 4000, "student_loan_interest": 2500}
+
+
+def test_money_put_away_outside_payroll_lowers_the_projected_income():
+    plain, after = _report(), _report(DEDUCTIONS)
+    assert after.federal.gross_income == plain.federal.gross_income
+    assert after.federal.adjustments == 13500
+    assert round(plain.federal.agi - after.federal.agi, 2) == 13500
+    # The couple is in the 20% bracket here: 13,500 * 20%.
+    assert round(plain.federal.total_tax - after.federal.total_tax, 2) == 2700
+
+
+def test_california_gives_no_hsa_deduction():
+    plain, after = _report(profile={**_profile_mfj(), "address": {"state": "CA"}}), _report(
+        DEDUCTIONS, profile={**_profile_mfj(), "address": {"state": "CA"}})
+    # The IRA and the student loan interest count there: 9,500 at 5%.
+    assert round(plain.state.agi - after.state.agi, 2) == 9500
+    assert round(plain.state.tax - after.state.tax, 2) == 475
+    # Its exemption credit shrinks with the federal income, which the HSA does lower.
+    seen = []
+    real = P._projected_ca_tax
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(P, "_projected_ca_tax", lambda taxable, agi, *a: seen.append(agi) or real(taxable, agi, *a))
+        for overrides in ({}, DEDUCTIONS):
+            _report(overrides, profile={**_profile_mfj(), "address": {"state": "CA"}})
+    assert round(seen[0] - seen[1], 2) == 13500
+
+
+def test_the_business_deduction_is_not_lowered_by_an_ira():
+    business = {"self_employment_net": 20000, "business_owner_ss_wages": 0}
+    plain, after = _report(business), _report({**business, **DEDUCTIONS})
+    assert after.federal.qbi_deduction == plain.federal.qbi_deduction > 0
+    assert after.federal.se_tax == plain.federal.se_tax
+    assert round(after.federal.adjustments - plain.federal.adjustments, 2) == 13500
+
+
+@pytest.mark.parametrize("key", sorted(DEDUCTIONS))
+def test_a_deduction_nobody_asked_about_is_named(key):
+    unanswered = _report({**DEDUCTIONS, key: None})
+    assert f"forecast_overrides.{key}" in unanswered.adjustments_note
+    assert unanswered.adjustments_note in P.render_markdown(unanswered)
+    assert _report({name: 0 for name in DEDUCTIONS}).adjustments_note is None
+    with pytest.raises(P.ProjectionError, match=key):
+        _report({key: -1})
+
+
+def test_only_california_takes_the_deductions_off_its_own_income():
+    """New Jersey gives neither an IRA nor an HSA deduction. No reviewed rule says which other state does."""
+    law = _tax_law_2026()
+    law["state"]["code"] = "NJ"
+    home = {**_profile_mfj(), "address": {"state": "NJ"}}
+    plain, after = _report(profile=home, tax_law=law), _report(DEDUCTIONS, profile=home, tax_law=law)
+    assert after.state.tax == plain.state.tax > 0
+    assert "NJ" in after.adjustments_note and "too high" in after.adjustments_note
+    california = _report(DEDUCTIONS, profile={**home, "address": {"state": "CA"}})
+    assert "state tax" not in california.adjustments_note
+
+
+@pytest.mark.parametrize("code, rule, own", [("CA", "hsa_employer_money", 4000), ("NJ", "hsa_contributions", 0)])
+def test_a_states_own_rules_start_from_the_federal_income(monkeypatch, code, rule, own):
+    """California adds the HSA deduction back by itself. Another state's rules do all of their own adding."""
+    law = _tax_law_2026()
+    law["state"]["code"] = code
+    law["state"]["modifications"] = {"rules": [{"id": rule, "direction": "add"}]}
+    monkeypatch.setattr(P, "state_rules_for_year", lambda *a: law["state"]["modifications"])
+    monkeypatch.setattr(P, "compute_state_modifications",
+                        lambda agi, amounts, *a: {"state_agi": agi + sum(amounts.values())})
+    home = {**_profile_mfj(), "address": {"state": code}}
+
+    def report(answer, **overrides):
+        return _report({**overrides, "state_modification_amounts": {rule: answer}}, profile=home, tax_law=law)
+    plain, after = report(0), report(500, hsa_deduction=4000, ira_deduction=7000, student_loan_interest=0)
+    assert round(after.state.agi - plain.state.agi, 2) == 500 + own - 11000
+    assert "no reviewed rule" not in after.adjustments_note
+    # The same money typed in both places would be taxed twice in California, so the report asks.
+    assert ("counted twice" in after.adjustments_note) is (code == "CA")
+    assert "counted twice" not in report(0, hsa_deduction=4000).adjustments_note
+    assert "counted twice" not in (report(500, **{name: 0 for name in DEDUCTIONS}).adjustments_note or "")
+
+
+def test_the_income_for_ira_limits_adds_back_what_the_law_adds_back():
+    plain, after = (P._report_to_dict(_report(overrides))["federal"] for overrides in ({}, DEDUCTIONS))
+    assert plain["ira_magi"] == plain["agi"]
+    # The IRA deduction and the student loan interest, not the HSA (Publication 590-A, Worksheet 1-1).
+    assert after["ira_magi"] == round(after["agi"] + 9500, 2)
+
+
+def test_the_deductions_are_said_to_be_held_as_entered():
+    note = _report({**DEDUCTIONS, "hsa_deduction": 0}).adjustments_note
+    assert "as entered" in note and "shrink" in note
+    assert _report({"ira_deduction": 0, "hsa_deduction": 4000, "student_loan_interest": 0}).adjustments_note is None
+
+
+def test_a_separate_filer_deducts_no_student_loan_interest():
+    separate = {**_profile_mfj(), "filing_status": "MFS"}
+    with pytest.raises(P.ProjectionError, match="student_loan_interest"):
+        _report({"student_loan_interest": 2500}, profile=separate)
+    # Zero is an answer: the next stop is the missing table of the test's law file.
+    with pytest.raises(P.ProjectionError, match="No federal brackets"):
+        _report({"student_loan_interest": 0}, profile=separate)

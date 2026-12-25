@@ -30,6 +30,7 @@ from agents.lib.projection.types import (  # noqa: E402,F401
     CA_ES_SCHEDULE,
     CaSafeHarbor,
     FederalProjection,
+    OWN_ADJUSTMENTS,
     ProjectedInputs,
     ProjectionError,
     ProjectionReport,
@@ -391,6 +392,27 @@ def _business_owner_note(fs: str, federal, proj) -> "str | None":
         note += (" The owner's Social Security wages entered are more than `ytd.ss_wages` projects for both "
                  "spouses: check both, since a figure too high makes the SE tax too low.")
     return note
+
+
+def _adjustments_note(proj, state) -> "str | None":
+    notes = []
+    unanswered = [f"`forecast_overrides.{name}`" for name in OWN_ADJUSTMENTS if getattr(proj, name) is None]
+    if unanswered:
+        notes.append(f"Not answered: {', '.join(unanswered)}. Money put into an IRA or an HSA outside payroll, and student "
+                     "loan interest, can lower the tax. They are not counted here, so the tax and every payment can be too "
+                     "high. Enter 0 for none.")
+    if proj.ira_deduction or proj.student_loan_interest:
+        notes.append("The IRA deduction and the student loan interest are taken as entered. Both shrink as income grows, so "
+                     "work them out again for a plan that raises income: it can cost more than shown.")
+    amounts = proj.state_modification_amounts
+    if state is not None and state.code == "CA" and proj.hsa_deduction and any(
+            amount for rule, amount in (amounts or {}).items() if "hsa" in rule.lower()):
+        notes.append("`hsa_deduction` is added back for California by itself. If the HSA amount in `state_modification_amounts` "
+                     "holds the same money, it is counted twice and the California tax is too high: take it out there.")
+    if proj.own_adjustments and state is not None and state.code != "CA" and not state.form_modeled and amounts is None:
+        notes.append(f"The {state.code} state tax does not count the IRA, HSA and student loan deductions, because no reviewed rule "
+                     "here says which of them it allows. It can be too high.")
+    return " ".join(notes) or None
 
 
 def _employer_medicare_limit(tax_law: dict) -> "float | None":
@@ -1173,6 +1195,7 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
         medicare_wages_over_200k=_declared_answer(overrides, "medicare_wages_over_200k"),
         extra_pay_federal_withholding=round(extra_federal, 2),
         other_income=_num(overrides.get("other_income"), "other_income"),
+        **{name: _declared_answer(overrides, name) for name in OWN_ADJUSTMENTS},
         # _nonneg_num, at the PARSE boundary, named for the JSON field the
         # user actually edits. A negative here is invalid input either way,
         # but `_num` let it through to inflate the shortfall upstream and
@@ -1256,6 +1279,9 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
     # brackets and the single standard deduction. This is the boundary the
     # wrong key is USED at, so it is the one that has to refuse.
     fs = _canonical_status(profile.get("filing_status"), "federal projection")
+    if fs == "MFS" and proj.student_loan_interest:
+        raise ProjectionError("forecast_overrides.student_loan_interest: a married person who files separately cannot "
+                              "deduct it (IRC §221(e)(2)). Enter 0.")
     full_key = _full_status_key(fs)
     bin_key = _binary_status_key(fs)
     fed = tax_law.get("federal", {}) or {}
@@ -1289,7 +1315,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
 
     gross = (proj.wages + cap_gain_in_gross + ordinary_short + proj.ordinary_dividends
              + proj.taxable_interest + proj.other_income + proj.self_employment_net)
-    adjustments = se["deductible_half"]
+    adjustments = round(se["deductible_half"] + proj.own_adjustments, 2)
     agi = max(0.0, gross - adjustments)
 
     if proj.schedule_a_inputs is not None:
@@ -2660,6 +2686,7 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
         mfs_deduction_note=mfs_deduction_note,
         state_mfs_deduction_note=state_mfs_deduction_note,
         business_owner_note=_business_owner_note(fs, federal, proj),
+        adjustments_note=_adjustments_note(proj, state),
         medicare_withholding_note=_medicare_withholding_note(proj, tax_law),
         itemized_deduction_note=_itemized_deduction_note(federal, state),
         charitable_gifts_note=_charitable_gifts_note(
@@ -3756,7 +3783,9 @@ def _report_to_dict(r: ProjectionReport) -> dict:
         "baseline_source": r.baseline_source, "degraded": r.degraded,
         "has_prior_archive": r.has_prior_archive,
         "proj": vars(r.proj),
-        "federal": {key: value for key, value in vars(r.federal).items() if key != "schedule_a"},
+        "federal": {**{key: value for key, value in vars(r.federal).items() if key != "schedule_a"},
+                    # The income that the IRA limits read (Publication 590-A, Worksheets 1-1 and 2-1).
+                    "ira_magi": round(r.federal.agi + (r.proj.ira_deduction or 0.0) + (r.proj.student_loan_interest or 0.0), 2)},
         "irmaa": r.irmaa,
         "state": (vars(r.state) if r.state is not None else None),
         "safe_harbor": vars(r.safe_harbor),
@@ -3783,6 +3812,7 @@ def _report_to_dict(r: ProjectionReport) -> dict:
         "mfs_deduction_note": r.mfs_deduction_note,
         "state_mfs_deduction_note": r.state_mfs_deduction_note,
         "business_owner_note": r.business_owner_note,
+        "adjustments_note": r.adjustments_note,
         "medicare_withholding_note": r.medicare_withholding_note,
         "itemized_deduction_note": r.itemized_deduction_note,
         "charitable_gifts_note": r.charitable_gifts_note,
@@ -4205,6 +4235,13 @@ def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
     federal_agi = state_agi = (proj.wages + cap_in_income + proj.ordinary_dividends
                  + proj.taxable_interest + proj.other_income
                  + proj.self_employment_net - se_deduction)
+    if code == "CA" or "modifications" in state_cfg:
+        # A state's reviewed rules start from federal AGI and add back what it does not allow.
+        federal_agi = state_agi = state_agi - proj.own_adjustments
+    if code == "CA":
+        # California taxes the money put into an HSA and follows the federal
+        # return on the other two (Schedule CA (540), Part I, Section C).
+        state_agi += proj.hsa_deduction or 0.0
     if "modifications" in state_cfg:
         try:
             rules = state_rules_for_year(tax_law, tax_law.get("tax_year"), "modifications")

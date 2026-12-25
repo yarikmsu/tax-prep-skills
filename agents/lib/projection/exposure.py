@@ -470,7 +470,8 @@ def _tax_notes(report: ProjectionReport) -> "list[str]":
     """The projection's own warnings about its tax, which the planners start from."""
     return [note for note in (
         report.federal.amt_note or AMT_HELD, SCHEDULE_1A_UNFETCHED_NOTE if report.federal.schedule_1a_unfetched else None,
-        report.mfs_deduction_note, report.itemized_deduction_note, report.charitable_gifts_note, report.business_owner_note) if note]
+        report.mfs_deduction_note, report.itemized_deduction_note, report.charitable_gifts_note, report.business_owner_note,
+        report.adjustments_note) if note]
 
 
 def _business_sections(proj, fed, year: int, profit: float) -> dict:
@@ -485,7 +486,7 @@ def _business_sections(proj, fed, year: int, profit: float) -> dict:
             "schedule_1_line_3_business_income": profit, "total": round(proj.other_income + profit, 2)}}
     if profit > 0:
         sections["schedule_se"] = {
-            "schedule_1_line_15_deductible_se_tax": fed.adjustments, "schedule_2_line_4_se_tax": fed.se_tax,
+            "schedule_1_line_15_deductible_se_tax": round(fed.adjustments - proj.own_adjustments, 2), "schedule_2_line_4_se_tax": fed.se_tax,
             "by_owner": {"primary": {"schedule_c_net_subject_to_se": profit, "line_8d_social_security_wages": pay or 0.0}}}
     return sections
 
