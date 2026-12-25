@@ -14,8 +14,10 @@ executing the eligible harvest **this tax year**.
 Federal savings is **anchored** to the real `result.json` line 24 (same contract
 as `/tax-scenario` and `/tax-roth-convert`): only the marginal effect of the
 harvest is computed against the keystone, so the rendered savings is the actual
-$ delta around your real tax. State savings is a simplified estimate
-(`state_ordinary_marginal_rate × federal_taxable_income_reduction`), and is one
+$ delta around your real tax. State savings come from the state calculator of
+`/tax-scenario` where it can price the start: a saved projection of a Californian, or
+a return with reviewed `state_planning_inputs`. Elsewhere they are a simplified estimate
+(the federal taxable-income reduction through the state's ordinary brackets), and are one
 of three states depending on `tax_law.state`:
 - **Modeled** — `state.brackets` is populated: state savings is the estimate above.
 - **No state income tax** — `state.type == "none"` (FL, TX, ...) AND the full
@@ -395,8 +397,9 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
 - **Federal savings** is anchored — it's the precise Δ around `result.json` line 24
   via the shared `compute_scenario` keystone, so it accounts for character preservation
   (ST loss → ordinary, LT loss → LTCG when offsetting LT gains) and the $3K loss cap.
-- **State savings** is a *simplified* estimate: state ordinary marginal rate × federal
-  taxable-income reduction. Most states (CA, NJ, NY, MA, etc.) tax capital gains as
+- **State savings**: the report says which way it worked them out. Either the state tax of the
+  start, worked again at the lower income, or a *simplified* estimate: the federal
+  taxable-income reduction through the state's ordinary brackets. Most states (CA, NJ, NY, MA, etc.) tax capital gains as
   ordinary income, so this is close; states with preferential cap-gains treatment may
   differ.
 - **Value-per-dollar** column on the per-lot table is a heuristic for ranking, not a
