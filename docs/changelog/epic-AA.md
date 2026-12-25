@@ -5603,3 +5603,8 @@ A seeded fuzz script measures the table masker. Two rules that would stop false
 masks were tried and dropped, because each one printed new identifiers. Whole combs beside an
 identifier column are masked, and unreadable values under a shared heading refuse.
 The parse cost that #124 added was cut with a benchmark, `scripts/bench_masking.py`.
+
+## AA163 — shorter CI (#275)
+
+CI runs the suite in four processes. A test leg takes about 5 minutes where it took
+11 to 20, which matters because merges go one at a time.

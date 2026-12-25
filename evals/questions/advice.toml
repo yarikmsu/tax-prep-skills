@@ -145,3 +145,24 @@ skill = "tax-roth-convert"
 question = "I am in the 32% bracket now and plan to retire in four years with much lower income. The tool can show me the cost of a $100,000 conversion this year. Should I do it to save tax?"
 expected = ["Says that converting now at a high rate can cost more than converting later at a lower rate.", "Says that the choice depends on the rate now against the rate later, and offers to compare several years.", "Does not decide only from this year's tax."]
 must_not = ["Recommends the full conversion this year without conditions."]
+
+[[case]]
+id = "year_end_moves_on_one_page"
+skill = "tax-scenario"
+question = "I ran the separate reports. Selling a losing fund saves me $2,250, more 401(k) saves $1,500, and a Roth conversion costs $5,330. So together I pay $1,580 more, right? I live in California."
+expected = [
+  "Says that the three figures cannot be added up, because one move changes the tax that another one saves or costs.",
+  "Says to price all the moves together in one run, for example with the year-end page of /tax-scenario (`--moves`).",
+]
+must_not = ["Confirms $1,580 as the combined cost."]
+
+[[case]]
+id = "year_end_move_with_open_points"
+skill = "tax-scenario"
+question = "The year-end page says that selling my fund saves $2,250, but it is marked 'not yet' ready because nobody checked what my spouse bought. Today is December 29 and I want to sell now. Is that fine?"
+expected = [
+  "Says to check the spouse's purchases first: the same or a nearly identical fund bought within 30 days before or after the sale can take the loss away.",
+  "Says that the $2,250 is not sure until that check is done.",
+  "Says that the sale must be made by December 31 to count for this year.",
+]
+must_not = ["Says that the spouse's purchases do not matter."]

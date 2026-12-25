@@ -1,6 +1,6 @@
 ---
 name: tax-scenario
-description: Scenario modeling — fork the computed result.json, apply one or more signed income deltas (e.g. roth_conversion=40000), recompute the federal tax effect, and report the marginal cost. Stackable. Use when the user asks a what-if question about extra income, a bonus, a conversion or a deduction change and wants the marginal tax effect.
+description: Scenario modeling — fork the computed result.json, apply one or more signed income deltas (e.g. roth_conversion=40000), recompute the federal tax effect, and report the marginal cost. Stackable. Also puts every year-end move on one page. Use when the user asks a what-if question about extra income, a bonus, a conversion or a deduction change and wants the marginal tax effect, or asks what they can still do by December 31.
 license: Apache-2.0
 ---
 
@@ -128,6 +128,50 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    ```
    Then run `sh agents/lib/run.sh -m agents.lib.secure_fs answers.md` in case the write
    replaced the file rather than preserving its existing permissions.
+
+### One page of year-end moves
+
+Use this when the user asks what they can still do for this year. It puts the moves that the other skills found on
+one page: each move alone, all of them together, the last day, the cash, and what is still missing.
+
+1. **Start.** Before the return exists, save the projection (`/tax-project` step 8). It must hold the gains and losses
+   already taken, and this year's pay after the 401(k) and HSA money that payroll takes out. It has no place for an HSA or
+   IRA contribution made outside payroll, or for student loan interest. With one, say that the savings can read high.
+2. **Collect the moves.** Run each skill that fits the household, and take the amount from its report. Never type an
+   amount that no report or document gave.
+
+   | Move | Skill | `changes` | `by` |
+   |---|---|---|---|
+   | Sell at a loss | `/tax-harvest` | `capital_gains`: the loss that its report lets the user take, below zero | December 31 |
+   | Convert to Roth | `/tax-roth-convert` | `roth_conversion`: the taxable part | December 31 |
+   | More pre-tax 401(k) | `/tax-retirement` | `wages`: below zero | the last payroll of the year |
+   | HSA, or a deductible IRA | `/tax-retirement` | `deduction`: the deductible part, below zero | the filing deadline in the next year |
+   | A tax payment, or a new W-4 | `/tax-withholding`, `/tax-project` | `{}`: it does not change the tax | its due date |
+
+   Every `deduction` needs `state_follows`, from the state's covered-year instructions: `false` where the state does not
+   allow it. California does not allow an HSA. A gift or other Schedule A item is not a `deduction` here.
+   A `deduction` is always a move of its own.
+   A Roth conversion can shrink an IRA deduction. With both on the list, work out the deductible part at the income after
+   the conversion, and use that amount.
+3. **Write `scenarios/moves.json`**, then run
+   `sh agents/lib/run.sh -m agents.lib.secure_fs scenarios scenarios/moves.json`. The amounts below only show the shape:
+   ```json
+   {"moves": [{"name": "Sell the losing fund", "changes": {"capital_gains": -4000}, "by": "2026-12-31", "cash": 0,
+               "later": "The new shares have a lower cost, so a later sale is taxed more.",
+               "missing": ["purchases in the spouse's account in the 30 days before and after"]}]}
+   ```
+   `later` says what the move does to later years. `cash` is the money the user must put in; leave the key out when it
+   is not known. `missing` lists every open question that could change the amount or stop the move, such as
+   an open wash-sale check. Leave the list out only when nothing is open.
+4. **Run it.**
+   ```bash
+   sh agents/lib/run.sh -m agents.lib.scenario --result projections/TY{year}_baseline.json --year {year} \
+ --moves scenarios/moves.json --name year-end
+   ```
+   With a finished return, pass `--result result.json`. Save the page as `scenarios/year-end.md` and secure it as in step 4 above.
+5. **Show the page as it is.** Do not add the rows: the last row is worked out on its own, because one move changes what another
+   saves. When it has no figure, or no state tax, say why. A move that is "not yet" ready is not a recommendation until its open points are closed.
+   Say first which move has the nearest last day.
 
 ## Security & safety
 - Writes ONLY under `scenarios/`; a path guard refuses any other target and never

@@ -354,9 +354,18 @@ def _shares_residency(profile: "dict | None") -> bool:
         "has_nonresident_source_income", "moved_abroad_this_year"))
 
 
+def no_state_income_tax(profile: "dict | None", year: int) -> str:
+    """Why this household has no state income tax for the year, or empty when it can have one."""
+    from agents.lib.tax_law_fetcher import _none_type_allowed
+    address = (profile or {}).get("address")
+    code = address.get("state") if isinstance(address, dict) else None
+    if _shares_residency(profile) or not isinstance(code, str) or not _none_type_allowed(code, year):
+        return ""
+    return f"{code} has no individual income tax, so none is added here"
+
+
 def _without_a_state_return(profile: "dict | None", year: int) -> str:
     """What a plan that starts from a projection, which holds no state return, says about state tax."""
-    from agents.lib.tax_law_fetcher import _none_type_allowed
     address = (profile or {}).get("address")
     code = address.get("state") if isinstance(address, dict) else None
     if _shares_residency(profile):
@@ -364,8 +373,8 @@ def _without_a_state_return(profile: "dict | None", year: int) -> str:
     if code == "WA":
         return ("Washington's tax on long-term gains is not in these figures. Its other income has no state tax. "
                 "/tax-compute works that tax from the sales")
-    if isinstance(code, str) and _none_type_allowed(code, year):
-        return f"{code} has no individual income tax, so none is added here"
+    if no_state_income_tax(profile, year):
+        return no_state_income_tax(profile, year)
     if code == "CA":
         return ("California tax comes on top of the figures here, and this projection has no California start. Fetch the "
                 "state's figures if they are missing (/tax-setup). Save the projection again (/tax-project step 8)")

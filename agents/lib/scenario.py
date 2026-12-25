@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+from agents.lib.irs_dates import next_business_day  # noqa: E402
 from agents.lib.projection import (  # noqa: E402
     ProjectionError,
     _binary_status_key,
@@ -60,7 +61,7 @@ from agents.lib.tax_computations.federal.schedule_c import (  # noqa: E402
     has_business_activity,
     tied_line_31,
 )
-from agents.lib.tax_computations.state.planning import price_state_points  # noqa: E402
+from agents.lib.tax_computations.state.planning import no_state_income_tax, price_state_points  # noqa: E402
 from agents.lib.tie_out import (  # noqa: E402
     ca_values_agree,
     government_workpaper_is_scaffold,
@@ -87,6 +88,9 @@ DELTA_KEYS = set(SCENARIO_INPUT_KEYS) | set(DELTA_ALIASES)
 # Version 1 left out the return's other adjustments and NIIT. Version 2 priced
 # NIIT with no net capital loss, and for a claimed foreign income exclusion.
 SCENARIO_INCOME_VERSION = 3
+
+YEAR_END_SCHEMA = "tax-year-end/v1"
+MOVE_KEYS = {"name", "changes", "by", "cash", "later", "missing", "state_follows"}
 
 
 @dataclass(frozen=True)
@@ -868,6 +872,8 @@ def resolve_base(result: dict, base_scenario: "dict | None", year: int,
             "applied_deltas": [],
             "base_label": "result.json",
         }
+    if base_scenario.get("schema") == YEAR_END_SCHEMA:
+        raise ScenarioError("--base names a year-end report, which holds several plans. Stack on a single scenario.")
     if base_scenario.get("schema") != "tax-scenario/v1":
         raise ScenarioError("--base file is not a tax-scenario/v1 scenario.")
     # A base from a different tax year carries that year's baseline numbers, which
@@ -1433,6 +1439,218 @@ def salt_phasedown_caveat(may_move: bool, effect: str) -> "list[str]":
             "filed /tax-compute return applies it exactly."]
 
 
+def _read_move(move, year: int, today: datetime.date) -> dict:
+    """One move of a year-end report, checked. What is not known stays not known."""
+    if not isinstance(move, dict) or not isinstance(move.get("name"), str) or not move["name"].strip():
+        raise ScenarioError("Each move needs a name, in words.")
+    name = redact(move["name"])
+    unknown = set(move) - MOVE_KEYS
+    if unknown:
+        raise ScenarioError(f"{name}: unknown key {', '.join(sorted(map(redact, unknown)))}. Use {', '.join(sorted(MOVE_KEYS))}.")
+    changes = move.get("changes")
+    if not isinstance(changes, dict):
+        raise ScenarioError(f"{name}: `changes` must hold KEY: AMOUNT pairs, or be empty when the tax does not change.")
+    try:
+        by = datetime.date.fromisoformat(move["by"])
+    except (KeyError, TypeError, ValueError):
+        raise ScenarioError(f"{name}: `by` must be the last day to act, as YYYY-MM-DD.") from None
+    if by < today:
+        raise ScenarioError(f"{name}: its last day, {by}, has passed.")
+    if "deduction" in changes and len(changes) > 1:
+        raise ScenarioError(f"{name}: a `deduction` has a later last day than other changes. Give it a move of its own.")
+    last = next_business_day(datetime.date(year + 1, 4, 15)) if "deduction" in changes else datetime.date(year, 12, 31)
+    if changes and by > last:
+        raise ScenarioError(f"{name}: a move after {last} does not count for {year}.")
+    if not isinstance(move.get("later"), str) or not move["later"].strip():
+        raise ScenarioError(f"{name}: `later` must say what the move does to the tax of later years.")
+    missing, follows = move.get("missing", []), move.get("state_follows", True)
+    if not isinstance(missing, list) or not all(isinstance(item, str) and item.strip() for item in missing):
+        raise ScenarioError(f"{name}: `missing` must list what is still not known, in words.")
+    if not isinstance(follows, bool):
+        raise ScenarioError(f"{name}: `state_follows` must be true or false.")
+    for key, amount in [*changes.items(), *([("cash", move["cash"])] if "cash" in move else [])]:
+        if isinstance(amount, bool) or not isinstance(amount, (int, float)) or not math.isfinite(amount):
+            raise ScenarioError(f"{name}: {redact(key)} must be a number.")
+    if changes.get("deduction", 0) > 0:
+        raise ScenarioError(f"{name}: a deduction lowers income, so its amount is below zero.")
+    if "deduction" in changes and "state_follows" not in move:
+        raise ScenarioError(f"{name}: say in `state_follows` if the state allows this deduction. California does not allow an HSA.")
+    if not follows and set(changes) != {"deduction"}:
+        raise ScenarioError(f"{name}: only a deduction can have `state_follows` false.")
+    # A deduction above the line lowers ordinary income, like a smaller IRA distribution.
+    tokens = [f"{'ira_distribution' if key == 'deduction' else key}={amount!r}" for key, amount in changes.items()]
+    return {"name": name, "by": by.isoformat(), "cash": move.get("cash"), "later": redact(move["later"]),
+            "missing": [redact(item) for item in missing], "state_follows": follows,
+            "is_deduction": "deduction" in changes, "changes": parse_deltas(tokens) if tokens else {}}
+
+
+def _add_changes(moves: "list[dict]") -> dict:
+    total: dict = {}
+    for move in moves:
+        for key, amount in move["changes"].items():
+            total[key] = round(total.get(key, 0) + amount, 2)
+    return total
+
+
+def _price_moves(moves: "list[dict]", price, tax_free: str, pension: bool) -> dict:
+    """Federal and state tax of these moves together. No state price leaves the total open.
+
+    `tax_free` says why there is no state income tax, when there is none. `pension`: New York would
+    read a deduction, which this module prices as a smaller IRA distribution, as a smaller pension."""
+    out: dict = {"federal": 0.0, "state": 0.0, "total": 0.0, "problem": "", "state_notes": [], "notes": []}
+    if not any(move["changes"] for move in moves):
+        return out
+    unknown = {"federal": None, "state": None, "total": None}
+    if pension and any(move["is_deduction"] and move["state_follows"] for move in moves):
+        return out | unknown | {"problem": "New York's pension exclusion would move with this deduction. Work it out with "
+                                           "/tax-compute on a copy of the return."}
+    in_state = _add_changes([move for move in moves if move["state_follows"]])
+    try:
+        whole, followed = price(_add_changes(moves)), price(in_state)
+    except (ScenarioError, ProjectionError, ValueError) as e:
+        return out | unknown | {"problem": redact(e)}
+    out["federal"], out["notes"] = whole.diff.delta_total_tax, _open_points(whole)
+    state = followed.state_effect
+    if tax_free:
+        out["state_notes"] = [tax_free]
+    elif in_state:
+        out["state_notes"] = state.get("limitations", [])
+        out["state"] = state["delta_total_tax"] if state["modeled"] else None
+    out["total"] = None if out["state"] is None else round(out["federal"] + out["state"], 2)
+    return out
+
+
+def _page_notes(start: ScenarioReport, moves: "list[dict]") -> "list[str]":
+    """What this start or this list of moves can make wrong, beside the engine's own notes."""
+    notes = ["- The alternative minimum tax, Medicare premiums and refundable credits."]
+    if start.projected:
+        notes += ["- An HSA or IRA contribution made outside payroll, and student loan interest: the projection has no place "
+                  "for them. With one, its tax and the savings here can read high."]
+    if start.inputs["schedule_1a_deduction"]:
+        notes += ["- The deductions for seniors, tips, overtime and car loans stay as they are. A move that raises income can "
+                  "shrink them, so it can cost more than shown."]
+    if start.inputs["capital_gains"] > 0 and start.inputs["held"]["short_term_gain"] > 0 and any(
+            move["changes"].get("capital_gains", 0) < 0 for move in moves):
+        notes += ["- A loss is taken off the long-term gain first. A short-term loss comes off the short-term gain, so it can "
+                  "save more than shown. /tax-harvest prices it by its term."]
+    if any(move["is_deduction"] for move in moves) and any(sum(move["changes"].values()) > 0 for move in moves):
+        notes += ["- **A deduction stands beside a move that raises income.** An IRA deduction can shrink at the higher income. "
+                  "Work out its deductible part again at the combined income before you rely on the last row."]
+    return notes
+
+
+def build_year_end(result: dict, profile: dict, tax_law: dict, year: int, moves: "list[dict]",
+                   today: datetime.date) -> dict:
+    """Price each move alone and all of them together, with the engine of a single scenario.
+
+    Moves change each other's tax, so the total is a run of its own and never a sum.
+    """
+    read = [_read_move(move, year, today) for move in moves]
+    if not read:
+        raise ScenarioError("No moves given.")
+    names = [move["name"] for move in read]
+    if len(set(names)) < len(names):
+        raise ScenarioError("Two moves have the same name, or one is listed twice.")
+
+    def price(changes: dict) -> ScenarioReport:
+        return build_report(result, profile, tax_law, year, "year-end", changes, None, today)
+    start = price({})
+    tax_free = no_state_income_tax(profile, year)
+    planned = result.get("state_planning_inputs") or {}
+    excluded = (planned.get("ny") or {}).get("subtractions") or {}
+    pension = bool((planned.get("income_treatment") or {}).get("ira_distribution") == "ny_pension"
+                   or excluded.get("pension_annuity") or excluded.get("government_pensions"))
+    rows = []
+    for move in read:
+        priced = _price_moves([move], price, tax_free, pension)
+        rows.append(move | priced | {"ready": priced["total"] is not None and not move["missing"]})
+    together = _price_moves(read, price, tax_free, pension)
+    cash = [move["cash"] for move in read]
+    together["cash"] = None if None in cash else round(sum(cash), 2)
+    rows.sort(key=lambda row: (row["total"] is None, row["total"] or 0))
+    return {"schema": YEAR_END_SCHEMA, "tax_year": year, "created": today.isoformat(), "projected": projected_start(result),
+            "state": start.state_effect.get("state") or "", "start_federal_tax": start.anchor["line_24"],
+            "moves": rows, "together": together, "notes": _page_notes(start, read)}
+
+
+def _change(value: "float | None") -> str:
+    return "not worked out" if value is None else ("+" if value > 0 else "") + _money(value)
+
+
+def _move_lines(row: dict, shown: "set[str]") -> "list[str]":
+    """One move under the table, with the notes that only it raises."""
+    lines = [f"- **{row['name']}**, by {row['by']}. Later: {row['later']}"]
+    if not row["state_follows"]:
+        lines.append("  The state does not allow this deduction, so it saves no state tax.")
+    if row["problem"]:
+        lines.append(f"  **Not priced:** {row['problem']}")
+    elif row["state"] is None:
+        lines.append(f"  **State tax is not in this row:** {' '.join(row['state_notes'])}")
+    lines += [f"  **Still needed:** {item}" for item in row["missing"]]
+    for note in row["notes"]:
+        if note not in shown:
+            shown.add(note)
+            lines.append("  " + note)
+    return lines
+
+
+def render_year_end(report: dict) -> str:
+    """One page: the moves, what they do together, and what each one still needs."""
+    rows, together = report["moves"], report["together"]
+    state = f"{report['state']} tax" if report["state"] else "State tax"
+    lines = [f"# What you can still do for {report['tax_year']}", "", *projection_banner(report["projected"]),
+             "A figure in brackets is tax that you save, and a plus sign is tax that you add. Each row is the move alone.", "",
+             f"| Move | Last day | Federal tax | {state} | Total | Cash needed | Ready to act? |", "|---|---|---:|---:|---:|---:|---|"]
+    for row in rows:
+        cash = "not known" if row["cash"] is None else _money(row["cash"])
+        lines.append(f"| {row['name']} | {row['by']} | {_change(row['federal'])} | {_change(row['state'])} | {_change(row['total'])} "
+                     f"| {cash} | {'yes' if row['ready'] else 'not yet, see below'} |")
+    cash = "not known" if together["cash"] is None else _money(together["cash"])
+    lines += [f"| **All together** | | **{_change(together['federal'])}** | **{_change(together['state'])}** | "
+              f"**{_change(together['total'])}** | {cash} | |", ""]
+    if together["problem"]:
+        lines += [f"**There is no figure for all moves together.** Do not add the rows. {together['problem']}", ""]
+    elif len(rows) > 1:
+        lines += ["The last row is worked out on its own. It is not the sum of the rows, because one move changes what "
+                  "another one saves or costs.", ""]
+    if together["state"] is None and not together["problem"]:
+        lines += ["**The last row is federal tax only.** " + " ".join(together["state_notes"]), ""]
+    lines += ["## Each move", ""]
+    shown = set(together["notes"])
+    for row in rows:
+        lines += _move_lines(row, shown)
+    priced = [run for run in (together, *rows) if run["state"] is not None]
+    lines += ["", "## What the figures leave out", "", *report["notes"],
+              *dict.fromkeys(f"- {note}" for run in priced for note in run["state_notes"]), *together["notes"],
+              "- This is a planning estimate, not a filed return.", ""]
+    return "\n".join(lines)
+
+
+def _open_points(r: ScenarioReport) -> "list[str]":
+    """The caveats that this start and this change raise, and no standing ones."""
+    lines = [] if r.niit_modeled else [f"- **The 3.8% NIIT is NOT modeled**: {r.niit_gap}. Above the limit the tax reads low."]
+    if "assumed" in (r.base_outcome.qbi_limit, r.scenario_outcome.qbi_limit):
+        lines += [f"- **The business deduction is priced with no wages.** {QBI_WAGES_NOTE}"]
+    if r.niit_if_investment_income > 0:
+        lines += ["- **`other_income` is priced without the 3.8% NIIT.** If it is a short-term gain or "
+                  f"other investment income, add {_money(r.niit_if_investment_income)}."]
+    if r.se_tax_if_pay_moves < 0:
+        lines += ["- **A raise is priced with the self-employment tax held.** If it is the business owner's own "
+                  f"pay, that tax falls by up to {_money(-r.se_tax_if_pay_moves)}, so the raise costs less than shown."]
+    if r.se_tax_if_pay_moves > 0:
+        lines += ["- **The wage cut is priced as a 401(k) deferral.** If the pay itself falls, the business "
+                  f"owner's self-employment tax rises by up to {_money(r.se_tax_if_pay_moves)}, which the "
+                  "table leaves out."]
+    lines += schedule_a_caveat(r.schedule_a_repriced, r.schedule_a_held)
+    lines += salt_phasedown_caveat(
+        r.salt_cap_may_move, "a delta that raises modified AGI above the threshold can "
+        "cost more than shown, and one that lowers it there can save more.")
+    lines += medical_floor_caveat(
+        r.medical_floor_may_move, "a delta that raises AGI can cost more than "
+        "shown, and one that lowers it can save more.")
+    return lines
+
+
 def render_markdown(r: ScenarioReport) -> str:
     d = r.diff
     deltas_str = ", ".join(f"{x['key']} {'+' if x['amount'] >= 0 else ''}{x['amount']:,.0f}"
@@ -1498,30 +1716,10 @@ def render_markdown(r: ScenarioReport) -> str:
               "deduction) stay at the return's amounts, and so do Form 8995's other parts.",
               "- A wage cut leaves the 0.9% Additional Medicare Tax as it is, because a 401(k) "
               "deferral does not lower Medicare wages. For a real pay cut that part of the saving can read low.",
-              "- " + ("NIIT is modeled on interest, ordinary dividends and net gains; rental and "
-                      "pass-through income is not counted."
-                      if r.niit_modeled else
-                      f"**The 3.8% NIIT is NOT modeled**: {r.niit_gap}. Above the limit the tax reads low."),
+              *(["- NIIT is modeled on interest, ordinary dividends and net gains; rental and "
+                 "pass-through income is not counted."] if r.niit_modeled else []),
               "- IRMAA and AMT thresholds are not flagged."]
-    if "assumed" in (r.base_outcome.qbi_limit, r.scenario_outcome.qbi_limit):
-        lines += [f"- **The business deduction is priced with no wages.** {QBI_WAGES_NOTE}"]
-    if r.niit_if_investment_income > 0:
-        lines += ["- **`other_income` is priced without the 3.8% NIIT.** If it is a short-term gain or "
-                  f"other investment income, add {_money(r.niit_if_investment_income)}."]
-    if r.se_tax_if_pay_moves < 0:
-        lines += ["- **A raise is priced with the self-employment tax held.** If it is the business owner's own "
-                  f"pay, that tax falls by up to {_money(-r.se_tax_if_pay_moves)}, so the raise costs less than shown."]
-    if r.se_tax_if_pay_moves > 0:
-        lines += ["- **The wage cut is priced as a 401(k) deferral.** If the pay itself falls, the business "
-                  f"owner's self-employment tax rises by up to {_money(r.se_tax_if_pay_moves)}, which the "
-                  "table leaves out."]
-    lines += schedule_a_caveat(r.schedule_a_repriced, r.schedule_a_held)
-    lines += salt_phasedown_caveat(
-        r.salt_cap_may_move, "a delta that raises modified AGI above the threshold can "
-        "cost more than shown, and one that lowers it there can save more.")
-    lines += medical_floor_caveat(
-        r.medical_floor_may_move, "a delta that raises AGI can cost more than "
-        "shown, and one that lowers it can save more.")
+    lines += _open_points(r)
     lines += ["- This is a planning estimate, not a filed return.", ""]
     return "\n".join(lines) + "\n"
 
@@ -1605,6 +1803,7 @@ def _main(argv: list) -> int:
                         help="override today's date as YYYY-MM-DD (testing only)")
     parser.add_argument("--json", action="store_true", help="emit JSON instead of markdown")
     parser.add_argument("--no-save", action="store_true", help="do not write scenarios/<name>.json")
+    parser.add_argument("--moves", default=None, help="a JSON file of year-end moves: one page with each move and all together")
     parser.add_argument("deltas", nargs="*", help="one or more KEY=AMOUNT deltas")
     args = parser.parse_args(argv)
 
@@ -1624,8 +1823,16 @@ def _main(argv: list) -> int:
             base_path = _resolve_under(args.base, workspace)
             base_scenario = _read_json(base_path)
 
-        deltas = parse_deltas(args.deltas)
+        if args.moves and (args.deltas or args.base):
+            raise ScenarioError("--moves holds its own changes. Give no deltas and no --base with it.")
+        listed = _read_json(_resolve_under(args.moves, workspace)) if args.moves else None
+        moves = listed.get("moves") if isinstance(listed, dict) else None
+        if args.moves and not isinstance(moves, list):
+            raise ScenarioError("The --moves file must hold a list named `moves`.")
+        deltas = {} if args.moves else parse_deltas(args.deltas)
         name = _validate_name(args.name)
+        if args.moves and _resolve_under(args.moves, workspace) == workspace / "scenarios" / f"{name}.json":
+            raise ScenarioError("The report would replace the --moves file. Give another --name.")
         # fromisoformat raises ValueError on a malformed --today — surface it cleanly.
         today = (datetime.date.fromisoformat(args.today) if args.today
                  else datetime.date.today())
@@ -1635,13 +1842,16 @@ def _main(argv: list) -> int:
         return 1
 
     try:
-        report = build_report(result, profile, tax_law, year, name, deltas,
-                              base_scenario, today)
+        if moves is not None:
+            data = build_year_end(result, profile, tax_law, year, moves, today)
+            page = render_year_end(data)
+        else:
+            report = build_report(result, profile, tax_law, year, name, deltas, base_scenario, today)
+            data, page = _report_to_dict(report), render_markdown(report)
     except (ScenarioError, ProjectionError, ValueError) as e:
         print(f"ERROR: {redact(e)}", file=sys.stderr)
         return 1
 
-    data = _report_to_dict(report)
     if not args.no_save:
         try:
             out = save_scenario(workspace, name, data)
@@ -1653,7 +1863,7 @@ def _main(argv: list) -> int:
     if args.json:
         print(json.dumps(data, indent=2, default=str))
     else:
-        print(render_markdown(report))
+        print(page)
     return 0
 
 

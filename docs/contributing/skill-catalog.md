@@ -342,7 +342,10 @@ no extractor reads. Its extensions are the tie-out's, held equal by test.
   starts over the limit is refused instead; a K-1's deduction shrinks by the most it
   can, `_held_qbi_loss`), and `tests/test_households.py` checks five complete
   returns and their year-end moves against an independent calculator. Writes derived `scenarios/<name>.json` siblings (stackable via `--base`); never
-  mutates `result.json`/`taxpayer_profile.json`. Federal only (v1).
+  mutates `result.json`/`taxpayer_profile.json`. `--moves` reads a list of year-end moves that the
+  other planners found and writes one page (`build_year_end`): it prices each move alone and then all of them in a run
+  of its own, never as a sum, and it adds no figure of its own. A move is ready only with a price and nothing missing.
+  California is priced from a saved projection, other states from reviewed `state_planning_inputs`.
 - **`/tax-roth-convert`** — Roth conversion ladder: after `/tax-compute`, sweeps conversion
   amounts `$0..--max` in `--step` increments (default $100K / $5K) via the `compute_scenario`
   keystone, charts the marginal cost per dollar, and flags exactly which rung first trips the
