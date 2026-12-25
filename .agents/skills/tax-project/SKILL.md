@@ -107,7 +107,7 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    how much of each can be deducted at the projected income from the year's fetched limits,
    and enter `forecast_overrides.ira_deduction`, `hsa_deduction` and
    `student_loan_interest`, 0 for none. Ask a business owner what is already in a SEP-IRA
-   for this year too: `sep_ira_deduction`, and in a solo 401(k), without Roth money: `solo_401k_paid`, 0 or its parts and answers, as the template says. Unanswered ones are left out and the report says so.
+   for this year too: `sep_ira_deduction`, and in a solo 401(k), without Roth money: `solo_401k_paid`, 0 or its parts and answers, as the template says. Ask for the year's Social Security benefits (`social_security_benefits`, 0 for none): they are not priced here. Unanswered ones are left out and the report says so.
    Ask a California or New Jersey resident for `hsa_through_payroll` too: the year's HSA
    money from payroll and the employer, which those two states tax. For the other three, an
    amount that cannot be deducted makes the tax read low.
@@ -273,7 +273,7 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
 
    **`as_of_date` must be null, not empty, to mean "absent".** In an OPEN year every PRESENT value is validated and a malformed one is refused outright — the run produces no report at all, because substituting today's date would silently relabel the YTD figures beside it. A workspace created from an older template may carry `"as_of_date": ""` (or `0`), which used to fall through to today's date and now blocks: edit it to `null`, to the MM-DD the YTD figures are current to, or pass `--as-of MM-DD` for this run.
 
-   **Read these 25 things out of the payload before you summarize anything.** The
+   **Read these 26 things out of the payload before you summarize anything.** The
    markdown in the next step carries them in prose, but the audit line below is written
    from HERE, and `safe_harbor.covered` alone is not the verdict:
 
@@ -392,6 +392,8 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
      payment recommended here read LOW. Surface each verbatim beside the figure it
      qualifies, and ask how the spouse files before presenting a balance as the amount
      to pay.
+   - **`left_out_notes`** — a list: Social Security benefits or a child credit refund that this
+     projection does not count. Each says which way the figures can be wrong. Surface each verbatim.
    - **`medicare_withholding_note`** — non-null means a job may pay over $200,000 and the
      0.9% its employer withholds is not counted, so the balance and payments can read too
      high. Ask for `forecast_overrides.medicare_wages_over_200k` and run again.

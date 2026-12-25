@@ -309,8 +309,8 @@ def test_a_plan_does_not_start_where_amt_moves_the_other_way(worksheet, amt, cre
 def test_a_plan_says_that_amt_is_not_worked_again():
     report, profile = _with_amt(exemption=150000, iso_bargain_element=0)
     assert report.federal.amt == 0
-    note, unanswered = projected_result(report, profile)["meta"]["projection_notes"]
-    assert "alternative minimum tax" in note and unanswered == report.adjustments_note
+    note, unanswered, benefits = projected_result(report, profile)["meta"]["projection_notes"]
+    assert "alternative minimum tax" in note and unanswered == report.adjustments_note and [benefits] == report.left_out_notes
 
 
 def test_a_plan_repeats_the_warning_about_two_businesses():

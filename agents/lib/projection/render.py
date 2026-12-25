@@ -738,6 +738,8 @@ def render_markdown(r: ProjectionReport) -> str:
         lines += [r.stale_as_of_note, ""]
     if f.amt_note:
         lines += [f"> **{f.amt_note}**", ""]
+    for left_out in r.left_out_notes:
+        lines += [f"> **{left_out}**", ""]
 
     lines += ["## Assumptions", ""]
     lines.append(f"- Elapsed fraction of year: {r.proj.elapsed_fraction:.0%}")

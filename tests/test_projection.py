@@ -5588,7 +5588,7 @@ def test_the_payload_field_count_matches_the_bullets_that_follow_it(skill):
              "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
              "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
              "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20,
-             "21": 21, "22": 22, "23": 23, "24": 24, "25": 25}
+             "21": 21, "22": 22, "23": 23, "24": 24, "25": 25, "26": 26}
     text = skill_text(skill)
     stated = re.search(
         r"Read these (\w+) things out of the payload", text)
