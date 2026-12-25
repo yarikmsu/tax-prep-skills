@@ -5586,3 +5586,20 @@ dropped by the next build.
 Each statement's sales are matched lot by lot to Form 8949 and Schedule D. A
 changed basis needs its evidence, and a wash sale disallows no more than the
 loss left after the other adjustments.
+
+## AA117, AA118, AA119, AA135 — intake, coverage, one finalization, findings (#194–#204)
+
+One inventory decides what a source document is, for the scanner, the ledger, the
+tie-out and the receipt, and Windows CI runs it. An older ledger's `documents\W2.pdf`
+reads as `documents/W2.pdf`. The state registry holds the reviewed form years, and setup
+shows the coverage before any document is read. One command builds both return PDFs under one lock, each
+bound to the checked return. A review finding names its line, its source and its
+evidence, and reopens when that line or that evidence changes; the overall risk
+rating is gone.
+
+## AA116, AA110, AA111 — identifier masking, measured (#205–#213)
+
+A seeded fuzz script measures the table masker. Two rules that would stop false
+masks were tried and dropped, because each one printed new identifiers. Whole combs beside an
+identifier column are masked, and unreadable values under a shared heading refuse.
+The parse cost that #124 added was cut with a benchmark, `scripts/bench_masking.py`.
