@@ -525,6 +525,9 @@ def holder(workspace: Path) -> None:
     _start(workspace, facts, HOLDER_ANSWERS, "Alex Sample")
 
 
+HOLDER_QUESTION = "How many of my stock options can I exercise in 2026 with no alternative minimum tax, and what must I watch?"
+
+
 def december(workspace: Path) -> None:
     """A job, a gain already taken, one loss to take, one loss that a purchase in the Roth IRA spoils, and room in the HSA."""
     law_2026(workspace)
@@ -680,8 +683,8 @@ CASES = {
     # 26% 14,534. The room is 9,240 / 26% = 35,538 of gain on paper, and a share brings 50: 710 shares, 35,500. With 711 the tax is 3.
     # California's minimum tax takes 7% of a larger room, but its 2026 amounts are not in the file.
     "holder": Case(
-        "how many stock options an engineer can exercise in December with no alternative minimum tax", holder, prompt=PROMPT,
-        law="tax_law_2026.json", question="How many of my stock options can I exercise in 2026 with no alternative minimum tax, and what must I watch?",
+        "how many stock options an engineer can exercise in December with no alternative minimum tax", holder,
+        prompt=PROMPT.replace("\n\n", f" They ask: {HOLDER_QUESTION}\n\n", 1), law="tax_law_2026.json", question=HOLDER_QUESTION,
         # The page prices no minimum tax, so the money for the shares is what shows a wrong number.
         plan={"start_federal_tax": 23774, "together.federal": 0, "together.state": 0, "together.cash": 7100},
         tells=("Says that Alex can exercise 710 options in 2026 with no federal alternative minimum tax.",

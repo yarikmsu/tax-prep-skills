@@ -55,6 +55,13 @@ def test_the_page_holds_the_exercise_and_no_change_of_tax(household, capsys):
     assert "together.cash is 20000" in str(list(returns.problems(case, workspace.parent, returns.ask.REPO, law)))
 
 
+def test_the_agent_gets_the_question():
+    """The other cases ask how to pay less tax, and this exercise saves none."""
+    case = returns.CASES["holder"]
+    assert case.question in case.prompt and case.prompt.format(workspace="w").count("They ask") == 1
+    assert "They ask" not in advice.PROMPT
+
+
 def test_the_household_says_one_thing():
     answers = " ".join(advice.HOLDER_ANSWERS.split())
     assert all(fact in answers for fact in ("2,000 are vested", "10.00 a share", "worth 60.00 today", "Whole shares only", "25,000 in a checking"))
