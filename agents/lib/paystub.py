@@ -286,7 +286,7 @@ def import_paystubs(workspace, manifest):
             if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
                 raise PaystubError("Paystub source changed during extraction; retry from stable evidence")
             for record in found:
-                record.update(source_ref=redact(str(path.relative_to(workspace))), source_sha256=digest)
+                record.update(source_ref=redact(str(path.relative_to(workspace.resolve()))), source_sha256=digest)
                 records.append(record)
         parsed.append({**job, "records": records})
     report = reconcile(parsed, year=year, as_of=manifest.get("as_of_date"),
