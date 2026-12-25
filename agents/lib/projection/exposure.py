@@ -440,8 +440,9 @@ def _california_start(report: ProjectionReport, prior_tax_law: "dict | None") ->
                                            "exemption_phaseout", "itemized_phaseout") if key in last}} if last else None}
 
 
-def price_california(result: dict, profile: "dict | None", tax_law: dict, agi_changes: "list[float]") -> "list[float]":
-    """California's tax after each change of federal AGI, from the projection's own calculation."""
+def price_california(result: dict, profile: "dict | None", tax_law: dict, agi_changes: "list[float]",
+                     itemized_changes: "list[float] | None" = None) -> "list[float]":
+    """California's tax after each change of federal AGI, and of California's itemized total, from the projection's own calculation."""
     from agents.lib.projection import _normalize_state_code, project_state_tax
     start = result["projected_state"]
     proj = ProjectedInputs(**start["inputs"])
@@ -452,9 +453,10 @@ def price_california(result: dict, profile: "dict | None", tax_law: dict, agi_ch
     resident = _normalize_state_code(address.get("state") if isinstance(address, dict) else None)
     changed = "the profile or the tax-law file has changed since it was saved"
 
-    def priced(change: float, worksheet: "dict | None" = proj.amt_projection) -> StateProjection:
+    def priced(change: float, itemized: float = 0.0, worksheet: "dict | None" = proj.amt_projection) -> StateProjection:
+        total = round((proj.state_itemized_deductions or 0.0) + itemized, 2) if itemized else proj.state_itemized_deductions
         state = project_state_tax(
-            replace(proj, other_income=round(proj.other_income + change, 2), amt_projection=worksheet), None, tax_law, result["meta"]["filing_status"],
+            replace(proj, other_income=round(proj.other_income + change, 2), amt_projection=worksheet, state_itemized_deductions=total), None, tax_law, result["meta"]["filing_status"],
             resident_state=resident or "CA", profile=profile, prior_tax_law=start["last_year_law"])
         if state is None:
             raise ProjectionError(changed)
@@ -462,16 +464,18 @@ def price_california(result: dict, profile: "dict | None", tax_law: dict, agi_ch
 
     now = priced(0.0)
 
-    def moved(change: float) -> StateProjection:
+    def moved(change: float, itemized: float) -> StateProjection:
         """The state tax after a change. California's minimum tax adds the cut back, so a larger cut moves the reviewed answers by as much."""
-        state = priced(change)
+        state = priced(change, itemized)
+        if itemized and now.amt is not None:
+            raise ProjectionError("its alternative minimum tax was worked with other itemized deductions")
         if now.amt is None or not (now.itemized and state.itemized) or state.itemized_cut == now.itemized_cut:
             return state
         reviewed = {**(proj.amt_projection or {}), "california_deduction_at_review": state.deduction}
         reviewed["california_adjustments"] = round(reviewed["california_adjustments"] - (state.itemized_cut - now.itemized_cut), 2)
-        return priced(change, reviewed)
+        return priced(change, worksheet=reviewed)
 
-    after = [moved(change) for change in agi_changes]
+    after = [moved(change, itemized) for change, itemized in zip(agi_changes, itemized_changes or [0.0] * len(agi_changes), strict=True)]
     if now.tax != start["tax"]:
         raise ProjectionError(changed)
     if any((state.amt is None) != (now.amt is None) for state in after):

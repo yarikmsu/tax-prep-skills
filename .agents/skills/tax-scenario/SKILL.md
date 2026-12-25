@@ -40,7 +40,7 @@ model that does not reproduce every credit/schedule of the filed return.
 `KEY=AMOUNT` (signed; a leading `+` on the key or value is allowed). Repeated keys sum.
 Recognized keys: `wages`, `taxable_interest`, `ordinary_dividends`, `qualified_dividends`,
 `capital_gains` (net LTCG), `short_term_gain` (gain or loss; not with `--base`), `ira_distribution`, `roth_conversion` (alias → `ira_distribution`),
-`self_employment_net`, `sep_ira`, `solo_deferral` and `solo_employer` (contributions, below zero; not with `--base`), `cash_gift` (below zero; not with `--base`), `other_income`. (Withholding/estimated-payment deltas are out of scope
+`self_employment_net`, `sep_ira`, `solo_deferral` and `solo_employer` (contributions, below zero; not with `--base`), `cash_gift` and `property_tax` (below zero; not with `--base`), `other_income`. (Withholding/estimated-payment deltas are out of scope
 in v1 — this skill reports the tax effect, not the balance due.)
 
 `qualified_dividends` is the qualified SPLIT of `ordinary_dividends` (1040 line 3a ⊆ 3b): it
@@ -150,15 +150,21 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    | A business cost paid this year | the order or the bill | `self_employment_net`: the cost, below zero | December 31 |
    | SEP-IRA of a business owner | the owner names the amount; the command refuses more than fits and says the most | `sep_ira`: below zero | the filing deadline, October 15 with an extension |
    | Solo 401(k) of a business owner | the owner names the amounts; the command refuses more than fits and says the most | `solo_deferral` and `solo_employer`: each below zero | December 31 to choose the deferral, unless the plan opens next year; see below |
-   | Cash to charity, with the standard deduction | the gift the user wants to make; the command refuses more than counts and says the most | `cash_gift`: below zero | December 31 |
+   | Cash to charity | the gift the user wants to make; beside the standard deduction the command refuses more than counts and says the most | `cash_gift`: below zero | December 31 |
+   | Property tax of the home, paid early | the county's bill: the half that is due next year | `property_tax`: below zero | December 31 |
    | A tax payment, or a new W-4 | `/tax-withholding`, `/tax-project` | `{}`: it does not change the tax | its due date |
 
    Every `deduction`, `sep_ira`, solo 401(k) and business cost needs `state_follows`, from the state's covered-year instructions: `false`
    where the state does not allow it. California does not allow an HSA, and it allows a SEP-IRA and a solo 401(k). A Schedule A item is not a `deduction` here.
-   A `cash_gift` is only for a filer who takes the federal standard deduction; one who itemizes needs `/tax-project` with the
-   gift in it. It never pays for itself, so offer it only to a user who wants to give, and say what it costs after the tax.
-   Only money counts, paid by December 31 straight to a public charity: no goods, no donor-advised fund, no supporting
-   organization. A gift that the projection already holds (`charitable_cash_gifts`, `schedule_a_inputs`) is not entered again. Where it holds other
+   For a filer who itemizes, a `cash_gift` and a `property_tax` need a projection with `schedule_a_inputs` (`/tax-project`), so that every limit is
+   worked again. California counts them only when the projection holds its itemized total (`state_itemized_deductions`).
+   That can help a user who takes the federal standard deduction too: California's is much lower, and it has no limit on property tax.
+   A property tax payment only moves a deduction from next year to this one. Offer it when this year's saving is larger, and say
+   in `later` that next year's deduction is smaller by the same amount. Ask what the page asks, and add `"property_tax_confirmed": true`
+   only when all of it is so. A bill that is not out yet does not count, whenever it is paid.
+   A `cash_gift` never pays for itself, so offer it only to a user who wants to give, and say what it costs after the tax.
+   Only money counts, paid by December 31 to a public charity: no goods. Beside the standard deduction, a donor-advised fund and a supporting
+   organization do not count. A gift that the projection already holds (`charitable_cash_gifts`, `schedule_a_inputs`) is not entered again. Where it holds other
    gifts, ask, and add `"gift_is_new": true` only when this one is not among them.
    A `deduction`, a `sep_ira` or a solo 401(k) is always a move of its own.
    A business cost must be ordinary, needed, and paid by December 31. A bill paid ahead (insurance, software, rent) counts

@@ -11,7 +11,9 @@ import json
 import math
 
 from agents.lib.tax_computations._shared import _amount, _normalize_filing_status
-from agents.lib.tax_computations.state.ca import ca_income_tax, compute_ca_itemized, compute_ca_schedule_p
+from agents.lib.tax_computations.state.ca import (
+    _CA_CHARITY_CASH_AGI_CAP, ca_income_tax, compute_ca_itemized, compute_ca_schedule_p,
+)
 from agents.lib.tax_computations.state.nc import compute_nc_d400
 from agents.lib.tax_computations.state.ny import (
     compute_city_and_yonkers_total,
@@ -398,10 +400,22 @@ def _changed_income(original_inputs: dict, points: "list[tuple[dict, dict]]", kn
     return changed
 
 
+_CA_TOTAL_MISSING = ("No California saving is counted for the gift or the property tax: the projection holds no California itemized total. "
+                     "If the user can itemize in California, enter it (`forecast_overrides.state_itemized_deductions`) and save the projection again.")
+
+
+def _require_room_for_gifts(result: dict, gift: float, agi: float) -> None:
+    """California counts gifts up to half of the federal AGI, and the federal return counts more."""
+    recorded = (result.get("schedule_a") or {}).get("inputs") or {}
+    given = sum(recorded.get(key) or 0.0 for key in ("charitable_cash", "charitable_noncash"))
+    if gift and given + gift > _CA_CHARITY_CASH_AGI_CAP * agi:
+        raise StatePlanningError("its gifts pass half of the income, which is California's limit")
+
+
 def _from_a_projection(result: dict, tax_law: dict, year: int, profile: "dict | None", original_inputs: dict,
-                       original_outcome: dict, points: "list[tuple[dict, dict]]") -> dict:
+                       original_outcome: dict, points: "list[tuple[dict, dict]]", itemized_moves: dict) -> dict:
     """The state tax of a plan that starts from a projection. California's is the projection's own,
-    worked again at each point; no other state's is priced."""
+    worked again at each point; no other state's is priced. `itemized_moves`: what the last point adds to Schedule A."""
     from agents.lib.projection import ProjectionError
     from agents.lib.projection.exposure import price_california
     start = result.get("projected_state")
@@ -416,8 +430,13 @@ def _from_a_projection(result: dict, tax_law: dict, year: int, profile: "dict | 
             raise StatePlanningError("another state may tax part of this year's income")
         # The projection taxes the profit in California as the federal return does.
         business = "self_employment_net" in _changed_income(original_inputs, points, frozenset({"self_employment_net"}))
+        holds_total = bool(itemized_moves and start["inputs"]["state_itemized_deductions"])
+        if holds_total:
+            _require_room_for_gifts(result, itemized_moves.get("cash_gift", 0.0), points[-1][1]["agi"])
+        added = sum(itemized_moves.values()) if holds_total else 0.0
         taxes = price_california(result, profile, tax_law,
-                                 [round(signed(outcome) - signed(original_outcome), 2) for _, outcome in points])
+                                 [round(signed(outcome) - signed(original_outcome), 2) for _, outcome in points],
+                                 [0.0] * (len(points) - 1) + [added])
     except StatePlanningError as exc:
         return {**unpriced, "limitations": [f"California tax comes on top of the figures here: {exc}"]}
     except (ProjectionError, ValueError, TypeError, KeyError) as exc:
@@ -429,13 +448,14 @@ def _from_a_projection(result: dict, tax_law: dict, year: int, profile: "dict | 
             "points": [{"total_tax": tax, "anchored_total_tax": tax} for tax in taxes],
             "limitations": ["California tax is the projection's own estimate, worked again with the added income. It taxes "
                             "all of that income. California does not tax interest on U.S. Treasury bonds, and an old IRA can "
-                            "have a different California basis.", *([_CA_EQUIPMENT] if business else []), *start["notes"]]}
+                            "have a different California basis.", *([_CA_EQUIPMENT] if business else []),
+                            *([_CA_TOTAL_MISSING] if itemized_moves and not holds_total else []), *start["notes"]]}
 
 
 def price_state_points(result: dict, tax_law: dict, year: int, status: str | None,
                        original_inputs: dict, original_outcome: dict,
                        points: list[tuple[dict, dict]], *, profile: dict | None = None,
-                       retirement_owner: str | None = None) -> dict:
+                       retirement_owner: str | None = None, itemized_moves: dict | None = None) -> dict:
     """Price cumulative normalized inputs/outcomes in the actual return's AGI frame.
 
     The whole sweep is modeled or unavailable; no partial column of zeros. `no_inputs`: nothing was
@@ -453,7 +473,7 @@ def price_state_points(result: dict, tax_law: dict, year: int, status: str | Non
         return {"modeled": False, "limitations": [str(exc)], "fingerprint": None, "points": []}
     plan = result.get("state_planning_inputs")
     if plan is None and (result.get("meta") or {}).get("projected_as_of"):
-        return _from_a_projection(result, tax_law, year, profile, original_inputs, original_outcome, points)
+        return _from_a_projection(result, tax_law, year, profile, original_inputs, original_outcome, points, itemized_moves or {})
     if plan is None:
         return {"modeled": False, "limitations": ["State/local tax not modeled: record reviewed state_planning_inputs"],
                 "no_inputs": True, "fingerprint": None, "points": []}
