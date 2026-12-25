@@ -24,6 +24,8 @@ def _from(paid, profit=40000, **more):
 
 
 def _project(paid, profit=40000, law=LAW, **more):
+    if profit >= 600000:  # over the limit of the 20% deduction, which then needs its own answer
+        more["qbi_trade"] = {"w2_wages": 0, "ubia": 0, "is_sstb": False}
     return _report(law, self_employment_net=profit, business_owner_ss_wages=0, solo_401k_paid=paid, **more)
 
 

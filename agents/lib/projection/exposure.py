@@ -366,10 +366,6 @@ def projected_result(report: ProjectionReport, profile: dict, prior_tax_law: "di
     """The planners' starting lines, from the projection's own figures."""
     proj, fed = report.proj, report.federal
     profit = round(proj.self_employment_net, 2)
-    if profit > 0 and fed.qbi_over_threshold:
-        raise ProjectionError(
-            "Taxable income is over the limit where the deduction for a business depends on the wages and property of "
-            "that business, which a projection does not have. The planning tools cannot start from this projection.")
     prior = profile.get("prior_year") or {}
     if profit > 0 and _number(prior.get("qbi_loss_carryforward") or 0, "profile prior QBI loss", signed=True):
         raise ProjectionError(
@@ -411,6 +407,8 @@ def projected_result(report: ProjectionReport, profile: dict, prior_tax_law: "di
     if proj.schedule_1a_se_tips:
         tips = min(proj.schedule_1a_se_tips, max(0.0, profit), fed.schedule_1a_deduction)
         result["schedule_1a"] = {"tips": {"allowed": tips}, "se_tips_deducted": tips}
+    if proj.qbi_trade is not None:
+        result["qbi_inputs"] = {"trades": {"business": proj.qbi_trade}}
     if profit:
         result.update(_business_sections(proj, fed, report.year, profit))
     if report.state is not None and report.state.code == "CA" and not report.state.form_modeled:

@@ -49,6 +49,8 @@
     "self_employment_net": 0,
     "business_owner_ss_wages": null,
     "_comment_business_owner_ss_wages": "Needed on a joint projection with wages and self-employment profit: the full-year Social Security wages and tips (W-2 boxes 3 and 7) of the spouse who owns the business, 0 if none. Leave null on any other projection. ytd.ss_wages adds both spouses' jobs, and each spouse has their own Social Security limit on Schedule SE.",
+    "qbi_trade": null,
+    "_comment_qbi_trade": "Needed from a business owner whose taxable income is over the year's QBI income limit (IRC 199A): {\"w2_wages\": 0, \"ubia\": 0, \"is_sstb\": false}. w2_wages is what the business pays its employees on W-2 forms this year, never the owner's own pay from another job; 0 if there are none. ubia is the original cost of the buildings and equipment that the business owns and still counts for this deduction (Form 8995-A, line 7); 0 if there are none. is_sstb is true for a service business: health, law, accounting, actuarial science, performing arts, consulting, athletics, financial or brokerage services, investing or investment management, trading or dealing in securities, or income from the owner's own fame. Engineering and architecture are not. In doubt, read 26 CFR 1.199A-5. This holds one business: with two or more, each has its own limit, so never add their wages together; work Form 8995-A for each with /tax-compute instead. Over the limit null refuses.",
     "other_income": 0,
     "ira_deduction": null,
     "hsa_deduction": null,

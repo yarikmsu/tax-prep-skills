@@ -63,6 +63,7 @@ from agents.lib.tax_computations import (  # noqa: E402
     CAPITAL_LOSS_LIMIT_MFS,
     DE_MINIMIS_BALANCE,
     _RETURN_DUE_POSTPONED,
+    _qbi_phase_in_range,
     _return_due_date,
     _coerce_numeric,
     prior_year_prong,
@@ -1026,6 +1027,17 @@ def _yes_no(overrides: dict, key: str) -> "bool | None":
     return raw
 
 
+def _qbi_trade(overrides: dict) -> "dict | None":
+    """What the business deduction depends on over the income limit, or None when the question was not answered."""
+    raw, field = overrides.get("qbi_trade"), "forecast_overrides.qbi_trade"
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or set(raw) != {"w2_wages", "ubia", "is_sstb"} or type(raw["is_sstb"]) is not bool \
+            or raw["w2_wages"] is None or raw["ubia"] is None:
+        raise ProjectionError(f"{field} must hold `w2_wages` and `ubia`, 0 for none, and `is_sstb`, true or false")
+    return {**{name: _nonneg_num(raw[name], f"{field}.{name}") for name in ("w2_wages", "ubia")}, "is_sstb": raw["is_sstb"]}
+
+
 def _solo_401k_paid(overrides: dict) -> "dict[str, float] | None":
     """What is already paid into a solo 401(k), part by part, with the answers that its limits need. 0 is none, and None was
     not answered."""
@@ -1051,6 +1063,15 @@ def _solo_401k_paid(overrides: dict) -> "dict[str, float] | None":
                                   "deferral depends on it.")
         paid["owner_age"] = age
     return paid
+
+
+def _qbi_limit_note(limit: float, trade: "dict | None", deduction: float) -> str:
+    """The answers that set the 20% deduction over the income limit, so a wrong one can be seen."""
+    answers = "" if trade is None else (
+        f"It uses your answers: wages the business paid {_money(trade['w2_wages'])}, its property {_money(trade['ubia'])}, "
+        f"{'a service business' if trade['is_sstb'] else 'not a service business'}. ")
+    return (f"The taxable income is over the limit of {_money(limit)} for the 20% deduction (Form 8995-A). {answers}"
+            f"The deduction is {_money(deduction)}.")
 
 
 def _fetched_num(value, key: str) -> float:
@@ -1364,6 +1385,7 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
         taxable_interest=_num(recurring.get("taxable_interest"), "taxable_interest"),
         self_employment_net=_num(overrides.get("self_employment_net"), "self_employment_net"),
         business_owner_ss_wages=_declared_answer(overrides, "business_owner_ss_wages"),
+        qbi_trade=_qbi_trade(overrides),
         medicare_wages_over_200k=_declared_answer(overrides, "medicare_wages_over_200k"),
         extra_pay_federal_withholding=round(extra_federal, 2),
         other_income=_num(overrides.get("other_income"), "other_income"),
@@ -1537,10 +1559,8 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
     net_ltcg = max(0.0, cap_input)
     # QBI needs taxable income BEFORE QBI and net capital gain (qualified
     # dividends + net LTCG) for the Form 8995 overall cap — so it is computed
-    # after AGI, in `federal_tax`. The fetched §199A threshold is
-    # passed so the over-threshold warning (8995-A wage/UBIA/SSTB limits not
-    # modeled → deduction may be overstated) surfaces in the report instead of
-    # silently understating projected tax for SSTB/wage-limited taxpayers.
+    # after AGI, in `federal_tax`. Over the fetched §199A threshold it depends
+    # on the wages, property and kind of the business (`qbi_trade`).
     # OBBBA Schedule 1-A (line 13b) is a below-AGI deduction: it comes off
     # taxable income and the QBI cap base but NOT AGI (AGI is line 366, already
     # fixed — so the taxable-SS and NIIT MAGI computations are unaffected).
@@ -1599,14 +1619,23 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
     # NIIT degrades to $0 when tax_law has no niit block (threshold None).
     niit_cfg = fed.get("niit", {}) or {}
     niit_thr_map = niit_cfg.get("threshold") or {}
+    qbi_column = qbi_status_key(fs)
+    qbi_limit = (fed.get("qbi_threshold") or {}).get(qbi_column)
+    has_business = qbi_base > se["deductible_half"]
+    if qbi_limit is not None or has_business:
+        qbi_limit = _fetched_num(qbi_limit, f"federal.qbi_threshold.{qbi_column}")
+        if has_business and qbi_limit <= 0:
+            raise ProjectionError(f"federal.qbi_threshold.{qbi_column} must be above 0. Run /tax-setup to fetch current rates.")
+    try:
+        phase_in_range = _qbi_phase_in_range(proj_year, qbi_column == "mfj",
+                                             (fed.get("qbi_phase_in_range") or {}).get("mfj" if qbi_column == "mfj" else "other"))
+    except ValueError as e:
+        raise ProjectionError(str(e)) from None
     law = FederalLaw(
         brackets=brackets, cg_zero_limit=cg_zero, cg_fifteen_limit=cg_fifteen,
         qbi_rate=fed.get("qbi_deduction_rate", 0.20),
-        # The fetched §199A threshold, so the over-threshold warning (8995-A
-        # wage/UBIA/SSTB limits not modeled → deduction may be overstated)
-        # surfaces in the report instead of silently understating projected tax
-        # for SSTB/wage-limited taxpayers.
-        qbi_threshold=(fed.get("qbi_threshold") or {}).get(qbi_status_key(fs)),
+        qbi_threshold=qbi_limit,
+        qbi_phase_in_range=phase_in_range,
         qbi_minimum=active_qbi_minimum(profile, tax_law),
         ctc_per_child=per_child, ctc_phase_out_start=phase_out_start,
         addl_medicare_threshold=additional_medicare_threshold(tax_law, fs),
@@ -1623,6 +1652,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
             # §199A(c)(4) / Reg. §1.199A-3(b)(1)(vi): QBI is net of the deductible
             # half of SE tax. SE health insurance is not a projection input.
             qbi_income=qbi_base, half_se_tax=se["deductible_half"], ctc_children=children,
+            qbi_trade=proj.qbi_trade,
             se_tax=se["se_tax"], se_earnings=se["se_earnings"], medicare_wages=proj.medicare_wages or proj.wages,
             # Form 8960 line 5a is the net gain/loss AS INCLUDED IN AGI — a net capital
             # loss reduces NII by the capped allowed amount (-$3K/-$1.5K-MFS), it is not
@@ -1647,6 +1677,12 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
         schedule_a = _forecast_schedule_a(proj, agi, fs, proj_year, std, fed, base)
         deduction, itemized, charitable = _schedule_a_deductions(schedule_a)
         tax = price(deduction, charitable)
+    over_limit = has_business and tax["taxable_income"] + tax["qbi_deduction"] > (qbi_limit or 0)
+    # With no answer this is the most the deduction can be, so at 0 the answer changes nothing.
+    if over_limit and proj.qbi_trade is None and tax["qbi_deduction"]:
+        raise ProjectionError(
+            f"The taxable income is over the limit of {_money(qbi_limit)} where the 20% deduction for a business depends on the wages and "
+            "property of the business and on what it does (Form 8995-A). Answer `forecast_overrides.qbi_trade`, as the template explains.")
     withholding = round(proj.federal_withholding + _medicare_withholding(proj, tax_law), 2)
     balance = round(tax["total_federal_tax"] - withholding - proj.estimated_fed_paid, 2)
 
@@ -1656,10 +1692,11 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
         ctc=tax["ctc"], se_tax=tax["se_tax"], additional_medicare=tax["additional_medicare"],
         total_tax=tax["total_federal_tax"], withholding=withholding,
         estimates_paid=round(proj.estimated_fed_paid, 2), balance=balance, used_qdcg=tax["used_qdcg"],
-        niit=tax["niit"], qbi_over_threshold=tax["qbi_over_threshold"],
+        niit=tax["niit"],
         schedule_1a_unfetched=schedule_1a_unfetched,
         deduction=round(deduction, 2), itemized=itemized,
         schedule_1a_deduction=round(sch1a, 2), qbi_deduction=tax["qbi_deduction"],
+        qbi_limit_note=_qbi_limit_note(qbi_limit, proj.qbi_trade, tax["qbi_deduction"]) if over_limit else None,
         charitable_non_itemizer_deduction=round(charitable, 2),
         schedule_a_repriced=schedule_a is not None,
         schedule_a_notes=[] if schedule_a is None else schedule_a["notes"],

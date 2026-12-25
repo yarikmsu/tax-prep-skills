@@ -65,6 +65,8 @@ HOUSEHOLDS = {
     "gifts": {"charitable_cash_gifts": 500}, "schedule 1-A": {"schedule_1a": 4000},
     "other income": {"other_income": 7000}, "freelancer": BUSINESS, "business loss": {"self_employment_net": -5000},
     "freelancer with a job": {"self_employment_net": 90000, "business_owner_ss_wages": 120000},
+    "business over its limit": {**BUSINESS, **STOCK, "qbi_trade": {"w2_wages": 4000, "ubia": 0, "is_sstb": False}},
+    "service business over its limit": {**BUSINESS, **STOCK, "qbi_trade": {"w2_wages": 0, "ubia": 0, "is_sstb": True}},
     "freelancer and stock": {**BUSINESS, "rsu_vesting": 20000, "extra_pay_federal_withholding": 4400,
                              "extra_pay_state_withholding": 0, "extra_pay_in_ytd": 0},
 }
@@ -99,6 +101,17 @@ def test_a_business_over_its_deduction_limit_is_refused():
     # The deduction then depends on the wages and property of the business, which a projection lacks.
     with pytest.raises(P.ProjectionError, match="wages and property"):
         _projected(**BUSINESS, **STOCK)
+
+
+@pytest.mark.parametrize("change", [-25000, 40000])
+def test_a_plan_over_that_limit_costs_what_two_projections_say(change):
+    trade = {"w2_wages": 4000, "ubia": 0, "is_sstb": True}
+    (before, result, profile), (after, _, _) = (
+        _projected(**BUSINESS, **STOCK, qbi_trade=trade, other_income=amount) for amount in (30000, 30000 + change))
+    assert 0 < after.federal.qbi_deduction != before.federal.qbi_deduction > 0
+    planned = scenario.compute_scenario(scenario.extract_baseline_inputs(result), {"other_income": change},
+                                        **scenario._rate_kwargs(profile, _law(), "MFJ", result))
+    assert planned["total_federal_tax"] == after.federal.total_tax
 
 
 def _schedule_a(wages, **expenses):

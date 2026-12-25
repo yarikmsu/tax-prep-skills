@@ -583,7 +583,9 @@ def _worked_trades(result: dict) -> "list[dict]":
 def qbi_trade(result: dict) -> "dict | None":
     """What Form 8995-A asks about the return's business: one, with every answer recorded."""
     trades = _get(result, "qbi_inputs.trades", default=None)
-    if len(_worked_trades(result)) != 1 or not isinstance(trades, dict) or len(trades) != 1:
+    # A projection has one business and no worked Form 8995.
+    projected = _get(result, "meta.projected_as_of", default=None) is not None
+    if (len(_worked_trades(result)) != 1 and not projected) or not isinstance(trades, dict) or len(trades) != 1:
         return None
     [row] = trades.values()
     paid = {name: _known_non_negative(_get(row, name, default=None)) for name in ("w2_wages", "ubia")}

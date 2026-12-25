@@ -774,9 +774,9 @@ def render_markdown(r: ProjectionReport) -> str:
         "supply `forecast_overrides.schedule_1a_se_tips`; if a Schedule 1-A "
         "override includes SE tips but that split is omitted, those dollars "
         "stay in QBI and the projection understates tax. The §70105 minimum "
-        "QBI deduction (TY2026+, ~$400 for a small ACTIVE trade) is NOT applied "
-        "in this forecast — so projected tax may be slightly OVERSTATED (safe "
-        "direction) for an eligible small business; /tax-compute applies it.")
+        "QBI deduction (TY2026+, about $400 for an ACTIVE trade) counts only where "
+        "the profile says `flags.qbi_active_trade` is true; without it the tax can "
+        "be slightly too high for an eligible business.")
     lines.append("")
 
     lines += ["## Projected full-year federal", "",
@@ -1023,16 +1023,12 @@ def render_markdown(r: ProjectionReport) -> str:
     if f.schedule_a_repriced:
         lines.append("- Federal Schedule A is re-priced at projected AGI from its forecast inputs.")
         lines.extend(f"- {note}" for note in f.schedule_a_notes)
+    if f.qbi_limit_note:
+        lines.append(f"- **Business deduction:** {f.qbi_limit_note}")
     if r.adjustments_note:
         lines.append(f"- **Not on the paystub:** {r.adjustments_note}")
     if r.charitable_gifts_note:
         lines.append(f"- **Declared cash gifts:** {r.charitable_gifts_note}")
-    if f.qbi_over_threshold:
-        lines.append(
-            "- **QBI over the §199A threshold:** the Form 8995-A W-2-wage/UBIA limits "
-            "and SSTB phase-out are NOT modeled — the projected QBI deduction may be "
-            "overstated (an SSTB phases to $0), understating projected tax and the "
-            "safe-harbor target. Verify against Form 8995-A.")
     if f.schedule_1a_unfetched:
         lines.append(f"- {SCHEDULE_1A_UNFETCHED_NOTE}")
     lines.append("")
