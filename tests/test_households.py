@@ -444,6 +444,114 @@ def test_a_deduction_without_a_business_of_ones_own_is_held(prepared):
     assert report.base_outcome.taxable_income == result["form_1040"]["line_15_taxable_income"]
 
 
+def _shareholder(result, limited=4000, reit=300):
+    """An S corporation's K-1 and a REIT fund on Form 8995, or 8995-A over the limit, worked by the filer."""
+    form = result["form_1040"]
+    result["form_8995_qbi"] = (
+        {"form": "8995-A", "line_31_reit_component": reit} if form["line_15_taxable_income"] > 197300 else
+        {"line_5_qbi_component": limited, "line_9_reit_component": reit})
+    form.update(line_13a_qbi_deduction=limited + reit,
+                line_15_taxable_income=form["line_15_taxable_income"] - limited - reit)
+
+
+@pytest.mark.parametrize("household, conversion, deduction", [
+    (job_changer, 10000, 4300),        # 197,250: under the 197,300 limit
+    (job_changer, 35050, 1300),        # 222,300: half of the 50,000 range is left, so a quarter of the 4,000
+    (job_changer, 100000, 300),        # past the range: only the REIT part, which has no such limit
+    # 210,450 is in the range already, 36,850 of it left; 17,850 after. The
+    # 4,000 has its own cut in it, so (17,850 / 36,850) squared: 938.56.
+    (investor, 19000, 1238.56),
+    (investor, -30000, 4300),          # less income never adds a deduction that the return does not show
+])
+def test_a_k1_deduction_shrinks_over_the_income_limit(prepared, household, conversion, deduction):
+    result, report = _plan(prepared, household, {"other_income": conversion}, change=_shareholder)
+    start = result["form_1040"]["line_15_taxable_income"]
+    assert report.base_outcome.taxable_income == start
+    assert report.scenario_outcome.taxable_income == pytest.approx(start + 4300 + conversion - deduction, abs=.011)
+    assert ("priced with no wages" in scenario.render_markdown(report)) == (deduction < 4300)
+
+
+def test_cents_on_the_return_do_not_shrink_a_k1_deduction(prepared):
+    # A form in whole dollars, 40 cents under the plan's income: nothing has changed.
+    def whole_dollars(result):
+        _shareholder(result)
+        result["form_1040"]["line_15_taxable_income"] -= .4
+
+    _, report = _plan(prepared, investor, DEFERRAL, change=whole_dollars)
+    assert report.base_outcome.qbi_limit == ""
+
+
+@pytest.mark.parametrize("line", ["line_3_prior_loss", "schedule_c_prior_loss"])
+@pytest.mark.parametrize("more_income, deduction", [
+    (10000, 4300),     # under the limit
+    (10060, 4298),     # 10 over it: 30,000 x .9998 less 10,000, 20% of it x .9998 = 3,998.00
+    (35050, 800),      # half of the range left: 15,000 less 10,000, and half of its 20%
+    (45050, 300),      # 30% left: 9,000 of income is less than the loss
+])
+def test_an_earlier_loss_comes_off_a_reduced_k1_deduction_in_full(prepared, line, more_income, deduction):
+    # The 4,000 is 20% of 30,000 less 10,000 of earlier loss.
+    def after_a_loss(result):
+        _shareholder(result)
+        result["form_8995_qbi"][line] = -10000
+
+    result, report = _plan(prepared, job_changer, {"other_income": more_income}, change=after_a_loss)
+    start = result["form_1040"]["line_15_taxable_income"] + 4300
+    assert report.scenario_outcome.taxable_income == pytest.approx(start + more_income - deduction, abs=.011)
+
+
+def test_a_new_business_does_not_take_a_k1_loss(prepared):
+    # The K-1's earlier loss is in its own deduction already.
+    def taxable(loss):
+        def change(result):
+            _shareholder(result, limited=0)
+            result["form_8995_qbi"]["line_3_prior_loss"] = loss
+        _, report = _plan(prepared, job_changer, {"other_income": 10000, "self_employment_net": 20000}, change=change)
+        return report.scenario_outcome.taxable_income
+
+    assert taxable(-10000) == taxable(0)
+
+
+def test_a_k1_scenario_over_the_limit_is_not_a_base(prepared):
+    _, first = _plan(prepared, job_changer, {"other_income": 35050}, change=_shareholder)
+    with pytest.raises(scenario.ScenarioError, match="K-1, price the whole change in one scenario from result.json"):
+        _plan(prepared, job_changer, {"other_income": 1000}, base=scenario._report_to_dict(first), change=_shareholder)
+
+
+def test_the_ptet_rate_holds_a_k1_deduction(prepared):
+    # The PTET lowers income, where the plan holds the deduction. 206,150 less
+    # 14,000 of gains and qualified dividends is in the 24% bracket, and a worst
+    # case would add a fifth to that rate.
+    profile, law, result, *_ = prepared(investor)
+    _shareholder(result)
+    rates = scenario._rate_kwargs(profile, law, "Single", result)
+    assert ptet._est_marginal_fed(scenario.extract_baseline_inputs(result), rates) == pytest.approx(.24, abs=.001)
+
+
+def test_a_reit_deduction_does_not_need_the_income_limit(prepared):
+    def without_limit(limited):
+        profile, law, result, *_ = prepared(job_changer)
+        _shareholder(result, limited)
+        law["federal"]["qbi_threshold"] = {"single": None, "mfj": None}
+        return scenario.build_report(result, profile, law, 2025, "x", ROTH, None, TODAY)
+
+    assert without_limit(0).scenario_outcome.qbi_limit == ""
+    with pytest.raises(scenario.ScenarioError, match="qbi_threshold.*Run /tax-setup"):
+        without_limit(4000)
+
+
+def test_a_k1_deduction_past_the_range_is_held(prepared):
+    # Nothing of it is left to lose there: what the return has, its wages allow.
+    def past(result):
+        form = result["form_1040"]
+        form.update(line_1z_total_wages=form["line_1z_total_wages"] + 50000, line_11_agi=form["line_11_agi"] + 50000,
+                    line_15_taxable_income=form["line_15_taxable_income"] + 50000)
+        _shareholder(result)
+
+    result, report = _plan(prepared, investor, {"other_income": 50000}, change=past)
+    assert report.scenario_outcome.taxable_income == result["form_1040"]["line_15_taxable_income"] + 50000
+    assert "priced with no wages" not in scenario.render_markdown(report)
+
+
 def test_a_business_loss_over_the_income_limit_keeps_the_reit_deduction(prepared):
     # Form 8995-A has none of the line numbers of Form 8995.
     _, _, result, federal, _ = prepared(salary_and_a_failing_business)

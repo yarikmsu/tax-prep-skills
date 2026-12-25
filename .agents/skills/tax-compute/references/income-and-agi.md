@@ -1106,7 +1106,9 @@ The builder names what it does not compute: QBI from a rental or a K-1,
 several trades above the threshold, a loss with a specified service trade
 above it, self-employed tips, Form 2555, a Form 4361 exemption and other
 years. There, work Form 8995 or 8995-A by hand, record it in `form_8995_qbi`
-under its own line names (`form: "8995-A"` for that form), and confirm
+under its own line names (`form: "8995-A"` for that form, with
+`line_31_reit_component` and `schedule_c_prior_loss` where they apply, which
+the planners read), and confirm
 `qbi_inputs.separate_form_reviewed`. The builder takes line 13a from it and
 checks it only against the income limitation.
 

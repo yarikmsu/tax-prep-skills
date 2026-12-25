@@ -1,6 +1,7 @@
 """The one federal tax computation, on round figures worked by hand."""
 import ast
 import dataclasses
+import itertools
 
 import pytest
 
@@ -56,6 +57,30 @@ def test_the_wage_limit_comes_in_over_the_range_of_its_year():
     assert (out["qbi_deduction"], out["qbi_over_threshold"]) == (4000, False)
     # Without the facts it cannot be worked, and says so.
     assert federal_tax(dataclasses.replace(facts, qbi_trade=None), law)["qbi_over_threshold"] is True
+
+
+def test_a_held_deduction_is_never_more_than_the_form_allows():
+    """Form 8995-A at both incomes, for each kind of trade, against what a plan keeps."""
+    law = dataclasses.replace(LAW, qbi_threshold=200000, qbi_phase_in_range=75000)
+    least = []
+    for start, more, profit, loss, wages, sstb in itertools.product(
+            (180000, 215000, 260000), (0, 5000, 30000, 100000), (20000, 60000), (0, 9000),
+            (0, 8000, 500000), (False, True)):
+        def form(income):
+            return federal_tax(FederalFacts(
+                total_income=income, adjustments=0, deduction=0, qbi_income=profit - loss, qbi_prior_loss=loss,
+                qbi_trade={"w2_wages": wages, "ubia": 0, "is_sstb": sstb}), law)["qbi_deduction"]
+
+        on_return = form(start)
+        kept = federal_tax(FederalFacts(
+            total_income=start + more, adjustments=0, deduction=0, qbi_component=on_return,
+            qbi_component_limited=on_return, qbi_component_income=start, qbi_component_prior_loss=loss),
+            law)["qbi_deduction"]
+        assert kept <= form(start + more) + .02
+        if sstb and not wages and start < 200000 < start + more:
+            least.append(kept - form(start + more))
+    # For a service trade with no wages it is that form's own figure.
+    assert least and max(map(abs, least)) <= .02
 
 
 def test_a_credit_never_reaches_the_self_employment_tax():
