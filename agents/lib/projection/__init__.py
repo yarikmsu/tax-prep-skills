@@ -1040,7 +1040,7 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
                  + _num(overrides.get("rsu_vesting"), "rsu_vesting"))
     wages = round(ann("wages") + extra_pay, 2)
     ytd_medicare = _nonneg_num(ytd.get("medicare_wages"), "ytd.medicare_wages")
-    medicare_wages = round(ytd_medicare / frac, 2) if ytd_medicare else wages
+    medicare_wages = round(ytd_medicare / frac + extra_pay, 2) if ytd_medicare else wages
 
     cg_legacy = _num(overrides.get("capital_gains"), "capital_gains")
     cg_short = _num(overrides.get("capital_gains_short"), "capital_gains_short")

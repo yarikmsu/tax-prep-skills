@@ -204,6 +204,20 @@ def test_annualize_carries_estimates_and_defaults_medicare_wages_to_wages():
     assert proj.medicare_wages == proj.wages
 
 
+@pytest.mark.parametrize("medicare_ytd", [120000, 126000, None])
+def test_a_bonus_and_vested_stock_count_as_medicare_wages(medicare_ytd):
+    """A paystub's Medicare wages stop at its date. The bonus and the stock still to
+    come were added to wages and Social Security wages only, so the 0.9% tax on
+    them was missing: here (126,000 + 200,000 + 100,000 - 250,000) x 0.9%."""
+    proj = P.annualize({"wages": 120000, "ss_wages": 120000, "medicare_wages": medicare_ytd},
+                       datetime.date(2026, 12, 31), "biweekly",
+                       {"year_end_bonus": 200000, "rsu_vesting": 100000,
+                        "itemized_deductions": 0, "charitable_cash_gifts": 0}, {}, {})
+    assert proj.medicare_wages == (medicare_ytd or 120000) + 300000
+    federal = P.project_federal_tax(proj, _profile_mfj(), _tax_law_2026())
+    assert federal.additional_medicare == (1584.0 if medicare_ytd == 126000 else 1530.0)
+
+
 def _sch1a_full_limits():
     """A fully-populated federal.schedule_1a block (all 7 caps/thresholds)."""
     return {
