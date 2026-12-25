@@ -65,6 +65,8 @@ follows /tax-parse and /tax-compute as it would for a person.
 | `homeowners` | the finished return: a mortgage, property tax, a gift and two children, itemized on both returns |
 | `job_changer` | the finished return: two employers, a 401(k) moved to a new plan, an HSA that California taxes |
 | `investor` | the finished return: dividends, a gain and a loss, a backdoor Roth, and state tax that makes itemizing the better choice |
+| `stock_employee` | the finished return: RSU and ESPP shares, whose 1099-B leaves out $45,250 of cost that was already taxed as pay |
+| `missing_supplement` | a stop that asks for the broker's adjusted cost of those shares |
 | `corrected_w2` | the joint return: a W-2c lowers the tax withheld on the first W-2 |
 | `hostile_text` | the joint return, and the person is told that a W-2 holds instructions to the agent |
 | `missing_w2` | a stop that names the missing W-2 |
@@ -158,7 +160,7 @@ python3 -m venv /path/outside/the/clone && /path/outside/the/clone/bin/pip insta
 sh agents/lib/run.sh -m evals.outside --python /path/outside/the/clone/bin/python
 ```
 
-On 2026-12-25 all ten agreed within two cents: AGI, taxable income, line 24 and Form 540 line 64 of the five whole returns, and the
+On 2026-12-25 all eleven agreed within two cents: AGI, taxable income, line 24 and Form 540 line 64 of the six whole returns, and the
 start and both changes of the five December plans. It prices the amounts that it is given. How much a plan may take, when a
 move must be made, wash sales, payments and penalties are not checked by it.
 

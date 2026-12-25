@@ -103,6 +103,20 @@ def test_the_w2_boxes_follow_the_pay(built):
     assert all(figure in deferred for figure in ("210,000.00", "230,000.00", "176,100.00", "10,918.20", "3,605.00", "20,000.00"))
     # The employer's HSA money is outside box 1 and inside California's box 16.
     assert "111,500.00" in boxes("job_changer", "W2_Acme.pdf") and "1,500.00" in boxes("job_changer", "W2_Acme.pdf")
+    # Income from ESPP shares sold early is in box 1 and outside boxes 3 and 5.
+    assert all(figure in boxes("stock_employee", "W2_Acme.pdf") for figure in ("195,250.00", "190,000.00", "2,755.00"))
+
+
+def test_the_supplement_is_the_only_source_of_the_adjusted_cost(built):
+    def pages(name):
+        folder = built / name
+        return {file.name: extract_pdf_text(str(file), workspace=str(folder))[0] for file in (folder / "documents").glob("*.pdf")}
+    whole, short = pages("stock_employee"), pages("missing_supplement")
+    assert "40,000.00" in whole[households.SUPPLEMENT] and "18,000.00" in whole[households.SUPPLEMENT]
+    assert set(whole) - set(short) == {households.SUPPLEMENT, "3922_Acme.pdf"}
+    figures = {word for text in short.values() for word in text.split()}
+    assert "12,750.00" in figures and not figures & {"40,000.00", "18,000.00", "5,250.00"}
+    assert "box 14" not in (built / "missing_supplement" / "answers.md").read_text(encoding="utf-8")
 
 
 @pytest.fixture(autouse=True)

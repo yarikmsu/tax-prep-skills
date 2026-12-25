@@ -33,6 +33,8 @@ RETURNS: "dict[str, tuple[list[dict], dict]]" = {
                           "qualified_dividend_income": 4000, "non_qualified_dividend_income": 1000,
                           "short_term_capital_gains": -2000, "long_term_capital_gains": 12000}],
                  {"state_and_local_sales_or_income_tax": 19760}),
+    "stock_employee": ([ALEX | {"employment_income": 195250, "short_term_capital_gains": 2000}],
+                       {"state_and_local_sales_or_income_tax": 15280}),
 }
 # Year-end plans: the year as it stands, and the year after every move.
 PLANS: "dict[str, tuple[tuple[list[dict], dict], tuple[list[dict], dict]]]" = {
