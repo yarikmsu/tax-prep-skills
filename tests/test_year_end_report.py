@@ -48,6 +48,96 @@ def test_each_move_and_all_together_are_priced_by_the_scenario_engine():
     assert rows[LOSS["name"]]["total"] < 0 < rows[CONVERT["name"]]["total"]
 
 
+# At home all year, so the 3.8% tax is priced.
+HOME = {**FAMILY, "flags": {**FAMILY["flags"], "lives_abroad": False, "moved_abroad_this_year": False,
+                            "claims_foreign_earned_income_exclusion": False}}
+
+
+def _gains(short, long, **more):
+    return projected_result(_report(LAW, profile=HOME, capital_gains_short=short, capital_gains_long=long, **more), HOME, LAST)
+
+
+# Pay high enough that the 3.8% tax applies to every dollar of gain.
+HIGH = {"rsu_vesting": 300000, "extra_pay_federal_withholding": 66000, "extra_pay_state_withholding": 0,
+        "extra_pay_in_ytd": 0}
+
+
+@pytest.mark.parametrize("more", [{}, HIGH], ids=["family", "high pay"])
+@pytest.mark.parametrize("short, long, move", [
+    (12000, 0, -9000), (12000, 0, -12000), (12000, 0, -20000),   # off the short-term gain, then 3,000 more
+    (12000, 20000, -9000), (12000, 20000, -15000), (12000, 20000, -40000),  # then off the long-term gain
+    (0, 20000, -9000), (-5000, 20000, -9000), (0, 0, -9000),
+    (-9000, 0, 4000), (-9000, 0, 15000), (5000, -9000, 10000), (0, 20000, 7000),  # a gain
+])
+def test_a_short_term_sale_costs_what_the_year_with_that_sale_costs(short, long, move, more):
+    """Planned as `other_income` it kept the 3.8% tax on a gain that was gone, and planned as
+    `capital_gains` the loss came off the long-term gain, which is taxed less."""
+    before, after = _gains(short, long, **more), _gains(short + move, long, **more)
+    planned = scenario.build_report(before, HOME, LAW, 2026, "s", {"short_term_gain": move}, None, DAY)
+    real = after["form_1040"]["line_24_total_tax"] - before["form_1040"]["line_24_total_tax"]
+    assert planned.diff.delta_total_tax == pytest.approx(real, abs=0.011)
+    assert planned.state_effect["delta_total_tax"] == pytest.approx(
+        after["projected_state"]["tax"] - before["projected_state"]["tax"], abs=0.011)
+    assert planned.niit_if_investment_income == 0  # nothing in it is of an unknown kind
+    assert planned.applied_deltas == [{"key": "short_term_gain", "amount": move}]
+
+
+def test_a_state_is_told_that_a_short_term_sale_is_a_capital_gain(monkeypatch):
+    """A finished return records how its state treats each kind of income."""
+    seen = []
+    real = scenario.price_state_points
+
+    def spy(result, law, year, status, original, outcome, points, **kwargs):
+        seen.append((original, points[1][0]))
+        return real(result, law, year, status, original, outcome, points, **kwargs)
+    monkeypatch.setattr(scenario, "price_state_points", spy)
+    scenario.build_report(_gains(12000, 0), HOME, LAW, 2026, "s", {"short_term_gain": -9000}, None, DAY)
+    (original, planned), = seen
+    assert {key for key in original if planned[key] != original[key]} == {"capital_gains"}
+    assert planned["capital_gains"] == original["capital_gains"] - 9000
+
+
+def test_a_short_and_a_long_term_sale_and_other_income_are_priced_together():
+    before, after = _gains(12000, 20000, **HIGH), _gains(12000 - 15000, 20000 - 8000, other_income=5000, **HIGH)
+    planned = scenario.build_report(before, HOME, LAW, 2026, "s", {
+        "short_term_gain": -15000, "capital_gains": -8000, "other_income": 5000}, None, DAY)
+    real = after["form_1040"]["line_24_total_tax"] - before["form_1040"]["line_24_total_tax"]
+    assert planned.diff.delta_total_tax == pytest.approx(real, abs=0.011)
+    assert planned.niit_if_investment_income == 190  # 3.8% of the 5,000 only
+
+
+def test_a_short_term_loss_saves_more_than_a_long_term_loss_on_the_page():
+    start = _gains(12000, 20000)
+    short = LOSS | {"name": "Sell the short-term loser", "changes": {"short_term_gain": -9000}}
+    rows = {row["name"]: row for row in _year_end(short, LOSS, start=start)["moves"]}
+    assert rows[short["name"]]["federal"] < rows[LOSS["name"]]["federal"] < 0
+    assert "`short_term_gain`" in scenario.render_year_end(_year_end(LOSS, start=start))
+
+
+def test_a_short_term_sale_is_not_stacked_and_needs_the_split_by_term():
+    def build(changes, base=None, start=START):
+        return scenario.build_report(start, FAMILY, LAW, 2026, "s", changes, base, DAY)
+    sale, pay = {"short_term_gain": -9000}, {"wages": -6000}
+    for first, second in ((sale, pay), (pay, sale)):
+        with pytest.raises(scenario.ScenarioError, match="short_term_gain.*one run"):
+            build(second, scenario._report_to_dict(build(first)))
+    short, long = ({part: {line: amount}} for part, line, amount in (
+        ("part_i_short_term", "line_7_net_short_term", 12000), ("part_ii_long_term", "line_15_net_long_term", 0)))
+    for recorded in ({}, {"line_16_combined": 12000}, {"line_16_combined": 0}, short, long,
+                     {**short, "part_ii_long_term": {"line_15_net_long_term": None}}):
+        start = copy.deepcopy(START)
+        start["schedule_d"] = recorded
+        start["form_1040"]["line_7_capital_gain"] = 12000
+        with pytest.raises(scenario.ScenarioError, match="short-term and long-term"):
+            build(sale, start=start)
+    # No sale at all in the year is a split that is known: nothing and nothing.
+    empty = _gains(0, 0)
+    expected = build(sale, start=empty).diff.delta_total_tax
+    for recorded in ({}, {"part_i_short_term": {"line_7_net_short_term": None}, "line_16_combined": None}):
+        empty["schedule_d"] = recorded
+        assert build(sale, start=empty).diff.delta_total_tax == expected < 0
+
+
 def test_the_page_says_that_the_moves_change_each_other():
     report = _year_end(LOSS, DEFER, CONVERT)
     apart = round(sum(row["total"] for row in report["moves"]), 2)
@@ -218,10 +308,10 @@ def test_the_page_warns_only_about_what_can_be_wrong_here():
     for overrides, said in (({"other_income": 0}, True), (answered, False)):
         start = projected_result(_report(LAW, **overrides), FAMILY, LAST)
         assert ("outside payroll" in scenario.render_year_end(_year_end(DEFER, start=start))) is said
-    assert "short-term loss comes off" not in notes(LOSS)
-    assert "short-term loss comes off" not in notes(LOSS, capital_gains_long=9000)
-    assert "short-term loss comes off" in notes(LOSS, capital_gains_short=9000, capital_gains_long=9000)
-    assert "short-term loss comes off" not in notes(DEFER, capital_gains_short=9000, capital_gains_long=9000)
+    assert "short-term loss can save more" not in notes(LOSS)
+    assert "short-term loss can save more" not in notes(LOSS, capital_gains_long=9000)
+    assert "short-term loss can save more" in notes(LOSS, capital_gains_short=9000, capital_gains_long=9000)
+    assert "short-term loss can save more" not in notes(DEFER, capital_gains_short=9000, capital_gains_long=9000)
     assert "can shrink at the higher income" in notes(HSA, CONVERT)
     assert "can shrink at the higher income" not in notes(HSA, DEFER) + notes(CONVERT)
     plain = scenario.build_report(START, FAMILY, LAW, 2026, "s", {}, None, DAY)

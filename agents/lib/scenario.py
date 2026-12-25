@@ -82,7 +82,7 @@ class ScenarioError(Exception):
 # Delta keys the user may type. roth_conversion is an alias: a Roth conversion is
 # taxable ordinary income, modeled as an IRA distribution.
 DELTA_ALIASES = {"roth_conversion": "ira_distribution"}
-DELTA_KEYS = set(SCENARIO_INPUT_KEYS) | set(DELTA_ALIASES)
+DELTA_KEYS = set(SCENARIO_INPUT_KEYS) | set(DELTA_ALIASES) | {"short_term_gain"}
 
 # Earlier anchors may carry Schedule C in both self_employment_net and other_income.
 # Version 1 left out the return's other adjustments and NIIT. Version 2 priced
@@ -935,6 +935,32 @@ def _merged_inputs(inputs: dict, deltas: dict) -> dict:
     return merged
 
 
+def _net_by_term(result: dict, inputs: dict, deltas: dict) -> "tuple[dict, dict, float]":
+    """Price a `short_term_gain` change as Schedule D does: by term, then one against the other.
+
+    Returns the inputs with the short-term gain that is left, the changes in the engine's own
+    keys, and how much of `other_income` moved because of it."""
+    if "short_term_gain" not in deltas:
+        return inputs, deltas, 0.0
+    recorded = result.get("schedule_d")
+    sched: dict = recorded if isinstance(recorded, dict) else {}
+    nets = [_get(sched, line, default=None) for line in (
+        "part_i_short_term.line_7_net_short_term", "part_ii_long_term.line_15_net_long_term")]
+    # Neither term is a year with no sale, unless a total is on record: one of 0 can hide two terms.
+    if None in nets and (nets != [None, None] or inputs["capital_gains"] or sched.get("line_16_combined") is not None):
+        raise ScenarioError("Schedule D does not give both the short-term and long-term result (lines 7 and 15), so a "
+                            "`short_term_gain` change cannot be netted. Run /tax-compute with both lines, 0 if none.")
+    short, long = (_num(net or 0, name) for net, name in zip(nets, ("short_term_gain", "capital_gains"), strict=True))
+    before, before_short = _net_capital_gains(short, long)
+    after, after_short = _net_capital_gains(short + deltas["short_term_gain"], long + deltas.get("capital_gains", 0.0))
+    moved = round(after_short - before_short, 2)
+    held = inputs["held"]
+    priced = {key: amount for key, amount in deltas.items() if key != "short_term_gain"}
+    priced |= {"capital_gains": round(after - before, 2),
+               "other_income": round(deltas.get("other_income", 0.0) + moved, 2)}
+    return {**inputs, "held": {**held, "short_term_gain": round(after_short, 2), "gains_at_start": held}}, priced, moved
+
+
 def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: str,
                  deltas: dict, base_scenario: "dict | None",
                  today: datetime.date) -> ScenarioReport:
@@ -971,6 +997,10 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     # The stacked change is measured from the return, so what it holds comes
     # from the return and never from the saved file.
     base_inputs["held"] = original_inputs["held"]
+    if base_scenario is not None and "short_term_gain" in {*deltas, *(d.get("key") for d in base["applied_deltas"])}:
+        raise ScenarioError("A `short_term_gain` change is netted with every other sale of the year, so it cannot be stacked. "
+                            "Give all the changes in one run, without --base.")
+    moved_inputs, priced_deltas, short_moved = _net_by_term(result, base_inputs, deltas)
     if (base_scenario is not None
             and base_inputs.get("schedule_1a_se_tips", 0)
             != original_inputs["schedule_1a_se_tips"]):
@@ -985,7 +1015,7 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
 
     # Outcome of the immediate base (zero further delta) and of the new scenario.
     base_out = compute_scenario(base_inputs, {}, **rate_kwargs)
-    scen_out = compute_scenario(base_inputs, deltas, **rate_kwargs)
+    scen_out = compute_scenario(moved_inputs, priced_deltas, **rate_kwargs)
     # The keystone's AGI for the return itself: the frame every held-deduction
     # check is measured in, which a stacked base has already moved away from.
     original_out = base_out if base_scenario is None else compute_scenario(original_inputs, {}, **rate_kwargs)
@@ -1000,15 +1030,15 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     # both stay held and the disclosures below apply as before.
     (base_out, scen_out), repriced, held_notes = reprice_outcomes(
         result, rate_kwargs, return_agi,
-        [(base_inputs, {}), (base_inputs, deltas)], [base_out, scen_out])
+        [(base_inputs, {}), (moved_inputs, priced_deltas)], [base_out, scen_out])
     # Binding caps can be re-priced only with confirmed donation classes.
     refuse_where_the_charity_cap_moves(result, return_agi, priced, repriced=repriced)
 
-    resolved_inputs = _merged_inputs(base_inputs, deltas)
-    added = max(0.0, resolved_inputs["other_income"] - original_inputs["other_income"])
-    invested = {**base_inputs, "held": {**base_inputs["held"], "net_investment_income":
-                                        scen_out["net_investment_income"] + added}}
-    niit_if_investment = round(compute_scenario(invested, deltas, **rate_kwargs)["niit"] - scen_out["niit"], 2)
+    resolved_inputs = _merged_inputs(moved_inputs, priced_deltas)
+    added = max(0.0, round(resolved_inputs["other_income"] - original_inputs["other_income"] - short_moved, 2))
+    invested = {**moved_inputs, "held": {**moved_inputs["held"], "net_investment_income":
+                                         scen_out["net_investment_income"] + added}}
+    niit_if_investment = round(compute_scenario(invested, priced_deltas, **rate_kwargs)["niit"] - scen_out["niit"], 2)
 
     # Anchor is constant across a stack: original result.json line 24 + the zero-delta
     # recompute of the ORIGINAL inputs. For base=result.json we establish it here.
@@ -1058,7 +1088,9 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
     ]
     state_effect = price_state_points(
         result, tax_law, year, filing_status, original_inputs, original_out,
-        [(base_inputs, base_out), (resolved_inputs, scen_out)], profile=profile)
+        # A state reads the kind of income that changed: this part is a capital gain.
+        [(base_inputs, base_out), (_merged_inputs({**resolved_inputs, "held": base_inputs["held"]}, {
+            "other_income": -short_moved, "capital_gains": short_moved}), scen_out)], profile=profile)
     if base_scenario is not None:
         prior = base_scenario.get("state_effect") or {}
         if (prior.get("modeled", False) != state_effect["modeled"]
@@ -1528,8 +1560,8 @@ def _page_notes(start: ScenarioReport, moves: "list[dict]") -> "list[str]":
                   "shrink them, so it can cost more than shown."]
     if start.inputs["capital_gains"] > 0 and start.inputs["held"]["short_term_gain"] > 0 and any(
             move["changes"].get("capital_gains", 0) < 0 for move in moves):
-        notes += ["- A loss is taken off the long-term gain first. A short-term loss comes off the short-term gain, so it can "
-                  "save more than shown. /tax-harvest prices it by its term."]
+        notes += ["- A loss entered as `capital_gains` is a long-term loss, so it comes off the long-term gain first. A short-term "
+                  "loss can save more: enter that part as `short_term_gain`."]
     if any(move["is_deduction"] for move in moves) and any(sum(move["changes"].values()) > 0 for move in moves):
         notes += ["- **A deduction stands beside a move that raises income.** An IRA deduction can shrink at the higher income. "
                   "Work out its deductible part again at the combined income before you rely on the last row."]
@@ -1629,8 +1661,8 @@ def _open_points(r: ScenarioReport) -> "list[str]":
     if "assumed" in (r.base_outcome.qbi_limit, r.scenario_outcome.qbi_limit):
         lines += [f"- **The business deduction is priced with no wages.** {QBI_WAGES_NOTE}"]
     if r.niit_if_investment_income > 0:
-        lines += ["- **`other_income` is priced without the 3.8% NIIT.** If it is a short-term gain or "
-                  f"other investment income, add {_money(r.niit_if_investment_income)}."]
+        lines += ["- **`other_income` is priced without the 3.8% NIIT.** If it is investment income, "
+                  f"add {_money(r.niit_if_investment_income)}. Enter a short-term gain as `short_term_gain`."]
     if r.se_tax_if_pay_moves < 0:
         lines += ["- **A raise is priced with the self-employment tax held.** If it is the business owner's own "
                   f"pay, that tax falls by up to {_money(-r.se_tax_if_pay_moves)}, so the raise costs less than shown."]
@@ -1691,11 +1723,11 @@ def render_markdown(r: ScenarioReport) -> str:
     lines += ["## Caveats"]
     lines += [f"- {note}" for note in r.state_effect.get("limitations", [])]
     lines += [
-              "- `capital_gains` deltas are treated as net long-term (preferential) gains; "
-              "model a short-term gain with `other_income` instead. A loss first "
-              "comes off this year's gains (with a short-term gain, price it apart from a "
-              "change of `other_income`). The rest offsets ordinary income only up to "
-              "$3,000/yr (excess carryforward not modeled).",
+              "- `capital_gains` deltas are long-term gains and losses. Model a short-term "
+              "one with `short_term_gain`: `other_income` would leave the 3.8% NIIT on a gain "
+              "that is gone. A loss first comes off this year's gains (a `capital_gains` loss "
+              "beside a short-term gain is priced apart from a change of `other_income`). The "
+              "rest offsets ordinary income only up to $3,000/yr (excess carryforward not modeled).",
               "- Taxable Social Security is recomputed from confirmed regular-worksheet inputs. "
               "Gross benefits, tax-exempt interest, exclusion add-backs and non-SE adjustments "
               "stay fixed; the SE-tax deduction moves with modeled earnings. Lump-sum and "

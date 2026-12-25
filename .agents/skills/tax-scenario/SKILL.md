@@ -39,7 +39,7 @@ model that does not reproduce every credit/schedule of the filed return.
 ## Delta grammar
 `KEY=AMOUNT` (signed; a leading `+` on the key or value is allowed). Repeated keys sum.
 Recognized keys: `wages`, `taxable_interest`, `ordinary_dividends`, `qualified_dividends`,
-`capital_gains` (net LTCG), `ira_distribution`, `roth_conversion` (alias → `ira_distribution`),
+`capital_gains` (net LTCG), `short_term_gain` (gain or loss; not with `--base`), `ira_distribution`, `roth_conversion` (alias → `ira_distribution`),
 `self_employment_net`, `other_income`. (Withholding/estimated-payment deltas are out of scope
 in v1 — this skill reports the tax effect, not the balance due.)
 
@@ -143,7 +143,7 @@ one page: each move alone, all of them together, the last day, the cash, and wha
 
    | Move | Skill | `changes` | `by` |
    |---|---|---|---|
-   | Sell at a loss | `/tax-harvest` | `capital_gains`: the loss that its report lets the user take, below zero | December 31 |
+   | Sell at a loss | `/tax-harvest` | the losses that its report lets the user take, below zero: `short_term_gain` for "of which short-term", `capital_gains` for "of which long-term" | December 31 |
    | Convert to Roth | `/tax-roth-convert` | `roth_conversion`: the taxable part | December 31 |
    | More pre-tax 401(k) | `/tax-retirement` | `wages`: below zero | the last payroll of the year |
    | HSA, or a deductible IRA | `/tax-retirement` | `deduction`: the deductible part, below zero | the filing deadline in the next year |
