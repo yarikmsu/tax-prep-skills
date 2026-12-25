@@ -40,7 +40,7 @@ model that does not reproduce every credit/schedule of the filed return.
 `KEY=AMOUNT` (signed; a leading `+` on the key or value is allowed). Repeated keys sum.
 Recognized keys: `wages`, `taxable_interest`, `ordinary_dividends`, `qualified_dividends`,
 `capital_gains` (net LTCG), `short_term_gain` (gain or loss; not with `--base`), `ira_distribution`, `roth_conversion` (alias → `ira_distribution`),
-`self_employment_net`, `other_income`. (Withholding/estimated-payment deltas are out of scope
+`self_employment_net`, `sep_ira` (a contribution, below zero; not with `--base`), `other_income`. (Withholding/estimated-payment deltas are out of scope
 in v1 — this skill reports the tax effect, not the balance due.)
 
 `qualified_dividends` is the qualified SPLIT of `ordinary_dividends` (1040 line 3a ⊆ 3b): it
@@ -147,11 +147,22 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    | Convert to Roth | `/tax-roth-convert` | `roth_conversion`: the taxable part | December 31 |
    | More pre-tax 401(k) | `/tax-retirement` | `wages`: below zero | the last payroll of the year |
    | HSA, or a deductible IRA | `/tax-retirement` | `deduction`: the deductible part, below zero | the filing deadline in the next year |
+   | A business cost paid this year | the order or the bill | `self_employment_net`: the cost, below zero | December 31 |
+   | SEP-IRA of a business owner | the owner names the amount; the command refuses more than fits and says the most | `sep_ira`: below zero | the filing deadline, October 15 with an extension |
    | A tax payment, or a new W-4 | `/tax-withholding`, `/tax-project` | `{}`: it does not change the tax | its due date |
 
-   Every `deduction` needs `state_follows`, from the state's covered-year instructions: `false` where the state does not
-   allow it. California does not allow an HSA. A gift or other Schedule A item is not a `deduction` here.
-   A `deduction` is always a move of its own.
+   Every `deduction`, `sep_ira` and business cost needs `state_follows`, from the state's covered-year instructions: `false`
+   where the state does not allow it. California does not allow an HSA, and it allows a SEP-IRA. A gift or other Schedule A item is not a `deduction` here.
+   A `deduction` or a `sep_ira` is always a move of its own.
+   A business cost must be ordinary, needed, and paid by December 31. Equipment must also be in use by then, and counts
+   in full only if the federal return can write it off at once; California often cannot, so set `state_follows` to `false`
+   for it. Say that the user still spends more than the tax saves.
+   Never enter a SEP-IRA as a `deduction`: it also lowers the 20% deduction for the business, so the saving would read too
+   large. Ask three things: if anything is already paid for this year into a SEP-IRA, a solo 401(k) or another plan of the
+   business, which shares the limit; if one person owns the whole profit; and if the business has employees, who must get
+   the same share of their pay. Add `"sep_confirmed": true` only when nothing is paid yet, one person owns the profit and
+   nobody is employed. Else leave it out, and the page says "not yet": its limit and saving can be too large. A SEP-IRA counts as a plan at work, so it can also
+   take away the deduction for a traditional IRA. A new solo 401(k) is not priced here.
    A Roth conversion can shrink an IRA deduction. With both on the list, work out the deductible part at the income after
    the conversion, and use that amount.
 3. **Write `scenarios/moves.json`**, then run

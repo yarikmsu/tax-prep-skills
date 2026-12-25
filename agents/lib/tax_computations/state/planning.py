@@ -383,11 +383,17 @@ def _without_a_state_return(profile: "dict | None", year: int) -> str:
             "tax credit and Medicare blocks reworked for the new income. Never save a baseline from that copy")
 
 
-def _changed_income(original_inputs: dict, points: "list[tuple[dict, dict]]") -> "set[str]":
-    """The incomes a plan moves. It refuses a deduction or a business, which a state may treat its own way."""
+_CA_EQUIPMENT = ("California has no bonus depreciation and a much lower limit for writing off equipment in one year. A cost that is "
+                 "equipment can save less California tax this year than shown.")
+
+
+def _changed_income(original_inputs: dict, points: "list[tuple[dict, dict]]", known=frozenset()) -> "set[str]":
+    """The incomes a plan moves. It refuses a deduction or a business, which a state may treat its own way.
+
+    `known`: more keys that this start prices."""
     changed = {key for inputs, _ in points for key in original_inputs
                if key != "social_security" and inputs.get(key) != original_inputs.get(key)}
-    if changed - _INCOME_KEYS:
+    if changed - _INCOME_KEYS - known:
         raise StatePlanningError("State adjustment/business deltas require separate conformity and local worksheets")
     return changed
 
@@ -408,7 +414,8 @@ def _from_a_projection(result: dict, tax_law: dict, year: int, profile: "dict | 
     try:
         if _shares_residency(profile):
             raise StatePlanningError("another state may tax part of this year's income")
-        _changed_income(original_inputs, points)
+        # The projection taxes the profit in California as the federal return does.
+        business = "self_employment_net" in _changed_income(original_inputs, points, frozenset({"self_employment_net"}))
         taxes = price_california(result, profile, tax_law,
                                  [round(signed(outcome) - signed(original_outcome), 2) for _, outcome in points])
     except StatePlanningError as exc:
@@ -422,7 +429,7 @@ def _from_a_projection(result: dict, tax_law: dict, year: int, profile: "dict | 
             "points": [{"total_tax": tax, "anchored_total_tax": tax} for tax in taxes],
             "limitations": ["California tax is the projection's own estimate, worked again with the added income. It taxes "
                             "all of that income. California does not tax interest on U.S. Treasury bonds, and an old IRA can "
-                            "have a different California basis.", *start["notes"]]}
+                            "have a different California basis.", *([_CA_EQUIPMENT] if business else []), *start["notes"]]}
 
 
 def price_state_points(result: dict, tax_law: dict, year: int, status: str | None,

@@ -3956,16 +3956,15 @@ def compute_scenario(
     # The return's own Form 8995 line 2 is already net of the SEP and health
     # insurance deductions, so a scenario moves it by the change.
     recorded_qbi = held.get("qbi_income")
-    qbi_income, half = 0.0, 0.0
+    qbi_income, half, planned_sep = 0.0, 0.0, held.get("planned_sep", 0.0)
     if recorded_qbi is not None:
-        qbi_income = max(0.0, recorded_qbi + (se_net - held["se_net"]) - (se["deductible_half"] - held["se_half"]))
+        qbi_income = max(0.0, recorded_qbi + (se_net - held["se_net"]) - (se["deductible_half"] - held["se_half"]) - planned_sep)
     elif se_net > 0:
         # §199A(c)(4) / Reg. §1.199A-3(b)(1)(vi): net the QBI base by the
-        # deductible half of SE tax (the only trade-attributable SE deduction the
-        # scenario models — SE health insurance / retirement are not scenario
-        # inputs). Omitting it overstates the QBI deduction and understates the
-        # scenario tax for a self-employed filer.
-        qbi_income, half = max(0.0, se_net - min(se_tips, se_net, schedule_1a_deduction)), se["deductible_half"]
+        # deductible half of SE tax and a planned SEP-IRA contribution (SE health
+        # insurance is not a scenario input). Omitting them overstates the QBI
+        # deduction and understates the scenario tax for a self-employed filer.
+        qbi_income, half = max(0.0, se_net - min(se_tips, se_net, schedule_1a_deduction) - planned_sep), se["deductible_half"]
     # Floor wages at 0 (mirrors the SE-tax call): a wage-reducing delta can drive
     # merged wages negative, and compute_additional_medicare rejects negative wages.
     # Beside a recorded box 5, a raise lifts it and a cut does not: the cut is

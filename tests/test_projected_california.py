@@ -134,12 +134,13 @@ def test_a_stack_is_refused_after_californias_law_changes():
         scenario.build_report(result, FAMILY, changed, 2026, "b", {"wages": 5000}, first, DAY)
 
 
-def test_a_change_of_business_profit_is_not_priced():
+def test_a_change_of_business_profit_is_the_projections_own_tax():
     law = _law()
-    result = projected_result(_report(law, self_employment_net=30000, business_owner_ss_wages=0), FAMILY, LAST)
-    effect = scenario.build_report(result, FAMILY, law, 2026, "s", {"self_employment_net": 5000}, None, DAY).state_effect
-    assert effect["modeled"] is False
-    assert "separate conformity" in effect["limitations"][0]
+    before, after = (_report(law, self_employment_net=profit, business_owner_ss_wages=0) for profit in (30000, 35000))
+    effect = scenario.build_report(projected_result(before, FAMILY, LAST), FAMILY, law, 2026, "s", {"self_employment_net": 5000},
+                                   None, DAY).state_effect
+    assert effect["delta_total_tax"] == pytest.approx(after.state.tax - before.state.tax, abs=.02)
+    assert any("equipment" in note for note in effect["limitations"])
 
 
 @pytest.mark.parametrize("flag", ["moved_states_this_year", "statutory_resident_of_another_state",

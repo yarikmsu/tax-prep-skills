@@ -5,8 +5,8 @@ from agents.lib.tax_computations._shared import _amount, qbi_status_key
 W2_DEFERRAL = "w2_elective_deferrals"
 # IRC 404(a)(3) and 404(h)(1): 25% of pay, which for an owner is earnings less
 # half the SE tax and the deduction itself, so 25/125 of the earnings before it.
-# Unindexed, and it only refuses: no amount on the return is computed from it.
-_EMPLOYER_SHARE = 0.25 / 1.25
+# Unindexed. On a return it only refuses; a plan caps a SEP-IRA with it.
+EMPLOYER_SHARE = 0.25 / 1.25
 PRE_TAX, ROTH = "solo_401k_deferrals", "solo_401k_roth_deferrals"
 PLAN_BOXES = {PRE_TAX, ROTH, "solo_401k_employer", "sep_employer", "plan_deduction_reviewed"}
 
@@ -143,7 +143,7 @@ def retirement(inputs, activities, calculated, ledger, law, year, owners):
                 raise ValueError("Retirement deduction exceeds owner earnings")
             employer[person] = round(employer.get(person, 0) + max(0, deductible - pre_tax), 2)
             # A dollar for a worksheet kept in whole dollars.
-            if employer[person] > round(earnings * _EMPLOYER_SHARE + 1, 2):
+            if employer[person] > round(earnings * EMPLOYER_SHARE + 1, 2):
                 raise ValueError("Employer contributions exceed the 25% limit (20% of net self-employment "
                                  "earnings after half the SE tax). Correct the Pub. 560 worksheet")
             if deferred:

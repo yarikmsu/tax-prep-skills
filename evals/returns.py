@@ -250,7 +250,7 @@ def _priced_again(clean: Path, workspace: Path, page: dict) -> dict | None:
         year = str(page["tax_year"])
         moves = [{key: move[key] for key in MOVE_KEYS & move.keys() if move[key] is not None} for move in page["moves"]]
         for move, row in zip(moves, page["moves"], strict=True):
-            if row["is_deduction"]:  # the page keeps it under the engine's own key
+            if row["is_deduction"] and "ira_distribution" in row["changes"]:  # the page keeps it under the engine's own key
                 move["changes"] = {"deduction": row["changes"]["ira_distribution"]}
         today = str(page["created"])
     except (KeyError, TypeError, AttributeError):
