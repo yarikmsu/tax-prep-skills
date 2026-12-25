@@ -2,6 +2,7 @@
 
 The planners do not price it. They say what it can be before and after a move. The figures are those of the 2026 Form 8880."""
 import copy
+import re
 
 import pytest
 
@@ -92,6 +93,57 @@ def test_the_year_end_page_and_the_saved_scenario_say_it():
     assert "Form 8880" in str(page["moves"][0]["notes"])
     assert "up to $400 before" in scenario.render_year_end(page)
     assert "up to $400 before" in scenario.render_markdown(_report(1000, 80000))
+
+
+def _page(agi, *changes, law=SAVERS):
+    moves = [{"name": f"Move {n}", "changes": change, "by": "2026-12-31", "cash": 0, "later": "-"} for n, change in enumerate(changes)]
+    return scenario.render_year_end(scenario.build_year_end(_at(agi), FAMILY, law, 2026, moves, DAY))
+
+
+@pytest.mark.parametrize("agi, changes, before, after", [
+    (81030, ({"wages": -1000}, {"ira_distribution": 5000}), "$0", "$0"),     # one move brings it, the other loses it again
+    (80000, ({"ira_distribution": 400}, {"short_term_gain": 400}), "$400", "$0"),   # neither crosses the step alone
+    (81030, ({"wages": -300}, {"wages": -300}), "$0", "$400"),
+])
+def test_the_page_says_what_all_moves_do_to_the_credit(agi, changes, before, after):
+    """A note under a move is about that move alone. Beside the total it read as if the credit were there."""
+    page = _page(agi, *changes)
+    table = page.split("## Each move")[0]
+    assert f"**All moves together: the credit for savers (Form 8880) can be up to {before} before them and up to {after} after them.**" in table
+
+
+@pytest.mark.parametrize("agi, changes, crossing", [
+    (80000, ({"ira_distribution": 1000}, {"wages": -100}), ["Move 0: $400 before, $0 after"]),
+    (81030, ({"wages": -600}, {"wages": -700}, {"ira_distribution": 5000}),
+     ["Move 0: $0 before, $400 after", "Move 1: $0 before, $400 after"]),
+])
+def test_every_move_that_crosses_a_step_says_so(agi, changes, crossing):
+    """The long note stands on the page once. Where it is left out, the move still names its own step."""
+    each = _page(agi, *changes).split("## Each move")[1].split("## What the figures")[0]
+    said = []
+    for move in each.split("- **Move ")[1:]:
+        assert move.count("crosses a step") <= 1, "the long note is not repeated in short"
+        step = re.search(r"crosses a step .*up to (\S+) before .*up to (\S+) after", move)
+        said += [f"Move {move[0]}: {step[1]} before, {step[2]} after"] if step else []
+    assert sorted(said) == crossing
+
+
+@pytest.mark.parametrize("agi, changes", [
+    (80000, ({"ira_distribution": 1000},)),                               # one move: its own note says all
+    (80000, ({"ira_distribution": 1000}, {"short_term_gain": 1000})),     # each one ends where the list ends
+    (90000, ({"ira_distribution": 1000}, {"short_term_gain": 1000})),
+    (81030, ({"wages": -1000}, {})),                                      # a tax payment changes no tax and has no income of its own
+])
+def test_no_line_when_the_moves_end_where_the_list_ends(agi, changes):
+    assert "All moves together: the credit" not in _page(agi, *changes)
+
+
+def test_a_move_without_a_price_and_a_list_without_one_do_not_break_the_page():
+    todo = _page(81030, {"wages": -1000}, {}, {"ira_distribution": 5000})
+    assert "All moves together: the credit" in todo, "a move that changes no tax is not compared"
+    assert "All moves together: the credit" not in _page(81030, {"wages": -1000}, {"ira_distribution": 5000}, law=LAW)
+    refused = _page(81030, {"wages": -1000}, {"cash_gift": 1500}, {"cash_gift": 1500})
+    assert "There is no figure for all moves together" in refused and "All moves together: the credit" not in refused
 
 
 def _ladder(agi, law=SAVERS, amount=12000):
