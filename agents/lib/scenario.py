@@ -1049,7 +1049,7 @@ def _require_plan_limits(deltas: dict, tax_law: dict, earned: float, already: fl
     def require(paid: float, most: float, what: str, why: str) -> None:
         if paid > max(0.0, most) + .005:
             raise ScenarioError(f"{what} can take at most {_money(math.floor(max(0.0, most)))}{more} at this profit: {why} Enter that or less.")
-    if deferral:
+    if deferral or extra:
         [elective] = _limits_of(tax_law, "elective_deferral")
         require(deferral, min(elective, yearly - already, earned - 2 * already), "The deferral into a solo 401(k)",
                 "never more than the year's limit for one person, or than the net profit less half the self-employment tax.")
@@ -1669,9 +1669,11 @@ def _require_one_deferral_limit(name: str, changes: dict, move: dict, tax_law: d
     if deferral + elsewhere < elective - .005:
         raise ScenarioError(f"{name}: fill `solo_deferral` first, up to the normal limit of {_money(elective)} over every job. The extra "
                             "deferral starts after it.")
-    limit = _known_amount(limits.get("catch_up_60_63" if 60 <= age <= 63 else "catch_up_50_plus")) if age >= 50 else 0.0
+    limit = _known_amount(limits.get("catch_up_50_plus")) if age >= 50 else 0.0
+    if 60 <= age <= 63:
+        limit = _known_amount(limits.get("catch_up_60_63")) or limit
     if limit is None:
-        return  # the same; at 60 to 63 the pricing then stops at the lower amount
+        return  # the same
     room = max(0.0, limit - max(0.0, elsewhere - elective))
     if extra > room + .005:
         raise ScenarioError(f"{name}: the extra deferral can be at most {_money(math.floor(room))} at this age, after what the owner puts "

@@ -109,11 +109,29 @@ def test_a_single_run_refuses_the_extra(workspace, capsys):  # noqa: F811
     assert _command(workspace, "wages=-1000", "--no-save") == 0
 
 
-@pytest.mark.parametrize("key, age", [("elective_deferral", 50), ("catch_up_50_plus", 50), ("catch_up_60_63", 60)])
-def test_a_limit_that_is_not_fetched_stops_its_own_row_only(key, age):
+def _law_without(key):
     law = _law()
     law["federal"]["retirement_401k"] = {**LAW["federal"]["retirement_401k"], key: None}
-    move = {**CATCH, "owner_age": age, "changes": {"solo_deferral": -24500, "solo_catch_up": -11250}}
+    return law
+
+
+@pytest.mark.parametrize("key", ["elective_deferral", "catch_up_50_plus"])
+@pytest.mark.parametrize("changes", [CATCH["changes"], {"solo_catch_up": -8000}], ids=["both", "extra alone"])
+def test_a_limit_that_is_not_fetched_stops_its_own_row_only(key, changes):
+    law = _law_without(key)
+    move = {**CATCH, "changes": changes, "deferrals_elsewhere": 24500 + changes.get("solo_deferral", 0)}
     page = _page(COST, move, start=_start(100000, law=law), law=law)
-    assert page["moves"][0]["federal"] < 0 and page["moves"][1]["federal"] is None
-    assert (key if age == 50 else "at most $8,000 ") in page["moves"][1]["problem"]
+    assert page["moves"][0]["federal"] < 0 and page["moves"][1]["federal"] is None and key in page["moves"][1]["problem"]
+
+
+def test_without_the_higher_limit_an_owner_of_61_gets_the_normal_extra():
+    """34,500 at other jobs has used 10,000 of an extra of 8,000."""
+    law = _law_without("catch_up_60_63")
+
+    def page(extra, elsewhere):
+        return _page({**CATCH, "owner_age": 61, "changes": {"solo_catch_up": -extra}, "deferrals_elsewhere": elsewhere},
+                     start=_start(100000, law=law), law=law)
+    assert page(8000, 24500)["moves"][0]["ready"]
+    for extra, elsewhere, most in ((8001, 24500, "8,000"), (8000, 34500, "0"), (8000, 30000, "2,500")):
+        with pytest.raises(scenario.ScenarioError, match=rf"at most \${most} "):
+            page(extra, elsewhere)
