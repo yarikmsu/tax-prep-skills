@@ -1754,7 +1754,14 @@ def _read_move(move, year: int, today: datetime.date, from_projection: bool, tax
     return {"name": name, "by": by.isoformat(), "cash": move.get("cash"), "later": redact(move["later"]),
             "missing": [redact(item) for item in missing], "state_follows": follows,
             "is_deduction": bool(late), "changes": parse_deltas(tokens) if tokens else {},
-            "answers": {key: move[key] for key in ANSWERS if key in move}}
+            "answers": {key: move[key] for key in ANSWERS if _is_plain_answer(move.get(key))}}
+
+
+def _is_plain_answer(value) -> bool:
+    """Yes or no, an age or an amount, or a known choice. Free text can hold private data, so the page does not keep it."""
+    if isinstance(value, str):
+        return value in DEFERRAL_CHOICES
+    return isinstance(value, bool) or isinstance(value, (int, float)) and 0 <= value < 1_000_000
 
 
 def _add_changes(moves: "list[dict]") -> dict:
