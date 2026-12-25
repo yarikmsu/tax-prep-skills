@@ -34,7 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from agents.lib import receipt  # noqa: E402
-from agents.lib.rollover import RolloverError  # noqa: E402
+from agents.lib.rollover import RolloverError, projection_refusal  # noqa: E402
 from agents.lib.secure_fs import (  # noqa: E402
     atomic_path, first_non_finite, redact)
 from agents.lib.workspace import (  # noqa: E402
@@ -670,6 +670,8 @@ def render(result: dict, out_path: Path, *,
     the boundary where a figure is PRINTED too.
     """
     from agents.lib.tax_computations.state.registry import reviewed_form_years, selected_ny_return, selected_ca_return, ca_section_key
+    if refusal := projection_refusal(result):
+        raise PdfRenderError(refusal)
     try:
         selected_ny_return(result)
         ca_form = selected_ca_return(result)

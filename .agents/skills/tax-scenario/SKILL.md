@@ -23,6 +23,11 @@ model that does not reproduce every credit/schedule of the filed return.
 - `result.json` with a computed `form_1040.line_24_total_tax` and
   `line_12_standard_deduction` — the deduction the return took, standard or
   itemized, which the engine prices from and refuses without (else: run `/tax-compute`).
+  **Before the return exists** (planning in December), start from the projection: run `/tax-project`
+  step 8, then pass `--result projections/TY{year}_baseline.json` in every command below. The report
+  says that it rests on a projection; keep that line whenever you quote a figure from it. California and
+  other state tax is not priced from a projection: to see it, add the amount to `other_income` in
+  `projection_inputs.json` and run `/tax-project` again.
 - `tax_law_{year}.json` (federal brackets for the filing status), with populated `federal.capital_gains_rates` (both `zero_pct_limit`
   and `fifteen_pct_limit` for the filing status) whenever the return has qualified
   dividends or a net long-term gain: the engine REFUSES to price that income at ordinary
@@ -66,9 +71,9 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
 
 ### Procedure
 
-1. **Validate prerequisites.** Confirm `result.json`, `taxpayer_profile.json`, and
+1. **Validate prerequisites.** Confirm `result.json` (or the saved projection), `taxpayer_profile.json`, and
    `tax_law_{year}.json` exist. If `result.json` lacks a computed line 24 or line 12,
-   stop and tell the user to run `/tax-compute`.
+   stop and tell the user to run `/tax-compute`, or `/tax-project` step 8 before the return exists.
    Benefits require confirmed `social_security_worksheet` inputs; follow
    `docs/contributing/social-security-planning.md`. Missing gross benefits,
    exclusion add-backs, MFS evidence or adjustments are explicit asks, including

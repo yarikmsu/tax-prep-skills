@@ -87,6 +87,7 @@ from agents.lib.tax_computations.state.registry import BY_CODE as STATE_REGISTRY
 from agents.lib.rollover import (  # noqa: E402
     RolloverError,
     _validate_year_arg,
+    projection_refusal,
 )
 from agents.lib.secure_fs import redact  # noqa: E402
 from agents.lib.irs_dates import next_business_day_state  # noqa: E402
@@ -352,6 +353,8 @@ def build_inputs(proj_inputs: dict, as_of: datetime.date,
 
 def read_liability(result: dict, year: int) -> float:
     """Return form_1040.line_24_total_tax from result.json, validating tax year."""
+    if refusal := projection_refusal(result):
+        raise WithholdingError(refusal)
     meta = result.get("meta", {}) or {}
     result_year = meta.get("tax_year")
     if result_year != year:

@@ -52,6 +52,9 @@ permissions through the same guarded writer `/tax-scenario` uses.
 - `result.json` with a computed `form_1040.line_24_total_tax` and
   `line_12_standard_deduction` — the deduction the return took, standard or
   itemized, which the engine prices from and refuses without (else: run `/tax-compute`).
+  **Before the return exists** (planning in December), start from the projection: run `/tax-project`
+  step 8, then pass `--result projections/TY{year}_baseline.json` in every command below. The report
+  says that it rests on a projection; keep that line whenever you quote a figure from it.
 - `taxpayer_profile.json` (filing status, state).
 - `tax_law_{year}.json` with **populated `federal.capital_gains_rates`** (both
   `zero_pct_limit` and `fifteen_pct_limit` for the filing status). The scanner REFUSES
@@ -269,9 +272,9 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
 
 ### Procedure
 
-1. **Verify prerequisites.** Confirm `result.json`, `taxpayer_profile.json`,
+1. **Verify prerequisites.** Confirm `result.json` (or the saved projection), `taxpayer_profile.json`,
    `tax_law_{year}.json`, and `holdings.json` exist. If `result.json` lacks a computed
-   line 24, stop and tell the user to run `/tax-compute`. If `holdings.json` is missing,
+   line 24, stop and tell the user to run `/tax-compute`, or `/tax-project` step 8 before the return exists. If `holdings.json` is missing,
    ask the user to export their lots from their brokerage (Schwab/Fidelity/Vanguard all
    offer "unrealized gain/loss by lot" CSV exports — you can help convert to the schema
    above).

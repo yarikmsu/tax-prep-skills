@@ -37,6 +37,7 @@ from agents.lib.rollover import (  # noqa: E402
     RolloverError,
     _validate_subpath,
     _validate_year_arg,
+    projection_refusal,
 )
 from agents.lib.secure_fs import atomic_write, redact, secure_path  # noqa: E402
 from agents.lib.tax_computations import (  # noqa: E402
@@ -143,6 +144,7 @@ class ScenarioReport:
     niit_if_investment_income: float = 0.0
     # And, beside a business, if the wage change moves the owner's box 3 too.
     se_tax_if_pay_moves: float = 0.0
+    projected_as_of: "str | None" = None  # a saved projection, not a return, is the start
 
 
 def parse_deltas(tokens: "list[str]") -> dict:
@@ -186,8 +188,27 @@ def _get(d: dict, dotted: str, default=0):
     return cur
 
 
-def read_tax_year(result: dict, year: int) -> None:
-    """Validate result.json is for `year` and has a computed line 24."""
+def projected_as_of(result: dict) -> "str | None":
+    """The date of the projection that stands in for the return, or None for a finished one."""
+    return (result.get("meta") or {}).get("projected_as_of")
+
+
+def projection_banner(as_of: "str | None") -> "list[str]":
+    """What a plan that starts from a projection says first, or nothing for a finished return."""
+    if as_of is None:
+        return []
+    return [f"> **BASED ON A PROJECTION as of {as_of}, not on a finished return.** Every starting figure is "
+            "`/tax-project`'s full-year estimate; where this report says `result.json` or the return, read that "
+            "estimate. It holds only the income and deductions entered there. If they change before December 31, run "
+            "`/tax-project` again, then this report.", ""]
+
+
+def read_tax_year(result: dict, year: int, *, projection_allowed: bool = False) -> None:
+    """Validate result.json is for `year` and has a computed line 24.
+
+    A saved projection is refused unless the caller prints `projection_banner`."""
+    if not projection_allowed and (refusal := projection_refusal(result)):
+        raise ScenarioError(refusal)
     result_year = (result.get("meta", {}) or {}).get("tax_year")
     if result_year != year:
         raise ScenarioError(
@@ -916,6 +937,9 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
         # MAGI adds back excluded foreign income, which the return's lines do not show.
         rate_kwargs["niit_threshold"], niit_gap = None, foreign
     base = resolve_base(result, base_scenario, year, filing_status)
+    if base_scenario is not None and base_scenario.get("projected_as_of") != projected_as_of(result):
+        raise ScenarioError("The --base scenario did not start from this file: one of them is a projection, or a "
+                            "projection of another date. Run the base scenario again from this file, then stack on it.")
     if base["anchor"] is not None:
         _require_the_same_deduction(base["anchor"], rate_kwargs["deduction"])
         version = base["anchor"].get("income_version")
@@ -1047,13 +1071,14 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
         state_effect=state_effect, niit_modeled=not niit_gap, niit_gap=niit_gap,
         niit_if_investment_income=niit_if_investment,
         se_tax_if_pay_moves=_se_tax_if_pay_moves(resolved_inputs, rate_kwargs["ss_wage_base"]),
+        projected_as_of=projected_as_of(result),
     )
 
 
 def _report_to_dict(r: ScenarioReport) -> dict:
     return {
         "schema": r.schema, "name": r.name, "tax_year": r.tax_year, "created": r.created,
-        "base": r.base, "filing_status": r.filing_status, "applied_deltas": r.applied_deltas,
+        "projected_as_of": r.projected_as_of, "base": r.base, "filing_status": r.filing_status, "applied_deltas": r.applied_deltas,
         "anchor": r.anchor, "inputs": r.inputs,
         "base_outcome": vars(r.base_outcome), "scenario_outcome": vars(r.scenario_outcome),
         "diff": vars(r.diff), "salt_cap_may_move": r.salt_cap_may_move,
@@ -1404,7 +1429,7 @@ def render_markdown(r: ScenarioReport) -> str:
     d = r.diff
     deltas_str = ", ".join(f"{x['key']} {'+' if x['amount'] >= 0 else ''}{x['amount']:,.0f}"
                            for x in r.applied_deltas)
-    lines = [f"# Tax Scenario \"{r.name}\" — TY{r.tax_year}", ""]
+    lines = [f"# Tax Scenario \"{r.name}\" — TY{r.tax_year}", "", *projection_banner(r.projected_as_of)]
 
     lines += ["## What this models", "",
               f"- Base: `{r.base}`",
@@ -1578,7 +1603,7 @@ def _main(argv: list) -> int:
         workspace = resolve_workspace(args.workspace).resolve()
         result_path = _resolve_under(args.result, workspace)
         result = _read_json(result_path)
-        read_tax_year(result, year)
+        read_tax_year(result, year, projection_allowed=True)
 
         profile = _read_json(workspace / "taxpayer_profile.json")
         tax_law_path = workspace / f"tax_law_{year}.json"

@@ -131,6 +131,7 @@ class FederalProjection:
     amt_note: str | None = None
     foreign_tax_credit: float = 0.0
     minimum_tax_credit: float = 0.0
+    schedule_a: "dict | None" = None  # the worked Schedule A forecast, for a saved baseline only
 
 
 @dataclass(frozen=True)

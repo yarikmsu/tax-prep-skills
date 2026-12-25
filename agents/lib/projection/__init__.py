@@ -1414,6 +1414,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
         charitable_non_itemizer_deduction=round(charitable, 2),
         schedule_a_repriced=schedule_a is not None,
         schedule_a_notes=[] if schedule_a is None else schedule_a["notes"],
+        schedule_a=schedule_a,
     )
     if frame_only:
         # Before AMT and the reviewed credits: the frame a Form 1116 review
@@ -3743,7 +3744,8 @@ def _report_to_dict(r: ProjectionReport) -> dict:
         "year": r.year, "as_of": r.as_of, "pay_frequency": r.pay_frequency,
         "baseline_source": r.baseline_source, "degraded": r.degraded,
         "has_prior_archive": r.has_prior_archive,
-        "proj": vars(r.proj), "federal": vars(r.federal),
+        "proj": vars(r.proj),
+        "federal": {key: value for key, value in vars(r.federal).items() if key != "schedule_a"},
         "irmaa": r.irmaa,
         "state": (vars(r.state) if r.state is not None else None),
         "safe_harbor": vars(r.safe_harbor),
@@ -3831,6 +3833,9 @@ def _main(argv: list) -> int:
     parser.add_argument("--today", default=None,
                         help="override today's date as YYYY-MM-DD (testing only)")
     parser.add_argument("--json", action="store_true", help="emit JSON instead of markdown")
+    parser.add_argument("--save-baseline", action="store_true",
+                        help="also write projections/TY<year>_baseline.json, which /tax-harvest, /tax-roth-convert and "
+                             "/tax-scenario can start from before the return exists")
     parser.add_argument("--review-frame", action="store_true",
                         help="print only the AGI, taxable income and regular tax a "
                              "reviewed foreign_tax_credit_projection must match, as "
@@ -3878,6 +3883,10 @@ def _main(argv: list) -> int:
             return 0
         report = build_report(inputs, profile, tax_law, prior, year, as_of,
                               today=today, irmaa_tax_law=irmaa_law, prior_tax_law=prior_law)
+        if args.save_baseline:
+            from agents.lib.projection.baseline import save_baseline
+            saved = save_baseline(workspace, report, inputs, profile)
+            print(f"# Saved projections/{redact(saved.name)}", file=sys.stderr)
     except (ProjectionError, ValueError) as e:
         print(f"ERROR: {redact(e)}", file=sys.stderr)
         return 1

@@ -256,12 +256,27 @@ def _read_json(path: Path) -> dict:
     return data
 
 
+def projection_refusal(result) -> "str | None":
+    """Why `result` is not a return: a projection saved for December planning.
+
+    `projection.baseline` lays a full-year estimate out as a return's lines. It
+    has no documents, payments or credits behind it, so a tool that files,
+    checks or carries a return forward raises this as its own error."""
+    meta = result.get("meta") if isinstance(result, dict) else None
+    if not isinstance(meta, dict) or meta.get("projected_as_of") is None:
+        return None
+    return ("This file is a projection, not a finished return. Only /tax-harvest, /tax-roth-convert and "
+            "/tax-scenario can start from it. Run /tax-compute for the return.")
+
+
 def load_prior(archive_dir: Path, year: int, *, allow_imported: bool = False) -> PriorReturn:
     archive_dir = Path(archive_dir)
     if not archive_dir.exists():
         raise RolloverError(
             f"archive directory {redact(archive_dir)} does not exist")
     result = _read_json(archive_dir / "result.json")
+    if refusal := projection_refusal(result):
+        raise RolloverError(refusal)
     profile = _read_json(archive_dir / "taxpayer_profile.json")
     meta_year = result.get("meta", {}).get("tax_year")
     if meta_year != year:

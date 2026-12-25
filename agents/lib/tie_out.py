@@ -82,6 +82,7 @@ from agents.lib.tax_computations.federal.source_reconciliation import (  # noqa:
 from agents.lib.rollover import (  # noqa: E402
     RolloverError,
     _validate_subpath,
+    projection_refusal,
 )
 from agents.lib.secure_fs import (  # noqa: E402
     atomic_write,
@@ -4008,6 +4009,8 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
         raise TieOutError(f"tolerance must be a finite non-negative number, got {tolerance!r}")
     if not isinstance(result, dict):
         raise TieOutError("result.json must be a JSON object")
+    if refusal := projection_refusal(result):
+        raise TieOutError(refusal)
 
     ledger_files = {r.file for r in ledger}
     doc_set = set(document_files)
