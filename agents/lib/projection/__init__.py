@@ -404,7 +404,12 @@ def _adjustments_note(proj, state) -> "str | None":
     if proj.ira_deduction or proj.student_loan_interest:
         notes.append("The IRA deduction and the student loan interest are taken as entered. Both shrink as income grows, so "
                      "work them out again for a plan that raises income: it can cost more than shown.")
-    if proj.own_adjustments and state is not None and state.code != "CA" and not state.form_modeled:
+    amounts = proj.state_modification_amounts
+    if state is not None and state.code == "CA" and proj.hsa_deduction and any(
+            amount for rule, amount in (amounts or {}).items() if "hsa" in rule.lower()):
+        notes.append("`hsa_deduction` is added back for California by itself. If the HSA amount in `state_modification_amounts` "
+                     "holds the same money, it is counted twice and the California tax is too high: take it out there.")
+    if proj.own_adjustments and state is not None and state.code != "CA" and not state.form_modeled and amounts is None:
         notes.append(f"The {state.code} state tax does not count the IRA, HSA and student loan deductions, because no reviewed rule "
                      "here says which of them it allows. It can be too high.")
     return " ".join(notes) or None
@@ -4230,13 +4235,13 @@ def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
     federal_agi = state_agi = (proj.wages + cap_in_income + proj.ordinary_dividends
                  + proj.taxable_interest + proj.other_income
                  + proj.self_employment_net - se_deduction)
-    if code == "CA":
+    if code == "CA" or "modifications" in state_cfg:
+        # A state's reviewed rules start from federal AGI and add back what it does not allow.
         federal_agi = state_agi = state_agi - proj.own_adjustments
-        rules = (state_cfg.get("modifications") or {}).get("rules") or []
-        if not any("hsa" in str(row.get("id")).lower() for row in rules):
-            # California taxes the money put into an HSA and follows the federal
-            # return on the other two (Schedule CA (540), Part I, Section C).
-            state_agi += proj.hsa_deduction or 0.0
+    if code == "CA":
+        # California taxes the money put into an HSA and follows the federal
+        # return on the other two (Schedule CA (540), Part I, Section C).
+        state_agi += proj.hsa_deduction or 0.0
     if "modifications" in state_cfg:
         try:
             rules = state_rules_for_year(tax_law, tax_law.get("tax_year"), "modifications")

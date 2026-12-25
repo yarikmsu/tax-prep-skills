@@ -119,7 +119,8 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    computes provisional QBI before the haircut, and makes the itemization election.
    If the state's cache carries `state.modifications`, collect the reviewed
    full-year amount for every rule, including explicit zeroes, in
-   `forecast_overrides.state_modification_amounts`. Fetch eligibility and caps
+   `forecast_overrides.state_modification_amounts`. For California, leave out what
+   `hsa_deduction` holds: the engine adds it back by itself. Fetch eligibility and caps
    before entering these worksheet outputs; they are not YTD values and are
    not annualized. For `state.local`, answer every jurisdiction with an explicit
    boolean in `forecast_overrides.state_local_applicability`. An applicable

@@ -7378,19 +7378,26 @@ def test_only_california_takes_the_deductions_off_its_own_income():
     assert "state tax" not in california.adjustments_note
 
 
-def test_an_hsa_rule_of_the_state_is_not_counted_twice(monkeypatch):
+@pytest.mark.parametrize("code, rule, own", [("CA", "hsa_employer_money", 4000), ("NJ", "hsa_contributions", 0)])
+def test_a_states_own_rules_start_from_the_federal_income(monkeypatch, code, rule, own):
+    """California adds the HSA deduction back by itself. Another state's rules do all of their own adding."""
     law = _tax_law_2026()
-    law["state"]["modifications"] = {"rules": [{"id": "hsa_contributions", "direction": "add"}]}
+    law["state"]["code"] = code
+    law["state"]["modifications"] = {"rules": [{"id": rule, "direction": "add"}]}
     monkeypatch.setattr(P, "state_rules_for_year", lambda *a: law["state"]["modifications"])
     monkeypatch.setattr(P, "compute_state_modifications",
                         lambda agi, amounts, *a: {"state_agi": agi + sum(amounts.values())})
-    home = {**_profile_mfj(), "address": {"state": "CA"}}
+    home = {**_profile_mfj(), "address": {"state": code}}
 
-    def agi(amounts, **overrides):
-        return _report({**overrides, "state_modification_amounts": amounts}, profile=home, tax_law=law).state.agi
-    assert agi({"hsa_contributions": 4000}, hsa_deduction=4000) == agi({"hsa_contributions": 0})
-    law["state"]["modifications"]["rules"][0]["id"] = "bond_interest"
-    assert agi({"bond_interest": 0}, hsa_deduction=4000) == agi({"bond_interest": 0})
+    def report(answer, **overrides):
+        return _report({**overrides, "state_modification_amounts": {rule: answer}}, profile=home, tax_law=law)
+    plain, after = report(0), report(500, hsa_deduction=4000, ira_deduction=7000, student_loan_interest=0)
+    assert round(after.state.agi - plain.state.agi, 2) == 500 + own - 11000
+    assert "no reviewed rule" not in after.adjustments_note
+    # The same money typed in both places would be taxed twice in California, so the report asks.
+    assert ("counted twice" in after.adjustments_note) is (code == "CA")
+    assert "counted twice" not in report(0, hsa_deduction=4000).adjustments_note
+    assert "counted twice" not in (report(500, **{name: 0 for name in DEDUCTIONS}).adjustments_note or "")
 
 
 def test_the_income_for_ira_limits_adds_back_what_the_law_adds_back():
