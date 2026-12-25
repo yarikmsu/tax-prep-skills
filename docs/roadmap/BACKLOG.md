@@ -262,6 +262,8 @@ Trigger and range behavior is documented in
   The joint household of two employees shipped in #232. Five whole households,
   each with its year-end plan, are in `tests/test_households.py` (#260); the
   business ones are built from their receipts, costs, SEP and health records.
+  The ten households of `evals/` with totals agree with PolicyEngine US
+  (`evals/outside.py`), which is no commercial software and checks no payments.
   Still to do: compare those five with commercial software.
 
   Extend the release fixture in stages as each path lands.
