@@ -105,9 +105,9 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    how much of each can be deducted at the projected income from the year's fetched limits,
    and enter `forecast_overrides.ira_deduction`, `hsa_deduction` and
    `student_loan_interest`, 0 for none. Unanswered ones are left out and the report says so.
-   Ask a California resident for `hsa_through_payroll` too: the year's HSA money from
-   payroll and the employer, which only California taxes. For the other three, an amount
-   that cannot be deducted makes the tax read low.
+   Ask a California or New Jersey resident for `hsa_through_payroll` too: the year's HSA
+   money from payroll and the employer, which those two states tax. For the other three, an
+   amount that cannot be deducted makes the tax read low.
    With wages and self-employment profit, also ask for `ytd.ss_wages`: the year-to-date
    Social Security wages and tips (W-2 boxes 3 and 7). On a joint projection, ask too
    for the full-year figure of the spouse who owns the business, 0 if none, and enter

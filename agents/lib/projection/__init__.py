@@ -394,25 +394,35 @@ def _business_owner_note(fs: str, federal, proj) -> "str | None":
     return note
 
 
+# The states with an income tax that count HSA contributions as income (tax-gotchas.md).
+_TAXES_HSA = ("CA", "NJ")
+
+
 def _adjustments_note(proj, state) -> "str | None":
     notes = []
+    code = state.code if state is not None else None
+    amounts = proj.state_modification_amounts
+    hsa_rule = any(amount for rule, amount in (amounts or {}).items() if "hsa" in rule.lower())
     unanswered = [f"`forecast_overrides.{name}`" for name in OWN_ADJUSTMENTS if getattr(proj, name) is None]
     if unanswered:
         notes.append(f"Not answered: {', '.join(unanswered)}. Money put into an IRA or an HSA outside payroll, and student "
                      "loan interest, can lower the tax. They are not counted here, so the tax and every payment can be too "
                      "high. Enter 0 for none.")
-    if state is not None and state.code == "CA" and proj.hsa_through_payroll is None:
+    if code in _TAXES_HSA and proj.hsa_through_payroll is None:
         notes.append("Not answered: `forecast_overrides.hsa_through_payroll`. HSA money that payroll takes out, or the employer "
-                     "adds, is outside the paystub's federal wages, and California taxes it. It is not counted here, so the "
-                     "California tax and its payments can be too low. Enter 0 for none.")
+                     f"adds, is outside the paystub's federal wages, and {code} taxes it. " + (
+                         "If the HSA amount in `state_modification_amounts` already holds it, enter 0 here. If not, the "
+                         if hsa_rule else "It is not counted here, so the ")
+                     + f"{code} tax and its payments can be too low. Enter 0 for none.")
     if proj.ira_deduction or proj.student_loan_interest:
         notes.append("The IRA deduction and the student loan interest are taken as entered. Both shrink as income grows, so "
                      "work them out again for a plan that raises income: it can cost more than shown.")
-    amounts = proj.state_modification_amounts
-    if state is not None and state.code == "CA" and (proj.hsa_deduction or proj.hsa_through_payroll) and any(
-            amount for rule, amount in (amounts or {}).items() if "hsa" in rule.lower()):
-        notes.append("`hsa_deduction` and `hsa_through_payroll` are added for California by themselves. If the HSA amount in `state_modification_amounts` "
-                     "holds the same money, it is counted twice and the California tax is too high: take it out there.")
+    added = [name for name in ("hsa_deduction", "hsa_through_payroll") if getattr(proj, name)
+             and (code == "CA" or name == "hsa_through_payroll" and code in _TAXES_HSA)]
+    if hsa_rule and added:
+        notes.append(f"{code} already counts {' and '.join(f'`{name}`' for name in added)}. If the HSA amount in "
+                     f"`state_modification_amounts` holds the same money, it is counted twice and the {code} tax is too high: "
+                     "take it out there.")
     if proj.own_adjustments and state is not None and state.code != "CA" and not state.form_modeled and amounts is None:
         notes.append(f"The {state.code} state tax does not count the IRA, HSA and student loan deductions, because no reviewed rule "
                      "here says which of them it allows. It can be too high.")
@@ -4243,9 +4253,11 @@ def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
         # A state's reviewed rules start from federal AGI and add back what it does not allow.
         federal_agi = state_agi = state_agi - proj.own_adjustments
     if code == "CA":
-        # California taxes the money put into an HSA, the employer's too, and follows the
-        # federal return on the other two (Schedule CA (540), Part I, Section C).
-        state_agi += (proj.hsa_deduction or 0.0) + (proj.hsa_through_payroll or 0.0)
+        # California taxes the money put into an HSA and follows the federal
+        # return on the other two (Schedule CA (540), Part I, Section C).
+        state_agi += proj.hsa_deduction or 0.0
+    if code in _TAXES_HSA:
+        state_agi += proj.hsa_through_payroll or 0.0
     if "modifications" in state_cfg:
         try:
             rules = state_rules_for_year(tax_law, tax_law.get("tax_year"), "modifications")
