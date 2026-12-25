@@ -69,9 +69,9 @@ def test_a_filer_who_weighed_schedule_a_and_took_the_standard_deduction_can_give
     assert _price({"cash_gift": -500}, start, law=LAW).diff.delta_total_tax < 0
 
 
-def test_a_gift_does_not_count_on_top_of_itemized_deductions():
+def test_a_gift_never_counts_on_top_of_itemized_deductions():
     """At an AGI of 123,728.80 the medical floor is 9,279.66, so with the mortgage 29,950 is itemized, under the standard 30,000.
-    10,000 less pay lowers the floor by 750, and 30,700 wins."""
+    10,000 less pay lowers the floor by 750, and 30,700 wins. Itemized gifts count above 0.5% of AGI, here 568.64."""
     itemized = _schedule_a(120000, medical_expenses=16229.66, mortgage_interest=23000)
     _, start, profile = _projected(recurring={"taxable_interest": 0}, itemized_deductions=None, schedule_a_inputs=itemized)
 
@@ -79,8 +79,10 @@ def test_a_gift_does_not_count_on_top_of_itemized_deductions():
         return scenario.build_report(start, profile, LAW, 2026, "s", changes, None, DAY)
     assert price({"cash_gift": -500}).schedule_a_repriced and price({"cash_gift": -500}).diff.delta_taxable_income == -500
     assert price({"wages": -10000}).diff.delta_taxable_income == -10700
-    with pytest.raises(scenario.ScenarioError, match="itemize"):
-        price({"wages": -10000, "cash_gift": -500})
+    assert price({"wages": -10000, "cash_gift": -500}).diff.delta_taxable_income == -10700, "30,700 beats 30,500"
+    assert price({"wages": -10000, "cash_gift": -2000}).diff.delta_taxable_income == -12131.36, "30,700 and 1,431.36 beat 32,000"
+    # 5,000 less pay: 30,325 itemized loses to 30,000 and the whole gift of 2,000.
+    assert price({"wages": -5000, "cash_gift": -2000}).diff.delta_taxable_income == -7000
 
 
 def test_the_page_adds_the_gift_to_the_other_moves():
@@ -92,6 +94,18 @@ def test_the_page_adds_the_gift_to_the_other_moves():
     assert again["together"]["total"] is None and "at most $2,000 " in again["together"]["problem"]
     with pytest.raises(scenario.ScenarioError, match="does not count"):
         _page({**GIFT, "by": "2027-01-01"}, start=start, law=LAW)
+
+
+def test_a_gift_already_in_the_start_is_asked_about():
+    """Its saving is in the starting tax, so the same gift as a move would count twice."""
+    planned = _start(0, law=LAW, charitable_cash_gifts=1000)
+    for answer in (None, False, "yes"):
+        row = _page({**GIFT, "gift_is_new": answer}, start=planned, law=LAW)["moves"][0]
+        assert not row["ready"] and "$1,000" in str(row["missing"])
+    assert _page({**GIFT, "gift_is_new": True}, start=planned, law=LAW)["moves"][0]["ready"]
+    assert _page(GIFT, start=_start(0, law=LAW), law=LAW)["moves"][0]["ready"], "no gift is in this start"
+    with pytest.raises(scenario.ScenarioError, match="gift_is_new"):
+        _page({**COST, "gift_is_new": True}, start=_start(law=LAW), law=LAW)
 
 
 def test_the_page_says_which_gifts_count():

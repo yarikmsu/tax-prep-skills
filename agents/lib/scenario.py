@@ -99,7 +99,7 @@ GIFT_NOTE = ("- **A cash gift costs more than it saves.** It counts only when it
 
 YEAR_END_SCHEMA = "tax-year-end/v1"
 MOVE_KEYS = {"name", "changes", "by", "cash", "later", "missing", "state_follows", "sep_confirmed", "solo_confirmed",
-             "deferrals_elsewhere", "deferral_choice"}
+             "deferrals_elsewhere", "deferral_choice", "gift_is_new"}
 SOLO_ANSWERS = ("solo_confirmed", "deferrals_elsewhere", "deferral_choice")
 DEFERRAL_CHOICES = ("made", "by_december_31", "plan_opens_next_year")  # only a plan opened after the year may choose after it
 # What shares the owner's yearly limit of elective deferrals (IRC 402(g)(3)).
@@ -1505,8 +1505,12 @@ def reprice_outcomes(result: dict, rate_kwargs: dict, keystone_agi: float,
         # The same cent-rounded frame the report and its gates use: float
         # residue here could buy a one-cent medical deduction and flip the election.
         agi = _return_frame(result, keystone_agi, [signed_agi(raw)])[1][0]
-        unreduced = rerun_schedule_a(inputs, agi, top_bracket_income=0.0,
-                                    non_itemizer_charitable=charity)
+        # A planned gift counts on both sides of the election, beside the gifts of the return.
+        gift = income["held"].get("planned_gift", 0.0)
+        given = (charity or 0.0) + gift if gift else charity
+        own = {**inputs, "charitable_cash": _coerce_numeric(inputs.get("charitable_cash"), default=0) + gift} if gift else inputs
+        unreduced = rerun_schedule_a(own, agi, top_bracket_income=0.0,
+                                    non_itemizer_charitable=given)
         if (unreduced["charitable_carryforward"]
                 and sched.get("charitable_limits_confirmed") is not True):
             raise ScenarioError("The projected charitable cap binds; confirm public-charity "
@@ -1514,18 +1518,15 @@ def reprice_outcomes(result: dict, rate_kwargs: dict, keystone_agi: float,
         d, c = deductions(unreduced)
         # The normalized input bundles lines 13b and 13c. Replace only 13c;
         # retain explicit below-AGI deltas once, in the caller's delta dict.
-        below = _coerce_numeric(income.get("schedule_1a_deduction"), default=0) - line_13c
+        below = _coerce_numeric(income.get("schedule_1a_deduction"), default=0) - line_13c - gift
         provisional = compute_scenario(
             {**income, "schedule_1a_deduction": below + c}, delta,
             **{**rate_kwargs, "deduction": d + (offset if regime == unreduced["use_itemized"] else 0)})
         base = max(0.0, agi - provisional["qbi_deduction"] - below
                    - _coerce_numeric(delta.get("schedule_1a_deduction"), default=0) - top_min)
-        out = rerun_schedule_a(inputs, agi, top_bracket_income=base,
-                              non_itemizer_charitable=charity)
+        out = rerun_schedule_a(own, agi, top_bracket_income=base,
+                              non_itemizer_charitable=given)
         d, c = deductions(out)
-        if out["use_itemized"] and income["held"].get("planned_gift"):
-            raise ScenarioError("After these changes the filer would itemize, and a cash gift counts only beside the standard deduction. "
-                                "Price them without the gift.")
         if regime is not None and out["use_itemized"] != regime and offset != 0:
             raise ValueError("an unclassified line-12 offset cannot cross the election")
         applied = d + (offset if out["use_itemized"] == regime else 0.0)
@@ -1646,7 +1647,7 @@ def _require_one_deferral_limit(name: str, deferral: float, elsewhere, elective:
                             "owner puts into the plans of other jobs.")
 
 
-def _read_move(move, year: int, today: datetime.date, from_projection: bool, elective: "float | None") -> dict:
+def _read_move(move, year: int, today: datetime.date, from_projection: bool, elective: "float | None", given: float) -> dict:
     """One move of a year-end report, checked. What is not known stays not known."""
     if not isinstance(move, dict) or not isinstance(move.get("name"), str) or not move["name"].strip():
         raise ScenarioError("Each move needs a name, in words.")
@@ -1699,6 +1700,11 @@ def _read_move(move, year: int, today: datetime.date, from_projection: bool, ele
         raise ScenarioError(f"{name}: only a deduction or a business cost can have `state_follows` false.")
     if "sep_confirmed" in move and "sep_ira" not in changes:
         raise ScenarioError(f"{name}: `sep_confirmed` belongs to a `sep_ira` move only.")
+    if "gift_is_new" in move and "cash_gift" not in changes:
+        raise ScenarioError(f"{name}: `gift_is_new` belongs to a `cash_gift` move only.")
+    if "cash_gift" in changes and given and move.get("gift_is_new") is not True:
+        missing = [*missing, f"confirm that this gift is not in the {_money(given)} of gifts that the starting tax already counts: "
+                             "the same gift would save twice here"]
     paid = SEP_PAID if from_projection else SEP_NOT_PAID
     if "sep_ira" in changes and move.get("sep_confirmed") is not True:
         missing = [*missing, SEP_QUESTION.format(paid=paid)]
@@ -1786,7 +1792,8 @@ def build_year_end(result: dict, profile: dict, tax_law: dict, year: int, moves:
     Moves change each other's tax, so the total is a run of its own and never a sum.
     """
     elective = _known_amount(_get(tax_law, "federal.retirement_401k.elective_deferral", default=None))
-    read = [_read_move(move, year, today, projected_start(result) is not None, elective) for move in moves]
+    given = _known_amount(_get(result, "form_1040.line_13c_charitable_non_itemizer", default=None)) or 0.0
+    read = [_read_move(move, year, today, projected_start(result) is not None, elective, given) for move in moves]
     if not read:
         raise ScenarioError("No moves given.")
     if sum("solo_deferral" in move["changes"] for move in read) > 1:
