@@ -285,9 +285,6 @@ Trigger and range behavior is documented in
   come from the existing engines and the saved projection; the report adds none.
   Moves that change each other's result, such as a harvested loss and a conversion,
   are priced together, not added up.
-- **AA163 (P1, S): Short CI.** One change waited 11 to 20 minutes for its two test
-  legs, and merges go one at a time. The target of the external review is under 10
-  minutes for everything. The suite now runs in four processes.
 - **AA123 (P2, M): Screen the federal and California refundable credits (Q16).**
   The capability rule `earned_income_credit` (`agents/lib/capabilities.py`)
   discloses the federal EIC and FTB 3514's CalEITC, Young Child and Foster Youth
@@ -899,6 +896,7 @@ merge.
 | AA140 | #159, #160, #161 | Excess Social Security is grouped by W-2 Box b EIN, a positive credit needing one on each of that employee's W-2s; an included 1099-NEC or 1099-K carries its amount, which the consolidated statement must cover, and a statement's own Box 1a is routed and counts as a 1099-K; a balance-due row beside a late installment and a following-year estimate beside line 10 need separate remittances, and line 10 off a joint return needs the Form 4868 ownership. A railroad bound by employer, a mistyped EIN, an included 1099-MISC and two payment row shapes are AA141's. |
 | AA142 | #222, #225, #226, #241, #242, #243, #244, #246, #261 | OPEN: employers, railroad tax, payments, donated goods, Form 8938, the Tax Table ceiling, the FBAR rate, Marketplace screening and the special-rate gain stops shipped. Forms 1116 and 8962 keep the gaps in Open. |
 | AA161 | #263, #265, #266 | A plan over the business deduction's income limit prices Form 8995-A for one business. Two of them, a separately worked form and a business that does not qualify are refused by name; a deduction held from a K-1 shrinks there by the most it can, so the cost can read high. A plan holds the return's lines 17, 20 and 23. |
+| AA163 | #275 | — |
 | AA143 | #261 | Closed as a stop: a Form 2555 claim holds the return. The worksheet itself was not built (#251). |
 | AA144 | #229 | — |
 | AA145 | #260, #263 | A forecast year of the multi-year Roth plan leaves out the business deduction from REIT dividends. |
