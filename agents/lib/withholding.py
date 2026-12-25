@@ -530,11 +530,11 @@ def _state_payments(spec: StateTrueUpSpec, inputs: dict, as_of: datetime.date):
 
 def _ca_requirement(spec, result, tax, agi, payments, prior, inputs,
                     filing_status, year, tax_law, profile=None):
-    prior_tax, prior_agi, from_profile = ca_prior_year(prior, profile, year)
+    last_year = ca_prior_year(prior, profile, year, filing_status)
     harbor = compute_ca_safe_harbor(
-        tax, prior_tax, prior_agi, agi, filing_status,
+        tax, last_year.tax, last_year.agi, agi, filing_status,
         withholding=payments.projected_withholding, estimates_paid=payments.estimates_paid,
-        prior_from_profile=from_profile)
+        prior_withholding=last_year.withholding, prior_from_profile=last_year.from_profile)
     return _StateRequirement(harbor.required_annual, harbor.shortfall, tax,
                              {"safe_harbor": harbor}, harbor)
 

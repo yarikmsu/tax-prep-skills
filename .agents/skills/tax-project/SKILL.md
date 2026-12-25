@@ -360,7 +360,8 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
      federal line-8 base, and the two disagree in both directions. False here also means
      `recurring_from_prior` (interest/dividends) was never pre-filled and defaults to $0 —
      the report carries that warning, and real recurring income left at $0 understates the
-     projection, so confirm the figures rather than reporting the shortfall as final. The
+     projection, so confirm the figures rather than reporting the shortfall as final.
+     `ca_safe_harbor.prior_from_profile` true: last year's CA figures are the profile's. The
      /tax-withholding payload carries the same field for the same provenance, but drives no
      warning there: that report annualizes no income.
    - **`stale_as_of_note`** — non-null means `projection_inputs.json` held a MALFORMED

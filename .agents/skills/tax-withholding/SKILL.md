@@ -266,9 +266,10 @@ NC legal-holiday dates; the engine rolls weekends only conservatively.
      federal line-8 base, so the two disagree in both directions: an archive can be present
      with the federal prong still unresolved (the ordinary case), and an explicit
      `prior_year_form_2210_tax_base` can resolve it with no archive at all. Read it to
-     answer "is there a prior return to go back to?" — false means the CA prior-year prong
-     had no source either, and the remedy is `/tax-rollover` or the archive, not another
-     input. Do NOT read it as a claim that a prior-year CA harbor was computed: that is
+     answer "is there a prior return to go back to?" — false leaves one source for the
+     CA prior-year test, the confirmed `ca_5805.prior_return` of the profile, and
+     `ca.safe_harbor.prior_from_profile` is true when it was used. When both are missing,
+     the remedy is `/tax-rollover`, the archive or those facts. Do NOT read it as a claim that a prior-year CA harbor was computed: that is
      `ca.safe_harbor.prior_based`. Unlike the /tax-project field of the same name it drives
      no warning of its own here — this report annualizes no income, so there is no
      `recurring_from_prior` to have silently defaulted to $0.

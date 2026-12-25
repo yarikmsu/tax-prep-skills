@@ -351,6 +351,14 @@ _CA_PRIOR_YEAR_FLOOR_PROVED_NOTE = (
     "touch the CA tax itself, which is still due with the return.")
 
 
+# The profile holds the tax withheld last year too, so there the floor is tested as the statute words it.
+_CA_PRIOR_PROFILE_FLOOR_NOTE = (
+    "- **No CA underpayment penalty can arise for this year.** Last year's CA tax less the tax withheld was under $500 "
+    "($250 MFS), by the confirmed figures of the profile, and R&TC §19136(c)(2) then imposes none at any income. The CA "
+    "payment needed to avoid a penalty is $0, whatever required payment the table shows. The CA tax itself is still due "
+    "with the return.")
+
+
 # The same proof at or above §19136.3, where the required annual payment above
 # is 90% of the CURRENT year and a bare "$0 needed" would read as a bug against
 # it. So this note explains the pair rather than restating the one: the
@@ -666,7 +674,9 @@ def _ca_notes(csh: CaSafeHarbor) -> list:
             "the credits fall. The CA payment needed to avoid a penalty is $0 "
             "and the schedule below is not asking for one. The CA tax itself "
             "is still due with the return.")
-    if csh.prior_year_floor and not csh.high_income_90_only:
+    if csh.prior_year_floor and csh.prior_from_profile:
+        notes.append(_CA_PRIOR_PROFILE_FLOOR_NOTE)
+    elif csh.prior_year_floor and not csh.high_income_90_only:
         notes.append(_CA_PRIOR_YEAR_FLOOR_PROVED_NOTE)
     elif csh.prior_year_floor:
         notes.append(_CA_PRIOR_YEAR_FLOOR_AT_HIGH_INCOME_NOTE)
@@ -680,7 +690,7 @@ def _ca_notes(csh: CaSafeHarbor) -> list:
         # spellings cannot disagree about which reader this is.
         notes.append(_CA_PRIOR_YEAR_FLOOR_UNKNOWN_NOTE if csh.shortfall > 0
                      else _CA_PRIOR_YEAR_FLOOR_UNKNOWN_TIMING_NOTE)
-    elif not csh.de_minimis and csh.prior_tax:
+    elif not csh.de_minimis and csh.prior_tax and csh.prior_withholding is None:
         # `csh.prior_tax` truthy, not `!= 0`: None is the degraded case, where
         # there is no prior figure to reason from at all, and it read as a
         # live one under the old comparison.
@@ -693,7 +703,7 @@ def _ca_notes(csh: CaSafeHarbor) -> list:
                      "all-zero template scaffold is not one). Without that "
                      "archive, record last year's reviewed figures in "
                      "`taxpayer_profile.json`, `ca_5805.prior_return`: the year, the "
-                     "FTB 5805 tax base, CA AGI, and that the return was "
+                     "FTB 5805 tax base, CA AGI, the CA tax withheld, and that the return was "
                      "filed, for 12 months, and confirmed. The §19136(c)(2) floor is a "
                      "separate question, and one the same Form 540 still "
                      "answers by hand whatever this report can compute.")

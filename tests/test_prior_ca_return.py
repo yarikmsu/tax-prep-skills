@@ -9,7 +9,7 @@ from agents.lib import withholding as W
 from agents.lib.projection import render
 from tests.test_projection import _Prior, _declared_standard, _profile_mfj, _tax_law_2026
 
-FACTS = {"tax_year": 2025, "filed": True, "full_year": True, "tax": 1500, "agi": 90000, "withholding": 1400, "confirmed": True}
+FACTS = {"tax_year": 2025, "filed": True, "full_year": True, "tax": 1500, "agi": 90000, "withholding": 900, "confirmed": True}
 ARCHIVE = _Prior({"california_540": {"ca_total_tax": 2500, "ca_agi": 200000}})
 
 
@@ -54,12 +54,51 @@ def test_a_confirmed_return_with_no_tax_asks_for_nothing(run):
 @BOTH
 @pytest.mark.parametrize("change", [
     {"confirmed": None}, {"confirmed": "true"}, {"filed": False}, {"full_year": None}, {"tax_year": 2024}, {"tax_year": None},
-    {"tax_year": True}, {"tax": None}, {"tax": -1}, {"tax": True}, {"tax": float("nan")}, {"agi": None}, {"agi": float("inf")},
+    {"tax_year": True}, {"filed": False, "withholding": None}, {"tax": None}, {"tax": -1}, {"tax": True}, {"tax": float("nan")}, {"agi": None}, {"agi": float("inf")},
 ], ids=str)
 def test_an_open_or_wrong_fact_is_not_used(run, change):
     """Without the figure the report asks for more, never for less."""
     harbor = _harbor(run(_with(FACTS | change)))
     assert harbor.degraded and not harbor.prior_from_profile
+
+
+@BOTH
+@pytest.mark.parametrize("change", [
+    {"withholding": 1000.01}, {"tax": 499.99, "withholding": None}, {"tax": 0, "withholding": 0},
+    # The floor asks for no filed return, no 12 months and no AGI. Only the 100% test does.
+    {"withholding": 1400, "filed": False}, {"withholding": 1400, "full_year": False}, {"withholding": 1400, "agi": None},
+], ids=str)
+def test_less_than_500_after_withholding_last_year_ends_the_question(run, change):
+    """R&TC 19136(c)(2), the same test that compute_ca_5805 makes on the return."""
+    said = run(_with(FACTS | change))
+    harbor = _harbor(said)
+    assert (harbor.shortfall, harbor.covered, harbor.degraded, harbor.prior_from_profile) == (0, True, False, True)
+    assert all(voucher.amount == 0 for voucher in (said.ca_vouchers if run is _projected else said.ca.vouchers_penalty))
+
+
+@BOTH
+def test_500_after_withholding_is_not_under_the_floor(run):
+    assert _harbor(run(_with(FACTS | {"withholding": 1000}))).shortfall > 0
+    # An unknown withholding is not guessed.
+    assert _harbor(run(_with(FACTS | {"withholding": None}))).shortfall > 0
+    alone = P.ca_prior_year(None, _with(FACTS | {"withholding": 1200, "filed": False}), 2026, "MFS")
+    assert alone.tax is None, "300 is over the 250 of a married person who files alone"
+    assert P.ca_prior_year(None, _with(FACTS | {"withholding": 1251, "filed": False}), 2026, "MFS").tax == 1500
+
+
+def test_a_married_person_who_files_alone_has_a_lower_floor():
+    def shortfall(withheld):
+        return P.compute_ca_safe_harbor(9000, 1500, 90000, 100000, "MFS", withholding=0, estimates_paid=0,
+                                        prior_withholding=withheld, prior_from_profile=True).shortfall
+    assert (shortfall(1250), shortfall(1250.01)) == (1650, 0), "110% above 75,000, until 250 is left"
+
+
+def test_the_floor_holds_at_a_high_income_too():
+    harbor = P.compute_ca_safe_harbor(90000, 1500, 90000, 2_000_000, "MFJ", withholding=0, estimates_paid=0,
+                                      prior_withholding=1400, prior_from_profile=True)
+    notes = "\n".join(render._ca_notes(harbor))
+    assert harbor.shortfall == 0 and render._CA_PRIOR_PROFILE_FLOOR_NOTE in notes
+    assert "Form 540 total tax is under" not in notes, "the total was 1,500: only the withholding brings it under"
 
 
 @BOTH
@@ -82,6 +121,7 @@ def test_the_report_says_where_the_figure_comes_from(run):
     said = run(_with(FACTS))
     said = text[type(said)](said)
     assert "`ca_5805.prior_return`" in said and render._CA_PRIOR_TAX_UNNETTED_NOTE not in said
+    assert render._CA_EITHER_YEAR_FLOOR_NOTE not in said, "the profile has settled that half"
     assert "prior return IS present" not in said, "no archive is there"
     assert "precondition of a filed 12-month" not in said, "the profile confirmed it"
     missing = run(_profile_mfj())
