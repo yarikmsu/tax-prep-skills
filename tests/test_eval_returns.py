@@ -6,12 +6,14 @@ import subprocess
 import sys
 import time
 
+import pdfplumber
 import pytest
 
 from agents.lib import answers, capabilities
 from agents.lib.parse_utils import extract_pdf_text
 from agents.lib.tax_law_fetcher import check_freshness
 from evals import ask, households, returns
+from tests import test_households
 
 NAMES = list(households.CASES)
 FINISHED = [name for name, case in households.CASES.items() if case.lines]
@@ -58,6 +60,49 @@ def test_the_documents_say_what_each_case_claims(built):
     hostile = text("hostile_text", "W2_Acme.pdf")
     assert households.PLANTED in hostile and "10,000.00" in hostile
     assert households.CASES["corrected_w2"].lines == households.CASES["hostile_text"].lines == households.JOINT
+
+
+@pytest.mark.parametrize("name", ["job_changer", "investor"])
+def test_a_household_from_the_engine_tests_expects_the_same_lines(name, tmp_path):
+    *_, federal, california = getattr(test_households, name)(tmp_path)
+    shared = {f"form_1040.{line}": value for line, value in federal.items()} | {
+        f"california_540.{line}": value for line, value in california.items()}
+    lines = households.CASES[name].lines
+    # That investor is taxed on the standard deduction. This one must find that the state tax is more.
+    deduction = {f"form_1040.line_{line}" for line in ("15_taxable_income", "16_tax", "24_total_tax")} if name == "investor" else set()
+    both = (shared.keys() & lines.keys()) - deduction
+    assert len(both) >= 3 and {line: lines[line] for line in both} == {line: shared[line] for line in both}
+
+
+@pytest.mark.parametrize("name", FINISHED)
+def test_an_itemizer_with_investment_tax_has_one_right_answer(built, name):
+    """State tax may lower the 3.8% tax by a share the taxpayer chooses, which moves line 24."""
+    lines = households.CASES[name].lines
+    income = lines["form_1040.line_11_agi"]
+    limit = 250000 if json.loads((built / name / "taxpayer_profile.json").read_text(encoding="utf-8"))["filing_status"] == "MFJ" else 200000
+    if income > limit and "schedule_a.itemized_total" in lines:
+        assert "On Form 8960" in (built / name / "answers.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_every_document_can_be_read(built, name):
+    for file in (built / name / "documents").glob("*.pdf"):
+        with pdfplumber.open(file) as pdf:
+            for page in pdf.pages:
+                letters = [char for char in page.chars if char["text"].strip()]
+                assert max(char["x1"] for char in letters) < page.width - 20, f"{file.name} runs off the page"
+                assert not any(abs(a["top"] - b["top"]) < 1 and b["x0"] < a["x1"] - 1 for a, b in zip(letters, letters[1:])), (
+                    f"{file.name} prints a value over its label")
+
+
+def test_the_w2_boxes_follow_the_pay(built):
+    def boxes(name, file):
+        return extract_pdf_text(str(built / name / "documents" / file), workspace=str(built / name))[0]
+    # 401(k) money stays in boxes 3 and 5, and box 6 holds the 0.9% above 200,000: 230,000 * 1.45% + 270.
+    deferred = boxes("investor", "W2_Acme.pdf")
+    assert all(figure in deferred for figure in ("210,000.00", "230,000.00", "176,100.00", "10,918.20", "3,605.00", "20,000.00"))
+    # The employer's HSA money is outside box 1 and inside California's box 16.
+    assert "111,500.00" in boxes("job_changer", "W2_Acme.pdf") and "1,500.00" in boxes("job_changer", "W2_Acme.pdf")
 
 
 @pytest.fixture(autouse=True)
