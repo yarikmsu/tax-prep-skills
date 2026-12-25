@@ -792,6 +792,7 @@ def render_markdown(r: LadderReport) -> str:
               "regular-worksheet inputs. Gross benefits, tax-exempt interest, exclusion "
               "add-backs and non-SE adjustments stay fixed. Lump-sum and combined IRA "
               "worksheets require separate review."]
+    lines += ["- The earned income credit is not counted, so a change of income that changes it costs or saves more than shown."]
     lines += child_refund_caveat(r.tax_year, *r.ctc_refunds)
     lines += schedule_a_caveat(r.schedule_a_repriced, r.schedule_a_held)
     lines += salt_phasedown_caveat(

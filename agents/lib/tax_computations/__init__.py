@@ -3573,6 +3573,7 @@ class FederalFacts:
     qbi_component_prior_loss: float = 0.0  # an earlier year's loss, already in that part
     ctc_children: int = 0
     other_dependents: int = 0           # each has the smaller credit of Schedule 8812 line 6
+    schedule_2_part_1: float = 0.0      # line 17, held
     schedule_3_credits: float = 0.0     # line 20, held
     se_tax: float = 0.0                 # Schedule 2 line 4
     se_earnings: float = 0.0            # Form 8959 line 8
@@ -3671,7 +3672,7 @@ def federal_tax(facts: FederalFacts, law: FederalLaw) -> dict:
                                                   0, rate=law.addl_medicare_rate)["additional_tax"]
     niit = compute_niit(facts.total_income - facts.adjustments + facts.magi_addbacks,
                                facts.net_investment_income, law.niit_threshold, rate=law.niit_rate)
-    total = line_22_tax(tax, 0.0, ctc + facts.schedule_3_credits) + facts.se_tax + addl + niit
+    total = line_22_tax(tax, facts.schedule_2_part_1, ctc + facts.schedule_3_credits) + facts.se_tax + addl + niit
     return {
         "gross_income": round(facts.total_income, 2),
         "adjustments": round(facts.adjustments, 2),
@@ -3997,7 +3998,7 @@ def compute_scenario(
         qbi_component_income=held.get("qbi_component_income", 0.0),
         qbi_component_prior_loss=held.get("qbi_component_prior_loss", 0.0),
         ctc_children=num_ctc_children, other_dependents=num_other_dependents,
-        schedule_3_credits=held.get("schedule_3_credits", 0.0), se_tax=se["se_tax"], se_earnings=se["se_earnings"],
+        schedule_2_part_1=held.get("schedule_2_part_1", 0.0), schedule_3_credits=held.get("schedule_3_credits", 0.0), se_tax=se["se_tax"], se_earnings=se["se_earnings"],
         medicare_wages=medicare_wages, magi_addbacks=held.get("niit_magi_addbacks", 0.0),
         net_investment_income=scenario_net_investment_income(
             {"taxable_interest": taxable_interest, "ordinary_dividends": ordinary_dividends,
@@ -4017,7 +4018,7 @@ def compute_scenario(
         refund = compute_child_tax_credit(
             num_ctc_children, ctc_per_child, priced["agi"], ctc_phase_out_start or 0,
             num_other_dependents=num_other_dependents,
-            tax_liability=max(0.0, priced["tax_before_credits"] - facts.schedule_3_credits),
+            tax_liability=line_22_tax(priced["tax_before_credits"], facts.schedule_2_part_1, facts.schedule_3_credits),
             earned_income=max(0.0, wages + profit - se["deductible_half"]),
             actc_limit_per_child=ctc_refundable_limit)["refundable_actc"]
     limit, before_qbi = "", priced["taxable_income"] + priced["qbi_deduction"]

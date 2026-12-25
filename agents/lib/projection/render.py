@@ -796,7 +796,7 @@ def render_markdown(r: ProjectionReport) -> str:
         lines.append(f"| QBI deduction | {_money(f.qbi_deduction)} |")
     lines += [f"| Taxable income | {_money(f.taxable_income)} |",
               f"| Tax before credits{' (QDCG worksheet)' if f.used_qdcg else ''} | {_money(f.tax_before_credits)} |",
-              f"| Child Tax Credit | {_money(-f.ctc)} |"]
+              f"| Credit for children and other dependents | {_money(-f.ctc)} |"]
     if f.amt is not None:
         lines.append(f"| AMT (Form 6251) | {_money(f.amt)} |")
     if f.amt is not None or r.proj.foreign_tax_credit_projection is not None:

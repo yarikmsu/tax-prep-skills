@@ -36,6 +36,7 @@ from agents.lib.projection import (  # noqa: E402
     _read_json,
     _validate_tax_law_year,
     active_qbi_minimum,
+    num_other_dependents,
 )
 from agents.lib.rollover import (  # noqa: E402
     RolloverError,
@@ -634,6 +635,7 @@ def _held_from_return(result: dict, inputs: dict) -> dict:
         or sum(_known_non_negative(lines.get(key)) or 0.0 for key in (
             "line_1_medicare_wages", "line_2_unreported_tips", "line_3_form_8919_wages"))
         or max(0.0, inputs["wages"]))}
+    held["schedule_2_part_1"] = max(0.0, _num(form.get("line_17_schedule2_part1"), "Form 1040 line 17"))
     held["schedule_3_credits"] = max(0.0, _num(form.get("line_20_schedule3_line8"), "Form 1040 line 20"))
     line_10 = max(0.0, _num(form.get("line_10_adjustments"), "Form 1040 line 10"))
     sheet = result.get("schedule_se")
@@ -752,17 +754,12 @@ def _niit_params(tax_law: dict, filing_status: "str | None") -> "tuple[float | N
     return threshold, rate
 
 
-def _num_other_dependents(profile: dict) -> int:
-    """Dependents that the profile says are too old for the child credit, or not a child."""
-    return sum(1 for d in profile.get("dependents") or [] if isinstance(d, dict) and d.get("ctc_eligible") is False)
-
-
 def child_refund_caveat(year: int, *refunds: float) -> "list[str]":
     """What a reader must know where a priced point has a refund of the child credit."""
     if not any(refunds):
         return []
     lines = [f"- **The refund of the child credit goes from {_money(refunds[0])} to {_money(refunds[-1])}** (Schedule 8812). "
-             "Every federal total here is line 24 less that refund. The earned income credit is not counted."]
+             "Every federal total here is line 24 less that refund."]
     if year >= 2026:
         lines[0] += (" From 2026 the new Schedule 3-A can lower this refund, and nothing here works it: a saving that raises "
                      "the refund can be too large.")
@@ -851,7 +848,7 @@ def _rate_kwargs(profile: dict, tax_law: dict, filing_status: "str | None",
         "ss_wage_base": (fed.get("social_security", {}) or {}).get("wage_base"),
         "qbi_rate": fed.get("qbi_deduction_rate", 0.20),
         "num_ctc_children": _num_ctc_children(profile),
-        "num_other_dependents": _num_other_dependents(profile),
+        "num_other_dependents": num_other_dependents(profile),
         "ctc_per_child": ctc_cfg.get("amount_per_child"),
         "ctc_phase_out_start": (ctc_cfg.get("phase_out_start") or {}).get(bin_key),
         # A return with Form 2555 gets no refund of the credit (IRC 24(d)(3)).

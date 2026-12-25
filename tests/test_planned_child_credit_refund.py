@@ -129,6 +129,14 @@ def test_the_credits_of_schedule_3_come_first():
     assert (out["ctc_refund"], out["total_federal_tax"]) == (800, -800)
 
 
+def test_line_17_is_tax_that_the_child_credit_pays_too():
+    # Tax 3,000 and 1,500 of repaid premium credit leave 2,100 of 6,600 unused.
+    out = _price(wages=60000, held={"wages": 60000, "schedule_2_part_1": 1500})
+    assert (out["ctc_refund"], out["total_federal_tax"]) == (2100, -2100)
+    out = _price(wages=100000, held={"wages": 100000, "schedule_2_part_1": 1500})
+    assert out["total_federal_tax"] == 7000 + 1500 - 6600
+
+
 def test_an_older_dependent_uses_up_some_of_the_tax():
     # One child and one 17-year-old: 2,200 + 500 less a tax of 800 leaves
     # 1,900, and one child can get back 1,700.
@@ -142,7 +150,10 @@ def test_an_older_dependent_uses_up_some_of_the_tax():
 
 def test_the_planner_reads_both_from_the_return():
     start, profile, law = _family({**CHILDREN, "dependents": [
-        *CHILDREN["dependents"], {"name": "Older", "ctc_eligible": False}, {"name": "Not answered"}]})
+        *CHILDREN["dependents"], {"name": "Older", "ctc_eligible": False}, {"name": "Not answered"},
+        {"name": "", "ctc_eligible": False, "_template_placeholder": True}]})
+    start["form_1040"]["line_17_schedule2_part1"] = 40
+    assert scenario.extract_baseline_inputs(start)["held"]["schedule_2_part_1"] == 40
     start["form_1040"]["line_20_schedule3_line8"] = 900
     assert scenario.extract_baseline_inputs(start)["held"]["schedule_3_credits"] == 900
     assert scenario._rate_kwargs(profile, law, "MFJ", start)["num_other_dependents"] == 1
@@ -160,6 +171,14 @@ def test_each_total_is_line_24_less_the_refund():
     for text in (scenario.render_markdown(report), roth_ladder.render_markdown(ladder)):
         assert "Every federal total here is line 24 less that refund" in text
         assert "Schedule 3-A" in text
+    assert "The earned income credit is not counted" in text
+
+
+def test_a_start_from_a_projection_counts_an_older_dependent():
+    """Line 24 of the projection and the planner's own start are one figure."""
+    start, profile, law = _family({**CHILDREN, "dependents": [CHILDREN["dependents"][0], {"name": "Older", "ctc_eligible": False}]})
+    report = scenario.build_report(start, profile, law, 2026, "s", CONVERT["changes"], None, DAY)
+    assert start["form_1040"]["line_24_total_tax"] == report.base_outcome.total_federal_tax == 4752.88 - 2700
 
 
 def test_only_a_plan_with_a_refund_talks_about_it():
