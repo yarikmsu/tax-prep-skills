@@ -1211,6 +1211,14 @@ def _projected_se(proj: ProjectedInputs, filing_status: "str | None", fed: dict)
                           ss_wage_base=(fed.get("social_security", {}) or {}).get("wage_base"))
 
 
+def active_qbi_minimum(profile: dict, tax_law: dict) -> "dict | None":
+    """The smallest QBI deduction of an active trade, which only the profile can say this is."""
+    if (profile.get("flags") or {}).get("qbi_active_trade") is not True:
+        return None
+    return {"tax_year": tax_law.get("tax_year"), "active_qualified_trade": True,
+            "qbi_minimum": (tax_law.get("federal") or {}).get("qbi_minimum")}
+
+
 def _projected_children(profile: dict, fed: dict, bin_key: str) -> "tuple[int, float, float]":
     """The children who count for the credit, its amount and where it starts to
     shrink. The year's figures are required only when there is such a child."""
@@ -1358,6 +1366,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
         # surfaces in the report instead of silently understating projected tax
         # for SSTB/wage-limited taxpayers.
         qbi_threshold=(fed.get("qbi_threshold") or {}).get(qbi_status_key(fs)),
+        qbi_minimum=active_qbi_minimum(profile, tax_law),
         ctc_per_child=per_child, ctc_phase_out_start=phase_out_start,
         addl_medicare_threshold=additional_medicare_threshold(tax_law, fs),
         addl_medicare_rate=addl_cfg.get("rate", 0.009),

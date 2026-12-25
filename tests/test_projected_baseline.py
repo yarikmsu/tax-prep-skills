@@ -39,9 +39,11 @@ def _salt_law():
     return law
 
 
-def _projected(status="MFJ", children=(), recurring=None, **overrides):
+def _projected(status="MFJ", children=(), recurring=None, flags=None, **overrides):
     profile = {**_profile_mfj(list(children)), "filing_status": status}
     ytd = {"wages": 120000, "ss_wages": 120000, "medicare_wages": 126000, "federal_withholding": 14000}
+    if flags:
+        profile["flags"] = flags
     if status == "Single":
         overrides.pop("business_owner_ss_wages", None)
     report = _build_report(
@@ -52,6 +54,7 @@ def _projected(status="MFJ", children=(), recurring=None, **overrides):
     return report, projected_result(report, profile), profile
 
 
+ANSWERS = {"last_year_capital_loss_counted": 0, "social_security_in_other_income": 0}
 HOUSEHOLDS = {
     "pay": {}, "long-term gain": {"capital_gains_long": 20000}, "short-term gain": {"capital_gains_short": 15000},
     "gain and loss": {"capital_gains_long": 20000, "capital_gains_short": -8000},
@@ -75,6 +78,19 @@ def test_the_planners_start_from_the_projected_tax(name, status):
     scenario.require_the_return(result, planned)
     assert planned["total_federal_tax"] == report.federal.total_tax
     assert planned["agi"] == max(0, report.federal.agi)
+
+
+def test_the_smallest_business_deduction_is_the_same_on_both_sides(monkeypatch):
+    # Section 199A(i): an active business with 1,000 of income deducts at least 400.
+    law = _salt_law()
+    law["federal"]["qbi_minimum"] = {"income_threshold": 1000, "amount": 400}
+    monkeypatch.setitem(globals(), "_salt_law", lambda: law)
+    report, result, profile = _projected(flags={"qbi_active_trade": True}, self_employment_net=1500,
+                                         business_owner_ss_wages=0)
+    assert report.federal.qbi_deduction == 400
+    planned = scenario.compute_scenario(
+        scenario.extract_baseline_inputs(result), {}, **scenario._rate_kwargs(profile, law, "MFJ", result))
+    scenario.require_the_return(result, planned)
 
 
 def test_a_business_over_its_deduction_limit_is_refused():
@@ -110,8 +126,15 @@ def test_a_declared_itemized_total_is_held_and_said():
 
 def test_the_baseline_says_what_it_is():
     report, result, _ = _projected()
-    assert result["meta"] == {"tax_year": 2026, "filing_status": "MFJ", "projected_as_of": "2026-12-20"}
+    assert {**result["meta"], "projection_notes": None} == {
+        "tax_year": 2026, "filing_status": "MFJ", "projected_as_of": "2026-12-20", "projection_notes": None}
     assert result["form_1040"]["line_24_total_tax"] == report.federal.total_tax
+
+
+def test_a_deduction_without_its_fetched_limits_is_said_in_the_plan():
+    _, result, _ = _projected(schedule_1a=4000)
+    assert "Schedule 1-A override applied WITHOUT fetched caps" in "".join(
+        scenario.projection_banner(scenario.projected_start(result)))
 
 
 def _workspace(tmp_path, **overrides):
@@ -122,7 +145,7 @@ def _workspace(tmp_path, **overrides):
     inputs = json.loads(path.read_text())
     inputs["as_of_date"] = "12-14"
     inputs["ytd"].update(wages=150000, ss_wages=150000, medicare_wages=150000, federal_withholding=20000)
-    inputs["forecast_overrides"].update({"last_year_capital_loss_included": True, **overrides})
+    inputs["forecast_overrides"].update({**ANSWERS, **overrides})
     path.write_text(json.dumps(inputs))
     return ["--workspace", str(tmp_path), "--year", "2026", "--today", "2026-12-15"]
 
@@ -145,8 +168,10 @@ def test_december_works_from_the_projection_alone(tmp_path, capsys, tool, extra)
     assert tool._main(["--result", "projections/TY2026_baseline.json", *extra, *common]) == 0
     out = capsys.readouterr().out
     assert "BASED ON A PROJECTION" in out and "2026-12-14" in out
+    # The projection's own warning about its tax goes where its tax goes.
+    assert "AMT NOT MODELED" in out
     [plan] = (tmp_path / "scenarios").iterdir()
-    assert json.loads(plan.read_text())["projected_as_of"] == "2026-12-14"
+    assert json.loads(plan.read_text())["projected"]["as_of"] == "2026-12-14"
 
 
 @pytest.mark.parametrize("tool, extra", TOOLS[1:], ids=["roth", "scenario"])
@@ -155,7 +180,13 @@ def test_the_state_tax_missing_from_a_projected_plan_is_named(tmp_path, capsys, 
     P._main(["--inputs", "projection_inputs.json", "--save-baseline", *common])
     tool._main(["--result", "projections/TY2026_baseline.json", *extra, *common])
     out = capsys.readouterr().out
-    assert "The state tax comes on top of the figures here" in out and "record reviewed state_planning_inputs" not in out
+    assert "Any state income tax comes on top of the figures here" in out and "on a copy" in out
+    assert "record reviewed state_planning_inputs" not in out
+    path = tmp_path / "taxpayer_profile.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "address": {"state": "TX"}}))
+    tool._main(["--result", "projections/TY2026_baseline.json", *extra, *common])
+    out = capsys.readouterr().out
+    assert "TX has no individual income tax" in out and "comes on top" not in out
 
 
 def test_a_harvest_from_the_projection_saves_tax(tmp_path, capsys):
@@ -174,14 +205,32 @@ def test_a_finished_return_carries_no_banner(tmp_path, capsys):
     assert not (tmp_path / "projections").exists()
 
 
-@pytest.mark.parametrize("answer", [None, False, "yes"])
-def test_last_years_capital_loss_must_be_answered(tmp_path, capsys, answer):
-    # Left out, an unused loss from last year makes a new one look worth more than it is.
-    common = _workspace(tmp_path, capital_gains_long=20000, last_year_capital_loss_included=answer)
-    assert P._main(["--inputs", "projection_inputs.json", "--save-baseline", *common]) == 1
-    assert "last_year_capital_loss_included" in capsys.readouterr().err
+@pytest.mark.parametrize("answers, named", [
+    ({"last_year_capital_loss_counted": None}, "last_year_capital_loss_counted"),
+    # The profile records 20,000: a new loss would look worth more than it is.
+    ({"last_year_capital_loss_counted": 0}, "last_year_capital_loss_counted"),
+    ({"last_year_capital_loss_counted": 12000}, "last_year_capital_loss_counted"),
+    ({"last_year_capital_loss_counted": 20000, "social_security_in_other_income": None},
+     "social_security_in_other_income"),
+    # More income makes more of the benefits taxable, which a projection does not rework.
+    ({"last_year_capital_loss_counted": 20000, "social_security_in_other_income": 10000}, "Social Security"),
+])
+@pytest.mark.parametrize("recorded", [{"capital_loss_carryforward": 20000}, {
+    "capital_loss_carryforward_short_term": 5000, "capital_loss_carryforward_long_term": 15000}])
+def test_the_baseline_needs_two_answers(tmp_path, capsys, recorded, answers, named):
+    common = _workspace(tmp_path, capital_gains_long=20000, **answers)
+    path = tmp_path / "taxpayer_profile.json"
+    profile = json.loads(path.read_text())
+    profile["prior_year"] = {**profile.get("prior_year", {}), **recorded}
+    path.write_text(json.dumps(profile))
+    save = ["--inputs", "projection_inputs.json", "--save-baseline", *common]
+    assert P._main(save) == 1
+    assert named in capsys.readouterr().err
     assert not (tmp_path / "projections").exists()
-    assert P._main(["--inputs", "projection_inputs.json", *common]) == 0  # the projection itself still runs
+    inputs = json.loads((tmp_path / "projection_inputs.json").read_text())
+    inputs["forecast_overrides"].update(last_year_capital_loss_counted=20000, social_security_in_other_income=0)
+    (tmp_path / "projection_inputs.json").write_text(json.dumps(inputs))
+    assert P._main(save) == 0
 
 
 @pytest.mark.skipif(os.name != "posix", reason="needs a symbolic link")
@@ -207,7 +256,15 @@ def test_a_plan_is_not_stacked_across_a_projection_and_a_return(tmp_path, capsys
     stack = ["--base", "scenarios/first.json", "--name", "second", "wages=1000", *common]
     assert scenario._main(["--result", "result.json", *stack]) == 1
     assert "projection" in capsys.readouterr().err
-    assert scenario._main(["--result", "projections/TY2026_baseline.json", *stack]) == 0
+    from_projection = ["--result", "projections/TY2026_baseline.json", *stack]
+    assert scenario._main(from_projection) == 0
+    # The same date and deduction, and other income: the first plan was priced without it.
+    path = tmp_path / "projection_inputs.json"
+    inputs = json.loads(path.read_text())
+    inputs["forecast_overrides"]["other_income"] = 50000
+    path.write_text(json.dumps(inputs))
+    assert P._main(["--inputs", "projection_inputs.json", "--save-baseline", *common]) == 0
+    assert scenario._main(from_projection) == 1
 
 
 def test_a_projection_is_never_taken_for_the_return(tmp_path, capsys):

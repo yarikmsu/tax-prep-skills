@@ -35,6 +35,16 @@ CA_ES_DE_MINIMIS = 500
 CA_ES_DE_MINIMIS_MFS = 250
 
 
+SCHEDULE_1A_UNFETCHED_NOTE = (
+    "**Schedule 1-A override applied WITHOUT fetched caps:** a "
+    "`forecast_overrides.schedule_1a` amount was subtracted but "
+    "`federal.schedule_1a` (the indexed caps/thresholds) is unfetched, so "
+    "the raw figure was NOT capped or MAGI-phased — the projected deduction "
+    "may exceed the real Schedule 1-A amount, understating projected tax and "
+    "the safe-harbor target. Fetch the block via /tax-setup, or enter the "
+    "already-capped/phased amount.")
+
+
 @dataclass(frozen=True)
 class ProjectedInputs:
     wages: float

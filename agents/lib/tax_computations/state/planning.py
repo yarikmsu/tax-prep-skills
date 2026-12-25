@@ -346,6 +346,18 @@ def _nc(fagi: float, taxable_ss: float, plan: dict, cfg: dict, status: str, year
     return priced
 
 
+def _without_a_state_return(profile: "dict | None", year: int) -> str:
+    """What a plan that starts from a projection, which holds no state return, says about state tax."""
+    from agents.lib.tax_law_fetcher import _none_type_allowed
+    address = (profile or {}).get("address")
+    code = address.get("state") if isinstance(address, dict) else None
+    if isinstance(code, str) and _none_type_allowed(code, year):
+        return f"{code} has no individual income tax, so none is added here"
+    return ("Any state income tax comes on top of the figures here. To see it, run /tax-project on a copy of "
+            "projection_inputs.json in projections/, with the amount added to `other_income`. Never save a baseline "
+            "from that copy")
+
+
 def price_state_points(result: dict, tax_law: dict, year: int, status: str | None,
                        original_inputs: dict, original_outcome: dict,
                        points: list[tuple[dict, dict]], *, profile: dict | None = None,
@@ -366,10 +378,7 @@ def price_state_points(result: dict, tax_law: dict, year: int, status: str | Non
         return {"modeled": False, "limitations": [str(exc)], "fingerprint": None, "points": []}
     plan = result.get("state_planning_inputs")
     if plan is None and (result.get("meta") or {}).get("projected_as_of"):
-        return {"modeled": False, "limitations": [
-                    "A projection does not hold the state return. The state tax comes on top of the figures here: to see it, "
-                    "add the amount to `other_income` in projection_inputs.json and run /tax-project again"],
-                "fingerprint": None, "points": []}
+        return {"modeled": False, "limitations": [_without_a_state_return(profile, year)], "fingerprint": None, "points": []}
     if plan is None:
         return {"modeled": False, "limitations": ["State/local tax not modeled: record reviewed state_planning_inputs"],
                 "fingerprint": None, "points": []}

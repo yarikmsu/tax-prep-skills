@@ -447,10 +447,12 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
 
 8. **Year-end moves (before December 31).** `/tax-harvest`, `/tax-roth-convert` and
    `/tax-scenario` normally start from a finished return. Before it exists, save this
-   projection for them. **Ask the user** for any unused capital loss on last year's return:
-   add it to `capital_gains_short` or `capital_gains_long` as a negative amount, then set
-   `forecast_overrides.last_year_capital_loss_included` to `true` (also when there was none).
-   Never answer it on their behalf: left out, a new loss looks worth more than it is. Then
+   projection for them. **Ask the user** two things, and never answer on their behalf. Any
+   unused capital loss on last year's return: add it to `capital_gains_short` or
+   `capital_gains_long` as a negative amount, and enter it in
+   `forecast_overrides.last_year_capital_loss_counted` as a positive one, 0 if none; left out,
+   a new loss looks worth more than it is. And how much of `other_income` is taxable Social
+   Security (`social_security_in_other_income`, 0 if none): with benefits it stops. Then
    run step 5's command with `--save-baseline`. It writes `projections/TY{year}_baseline.json`,
    owner-only. Save it again after any change to the inputs. It is an estimate, never the
    return: do not copy it to `result.json`.

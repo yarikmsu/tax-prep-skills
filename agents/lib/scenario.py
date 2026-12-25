@@ -13,6 +13,7 @@ and rollover.py path/year validation.
 """
 
 import datetime
+import hashlib
 import json
 import math
 import sys
@@ -32,6 +33,7 @@ from agents.lib.projection import (  # noqa: E402
     _num,
     _read_json,
     _validate_tax_law_year,
+    active_qbi_minimum,
 )
 from agents.lib.rollover import (  # noqa: E402
     RolloverError,
@@ -144,7 +146,7 @@ class ScenarioReport:
     niit_if_investment_income: float = 0.0
     # And, beside a business, if the wage change moves the owner's box 3 too.
     se_tax_if_pay_moves: float = 0.0
-    projected_as_of: "str | None" = None  # a saved projection, not a return, is the start
+    projected: "dict | None" = None  # a saved projection, not a return, is the start
 
 
 def parse_deltas(tokens: "list[str]") -> dict:
@@ -188,19 +190,26 @@ def _get(d: dict, dotted: str, default=0):
     return cur
 
 
-def projected_as_of(result: dict) -> "str | None":
-    """The date of the projection that stands in for the return, or None for a finished one."""
-    return (result.get("meta") or {}).get("projected_as_of")
+def projected_start(result: dict) -> "dict | None":
+    """The projection that stands in for the return: its date, its own warnings and an
+    id of its figures. None for a finished return."""
+    meta = result.get("meta") or {}
+    if meta.get("projected_as_of") is None:
+        return None
+    figures = json.dumps(result, sort_keys=True, default=str).encode()
+    return {"as_of": meta["projected_as_of"], "notes": list(meta.get("projection_notes") or []),
+            "id": hashlib.sha256(figures).hexdigest()}
 
 
-def projection_banner(as_of: "str | None") -> "list[str]":
+def projection_banner(projected: "dict | None") -> "list[str]":
     """What a plan that starts from a projection says first, or nothing for a finished return."""
-    if as_of is None:
+    if projected is None:
         return []
-    return [f"> **BASED ON A PROJECTION as of {as_of}, not on a finished return.** Every starting figure is "
+    notes = [line for note in projected["notes"] for line in ("> ", f"> - {note}")]
+    return [f"> **BASED ON A PROJECTION as of {projected['as_of']}, not on a finished return.** Every starting figure is "
             "`/tax-project`'s full-year estimate; where this report says `result.json` or the return, read that "
             "estimate. It holds only the income and deductions entered there. If they change before December 31, run "
-            "`/tax-project` again, then this report.", ""]
+            "`/tax-project` again, then this report.", *notes, ""]
 
 
 def read_tax_year(result: dict, year: int, *, projection_allowed: bool = False) -> None:
@@ -794,10 +803,7 @@ def _rate_kwargs(profile: dict, tax_law: dict, filing_status: "str | None",
         "addl_medicare_threshold": additional_medicare_threshold(tax_law, filing_status),
         "addl_medicare_rate": addl_cfg.get("rate", 0.009),
         "capital_loss_limit": _capital_loss_limit(filing_status, "scenario"),
-        # Only the profile's attestation of an active trade, as /tax-compute reads it.
-        "qbi_minimum": ({"tax_year": tax_law.get("tax_year"), "qbi_minimum": fed.get("qbi_minimum"),
-                         "active_qualified_trade": True}
-                        if (profile.get("flags") or {}).get("qbi_active_trade") is True else None),
+        "qbi_minimum": active_qbi_minimum(profile, tax_law),
         "niit_threshold": niit_threshold,
         "niit_rate": niit_rate,
         "qbi_threshold": (fed.get("qbi_threshold") or {}).get(qbi_column),
@@ -937,9 +943,10 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
         # MAGI adds back excluded foreign income, which the return's lines do not show.
         rate_kwargs["niit_threshold"], niit_gap = None, foreign
     base = resolve_base(result, base_scenario, year, filing_status)
-    if base_scenario is not None and base_scenario.get("projected_as_of") != projected_as_of(result):
-        raise ScenarioError("The --base scenario did not start from this file: one of them is a projection, or a "
-                            "projection of another date. Run the base scenario again from this file, then stack on it.")
+    if base_scenario is not None and (base_scenario.get("projected") or {}).get("id") != (
+            projected_start(result) or {}).get("id"):
+        raise ScenarioError("The --base scenario did not start from this file: one of them is a projection, or the "
+                            "projection has changed. Run the base scenario again from this file, then stack on it.")
     if base["anchor"] is not None:
         _require_the_same_deduction(base["anchor"], rate_kwargs["deduction"])
         version = base["anchor"].get("income_version")
@@ -1071,14 +1078,14 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
         state_effect=state_effect, niit_modeled=not niit_gap, niit_gap=niit_gap,
         niit_if_investment_income=niit_if_investment,
         se_tax_if_pay_moves=_se_tax_if_pay_moves(resolved_inputs, rate_kwargs["ss_wage_base"]),
-        projected_as_of=projected_as_of(result),
+        projected=projected_start(result),
     )
 
 
 def _report_to_dict(r: ScenarioReport) -> dict:
     return {
         "schema": r.schema, "name": r.name, "tax_year": r.tax_year, "created": r.created,
-        "projected_as_of": r.projected_as_of, "base": r.base, "filing_status": r.filing_status, "applied_deltas": r.applied_deltas,
+        "projected": r.projected, "base": r.base, "filing_status": r.filing_status, "applied_deltas": r.applied_deltas,
         "anchor": r.anchor, "inputs": r.inputs,
         "base_outcome": vars(r.base_outcome), "scenario_outcome": vars(r.scenario_outcome),
         "diff": vars(r.diff), "salt_cap_may_move": r.salt_cap_may_move,
@@ -1429,7 +1436,7 @@ def render_markdown(r: ScenarioReport) -> str:
     d = r.diff
     deltas_str = ", ".join(f"{x['key']} {'+' if x['amount'] >= 0 else ''}{x['amount']:,.0f}"
                            for x in r.applied_deltas)
-    lines = [f"# Tax Scenario \"{r.name}\" — TY{r.tax_year}", "", *projection_banner(r.projected_as_of)]
+    lines = [f"# Tax Scenario \"{r.name}\" — TY{r.tax_year}", "", *projection_banner(r.projected)]
 
     lines += ["## What this models", "",
               f"- Base: `{r.base}`",

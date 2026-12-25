@@ -8,7 +8,8 @@ return forward refuses them (`rollover.projection_refusal`)."""
 import json
 from pathlib import Path
 
-from agents.lib.projection import ProjectionError, ProjectionReport, _canonical_status
+from agents.lib.projection import ProjectionError, ProjectionReport, _canonical_status, _declared_answer, _num
+from agents.lib.projection.types import SCHEDULE_1A_UNFETCHED_NOTE
 from agents.lib.secure_fs import atomic_write, redact, secure_path
 
 
@@ -25,7 +26,8 @@ def projected_result(report: ProjectionReport, profile: dict) -> dict:
                  "line_13b_schedule_1a_deductions": fed.schedule_1a_deduction,
                  "line_13c_charitable_non_itemizer": fed.charitable_non_itemizer_deduction}
     result: dict = {
-        "meta": {"tax_year": report.year, "filing_status": status, "projected_as_of": f"{report.year}-{report.as_of}"},
+        "meta": {"tax_year": report.year, "filing_status": status, "projected_as_of": f"{report.year}-{report.as_of}",
+                 "projection_notes": _tax_notes(report)},
         "form_1040": {
             "line_1z_total_wages": proj.wages, "line_2b_taxable_interest": proj.taxable_interest,
             "line_3a_qualified_dividends": proj.qualified_dividends,
@@ -54,6 +56,13 @@ def projected_result(report: ProjectionReport, profile: dict) -> dict:
     return result
 
 
+def _tax_notes(report: ProjectionReport) -> "list[str]":
+    """The projection's own warnings about its tax, which the planners start from."""
+    return [note for note in (
+        report.federal.amt_note, SCHEDULE_1A_UNFETCHED_NOTE if report.federal.schedule_1a_unfetched else None,
+        report.mfs_deduction_note, report.itemized_deduction_note, report.charitable_gifts_note) if note]
+
+
 def _business_sections(proj, fed, year: int, profit: float) -> dict:
     """The one business of the projection, on the lines the planners check it against."""
     pay = proj.ss_wages if proj.business_owner_ss_wages is None else proj.business_owner_ss_wages
@@ -71,13 +80,31 @@ def _business_sections(proj, fed, year: int, profit: float) -> dict:
     return sections
 
 
+def _require_the_answers(overrides: dict, prior_year: dict) -> None:
+    """Two facts a projection can hold without saying so, each of which moves a plan's saving."""
+    counted = _declared_answer(overrides, "last_year_capital_loss_counted")
+    split = [abs(_num(prior_year.get(f"capital_loss_carryforward_{term}_term"), "prior_year capital loss"))
+             for term in ("short", "long")]
+    recorded = sum(split) or abs(_num(prior_year.get("capital_loss_carryforward"), "prior_year capital loss"))
+    if counted is None or (recorded and abs(counted - recorded) >= 1):
+        raise ProjectionError(
+            "forecast_overrides.last_year_capital_loss_counted is "
+            + ("not set" if counted is None else "not the unused capital loss that the profile records from last year")
+            + ". Add last year's unused capital loss (its capital loss carryover) to capital_gains_short or "
+            "capital_gains_long as a negative amount, then enter that loss here as a positive amount, 0 if there was "
+            "none. Left out, a new loss looks worth more than it is.")
+    benefits = _declared_answer(overrides, "social_security_in_other_income")
+    if benefits is None:
+        raise ProjectionError("forecast_overrides.social_security_in_other_income is not set. Enter how much of "
+                              "other_income is taxable Social Security, 0 if none.")
+    if benefits:
+        raise ProjectionError("The planning tools cannot start from a projection with Social Security benefits: more "
+                              "income can make more of the benefits taxable, which it does not rework. Use a finished return.")
+
+
 def save_baseline(workspace: Path, report: ProjectionReport, inputs: dict, profile: dict) -> Path:
     """Write projections/TY<year>_baseline.json, owner-only."""
-    if (inputs.get("forecast_overrides") or {}).get("last_year_capital_loss_included") is not True:
-        raise ProjectionError(
-            "forecast_overrides.last_year_capital_loss_included is not confirmed. Add any unused capital loss from "
-            "last year's return (its capital loss carryover) to capital_gains_short or capital_gains_long as a "
-            "negative amount, or check that there was none, then set it to true. Left out, a new loss looks worth more than it is.")
+    _require_the_answers(inputs.get("forecast_overrides") or {}, profile.get("prior_year") or {})
     content = json.dumps(projected_result(report, profile), indent=2)
     folder = Path(workspace) / "projections"
     target = folder / f"TY{report.year}_baseline.json"

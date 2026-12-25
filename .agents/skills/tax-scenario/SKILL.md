@@ -26,8 +26,9 @@ model that does not reproduce every credit/schedule of the filed return.
   **Before the return exists** (planning in December), start from the projection: run `/tax-project`
   step 8, then pass `--result projections/TY{year}_baseline.json` in every command below. The report
   says that it rests on a projection; keep that line whenever you quote a figure from it. California and
-  other state tax is not priced from a projection: to see it, add the amount to `other_income` in
-  `projection_inputs.json` and run `/tax-project` again.
+  other state tax is not priced from a projection. To see it, copy `projection_inputs.json` into
+  `projections/`, add the amount to `other_income` in the copy, and run `/tax-project` on the copy.
+  Never save a baseline from that copy, or the amount is counted twice.
 - `tax_law_{year}.json` (federal brackets for the filing status), with populated `federal.capital_gains_rates` (both `zero_pct_limit`
   and `fifteen_pct_limit` for the filing status) whenever the return has qualified
   dividends or a net long-term gain: the engine REFUSES to price that income at ordinary

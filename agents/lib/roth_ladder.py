@@ -57,7 +57,7 @@ from agents.lib.scenario import (  # noqa: E402
     signed_agi,
     schedule_a_caveat,
     medical_floor_may_move,
-    projected_as_of,
+    projected_start,
     projection_banner,
     read_tax_year,
     refuse_where_the_charity_cap_moves,
@@ -155,7 +155,7 @@ class LadderReport:
     niit_note: str | None = None
     held_adjustments: float | None = None  # line 10 beyond half the SE tax, held fixed
     qbi_wages_assumed: bool = False  # a rung over the QBI limit, and no wages on record
-    projected_as_of: "str | None" = None  # a saved projection, not a return, is the start
+    projected: "dict | None" = None  # a saved projection, not a return, is the start
 
 
 _LIVES_ABROAD_UNANSWERED = "does not answer `lives_abroad`"
@@ -619,13 +619,13 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
         niit_note=niit_note,
         held_adjustments=held_adjustments,
         qbi_wages_assumed=any(scen["qbi_limit"] == "assumed" for scen in scens),
-        projected_as_of=projected_as_of(result))
+        projected=projected_start(result))
 
 
 def _report_to_dict(r: LadderReport) -> dict:
     return {
         "schema": r.schema, "name": r.name, "tax_year": r.tax_year, "created": r.created,
-        "projected_as_of": r.projected_as_of,
+        "projected": r.projected,
         "filing_status": r.filing_status, "max_amount": r.max_amount, "step": r.step,
         "anchor": r.anchor, "basis_modeled": r.basis_modeled, "ira_basis": r.ira_basis,
         "ira_value": r.ira_value, "ira_owner": r.ira_owner, "baseline_nii": r.baseline_nii,
@@ -652,7 +652,7 @@ def _pct(v) -> str:
 
 
 def render_markdown(r: LadderReport) -> str:
-    lines = [f"# Roth Conversion Ladder \"{r.name}\" — TY{r.tax_year}", "", *projection_banner(r.projected_as_of)]
+    lines = [f"# Roth Conversion Ladder \"{r.name}\" — TY{r.tax_year}", "", *projection_banner(r.projected)]
 
     lines += ["## What this models", "",
               f"- Filing status: {r.filing_status or 'unknown'}",
