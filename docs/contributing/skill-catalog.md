@@ -392,9 +392,11 @@ no extractor reads. Its extensions are the tie-out's, held equal by test.
   aid. Reads YTD contribution figures from `projection_inputs.json` (new `retirement_ytd`
   block) + age flags from `taxpayer_profile.json` + statutory limits from `tax_law_<year>.json`,
   and reports per-account (401(k) employee, Traditional IRA, Roth IRA, HSA, Mega Backdoor)
-  YTD vs limit + marginal $ saved per remaining dollar. Read-only. Marginal rates are
-  user-supplied (`--marginal-fed`, `--marginal-state`, `--magi`); v1 doesn't auto-derive
-  brackets. **Key invariants:** age windows are NESTED (60-63 ⊂ 55+ ⊂ 50+) and normalized
+  YTD vs limit + the tax saved. Read-only. With `--start` (this year's result.json or saved
+  projection) `price_dashboard` prices each account, and all together as one run, with the
+  engine of `/tax-scenario`; a start that cannot be priced stops. Without it one user-supplied
+  rate (`--marginal-fed`, `--marginal-state`) prices every dollar, which reads high once the
+  money reaches into a lower bracket. **Key invariants:** age windows are NESTED (60-63 ⊂ 55+ ⊂ 50+) and normalized
   at input — setting only `age_60_63_primary` still grants the IRA/HSA catch-ups
   (the 401(k), IRA, and HSA sections read different age flags, so the implication
   is propagated before any per-account math); same propagation on the spouse side

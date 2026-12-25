@@ -399,7 +399,10 @@ def projected_result(report: ProjectionReport, profile: dict, prior_tax_law: "di
             "part_i_short_term": {"line_7_net_short_term": proj.capital_gains_short},
             # The old single gain field is long-term.
             "part_ii_long_term": {"line_15_net_long_term": round(proj.capital_gains_long + proj.capital_gains, 2)}},
-        "form_8959_additional_medicare": {"line_4_total_medicare_wages": proj.medicare_wages or proj.wages}}
+        "form_8959_additional_medicare": {"line_4_total_medicare_wages": proj.medicare_wages or proj.wages},
+        # The full year's plan, so /tax-retirement does not count the same money again.
+        "projected_contributions": {"ira": proj.ira_deduction or 0.0,
+                                    "hsa": round((proj.hsa_deduction or 0.0) + (proj.hsa_through_payroll or 0.0), 2)}}
     if fed.schedule_a is not None:
         result["schedule_a"] = {**fed.schedule_a,
                                 "charitable_limits_confirmed": proj.schedule_a_charitable_limits_confirmed}

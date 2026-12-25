@@ -69,10 +69,21 @@ sibling of `.agents/skills/` that does not travel with a copied skill — which
 then still reads as a complete procedure while every script it names is absent.
 So a failure to RUN this check IS the blocking condition, never a step to skip.
 
-### 1. Resolve the marginal rates and MAGI
+### 1. Resolve the start file, or the marginal rates, and MAGI
 
-The dashboard needs three numbers the lib does NOT derive automatically in
-v1:
+**Prefer a start file.** With `--start` the dashboard works out each saving, and
+all accounts together, with the engine of `/tax-scenario`. A rate times every
+remaining dollar reads high as soon as the money reaches into a lower bracket.
+Use `result.json` when it is computed for the same `tax_year`, else the saved
+projection of `/tax-project` step 8, `projections/TY{year}_baseline.json`. Save
+it again first if the income changed. The start must not already count the money
+that you price: a 401(k) deferral that goes on until December is in its wages. A
+plan for an IRA, an HSA or a solo 401(k) in a saved projection is taken off for you.
+On a joint return, first fill `retirement_ytd.taxable_compensation` with the year's
+earned money of the person with these accounts, or the command stops. It also stops
+on a return that owes the alternative minimum tax.
+
+Without a start file it needs two rates, and both ways it needs MAGI:
 
 - **Federal marginal rate** (decimal, e.g. `0.24` for the 24% bracket)
 - **State marginal rate** (decimal, e.g. `0.093` for CA)
@@ -98,7 +109,7 @@ Resolution order (pick the cheapest reliable source):
   only `retirement_ytd`, its income left null, does not qualify: the
   projection reads that income as $0, which overstates every phase-out
   eligibility the dashboard reports
-- Else, ask the user for the three values, one topic at a time
+- Else, ask the user for the values, one topic at a time
 
 In a non-interactive run, read the answers from `answers.md` and hard-stop on
 any missing REQUIRED answer — never guess. A guessed marginal rate or MAGI
@@ -140,10 +151,12 @@ sh agents/lib/run.sh -m agents.lib.retirement_dashboard \
  --inputs projection_inputs.json \
  --tax-law tax_law_{year}.json \
  --year {year} \
- --marginal-fed {fed_decimal} \
- --marginal-state {state_decimal} \
+ --start {result.json or projections/TY{year}_baseline.json} \
  --magi {magi}
 ```
+
+With no start file, give `--marginal-fed {fed_decimal} --marginal-state {state_decimal}`
+in place of `--start`. Never both.
 
 Add `--json` for machine-readable output.
 
@@ -169,11 +182,8 @@ Print the rendered markdown. Then summarize for the user:
 
 ## Caveats (v1)
 
-- **Marginal rates are user-supplied** in v1 — the lib doesn't auto-derive
-  brackets from `result.json` or annualized projection inputs. v2 could add
-  automatic bracket lookup.
-- **Single-bracket assumption** — the marginal-saved math assumes the next
-  dollar stays inside the current bracket. Large contributions may straddle.
+- **Without `--start`, one rate prices every dollar.** Large contributions
+  reach into a lower bracket, so the savings then read high. Say so to the user.
 - **MFS filers must specify `lived_apart_from_spouse_all_year`** — see
   Prerequisites. The dashboard DOES differentiate MFS-with-spouse from
   MFS-lived-apart-all-year per Pub 590-A footnote: with-spouse uses the
