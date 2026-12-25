@@ -2627,6 +2627,9 @@ def _check_against(dotted: str, ref, value, *, top: bool = True,
         if type(value) is not bool:
             raise TaxLawSetError(f"{dotted}: expected true or false")
         return
+    if dotted == "federal.savers_credit" and value is not None:
+        check_savers_credit(value)
+        return
     if re.fullmatch(r"federal\.premium_tax_credit\.repayment_limitations\.(single|other)", dotted):
         # Table 5 prints three bands under 400% of the poverty line.
         if (not isinstance(value, list) or len(value) != 3
@@ -2707,6 +2710,28 @@ def _dynamic_ref(parent: str):
     return None  # a number: an exchange rate or a historical top rate
 
 
+SAVERS_CREDIT_LAST_YEAR = 2026
+
+
+def check_savers_credit(block) -> dict:
+    """The complete table of Form 8880, line 9, or a TaxLawSetError. An empty column would read as no credit."""
+    path = "federal.savers_credit"
+    limits = block.get("agi_limits") if isinstance(block, dict) else None
+    if (not isinstance(block, dict) or set(block) != {"max_contribution", "rates", "agi_limits"}
+            or not isinstance(limits, dict) or set(limits) != {"mfj", "hoh", "other"}):
+        raise TaxLawSetError(f"{path}: write the complete block: max_contribution, rates, and agi_limits for mfj, hoh and other")
+    most = block["max_contribution"]
+    if not _is_number(most) or most <= 0 or int(most) != most:
+        raise TaxLawSetError(f"{path}.max_contribution: expected a positive whole-dollar amount")
+    for name, steps in {"rates": block["rates"], **{f"agi_limits.{key}": column for key, column in limits.items()}}.items():
+        is_rate = name == "rates"
+        if (not isinstance(steps, list) or len(steps) != 3 or not all(_is_number(v) and v > 0 for v in steps)
+                or steps != sorted(set(steps), reverse=is_rate) or any(v >= 1 if is_rate else int(v) != v for v in steps)):
+            raise TaxLawSetError(f"{path}.{name}: expected the three steps of Form 8880, line 9: "
+                                 + ("the rates as fractions, highest first" if is_rate else "whole-dollar income limits, lowest first"))
+    return block
+
+
 def cache_schema(data: dict, year: int, *, requested_federal_block: str = "") -> dict:
     """The initialized cache plus optional filing blocks present or being fetched."""
     seed = create_empty_tax_law(year)
@@ -2717,6 +2742,10 @@ def cache_schema(data: dict, year: int, *, requested_federal_block: str = "") ->
                               "row_segments": [], "pinned_rows": []},
                 "additional_standard_deduction": {"married": None, "unmarried": None},
                 "charitable_substantiation": dict.fromkeys((*SUBSTANTIATION_LIMITS, *PROPERTY_LIMITS.values())),
+                # Form 8880, line 9: the upper limit of each step, and its rate. `other` is Single, MFS and QSS.
+                # From 2027 the saver's match replaces this credit for 401(k) and IRA money (the 2026 form, "Reminders").
+                **({"savers_credit": {"max_contribution": None, "rates": [], "agi_limits": {"mfj": [], "hoh": [], "other": []}}}
+                   if year <= SAVERS_CREDIT_LAST_YEAR else {}),
                 # AA120: whether the covered year's Form 8962 limits an excess
                 # advance credit repayment, and Table 5's line 28 amounts by
                 # column (single, any other status), lowest band first.
@@ -2778,6 +2807,8 @@ def _reference_for(dotted: str, data: dict, value, year: int):
     segs = dotted.split(".")
     if len(segs) > 2 and segs[:2] in (["state", "modifications"], ["state", "local"]):
         raise TaxLawSetError("Write the complete optional state rule block with its year and source")
+    if len(segs) > 2 and segs[:2] == ["federal", "savers_credit"]:
+        raise TaxLawSetError("Write the complete block `federal.savers_credit` at once: one leaf alone leaves the others empty")
     if segs[:2] in (["state", "modifications"], ["state", "local"]):
         state = data.get("state")
         if not isinstance(state, dict) or declared_state_code(data) not in _STATE_NAME_TO_CODE.values():

@@ -73,6 +73,8 @@ def law_2026(workspace: Path, joint: bool = False) -> None:
             ("elective_deferral", 24500), ("catch_up_50_plus", 8000), ("catch_up_60_63", 11250),
             ("total_annual_limit", 72000), ("secure_2_0_high_earner_threshold", 150000))),
         ("federal.charitable_non_itemizer", {"amount": 1000, "joint_amount": 2000}, "https://www.law.cornell.edu/uscode/text/26/170"),
+        ("federal.savers_credit", {"max_contribution": 2000, "rates": [0.5, 0.2, 0.1], "agi_limits": {
+            "mfj": [48500, 52500, 80500], "hoh": [36375, 39375, 60375], "other": [24250, 26250, 40250]}}, "https://www.irs.gov/pub/irs-pdf/f8880.pdf"),
         ("federal.salt_cap", {"amount": 40400, "mfs_amount": 20200}, "https://www.law.cornell.edu/uscode/text/26/164"),
         ("state.type", "graduated_income", FTB_RATES),
         ("state.brackets.x", filing._brackets((11456, 27157, 42861, 59498, 75197, 384109, 460927, 768213), CA_RATES), FTB_RATES),

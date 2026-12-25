@@ -57,7 +57,7 @@ from agents.lib.tax_computations import (  # noqa: E402
     net_capital_gains,
     rerun_schedule_a,
 )
-from agents.lib.tax_computations._shared import qbi_status_key  # noqa: E402
+from agents.lib.tax_computations._shared import _normalize_filing_status, qbi_status_key  # noqa: E402
 from agents.lib.tax_computations.federal import government_benefits, misc_income, salt  # noqa: E402
 from agents.lib.tax_computations.federal.business_deductions import EMPLOYER_SHARE, owner_plan_room  # noqa: E402
 from agents.lib.tax_computations.federal.gambling_income import WORKSHEET_NOTE  # noqa: E402
@@ -71,6 +71,7 @@ from agents.lib.tie_out import (  # noqa: E402
     government_workpaper_is_scaffold,
     schedule1_other_is_scaffold,
 )
+from agents.lib.tax_law_fetcher import SAVERS_CREDIT_LAST_YEAR, check_savers_credit  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
     WorkspaceError,
     add_workspace_argument,
@@ -195,6 +196,7 @@ class ScenarioReport:
     # And, beside a business, if the wage change moves the owner's box 3 too.
     se_tax_if_pay_moves: float = 0.0
     projected: "dict | None" = None  # a saved projection, not a return, is the start
+    savers_note: str = ""  # the credit for savers at the income before and after the change
 
 
 def parse_deltas(tokens: "list[str]") -> dict:
@@ -1401,6 +1403,7 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
         scenario_effective_rate=_eff_rate(anchored, scen_out["agi"]),
     )
 
+    _, [agi_before, agi_after] = _return_frame(result, return_agi, priced)
     applied = list(base["applied_deltas"]) + [
         {"key": k, "amount": v} for k, v in deltas.items()
     ]
@@ -1439,6 +1442,7 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
         niit_if_investment_income=niit_if_investment,
         se_tax_if_pay_moves=_se_tax_if_pay_moves(resolved_inputs, rate_kwargs["ss_wage_base"]),
         projected=projected_start(result),
+        savers_note=_savers_note(tax_law, filing_status, year, agi_before, agi_after, bool(foreign)),
     )
 
 
@@ -1456,6 +1460,7 @@ def _report_to_dict(r: ScenarioReport) -> dict:
         "niit_modeled": r.niit_modeled,
         "niit_if_investment_income": r.niit_if_investment_income,
         "se_tax_if_pay_moves": r.se_tax_if_pay_moves,
+        "savers_note": r.savers_note,
     }
 
 
@@ -2109,6 +2114,43 @@ def render_year_end(report: dict) -> str:
     return "\n".join(lines)
 
 
+SAVERS_ABROAD = " Income from abroad that is left out of the return counts for these steps: add it first."
+
+
+def savers_credit_steps(tax_law: dict, filing_status: "str | None", year: int, before: float, after: float) -> "tuple[float, float, float]":
+    """The most the credit for savers (IRC 25B) can be at each income, and its rate after the change. Zeros without the figures of the year."""
+    status = _normalize_filing_status(filing_status)
+    block = _get(tax_law, "federal.savers_credit", default=None)
+    if not block or year > SAVERS_CREDIT_LAST_YEAR:
+        return 0.0, 0.0, 0.0
+    try:
+        check_savers_credit(block)
+    except ValueError as exc:
+        raise ScenarioError(f"The tax-law file cannot be used. {exc}. Fetch the block again with /tax-setup.") from None
+    limits = block["agi_limits"][{"MFJ": "mfj", "HOH": "hoh"}.get(status, "other")]
+
+    def rate(agi: float) -> float:  # the form is filled in whole dollars
+        return next((step for limit, step in zip(limits, block["rates"], strict=True) if math.floor(agi + .5) <= limit), 0.0)
+    most = block["max_contribution"] * (2 if status == "MFJ" else 1)
+    return round(rate(before) * most, 2), round(rate(after) * most, 2), rate(after)
+
+
+def _savers_note(tax_law: dict, filing_status: "str | None", year: int, before: float, after: float, foreign: bool) -> str:
+    """The planner does not know who may take the credit, so it never prices it. It names a step that the change crosses."""
+    old, new, rate = savers_credit_steps(tax_law, filing_status, year, before, after)
+    who = (f"It is for the person's own money put into a 401(k) or an IRA, not for a SEP-IRA or what an employer or a business pays in, less what was taken out of such accounts since January 1, {year - 2} (a rollover does "
+           "not count), and it is never more than the income tax. A full-time student, a dependent or a person under 18 cannot take it."
+           + (SAVERS_ABROAD if foreign else ""))
+    if old != new:
+        return (f"- **This change crosses a step of the credit for savers (Form 8880).** The credit can be up to {_money(old)} before the change "
+                f"and up to {_money(new)} after it. That is not in the figures. {who}")
+    if rate and before != after:
+        each = _money(tax_law["federal"]["savers_credit"]["max_contribution"])
+        return (f"- **The credit for savers (Form 8880) is not in the figures.** At this income it is {rate:.0%} of what each person saves, "
+                f"counting up to {each} each: at most {_money(new)} for the return. {who}")
+    return ""
+
+
 def _open_points(r: ScenarioReport) -> "list[str]":
     """The caveats that this start and this change raise, and no standing ones."""
     lines = [] if r.niit_modeled else [f"- **The 3.8% NIIT is NOT modeled**: {r.niit_gap}. Above the limit the tax reads low."]
@@ -2128,6 +2170,7 @@ def _open_points(r: ScenarioReport) -> "list[str]":
         lines += ["- **The wage cut is priced as a 401(k) deferral.** If the pay itself falls, the business "
                   f"owner's self-employment tax rises by up to {_money(r.se_tax_if_pay_moves)}, which the "
                   "table leaves out."]
+    lines += [r.savers_note] if r.savers_note else []
     lines += child_refund_caveat(r.tax_year, r.base_outcome.ctc_refund, r.scenario_outcome.ctc_refund)
     if any(d["key"] == "cash_gift" for d in r.applied_deltas):
         lines += [GIFT_NOTE]

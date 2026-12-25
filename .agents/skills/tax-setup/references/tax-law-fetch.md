@@ -50,6 +50,15 @@ covered year; part-year deductions, tax and AMT use these annual inputs.
   `unmarried` for Single and head of household. It is one amount per box,
   "Aged or blind" in the IRS's inflation Revenue Procedure for the covered
   year, and it changes every year. /tax-project stops without it.
+- When the income of the year can be under the last limit of Form 8880, fetch
+  `federal.savers_credit` with `set`, as one block: `max_contribution` (line
+  6), `rates` (line 9 as fractions, highest first) and `agi_limits` with three
+  limits each for `mfj`, `hoh` and `other` (Single, MFS and QSS). The limits
+  are in the IRS notice of the covered year's retirement plan limits (Notice
+  2025-67 for 2026), which is out before the form. Until late in the year the
+  form on irs.gov can still be last year's: read the year in its title. The
+  planners then warn when a move crosses a step. Through 2026 only: from 2027
+  the saver's match replaces this credit for 401(k) and IRA money.
 - For current-year itemized gifts, fetch `federal.charitable_substantiation`.
   Get `acknowledgment_minimum` from the covered-year Schedule A instructions,
   and `form_8283_threshold` and `qualified_appraisal_threshold` from the
