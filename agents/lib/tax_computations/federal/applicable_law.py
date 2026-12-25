@@ -14,6 +14,17 @@ def _positive(value) -> bool:
     return cache._is_number(value) and value > 0
 
 
+def schedule_3a_issue(result: dict, year, flags) -> list[str]:
+    """Name the 2026 schedule that lowers a refundable credit and that nothing here computes."""
+    form = result.get("form_1040") or {}
+    if type(year) is not int or year < 2026 or not (any(_positive(form.get(line)) for line in (
+            "line_27_eic", "line_28_refundable_actc", "line_29_refundable_aotc"))
+            or isinstance(flags, dict) and flags.get("has_adoption_expenses") is True):
+        return []
+    return ["Schedule 3-A lowers the refundable credits of Form 1040 lines 27a, 28, 29 and 30 from 2026, and this "
+            "toolkit does not compute it: the refund here can be too high. File with tax software."]
+
+
 def _state_figures(result: dict, profile: dict, law: dict, year: int, status: str) -> tuple[set[str], list[str]]:
     active = {entry.code for entry in STATE_SECTIONS if _section_computed(result, entry.section, entry.evidence_fields)
               or entry.informational_key and _section_present(result, entry.section)}
@@ -317,13 +328,7 @@ def filing_issues(result: dict, profile: dict, law: dict, *, now: datetime | Non
     if has_multiple_ss_wage_forms(ledger or []):
         fields.update({"federal.social_security.wage_base", "federal.social_security.employee_rate"})
 
-    form = result.get("form_1040") or {}
-    flags = profile.get("flags")
-    if year >= 2026 and (any(_positive(form.get(line)) for line in (
-            "line_27_eic", "line_28_refundable_actc", "line_29_refundable_aotc"))
-            or isinstance(flags, dict) and flags.get("has_adoption_expenses") is True):
-        issues.append("Schedule 3-A lowers the refundable credits of Form 1040 lines 27a, 28, 29 and 30 from 2026, and this "
-                      "toolkit does not compute it: the refund here can be too high. File with tax software.")
+    issues += schedule_3a_issue(result, year, profile.get("flags"))
 
     ceiling = cache._get_path(law, "federal.tax_table.max_taxable_income")
     floor = cache._get_path(law, "federal.tax_table.worksheet_min_income")

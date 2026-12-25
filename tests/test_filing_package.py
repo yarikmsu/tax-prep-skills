@@ -829,6 +829,9 @@ def test_a_2026_refundable_credit_stops_the_final_package(year, form, flags, sto
     result = _result(meta={"tax_year": year, "filing_status": "MFJ"}, form_1040=form)
     issues = filing_issues(result, {"tax_year": year, "flags": flags}, {"tax_year": year})
     assert any("Schedule 3-A" in issue for issue in issues) is stopped
+    # /tax-compute reads the tie-out, and quotes the refund before any package exists.
+    report = tie_out.evaluate([], result, [], profile_flags=flags)
+    assert any("Schedule 3-A" in note for note in report.advisories) is stopped
 
 
 def test_pdf_transfer_mapping_has_one_row_per_assembly_entry(tmp_path, monkeypatch):

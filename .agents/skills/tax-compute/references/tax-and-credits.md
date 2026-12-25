@@ -197,7 +197,7 @@ aggregate `total_1291_addon` (Σ funds' deferred tax at each prior PFIC year's t
 rate + the §6621 interest charge) is an ADDITIONAL TAX added AFTER nonrefundable
 credits: per the IRS Instructions for Form 8621 (Rev. Dec 2025, Part V line 16), the
 deferred tax is entered to the LEFT of Form 1040 line 24 and the interest on Schedule
-2 line 17p (→ Schedule 2 Part II → Form 1040 line 23 → line 24). **Do NOT add it to
+2 line 17p, or 19a on the 2026 form (→ Schedule 2 Part II → Form 1040 line 23 → line 24). **Do NOT add it to
 line 16** — line 16 feeds the pre-credit base (line 22 = line 16 + line 17 − credits),
 so a §1291 charge on line 16 would be reduced by the CTC and other nonrefundable
 credits and UNDERSTATE the tax. Set **`form_1040.line_24_total_tax` =

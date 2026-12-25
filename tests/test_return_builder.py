@@ -2795,7 +2795,7 @@ def test_form_8959_lines_2_and_3_include_the_schedule_se_wages(tmp_path, field, 
 def test_form_8959_line_17_includes_the_rrta_tax_on_listed_compensation(tmp_path):
     result, settle = _medicare_inputs(tmp_path, net=10000, ss_wages=300000,
                                       rrta_compensation=300000)
-    with pytest.raises(ValueError, match="line 17"):
+    with pytest.raises(ValueError, match="line_17_rrta"):
         settle()
     # .009 x ($300,000 - the $250,000 joint threshold)
     result["form_8959_additional_medicare"] = {"line_17_rrta_additional_tax": 450}

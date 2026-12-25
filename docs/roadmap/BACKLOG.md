@@ -280,9 +280,10 @@ Trigger and range behavior is documented in
   schedules (read 2026-12-25). Lines moved on Form 1040 and Form 8959, and both PDFs
   print the 2026 numbers from one table, `pdf_render._LINES_2026`; the recorded field
   names stay as they are. Schedules 1, SE and D and Forms 6251, 8606, 8889 and 8960
-  kept the lines used here. What remains: a new Schedule 3-A gives line 32b, which
+  kept the lines used here, and so did Schedule 2 with its totals on lines 3 and 21;
+  the interest of Form 8621 moved there from 17p to 19a. What remains: a new Schedule 3-A gives line 32b, which
   lowers the refundable credits of lines 27a to 30. A 2026 return with one of them
-  stays a draft, because its refund can be too high. When the IRS publishes the
+  stays a draft, and the tie-out says why: its refund can be too high. When the IRS publishes the
   schedule, work it or stop only the returns it changes. Then compare Schedule 3-A, Schedule A, Form 8949 and
   Form 8995 with the 2025 lines. Some messages still name 2025 lines (13b, and the
   senior line of Schedule 1-A), and `prior_return.py` reads a 2026 return in 2027.

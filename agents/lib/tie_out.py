@@ -4727,7 +4727,7 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
                 "add-on == form_1040.line_24_total_tax, and line_24_with_addon == "
                 "form_1040.line_24_total_tax. The §1291 deferred tax + interest is an "
                 "additional tax added AFTER nonrefundable credits (to the left of "
-                "line 24 / Schedule 2 line 17p); on line 16 it would be reduced by the "
+                "line 24 / Schedule 2 line 17p, or 19a from 2026); on line 16 it would be reduced by the "
                 "CTC and understate the filed tax.")
 
     # Current-year ORDINARY income reconciliation: TWO ordinary components are
@@ -4800,6 +4800,9 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
                 "income). PFIC ordinary income bolted onto line 15 but missing from "
                 "lines 9/11 leaves taxable Social Security, NIIT/MAGI, and "
                 "AGI-limited deductions/credits computed on a pre-PFIC AGI.")
+
+    from agents.lib.tax_computations.federal.applicable_law import schedule_3a_issue
+    advisories += schedule_3a_issue(result, (result.get("meta") or {}).get("tax_year"), profile_flags)
 
     ny_city_and_yonkers = _ny_city_and_yonkers_findings(
         result, profile_flags, tolerance)
