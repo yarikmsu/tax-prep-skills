@@ -3,12 +3,14 @@ import pytest
 
 from agents.lib import scenario
 from agents.lib.projection import ProjectionError
+from tests.test_ca_one_calculator import FAMILY
 from tests.test_projected_california import _law, _report
 from tests.test_year_end_business import COST, SEP, _page, _price, _start
 from tests.test_year_end_solo_401k import SOLO
 
 LAW = _law()
 LAW["federal"]["retirement_401k"] |= {"catch_up_50_plus": 8000, "catch_up_60_63": 11250}
+OLDER = FAMILY | {"flags": FAMILY["flags"] | {"age_60_63_primary": True}}
 MORE = {**SOLO, "deferral_choice": "by_december_31", "by": "2026-12-31"}
 
 
@@ -17,10 +19,12 @@ def _paid(deferral=0, catch_up=0, employer=0):
 
 
 def _from(paid, profit=40000, **more):
+    more = {"profile": OLDER} | more
     return _start(profit, law=LAW, solo_401k_paid=paid, **more)
 
 
 def _project(paid, profit=40000, law=LAW, **more):
+    more = {"profile": OLDER} | more
     return _report(law, self_employment_net=profit, business_owner_ss_wages=0, solo_401k_paid=paid, **more)
 
 
@@ -150,6 +154,75 @@ def test_new_money_never_pushes_out_an_extra_already_paid():
     assert _price({"solo_deferral": -4293}, start, law=LAW).diff.delta_agi == -4293
     with pytest.raises(scenario.ScenarioError, match=r"at most \$4,293 more "):
         _price({"solo_deferral": -4294}, start, law=LAW)
+
+
+@pytest.mark.parametrize("flags, filing_status, most", [
+    ({}, "MFJ", 0), ({"age_50_plus_primary": True}, "MFJ", 8000), ({"age_50_plus_spouse": True}, "MFJ", 8000),
+    ({"age_60_63_spouse": True}, "MFJ", 11250), ({"age_50_plus_primary": True, "age_60_63_primary": True}, "MFJ", 11250),
+    ({"age_60_63_spouse": True}, "Single", 0),
+])
+def test_the_extra_follows_the_ages_on_the_profile(flags, filing_status, most):
+    profile = FAMILY | {"filing_status": filing_status, "flags": FAMILY["flags"] | flags}
+    owner = {"business_owner_ss_wages": None} if filing_status == "Single" else {}
+
+    def project(extra):
+        return _report(LAW, profile=profile, self_employment_net=100000, solo_401k_paid=_paid(24500, extra),
+                       **{"business_owner_ss_wages": 0} | owner)
+    if most:
+        assert project(most).federal.adjustments > 24500 + most
+    with pytest.raises(ProjectionError, match="solo_401k_paid.*" + (f"{most:,}" if most else "age_50_plus_primary")):
+        project(most + 1)
+
+
+def test_the_higher_extra_names_the_limit_that_is_not_fetched():
+    law = _law()
+    law["federal"]["retirement_401k"] = LAW["federal"]["retirement_401k"] | {"catch_up_60_63": None}
+    assert _project(_paid(24500, 8000), 100000, law=law).federal.adjustments > 32500
+    with pytest.raises(ProjectionError, match="catch_up_60_63.*fetch"):
+        _project(_paid(24500, 8001), 100000, law=law)
+
+
+def test_an_extra_is_a_normal_deferral_until_the_normal_limit_is_full():
+    """9,293.52 less 7,400 leaves 1,893.52, and the business can pay half of it (step 12). 946 there, and not 20% of all, 1,858."""
+    assert _project(_paid(0, 7400, 946), 10000).federal.adjustments > 8346
+    with pytest.raises(ProjectionError, match="solo_401k_paid.*normal limit"):
+        _project(_paid(0, 7400, 1858), 10000)
+    start = _from(_paid(0, 7400), 10000)
+    assert _price({"solo_employer": -946}, start, law=LAW).diff.delta_agi == -946
+    with pytest.raises(scenario.ScenarioError, match=r"at most \$946 more "):
+        _price({"solo_employer": -947}, start, law=LAW)
+    # After a cost of 5,000 the business may pay 80 at most: 4,646.76 less 4,485 is 161.76.
+    for paid, fits in ((_paid(0, 4485, 80), True), (_paid(0, 4485, 160), False)):
+        row = _page(COST, start=_from(paid, 10000), law=LAW)["moves"][0]
+        assert (row["total"] is not None) is fits
+
+
+def test_the_page_refuses_an_extra_paid_too_early():
+    """20,000 and an extra of 3,000: the first 3,000 over 20,000 is still under the normal limit."""
+    move = {**MORE, "owner_age": 61, "changes": {"solo_deferral": -4500}}
+    with pytest.raises(scenario.ScenarioError, match="solo_401k_paid.*normal limit"):
+        _page(move, start=_from(_paid(20000, 3000), 100000), law=LAW)
+    with pytest.raises(scenario.ScenarioError, match="solo_401k_paid.*normal limit"):
+        _page({**move, "changes": {"solo_catch_up": -1000}}, start=_from(_paid(20000, 3000), 100000), law=LAW)
+    move["changes"], move["deferrals_elsewhere"] = {"solo_catch_up": -1000}, 4500
+    assert _page(move, start=_from(_paid(20000, 3000), 100000), law=LAW)["moves"][0]["ready"]
+
+
+def test_a_plan_that_holds_money_is_not_opened_next_year():
+    """Its deferral must be chosen in the year, so April 15 without a choice would lose the deduction."""
+    move = {**SOLO, "changes": {"solo_deferral": -1000}}
+    assert _page(move, start=_from(0), law=LAW)["moves"][0]["ready"]
+    for paid in (_paid(1000), _paid(employer=1000)):
+        with pytest.raises(scenario.ScenarioError, match="plan_opens_next_year"):
+            _page(move, start=_from(paid), law=LAW)
+        assert _page({**move, "deferral_choice": "made"}, start=_from(paid), law=LAW)["moves"][0]["ready"]
+
+
+def test_a_pay_cut_beside_a_deferral_already_paid_is_named():
+    cut = {"name": "More 401(k) at work", "changes": {"wages": -10000}, "by": "2026-12-31", "cash": 0, "later": "Taxed later."}
+    told = ["use the same limit" in str(_page(cut, start=_from(paid), law=LAW)["notes"])
+            for paid in (_paid(24500), _paid(0, 1000), _paid(employer=1000), 0)]
+    assert told == [True, True, False, False]
 
 
 def test_the_page_asks_if_the_projection_holds_all_of_it():

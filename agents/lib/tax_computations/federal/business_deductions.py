@@ -10,6 +10,11 @@ W2_DEFERRAL = "w2_elective_deferrals"
 EMPLOYER_SHARE = 0.25 / 1.25
 
 
+def normal_deferral(deferral: float, extra: float, elective: float) -> float:
+    """The part of an owner's deferrals that counts as normal. Money called extra is normal until the yearly limit is full."""
+    return max(deferral, min(elective, deferral + extra))
+
+
 def owner_plan_room(earned: float, deferral: float, employer: float) -> "dict[str, float]":
     """What the profit alone allows for each part of a one-owner plan (Pub. 560, steps 7, 12 and 16 to 18).
 

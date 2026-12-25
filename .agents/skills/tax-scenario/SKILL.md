@@ -181,7 +181,7 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    and enter `deferral_choice`: `made` when the owner chose it in writing this year and still has to pay it by the filing
    deadline; `by_december_31` for a plan that is open, or opens before the year ends: the choice must be made by then;
    `plan_opens_next_year` for a new plan opened after December 31, whose deferral is chosen and paid by the filing deadline,
-   with no extension (Pub. 560). Tell the owner to ask a provider early. The part of the business can wait for the extended
+   with no extension (Pub. 560), never for a plan that already holds money for this year. Tell the owner to ask a provider early. The part of the business can wait for the extended
    deadline, as a move of its own, if the owner files an extension.
    Add `"solo_confirmed": true` only when one person owns the business, nobody is employed, nothing is paid into another
    plan of the business, what is already paid into this plan for this year is in the projection's `solo_401k_paid`, never in this move
