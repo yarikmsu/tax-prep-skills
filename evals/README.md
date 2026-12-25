@@ -44,7 +44,7 @@ step and no broken rule. A call that failed is an ERROR, never a verdict on a sk
 as a check of the advice, but it says nothing about an edit of the skills.
 
 Each agent gets its own copy of the committed files without `evals/` and `tests/`,
-and can only read. The grader is a separate call with no tools. Both run on your own
+and can only read, inside that copy. The grader is a separate call with no tools. Both run on your own
 agent account, like every run here, and never in CI. Read a failed answer before you
 act on it (`--out answers.json`): the grader is a model too.
 

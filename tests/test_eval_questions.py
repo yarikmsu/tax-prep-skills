@@ -86,13 +86,15 @@ def test_the_agent_only_reads_and_the_grader_has_no_tools(monkeypatch):
     tools = [command[command.index("--tools") + 1] for command, _ in calls]
     assert tools == ["Read,Glob,Grep", ""]
     assert [command[-1] for command, _ in calls] == ["small", "large"]
+    # A read outside the copy asks for permission, and this mode refuses instead of asking.
+    assert {command[command.index("--permission-mode") + 1] for command, _ in calls} == {"dontAsk"}
     assert all("TAX_WORKSPACE" not in kwargs["env"] for _, kwargs in calls)
     question, grading = (command[2] for command, _ in calls)
     assert "Q?" in question and "step a" not in question and "rule" not in question
     assert "my answer" in grading and "1. step a\n2. step b" in grading
 
 
-@pytest.mark.parametrize("answer", [(1, "{}"), (0, "not json"), (0, json.dumps({"is_error": True, "result": "limit"}))])
+@pytest.mark.parametrize("answer", [(1, "{}"), (0, "{}"), (0, "not json"), (0, json.dumps({"is_error": True, "result": "limit"}))])
 def test_a_failed_call_is_an_error_and_not_a_failed_skill(monkeypatch, capsys, answer):
     _fake_agent(monkeypatch, lambda command: answer)
     monkeypatch.setattr(ask, "load", lambda: [CASE])
@@ -125,3 +127,17 @@ def test_a_repeated_question_shows_how_often_it_passed(monkeypatch, capsys):
     assert ask.main(["--repeat", "3", "--jobs", "1"]) == 1
     out = capsys.readouterr().out
     assert "2 of 3  one" in out and "2 of 3 passed" in out
+
+
+def test_an_answer_that_could_not_be_graded_is_kept_with_its_cost(monkeypatch):
+    replies = iter([{"result": "an answer", "total_cost_usd": .3}, {"result": "not a grade", "total_cost_usd": .1}])
+    _fake_agent(monkeypatch, lambda command: (0, json.dumps(next(replies))))
+    row = ask.ask(CASE, "HEAD", None, None)
+    assert (row["passed"], row["answer"], row["cost"]) == (None, "an answer", .4)
+
+
+def test_a_place_that_cannot_take_the_answers_is_refused_before_any_call(monkeypatch, tmp_path, capsys):
+    calls = _fake_agent(monkeypatch, lambda command: (0, "{}"))
+    monkeypatch.setattr(ask, "load", lambda: [CASE])
+    assert ask.main(["--out", str(tmp_path / "missing" / "answers.json")]) == 2
+    assert calls == [] and "cannot write" in capsys.readouterr().err

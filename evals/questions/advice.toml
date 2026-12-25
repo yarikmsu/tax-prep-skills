@@ -3,9 +3,9 @@
 [[case]]
 id = "wash_sale_reinvested_dividend"
 skill = "tax-harvest"
-question = "Today is December 20, 2026. I want to sell all 200 shares of my index fund at a loss of about $4,000. The fund reinvests dividends on its own, and it bought 3 shares on December 5. Can I still take the loss?"
+question = "Today is December 20, 2026. I want to sell my 200 old shares of an index fund at a loss of about $4,000. The fund reinvests dividends on its own: it bought 3 more shares on December 5, and I will keep those 3. Can I still take the loss?"
 expected = [
-  "Says that the December 5 purchase is inside the 30 days before the sale, so the loss on 3 shares is a wash sale.",
+  "Says that the December 5 purchase is inside the 30 days before the sale, so the loss on 3 of the shares is a wash sale.",
   "Says that most of the loss (the other shares) can still count.",
   "Says to buy no more of the fund for 30 days after the sale, and to turn off the automatic reinvestment or watch it.",
 ]

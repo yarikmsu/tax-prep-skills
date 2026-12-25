@@ -9,9 +9,9 @@ and after an edit of that skill:
     sh agents/lib/run.sh -m evals.ask --case wash_sale_in_ira
 
 An edit is worth making when the first run fails and the second passes. Each
-agent works in its own copy of the repository, without `evals/` and `tests/`, so
-it cannot read the expected answer, and it can only read files. A second call,
-with no tools at all, grades the answer.
+agent works in its own copy of the repository, without `evals/` and `tests/`, and
+can only read files, inside that copy: a read elsewhere needs a permission that
+nobody is there to give. A second call, with no tools at all, grades the answer.
 """
 from __future__ import annotations
 
@@ -114,7 +114,7 @@ def copy_of(rev: str, folder: Path) -> None:
 def call(prompt: str, folder: Path, tools: str, model: str | None) -> tuple[str, float]:
     """One agent call: its final text and its cost in dollars."""
     command = ["claude", "-p", prompt, "--output-format", "json", "--no-session-persistence",
-               "--setting-sources", "project", "--strict-mcp-config", "--tools", tools]
+               "--setting-sources", "project", "--strict-mcp-config", "--permission-mode", "dontAsk", "--tools", tools]
     if model:
         command += ["--model", model]
     env = {key: value for key, value in os.environ.items() if key not in DROPPED}
@@ -124,7 +124,7 @@ def call(prompt: str, folder: Path, tools: str, model: str | None) -> tuple[str,
         reply = json.loads(done.stdout)
     except (OSError, subprocess.TimeoutExpired, ValueError) as e:
         raise AskError(f"the agent gave no reply ({type(e).__name__})") from None
-    if done.returncode or reply.get("is_error"):
+    if done.returncode or reply.get("is_error") or not isinstance(reply.get("result"), str):
         raise AskError(f"the agent failed: {str(reply.get('result'))[:200]}")
     return reply["result"], float(reply.get("total_cost_usd") or 0)
 
@@ -151,6 +151,7 @@ def verdict(case: dict, reply: str) -> dict:
 
 def ask(case: dict, rev: str, model: str | None, grader: str | None, *, bare: bool = False) -> dict:
     """Ask one question, grade the answer, and keep both. `bare` asks it without the toolkit."""
+    answer, cost = "", 0.0
     with tempfile.TemporaryDirectory(prefix="tax-ask-") as folder:
         try:
             copy, empty = Path(folder) / "copy", Path(folder) / "empty"
@@ -163,9 +164,10 @@ def ask(case: dict, rev: str, model: str | None, grader: str | None, *, bare: bo
                 answer, cost = call(ASK.format(question=case["question"]), copy, "Read,Glob,Grep", model)
             reply, more = call(GRADE.format(question=case["question"], answer=answer, expected=_numbered(case["expected"]),
                                             must_not=_numbered(case["must_not"])), empty, "", grader)
-            return {**verdict(case, reply), "answer": answer, "cost": round(cost + more, 4)}
+            cost = round(cost + more, 4)
+            return {**verdict(case, reply), "answer": answer, "cost": cost}
         except AskError as e:
-            return {"id": case["id"], "passed": None, "error": str(e), "cost": 0.0}
+            return {"id": case["id"], "passed": None, "error": str(e), "answer": answer, "cost": cost}
 
 
 def render(rows: list[dict]) -> str:
@@ -214,6 +216,12 @@ def main(argv: list[str]) -> int:
     if args.list:
         print("\n".join(f"{case['skill']:18} {case['id']}" for case in cases))
         return 0
+    if args.out:
+        try:
+            args.out.touch()
+        except OSError as e:
+            print(f"cannot write {args.out}: {e.strerror}", file=sys.stderr)
+            return 2
     cases = [case for case in cases for _ in range(max(1, args.repeat))]
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
         rows = list(pool.map(lambda case: ask(case, args.rev, args.model, args.grader_model, bare=args.bare), cases))
