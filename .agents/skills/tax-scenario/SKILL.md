@@ -34,6 +34,9 @@ model that does not reproduce every credit/schedule of the filed return.
   and `fifteen_pct_limit` for the filing status) whenever the return has qualified
   dividends or a net long-term gain: the engine REFUSES to price that income at ordinary
   rates and names `/tax-setup` as the fix. A wages-only return runs without them.
+- For a lower income, `federal.savers_credit` in `tax_law_{year}.json` (`/tax-setup`, from the covered year's Form 8880). The credit for
+  savers falls in steps, so one more dollar of income can cost all of it. It is never priced: with the block, the report says what the credit
+  can be before and after the change. Without it, look at the limits in the form yourself before you call a move good.
 - `taxpayer_profile.json` (for CTC-eligible dependent count).
 
 ## Delta grammar

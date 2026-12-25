@@ -40,6 +40,12 @@ map goes stale in a way the schema cannot.
   blindness adds to the standard deduction (§63(f)). `unmarried` is for Single
   and HoH; MFJ, MFS and QSS read `married`. The projection, the check of
   Form 1040 line 12 and the filing-law gate require it when a filer has a box.
+- `federal.savers_credit.{max_contribution,rates,agi_limits.{mfj,hoh,other}}` —
+  opt-in, added by `cache_schema`. The three steps of Form 8880, line 9: the
+  highest income of each step, and its rate as a fraction. `other` is Single,
+  MFS and QSS: a surviving spouse does not read the column of a couple. The
+  limits are indexed. The block is written as a whole, and only through TY2026:
+  the saver's match replaces the credit after that. The planners read it to name a step that a move crosses.
 - `federal.charitable_substantiation.{acknowledgment_minimum,form_8283_threshold,qualified_appraisal_threshold}`
   — amounts from the covered year's Schedule A and Form 8283 instructions.
   Required for current-year itemized gifts. The acknowledgment threshold is

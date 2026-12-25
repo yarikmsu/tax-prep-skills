@@ -8723,6 +8723,7 @@ class TestEveryEngineEntryPointValidatesItsFilingStatus:
         "withholding.py::build_ny_true_up": "direct",
         "withholding.py::build_nc_true_up": "direct",
         "scenario.py::salt_cap_may_move": "direct",
+        "scenario.py::savers_credit_steps": "direct",
 
         "ptet.py::analyze": "delegates: _salt_cap",
         "return_builder.py::build": "delegates: _build_with_payment_workpaper",

@@ -65,6 +65,8 @@ from agents.lib.scenario import (  # noqa: E402
     salt_cap_may_move,
     salt_phasedown_caveat,
     save_scenario,
+    savers_credit_steps,
+    SAVERS_ABROAD,
 )
 from agents.lib.tax_computations import (  # noqa: E402
     _coerce_numeric,
@@ -115,7 +117,7 @@ class LadderRung:
 
 @dataclass(frozen=True)
 class ThresholdCrossing:
-    kind: 'Literal["ltcg_0_15", "ltcg_15_20", "niit", "irmaa"]'
+    kind: 'Literal["ltcg_0_15", "ltcg_15_20", "niit", "irmaa", "savers"]'
     label: str
     at_amount: float         # conversion amount at which it first trips
     magi: float
@@ -158,6 +160,7 @@ class LadderReport:
     held_adjustments: float | None = None  # line 10 beyond half the SE tax, held fixed
     qbi_wages_assumed: bool = False  # a rung over the QBI limit, and no wages on record
     projected: "dict | None" = None  # a saved projection, not a return, is the start
+    savers_abroad: bool = False  # the savers' credit steps are read without income from abroad
 
 
 _LIVES_ABROAD_UNANSWERED = "does not answer `lives_abroad`"
@@ -550,6 +553,16 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
                       "(cost shown is the fully-phased-in annual NIIT)",
                 at_amount=amt, magi=niit_magi, est_annual_cost=round(niit_rate * nii, 2)))
 
+        # The credit for savers is never priced: the plan does not know who may take it.
+        most_before, most_here, _ = savers_credit_steps(
+            tax_law, filing_status, year, return_agis[max(0, index - 1)] + niit_addbacks, niit_magi)
+        if most_here < most_before:
+            flags.append("Savers' credit step")
+            crossings.append(ThresholdCrossing(
+                kind="savers", label=f"The credit for savers (Form 8880) falls from up to {_money(most_before)} to up to {_money(most_here)}. "
+                                     "That is not in the cost, so add it if you can take this credit",
+                at_amount=amt, magi=niit_magi, est_annual_cost=None))
+
         # IRMAA tiers — each new tier crossed by the conversion. est_annual_cost is the
         # INCREMENT over the previously-crossed tier so the crossings list sums correctly.
         medicare_magi = magis[index]
@@ -624,7 +637,8 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
         niit_note=niit_note,
         held_adjustments=held_adjustments,
         qbi_wages_assumed=any(scen["qbi_limit"] == "assumed" for scen in scens),
-        projected=projected_start(result))
+        projected=projected_start(result),
+        savers_abroad=bool(medicare.abroad and niit_magi_addbacks is None and (tax_law.get("federal") or {}).get("savers_credit")))
 
 
 def _report_to_dict(r: LadderReport) -> dict:
@@ -650,6 +664,7 @@ def _report_to_dict(r: LadderReport) -> dict:
         "schedule_a_repriced": r.schedule_a_repriced,
         "schedule_a_held": r.schedule_a_held,
         "state_effect": r.state_effect,
+        "savers_abroad": r.savers_abroad,
     }
 
 
@@ -792,7 +807,10 @@ def render_markdown(r: LadderReport) -> str:
               "regular-worksheet inputs. Gross benefits, tax-exempt interest, exclusion "
               "add-backs and non-SE adjustments stay fixed. Lump-sum and combined IRA "
               "worksheets require separate review."]
-    lines += ["- The earned income credit is not counted, so a change of income that changes it costs or saves more than shown."]
+    lines += ["- The earned income credit and the credit for savers (Form 8880) are not counted, so a change of income that changes them "
+              "costs or saves more than shown."]
+    if r.savers_abroad:
+        lines += [f"- **The steps of the credit for savers can be at other amounts than shown.**{SAVERS_ABROAD}"]
     lines += child_refund_caveat(r.tax_year, *r.ctc_refunds)
     lines += schedule_a_caveat(r.schedule_a_repriced, r.schedule_a_held)
     lines += salt_phasedown_caveat(
