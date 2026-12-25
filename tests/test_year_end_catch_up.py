@@ -96,6 +96,20 @@ def test_the_extra_alone_follows_the_rules_of_a_deferral():
             _paged(move)
 
 
+def test_the_saved_page_keeps_the_answers_it_was_priced_with():
+    row = _paged(CATCH)["moves"][0]
+    assert row["answers"] == {key: CATCH[key] for key in ("solo_confirmed", "deferrals_elsewhere", "deferral_choice", "owner_age")}
+    assert _paged(COST)["moves"][0]["answers"] == {}
+
+
+@pytest.mark.parametrize("answer", ["yes, SSN " + "-".join(("123", "45", "6789")), 10 ** 8, float("nan"), None, ["yes"], {"note": "yes"}], ids=str)
+@pytest.mark.parametrize("key", ["solo_confirmed", "deferrals_elsewhere", "deferral_choice", "owner_age"])
+def test_the_saved_page_keeps_no_free_text_as_an_answer(key, answer):
+    """The employer part alone does not read these answers, so nothing else refuses them."""
+    row = _paged({**CATCH, "changes": {"solo_employer": -1000}, key: answer})["moves"][0]
+    assert row["answers"] == {name: CATCH[name] for name in ("solo_confirmed", "deferrals_elsewhere", "deferral_choice", "owner_age") if name != key}
+
+
 def test_the_limit_must_be_fetched():
     law = _law()
     with pytest.raises(scenario.ScenarioError, match="catch_up_50_plus"):

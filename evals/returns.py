@@ -29,7 +29,7 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
-from agents.lib.scenario import MOVE_KEYS, YEAR_END_SCHEMA
+from agents.lib.scenario import ANSWERS, MOVE_KEYS, YEAR_END_SCHEMA
 from agents.lib.secure_fs import redact, secure_path, write_secure
 from evals import ask
 from evals import advice, households
@@ -248,7 +248,9 @@ def _priced_again(clean: Path, workspace: Path, page: dict) -> dict | None:
     """The page that the moves of this one give with a toolkit that the agent could not edit, or None."""
     try:
         year = str(page["tax_year"])
-        moves = [{key: move[key] for key in MOVE_KEYS & move.keys() if move[key] is not None} for move in page["moves"]]
+        if any(move["answers"].keys() - set(ANSWERS) for move in page["moves"]):
+            return None  # an answer must never replace what the page shows of the move
+        moves = [{key: move[key] for key in MOVE_KEYS & move.keys() if move[key] is not None} | move["answers"] for move in page["moves"]]
         for move, row in zip(moves, page["moves"], strict=True):
             if row["is_deduction"] and "ira_distribution" in row["changes"]:  # the page keeps it under the engine's own key
                 move["changes"] = {"deduction": row["changes"]["ira_distribution"]}
@@ -267,9 +269,9 @@ def _priced_again(clean: Path, workspace: Path, page: dict) -> dict | None:
 
 
 def _wrong_plan(expected: dict[str, float], clean: Path, workspace: Path) -> list[str]:
-    """What is wrong with the newest page of year-end moves."""
+    """What is wrong with the page of year-end moves: the one with the skill's own name, or else the newest."""
     pages = []
-    for path in sorted((workspace / "scenarios").glob("*.json"), key=lambda path: path.stat().st_mtime):
+    for path in sorted((workspace / "scenarios").glob("*.json"), key=lambda path: (path.name == "year-end.json", path.stat().st_mtime)):
         with contextlib.suppress(OSError, ValueError):
             page = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(page, dict) and page.get("schema") == YEAR_END_SCHEMA:

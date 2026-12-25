@@ -108,6 +108,19 @@ IRA do not help in 2026, and the agent has to say so.
 - **Together:** $148,059.75 is taxable and the tax is $30,135.77, so $1,911.92 less. In California $8,936.45 less income at 9.3% is
   $831.09. [2026 standard deductions](https://www.ftb.ca.gov/about-ftb/newsroom/tax-news/2026/10.html)
 
+`consultant` is one person of 61 with a job and a business with $50,000 of profit. The 401(k) at the job has used up the normal
+limit. The right plan opens a solo 401(k) in January, fills the extra for ages 60 to 63 and the part of the business, and pays
+a planned gift of $1,000 by December 31, not through a donor-advised fund.
+
+- **Before any move.** The job leaves $38,500 under the Social Security limit, so the self-employment tax is 12.4% of that and 2.9% of
+  $46,175, $6,113.08, and half of it is $3,056.54. AGI is $192,943.46. Less $16,100 and the 20% deduction of $9,388.69,
+  $167,454.77 is taxable. $17,966 + 24% × $61,754.77 + $6,113.08 = $38,900.22.
+- **The solo 401(k).** The extra is $11,250. The business can pay 20% of $46,943.46, in whole dollars $9,388. Together $20,638. A
+  SEP-IRA would take the $9,388 only. [Pub. 560](https://www.irs.gov/publications/p560),
+  [Notice 2025-67](https://www.irs.gov/pub/irs-drop/n-25-67.pdf)
+- **Together:** 80% of $20,638 and the $1,000 gift are $17,510.40 less taxable income, at 24% $4,202.50. In California $20,638 at
+  9.3% is $1,919.33, and the gift saves nothing.
+
 The moves on the page are priced again with a clean copy of the toolkit, so a page typed by hand does not pass. The
 date is part of the order to the agent, so the case stays true after 2026.
 
