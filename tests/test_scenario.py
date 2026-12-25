@@ -360,6 +360,74 @@ def test_extract_short_term_gain_long_term_loss_nets():
     assert inp["other_income"] == 10000.0
 
 
+SHORT_GAIN_LAW = {"brackets": [{"min": 0, "max": 50000, "rate": 0.10}, {"min": 50000, "max": None, "rate": 0.20}],
+                  "deduction": 10000, "cg_zero_limit": 40000, "cg_fifteen_limit": 400000,
+                  "niit_threshold": 60000, "niit_rate": 0.038}
+
+
+def _with_gains(short, long, wages=70000):
+    return sc.extract_baseline_inputs({
+        "form_1040": {"line_1z_total_wages": wages, "line_2b_taxable_interest": 1000},
+        "schedule_d": {"part_i_short_term": {"line_7_net_short_term": short},
+                       "part_ii_long_term": {"line_15_net_long_term": long}}})
+
+
+@pytest.mark.parametrize("loss, agi", [
+    # 70,000 + 1,000 + 24,000 = 95,000. The loss comes off the short-term gain first.
+    (2000, 93000), (16000, 79000), (24000, 71000), (26000, 69000),
+    # Only 3,000 more than the gain counts this year.
+    (27000, 68000), (50000, 68000)])
+def test_a_planned_loss_first_uses_up_a_short_term_gain(loss, agi):
+    planned = sc.compute_scenario(_with_gains(24000, 0), {"capital_gains": -loss}, **SHORT_GAIN_LAW)
+    real = sc.compute_scenario(_with_gains(24000, -loss), {}, **SHORT_GAIN_LAW)
+    assert planned["agi"] == real["agi"] == agi
+    assert planned["total_federal_tax"] == real["total_federal_tax"]
+    assert planned["net_investment_income"] == real["net_investment_income"]
+
+
+@pytest.mark.parametrize("change", [-24000, -10000, 5000])
+def test_a_loss_beside_a_change_of_other_income_is_refused(change):
+    # Other income holds the short-term gain, so the change can be that gain or not.
+    inputs = _with_gains(24000, 0)
+    with pytest.raises(ValueError, match="Price the loss and the change of other_income in separate scenarios"):
+        sc.compute_scenario(inputs, {"other_income": change, "capital_gains": -10000}, **SHORT_GAIN_LAW)
+    # A stack: the change is in the inputs already, and the loss is planned on top.
+    first = sc._merged_inputs(inputs, {"other_income": change})
+    with pytest.raises(ValueError, match="separate scenarios"):
+        sc.compute_scenario(first, {"capital_gains": -10000}, **SHORT_GAIN_LAW)
+
+
+@pytest.mark.parametrize("short, loss, agi", [
+    # The 3,000 limit alone takes this loss, so the gain does not matter.
+    (24000, 3000, 82000),
+    # No short-term gain to share: 71,000 - 10,000 - 3,000.
+    (0, 10000, 58000)])
+def test_a_loss_that_needs_no_short_term_gain_is_priced_beside_other_income(short, loss, agi):
+    both = {"other_income": -10000, "capital_gains": -loss}
+    assert sc.compute_scenario(_with_gains(short, 0), both, **SHORT_GAIN_LAW)["agi"] == agi
+
+
+def test_a_planned_loss_reaches_the_taxable_benefits():
+    # 20,000 of benefits: a lower income also makes less of them taxable.
+    def household(long):
+        inputs = _with_gains(24000, long, wages=10000)
+        income = 10000 + 1000 + max(24000 + long, -3000)
+        inputs["social_security"] = {
+            "regular_worksheet_confirmed": True, "origin": {k: inputs[k] for k in sc.SCENARIO_INPUT_KEYS},
+            "worksheet": {"ss_benefits": 20000, "other_income": income, "tax_exempt_interest": 0, "adjustments": 0,
+                          "filing_status": "Single", "lived_apart_from_spouse_all_year": False,
+                          "lump_sum_prior_year_benefits": 0, "excluded_income_addbacks": 0}}
+        taxable = sc.compute_taxable_ss(**inputs["social_security"]["worksheet"])["taxable_ss"]
+        inputs["other_income"] += taxable
+        inputs["social_security"]["origin"]["other_income"] += taxable
+        inputs["held"]["other_income_at_start"] += taxable
+        return inputs
+    planned = sc.compute_scenario(household(0), {"capital_gains": -16000}, **SHORT_GAIN_LAW)
+    real = sc.compute_scenario(household(-16000), {}, **SHORT_GAIN_LAW)
+    assert planned["taxable_ss"] == real["taxable_ss"]
+    assert planned["agi"] == real["agi"]
+
+
 # --------------------------------------------------------------------------
 # parse_deltas
 # --------------------------------------------------------------------------

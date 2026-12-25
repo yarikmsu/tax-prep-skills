@@ -517,6 +517,7 @@ def extract_baseline_inputs(result: dict) -> dict:
     inputs["held"] = _held_from_return(result, inputs)
     # Ordinary income to the brackets, investment income to the 3.8% tax.
     inputs["held"]["short_term_gain"] = max(0.0, ordinary_short)
+    inputs["held"]["other_income_at_start"] = inputs["other_income"]
     return inputs
 
 
@@ -1476,8 +1477,10 @@ def render_markdown(r: ScenarioReport) -> str:
     lines += [f"- {note}" for note in r.state_effect.get("limitations", [])]
     lines += [
               "- `capital_gains` deltas are treated as net long-term (preferential) gains; "
-              "model a short-term gain with `other_income` instead. A net capital LOSS "
-              "offsets ordinary income only up to $3,000/yr (excess carryforward not modeled).",
+              "model a short-term gain with `other_income` instead. A loss first "
+              "comes off this year's gains (with a short-term gain, price it apart from a "
+              "change of `other_income`). The rest offsets ordinary income only up to "
+              "$3,000/yr (excess carryforward not modeled).",
               "- Taxable Social Security is recomputed from confirmed regular-worksheet inputs. "
               "Gross benefits, tax-exempt interest, exclusion add-backs and non-SE adjustments "
               "stay fixed; the SE-tax deduction moves with modeled earnings. Lump-sum and "
