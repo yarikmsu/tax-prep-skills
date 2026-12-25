@@ -163,9 +163,9 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    in `later` that next year's deduction is smaller by the same amount. Ask what the page asks, and add `"property_tax_confirmed": true`
    only when all of it is so. A bill that is not out yet does not count, whenever it is paid.
    A `cash_gift` never pays for itself, so offer it only to a user who wants to give, and say what it costs after the tax.
-   Only money counts, paid by December 31 to a public charity: no goods. Beside the standard deduction, a donor-advised fund and a supporting
-   organization do not count. A gift that the projection already holds (`charitable_cash_gifts`, `schedule_a_inputs`) is not entered again. Where it holds other
-   gifts, ask, and add `"gift_is_new": true` only when this one is not among them.
+   Only money is priced here, paid by December 31 straight to a public charity: no goods, no donor-advised fund, no supporting
+   organization. A gift that the projection already holds (`charitable_cash_gifts`, `schedule_a_inputs`, `state_itemized_deductions`) is not entered again. Where it holds other
+   gifts or a state itemized total, ask, and add `"gift_is_new": true` only when this one is not among them.
    A `deduction`, a `sep_ira` or a solo 401(k) is always a move of its own.
    A business cost must be ordinary, needed, and paid by December 31. A bill paid ahead (insurance, software, rent) counts
    this year only if what it buys lasts no more than 12 months and ends by December 31 of next year (Treas. Reg.

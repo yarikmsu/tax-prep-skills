@@ -159,7 +159,10 @@ A cash gift (`cash_gift`) and a property tax bill paid early (`property_tax`) ne
 `schedule_a_inputs`, `reprice_outcomes` adds them to Schedule A and weighs both sides of the election again; without
 them, only a gift beside the standard deduction (IRC 170(p)) is priced. `price_california` adds both to the projection's own
 California itemized total. It does not where that total is 0, and the page says so. California counts gifts up to half of
-the federal AGI, so above that its part stays open. A worked minimum tax of either return refuses instead of guessing.
+the federal AGI, so above that its part stays open. It also stays open where the cut at high income takes 80% of an addition,
+where nobody said if the cut is in the total, with a worked California minimum tax, and where a separate filer's choice to itemize
+would change. The baseline keeps `minimum_tax_room`, how far the regular tax can fall before the federal minimum tax starts,
+and a property tax payment stops there.
 A change of business profit is priced as the projection taxes it, with a note on equipment:
 California has no bonus depreciation. On the page of year-end moves a business cost must
 say in `state_follows` whether the state allows it in full this year. A plan from a

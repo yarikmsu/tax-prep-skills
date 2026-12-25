@@ -403,6 +403,9 @@ def projected_result(report: ProjectionReport, profile: dict, prior_tax_law: "di
         # The full year's plan, so /tax-retirement does not count the same money again.
         "projected_contributions": {"ira": proj.ira_deduction or 0.0,
                                     "hsa": round((proj.hsa_deduction or 0.0) + (proj.hsa_through_payroll or 0.0), 2)}}
+    if fed.amt_details is not None:
+        # How far the regular tax can fall before the minimum tax takes over.
+        result["minimum_tax_room"] = round(max(0.0, fed.tax_before_credits - fed.foreign_tax_credit - fed.amt_details["tmt"]), 2)
     if fed.schedule_a is not None:
         result["schedule_a"] = {**fed.schedule_a,
                                 "charitable_limits_confirmed": proj.schedule_a_charitable_limits_confirmed}
@@ -440,10 +443,30 @@ def _california_start(report: ProjectionReport, prior_tax_law: "dict | None") ->
                                            "exemption_phaseout", "itemized_phaseout") if key in last}} if last else None}
 
 
+def _require_a_whole_addition(result: dict, proj: ProjectedInputs, now: StateProjection, after: StateProjection, limit: "float | None",
+                              change: float) -> None:
+    """Refuse where a new itemized deduction does not lower California's income by its full amount, and nothing here can tell by how much."""
+    from agents.lib.projection import _california_cut, _full_status_key
+    if now.amt is not None:
+        raise ProjectionError("its alternative minimum tax was worked with other itemized deductions")
+    if _full_status_key(result["meta"]["filing_status"]) == "mfs" and now.itemized != after.itemized:
+        raise ProjectionError("the move changes the choice to itemize, and a married person who files separately must make the same choice "
+                              "as the spouse")
+    agi, total = result["form_1040"]["line_11_agi"] + max(0.0, change), proj.state_itemized_deductions or 0.0
+    cut = _california_cut(agi, math.inf, limit or 0.0)
+    if proj.state_itemized_cut_included is None and cut:
+        raise ProjectionError("nobody said if California's cut at high income is in the itemized total: answer "
+                              "`forecast_overrides.state_itemized_cut_included`")
+    # The cut takes at most 80%. There, the entered total is the 20% that is left, and only 20% of an addition counts.
+    if proj.state_itemized_cut_included and cut >= 4 * max(0.0, total - (proj.state_itemized_outside_cut or 0.0)):
+        raise ProjectionError("California's cut at high income takes 80% of an added deduction here: enter the itemized total before the cut, "
+                              "with `state_itemized_cut_included` false")
+
+
 def price_california(result: dict, profile: "dict | None", tax_law: dict, agi_changes: "list[float]",
                      itemized_changes: "list[float] | None" = None) -> "list[float]":
     """California's tax after each change of federal AGI, and of California's itemized total, from the projection's own calculation."""
-    from agents.lib.projection import _normalize_state_code, project_state_tax
+    from agents.lib.projection import _california_limit, _normalize_state_code, project_state_tax
     start = result["projected_state"]
     proj = ProjectedInputs(**start["inputs"])
     surtax = (tax_law.get("state") or {}).get("mental_health_surcharge") or {}
@@ -467,8 +490,9 @@ def price_california(result: dict, profile: "dict | None", tax_law: dict, agi_ch
     def moved(change: float, itemized: float) -> StateProjection:
         """The state tax after a change. California's minimum tax adds the cut back, so a larger cut moves the reviewed answers by as much."""
         state = priced(change, itemized)
-        if itemized and now.amt is not None:
-            raise ProjectionError("its alternative minimum tax was worked with other itemized deductions")
+        if itemized:
+            _require_a_whole_addition(result, proj, now, state, _california_limit(result["meta"]["filing_status"], tax_law.get("state") or {},
+                                                                                 start["last_year_law"] and start["last_year_law"]["state"] or {})[0], change)
         if now.amt is None or not (now.itemized and state.itemized) or state.itemized_cut == now.itemized_cut:
             return state
         reviewed = {**(proj.amt_projection or {}), "california_deduction_at_review": state.deduction}

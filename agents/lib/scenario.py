@@ -96,17 +96,18 @@ PLAN_KEYS = {"sep_ira"} | SOLO_KEYS  # the retirement plans of a business, Sched
 # NIIT with no net capital loss, and for a claimed foreign income exclusion.
 SCENARIO_INCOME_VERSION = 4
 
-GIFT_NOTE = ("- **A cash gift costs more than it saves.** It counts only when it is paid by December 31, in money, to a public charity. Beside "
-             "the standard deduction, a gift to a donor-advised fund or a supporting organization does not count. A gift of $250 or more needs "
-             "the charity's letter. A gift that is already in the projection (`charitable_cash_gifts`, `schedule_a_inputs`) must not be entered "
-             "again. A state where the filer itemizes can save more; that is priced only from a California projection that holds the state's itemized total.")
+GIFT_NOTE = ("- **A cash gift costs more than it saves.** It counts only when it is paid by December 31, in money, straight to a public "
+             "charity. A gift to a donor-advised fund or a supporting organization is not priced here: beside the standard deduction it does not count. A gift "
+             "of $250 or more needs the charity's letter. A gift that is already in the projection (`charitable_cash_gifts`, `schedule_a_inputs`, "
+             "`state_itemized_deductions`) must not be entered again. Beside the federal standard deduction only a yearly limit counts. A state where the "
+             "filer itemizes can save more; that is priced only from a California projection that holds the state's itemized total.")
 PROPERTY_TAX_NOTE = ("- **A property tax paid early moves a deduction, it does not add one.** It leaves next year's deduction, so it pays only if this "
                      "year's saving is larger. It counts only for a tax that the county has already billed, paid by December 31. The alternative "
-                     "minimum tax takes no deduction for it and is not worked again here, so near that tax the federal saving can be smaller.")
+                     "minimum tax takes no deduction for it. Where the projection has no worksheet for that tax (`amt_projection`), the federal saving can be smaller.")
 PROPERTY_TAX_QUESTION = ("confirm the property tax: the county has already billed it (the second half of this year's bill counts, next year's bill does "
                          "not); it is a tax on the value of the home, with no fixed charges or special assessments; the home is the user's own, not a "
                          "rental or an office; the user pays the county directly, not through the lender; and this payment is not yet in the "
-                         "projection's `real_estate_taxes`")
+                         "projection, in `real_estate_taxes` or in the state's total (`state_itemized_deductions`)")
 SCHEDULE_A_NEEDED = ("A property tax payment, or a gift of a filer who itemizes, changes Schedule A. Price it from a saved projection (/tax-project "
                      "step 8) that holds `schedule_a_inputs`, not only a total, and no investment interest.")
 
@@ -1173,11 +1174,21 @@ def _with_a_property_tax(result: dict, inputs: dict, deltas: dict) -> "tuple[dic
         raise ScenarioError("A property tax payment is a deduction, so `property_tax` is below zero.")
     if not _worked_schedule_a(result):
         raise ScenarioError(SCHEDULE_A_NEEDED)
-    if held["schedule_2_part_1"]:
-        raise ScenarioError("This filer owes the alternative minimum tax, which takes no deduction for property tax. An early payment can save "
-                            "nothing: project the year with it and without it (/tax-project).")
     return ({**inputs, "held": {**held, "planned_property_tax": paid, "needs_schedule_a": True}},
             {key: amount for key, amount in deltas.items() if key != "property_tax"})
+
+
+def _state_itemized_total(result: dict) -> float:
+    """What the projection holds as the state's own itemized total."""
+    return _known_amount(_get(result, "projected_state.inputs.state_itemized_deductions", default=None)) or 0.0
+
+
+def _require_room_under_the_minimum_tax(result: dict, before: dict, after: dict) -> None:
+    """The alternative minimum tax takes no deduction for property tax, so the regular tax can fall only to its level."""
+    room = _known_amount(result.get("minimum_tax_room"))
+    if room is not None and before["tax_before_credits"] - after["tax_before_credits"] > room + .005:
+        raise ScenarioError(f"The alternative minimum tax starts when the regular tax falls by {_money(room)}, and it takes no deduction for "
+                            "property tax. Pay less early, or project the year with the payment and a new `amt_projection` (/tax-project).")
 
 
 def _over_the_gift_limit(room: float, already: float) -> ScenarioError:
@@ -1208,13 +1219,13 @@ def _with_a_gift(result: dict, inputs: dict, deltas: dict, tax_law: dict, year: 
     except ValueError as error:
         raise ScenarioError(f"A cash gift needs the fetched yearly limit: {redact(error)}") from None
     room = max(0.0, allowed - already)
-    over = gift > room + .005
-    if over and not worked:
+    over, in_state = gift > room + .005, _state_itemized_total(result) > 0
+    if over and not worked and not in_state:
         raise _over_the_gift_limit(room, already)
     counted, held = min(gift, room), inputs["held"]
     return ({**inputs, "schedule_1a_deduction": round(inputs["schedule_1a_deduction"] + counted, 2),
-             "held": {**held, "planned_gift": gift, "planned_gift_beside_standard": counted,
-                      "needs_schedule_a": itemizes or over or held.get("needs_schedule_a", False)}},
+             "held": {**held, "planned_gift": gift, "planned_gift_beside_standard": counted, "gift_counts_in_state": in_state,
+                      "needs_schedule_a": itemizes or over and not in_state or held.get("needs_schedule_a", False)}},
             {key: amount for key, amount in deltas.items() if key != "cash_gift"})
 
 
@@ -1303,6 +1314,8 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
         [(base_inputs, {}), (moved_inputs, priced_deltas)], [base_out, scen_out])
     if moved_inputs["held"].get("needs_schedule_a") and not repriced:
         raise ScenarioError(SCHEDULE_A_NEEDED)
+    if "property_tax" in deltas:
+        _require_room_under_the_minimum_tax(result, base_out, scen_out)
     # Binding caps can be re-priced only with confirmed donation classes.
     refuse_where_the_charity_cap_moves(result, return_agi, priced, repriced=repriced)
 
@@ -1645,7 +1658,10 @@ def reprice_outcomes(result: dict, rate_kwargs: dict, keystone_agi: float,
         out = rerun_schedule_a(own, agi, top_bracket_income=base,
                               non_itemizer_charitable=given)
         d, c = deductions(out)
-        if not out["use_itemized"] and counted < gift:
+        if (gift or tax) and out["use_itemized"] != regime and _full_status_key(meta.get("filing_status"), "return") == "mfs":
+            raise ScenarioError("This move changes the choice between the standard deduction and itemizing, and a married person who files "
+                                "separately must make the same choice as the spouse. Work out both returns with it (/tax-project).")
+        if not out["use_itemized"] and counted < gift and not income["held"]["gift_counts_in_state"]:
             raise _over_the_gift_limit(counted, charity or 0.0)
         if regime is not None and out["use_itemized"] != regime and offset != 0:
             raise ValueError("an unclassified line-12 offset cannot cross the election")
@@ -1795,7 +1811,7 @@ def _require_one_deferral_limit(name: str, changes: dict, move: dict, tax_law: d
 
 
 def _read_move(move, year: int, today: datetime.date, from_projection: bool, tax_law: dict, given: float, solo: "dict[str, float]",
-               at_jobs: float) -> dict:
+               at_jobs: float, state_total: float) -> dict:
     """One move of a year-end report, checked. What is not known stays not known."""
     if not isinstance(move, dict) or not isinstance(move.get("name"), str) or not move["name"].strip():
         raise ScenarioError("Each move needs a name, in words.")
@@ -1858,9 +1874,10 @@ def _read_move(move, year: int, today: datetime.date, from_projection: bool, tax
         raise ScenarioError(f"{name}: `property_tax_confirmed` belongs to a `property_tax` move only.")
     if "property_tax" in changes and move.get("property_tax_confirmed") is not True:
         missing = [*missing, PROPERTY_TAX_QUESTION]
-    if "cash_gift" in changes and given and move.get("gift_is_new") is not True:
-        missing = [*missing, f"confirm that this gift is not in the {_money(given)} of gifts that the start already holds: "
-                             "the same gift would count twice here"]
+    if "cash_gift" in changes and (given or state_total) and move.get("gift_is_new") is not True:
+        holds = " or ".join([*([f"the {_money(given)} of gifts"] if given else []),
+                             *([f"the {_money(state_total)} of state itemized deductions"] if state_total else [])])
+        missing = [*missing, f"confirm that this gift is not in {holds} that the start already holds: the same gift would count twice here"]
     paid = SEP_PAID if from_projection else SEP_NOT_PAID
     if "sep_ira" in changes and move.get("sep_confirmed") is not True:
         missing = [*missing, SEP_QUESTION.format(paid=paid)]
@@ -1973,7 +1990,8 @@ def build_year_end(result: dict, profile: dict, tax_law: dict, year: int, moves:
     given = max(_known_amount(_get(result, path, default=None)) or 0.0 for path in (
         "form_1040.line_13c_charitable_non_itemizer", "schedule_a.inputs.charitable_cash"))
     solo = _solo_paid(result)
-    read = [_read_move(move, year, today, projected_start(result) is not None, tax_law, given, solo, _deferred_at_jobs(result)) for move in moves]
+    read = [_read_move(move, year, today, projected_start(result) is not None, tax_law, given, solo, _deferred_at_jobs(result),
+                       _state_itemized_total(result)) for move in moves]
     if not read:
         raise ScenarioError("No moves given.")
     if sum(bool(DEFERRAL_KEYS & set(move["changes"])) for move in read) > 1:
