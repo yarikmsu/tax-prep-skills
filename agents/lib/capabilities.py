@@ -775,44 +775,50 @@ _COMMUNITY_PROPERTY_STATES = frozenset(
 _COMMUNITY_PROPERTY_RULE_ID = "community_property_mfs"
 _NY_HOUSEHOLD_RULE_ID = "ny_city_or_yonkers_household_unmodeled"
 # Derived findings a user may acknowledge, beside the registry's rule ids.
-_AGE_65_RULE_ID = "age_65_answer_differs"
-_DERIVED_ACKNOWLEDGEABLE = frozenset({_NY_HOUSEHOLD_RULE_ID, _AGE_65_RULE_ID})
+_DERIVED_ACKNOWLEDGEABLE = frozenset({_NY_HOUSEHOLD_RULE_ID})
 
 
-def _birth_date(profile: dict, who: str, year: int) -> "datetime.date | None":
-    """The recorded birth date of `primary` or `spouse`, or None where there is none. The message never repeats it."""
-    written = (profile.get(who) or {}).get("dob")
+def _own_date(profile: dict, who: str, field: str, year: int) -> "datetime.date | None":
+    """A date of `primary` or `spouse`, or None where there is none. The message never repeats it."""
+    written = (profile.get(who) or {}).get(field)
     if written in (None, ""):
         return None
     try:
-        born = datetime.date.fromisoformat(written)
+        day = datetime.date.fromisoformat(written)
     except (TypeError, ValueError):
-        born = None
-    if born is None or not 0 <= year - born.year <= 130:
-        raise CapabilityError(f"{who}.dob in taxpayer_profile.json must be a real birth date, written YYYY-MM-DD")
-    return born
+        day = None
+    # A birth is never after the tax year. A death can be: before the return is filed, or amended.
+    if day is None or year - day.year > 130 or field == "dob" and day.year > year:
+        raise CapabilityError(f"{who}.{field} in taxpayer_profile.json must be a real date, written YYYY-MM-DD")
+    return day
 
 
 def age_at_year_end(profile: dict, who: str, year: int) -> "int | None":
     """The age on December 31, from the birth date."""
-    born = _birth_date(profile, who, year)
+    born = _own_date(profile, who, "dob", year)
     return None if born is None else year - born.year
 
 
 def is_65_by_year_end(profile: dict, who: str, year: int) -> "bool | None":
-    """65 for the larger standard deduction: the law counts it from the day before the birthday, so January 1 counts too."""
-    born = _birth_date(profile, who, year)
-    return None if born is None else born <= datetime.date(year - 64, 1, 1)
+    """65 for the larger standard deduction. The law counts it from the day before the birthday, so January 1 counts too.
+    A person who died must have reached that day (Publication 501)."""
+    born, died = (_own_date(profile, who, field, year) for field in ("dob", "date_of_death"))
+    if born is None:
+        return None
+    birthday = datetime.date(born.year + 65, born.month, born.day) if (born.month, born.day) != (2, 29) else (
+        datetime.date(born.year + 65, 3, 1))
+    return birthday - datetime.timedelta(days=1) <= min(died or datetime.date.max, datetime.date(year, 12, 31))
 
 
-def _age_65_differs(profile: dict, flags: dict) -> "list[str]":
-    """Each `age_65_plus_*` answer that the birth date contradicts. The template says false, so false can mean "never asked"."""
-    year = profile.get("tax_year")
-    if not isinstance(year, int) or isinstance(year, bool):
-        return []
+def _require_age_65_answers(profile: dict, flags: dict) -> None:
+    """Stop where an `age_65_plus_*` answer and the birth date differ. The template says false, so false can mean "never asked"."""
     joint = str(profile.get("filing_status") or "").strip().upper() == "MFJ"
-    return [f"flags.age_65_plus_{who}" for who in ("primary", "spouse")[:2 if joint else 1]
-            if is_65_by_year_end(profile, who, year) not in (None, _flag_value(flags, f"age_65_plus_{who}"))]
+    for who in ("primary", "spouse")[:2 if joint else 1]:
+        is_65 = is_65_by_year_end(profile, who, profile["tax_year"])
+        if is_65 not in (None, _flag_value(flags, f"age_65_plus_{who}")):
+            raise CapabilityError(
+                f"flags.age_65_plus_{who} must be {str(is_65).lower()} by {who}.dob. Ask the taxpayer, then correct the answer or the date. "
+                f"For a person who died before 65, record {who}.date_of_death. Age 65 adds to the standard deduction and can bring other amounts")
 
 
 def _ny_household_unmodeled(profile: dict) -> "list[str]":
@@ -1337,7 +1343,8 @@ def evaluate(profile: dict, extra_acknowledged: "set[str] | None" = None) -> Cap
     except ValueError as exc:
         raise CapabilityError(f"CA filing plan: {exc}") from None
     state = "CA" if ca_plan else "NY" if ny_plan else _profile_state(profile)
-    filing_coverage = _coverage_for_state(profile, state)
+    filing_coverage = _coverage_for_state(profile, state)  # and the tax year is a real one
+    _require_age_65_answers(profile, flags)
     if filing_coverage.reviewed is False:
         _place(Finding(
             "state_form_year_unreviewed", UNSUPPORTED, "State form year is unreviewed",
@@ -1534,17 +1541,6 @@ def evaluate(profile: dict, extra_acknowledged: "set[str] | None" = None) -> Cap
             "a whole year or a second resident spouse OVER-states the tax, and "
             "dropping the flag drops it.",
             _NY_HOUSEHOLD_RULE_ID in acknowledged_ids))
-
-    differs = _age_65_differs(profile, flags)
-    if differs:
-        _place(Finding(
-            _AGE_65_RULE_ID, UNSUPPORTED,
-            "The age-65 answer and the birth date differ",
-            "Form 1040 line 12 / Schedule 1-A senior deduction",
-            f"Correct {' and '.join(differs)}, or the birth date. Age 65 adds to the standard deduction, and it can bring the "
-            "senior deduction and a state credit. Acknowledge this only for a person who died before reaching 65, and "
-            "record that in answers.md.",
-            _AGE_65_RULE_ID in acknowledged_ids))
 
     # Form 8958 community-property income splitting applies to EVERY MFS
     # filer domiciled in a community-property state — not just marriage-year

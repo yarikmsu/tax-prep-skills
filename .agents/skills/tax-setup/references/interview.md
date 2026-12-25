@@ -32,6 +32,7 @@ a rule keyed on a flag nothing sets is dead code, and a test enforces it.
 - If MFJ/MFS: Spouse name, SSN (last 4), DOB, occupation
 - Write each date of birth as `YYYY-MM-DD` in `primary.dob` / `spouse.dob`. It decides the
   catch-up limits, and `/tax-compute` stops when the age-65 answer differs from it.
+  For a person who died, record `date_of_death` in the same place and format.
 - **If HoH selected — run the qualifying tests (H2) and record each answer in
   `answers.md` as the substantiation trail** (HoH is among the most-audited
   statuses; the IRS asks exactly these):
@@ -938,7 +939,8 @@ federal credit is computed by the engine.
   **Final (decedent) returns:** a taxpayer/spouse who was born before the
   cutoff but DIED before actually reaching age 65 does NOT qualify (per the
   Schedule 1-A instructions) — do NOT set the flag in that case even though
-  the birth year would otherwise suggest 65+.
+  the birth year would otherwise suggest 65+. Record `date_of_death`, or the
+  capability gate stops on the difference.
 
 **Group 7 — Retirement & savings detail:**
 - IRA type: Traditional, Roth, or both? Any Roth conversion this year?

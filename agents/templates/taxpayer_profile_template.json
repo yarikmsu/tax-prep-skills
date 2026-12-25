@@ -11,6 +11,7 @@
     "last_name": null,
     "ssn_last4": null,
     "dob": null,
+    "date_of_death": null,
     "occupation": null
   },
   "spouse": {
@@ -19,6 +20,7 @@
     "last_name": null,
     "ssn_last4": null,
     "dob": null,
+    "date_of_death": null,
     "occupation": null
   },
   "address": {

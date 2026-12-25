@@ -6,11 +6,8 @@ from agents.lib import retirement_dashboard as rd
 from tests.test_capabilities import _profile
 from tests.test_retirement_dashboard import _tax_law_2026
 
-RULE = "age_65_answer_differs"
-
-
-def _born(primary=None, spouse=None, status="MFJ", year=2026, acknowledged=None, **flags):
-    return _profile(flags, acknowledged) | {
+def _born(primary=None, spouse=None, status="MFJ", year=2026, **flags):
+    return _profile(flags) | {
         "filing_status": status, "tax_year": year, "primary": {"dob": primary}, "spouse": {"dob": spouse}}
 
 
@@ -33,29 +30,48 @@ def test_a_birth_date_that_cannot_be_read_stops(dob):
     assert str(dob) not in str(stop.value)
 
 
-@pytest.mark.parametrize("profile, blocked", [
-    (_born("1950-05-05"), True),
-    (_born("1950-05-05", age_65_plus_primary=True), False),
-    (_born("1980-05-05", age_65_plus_primary=True), True),
-    (_born("1980-05-05", "1950-05-05"), True),
-    (_born("1980-05-05", "1950-05-05", age_65_plus_spouse=True), False),
-    (_born("1980-05-05", "1950-05-05", status="Single"), False),
-    (_born("1980-05-05"), False),
-    (_born(age_65_plus_primary=True), False),  # no birth date, so the answer stands
+@pytest.mark.parametrize("profile, wrong", [
+    (_born("1950-05-05"), "age_65_plus_primary must be true"),
+    (_born("1950-05-05", age_65_plus_primary=True), None),
+    (_born("1980-05-05", age_65_plus_primary=True), "age_65_plus_primary must be false"),
+    (_born("1980-05-05", "1950-05-05"), "age_65_plus_spouse must be true"),
+    (_born("1980-05-05", "1950-05-05", age_65_plus_spouse=True), None),
+    (_born("1980-05-05", "1950-05-05", status="Single"), None),
+    (_born("1980-05-05"), None),
+    (_born(age_65_plus_primary=True), None),  # no birth date, so the answer stands
 ])
-def test_the_gate_stops_where_the_answer_and_the_birth_date_differ(profile, blocked):
-    found = [f for f in capabilities.evaluate(profile).blocking if f.rule_id == RULE]
-    assert bool(found) is blocked
-    assert all("1950" not in f.note and "1980" not in f.note for f in found)
+def test_the_gate_stops_where_the_answer_and_the_birth_date_differ(profile, wrong):
+    if wrong is None:
+        capabilities.evaluate(profile)
+        return
+    with pytest.raises(capabilities.CapabilityError, match=wrong) as stop:
+        capabilities.evaluate(profile)
+    assert "1950" not in str(stop.value) and "1980" not in str(stop.value)
 
 
-def test_a_filer_who_died_before_65_can_be_acknowledged():
-    report = capabilities.evaluate(_born("1961-12-31", acknowledged=[RULE]))
-    assert RULE in [f.rule_id for f in report.acknowledged] and not [f for f in report.blocking if f.rule_id == RULE]
+@pytest.mark.parametrize("dob, died, is_65", [
+    ("1961-12-31", "2026-03-01", False),
+    ("1961-05-10", "2026-05-08", False),
+    ("1961-05-10", "2026-05-09", True),  # Publication 501: 65 on the day before the birthday
+    ("1960-02-29", "2025-02-27", False),
+    ("1960-02-29", "2025-02-28", True),
+    ("1950-05-05", "2026-01-02", True),
+    ("1950-05-05", "2027-02-01", True),  # after the tax year, before the return is filed
+])
+def test_a_person_who_died_must_have_reached_65(dob, died, is_65):
+    year = min(2026, int(died[:4]))
+    for answer in (True, False):
+        profile = _born(dob, year=year, age_65_plus_primary=answer)
+        profile["primary"]["date_of_death"] = died
+        if answer is is_65:
+            capabilities.evaluate(profile)
+        else:
+            with pytest.raises(capabilities.CapabilityError, match="age_65_plus_primary"):
+                capabilities.evaluate(profile)
 
 
-def _limits(primary=None, spouse=None, **flags):
-    profile = {"filing_status": "MFJ", "tax_year": 2026, "address": {"state": "CA"}, "flags": flags,
+def _limits(primary=None, spouse=None, status="MFJ", **flags):
+    profile = {"filing_status": status, "tax_year": 2026, "address": {"state": "CA"}, "flags": flags,
                "primary": {"dob": primary}, "spouse": {"dob": spouse}}
     inputs = {"tax_year": 2026, "retirement_ytd": {"hsa_coverage": "family", "hsa_eligible_months": 12, "hsa_december_eligible": True,
                                                    "hsa_spouse_eligible_months": 12, "hsa_spouse_december_eligible": True,
@@ -84,3 +100,7 @@ def test_a_spouse_of_55_adds_to_the_family_account():
 def test_an_age_answer_that_is_too_old_stops(dob, flag):
     with pytest.raises(rd.RetirementError, match=flag):
         _limits(dob, **{flag: True})
+
+
+def test_an_old_spouse_block_stops_nobody_else():
+    assert _limits("1980-05-05", "05/05/1962", status="Single", age_60_63_spouse=True) == _limits("1980-05-05", status="Single")

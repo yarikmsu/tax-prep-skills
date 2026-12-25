@@ -956,6 +956,8 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
     def age_answer(name: str, who: str, youngest: int, oldest: int = 200) -> bool:
         """The birth date decides where the profile has one: the template's `false` can mean that nobody asked."""
         answer = _strict_bool(flags, f"{name}_{who}", label="flags")
+        if who == "spouse" and str(profile.get("filing_status") or "").strip().upper() != "MFJ":
+            return answer  # only a joint return uses the spouse's age, so an old spouse block stops nobody else
         year = tax_year if tax_year is not None else profile_year
         try:
             age = None if year is None else age_at_year_end(profile, who, year)
