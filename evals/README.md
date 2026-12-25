@@ -147,6 +147,21 @@ date is part of the order to the agent, so the case stays true after 2026.
 **To add a household**, write a function in `households.py`, work its totals by
 hand from the published forms, and add the arithmetic below.
 
+## An outside check of the totals
+
+The totals above were worked by hand, by the author of the engine. `evals/outside.py` prices the same households with
+[PolicyEngine US](https://pypi.org/project/policyengine-us/), which other people wrote. It is a large package with its own
+dependencies, so it stays out of the locks and gets an environment of its own, outside the clone:
+
+```bash
+python3 -m venv /path/outside/the/clone && /path/outside/the/clone/bin/pip install policyengine-us==2.276.19
+sh agents/lib/run.sh -m evals.outside --python /path/outside/the/clone/bin/python
+```
+
+On 2026-12-25 all ten agreed within two cents: AGI, taxable income, line 24 and Form 540 line 64 of the five whole returns, and the
+start and both changes of the five December plans. It prices the amounts that it is given. How much a plan may take, when a
+move must be made, wash sales, payments and penalties are not checked by it.
+
 ## TY2025 California filing release test
 
 ```bash
