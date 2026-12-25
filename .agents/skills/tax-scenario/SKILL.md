@@ -186,7 +186,8 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    Add `"solo_confirmed": true` only when one person owns the business, nobody is employed, nothing is paid yet for this year
    into this plan or another plan of the business, and no SEP-IRA is on Form 5305-SEP, which allows no other plan. SEP-IRA
    money already paid must be in the projection; on a page from a finished return there may be none. Else leave it out.
-   From age 50 more can fit, which is not priced here.
+   An owner who is 50 or older on December 31 can defer more: ask the age, enter it as `owner_age`, and enter the extra as
+   `solo_catch_up` (only on this page) in the same move, after `solo_deferral` has used up the normal limit over every job.
    A SEP-IRA or a solo 401(k) counts as a plan at work, so it can also take away the deduction for a traditional IRA.
    A Roth conversion can shrink an IRA deduction. With both on the list, work out the deductible part at the income after
    the conversion, and use that amount.
