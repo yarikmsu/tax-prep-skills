@@ -891,6 +891,7 @@ def render_markdown(r: ProjectionReport) -> str:
                   f"| State ({s.code}) taxable income | {state_money(s.taxable_income)} |",
                   *([f"| State ({s.code}) exemption credits | {state_money(-s.exemption_credit)} |"]
                     if s.exemption_credit else []),
+                  *([f"| State ({s.code}) AMT (Schedule P) | {state_money(s.amt)} |"] if s.amt is not None else []),
                   f"| State tax{' and local taxes/use tax' if s.form_modeled else ''} | {state_money(s.tax)} |",
                   f"| State withholding | {state_money(-s.withholding)} |",
                   *([f"| Refundable credits | {state_money(-s.refundable_credits)} |"] if s.form_modeled else []),
@@ -899,6 +900,8 @@ def render_markdown(r: ProjectionReport) -> str:
                   f"{'(refund)' if s.balance < 0 else '(owed)'} |"]
         if s.exemption_note:
             lines += ["", f"> {s.exemption_note}"]
+        if s.amt_note:
+            lines += ["", f"> **{s.amt_note}**"]
         if r.state_bracket_estimate_note:
             lines += ["", f"> **⚠ {r.state_bracket_estimate_note}**"]
         if r.state_mfs_deduction_note:

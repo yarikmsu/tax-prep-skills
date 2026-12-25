@@ -258,7 +258,8 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    markdown in the next step carries them in prose, but the audit line below is written
    from HERE, and `safe_harbor.covered` alone is not the verdict:
 
-   - **`federal.amt`**, **`federal.amt_note`** — null AMT is unmodeled, never zero.
+   - **`federal.amt`**, **`federal.amt_note`**, **`state.amt`**, **`state.amt_note`** —
+     null AMT is unmodeled, never zero. The state pair is California's Schedule P only.
      Keep the AMT-excluding estimate and payment caveat visible even when the
      harbor says covered. A modeled amount and the FTC/Form 8801 credits already
      enter total tax, balance and payment targets; never add them a second time.

@@ -2588,6 +2588,22 @@ def _ca_nr_federal_components(result: dict, ledger, profile: dict) -> dict:
     return components
 
 
+def refuse_schedule_p_child(profile: dict, fs: str) -> None:
+    """Schedule P line 22 limits the exemption of a child someone else can claim
+    (under 19, or a full-time student under 24, not filing jointly) to earned
+    income plus a yearly base. Only the full exemption is computed here."""
+    answers = profile.get("ca_exemptions")
+    answers = answers if isinstance(answers, dict) else {}
+    if fs == "mfj" or answers.get("primary_can_be_claimed") is False:
+        return
+    for name in ("primary_can_be_claimed", "primary_schedule_p_child"):
+        if not isinstance(answers.get(name), bool):
+            raise ValueError(f"answer California exemption eligibility: {name}")
+    if answers["primary_schedule_p_child"]:
+        raise ValueError("Schedule P line 22's child exemption limit is not computed; prepare Form 540 "
+                         "line 61 and Schedule P outside this toolkit")
+
+
 def ca_resident_exemption_counts(profile: dict, status: "str | None") -> dict:
     """Form 540's head counts, for the return and the projection."""
     counts, _ = ca_exemption_counts(profile, status)
@@ -2768,15 +2784,7 @@ def build_california(result: dict, tax_law: dict, ledger, profile: dict) -> dict
                              "this builder cannot reuse the federal AGI/status for it")
         flags = profile.get("flags", {})
         counts = ca_resident_exemption_counts(profile, status)
-        # Schedule P line 22 limits a child's exemption (under 19, or a full-time
-        # student under 24, not filing jointly) to earned income plus a yearly
-        # base. The builder applies the full exemption, so it cannot price one.
-        child = profile["ca_exemptions"].get("primary_schedule_p_child")
-        if fs != "mfj" and not counts["personal"] and child is not False:
-            if child is not True:
-                raise ValueError("answer California exemption eligibility: primary_schedule_p_child")
-            raise ValueError("Schedule P line 22's child exemption limit is not computed; prepare Form 540 "
-                             "line 61 and Schedule P outside this toolkit")
+        refuse_schedule_p_child(profile, fs)
         if ca.get("ca_preference_adjustments_confirmed") is not True:
             raise ValueError("work and confirm all Schedule P Part I adjustments, including signed reductions")
         adjustments = ca.get("schedule_ca_adjustments")

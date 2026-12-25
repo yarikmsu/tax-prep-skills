@@ -521,28 +521,9 @@ def validate_ca_return_law(state: dict) -> None:
     if _amount(table.get("max_taxable_income"), "state.tax_table.max_taxable_income") <= 0:
         raise ValueError("state.tax_table.max_taxable_income must be positive")
     validate_ca_tax_rows(table.get("rows"))
-    amt = state.get("amt")
-    screen = state.get("underpayment_screen")
-    for block, fields, statuses in (
-        (amt, ("exemption", "phaseout_start"), ("single", "mfj", "mfs", "hoh")),
-        (screen, ("minimum_balance",), ("single", "mfj", "mfs", "hoh", "qss")),
-    ):
-        name = "state.amt" if block is amt else "state.underpayment_screen"
-        if not isinstance(block, dict):
-            raise ValueError(f"{name} is required for every CA return")
-        for field in fields:
-            values = block.get(field)
-            if not isinstance(values, dict):
-                raise ValueError(f"{name}.{field} is unfetched")
-            for status in statuses:
-                if _amount(values.get(status), f"{name}.{field}.{status}") <= 0:
-                    raise ValueError(f"{name}.{field}.{status} must be positive")
-    if not isinstance(screen, dict):
-        raise ValueError("state.underpayment_screen is required")
-    assert isinstance(amt, dict)  # validated with its per-status fields above
-    for field in ("tmt_rate", "phaseout_rate"):
-        if not 0 < _ca_input(amt.get(field), f"state.amt.{field}", fraction=True) <= 1:
-            raise ValueError(f"state.amt.{field} must be fetched and positive")
+    _ca_amt_law(state)
+    screen = _positive_by_status(state, "underpayment_screen", ("minimum_balance",),
+                                 ("single", "mfj", "mfs", "hoh", "qss"))
     fraction = _amount(screen.get("tax_fraction"), "state.underpayment_screen.tax_fraction")
     if not 0 < fraction <= 1:
         raise ValueError("state.underpayment_screen.tax_fraction must be in (0, 1]")
@@ -550,6 +531,44 @@ def validate_ca_return_law(state: dict) -> None:
     if not isinstance(schedule, dict) or _ca_input(schedule.get("fund_asset_minimum"),
             "state.schedule_ca.fund_asset_minimum", fraction=True) <= 0:
         raise ValueError("state.schedule_ca.fund_asset_minimum must be fetched and in (0, 1]")
+
+
+def _positive_by_status(state: dict, name: str, fields: tuple, statuses: tuple) -> dict:
+    """`state.<name>`, each of `fields` holding a positive amount for every status."""
+    block = state.get(name)
+    if not isinstance(block, dict):
+        raise ValueError(f"state.{name} is required for every CA return")
+    for field in fields:
+        values = block.get(field)
+        if not isinstance(values, dict):
+            raise ValueError(f"state.{name}.{field} is unfetched")
+        for status in statuses:
+            if _amount(values.get(status), f"state.{name}.{field}.{status}") <= 0:
+                raise ValueError(f"state.{name}.{field}.{status} must be positive")
+    return block
+
+
+def _ca_amt_law(state: dict) -> dict:
+    """The checked `state.amt` block."""
+    amt = _positive_by_status(state, "amt", ("exemption", "phaseout_start"), ("single", "mfj", "mfs", "hoh"))
+    for field in ("tmt_rate", "phaseout_rate"):
+        if not 0 < _ca_input(amt.get(field), f"state.amt.{field}", fraction=True) <= 1:
+            raise ValueError(f"state.amt.{field} must be fetched and positive")
+    return amt
+
+
+def ca_schedule_p(state_law: dict, signed_taxable: float, line_31: float, filing_status: str,
+                  adjustments: float, iso_bargain_element: float) -> dict:
+    """Schedule P (540) at `state_law`'s amounts, for the return and the
+    projection. `signed_taxable` is line 15, below zero when the deduction is
+    larger than income; `adjustments` nets every other Part I line but ISOs."""
+    status = _normalize_filing_status(filing_status).lower()
+    amt = _ca_amt_law(state_law)
+    key = "mfj" if status == "qss" else status  # Schedule P gives QSS the joint amounts.
+    return compute_ca_schedule_p(signed_taxable, line_31, filing_status,
+        amt["exemption"][key], amt["phaseout_start"][key], adjustments, iso_bargain_element,
+        tmt_rate=amt["tmt_rate"], phaseout_rate=amt["phaseout_rate"])
+
 
 # SB 951 removed the CA SDI taxable wage ceiling starting TY2024 — from that
 # year there is no per-person maximum and therefore no excess-SDI credit.
@@ -1435,11 +1454,7 @@ def compute_ca_540(
     adj = _amount(ca_preference_adjustments, "ca_preference_adjustments", allow_negative=True)
     if deduction_method in ("standard", "dependent_worksheet"):
         adj += elected
-    key = "mfj" if status == "qss" else status
-    amt = state_law["amt"]
-    schedule_p = compute_ca_schedule_p(signed_taxable, out["line_31"], filing_status,
-        amt["exemption"][key], amt["phaseout_start"][key], adj, iso_bargain_element,
-        tmt_rate=amt["tmt_rate"], phaseout_rate=amt["phaseout_rate"])
+    schedule_p = ca_schedule_p(state_law, signed_taxable, out["line_31"], filing_status, adj, iso_bargain_element)
     if credits is not None:
         from agents.lib.tax_computations.state.ca_credits import compute_ca_credit_order
         paper = compute_ca_credit_order(regular_tax=out["line_31"],
