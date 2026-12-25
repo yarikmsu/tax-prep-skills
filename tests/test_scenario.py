@@ -385,26 +385,33 @@ def test_a_planned_loss_first_uses_up_a_short_term_gain(loss, agi):
     assert planned["net_investment_income"] == real["net_investment_income"]
 
 
-@pytest.mark.parametrize("cut, loss, agi", [
-    # 95,000 less the whole gain, then only the 3,000 limit.
-    (-24000, 10000, 68000), (-30000, 10000, 62000),
-    # 14,000 of the gain is left, and the 10,000 loss fits in it.
-    (-10000, 10000, 75000),
-    # More other income is no short-term gain: 24,000 is still all there is.
-    (5000, 40000, 73000)])
-def test_a_gain_that_the_plan_removes_cannot_take_a_loss_too(cut, loss, agi):
-    inputs, both = _with_gains(24000, 0), {"other_income": cut, "capital_gains": -loss}
-    assert sc.compute_scenario(inputs, both, **SHORT_GAIN_LAW)["agi"] == agi
-    # A stack: the cut is in the inputs already, and the loss is planned on top.
-    first = sc._merged_inputs(inputs, {"other_income": cut})
-    assert sc.compute_scenario(first, {"capital_gains": -loss}, **SHORT_GAIN_LAW)["agi"] == agi
+@pytest.mark.parametrize("change", [-24000, -10000, 5000])
+def test_a_loss_beside_a_change_of_other_income_is_refused(change):
+    # Other income holds the short-term gain, so the change can be that gain or not.
+    inputs = _with_gains(24000, 0)
+    with pytest.raises(ValueError, match="Price the loss and the change of other_income in separate scenarios"):
+        sc.compute_scenario(inputs, {"other_income": change, "capital_gains": -10000}, **SHORT_GAIN_LAW)
+    # A stack: the change is in the inputs already, and the loss is planned on top.
+    first = sc._merged_inputs(inputs, {"other_income": change})
+    with pytest.raises(ValueError, match="separate scenarios"):
+        sc.compute_scenario(first, {"capital_gains": -10000}, **SHORT_GAIN_LAW)
+
+
+@pytest.mark.parametrize("short, loss, agi", [
+    # The 3,000 limit alone takes this loss, so the gain does not matter.
+    (24000, 3000, 82000),
+    # No short-term gain to share: 71,000 - 10,000 - 3,000.
+    (0, 10000, 58000)])
+def test_a_loss_that_needs_no_short_term_gain_is_priced_beside_other_income(short, loss, agi):
+    both = {"other_income": -10000, "capital_gains": -loss}
+    assert sc.compute_scenario(_with_gains(short, 0), both, **SHORT_GAIN_LAW)["agi"] == agi
 
 
 def test_a_planned_loss_reaches_the_taxable_benefits():
     # 20,000 of benefits: a lower income also makes less of them taxable.
-    def household(long, wages=10000):
-        inputs = _with_gains(24000, long, wages=wages)
-        income = wages + 1000 + max(24000 + long, -3000)
+    def household(long):
+        inputs = _with_gains(24000, long, wages=10000)
+        income = 10000 + 1000 + max(24000 + long, -3000)
         inputs["social_security"] = {
             "regular_worksheet_confirmed": True, "origin": {k: inputs[k] for k in sc.SCENARIO_INPUT_KEYS},
             "worksheet": {"ss_benefits": 20000, "other_income": income, "tax_exempt_interest": 0, "adjustments": 0,
@@ -419,11 +426,6 @@ def test_a_planned_loss_reaches_the_taxable_benefits():
     real = sc.compute_scenario(household(-16000), {}, **SHORT_GAIN_LAW)
     assert planned["taxable_ss"] == real["taxable_ss"]
     assert planned["agi"] == real["agi"]
-    # Without the gain, the loss reaches the benefits only up to its limit.
-    without = {"other_income": -24000, "capital_gains": -16000}
-    planned = sc.compute_scenario(household(0, wages=30000), without, **SHORT_GAIN_LAW)
-    # 30,000 + 1,000 - 3,000 + half of 20,000 = 38,000: 85% of the 4,000 over 34,000, and 4,500.
-    assert (planned["taxable_ss"], planned["agi"]) == (7900, 35900)
 
 
 # --------------------------------------------------------------------------

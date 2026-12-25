@@ -1478,7 +1478,8 @@ def render_markdown(r: ScenarioReport) -> str:
     lines += [
               "- `capital_gains` deltas are treated as net long-term (preferential) gains; "
               "model a short-term gain with `other_income` instead. A loss first "
-              "comes off this year's gains. The rest offsets ordinary income only up to "
+              "comes off this year's gains (with a short-term gain, price it apart from a "
+              "change of `other_income`). The rest offsets ordinary income only up to "
               "$3,000/yr (excess carryforward not modeled).",
               "- Taxable Social Security is recomputed from confirmed regular-worksheet inputs. "
               "Gross benefits, tax-exempt interest, exclusion add-backs and non-SE adjustments "

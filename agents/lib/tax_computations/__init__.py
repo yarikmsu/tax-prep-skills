@@ -3729,12 +3729,14 @@ def _scenario_capital_gain(capital_gains: float, other_income: float, held: "dic
     """What a scenario's long-term result adds to income.
 
     `other_income` already holds the year's net short-term gain. A loss comes off
-    that gain first, and only the rest meets the yearly limit. A plan that cuts
-    `other_income` may have removed the gain, so the cut leaves less for a loss."""
+    that gain first, and only the rest meets the yearly limit."""
     held = held or {}
     short = held.get("short_term_gain", 0.0)
-    cut = max(0.0, held.get("other_income_at_start", other_income) - other_income)
-    return max(capital_gains, -max(0.0, short - cut) - loss_limit)
+    if short and capital_gains < -loss_limit and other_income != held.get("other_income_at_start", other_income):
+        raise ValueError("A planned loss first comes off the short-term gain, which is part of other_income. The plan changes "
+                         "other_income too, so the gain that is left is not known. Price the loss and the change of "
+                         "other_income in separate scenarios.")
+    return max(capital_gains, -short - loss_limit)
 
 
 def _scenario_social_security(evidence, merged_inputs, *, ss_wage_base, capital_loss_limit, held=None):
