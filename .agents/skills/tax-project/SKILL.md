@@ -78,9 +78,9 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    Review employment changes and the existing aggregate-annualization assumption
    before projecting; imported YTD actuals do not establish future job income.
    Apply a per-paycheck adjustment to the selected job, not every imported job.
-   The importer preserves forecasts and writes secured source/date/pay-period
-   provenance to `paystub_provenance` and `summaries/paystub_import.json`.
-   Continue the forecast interview after import.
+   The importer preserves forecasts, except that new figures clear `extra_pay_in_ytd`
+   for a new answer, and writes secured source/date/pay-period provenance to
+   `paystub_provenance` and `summaries/paystub_import.json`. Continue the interview after it.
    For full-year NY/NC households, follow
    [the dedicated state forecast interview](references/state-estimates.md)
    before computing. It collects the complete state/local liability forecast,
@@ -97,7 +97,8 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    Enter a bonus and vesting stock for the whole year, past vests included, and ask what
    federal and state income tax is withheld from them (`forecast_overrides.
    extra_pay_federal_withholding`, `extra_pay_state_withholding`) and how much of that pay
-   `ytd.wages` already holds (`extra_pay_in_ytd`): the engine refuses without them. Where a
+   `ytd.wages` already holds (`extra_pay_in_ytd`; on December 31 all of it, since later pay
+   is next year's income): the engine refuses without them. Where a
    job pays over $200,000, ask for `medicare_wages_over_200k`, as the template explains.
    Ask what the taxpayer has already put into a traditional IRA and into an HSA outside
    payroll, and the year's student loan interest. A contribution still planned stays out: it

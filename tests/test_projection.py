@@ -207,18 +207,19 @@ def test_annualize_carries_estimates_and_defaults_medicare_wages_to_wages():
     assert proj.medicare_wages == proj.wages
 
 
-@pytest.mark.parametrize("medicare_ytd", [120000, 126000, None])
-def test_a_bonus_and_vested_stock_count_as_medicare_wages(medicare_ytd):
+@pytest.mark.parametrize("medicare_ytd", [60000, 63000, None])
+def test_a_bonus_and_vested_stock_count_as_medicare_wages(medicare_ytd, monkeypatch):
     """A paystub's Medicare wages stop at its date. The bonus and the stock still to
     come were added to wages and Social Security wages only, so the 0.9% tax on
     them was missing: here (126,000 + 200,000 + 100,000 - 250,000) x 0.9%."""
-    proj = P.annualize({"wages": 120000, "ss_wages": 120000, "medicare_wages": medicare_ytd},
-                       datetime.date(2026, 12, 31), "biweekly",
+    monkeypatch.setattr(P, "elapsed_fraction", lambda _as_of: 0.5)
+    proj = P.annualize({"wages": 60000, "ss_wages": 60000, "medicare_wages": medicare_ytd},
+                       datetime.date(2026, 7, 2), "biweekly",
                        {"year_end_bonus": 200000, "rsu_vesting": 100000, **_NOTHING_WITHHELD,
                         "itemized_deductions": 0, "charitable_cash_gifts": 0}, {}, {})
-    assert proj.medicare_wages == (medicare_ytd or 120000) + 300000
+    assert proj.medicare_wages == 2 * (medicare_ytd or 60000) + 300000
     federal = P.project_federal_tax(proj, _profile_mfj(), _tax_law_2026())
-    assert federal.additional_medicare == (1584.0 if medicare_ytd == 126000 else 1530.0)
+    assert federal.additional_medicare == (1584.0 if medicare_ytd == 63000 else 1530.0)
 
 
 def test_the_tax_withheld_from_a_bonus_and_stock_is_counted():
@@ -283,6 +284,22 @@ def test_stock_already_on_the_paystub_is_counted_once(monkeypatch):
 def test_a_paystub_that_cannot_hold_the_stock_is_refused(paid, changes, reason):
     with pytest.raises(P.ProjectionError, match=reason):
         _quarterly_vests(paid, **changes)
+
+
+@pytest.mark.parametrize("answer", [0, 14999.99])
+def test_on_the_last_day_of_the_year_no_bonus_is_still_to_come(answer):
+    """An answer from before the bonus was paid added 15,000 a second time to wages that
+    held it: 115,000 + 15,000. Pay that comes after December 31 is next year's income."""
+    ytd = {"wages": 115000, "ss_wages": 115000, "medicare_wages": 115000, "federal_withholding": 15300}
+    bonus = {"year_end_bonus": 15000, "extra_pay_federal_withholding": 3300, "extra_pay_state_withholding": 0}
+
+    def year(day, answer):
+        return P.annualize(ytd, datetime.date(2026, 12, day), "biweekly", {**bonus, "extra_pay_in_ytd": answer}, {}, {})
+    with pytest.raises(P.ProjectionError, match="extra_pay_in_ytd.*next year's income"):
+        year(31, answer)
+    held = year(31, 15000)
+    assert (held.wages, held.ss_wages, held.medicare_wages, held.federal_withholding) == (115000, 115000, 115000, 15300)
+    assert year(30, answer).wages > held.wages  # one day earlier it can still come
 
 
 def test_missing_paystub_withholding_is_named_beside_a_bonus():
