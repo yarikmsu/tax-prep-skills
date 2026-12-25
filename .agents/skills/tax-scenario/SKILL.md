@@ -149,7 +149,7 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    | HSA, or a deductible IRA | `/tax-retirement` | `deduction`: the deductible part, below zero | the filing deadline in the next year |
    | A business cost paid this year | the order or the bill | `self_employment_net`: the cost, below zero | December 31 |
    | SEP-IRA of a business owner | the owner names the amount; the command refuses more than fits and says the most | `sep_ira`: below zero | the filing deadline, October 15 with an extension |
-   | Solo 401(k) of a business owner | the owner names the amounts; the command refuses more than fits and says the most | `solo_deferral` and `solo_employer`: each below zero | the filing deadline, with no extension |
+   | Solo 401(k) of a business owner | the owner names the amounts; the command refuses more than fits and says the most | `solo_deferral` and `solo_employer`: each below zero | December 31 for the deferral into an open plan; see below for the rest |
    | A tax payment, or a new W-4 | `/tax-withholding`, `/tax-project` | `{}`: it does not change the tax | its due date |
 
    Every `deduction`, `sep_ira`, solo 401(k) and business cost needs `state_follows`, from the state's covered-year instructions: `false`
@@ -170,11 +170,15 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    A solo 401(k) can take more than a SEP-IRA at the same profit, because the owner also defers as an employee: offer it to
    an owner with no employees. Only pre-tax money is a move here: Roth money saves nothing now. `solo_deferral` is the owner's
    deferral, `solo_employer` the part of the business. Price it instead of new SEP-IRA money, never beside it. Ask what the
-   owner puts into the 401(k) or 403(b) of every job this year, Roth money too, and enter it as `deferrals_elsewhere`, 0 if none.
-   Add `"solo_confirmed": true` only when one person owns the business, nobody is employed, nothing is paid into the plan yet,
-   the projection holds any SEP-IRA money, and that SEP-IRA is not on Form 5305-SEP, which allows no other plan. A plan that is
-   already open needs the choice of the deferral by December 31. A new one can be opened and paid until the filing deadline,
-   with no extension (Pub. 560): tell the owner to ask a provider early. From age 50 more can fit, which is not priced here.
+   owner puts this year into the 401(k), 403(b), SIMPLE IRA or Thrift Savings Plan of every job, Roth money too and with what
+   this list still adds there, and enter it as `deferrals_elsewhere`, 0 if none. Ask if the plan is open already and enter
+   `plan_is_open`. An open plan needs the choice of the deferral by December 31. A new one can be opened, and its deferral
+   paid, until the filing deadline with no extension (Pub. 560): tell the owner to ask a provider early. The part of the
+   business can wait for the extended deadline, as a move of its own.
+   Add `"solo_confirmed": true` only when one person owns the business, nobody is employed, nothing is paid yet for this year
+   into this plan or another plan of the business, and no SEP-IRA is on Form 5305-SEP, which allows no other plan. SEP-IRA
+   money already paid must be in the projection; on a page from a finished return there may be none. Else leave it out.
+   From age 50 more can fit, which is not priced here.
    A SEP-IRA or a solo 401(k) counts as a plan at work, so it can also take away the deduction for a traditional IRA.
    A Roth conversion can shrink an IRA deduction. With both on the list, work out the deductible part at the income after
    the conversion, and use that amount.

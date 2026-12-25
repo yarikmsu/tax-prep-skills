@@ -94,14 +94,16 @@ SCENARIO_INCOME_VERSION = 3
 
 YEAR_END_SCHEMA = "tax-year-end/v1"
 MOVE_KEYS = {"name", "changes", "by", "cash", "later", "missing", "state_follows", "sep_confirmed", "solo_confirmed",
-             "deferrals_elsewhere"}
+             "deferrals_elsewhere", "plan_is_open"}
+SOLO_ANSWERS = ("solo_confirmed", "deferrals_elsewhere", "plan_is_open")
+# What shares the owner's yearly limit of elective deferrals (IRC 402(g)(3)).
+JOB_PLANS = "401(k), 403(b), SIMPLE IRA or Thrift Savings Plan"
 SEP_PAID = "what is already paid into it for this year is in the projection (`sep_ira_deduction`)"
 SEP_NOT_PAID = "nothing is paid yet into it for this year"  # a finished return never reads the projection
 SEP_QUESTION = ("confirm the SEP-IRA: {paid}; nothing is "
                 "paid into a solo 401(k) or another plan of the business, which would share its limit; one person owns the whole profit; the business has no employees")
-SOLO_QUESTION = ("confirm the solo 401(k): one person owns the whole business, with no employees; a plan that is already open got the choice "
-                 "of the deferral by December 31, or a new one will be opened and paid by the filing deadline without an extension; nothing is "
-                 "paid yet into this plan for this year; {paid}, and that SEP-IRA is not on Form 5305-SEP, which allows no other plan")
+SOLO_QUESTION = ("confirm the solo 401(k): one person owns the whole business, with no employees; nothing is paid "
+                 "yet for this year into this plan or another plan of the business; {paid}, and that SEP-IRA is not on Form 5305-SEP, which allows no other plan")
 
 
 @dataclass(frozen=True)
@@ -1596,8 +1598,8 @@ def salt_phasedown_caveat(may_move: bool, effect: str) -> "list[str]":
 def _require_one_deferral_limit(name: str, deferral: float, elsewhere, elective: "float | None") -> None:
     """The deferral limit belongs to the person, over every job and plan of the year (IRC 402(g))."""
     if isinstance(elsewhere, bool) or not isinstance(elsewhere, (int, float)) or not math.isfinite(elsewhere) or elsewhere < 0:
-        raise ScenarioError(f"{name}: say in `deferrals_elsewhere` what the owner puts into the 401(k) or 403(b) of every job this year, "
-                            "Roth money too, 0 if none. All of it shares one limit.")
+        raise ScenarioError(f"{name}: say in `deferrals_elsewhere` what the owner puts this year into the {JOB_PLANS} of every job, "
+                            "Roth money and what is still planned too, 0 if none. All of it shares one limit.")
     if elective and deferral > max(0.0, elective - elsewhere) + .005:
         raise ScenarioError(f"{name}: the deferral can be at most {_money(math.floor(max(0.0, elective - elsewhere)))} after what the "
                             "owner puts into the plans of other jobs.")
@@ -1620,12 +1622,16 @@ def _read_move(move, year: int, today: datetime.date, from_projection: bool, ele
         raise ScenarioError(f"{name}: `by` must be the last day to act, as YYYY-MM-DD.") from None
     if by < today:
         raise ScenarioError(f"{name}: its last day, {by}, has passed.")
-    # The filing deadline; for a SEP-IRA, the extended one.
-    later_days = {"deduction": (4, 15), "sep_ira": (10, 15), "solo_deferral": (4, 15), "solo_employer": (4, 15)}
+    if "solo_deferral" in changes and not isinstance(move.get("plan_is_open"), bool):
+        raise ScenarioError(f"{name}: say in `plan_is_open` if the solo 401(k) is open already. An open plan needs the choice of the "
+                            "deferral by December 31. A new one can be opened and paid until the filing deadline, with no extension.")
+    # The filing deadline; the extended one for what a business pays. The deferral goes first: it sets the day of a move with both.
+    later_days = {"deduction": (4, 15), "sep_ira": (10, 15), "solo_deferral": (4, 15), "solo_employer": (10, 15)}
     late = next((key for key in later_days if key in changes), "")
     if late and len(changes) > 1 and not set(changes) <= SOLO_KEYS:
         raise ScenarioError(f"{name}: a `{late}` has a later last day than other changes. Give it a move of its own.")
-    last = next_business_day(datetime.date(year + 1, *later_days[late])) if late else datetime.date(year, 12, 31)
+    this_year = not late or late == "solo_deferral" and move["plan_is_open"]
+    last = datetime.date(year, 12, 31) if this_year else next_business_day(datetime.date(year + 1, *later_days[late]))
     if changes and by > last:
         raise ScenarioError(f"{name}: a move after {last} does not count for {year}.")
     if not isinstance(move.get("later"), str) or not move["later"].strip():
@@ -1654,8 +1660,8 @@ def _read_move(move, year: int, today: datetime.date, from_projection: bool, ele
     paid = SEP_PAID if from_projection else SEP_NOT_PAID
     if "sep_ira" in changes and move.get("sep_confirmed") is not True:
         missing = [*missing, SEP_QUESTION.format(paid=paid)]
-    if not SOLO_KEYS & set(changes) and {"solo_confirmed", "deferrals_elsewhere"} & set(move):
-        raise ScenarioError(f"{name}: `solo_confirmed` and `deferrals_elsewhere` belong to a solo 401(k) move only.")
+    if not SOLO_KEYS & set(changes) and set(SOLO_ANSWERS) & set(move):
+        raise ScenarioError(f"{name}: {', '.join(f'`{key}`' for key in SOLO_ANSWERS)} belong to a solo 401(k) move only.")
     if "solo_deferral" in changes:
         _require_one_deferral_limit(name, -changes["solo_deferral"], move.get("deferrals_elsewhere"), elective)
     if SOLO_KEYS & set(changes) and move.get("solo_confirmed") is not True:
@@ -1713,6 +1719,9 @@ def _page_notes(start: ScenarioReport, moves: "list[dict]", has_plan: bool) -> "
             move["changes"].get("capital_gains", 0) < 0 for move in moves):
         notes += ["- A loss entered as `capital_gains` is a long-term loss, so it comes off the long-term gain first. A short-term "
                   "loss can save more: enter that part as `short_term_gain`."]
+    if any("solo_deferral" in move["changes"] for move in moves) and any(move["changes"].get("wages", 0) < 0 for move in moves):
+        notes += ["- **A pay cut stands beside a deferral into a solo 401(k).** If it is the same person's 401(k) at a job, both use the same limit: "
+                  "`deferrals_elsewhere` must hold that money too, or the last row shows too much saving."]
     if any(PLAN_KEYS & set(move["changes"]) or has_plan and move["is_deduction"] for move in moves):
         notes += ["- **A SEP-IRA or a solo 401(k) counts as a plan at work.** Beside a deduction for a traditional IRA, on this list or already in the "
                   "figures, work out the deductible part of that IRA again: it can shrink to nothing."]
@@ -1732,6 +1741,8 @@ def build_year_end(result: dict, profile: dict, tax_law: dict, year: int, moves:
     read = [_read_move(move, year, today, projected_start(result) is not None, elective) for move in moves]
     if not read:
         raise ScenarioError("No moves given.")
+    if sum("solo_deferral" in move["changes"] for move in read) > 1:
+        raise ScenarioError("Enter the whole deferral into the solo 401(k) as one move: it has one yearly limit.")
     names = [move["name"] for move in read]
     if len(set(names)) < len(names):
         raise ScenarioError("Two moves have the same name, or one is listed twice.")
@@ -1825,8 +1836,8 @@ def _open_points(r: ScenarioReport) -> "list[str]":
                   f"owner's self-employment tax rises by up to {_money(r.se_tax_if_pay_moves)}, which the "
                   "table leaves out."]
     if any(d["key"] == "solo_deferral" for d in r.applied_deltas):
-        lines += ["- **The deferral shares one limit with every other 401(k) and 403(b) of the owner this year.** Take off what goes into "
-                  "the plan of a job, Roth money too."]
+        lines += ["- **The deferral shares one limit with every other 401(k) of the owner this year.** Take off what goes into "
+                  f"the {JOB_PLANS} of a job, Roth money too."]
     lines += schedule_a_caveat(r.schedule_a_repriced, r.schedule_a_held)
     lines += salt_phasedown_caveat(
         r.salt_cap_may_move, "a delta that raises modified AGI above the threshold can "

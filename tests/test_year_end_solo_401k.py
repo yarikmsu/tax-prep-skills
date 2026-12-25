@@ -8,7 +8,7 @@ from tests.test_year_end_business import COST, SEP, _page, _price, _start
 # Profit 40,000: half the SE tax is 2,825.91, so step 3 is 37,174.09. With a deferral of 24,500, step 12 is half of 12,674.09 = 6,337.04,
 # less than 20% of step 3 = 7,434.81.
 SOLO = {"name": "Open a solo 401(k)", "changes": {"solo_deferral": -10000, "solo_employer": -7434}, "by": "2027-04-15", "cash": 17434,
-        "state_follows": True, "solo_confirmed": True, "deferrals_elsewhere": 0, "later": "Withdrawals are taxed in retirement."}
+        "state_follows": True, "solo_confirmed": True, "deferrals_elsewhere": 0, "plan_is_open": False, "later": "Withdrawals are taxed in retirement."}
 
 
 def test_a_solo_401k_saves_what_a_sep_of_the_same_amount_saves():
@@ -81,7 +81,7 @@ def test_a_solo_401k_that_cannot_be_priced_is_refused(case, message):
 def test_the_page_asks_before_it_says_ready(answer):
     row = _page({**SOLO, "solo_confirmed": answer})["moves"][0]
     assert not row["ready"] and row["federal"] < 0
-    assert all(word in str(row["missing"]) for word in ("no employees", "December 31", "5305-SEP", "sep_ira_deduction"))
+    assert all(word in str(row["missing"]) for word in ("no employees", "another plan of the business", "5305-SEP", "sep_ira_deduction"))
     assert _page(SOLO)["moves"][0]["ready"]
 
 
@@ -95,6 +95,49 @@ def test_the_deferral_shares_one_limit_with_every_job():
         with pytest.raises(scenario.ScenarioError, match="deferrals_elsewhere"):
             _page(wrong)
     assert _page({**silent, "changes": {"solo_employer": -5000}})["moves"][0]["ready"], "the business part has no such limit"
+    with pytest.raises(scenario.ScenarioError, match="SIMPLE IRA.*Thrift Savings Plan"):
+        _page(silent)
+
+
+def test_the_whole_deferral_is_one_move():
+    """Two moves would each pass the limit that they share, and the row with everything would not."""
+    half = {**SOLO, "changes": {"solo_deferral": -10000}, "deferrals_elsewhere": 14500}
+    with pytest.raises(scenario.ScenarioError, match="one move"):
+        _page(half, {**half, "name": "Again"})
+    employer = {**SOLO, "name": "The business part", "changes": {"solo_employer": -5000}}
+    del employer["deferrals_elsewhere"], employer["plan_is_open"]
+    assert _page(half, employer)["together"]["total"] < 0
+
+
+def test_a_pay_cut_beside_a_deferral_is_named():
+    """More 401(k) at a job is entered as less pay. If it is the owner's own, it uses the same limit."""
+    defer = {"name": "More 401(k) at work", "changes": {"wages": -10000}, "by": "2026-12-31", "cash": 0, "later": "Taxed later."}
+    told = ["use the same limit" in str(_page(*moves)["notes"]) for moves in ((SOLO, defer), (SOLO,), (defer,), (SEP, defer))]
+    assert told == [True, False, False, False]
+
+
+@pytest.mark.parametrize("changes, is_open, last", [
+    ({"solo_deferral": -1000}, True, "2026-12-31"), ({"solo_deferral": -1000}, False, "2027-04-15"),
+    ({"solo_deferral": -1000, "solo_employer": -1000}, True, "2026-12-31"), ({"solo_employer": -1000}, None, "2027-10-15"),
+])
+def test_the_last_day_depends_on_the_plan(changes, is_open, last):
+    """An open plan needs the choice of the deferral in the year. The part of the business can wait for an extended deadline."""
+    move = {key: value for key, value in SOLO.items() if key != "plan_is_open"} | {"changes": changes, "by": last}
+    if is_open is None:
+        del move["deferrals_elsewhere"]
+    else:
+        move["plan_is_open"] = is_open
+    assert _page(move)["moves"][0]["ready"]
+    with pytest.raises(scenario.ScenarioError, match="does not count"):
+        _page({**move, "by": {"2026-12-31": "2027-01-01", "2027-04-15": "2027-04-16", "2027-10-15": "2027-10-16"}[last]})
+
+
+def test_a_deferral_says_if_the_plan_is_open():
+    for wrong in (None, "no", 0):
+        with pytest.raises(scenario.ScenarioError, match="plan_is_open"):
+            _page({**SOLO, "plan_is_open": wrong})
+    with pytest.raises(scenario.ScenarioError, match="plan_is_open"):
+        _page({**SEP, "plan_is_open": True})
 
 
 def test_a_solo_401k_is_a_move_of_its_own_until_the_deadline():
@@ -113,5 +156,5 @@ def test_a_solo_401k_is_a_move_of_its_own_until_the_deadline():
 
 def test_a_single_run_says_that_the_limit_covers_every_job():
     text = scenario.render_markdown(_price({"solo_deferral": -5000}))
-    assert "every other 401(k)" in text
+    assert "every other 401(k)" in text and "SIMPLE IRA" in text
     assert "every other 401(k)" not in scenario.render_markdown(_price({"solo_employer": -5000}))
