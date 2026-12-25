@@ -3289,9 +3289,9 @@ def compute_charitable_non_itemizer(
     filing_status: str,
     tax_year: int,
     itemizes: bool,
-    over_250_substantiated: bool = None,
-    amount: float = None,
-    joint_amount: float = None,
+    over_250_substantiated: "bool | None" = None,
+    amount: "float | None" = None,
+    joint_amount: "float | None" = None,
 ) -> dict:
     """§170(p) (OBBBA §70424) — a permanent BELOW-AGI charitable deduction for
     STANDARD-deduction filers, effective TY2026+.
