@@ -515,7 +515,8 @@ for any credits claimed on this return.
    `no_refundable_aotc_checkbox` to step 5's answer: the tie-out
    recomputes the credit from them, refuses a `magi` below Form 1040
    line 11 whenever a credit shows, and refuses a Form 1040 line 20 that
-   is less than the credit on Schedule 3 line 3. Subtract Schedule 3 line 3
+   is less than the credit on Schedule 3 line 3 and the foreign tax
+   credit together. Subtract Schedule 3 line 3
    from the CTC's Credit Limit Worksheet amount above.
 7. For an election comparison, confirm `llc_eligible` per student and
    record `aotc_qualified_expenses` and `llc_qualified_expenses` for credits

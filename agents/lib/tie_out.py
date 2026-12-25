@@ -3388,6 +3388,12 @@ def _in_dollars(amount: float) -> float:
     return float(math.floor(amount + 0.5))
 
 
+def _ways_to_add(first: float, second: float) -> tuple[float, float, float]:
+    """The sum in cents, the sum in whole dollars, and the sum of two whole-dollar lines."""
+    total = round(first + second, 2)
+    return total, _in_dollars(total), _in_dollars(first) + _in_dollars(second)
+
+
 def _is_credit(recorded: object, credit: float) -> bool:
     """A credit in cents, or in whole dollars."""
     return ca_values_agree(recorded, credit) or ca_values_agree(recorded, _in_dollars(credit))
@@ -3428,12 +3434,14 @@ def _education_credit_check(result: dict, profile: dict, rows: "list[dict]") -> 
             ("aotc_tentative", "aotc_tentative"), ("llc_tentative", "llc_tentative"),
             ("refundable_aotc_line29", "refundable_aotc")))
             or not _is_credit(_get_num(result, "form_1040.line_29_refundable_aotc") or 0.0, credits["refundable_aotc"])
-            or round(nonrefundable, 2) > max(credits["nonrefundable_credit"], _in_dollars(credits["nonrefundable_credit"]))):
+            or round(nonrefundable, 2) > max(_ways_to_add(credits["aotc_nonrefundable"], credits["llc_after_phaseout"]))):
         raise ValueError("compute Form 8863 from form_8863.students, coordinated rows included, "
                          "and carry its line 29 to Form 1040")
     carried = _get_num(result, "form_1040.line_20_schedule3_line8") or 0.0
-    if round(carried - min(nonrefundable, _in_dollars(nonrefundable)), 2) < 0:
-        raise ValueError("carry the education credit of Schedule 3 line 3 to Form 1040 line 20")
+    # The foreign tax credit is the other Schedule 3 credit that a return records on a line of its own.
+    foreign = _get_num(result, "form_1040.schedule_3_line_1_foreign_tax_credit") or 0.0
+    if round(carried - min(_ways_to_add(nonrefundable, foreign)), 2) < 0:
+        raise ValueError("carry the education credit of Schedule 3 line 3 to Form 1040 line 20, beside the foreign tax credit")
     if not claimed:
         return
     if not credits["allowed"] or credits["phase_out_ratio"] == 0:
@@ -3474,8 +3482,11 @@ def _form_8863_checks(result: dict, profile: dict) -> list[str]:
         )] if isinstance(section, dict) else []
         form = result.get("form_1040")
         figures.append(form.get("line_29_refundable_aotc") if isinstance(form, dict) else None)
-        claimed = any(figure not in (None, 0) for figure in figures)
-        if claimed and not qtp_student_rows(result):
+        students = section.get("students") if isinstance(section, dict) else None
+        # A student with expenses for a credit counts too: a credit nobody worked out would be lost.
+        figures += [row.get("qualified_expenses") for row in students or [] if isinstance(row, dict)
+                    and row.get("credit", "") is not None and row.get("credit_on_return") is not False]
+        if any(figure not in (None, 0) for figure in figures) and not qtp_student_rows(result):
             _education_credit_check(result, profile, [])
     except (ValueError, TypeError, OverflowError) as exc:
         return [f"Form 8863: {redact(exc)}"]

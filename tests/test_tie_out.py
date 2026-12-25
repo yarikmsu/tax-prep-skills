@@ -440,6 +440,43 @@ def test_a_credit_in_whole_dollars_is_the_same_credit():
     assert _credit_problems(ledger, result, profile) == []
 
 
+def test_two_credits_are_rounded_one_by_one():
+    # 666.66 of the AOTC and 499.55 of the LLC: 667 + 500 = 1,167, and the sum 1,166.21 is 1,166.
+    second = {"student_id": "second", "qualified_expenses": 5620, "aotc_eligible": False}
+    for shown, passes in ((1166, True), (1167, True), (1168, False)):
+        ledger, result, profile = _credit_only(FRESHMAN, second, magi=171111.20)
+        assert result["form_8863"]["nonrefundable_credit_schedule3_line3"] == 1166.21
+        result["form_8863"]["nonrefundable_credit_schedule3_line3"] = result["form_1040"]["line_20_schedule3_line8"] = shown
+        assert (_credit_problems(ledger, result, profile) == []) is passes, shown
+
+
+@pytest.mark.parametrize("foreign, carried, passes", [
+    (1500, 1500, False), (1500, 3000, True), (1500, 3400, True), (10.60, 1510.60, True), (10.60, 1511, True), (10.40, 1510, True),
+    (10.60, 1510, False)])
+def test_line_20_holds_the_foreign_tax_credit_too(foreign, carried, passes):
+    ledger, result, profile = _credit_only(FRESHMAN)
+    result["form_1040"].update(schedule_3_line_1_foreign_tax_credit=foreign, line_20_schedule3_line8=carried)
+    assert (_credit_problems(ledger, result, profile) == []) is passes
+
+
+def test_line_20_may_round_only_the_sum():
+    # 833.63 + 10.60 = 844.23, and 834 + 11 = 845. A line 20 of 844 is right as well.
+    ledger, result, profile = _credit_only(FRESHMAN, magi=168884.92)
+    assert result["form_1040"]["line_20_schedule3_line8"] == 833.63
+    result["form_1040"].update(schedule_3_line_1_foreign_tax_credit=10.60, line_20_schedule3_line8=844)
+    assert _credit_problems(ledger, result, profile) == []
+
+
+@pytest.mark.parametrize("change, passes", [
+    ({}, False), ({"credit": None, "qualified_expenses": 0}, True), ({"credit": "LLC"}, False)])
+def test_a_student_whose_credit_was_never_worked_out_is_refused(change, passes):
+    ledger, result, profile = _credit_only(FRESHMAN)
+    result["form_1040"].update(line_20_schedule3_line8=0, line_29_refundable_aotc=0)
+    result["form_8863"] = {"students": [FRESHMAN | change], "magi": 100000, "aotc_tentative": 0, "llc_tentative": 0,
+                           "refundable_aotc_line29": 0, "nonrefundable_credit_schedule3_line3": 0}
+    assert (_credit_problems(ledger, result, profile) == []) is passes
+
+
 @pytest.mark.parametrize("value", ["1500", float("nan"), True, [1500]])
 def test_a_credit_that_is_not_a_number_is_refused(value):
     for part, key in (("form_8863", "nonrefundable_credit_schedule3_line3"), ("form_1040", "line_20_schedule3_line8")):
