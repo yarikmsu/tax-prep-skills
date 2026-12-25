@@ -1023,14 +1023,22 @@ class TestTheEvalsStayOutOfCI:
     for them on a schedule — superseded, and recorded here so the next reader of
     the backlog does not implement it.
 
-    `tests/test_eval_run.py` pins the general form (only `ci.yml` may have a
-    trigger). This pins the specific one: no job in `ci.yml` runs the model
-    harness either, which the general test cannot see.
+    A key in this repository's secrets is readable by every workflow it ever gains.
     """
 
-    def test_no_job_dispatches_the_model_driven_runner(self):
-        assert "evals/run.py" not in _ci()
-        assert "evals.run" not in _ci()
+    def test_no_second_workflow_has_a_trigger(self):
+        """`on` has four spellings: YAML 1.1 reads the bare word as a boolean."""
+        def triggers(path):
+            text = path.read_text(encoding="utf-8")
+            return any(f"\n{key}:" in "\n" + text for key in ("on", '"on"', "'on'", "true", "True"))
+        workflows = sorted((REPO / ".github" / "workflows").glob("*.y*ml"))
+        assert [path.name for path in workflows if triggers(path)] == ["ci.yml"]
+
+    @pytest.mark.parametrize("runner", ["returns", "ask"])
+    def test_no_job_dispatches_a_model_driven_runner(self, runner):
+        assert (REPO / "evals" / f"{runner}.py").is_file()
+        assert f"evals/{runner}" not in _ci()
+        assert f"evals.{runner}" not in _ci()
 
     def test_no_model_credential_is_read_by_any_job(self):
         assert "ANTHROPIC_API_KEY" not in _ci()
