@@ -63,15 +63,9 @@ from agents.lib.tax_computations import (  # noqa: E402
     _return_due_date,
     _coerce_numeric,
     prior_year_prong,
-    compute_additional_medicare,
     compute_bracket_tax,
     compute_charitable_non_itemizer,
     choose_schedule_a_deduction,
-    compute_child_tax_credit,
-    compute_niit,
-    compute_qbi_deduction,
-    compute_qdcg_tax,
-    qdcg_worksheet_applies,
     compute_se_tax,
     rerun_schedule_a,
     net_capital_gains,
@@ -80,6 +74,9 @@ from agents.lib.tax_computations import (  # noqa: E402
     _CHARITABLE_NONITEMIZER_FROM,
     _SCH1A_EFFECTIVE_FROM,
     _SCH1A_EFFECTIVE_THROUGH,
+    FederalFacts,
+    FederalLaw,
+    federal_tax,
 )
 from agents.lib.tax_law_fetcher import (  # noqa: E402
     _TN_HALL_REPEAL_YEAR,
@@ -1154,6 +1151,25 @@ def _projected_se(proj: ProjectedInputs, filing_status: "str | None", fed: dict)
                           ss_wage_base=(fed.get("social_security", {}) or {}).get("wage_base"))
 
 
+def _projected_children(profile: dict, fed: dict, bin_key: str) -> "tuple[int, float, float]":
+    """The children who count for the credit, its amount and where it starts to
+    shrink. The year's figures are required only when there is such a child."""
+    children = sum(1 for d in profile.get("dependents") or [] if isinstance(d, dict) and d.get("ctc_eligible"))
+    if not children:
+        return 0, 0.0, 0.0
+    ctc_cfg = fed.get("child_tax_credit", {}) or {}
+    if not isinstance(ctc_cfg, dict):
+        raise ProjectionError("Fetch federal.child_tax_credit as the covered-year cache object")
+    amount = _nonneg_num(_fetched_num(ctc_cfg.get("amount_per_child"),
+                          "federal.child_tax_credit.amount_per_child"), "federal.child_tax_credit.amount_per_child")
+    if amount <= 0:
+        return 0, 0.0, 0.0
+    phases = ctc_cfg.get("phase_out_start")
+    key = f"federal.child_tax_credit.phase_out_start.{bin_key}"
+    return children, amount, _nonneg_num(
+        _fetched_num(phases.get(bin_key) if isinstance(phases, dict) else None, key), key)
+
+
 def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
                         requested_year: "int | None" = None, *,
                         frame_only: bool = False) -> FederalProjection:
@@ -1213,7 +1229,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
     net_ltcg = max(0.0, cap_input)
     # QBI needs taxable income BEFORE QBI and net capital gain (qualified
     # dividends + net LTCG) for the Form 8995 overall cap — so it is computed
-    # after AGI, mirroring compute_scenario. The fetched §199A threshold is
+    # after AGI, in `federal_tax`. The fetched §199A threshold is
     # passed so the over-threshold warning (8995-A wage/UBIA/SSTB limits not
     # modeled → deduction may be overstated) surfaces in the report instead of
     # silently understating projected tax for SSTB/wage-limited taxpayers.
@@ -1254,7 +1270,6 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
         sch1a > 0 and _sch1a_limits_incomplete(fed.get("schedule_1a")))
     # §170(p)'s line 13c sits beside Schedule 1-A below AGI, so it comes off
     # the QBI cap's base too.
-    ti_before_qbi = max(0.0, agi - deduction - sch1a - charitable)
     # §224 SE tips are EXCLUDED from QBI (Form 8995): when the applied Schedule
     # 1-A deduction includes self-employed qualified tips, those same dollars
     # are removed from the QBI base so they don't get both the line-13b
@@ -1269,118 +1284,72 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
         min(proj.schedule_1a_se_tips, proj.self_employment_net, sch1a)
         if sch1a > 0 else 0.0)
     qbi_base = max(0.0, proj.self_employment_net - se_tips_qbi_excl)
-    qbi_over_threshold = False
-    # Form 8995 line 12 and the QDCG worksheet price the same quantity.
-    net_capital_gain = proj.qualified_dividends + net_ltcg
-    if qbi_base > 0:
-        # §199A(c)(4) / Reg. §1.199A-3(b)(1)(vi): net the QBI base by the
-        # deductible half of SE tax (the SE-tips exclusion is already applied in
-        # qbi_base above; SE health insurance / retirement are not projection
-        # inputs). Omitting it overstates the QBI deduction and understates
-        # projected tax for a self-employed filer.
-        qbi_res = compute_qbi_deduction(
-            qbi_base, 0.0, rate=fed.get("qbi_deduction_rate", 0.20),
-            taxable_income_before_qbi=ti_before_qbi,
-            net_capital_gain=net_capital_gain,
-            threshold=(fed.get("qbi_threshold") or {}).get(qbi_status_key(fs)),
-            half_se_tax=se["deductible_half"],
-        )
-        qbi = qbi_res["total_deduction"]
-        qbi_over_threshold = bool(qbi_res.get("over_threshold"))
-    else:
-        qbi = 0.0
+    cg_zero, cg_fifteen = capital_gains_limits(tax_law, fs, "federal projection")
+    children, per_child, phase_out_start = _projected_children(profile, fed, bin_key)
+    addl_cfg = fed.get("additional_medicare_tax", {}) or {}
+    # NIIT degrades to $0 when tax_law has no niit block (threshold None).
+    niit_cfg = fed.get("niit", {}) or {}
+    niit_thr_map = niit_cfg.get("threshold") or {}
+    law = FederalLaw(
+        brackets=brackets, cg_zero_limit=cg_zero, cg_fifteen_limit=cg_fifteen,
+        qbi_rate=fed.get("qbi_deduction_rate", 0.20),
+        # The fetched §199A threshold, so the over-threshold warning (8995-A
+        # wage/UBIA/SSTB limits not modeled → deduction may be overstated)
+        # surfaces in the report instead of silently understating projected tax
+        # for SSTB/wage-limited taxpayers.
+        qbi_threshold=(fed.get("qbi_threshold") or {}).get(qbi_status_key(fs)),
+        ctc_per_child=per_child, ctc_phase_out_start=phase_out_start,
+        addl_medicare_threshold=additional_medicare_threshold(tax_law, fs),
+        addl_medicare_rate=addl_cfg.get("rate", 0.009),
+        niit_threshold=niit_thr_map.get(full_key) or niit_thr_map.get(bin_key),
+        niit_rate=niit_cfg.get("rate", 0.038) or 0.038)
+
+    def price(line_12: float, line_13c: float) -> dict:
+        # §170(p)'s line 13c sits beside Schedule 1-A below AGI, so it comes off
+        # the QBI cap's base too.
+        facts = FederalFacts(
+            total_income=gross, adjustments=adjustments, deduction=line_12, other_deductions=sch1a + line_13c,
+            qualified_dividends=proj.qualified_dividends, net_long_term_gain=net_ltcg,
+            # §199A(c)(4) / Reg. §1.199A-3(b)(1)(vi): QBI is net of the deductible
+            # half of SE tax. SE health insurance and retirement are not
+            # projection inputs.
+            qbi_income=qbi_base, half_se_tax=se["deductible_half"], ctc_children=children,
+            se_tax=se["se_tax"], se_earnings=se["se_earnings"], medicare_wages=proj.medicare_wages or proj.wages,
+            # Form 8960 line 5a is the net gain/loss AS INCLUDED IN AGI — a net capital
+            # loss reduces NII by the capped allowed amount (-$3K/-$1.5K-MFS), it is not
+            # floored at zero. cap_gain_in_gross + ordinary_short is exactly that figure
+            # (full combined gain when positive, capped loss when negative).
+            net_investment_income=(proj.taxable_interest + proj.ordinary_dividends
+                                   + cap_gain_in_gross + ordinary_short))
+        # ProjectionError, not the engine's ValueError: this is the type every
+        # caller of this module already handles, and the error is a workspace
+        # state (an unfetched cache), not a bad argument.
+        try:
+            return federal_tax(facts, law)
+        except ValueError as e:
+            raise ProjectionError(str(e)) from None
+
+    tax = price(deduction, charitable)
     if schedule_a is not None:
         # §68's base uses QBI computed WITHOUT the haircut. Re-price with
         # that provisional deduction, then re-compute QBI against final line 12.
         top = max(brackets, key=lambda b: b.get("rate", 0))
-        base = max(0.0, agi - sch1a - qbi - _num(top.get("min"), "top bracket"))
+        base = max(0.0, agi - sch1a - tax["qbi_deduction"] - _num(top.get("min"), "top bracket"))
         schedule_a = _forecast_schedule_a(proj, agi, fs, proj_year, std, fed, base)
         deduction, itemized, charitable = _schedule_a_deductions(schedule_a)
-        ti_before_qbi = max(0.0, agi - deduction - sch1a - charitable)
-        if qbi_base > 0:
-            qbi_res = compute_qbi_deduction(
-                qbi_base, 0.0, rate=fed.get("qbi_deduction_rate", 0.20),
-                taxable_income_before_qbi=ti_before_qbi,
-                net_capital_gain=net_capital_gain,
-                threshold=(fed.get("qbi_threshold") or {}).get(qbi_status_key(fs)),
-                half_se_tax=se["deductible_half"])
-            qbi = qbi_res["total_deduction"]
-            qbi_over_threshold = bool(qbi_res.get("over_threshold"))
-    taxable_income = max(0.0, ti_before_qbi - qbi)
-
-    cg_zero, cg_fifteen = capital_gains_limits(tax_law, fs, "federal projection")
-    # ProjectionError, not the engine's ValueError: this is the type every
-    # caller of this module already handles, and the error is a workspace
-    # state (an unfetched cache), not a bad argument.
-    try:
-        worksheet = qdcg_worksheet_applies(net_capital_gain, cg_zero, cg_fifteen)
-    except ValueError as e:
-        raise ProjectionError(str(e)) from None
-    if worksheet:
-        qd = compute_qdcg_tax(taxable_income, proj.qualified_dividends, net_ltcg,
-                              brackets, cg_zero, cg_fifteen)
-        tax_before_credits = qd["final_tax"]
-        used_qdcg = qd["used_qdcg_worksheet"]
-    else:
-        tax_before_credits, _ = compute_bracket_tax(taxable_income, brackets)
-        used_qdcg = False
-
-    deps = profile.get("dependents") or []
-    n_ctc = sum(1 for d in deps if isinstance(d, dict) and d.get("ctc_eligible"))
-    ctc_cfg = fed.get("child_tax_credit", {}) or {}
-    ctc = 0.0
-    if n_ctc:
-        if not isinstance(ctc_cfg, dict):
-            raise ProjectionError("Fetch federal.child_tax_credit as the covered-year cache object")
-        amount = _nonneg_num(_fetched_num(ctc_cfg.get("amount_per_child"),
-                              "federal.child_tax_credit.amount_per_child"), "federal.child_tax_credit.amount_per_child")
-        if amount > 0:
-            phases = ctc_cfg.get("phase_out_start")
-            phaseout_key = f"federal.child_tax_credit.phase_out_start.{bin_key}"
-            phaseout = _nonneg_num(_fetched_num(phases.get(bin_key) if isinstance(phases, dict) else None,
-                                               phaseout_key), phaseout_key)
-            ctc = compute_child_tax_credit(n_ctc, amount, agi, phaseout)["credit_allowed"]
-
-    addl_cfg = fed.get("additional_medicare_tax", {}) or {}
-    addl_threshold = additional_medicare_threshold(tax_law, fs)
-    medicare_wages = proj.medicare_wages or proj.wages
-    if addl_threshold is not None:
-        addl = compute_additional_medicare(
-            medicare_wages, se["se_earnings"], addl_threshold,
-            proj.medicare_withheld, rate=addl_cfg.get("rate", 0.009),
-        )["additional_tax"]
-    else:
-        addl = 0.0
-
-    # NIIT (Form 8960): 3.8% of the lesser of net investment income and MAGI
-    # (≈AGI) over the threshold. Omitting it understated the projected total —
-    # and therefore the safe-harbor target — for high earners with investment
-    # income. Degrades to $0 when tax_law has no niit block (threshold None).
-    niit_cfg = fed.get("niit", {}) or {}
-    niit_thr_map = niit_cfg.get("threshold") or {}
-    niit_threshold = niit_thr_map.get(full_key) or niit_thr_map.get(bin_key)
-    # Form 8960 line 5a is the net gain/loss AS INCLUDED IN AGI — a net capital
-    # loss reduces NII by the capped allowed amount (-$3K/-$1.5K-MFS), it is not
-    # floored at zero. cap_gain_in_gross + ordinary_short is exactly that figure
-    # (full combined gain when positive, capped loss when negative);
-    # compute_niit itself returns 0 when total NII goes non-positive.
-    nii = (proj.taxable_interest + proj.ordinary_dividends
-           + cap_gain_in_gross + ordinary_short)
-    niit = compute_niit(agi, nii, niit_threshold, rate=niit_cfg.get("rate", 0.038) or 0.038)
-
-    total_tax = max(0.0, tax_before_credits - ctc) + se["se_tax"] + addl + niit
-    balance = round(total_tax - proj.federal_withholding - proj.estimated_fed_paid, 2)
+        tax = price(deduction, charitable)
+    balance = round(tax["total_federal_tax"] - proj.federal_withholding - proj.estimated_fed_paid, 2)
 
     federal = FederalProjection(
-        gross_income=round(gross, 2), adjustments=round(adjustments, 2), agi=round(agi, 2),
-        taxable_income=round(taxable_income, 2), tax_before_credits=round(tax_before_credits, 2),
-        ctc=round(ctc, 2), se_tax=round(se["se_tax"], 2), additional_medicare=round(addl, 2),
-        total_tax=round(total_tax, 2), withholding=round(proj.federal_withholding, 2),
-        estimates_paid=round(proj.estimated_fed_paid, 2), balance=balance, used_qdcg=used_qdcg,
-        niit=round(niit, 2), qbi_over_threshold=qbi_over_threshold,
+        gross_income=tax["gross_income"], adjustments=tax["adjustments"], agi=tax["agi"],
+        taxable_income=tax["taxable_income"], tax_before_credits=tax["tax_before_credits"],
+        ctc=tax["ctc"], se_tax=tax["se_tax"], additional_medicare=tax["additional_medicare"],
+        total_tax=tax["total_federal_tax"], withholding=round(proj.federal_withholding, 2),
+        estimates_paid=round(proj.estimated_fed_paid, 2), balance=balance, used_qdcg=tax["used_qdcg"],
+        niit=tax["niit"], qbi_over_threshold=tax["qbi_over_threshold"],
         schedule_1a_unfetched=schedule_1a_unfetched,
         deduction=round(deduction, 2), itemized=itemized,
-        schedule_1a_deduction=round(sch1a, 2), qbi_deduction=round(qbi, 2),
+        schedule_1a_deduction=round(sch1a, 2), qbi_deduction=tax["qbi_deduction"],
         charitable_non_itemizer_deduction=round(charitable, 2),
         schedule_a_repriced=schedule_a is not None,
         schedule_a_notes=[] if schedule_a is None else schedule_a["notes"],

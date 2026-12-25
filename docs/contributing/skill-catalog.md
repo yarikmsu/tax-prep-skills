@@ -455,6 +455,16 @@ kept at full precision (the IRS 3-dp form rule injects error — matches tax sof
 `/tax-verify`). Federal-only v1.
 
 
+### One federal tax computation
+
+`federal_tax` in `agents/lib/tax_computations` works out Form 1040 lines 11 to 24 for every
+caller. `compute_scenario` (scenario, Roth ladder, Roth plan, harvest, PTET) and
+`project_federal_tax` (projection) turn their inputs into `FederalFacts` and call
+`federal_tax`. `return_builder` holds the lines a return records, so
+it takes `line_16_tax` and `line_22_tax` and adds up the rest as the form prints it. Put a
+federal rule in it, not in a planner: `tests/test_liability.py` fails when another module
+works out line 16 or the child credit.
+
 ### Read-only planning skills
 
 - `agents/lib/education_plan.py` is called from `/tax-compute` after the

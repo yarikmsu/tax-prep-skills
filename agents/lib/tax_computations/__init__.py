@@ -16,6 +16,7 @@ All bracket/threshold/credit values come from tax_law JSON.
 import datetime
 import inspect
 import math
+from dataclasses import dataclass
 
 # No `sys.path` bootstrap. The line that stood here counted TWO directories up
 # to reach the repository root, which was right while this was
@@ -1467,7 +1468,7 @@ def compute_qbi_deduction(
     rate: float = 0.20,
     taxable_income_before_qbi: float = None,
     net_capital_gain: float = None,
-    threshold: float = None,
+    threshold: "float | None" = None,
     tax_year: int = None,
     qbi_minimum: dict = None,
     active_qualified_trade: bool = False,
@@ -3521,30 +3522,129 @@ def compute_espp_disposition(
     }
 
 
+# ---------------------------------------------------------------------------
+# The one federal tax computation: Form 1040 lines 11 to 24 from their parts
+# ---------------------------------------------------------------------------
+# Every plan and projection prices with `federal_tax`: a caller turns its own
+# inputs into `FederalFacts` and never works out the tax beside it. The return
+# builder holds the lines a return records, so it takes line 16 and line 22 from
+# here and adds up the rest as the form prints it.
 
 
+@dataclass(frozen=True)
+class FederalLaw:
+    """The covered year's figures for one filing status, already fetched."""
+    brackets: "list[dict]"
+    cg_zero_limit: "float | None" = None
+    cg_fifteen_limit: "float | None" = None
+    qbi_rate: float = 0.20
+    qbi_threshold: "float | None" = None
+    qbi_minimum: "dict | None" = None
+    ctc_per_child: "float | None" = None
+    ctc_phase_out_start: "float | None" = None
+    addl_medicare_threshold: "float | None" = None
+    addl_medicare_rate: float = 0.009
+    niit_threshold: "float | None" = None
+    niit_rate: float = 0.038
+    # The year's printed Tax Table, for a return. A plan leaves it out: a $50
+    # row's step would read as a jump in what one more dollar costs.
+    tax_table: "dict | None" = None
 
 
+@dataclass(frozen=True)
+class FederalFacts:
+    """One household's amounts, each on the line named beside it."""
+    total_income: float                 # line 9
+    adjustments: float                  # line 10
+    deduction: float                    # line 12
+    other_deductions: float = 0.0       # lines 13b and 13c
+    qualified_dividends: float = 0.0    # line 3a
+    net_long_term_gain: float = 0.0     # taxed at the capital-gain rates
+    qbi_income: float = 0.0             # Form 8995 line 2, before `half_se_tax`
+    half_se_tax: float = 0.0            # left out of `qbi_income` by the caller
+    reit_dividends: float = 0.0         # Form 8995 line 6
+    qbi_component: float = 0.0          # a component the return worked, held
+    ctc_children: int = 0
+    se_tax: float = 0.0                 # Schedule 2 line 4
+    se_earnings: float = 0.0            # Form 8959 line 8
+    medicare_wages: float = 0.0         # Form 8959 line 4
+    net_investment_income: float = 0.0  # Form 8960 line 8
 
 
+def line_16_tax(taxable: float, qualified_dividends: float, net_long_term_gain: float, law: FederalLaw,
+                *, schedule_d_worksheet: "dict | None" = None) -> "tuple[float, bool]":
+    """Line 16, and whether the capital-gain rates lowered it: the Schedule D Tax
+    Worksheet where its inputs are given, else the Qualified Dividends and
+    Capital Gain Tax Worksheet, else the regular tax."""
+    if schedule_d_worksheet is not None:
+        priced = compute_schedule_d_tax_worksheet(taxable, **schedule_d_worksheet, tax_table=law.tax_table)
+        return priced["final_tax"], True
+    zero, fifteen = law.cg_zero_limit, law.cg_fifteen_limit
+    # Refuses a gain with a limit missing, so both are there past this line.
+    applies = qdcg_worksheet_applies(qualified_dividends + net_long_term_gain, zero, fifteen)
+    if applies and zero is not None and fifteen is not None:
+        priced = compute_qdcg_tax(taxable, qualified_dividends, net_long_term_gain, law.brackets,
+                                         zero, fifteen, tax_table=law.tax_table)
+        return priced["final_tax"], priced["used_qdcg_worksheet"]
+    return compute_regular_tax(taxable, law.brackets, law.tax_table), False
 
 
+def line_22_tax(tax: float, schedule_2_part_1: float, credits: float) -> float:
+    """Line 16 and Schedule 2 Part I less the nonrefundable credits. They offset
+    the AMT too, never the other taxes on line 23."""
+    return max(0.0, tax + schedule_2_part_1 - credits)
 
 
+def _qbi(facts: FederalFacts, law: FederalLaw, before_qbi: float, net_capital_gain: float) -> "tuple[float, bool]":
+    """Line 13a, and whether income is over the Form 8995-A threshold."""
+    allowed, over = 0.0, False
+    if facts.qbi_income or facts.reit_dividends:
+        priced = compute_qbi_deduction(
+            facts.qbi_income, facts.reit_dividends, rate=law.qbi_rate, taxable_income_before_qbi=before_qbi,
+            net_capital_gain=net_capital_gain, threshold=law.qbi_threshold, half_se_tax=facts.half_se_tax,
+            **(law.qbi_minimum or {}))
+        allowed, over = priced["total_deduction"], bool(priced.get("over_threshold"))
+    if facts.qbi_component:
+        # The component is the return's, W-2 limits included. Only the cap on
+        # taxable income moves with a plan.
+        allowed = round(min(allowed + facts.qbi_component,
+                            max(0.0, law.qbi_rate * (before_qbi - net_capital_gain))), 2)
+    return allowed, over
 
 
-
-
-
-
-
-
-
-
-
-
-
-
+def federal_tax(facts: FederalFacts, law: FederalLaw) -> dict:
+    """Lines 11 to 24 for a household that a plan or a projection describes."""
+    agi = max(0.0, facts.total_income - facts.adjustments)
+    before_qbi = max(0.0, agi - facts.deduction - facts.other_deductions)
+    # Form 8995 line 12 and the capital-gain worksheet price the same quantity.
+    net_capital_gain = facts.qualified_dividends + facts.net_long_term_gain
+    qbi, over_threshold = _qbi(facts, law, before_qbi, net_capital_gain)
+    taxable = max(0.0, before_qbi - qbi)
+    tax, used_qdcg = line_16_tax(taxable, facts.qualified_dividends, facts.net_long_term_gain, law)
+    ctc = addl = 0.0
+    if facts.ctc_children and law.ctc_per_child:
+        ctc = compute_child_tax_credit(
+            facts.ctc_children, law.ctc_per_child, agi, law.ctc_phase_out_start or 0)["credit_allowed"]
+    if law.addl_medicare_threshold is not None:
+        addl = compute_additional_medicare(facts.medicare_wages, facts.se_earnings, law.addl_medicare_threshold,
+                                                  0, rate=law.addl_medicare_rate)["additional_tax"]
+    niit = compute_niit(agi, facts.net_investment_income, law.niit_threshold, rate=law.niit_rate)
+    total = line_22_tax(tax, 0.0, ctc) + facts.se_tax + addl + niit
+    return {
+        "gross_income": round(facts.total_income, 2),
+        "adjustments": round(facts.adjustments, 2),
+        "agi": round(agi, 2),
+        "qbi_deduction": round(qbi, 2),
+        "qbi_over_threshold": over_threshold,
+        "taxable_income": round(taxable, 2),
+        "tax_before_credits": round(tax, 2),
+        "used_qdcg": used_qdcg,
+        "ctc": round(ctc, 2),
+        "se_tax": round(facts.se_tax, 2),
+        "additional_medicare": round(addl, 2),
+        "niit": round(niit, 2),
+        "total_federal_tax": round(total, 2),
+    }
 
 
 # Normalized income inputs a scenario operates on. Keys map 1:1 to baseline
@@ -3663,8 +3763,8 @@ def compute_scenario(
     Roth conversion ladder (#6). It is a SIMPLIFIED federal recompute (it does not
     reproduce every credit/schedule of a filed return); callers anchor the absolute
     figure to the real result.json line 24 and use only the *difference* between two
-    compute_scenario calls. Mirrors projection.project_federal_tax so scenario numbers
-    stay consistent with the rest of the toolkit.
+    compute_scenario calls. The tax itself is `federal_tax`, the same function
+    that prices a projection.
 
     Args:
         baseline: Normalized income inputs (keys in SCENARIO_INPUT_KEYS). Missing keys
@@ -3774,24 +3874,15 @@ def compute_scenario(
         ss_wage_base=ss_wage_base, capital_loss_limit=capital_loss_limit, held=held)
     gross += ss_change
     adjustments = se["deductible_half"] + held.get("other_adjustments", 0.0)
-    agi = max(0.0, gross - adjustments)
-
-    net_ltcg = max(0.0, capital_gains)
     # Qualified dividends are a subset of ordinary dividends (which are already in
     # gross), so they can never exceed them. Clamp defensively: a malformed input
     # with qualified > ordinary must not move income into the preferential bucket
     # that does not exist in gross income (which would lower tax for free).
     eff_qualified = min(max(0.0, qualified_dividends), max(0.0, ordinary_dividends))
 
-    # QBI needs taxable income BEFORE QBI (Form 8995 line 11) and net capital gain
-    # (line 12 = qualified dividends + net LTCG) for the overall cap, so it is
-    # computed after AGI and the preferential-income figures.
-    ti_before_qbi = max(0.0, agi - deduction - schedule_1a_deduction)
-    # Form 8995 line 12 and the QDCG worksheet price the same quantity.
-    net_capital_gain = eff_qualified + net_ltcg
     # The return's own Form 8995 line 2 is already net of the SEP and health
     # insurance deductions, so a scenario moves it by the change.
-    recorded_qbi, reit = held.get("qbi_income"), held.get("reit_dividends", 0.0)
+    recorded_qbi = held.get("qbi_income")
     qbi_income, half = 0.0, 0.0
     if recorded_qbi is not None:
         qbi_income = max(0.0, recorded_qbi + (se_net - held["se_net"]) - (se["deductible_half"] - held["se_half"]))
@@ -3802,69 +3893,25 @@ def compute_scenario(
         # inputs). Omitting it overstates the QBI deduction and understates the
         # scenario tax for a self-employed filer.
         qbi_income, half = max(0.0, se_net - min(se_tips, se_net, schedule_1a_deduction)), se["deductible_half"]
-    qbi = 0.0
-    if qbi_income or reit:
-        qbi = compute_qbi_deduction(
-            qbi_income, reit, rate=qbi_rate,
-            taxable_income_before_qbi=ti_before_qbi,
-            net_capital_gain=net_capital_gain,
-            half_se_tax=half,
-            **(qbi_minimum or {}),
-        )["total_deduction"]
-    # A K-1 or a REIT fund with no business of the filer's own: the components
-    # are the return's, W-2 limits included, and only the overall cap moves.
-    component = held.get("qbi_component", 0.0)
-    if component:
-        qbi = round(min(qbi + component, max(0.0, qbi_rate * (ti_before_qbi - net_capital_gain))), 2)
-    taxable_income = max(0.0, ti_before_qbi - qbi)
-    if qdcg_worksheet_applies(net_capital_gain,
-                              cg_zero_limit, cg_fifteen_limit):
-        qd = compute_qdcg_tax(taxable_income, eff_qualified, net_ltcg,
-                              brackets, cg_zero_limit, cg_fifteen_limit)
-        tax_before_credits = qd["final_tax"]
-        used_qdcg = qd["used_qdcg_worksheet"]
-    else:
-        tax_before_credits, _ = compute_bracket_tax(taxable_income, brackets)
-        used_qdcg = False
-
-    if num_ctc_children and ctc_per_child:
-        ctc = compute_child_tax_credit(
-            num_ctc_children, ctc_per_child, agi, ctc_phase_out_start or 0
-        )["credit_allowed"]
-    else:
-        ctc = 0.0
-
-    if addl_medicare_threshold is not None:
-        # Floor wages at 0 (mirrors the SE-tax call): a wage-reducing delta can drive
-        # merged wages negative, and compute_additional_medicare rejects negative wages.
-        # Beside a recorded box 5, a raise lifts it and a cut does not: the cut is
-        # usually a 401(k) deferral, which box 5 includes, and holding it can
-        # only make the saving read low.
-        medicare_wages = (max(0.0, wages) if held.get("medicare_wages") is None else
-                          held["medicare_wages"] + max(0.0, wages - held["wages"]))
-        addl = compute_additional_medicare(
-            medicare_wages, se["se_earnings"], addl_medicare_threshold, 0,
-            rate=addl_medicare_rate,
-        )["additional_tax"]
-    else:
-        addl = 0.0
-
-    total = max(0.0, tax_before_credits - ctc) + se["se_tax"] + addl
-
-    return {
-        "gross_income": round(gross, 2),
-        "taxable_ss": taxable_ss,
-        "adjustments": round(adjustments, 2),
-        "agi": round(agi, 2),
-        "taxable_income": round(taxable_income, 2),
-        "tax_before_credits": round(tax_before_credits, 2),
-        "ctc": round(ctc, 2),
-        "se_tax": round(se["se_tax"], 2),
-        "additional_medicare": round(addl, 2),
-        "qbi_deduction": round(qbi, 2),
-        "total_federal_tax": round(total, 2),
-        "used_qdcg": used_qdcg,
-    }
+    # Floor wages at 0 (mirrors the SE-tax call): a wage-reducing delta can drive
+    # merged wages negative, and compute_additional_medicare rejects negative wages.
+    # Beside a recorded box 5, a raise lifts it and a cut does not: the cut is
+    # usually a 401(k) deferral, which box 5 includes, and holding it can
+    # only make the saving read low.
+    medicare_wages = (max(0.0, wages) if held.get("medicare_wages") is None else
+                      held["medicare_wages"] + max(0.0, wages - held["wages"]))
+    facts = FederalFacts(
+        total_income=gross, adjustments=adjustments, deduction=deduction,
+        other_deductions=schedule_1a_deduction, qualified_dividends=eff_qualified,
+        net_long_term_gain=max(0.0, capital_gains), qbi_income=qbi_income, half_se_tax=half,
+        reit_dividends=held.get("reit_dividends", 0.0), qbi_component=held.get("qbi_component", 0.0),
+        ctc_children=num_ctc_children, se_tax=se["se_tax"], se_earnings=se["se_earnings"],
+        medicare_wages=medicare_wages)
+    law = FederalLaw(
+        brackets=brackets, cg_zero_limit=cg_zero_limit, cg_fifteen_limit=cg_fifteen_limit, qbi_rate=qbi_rate,
+        qbi_minimum=qbi_minimum, ctc_per_child=ctc_per_child, ctc_phase_out_start=ctc_phase_out_start,
+        addl_medicare_threshold=addl_medicare_threshold, addl_medicare_rate=addl_medicare_rate)
+    return {**federal_tax(facts, law), "taxable_ss": taxable_ss}
 
 
 # ---------------------------------------------------------------------------
