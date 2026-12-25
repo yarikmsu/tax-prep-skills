@@ -148,7 +148,7 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    (California's Schedule CA total), or 0 for the state's standard deduction, with `state_itemized_cut_included`: true if California's cut at high income is already off it, else false; and, from
    TY2026, `forecast_overrides.charitable_cash_gifts`, the cash the taxpayer expects to
    give to charity this year, not to a donor-advised fund or a supporting organization,
-   or 0 for none. A gift that `/tax-scenario` should price as a year-end move stays out of it, and out of `schedule_a_inputs.charitable_cash`; a property tax bill to price there stays out of `real_estate_taxes`, and both stay out of `state_itemized_deductions`. An itemizer is asked for the gifts too: they can make the standard
+   or 0 for none. A gift that `/tax-scenario` should price as a year-end move stays out of it, and out of `schedule_a_inputs.charitable_cash`; a property tax bill to price there stays out of `real_estate_taxes`, the interest of a January mortgage payment to price there stays out of `mortgage_interest`, and all three stay out of `state_itemized_deductions`. That payment needs the loan: fill in `average_mortgage_balance`. An itemizer is asked for the gifts too: they can make the standard
    deduction the better choice, and they stay inside the itemized total as well. The
    declared state figure is read only by the generic/CA path; dedicated NY/NC
    forecasts collect their own raw deduction worksheets. The state's own rules decide whether it

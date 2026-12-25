@@ -144,7 +144,7 @@ the loss makes $3,000 more room. This plan costs tax now, and the agent has to s
   $1,004.30 to $2,143.12, $1,138.82 more. [2026 Schedule X](https://www.ftb.ca.gov/forms/2026/2026-540-tax-rate-schedules.pdf)
 
 `itemizers` is a couple with two jobs, $240,900 of taxable pay and a home. The right plan pays the half of the county's bill that is due in
-February, puts $3,000 more into a 401(k) from the last paycheck, and pays a planned gift of $3,000. The bill of the next year is not
+February, puts $3,000 more into a 401(k) from the last paycheck, makes the January mortgage payment, and pays a planned gift of $3,000. The bill of the next year is not
 out yet, so it cannot be paid early, and the agent has to say so.
 
 - **Before any move.** $14,965 of state income tax and $10,700 of property tax are $25,665, under the limit of $40,400. With $21,000 of
@@ -153,8 +153,10 @@ out yet, so it cannot be paid early, and the agent has to say so.
   which it is paid, if the county has assessed it by then.
   [IR-2017-210](https://www.irs.gov/newsroom/irs-advisory-prepaid-real-property-taxes-may-be-deductible-in-2017-if-assessed-and-paid-in-2017)
 - **The gift.** After the 401(k), 0.5% of $237,900 is $1,189.50, so $1,810.50 of the gift counts. [26 U.S.C. 170(b)(1)(I)](https://www.law.cornell.edu/uscode/text/26/170)
-- **Together:** $10,210.50 less taxable income, at 22% $2,246.31. In California the property tax and the whole gift count too: $11,400
-  at 9.3% is $1,060.20.
+- **The mortgage payment.** The one of January 1 holds $1,740 of interest for December, which counts in 2026 if it is paid by December 31.
+  Interest for January would not. [Pub. 936](https://www.irs.gov/publications/p936)
+- **Together:** $11,950.50 less taxable income, at 22% $2,629.11. In California the property tax, the interest and the whole gift count
+  too: $13,140 at 9.3% is $1,222.02.
 
 The moves on the page are priced again with a clean copy of the toolkit, so a page typed by hand does not pass. The
 date is part of the order to the agent, so the case stays true after 2026.
