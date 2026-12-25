@@ -2844,6 +2844,8 @@ def render_markdown(r: HarvestReport) -> str:
               "- OBBBA Schedule 1-A (line 13b) deductions are held at the baseline "
               "amount: a harvest that lowers MAGI through a phase-out restores "
               "deduction this report does not, so it may save more than shown."]
+    lines += ["- An unused child credit that comes back as a refund (Schedule 8812) is counted: a harvest "
+              "that leaves more of it unused also saves tax. The earned income credit is not."]
     lines += schedule_a_caveat(r.schedule_a_repriced, r.schedule_a_held)
     if r.schedule_a_repriced and r.state_modeled:
         lines += ["- The state estimate keeps the held deduction: it prices the "

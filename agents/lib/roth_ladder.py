@@ -786,6 +786,8 @@ def render_markdown(r: LadderReport) -> str:
               "regular-worksheet inputs. Gross benefits, tax-exempt interest, exclusion "
               "add-backs and non-SE adjustments stay fixed. Lump-sum and combined IRA "
               "worksheets require separate review."]
+    lines += ["- An unused child credit that comes back as a refund (Schedule 8812) is counted: a conversion "
+              "that lowers the refund costs that much. The earned income credit is not."]
     lines += schedule_a_caveat(r.schedule_a_repriced, r.schedule_a_held)
     lines += salt_phasedown_caveat(
         r.salt_cap_may_move, "rungs that carry modified AGI above the threshold can cost "

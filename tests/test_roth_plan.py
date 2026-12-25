@@ -29,7 +29,7 @@ def law(year=2025):
         "filing_statuses": {s: copy.deepcopy(status) for s in ("single", "mfj", "mfs", "hoh")},
         "capital_gains_rates": {"zero_pct_limit": {s: 60000 for s in ("single", "mfj", "mfs", "hoh")},
                                 "fifteen_pct_limit": {s: 150000 for s in ("single", "mfj", "mfs", "hoh")}},
-        "child_tax_credit": {"amount_per_child": 2000, "phase_out_start": {"single": 300000, "mfj": 600000}},
+        "child_tax_credit": {"amount_per_child": 2000, "refundable_limit": 1700, "phase_out_start": {"single": 300000, "mfj": 600000}},
         "additional_medicare_tax": {"rate": .009, "threshold": {"single": 200000, "mfj": 400000, "mfs": 100000}},
         "niit": {"rate": .038, "threshold": {"single": 200000, "mfj": 400000, "mfs": 100000}},
         "social_security": {"wage_base": 200000}, "qbi_deduction_rate": .2,
@@ -762,11 +762,11 @@ def test_tax_exempt_interest_is_part_of_irmaa_magi():
         build(r=r)
 
 
-def test_child_credit_years_say_the_refundable_credit_is_not_repriced():
+def test_child_credit_years_count_the_refund_of_the_credit():
     p = future_plan()
     p["years"][0]["ctc_children"] = 2
-    assert any("additional child tax credit" in note for note in build(p)["years"][0]["notes"])
-    assert any("additional child tax credit" in line for line in P.LIMITATIONS)
+    assert any("refund of an unused child credit" in note for note in build(p)["years"][0]["notes"])
+    assert any("refund of the child credit" in line for line in P.LIMITATIONS)
 
 
 def test_a_forecast_loss_cannot_ride_in_other_ordinary_income():

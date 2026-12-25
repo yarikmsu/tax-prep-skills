@@ -3827,6 +3827,7 @@ def compute_scenario(
     niit_rate: float = 0.038,
     qbi_threshold: "float | None" = None,
     qbi_phase_in_range: "float | None" = None,
+    ctc_refundable_limit: "float | None" = None,
 ) -> dict:
     """Recompute the federal tax outcome for a normalized income set + a signed delta.
 
@@ -3855,6 +3856,9 @@ def compute_scenario(
         qbi_rate: Sec 199A rate.
         num_ctc_children, ctc_per_child, ctc_phase_out_start: CTC params; credit is 0
                   unless num_ctc_children and ctc_per_child are both set.
+        ctc_refundable_limit: The most of the credit that can come back for each
+                  child (Schedule 8812 line 16b). Required where the tax does not
+                  use up the credit.
         addl_medicare_threshold, addl_medicare_rate: Form 8959 params; skipped when
                   threshold is None.
         capital_loss_limit: Max net capital loss deductible against ordinary income
@@ -3866,7 +3870,9 @@ def compute_scenario(
     Returns:
         Dict with the federal outcome (all rounded to 2 dp):
         gross_income, taxable_ss, adjustments, agi, taxable_income, tax_before_credits, ctc,
-        se_tax, additional_medicare, total_federal_tax, used_qdcg.
+        se_tax, additional_medicare, ctc_refund, total_federal_tax, used_qdcg.
+        The total is line 24 less `ctc_refund`, so it can be negative: income
+        that only uses up an unused child credit lowers the refund by as much.
 
     Raises:
         ValueError: If any present baseline/delta value is non-numeric (including
@@ -3997,6 +4003,13 @@ def compute_scenario(
         niit_threshold=niit_threshold, niit_rate=niit_rate, qbi_threshold=qbi_threshold,
         qbi_phase_in_range=qbi_phase_in_range)
     priced = federal_tax(facts, law)
+    refund = 0.0
+    if num_ctc_children and ctc_per_child:
+        refund = compute_child_tax_credit(
+            num_ctc_children, ctc_per_child, priced["agi"], ctc_phase_out_start or 0,
+            tax_liability=priced["tax_before_credits"],
+            earned_income=max(0.0, wages + se_net - se["deductible_half"]),
+            actc_limit_per_child=ctc_refundable_limit)["refundable_actc"]
     limit, before_qbi = "", priced["taxable_income"] + priced["qbi_deduction"]
     if qbi_threshold is None:
         limit = "unknown" if qbi_income > half or facts.qbi_component_limited else ""
@@ -4006,7 +4019,8 @@ def compute_scenario(
         limit = "recorded" if trade else "assumed"
     # What limits the business deduction: nothing, the wages and property on
     # record, none of either, or an income limit that was not fetched.
-    return {**priced, "taxable_ss": taxable_ss, "qbi_limit": limit}
+    return {**priced, "taxable_ss": taxable_ss, "qbi_limit": limit, "ctc_refund": refund,
+            "total_federal_tax": round(priced["total_federal_tax"] - refund, 2)}
 
 
 # ---------------------------------------------------------------------------

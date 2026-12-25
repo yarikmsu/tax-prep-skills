@@ -57,7 +57,7 @@ LIMITATIONS = [
     "No RMDs, inherited IRAs, new IRA contributions, other IRA distributions, withholding from the IRA, multiple owners or Roth distribution five-year rules.",
     "A forecast year prices self-employment tax for one business owner.",
     "Growth is an explicit forecast assumption applied after conversion; Form 8606 line 6 is the grown Dec 31 value, which starts the next year. Taxes are paid from outside the IRA. No investment tax or spending cash-flow model.",
-    "Refundable credits, including the additional child tax credit, are not repriced.",
+    "Refundable credits other than the refund of the child credit (Schedule 8812) are not repriced.",
     "Annual net gains/losses must include separately reviewed carryforwards. Only IRA basis and balances carry automatically between plan years.",
     "Medicare costs cover the entered enrollment months for Parts B and D before any appeal or other relief. Premium costs are separate from income tax.",
 ]
@@ -386,7 +386,7 @@ def _year_inputs(row: dict, law: dict, half_se: "float | None" = None) -> tuple[
             if upper <= previous:
                 raise PlanError("Federal brackets must ascend")
             previous = upper
-    for key in ("ctc_per_child", "ctc_phase_out_start", "addl_medicare_threshold", "ss_wage_base"):
+    for key in ("ctc_per_child", "ctc_phase_out_start", "ctc_refundable_limit", "addl_medicare_threshold", "ss_wage_base"):
         if kwargs[key] is not None:
             _number(kwargs[key], key)
     for key in ("qbi_rate", "addl_medicare_rate"):
@@ -768,9 +768,7 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
         if threshold is None and row["net_investment_income"]:
             notes.append("NIIT not modeled; federal forecast excludes this cost")
         if row["ctc_children"]:
-            notes.append("The child tax credit is priced as nonrefundable. Where a conversion only uses up unused "
-                         "credit, the refundable additional child tax credit (Schedule 8812) also falls, so the "
-                         "federal cost can be higher")
+            notes.append("The federal tax counts the refund of an unused child credit (Schedule 8812), so it can be below zero")
         if selected["outcome"]["qbi_limit"] == "assumed":
             notes.append(QBI_WAGES_NOTE)
         elif selected["outcome"]["qbi_limit"]:

@@ -93,7 +93,7 @@ PLAN_KEYS = {"sep_ira"} | SOLO_KEYS  # the retirement plans of a business, Sched
 # Earlier anchors may carry Schedule C in both self_employment_net and other_income.
 # Version 1 left out the return's other adjustments and NIIT. Version 2 priced
 # NIIT with no net capital loss, and for a claimed foreign income exclusion.
-SCENARIO_INCOME_VERSION = 3
+SCENARIO_INCOME_VERSION = 4
 
 GIFT_NOTE = ("- **A cash gift costs more than it saves.** It counts only when it is paid by December 31, in money, straight to a public charity: not "
              "to a donor-advised fund or a supporting organization. A gift of $250 or more needs the charity's letter. A gift that is already in "
@@ -132,6 +132,7 @@ class Outcome:
     taxable_ss: float = 0.0
     niit: float = 0.0
     qbi_limit: str = ""      # "recorded" or "assumed": whose wages limit the business deduction
+    ctc_refund: float = 0.0  # Schedule 8812: the child credit that comes back, already off the total
 
 
 @dataclass(frozen=True)
@@ -834,6 +835,9 @@ def _rate_kwargs(profile: dict, tax_law: dict, filing_status: "str | None",
         "num_ctc_children": _num_ctc_children(profile),
         "ctc_per_child": ctc_cfg.get("amount_per_child"),
         "ctc_phase_out_start": (ctc_cfg.get("phase_out_start") or {}).get(bin_key),
+        # A return with Form 2555 gets no refund of the credit (IRC 24(d)(3)).
+        "ctc_refundable_limit": (0 if (profile.get("flags") or {}).get("claims_foreign_earned_income_exclusion") is True
+                                 else ctc_cfg.get("refundable_limit")),
         "addl_medicare_threshold": additional_medicare_threshold(tax_law, filing_status),
         "addl_medicare_rate": addl_cfg.get("rate", 0.009),
         "capital_loss_limit": _capital_loss_limit(filing_status, "scenario"),
@@ -855,6 +859,7 @@ def _outcome(d: dict) -> Outcome:
         ctc=d["ctc"], se_tax=d["se_tax"], additional_medicare=d["additional_medicare"],
         total_federal_tax=d["total_federal_tax"], used_qdcg=d["used_qdcg"],
         taxable_ss=d.get("taxable_ss", 0.0), niit=d.get("niit", 0.0), qbi_limit=d.get("qbi_limit", ""),
+        ctc_refund=d.get("ctc_refund", 0.0),
     )
 
 
@@ -1840,7 +1845,8 @@ def _price_moves(moves: "list[dict]", price, tax_free: str, pension: bool) -> di
 
 def _page_notes(start: ScenarioReport, moves: "list[dict]", has_plan: bool, year: int, has_deferral: bool = False) -> "list[str]":
     """What this start or this list of moves can make wrong, beside the engine's own notes."""
-    notes = ["- The alternative minimum tax, Medicare premiums and refundable credits."]
+    notes = ["- The alternative minimum tax, Medicare premiums, the earned income credit, the credit for savers (Form 8880) and other "
+             "credits. The child credit and its refund are counted."]
     if start.inputs["schedule_1a_deduction"]:
         notes += ["- The deductions for seniors, tips, overtime and car loans stay as they are. A move that raises income can "
                   "shrink them, so it can cost more than shown."]
@@ -1974,6 +1980,10 @@ def _open_points(r: ScenarioReport) -> "list[str]":
         lines += ["- **The wage cut is priced as a 401(k) deferral.** If the pay itself falls, the business "
                   f"owner's self-employment tax rises by up to {_money(r.se_tax_if_pay_moves)}, which the "
                   "table leaves out."]
+    refunds = r.base_outcome.ctc_refund, r.scenario_outcome.ctc_refund
+    if refunds[0] != refunds[1]:
+        lines += [f"- **The refund of the child credit goes from {_money(refunds[0])} to {_money(refunds[1])}** (Schedule 8812). "
+                  "The tax change counts it."]
     if any(d["key"] == "cash_gift" for d in r.applied_deltas):
         lines += [GIFT_NOTE]
     if any(d["key"] == "solo_deferral" for d in r.applied_deltas):

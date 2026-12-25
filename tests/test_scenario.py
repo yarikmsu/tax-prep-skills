@@ -1629,9 +1629,10 @@ def test_schedule_c_stacking_requires_a_current_anchor(tmp_path, capsys):
     assert stacked["diff"]["anchored_scenario_total_tax"] == combined["diff"]["anchored_scenario_total_tax"]
 
     # Pre-AA144 bases already had the business profit in other_income. Version 2
-    # priced the investment tax with no net capital loss.
+    # priced the investment tax with no net capital loss. Version 3 left the
+    # refund of the child credit out of the total.
     saved["inputs"]["other_income"] += 80000
-    for version in (None, 2):
+    for version in (None, 2, 3):
         saved["anchor"]["income_version"] = version
         write_secure(first, json.dumps(saved))
         assert sc._main([*args, "--base", str(first), "--name", "stacked", "ira_distribution=30000"]) == 1
