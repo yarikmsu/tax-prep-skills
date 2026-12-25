@@ -3454,14 +3454,14 @@ def test_fbar_cli_writes_only_a_private_workpaper(tmp_path):
     assert not output.exists()  # an earlier run's values answer nothing now
 
 
-def _fbar_command(tmp_path, command, result):
+def _fbar_command(tmp_path, command, result, year=2025):
     import subprocess
     from agents.lib.secure_fs import write_secure
 
     path = tmp_path / "result.json"
     write_secure(path, json.dumps(result))
     os.chmod(path, 0o644)
-    code = subprocess.run([sys.executable, "-m", "agents.lib.tax_law_fetcher", command, "2025", str(tmp_path)],
+    code = subprocess.run([sys.executable, "-m", "agents.lib.tax_law_fetcher", command, str(year), str(tmp_path)],
                           capture_output=True).returncode
     if sys.platform != "win32":
         assert code == 2 and result["meta"]["tax_year"] != 2025 or not path.stat().st_mode & 0o077
@@ -3492,6 +3492,20 @@ def test_fbar_records_its_own_verdict(tmp_path):
         assert result["interest_detail"] == {"foreign_accounts_yes": bool(accounts), "fbar_required": required}
         from agents.lib.yoy_diff import compute_section_changes
         assert not compute_section_changes({}, result)
+    # A return with no year takes the year that was decided: the checklist reads
+    # the verdict only beside a matching one, and asked for /tax-fbar forever.
+    from agents.lib.filing_package import _fbar_state
+    code, result = _fbar_command(tmp_path, "fbar", {"meta": {"tax_year": None}})
+    assert code == 0 and result["meta"]["tax_year"] == 2025 and _fbar_state(result) == "required"
+    # The wrong year typed on it leaves it without one: the builder reads the
+    # return's year before the profile's, and the right year was refused after.
+    for command in ("fbar", "fbar-open"):
+        code, result = _fbar_command(tmp_path, command, {"meta": {"tax_year": None}}, year=2024)
+        assert result["meta"]["tax_year"] is None
+    write_secure(tmp_path / "taxpayer_profile.json", json.dumps({"tax_year": 2026}))
+    unlabelled = {"meta": {"tax_year": None}}
+    assert _fbar_command(tmp_path, "fbar", unlabelled) == (2, unlabelled)
+    (tmp_path / "taxpayer_profile.json").unlink()
     # Another year's return is not this command's to change.
     other = {"meta": {"tax_year": 2024}, "fbar_fincen_114": {"required": False}}
     assert _fbar_command(tmp_path, "fbar", other) == (2, other)

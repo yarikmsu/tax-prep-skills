@@ -6432,10 +6432,15 @@ class TestAStateWhoseBracketsAreKeyedByRateSchedule:
                                    resident_state="NY") is None
 
     def test_california_uses_the_joint_schedule(self):
+        # Schedule Y's bands are twice X's: 40,000 at 1% and 49,000 at 5%, where
+        # X would tax 20,000 at 1% and 69,000 at 5% for 3,650.
+        law = _tax_law_2026()
+        law["state"]["brackets"]["y"] = [{"rate": 0.01, "min": 0, "max": 40000},
+                                         {"rate": 0.05, "min": 40000, "max": None}]
         st = P.project_state_tax(_proj(state_withholding=4000),
                                  _Prior({"california_540": {"ca_total_tax": 5000}}),
-                                 _tax_law_2026(), filing_status="MFJ")
-        assert (st.taxable_income, st.tax) == (89000, 3650)
+                                 law, filing_status="MFJ")
+        assert (st.taxable_income, st.tax) == (89000, 2850)
 
     def test_the_accessor_still_resolves_the_schedule_for_other_readers(self):
         """`loss_harvest` and the single-reader sweep still need it; the

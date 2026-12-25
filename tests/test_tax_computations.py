@@ -9,6 +9,7 @@ from tests.ny_fixtures import _NYC_2025_SCHEDULES, _NY_2025_MCTMT, _NY_2025_HOUS
 
 import ast
 import json
+import math
 import pytest
 import sys
 import os
@@ -54,6 +55,7 @@ from agents.lib.tax_computations import (
     compute_form_8995a,
     _qbi_phase_in_range,
     compute_niit,
+    compute_scenario,
     compute_form_8606,
     compute_taxable_ss,
     compute_form_2210,
@@ -1899,6 +1901,20 @@ class TestCoerceNumeric:
     def test_unparseable_returns_default(self):
         assert _coerce_numeric("abc") is None
         assert _coerce_numeric("abc", default=0) == 0
+
+    @pytest.mark.parametrize("bad", [10 ** 400, math.inf, math.nan], ids=["integer", "inf", "nan"])
+    @pytest.mark.parametrize("figure", [
+        lambda bad: compute_form_8606(0, bad, 100000, 0, 50000),
+        lambda bad: compute_se_tax(100000, ss_wage_base=bad),
+        lambda bad: compute_niit(bad, 1000, 200000),
+        lambda bad: compute_niit(300000, bad, 200000),
+        lambda bad: compute_scenario({"wages": bad}, {}, brackets=[{"rate": .1, "min": 0, "max": None}], deduction=10000),
+    ], ids=["basis", "wage-base", "magi", "investment-income", "scenario"])
+    def test_an_amount_that_is_not_finite_never_becomes_a_figure(self, figure, bad):
+        # `json.loads` reads each of them. Infinity passed every "< 0" check: as a
+        # prior basis it made the whole conversion nontaxable.
+        with pytest.raises(ValueError, match="finite"):
+            figure(bad)
 
     def test_none_returns_default(self):
         assert _coerce_numeric(None) is None
