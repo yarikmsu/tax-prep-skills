@@ -12,7 +12,7 @@ import pytest
 from reportlab.pdfgen import canvas
 
 from agents.lib.paystub import (
-    CSV_FIELDS, PaystubError, import_paystubs, parse_csv, parse_text, reconcile,
+    CSV_FIELDS, PaystubError, _main, import_paystubs, parse_csv, parse_text, reconcile,
     validate_projection_provenance,
 )
 from agents.lib.secure_fs import secure_path, write_secure
@@ -180,6 +180,27 @@ def test_import_publishes_evidence_and_preserves_forecast_overrides(tmp_path, pd
     if __import__("os").name == "posix":
         assert target.stat().st_mode & 0o777 == 0o600
         assert (tmp_path / "summaries").stat().st_mode & 0o777 == 0o700
+
+
+def test_new_paystub_figures_ask_again_how_much_of_the_bonus_they_hold(tmp_path, capsys):
+    """The answer is about the old figures. Kept, it counted a bonus paid since then twice."""
+    manifest = make_workspace(tmp_path)
+    write_secure(tmp_path / "documents/manifest.json", json.dumps(manifest))
+    target = tmp_path / "projection_inputs.json"
+    answers = {"year_end_bonus": 1200, "extra_pay_federal_withholding": 264, "extra_pay_in_ytd": 0}
+    write_secure(target, json.dumps({"tax_year": 2026, "pay_frequency": "monthly", "ytd": {"wages": 20000},
+                                     "forecast_overrides": answers}))
+
+    def run():
+        assert _main(["--workspace", str(tmp_path), "--manifest", "documents/manifest.json"]) == 0
+        return json.loads(target.read_text(encoding="utf-8")), "extra_pay_in_ytd" in capsys.readouterr().out
+    inputs, asked = run()
+    assert asked and inputs["forecast_overrides"] == {**answers, "extra_pay_in_ytd": None}
+    # The same figures again leave a new answer alone.
+    inputs["forecast_overrides"]["extra_pay_in_ytd"] = 1200
+    write_secure(target, json.dumps(inputs))
+    inputs, asked = run()
+    assert not asked and inputs["forecast_overrides"]["extra_pay_in_ytd"] == 1200
 
 
 def test_failed_import_preserves_existing_inputs(tmp_path):

@@ -5,7 +5,9 @@ reads declared local sources and populates the existing `projection_inputs.json`
 `ytd` block. It also writes `summaries/paystub_import.json`. Both files are
 published together through the secured atomic writer; the summaries directory
 is owner-only. Existing forecast overrides and other planning answers remain
-intact. No source text, taxpayer name, employee identifier or account number is
+intact, except one: new YTD figures clear `forecast_overrides.extra_pay_in_ytd`,
+which says how much of a bonus or vested stock the old figures held. The CLI
+then asks for it again, and the projection refuses until it is answered. No source text, taxpayer name, employee identifier or account number is
 copied to the report. Source references and digests are sensitive provenance,
 so the entire report remains local-only.
 

@@ -1150,6 +1150,12 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
 
     extra_pay = _extra_pay(overrides)
     extra_federal, _, already_paid = (_extra_pay_answer(overrides, key, extra_pay) for key in _EXTRA_PAY_QUESTIONS)
+    if frac >= 1 and round(already_paid, 2) < round(extra_pay, 2):
+        raise ProjectionError(
+            "forecast_overrides.extra_pay_in_ytd says that part of the bonus and vested stock is not paid yet, but the "
+            "projection is dated December 31. If it was paid, update the ytd figures from the last paystub and enter all "
+            "of it in extra_pay_in_ytd. If it comes later, it is next year's income: take it out of year_end_bonus or "
+            "rsu_vesting, with its tax.")
 
     def ann(key, paid=0.0):
         return _steady_year(ytd, key, frac, paid)

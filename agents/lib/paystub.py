@@ -312,6 +312,10 @@ def import_paystubs(workspace, manifest):
         raise PaystubError("Paystub pay frequency conflicts with existing projection inputs; resolve it explicitly")
     report["pay_frequency"] = frequency
     inputs = copy.deepcopy(inputs)
+    overrides = inputs.get("forecast_overrides")
+    if isinstance(overrides, dict) and "extra_pay_in_ytd" in overrides and inputs.get("ytd") != report["ytd"]:
+        # The answer is about the old figures: kept, it counts a bonus paid since then twice.
+        overrides["extra_pay_in_ytd"] = None
     inputs.update(tax_year=year, as_of_date=report["as_of_date"], ytd=report["ytd"],
                   pay_frequency=frequency, paystub_provenance=report)
     summaries = workspace / "summaries"
@@ -322,6 +326,16 @@ def import_paystubs(workspace, manifest):
         projection_tmp.write_text(json.dumps(inputs, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         summary_tmp.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     return report
+
+
+def _bonus_question(workspace) -> str:
+    """What to answer next, when the forecast holds a bonus or stock and the new figures may too."""
+    overrides = json.loads((workspace / "projection_inputs.json").read_text(encoding="utf-8")).get("forecast_overrides")
+    if not isinstance(overrides, dict) or overrides.get("extra_pay_in_ytd") is not None or not (
+            overrides.get("year_end_bonus") or overrides.get("rsu_vesting")):
+        return ""
+    return ("Enter forecast_overrides.extra_pay_in_ytd in projection_inputs.json: how much of the bonus and vested "
+            "stock the new year-to-date wages already hold, 0 if none")
 
 
 def _document_path(workspace, filename, suffixes):
@@ -344,7 +358,10 @@ def _main(argv=None):
             if not isinstance(manifest, dict):
                 raise PaystubError("Paystub manifest must be an object")
             report = import_paystubs(workspace, manifest)
+            question = _bonus_question(workspace)
         print(f"Paystub import complete: {len(report['jobs'])} job(s); projection inputs and evidence secured")
+        if question:
+            print(question)
         return 0
     except (ValueError, OSError, RuntimeError, WorkspaceError, KeyError, TypeError) as exc:
         print(f"Paystub import BLOCKED: {redact(exc)}", file=sys.stderr)
