@@ -50,6 +50,25 @@ def test_the_payment_is_held_to_what_is_still_to_pay():
         _price({"state_income_tax": -(int(left) + 2)}, start)
 
 
+def test_a_sep_ira_leaves_less_to_pay():
+    start = _start(more={"self_employment_net": 60000, "business_owner_ss_wages": 0})
+    saved = -_price({"sep_ira": -5000}, start).state_effect["delta_total_tax"]
+    most = int(_left(start) - saved) + 1
+    assert saved > 200
+    _price({"sep_ira": -5000, "state_income_tax": -most}, start)
+    with pytest.raises(scenario.ScenarioError, match="still to pay"):
+        _price({"sep_ira": -5000, "state_income_tax": -(most + 1)}, start)
+
+
+def test_a_short_term_loss_leaves_less_to_pay():
+    start = _start()
+    saved = -_price({"short_term_gain": -3000}, start).state_effect["delta_total_tax"]
+    most = int(_left(start) - saved) + 1
+    _price({"short_term_gain": -3000, "state_income_tax": -most}, start)
+    with pytest.raises(scenario.ScenarioError, match="still to pay"):
+        _price({"short_term_gain": -3000, "state_income_tax": -(most + 1)}, start)
+
+
 def test_estimates_already_paid_leave_less_to_pay():
     start = _start()
     start["projected_state"]["inputs"]["estimated_state_paid"] = _left(start) - 1000
@@ -78,6 +97,58 @@ def test_a_change_of_pay_moves_its_withholding_too(wages):
     assert _price({"state_income_tax": -most, "wages": wages}, start).state_effect["modeled"]
     with pytest.raises(scenario.ScenarioError, match="still to pay"):
         _price({"state_income_tax": -(most + 1), "wages": wages}, start)
+
+
+def test_new_income_beside_a_pay_cut_is_taxed_at_the_lower_pay():
+    """The deferral and the conversion take each other's place, so California's tax stays, and only withholding falls."""
+    start = _start(wages=140000)
+    tax = start["projected_state"]["tax"]
+    cut = {"wages": -24500}
+    less = tax - _price(cut, start).state_effect["points"][-1]["total_tax"]
+    start["projected_state"]["inputs"]["state_withholding"] = tax - 1000
+    most = round(1000 + less)
+    assert most == 2225
+    whole = {**cut, "ira_distribution": 24500}
+    assert _price(whole, start).state_effect["delta_total_tax"] == 0
+    alone = _price({"ira_distribution": 24500}, start).state_effect["delta_total_tax"]
+    assert alone > less + 300, "the conversion on top of the full pay is in a higher bracket"
+    _price({**whole, "state_income_tax": -most}, start)
+    with pytest.raises(scenario.ScenarioError, match="still to pay"):
+        _price({**whole, "state_income_tax": -(most + 1)}, start)
+
+
+@pytest.mark.parametrize("key", ["property_tax", "mortgage_interest", "cash_gift"])
+def test_a_saving_that_california_may_give_is_not_paid_as_tax(key):
+    """With no California itemized total, nobody knows if another payment of the run counts there. The limit takes it as counted."""
+    start = _start(state=0, average_mortgage_balance=480000)
+    most = int(_left(start)) + 1
+    _price({"state_income_tax": -most}, start)
+    with pytest.raises(scenario.ScenarioError, match="no California itemized total"):
+        _price({"state_income_tax": -most, key: -3000}, start)
+    saved = -_price({"ira_distribution": -3000}, start).state_effect["delta_total_tax"]
+    _price({"state_income_tax": -int(most - saved), key: -3000}, start)
+
+
+@pytest.mark.parametrize("key", ["state_income_tax", "property_tax"])
+@pytest.mark.parametrize("room", [None, 5000])
+def test_a_payment_and_a_gift_can_reach_the_itemized_deduction_together(key, room):
+    """Beside the standard deduction 2,000 of the gift counts. With the payment the couple itemizes, and more of it does."""
+    start = _start(state=0, mortgage_interest=13000)
+    start["minimum_tax_room"] = room
+    both = _price({key: -5000, "cash_gift": -4000}, start)
+    more = {"state_income_tax": {"state_local_income_taxes": 14000}, "property_tax": {"real_estate_taxes": 11000}}[key]
+    after = _start(state=0, mortgage_interest=13000, charitable_cash=4000, more={"charitable_cash_gifts": 4000}, **more)
+    assert both.diff.delta_total_tax == pytest.approx(
+        after["form_1040"]["line_24_total_tax"] - start["form_1040"]["line_24_total_tax"], abs=.02)
+    assert both.scenario_outcome.taxable_income < start["form_1040"]["line_15_taxable_income"] - 2000
+
+
+def test_a_washingtonian_can_owe_another_state():
+    start = _start()
+    del start["projected_state"]
+    works_in_oregon = {**FAMILY, "address": {"state": "WA"}, "flags": {**(FAMILY.get("flags") or {}), "has_nonresident_source_income": True}}
+    report = scenario.build_report(start, works_in_oregon, LAW, 2026, "s", {"state_income_tax": -2000}, None, DAY)
+    assert report.diff.delta_total_tax < 0
 
 
 def test_a_deduction_that_california_does_not_allow_leaves_the_tax_to_pay():

@@ -166,8 +166,9 @@ would change. The baseline keeps `minimum_tax_room`, how far the regular tax can
 and a property tax or state income tax payment or a gift is held to it, with the other changes of the run at their worst: more income raises that
 tax by up to 42%, and a gift or mortgage interest lowers it by at least 26%.
 State income tax lowers the federal tax only: California takes no deduction for it. Publication 17 wants a reasonable basis for the payment, so
-`_require_tax_still_to_pay` holds it to the projection's own California tax less what is withheld and paid. That tax comes from a run of its own: the
-other changes that the state follows (an HSA is not one), and no change of pay, because the employer's withholding moves with it. It refuses where
+`_require_tax_still_to_pay` holds it to the projection's own California tax less what is withheld and paid. That tax comes from `_state_effect_alone`,
+with the other changes that the state follows (an HSA is not one) and no federal limit. A change of pay moves the employer's withholding by about its own
+tax. Where the projection holds no California itemized total, another payment or gift of the run is taken as counted there in full. It refuses where
 California is not priced, or its exemption credits are left out and the tax reads high, and in a state with no income tax. Outside California only the
 question on the page guards it.
 A change of business profit is priced as the projection taxes it, with a note on equipment:
