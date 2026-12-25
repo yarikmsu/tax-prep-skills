@@ -17,9 +17,7 @@ If you are evaluating whether this project is worth your time, this is the page 
 
 Python 3.13 or newer. CI runs the suite on **3.13 and 3.14** — the floor and the
 newest release — and those are the only two it runs. 3.14 is what this project is
-developed on day to day. Neither leg has run since 2026-09-13: Actions minutes
-are exhausted until 2026-10-01, so treat "green" as a claim about the last run
-before that, not about today.
+developed on day to day.
 
 ## 2. Install
 
