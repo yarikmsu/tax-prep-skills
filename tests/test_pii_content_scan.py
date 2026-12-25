@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import unicodedata
 from pathlib import Path
 
@@ -1685,15 +1686,21 @@ def test_no_unredacted_patch_survives_the_scan(tmp_path):
     r = _run(repo)
     assert r.returncode == 1
 
-    leaked = []
-    for entry in _entries() - before:
-        try:
-            files = [entry] if entry.is_file() else list(entry.rglob("*"))
-            for f in files:
-                if f.is_file() and FAKE_SSN in f.read_text(errors="ignore"):
-                    leaked.append(str(f))
-        except OSError:
-            continue
+    def _leaked():
+        found = []
+        for entry in _entries() - before:
+            try:
+                files = [entry] if entry.is_file() else list(entry.rglob("*"))
+                found += [str(f) for f in files if f.is_file() and FAKE_SSN in f.read_text(errors="ignore")]
+            except OSError:
+                continue
+        return found
+
+    # The folder is shared, and the suite runs in several processes: a scan that
+    # another test has in flight removes its files within seconds, a leak stays.
+    end = time.monotonic() + 20
+    while (leaked := _leaked()) and time.monotonic() < end:
+        time.sleep(0.5)
     assert not leaked, f"unredacted value survived in temporary files: {leaked}"
 
 

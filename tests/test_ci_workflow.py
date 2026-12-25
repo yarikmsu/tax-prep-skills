@@ -180,6 +180,7 @@ def _minimum_claims(text: str) -> set:
 # three that failed SILENT when it moved. Which leg carries the flag is pinned
 # by `test_the_floor_leg_and_only_the_floor_leg_runs_coverage`.
 LEG_STEPS = {"Run tests": "!matrix.coverage",
+             "Run tests on the floor": "matrix.coverage",
              "Run tests with coverage": "matrix.coverage",
              "Upload coverage": "matrix.coverage"}
 # A conditioned step in the matrixed job that is NOT selecting a leg goes here
@@ -1774,6 +1775,19 @@ class TestTheInterpreterFloorIsOneNumber:
             assert not _is_truthy(step.get("continue-on-error")), (
                 f"step {step.get('name')!r} is continue-on-error inside the "
                 "matrixed job")
+
+    def test_the_floor_runs_the_whole_suite_once_on_every_event(self):
+        """The floor leg has two steps for the tests: the parallel one on a pull
+        request, the coverage one on every other event. The same event on both
+        sides, opposite operators, or some event runs no test under a green tick."""
+        steps = {str(step.get("name")): step for step in self._matrix_job()["steps"]}
+        condition = {name: _normalise_expr(str(step["if"])) for name, step in steps.items() if "if" in step}
+        assert condition["Run tests on the floor"] == "matrix.coverage&&github.event_name=='pull_request'"
+        for name in ("Run tests with coverage", "Upload coverage"):
+            assert condition[name] == "matrix.coverage&&github.event_name!='pull_request'"
+        assert condition["Run tests"] == "!matrix.coverage"
+        assert steps["Run tests"]["run"] == steps["Run tests on the floor"]["run"] == (
+            "python -m pytest tests/ -n 4 --dist worksteal")
 
     def test_the_floor_leg_and_only_the_floor_leg_runs_coverage(self):
         """Where the floor went when it left the step conditions (W5a).

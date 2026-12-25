@@ -94,14 +94,20 @@ jobs:
       # Every document test went red in CI on a dependency of the AUDITOR.
       - name: Install test tooling
         run: pip install -r requirements-test.txt
-      # Coverage on the FLOOR leg only — the interpreter the locks are compiled
-      # for. Two runs would produce two reports and no decision about which is
-      # the one.
+      # Four processes, one for each processor of the runner: in one process the
+      # suite kept every pull request waiting for up to 20 minutes.
       - name: Run tests
         if: ${{ !matrix.coverage }}
-        run: python -m pytest tests/ -v
+        run: python -m pytest tests/ -n 4 --dist worksteal
+      - name: Run tests on the floor
+        if: matrix.coverage && github.event_name == 'pull_request'
+        run: python -m pytest tests/ -n 4 --dist worksteal
+      # Coverage on the FLOOR leg only — the interpreter the locks are compiled
+      # for. Two runs would produce two reports and no decision about which is
+      # the one. Not on a pull request: it measures one process, so it cannot
+      # use the four above, and nobody reads the number before a merge.
       - name: Run tests with coverage
-        if: matrix.coverage
+        if: matrix.coverage && github.event_name != 'pull_request'
         run: |
           python -m coverage run -m pytest tests/ -v
           python -m coverage xml
@@ -113,7 +119,7 @@ jobs:
       # convenience. The number is on the job summary and the XML is here for
       # anyone who wants to open it.
       - name: Upload coverage
-        if: matrix.coverage
+        if: matrix.coverage && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: coverage-xml
