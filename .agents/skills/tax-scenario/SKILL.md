@@ -158,7 +158,7 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    A `cash_gift` is only for a filer who takes the federal standard deduction; one who itemizes needs `/tax-project` with the
    gift in it. It never pays for itself, so offer it only to a user who wants to give, and say what it costs after the tax.
    Only money counts, paid by December 31 straight to a public charity: no goods, no donor-advised fund, no supporting
-   organization. A gift that the projection already holds (`charitable_cash_gifts`) is not entered again. Where it holds other
+   organization. A gift that the projection already holds (`charitable_cash_gifts`, `schedule_a_inputs`) is not entered again. Where it holds other
    gifts, ask, and add `"gift_is_new": true` only when this one is not among them.
    A `deduction`, a `sep_ira` or a solo 401(k) is always a move of its own.
    A business cost must be ordinary, needed, and paid by December 31. A bill paid ahead (insurance, software, rent) counts

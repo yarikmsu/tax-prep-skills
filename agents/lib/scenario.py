@@ -1511,7 +1511,8 @@ def reprice_outcomes(result: dict, rate_kwargs: dict, keystone_agi: float,
         own = {**inputs, "charitable_cash": _coerce_numeric(inputs.get("charitable_cash"), default=0) + gift} if gift else inputs
         unreduced = rerun_schedule_a(own, agi, top_bracket_income=0.0,
                                     non_itemizer_charitable=given)
-        if (unreduced["charitable_carryforward"]
+        # Beside the standard deduction, a limit of Schedule A that the planned gift passes changes nothing.
+        if (unreduced["charitable_carryforward"] and (unreduced["use_itemized"] or not gift)
                 and sched.get("charitable_limits_confirmed") is not True):
             raise ScenarioError("The projected charitable cap binds; confirm public-charity "
                                 "cash and appreciated-property noncash gifts with /tax-compute.")
@@ -1703,8 +1704,8 @@ def _read_move(move, year: int, today: datetime.date, from_projection: bool, ele
     if "gift_is_new" in move and "cash_gift" not in changes:
         raise ScenarioError(f"{name}: `gift_is_new` belongs to a `cash_gift` move only.")
     if "cash_gift" in changes and given and move.get("gift_is_new") is not True:
-        missing = [*missing, f"confirm that this gift is not in the {_money(given)} of gifts that the starting tax already counts: "
-                             "the same gift would save twice here"]
+        missing = [*missing, f"confirm that this gift is not in the {_money(given)} of gifts that the start already holds: "
+                             "the same gift would count twice here"]
     paid = SEP_PAID if from_projection else SEP_NOT_PAID
     if "sep_ira" in changes and move.get("sep_confirmed") is not True:
         missing = [*missing, SEP_QUESTION.format(paid=paid)]
@@ -1792,7 +1793,9 @@ def build_year_end(result: dict, profile: dict, tax_law: dict, year: int, moves:
     Moves change each other's tax, so the total is a run of its own and never a sum.
     """
     elective = _known_amount(_get(tax_law, "federal.retirement_401k.elective_deferral", default=None))
-    given = _known_amount(_get(result, "form_1040.line_13c_charitable_non_itemizer", default=None)) or 0.0
+    # The start can hold a gift on line 13c, or only in the Schedule A that it was weighed against.
+    given = max(_known_amount(_get(result, path, default=None)) or 0.0 for path in (
+        "form_1040.line_13c_charitable_non_itemizer", "schedule_a.inputs.charitable_cash"))
     read = [_read_move(move, year, today, projected_start(result) is not None, elective, given) for move in moves]
     if not read:
         raise ScenarioError("No moves given.")

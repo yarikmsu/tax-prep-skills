@@ -70,7 +70,7 @@ def test_a_filer_who_weighed_schedule_a_and_took_the_standard_deduction_can_give
 
 
 def test_a_gift_never_counts_on_top_of_itemized_deductions():
-    """At an AGI of 123,728.80 the medical floor is 9,279.66, so with the mortgage 29,950 is itemized, under the standard 30,000.
+    """At an AGI of 123,728.81 the medical floor is 9,279.66, so with the mortgage 29,950 is itemized, under the standard 30,000.
     10,000 less pay lowers the floor by 750, and 30,700 wins. Itemized gifts count above 0.5% of AGI, here 568.64."""
     itemized = _schedule_a(120000, medical_expenses=16229.66, mortgage_interest=23000)
     _, start, profile = _projected(recurring={"taxable_interest": 0}, itemized_deductions=None, schedule_a_inputs=itemized)
@@ -94,6 +94,26 @@ def test_the_page_adds_the_gift_to_the_other_moves():
     assert again["together"]["total"] is None and "at most $2,000 " in again["together"]["problem"]
     with pytest.raises(scenario.ScenarioError, match="does not count"):
         _page({**GIFT, "by": "2027-01-01"}, start=start, law=LAW)
+
+
+def test_a_gift_only_in_the_recorded_schedule_a_is_asked_about():
+    """Schedule A holds it for the itemized side, although no gift is on line 13c."""
+    _, start, profile = _projected(recurring={"taxable_interest": 0}, itemized_deductions=None,
+                                   schedule_a_inputs=_schedule_a(120000, mortgage_interest=9000, charitable_cash=2000))
+    row = scenario.build_year_end(start, profile, LAW, 2026, [GIFT], DAY)["moves"][0]
+    assert start["form_1040"]["line_13c_charitable_non_itemizer"] == 0 and not row["ready"] and "$2,000" in str(row["missing"])
+
+
+def test_a_schedule_a_limit_does_not_stop_a_gift_beside_the_standard_deduction():
+    """At an AGI of 40,000 money and goods share a limit of 20,000: 7,000 and 12,000 fit, and 2,000 more money does not.
+    Itemizing stays far under the standard 30,000 all the same."""
+    recorded = _schedule_a(40000, charitable_cash=7000, charitable_noncash=12000)
+    _, start, profile = _projected(recurring={"taxable_interest": 0}, itemized_deductions=None, schedule_a_inputs=recorded, other_income=-83728.81)
+    assert start["form_1040"]["line_11_agi"] == 40000
+    price = scenario.build_report(start, profile, LAW, 2026, "s", {"cash_gift": -2000}, None, DAY)
+    assert price.schedule_a_repriced and price.diff.delta_taxable_income == -2000
+    with pytest.raises(scenario.ScenarioError, match="cap binds"):  # with no gift planned, the question about the recorded gifts stays
+        scenario.build_report(start, profile, LAW, 2026, "s", {"wages": -5000}, None, DAY)
 
 
 def test_a_gift_already_in_the_start_is_asked_about():
