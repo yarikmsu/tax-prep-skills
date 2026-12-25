@@ -450,15 +450,26 @@ def price_california(result: dict, profile: "dict | None", tax_law: dict, agi_ch
     resident = _normalize_state_code(address.get("state") if isinstance(address, dict) else None)
     changed = "the profile or the tax-law file has changed since it was saved"
 
-    def priced(change: float) -> StateProjection:
+    def priced(change: float, worksheet: "dict | None" = proj.amt_projection) -> StateProjection:
         state = project_state_tax(
-            replace(proj, other_income=round(proj.other_income + change, 2)), None, tax_law, result["meta"]["filing_status"],
+            replace(proj, other_income=round(proj.other_income + change, 2), amt_projection=worksheet), None, tax_law, result["meta"]["filing_status"],
             resident_state=resident or "CA", profile=profile, prior_tax_law=start["last_year_law"])
         if state is None:
             raise ProjectionError(changed)
         return state
 
-    now, after = priced(0.0), [priced(change) for change in agi_changes]
+    now = priced(0.0)
+
+    def moved(change: float) -> StateProjection:
+        """The state tax after a change. California's minimum tax adds the cut back, so a larger cut moves the reviewed answers by as much."""
+        state = priced(change)
+        if now.amt is None or not (now.itemized and state.itemized) or state.itemized_cut == now.itemized_cut:
+            return state
+        reviewed = {**(proj.amt_projection or {}), "california_deduction_at_review": state.deduction}
+        reviewed["california_adjustments"] = round(reviewed["california_adjustments"] - (state.itemized_cut - now.itemized_cut), 2)
+        return priced(change, reviewed)
+
+    after = [moved(change) for change in agi_changes]
     if now.tax != start["tax"]:
         raise ProjectionError(changed)
     if any((state.amt is None) != (now.amt is None) for state in after):

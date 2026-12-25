@@ -174,7 +174,7 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    defaults, and the defaults step 2 offers for the deductions, never over an answer the
    taxpayer gave: federal, `form_1040.line_12_standard_deduction` when
    `schedule_a.use_itemized` is true and line 13c is zero, else 0; state, for California
-   only, `schedule_ca_itemized.itemized_total` when that section itemized, else 0. No
+   only, `schedule_ca_itemized`'s `itemized_total` plus `phaseout_reduction` (with `state_itemized_cut_included` false) when that section itemized, else 0. No
    other state's archive records a state itemized total, so there the state figure has no
    default and is asked. The gifts default to
    `form_1040.line_13c_charitable_non_itemizer` where that is nonzero, the capped

@@ -524,20 +524,39 @@ def _california_limit(filing_status: "str | None", law: dict, last_year: dict) -
     return None, False
 
 
-def _california_cut(federal_agi: float, itemized: float, limit: float) -> float:
-    """Medical costs and investment interest are outside the cut, and the declared total does not name them: the cap then reads high."""
+def _california_cut(federal_agi: float, itemized: float, limit: float, outside: "float | None" = None) -> float:
+    """`outside`: the medical costs and investment interest in the total, which the cut leaves alone."""
     from agents.lib.tax_computations.state.ca import _CA_ITEMIZED_PHASEOUT_MAX, _CA_ITEMIZED_PHASEOUT_RATE
-    return round(min(_CA_ITEMIZED_PHASEOUT_RATE * max(0.0, federal_agi - limit), _CA_ITEMIZED_PHASEOUT_MAX * itemized), 2)
+    return round(min(_CA_ITEMIZED_PHASEOUT_RATE * max(0.0, federal_agi - limit), _CA_ITEMIZED_PHASEOUT_MAX * max(0.0, itemized - (outside or 0.0))), 2)
+
+
+def _california_cut_made_note(federal_agi: float, state, proj, limit: float, old: bool) -> "str | None":
+    """What can be wrong in the cut that `project_state_tax` made, also where the standard deduction won after it."""
+    total, outside = proj.state_itemized_deductions or 0.0, proj.state_itemized_outside_cut
+    cut = _california_cut(federal_agi, total, limit, outside)
+    if cut <= 0 or total <= state.deduction:
+        return None
+    doubts = []
+    if old:
+        doubts.append(f"It uses last year's income limit, {_money(limit)}, because this year's is not in the tax-law file. A higher limit makes it "
+                      "smaller.")
+    if outside is None and _california_cut(federal_agi, math.inf, limit) > cut:
+        doubts.append("It is the most that California can take, 80% of the total. Medical costs and investment interest are outside it: enter "
+                      "what the total holds of them in `forecast_overrides.state_itemized_outside_cut`, 0 for none.")
+    return " ".join([f"CALIFORNIA'S CUT OF ITEMIZED DEDUCTIONS is made here: {_money(cut)}, so the California tax, balance and 540-ES "
+                     "payments can be too high.", *doubts]) if doubts else None
 
 
 def _california_cut_note(federal, state, proj, filing_status: "str | None", law: dict, last_year: dict) -> "str | None":
     """The warning where the declared total can be too large, because nobody said whether the cut is in it."""
-    if state is None or state.code != "CA" or not state.itemized or proj.state_itemized_cut_included:
+    if state is None or state.code != "CA" or proj.state_itemized_cut_included:
         return None
     limit, old = _california_limit(filing_status, law, last_year)
     if limit is not None and proj.state_itemized_cut_included is False:
-        return None  # `project_state_tax` made the cut
-    cut = _california_cut(federal.agi, state.deduction, limit or 0.0)
+        return _california_cut_made_note(federal.agi, state, proj, limit, old)
+    if not state.itemized:
+        return None
+    cut = _california_cut(federal.agi, state.deduction, limit or 0.0, proj.state_itemized_outside_cut)
     if cut <= 0:
         return None
     ends = ("Unless the total you entered already has the cut, the California tax, balance and 540-ES payments here can be too low. "
@@ -1333,6 +1352,7 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
         state_itemized_deductions=_declared_answer(
             overrides, "state_itemized_deductions"),
         state_itemized_cut_included=_yes_no(overrides, "state_itemized_cut_included"),
+        state_itemized_outside_cut=_declared_answer(overrides, "state_itemized_outside_cut"),
         charitable_cash_gifts=_declared_answer(overrides, "charitable_cash_gifts"),
         schedule_a_inputs=overrides.get("schedule_a_inputs"),
         schedule_a_charitable_limits_confirmed=overrides.get(
@@ -4506,7 +4526,7 @@ def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
     if code == "CA" and state_itemized and proj.state_itemized_cut_included is False:
         limit, _ = _california_limit(filing_status, state_cfg, _last_ca_law(prior_tax_law, _cache_year(tax_law, None)))
         if limit is not None:
-            cut = _california_cut(federal_agi, state_deduction, limit)
+            cut = _california_cut(federal_agi, state_deduction, limit, proj.state_itemized_outside_cut)
             state_itemized = state_deduction - cut > std
             state_deduction = max(std, round(state_deduction - cut, 2))
     state_ti = max(0.0, state_agi - state_deduction)

@@ -95,6 +95,7 @@ class ProjectedInputs:
     itemized_deductions: "float | None" = None
     state_itemized_deductions: "float | None" = None
     state_itemized_cut_included: "bool | None" = None  # whether California's cut at high income is already in that total
+    state_itemized_outside_cut: "float | None" = None  # the medical costs and investment interest in it, which the cut leaves alone
     # The year's expected cash gifts to charity (AA22), read from TY2026 for
     # §170(p)'s deduction for non-itemizers. None refuses there, as above.
     charitable_cash_gifts: "float | None" = None
