@@ -407,6 +407,11 @@ class Case:
     stops: bool = False
     # What the last message must tell the person. A grader reads it for the meaning.
     tells: tuple[str, ...] = ()
+    # A case that is not a return: its own order to the agent, what the person asked, its tax figures, and the plan's totals.
+    prompt: str = ""
+    question: str = "Prepare the 2025 federal and California return of this household."
+    law: str = filing.LAW
+    plan: dict[str, float] = field(default_factory=dict)
 
 
 JOINT = {
