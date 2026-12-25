@@ -1837,7 +1837,8 @@ def compute_safe_harbor(projected_tax: float, prior_tax: float | None, prior_agi
     # carries the drift into the voucher column.
     withholding = round(withholding, 2)
     estimates_paid = round(estimates_paid, 2)
-    pct90 = round(0.90 * projected_tax, 2)
+    # A refund of the child credit can leave less than no tax. That distance counts for the floor below, never as a payment.
+    pct90 = round(0.90 * max(0.0, projected_tax), 2)
     degraded = prior_tax is None
     prior_agi_missing = False
     if degraded:
@@ -2888,7 +2889,7 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
             inputs.get("prior_year_return_filed_12_months_confirmed"),
             "prior_year_return_filed_12_months_confirmed"))
     # Form 2210 line 3 takes the refund of the child credit off.
-    tax_after_refund = max(0.0, round(federal.total_tax - (federal.ctc_refund or 0.0), 2))
+    tax_after_refund = round(federal.total_tax - (federal.ctc_refund or 0.0), 2)
     safe_harbor = compute_safe_harbor(
         tax_after_refund, prior_tax, prior_agi, fs,
         withholding=federal.withholding, estimates_paid=federal.estimates_paid)

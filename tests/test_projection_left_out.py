@@ -106,6 +106,9 @@ def test_the_penalty_test_nets_the_refund():
     report = _refunded(wages=6000, children=2, self_employment_net=20000, business_owner_ss_wages=6000)
     assert report.federal.total_tax == 2825.91
     assert (report.safe_harbor.shortfall, report.w4_zero.shortfall) == (0, 0)
+    # Nothing is due: 2,000 comes back on top of 500 withheld. So 3,500 more tax reaches the $1,000 of the penalty rule.
+    large = _refunded().safe_harbor
+    assert (large.de_minimis_margin, large.pct90_current, large.required_annual, large.shortfall) == (3500, 0, 0, 0)
     alone = _refunded(wages=6000, children=0, self_employment_net=20000, business_owner_ss_wages=6000)
     assert alone.safe_harbor.shortfall > 0 and alone.w4_zero.shortfall > 0
 
