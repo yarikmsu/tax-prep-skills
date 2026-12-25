@@ -1210,17 +1210,31 @@ def _state_itemized_total(result: dict) -> float:
     return _known_amount(_get(result, "projected_state.inputs.state_itemized_deductions", default=None)) or 0.0
 
 
-def _require_tax_still_to_pay(result: dict, payment: float, state_effect: dict) -> None:
+def _require_tax_still_to_pay(result: dict, profile: dict, year: int, payment: float, state_effect: dict) -> None:
     """Refuse a payment of more state income tax than the projection leaves to pay: Publication 17 gives no deduction for it.
 
-    Without a priced state only the user can say it (`STATE_TAX_QUESTION`)."""
-    if not payment or not state_effect["modeled"]:
+    `state_effect`: the state's tax with the other changes that it follows, and with no change of pay, whose withholding moves too.
+    Outside California no tax is held here, and only the user can say it (`STATE_TAX_QUESTION`)."""
+    address = profile.get("address")
+    code = address.get("state") if isinstance(address, dict) else None
+    if code == "WA" or no_state_income_tax(profile, year):
+        raise ScenarioError(f"{code} has no income tax to pay early. A payment to another state is priced with that state's own return.")
+    start = result.get("projected_state")
+    if not isinstance(start, dict) and code != "CA":
         return
-    paid = result["projected_state"]["inputs"]
+    if not state_effect["modeled"] or not isinstance(start, dict):
+        raise ScenarioError("Nothing here shows how much state income tax is still to pay, so a payment cannot be priced with these changes. "
+                            + " ".join(state_effect["limitations"]))
+    # A baseline saved before this answer was kept says nothing.
+    if start.get("exemption_left_out", True):
+        raise ScenarioError("The projection's California tax can read high, because it does not say that the exemption credits are counted. A payment "
+                            "of tax that is not owed gives no deduction. Fetch last year's credits into last year's tax-law file (/tax-setup), "
+                            "and save the projection again (/tax-project step 8).")
+    paid = start["inputs"]
     left = state_effect["points"][-1]["total_tax"] - paid["state_withholding"] - paid["estimated_state_paid"]
     most = max(0, math.ceil(round(left, 2)))
     if payment > most:
-        raise ScenarioError(f"With all changes of this run, the projection shows {_money(most) if most else 'nothing'} of state income tax still to pay for "
+        raise ScenarioError(f"With the other changes of this run, the projection shows {_money(most) if most else 'nothing'} of state income tax still to pay for "
                             f"the year. A larger payment has no reasonable basis, and it is not deductible (Publication 17). "
                             f"{'Enter that or less. ' if most else ''}If another move adds the tax, put both in one move.")
 
@@ -1288,7 +1302,8 @@ def _with_a_gift(result: dict, inputs: dict, deltas: dict, tax_law: dict, year: 
 
 def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: str,
                  deltas: dict, base_scenario: "dict | None",
-                 today: datetime.date) -> ScenarioReport:
+                 today: datetime.date, in_state: "dict | None" = None) -> ScenarioReport:
+    """`in_state`: the changes that the state follows, where it does not follow all of them."""
     from agents.lib.tax_computations.federal.rentals import rental_planning_block
     if rental_planning_block(profile, result):
         raise ScenarioError("Residential rental passive-loss limits and depreciation are not repriced by scenarios; recompute the return with revised inputs instead")
@@ -1338,6 +1353,10 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
         raise ScenarioError("A cash gift, a property tax or state income tax payment and mortgage interest have yearly limits, so they cannot be stacked. Give all the changes in one "
                             "run, without --base.")
     moved_inputs, priced_deltas = _with_payments_made_early(result, moved_inputs, priced_deltas)
+    if "state_income_tax" in deltas:
+        others = {key: amount for key, amount in (deltas if in_state is None else in_state).items() if key not in ("state_income_tax", "wages")}
+        _require_tax_still_to_pay(result, profile, year, -deltas["state_income_tax"],
+                                  build_report(result, profile, tax_law, year, name, others, None, today).state_effect)
     moved_inputs, priced_deltas = _with_a_gift(result, moved_inputs, priced_deltas, tax_law, year, filing_status)
     if (base_scenario is not None
             and base_inputs.get("schedule_1a_se_tips", 0)
@@ -1442,9 +1461,7 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
         [(base_inputs, base_out), (_merged_inputs({**resolved_inputs, "held": base_inputs["held"], "schedule_1a_deduction": round(
             resolved_inputs["schedule_1a_deduction"] - moved_inputs["held"].get("planned_gift_beside_standard", 0.0), 2)}, {
             "other_income": -short_moved, "capital_gains": short_moved}), scen_out)], profile=profile,
-        # No state here takes its own income tax off.
-        itemized_moves={key: -deltas[key] for key in SCHEDULE_A_MOVES if key in deltas and key != "state_income_tax"})
-    _require_tax_still_to_pay(result, -deltas.get("state_income_tax", 0.0), state_effect)
+        itemized_moves={key: -deltas[key] for key in SCHEDULE_A_MOVES if key in deltas})
     if base_scenario is not None:
         prior = base_scenario.get("state_effect") or {}
         if (prior.get("modeled", False) != state_effect["modeled"]
@@ -1994,7 +2011,7 @@ def _price_moves(moves: "list[dict]", price, tax_free: str, pension: bool) -> di
                                            "/tax-compute on a copy of the return."}
     in_state = _add_changes([move for move in moves if move["state_follows"]])
     try:
-        whole, followed = price(_add_changes(moves)), price(in_state)
+        whole, followed = price(_add_changes(moves), in_state), price(in_state, None)
     except (ScenarioError, ProjectionError, ValueError) as e:
         return out | unknown | {"problem": redact(e)}
     out["federal"], out["notes"], out["savers_most"] = whole.diff.delta_total_tax, _open_points(whole), whole.savers_most
@@ -2014,8 +2031,8 @@ NOT_COUNTED = ("The alternative minimum tax, Medicare premiums, the earned incom
 
 def move_pricer(result: dict, profile: dict, tax_law: dict, year: int, today: datetime.date):
     """Prices a list of moves together from this return or saved projection. A move is `changes`, `state_follows` and `is_deduction`."""
-    def price(changes: dict) -> ScenarioReport:
-        return build_report(result, profile, tax_law, year, "year-end", changes, None, today)
+    def price(changes: dict, in_state: "dict | None") -> ScenarioReport:
+        return build_report(result, profile, tax_law, year, "year-end", changes, None, today, in_state)
     tax_free, pension = no_state_income_tax(profile, year), _ny_pension(result)
     return lambda moves: _price_moves(moves, price, tax_free, pension)
 

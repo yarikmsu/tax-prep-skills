@@ -6,7 +6,8 @@ import pytest
 
 from agents.lib import scenario
 from tests.test_projected_baseline import DAY
-from tests.test_projected_california import LAST
+from agents.lib.projection.exposure import projected_result
+from tests.test_projected_california import _report
 from tests.test_year_end_itemizer import FAMILY, LAW, _page, _price, _separate, _start
 
 PAY = {"name": "Pay the last California estimate in December", "changes": {"state_income_tax": -2000}, "by": "2026-12-31", "cash": 2000,
@@ -66,7 +67,66 @@ def test_other_changes_of_the_run_move_what_is_still_to_pay():
     less = int(_left(start)) - 100
     _price({"state_income_tax": -less}, start)
     with pytest.raises(scenario.ScenarioError, match="still to pay"):
-        _price({"state_income_tax": -less, "wages": -10000}, start)
+        _price({"state_income_tax": -less, "ira_distribution": -10000}, start)
+
+
+@pytest.mark.parametrize("wages", [-10000, 20000])
+def test_a_change_of_pay_moves_its_withholding_too(wages):
+    """The employer withholds on the new pay, so the change leaves what is still to pay as it is."""
+    start = _start()
+    most = int(_left(start)) + 1
+    assert _price({"state_income_tax": -most, "wages": wages}, start).state_effect["modeled"]
+    with pytest.raises(scenario.ScenarioError, match="still to pay"):
+        _price({"state_income_tax": -(most + 1), "wages": wages}, start)
+
+
+def test_a_deduction_that_california_does_not_allow_leaves_the_tax_to_pay():
+    start = _start()
+    most = int(_left(start)) + 1
+    hsa = {"name": "Fill the HSA", "changes": {"deduction": -4000}, "state_follows": False, "by": "2027-04-15", "cash": 4000, "later": "None."}
+    ira = {**hsa, "name": "An IRA", "state_follows": True}
+    pay = {**PAY, "changes": {"state_income_tax": -most}, "cash": most}
+    page = _page(pay, hsa, start=start)
+    assert page["together"]["total"] is not None and page["together"]["state"] == 0
+    page = _page(pay, ira, start=start)
+    assert page["together"]["total"] is None and "still to pay" in page["together"]["problem"]
+
+
+@pytest.mark.parametrize("payment", [100, 25000])
+def test_no_payment_is_priced_where_california_is_not(payment):
+    """California counts a part of the interest only, and nothing here can tell which: what is still to pay is not known."""
+    start = _start(average_mortgage_balance=1200000)
+    with pytest.raises(scenario.ScenarioError, match="1,000,000"):
+        _price({"state_income_tax": -payment, "mortgage_interest": -10}, start)
+    assert _price({"state_income_tax": -100}, start).state_effect["modeled"]
+
+
+@pytest.mark.parametrize("state", ["TX", "WA"])
+def test_a_state_with_no_income_tax_takes_no_payment(state):
+    start = _start()
+    del start["projected_state"]
+    with pytest.raises(scenario.ScenarioError, match="no income tax"):
+        scenario.build_report(start, {**FAMILY, "address": {"state": state}}, LAW, 2026, "s", {"state_income_tax": -2000}, None, DAY)
+
+
+def test_a_californian_needs_the_start_of_california():
+    start = _start()
+    del start["projected_state"]
+    with pytest.raises(scenario.ScenarioError, match="no California start"):
+        _price({"state_income_tax": -100}, start)
+
+
+def test_a_tax_that_reads_high_is_no_basis_for_a_payment():
+    """Without the exemption credits the projection's tax is too high, and so is what it leaves to pay."""
+    start = _start()
+    assert start["projected_state"]["exemption_left_out"] is False
+    without = projected_result(_report(LAW, last=None, wages=240000, itemized_deductions=None, state_itemized_deductions=30000,
+                                       schedule_a_inputs=start["schedule_a"]["inputs"], state_itemized_cut_included=False), FAMILY, None)
+    assert without["projected_state"]["exemption_left_out"] is True
+    del start["projected_state"]["exemption_left_out"]
+    for one in (start, without):
+        with pytest.raises(scenario.ScenarioError, match="exemption credits"):
+            _price({"state_income_tax": -100}, one)
 
 
 def test_nothing_is_priced_where_a_refund_is_due():
@@ -86,7 +146,8 @@ def test_a_state_that_is_not_priced_leaves_the_check_to_the_question():
     del start["projected_state"]
     report = scenario.build_report(start, {**FAMILY, "address": {"state": "CO"}}, LAW, 2026, "s", {"state_income_tax": -2000}, None, DAY)
     assert report.diff.delta_total_tax < 0 and not report.state_effect["modeled"]
-    assert "payment for the home" not in str(report.state_effect["limitations"])
+    [limitation] = report.state_effect["limitations"]
+    assert "never in `other_income`" in limitation and "`schedule_a_inputs` only" in limitation
 
 
 def test_it_adds_to_a_property_tax_under_one_limit():
@@ -96,7 +157,7 @@ def test_it_adds_to_a_property_tax_under_one_limit():
     federal = after["form_1040"]["line_24_total_tax"] - before["form_1040"]["line_24_total_tax"]
     assert both.diff.delta_total_tax == pytest.approx(federal, abs=.02)
     assert both.state_effect["delta_total_tax"] == pytest.approx(
-        after["projected_state"]["tax"] - before["projected_state"]["tax"], abs=.02) and LAST
+        after["projected_state"]["tax"] - before["projected_state"]["tax"], abs=.02)
 
 
 def test_the_minimum_tax_takes_no_deduction_for_it():

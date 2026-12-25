@@ -437,7 +437,7 @@ def _california_start(report: ProjectionReport, prior_tax_law: "dict | None") ->
     if state.exemption_left_out:
         notes.append("No exemption credit is in California's tax here, so a credit that more income takes away is not in the "
                      "cost of a plan.")
-    return {"code": "CA", "tax": state.tax, "inputs": vars(report.proj), "notes": notes,
+    return {"code": "CA", "tax": state.tax, "inputs": vars(report.proj), "notes": notes, "exemption_left_out": state.exemption_left_out,
             "last_year_law": {"tax_year": report.year - 1, "state": {
                 key: last[key] for key in ("code", "type", "personal_exemption", "dependent_exemption",
                                            "exemption_phaseout", "itemized_phaseout") if key in last}} if last else None}

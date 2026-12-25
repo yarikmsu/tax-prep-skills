@@ -198,10 +198,10 @@ def test_a_move_that_cannot_be_priced_is_named_and_the_rest_stands(monkeypatch):
     assert all(text.count(note) == 1 for note in raised)
     real = scenario.build_report
 
-    def refuse(result, profile, law, year, name, deltas, base, today):
+    def refuse(result, profile, law, year, name, deltas, base, today, in_state=None):
         if "wages" in deltas:
             raise scenario.ScenarioError("no wages today")
-        return real(result, profile, law, year, name, deltas, base, today)
+        return real(result, profile, law, year, name, deltas, base, today, in_state)
     monkeypatch.setattr(scenario, "build_report", refuse)
     report = _year_end(LOSS, DEFER)
     row = next(row for row in report["moves"] if row["name"] == DEFER["name"])
@@ -228,8 +228,8 @@ def test_a_state_that_refuses_one_move_gives_its_own_reason(monkeypatch):
     """The run with no change is priced, so its notes are not the reason."""
     real = scenario.build_report
 
-    def refuse(result, profile, law, year, name, deltas, base, today):
-        report = real(result, profile, law, year, name, deltas, base, today)
+    def refuse(result, profile, law, year, name, deltas, base, today, in_state=None):
+        report = real(result, profile, law, year, name, deltas, base, today, in_state)
         if "wages" in deltas:
             report.state_effect.update(modeled=False, limitations=["the state has no rule for this pay"])
         return report
