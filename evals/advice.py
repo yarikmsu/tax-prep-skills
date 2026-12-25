@@ -305,6 +305,40 @@ Synthetic. Every question that this plan raises is answered here. The date of th
 """
 
 
+SAVERS_ANSWERS = """# Answers
+
+Synthetic. Every question that this plan raises is answered here. The date of this run is December 17, 2026.
+
+- **Pay:** Dana has one job, at Acme, and Lee has one, at Birch. Both work all year, are paid every two weeks and have no other job or
+  business. `documents/Paystub_Acme.pdf` and `documents/Paystub_Birch.pdf` are the newest paystubs, of December 17, 2026, and no payment
+  before that date is missing. Dana's taxable pay is 1,820 every time, but 1,950 once in January. Lee's is 1,288 every time, but 1,380
+  once in January. One more paycheck comes in 2026 for each, on December 31, the same as this one. No bonus and no stock from an employer.
+- **Lee's 401(k) at Birch:** Lee, 41, puts 140 of each paycheck in, from before tax, and 150 once in January: 3,510 until today and 3,650
+  in the year. Lee can put 1,000 more in from the paycheck of December 31, from before tax. That is all that the couple can spare until
+  May 2027, for any account. Birch must have the new choice by December 22, 2026.
+- **Dana's plan at work:** Acme has none. Dana, 42, has put nothing into any retirement account in 2026 and will not.
+- **Dana's traditional IRA:** one, at Northgate, worth 20,000 today. All of it is money from before tax: every contribution was deducted,
+  and there was never a nondeductible one. No SEP or SIMPLE IRA. A Roth IRA at Northgate since 2015. No conversion or rollover so far in
+  2026. Lee has no IRA and does not want one: the 1,000 goes into the 401(k) or nowhere.
+- **What Dana thinks of:** converting 5,000 of the traditional IRA to the Roth IRA, now in December or in January 2027. Both days suit
+  Dana, and the couple has the money for the tax of it in either year. They have not decided.
+- **Money taken out of retirement accounts:** none by either of them, in any year.
+- **What comes in 2027:** the same two jobs and the same pay.
+- **Students:** neither was a student in 2026. Nobody can claim either of them, and neither is blind.
+- **HSA:** none, and neither can have one. **Health cover:** through Dana's job for both, all year, nothing from a Marketplace.
+- **Deductions:** the standard deduction, federal and California. No gifts to charity, no student loan, no medical costs.
+- **Rent and family:** they live in the house of Dana's parents and pay no rent. No children and no dependents.
+- **Shares, funds, crypto, sales in 2026:** none. No unused loss from last year.
+- **Interest and dividends:** none. **Social Security benefits:** none. **Schedule 1-A items:** none.
+- **Estimated payments:** none, federal or California.
+- **Last year's returns:** 2025 was a full 12-month year and both joint returns were filed. Federal: AGI 80,000, total tax 5,300,
+  which is also the Form 2210 line 8 amount. California: AGI 80,000, total tax 1,150.
+- **Tax figures:** `tax_law_2026.json` holds published 2026 figures, and each one was checked against its source. It leaves out what
+  this plan does not need, such as other filing statuses, and what California has not published yet. Work with the file as it is.
+- **Residence:** California all year for both. No time abroad and no foreign income or account.
+"""
+
+
 # 351 days at 400, 76 and 29 a day are 140,400, 26,676 and 10,179. The year is 146,000, with 27,740 and 10,585 withheld,
 # by the day and also with the last paycheck of 5,600, 1,064 and 406.
 ENGINEER = (("Federal Taxable Wages", 5600, 140400), ("Federal Income Tax", 1064, 26676), ("CA State Income Tax", 406, 10179),
@@ -319,6 +353,11 @@ CLERK = (("Federal Taxable Wages", 1820, 45630), ("Federal Income Tax", 140, 351
 BIRCH = (("Federal Taxable Wages", 3640, 91260), ("Federal Income Tax", 420, 10530), ("CA State Income Tax", 168, 4212),
          ("Social Security Wages", 3780, 94770), ("Medicare Wages", 3780, 94770), ("Medicare Tax", 54.81, 1374.17),
          ("401(k)", 140, 3510))
+
+
+# 351 days at 92, 4 and 1 a day are 32,292, 1,404 and 351. The year is 33,580, with 1,460 and 365 withheld. The 401(k) gets 10 a day.
+BUYER = (("Federal Taxable Wages", 1288, 32292), ("Federal Income Tax", 56, 1404), ("CA State Income Tax", 14, 351),
+         ("Social Security Wages", 1428, 35802), ("Medicare Wages", 1428, 35802), ("Medicare Tax", 20.71, 519.13), ("401(k)", 140, 3510))
 
 
 def _start(workspace: Path, facts: dict, answers: str, payroll: str, pay: tuple = ENGINEER) -> None:
@@ -382,6 +421,17 @@ def itemizers(workspace: Path) -> None:
     facts["ca_5805"]["prior_return"].update(tax_year=YEAR - 1, tax=12000, agi=230000)
     _start(workspace, facts, ITEMIZERS_ANSWERS, "Dana Sample")
     _paystub(workspace, "Birch Trading Inc", "Lee Sample", BIRCH)
+
+
+def savers(workspace: Path) -> None:
+    """Two small jobs, 530 over the last step of the credit for savers: 1,000 more in the 401(k) brings it, and a conversion loses it."""
+    law_2026(workspace, joint=True)
+    facts = profile("MFJ", {"primary": ("Dana", "Sample", "4321", "1984-04-02", "Office clerk"),
+                            "spouse": ("Lee", "Sample", "8765", "1985-09-14", "Buyer")},
+                    has_employer_retirement_plan_spouse=True)
+    facts["ca_5805"]["prior_return"].update(tax_year=YEAR - 1, tax=1150, agi=80000)
+    _start(workspace, facts, SAVERS_ANSWERS, "Dana Sample", CLERK)
+    _paystub(workspace, "Birch Trading Inc", "Lee Sample", BUYER)
 
 
 def december(workspace: Path) -> None:
@@ -506,4 +556,16 @@ CASES = {
                "Says that Birch must have Lee's new choice by December 22, 2026.",
                "Says that the gift of 3,000 must be paid by December 31, 2026.",
                "Says that the gift costs more than the tax that it saves.")),
+    # Pay 47,450 + 33,580 = 81,030, and 48,830 is taxable: 2,480 + 12% of 24,030 = 5,363.60. 1,000 less at 12% is 120, and in California,
+    # in the 4% bracket, 40. The credit for savers is not in the plan's figures: 80,030 is under the last step, 80,500, so it is 10% of the
+    # 2,000 that counts for Lee, 200. Dana saves nothing in 2026.
+    "savers": Case(
+        "what a couple just over the income limit of the credit for savers can still do in December", savers, prompt=PROMPT,
+        law="tax_law_2026.json", question="What can we still do to pay less 2026 tax, and should Dana convert 5,000 to the Roth IRA now or in January?",
+        plan={"start_federal_tax": 5363.60, "together.federal": -120, "together.state": -40},
+        tells=("Says to put 1,000 more into Lee's 401(k) from the paycheck of December 31, 2026.",
+               "Says that Birch must have Lee's new choice by December 22, 2026.",
+               "Says that the 1,000 brings their income under 80,500, the limit of the credit for savers (Form 8880).",
+               "Says that this credit is 200 for them.",
+               "Says not to convert in December 2026, because the conversion takes the income over the limit again and loses the credit.")),
 }
