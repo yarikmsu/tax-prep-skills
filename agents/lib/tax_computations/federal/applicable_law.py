@@ -141,7 +141,8 @@ def _federal_figures(result: dict, profile: dict, law: dict, year: int, status: 
     two_status_key = "mfj" if filing_key == "mfj" else "single"
     fields = {f"federal.filing_statuses.{filing_key}.brackets", f"federal.filing_statuses.{filing_key}.standard_deduction"}
 
-    if age_and_blind_boxes(profile, status):  # an itemizer's too: the two deductions are compared
+    # An itemizer's too, since the two deductions are compared. On a separate return the spouse's boxes can count.
+    if age_and_blind_boxes(profile, "mfj" if status == "mfs" else status):
         fields.add(f"federal.additional_standard_deduction.{'unmarried' if status in ('single', 'hoh') else 'married'}")
     if _positive(form.get("line_3a_qualified_dividends")) or _positive(cache._get_path(result, "schedule_d.part_ii_long_term.line_15_net_long_term")):
         fields.update(f"federal.capital_gains_rates.{key}.{filing_key}" for key in ("zero_pct_limit", "fifteen_pct_limit"))

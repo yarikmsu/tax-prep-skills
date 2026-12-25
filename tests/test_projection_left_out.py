@@ -13,13 +13,16 @@ from tests.test_projection import _build_report
 from tests.test_projection_states import build
 
 NO_BENEFITS = {"social_security_benefits": 0}
+# Age and blindness are answered, so the only notes are the ones each test asks about.
+ANSWERED = {"primary": {"dob": "1984-04-02"}, "spouse": {"dob": "1986-11-15"},
+            "ca_exemptions": {"primary_blind": False, "spouse_blind": False}}
 CHILD = {"relationship": "child", "ctc_eligible": True, "dob": "2017-01-01"}
 
 
 def _report(wages=60000, children=0, **overrides):
     """A couple's whole year of pay, with 5,000 withheld. No benefits, unless a test says so."""
     overrides = {"social_security_benefits": 0, **overrides}
-    profile = {"filing_status": "MFJ", "dependents": [CHILD] * children}
+    profile = {**ANSWERED, "filing_status": "MFJ", "dependents": [CHILD] * children}
     pay = {"wages": wages, "ss_wages": wages, "medicare_wages": wages, "federal_withholding": 5000}
     return _build_report({"pay_frequency": "biweekly", "ytd": pay, "forecast_overrides": overrides}, profile, _salt_law(), None, 2026,
                          datetime.date(2026, 12, 31)), profile
@@ -66,7 +69,7 @@ def _refunded(wages=60000, children=3, flags=None, limit=1700, changes=None, **o
     law["federal"]["child_tax_credit"]["refundable_limit"] = limit
     pay = {"wages": wages, "ss_wages": wages, "medicare_wages": wages, "federal_withholding": 500, **(changes or {})}
     return _build_report({"pay_frequency": "biweekly", "ytd": pay, "forecast_overrides": {**NO_BENEFITS, **overrides}},
-                         {"filing_status": "MFJ", "dependents": [CHILD] * children, "flags": flags or {}}, law, None, 2026,
+                         {**ANSWERED, "filing_status": "MFJ", "dependents": [CHILD] * children, "flags": flags or {}}, law, None, 2026,
                          datetime.date(2026, 12, 31))
 
 
@@ -159,7 +162,7 @@ def _older(dependents, wages=70000, phase_out_start=None):
         law["federal"]["child_tax_credit"]["phase_out_start"]["mfj"] = phase_out_start
     pay = {"wages": wages, "ss_wages": wages, "medicare_wages": wages, "federal_withholding": 5000}
     return _build_report({"pay_frequency": "biweekly", "ytd": pay, "forecast_overrides": NO_BENEFITS},
-                         {"filing_status": "MFJ", "dependents": dependents}, law, None, 2026, datetime.date(2026, 12, 31))
+                         {**ANSWERED, "filing_status": "MFJ", "dependents": dependents}, law, None, 2026, datetime.date(2026, 12, 31))
 
 
 def test_an_older_dependent_brings_500():
@@ -192,4 +195,4 @@ def test_a_missing_limit_stops_an_older_dependent_too():
     pay = {"wages": 70000, "ss_wages": 70000, "medicare_wages": 70000}
     with pytest.raises(P.ProjectionError, match="phase_out_start"):
         _build_report({"pay_frequency": "biweekly", "ytd": pay, "forecast_overrides": NO_BENEFITS},
-                      {"filing_status": "MFJ", "dependents": [OLDER]}, law, None, 2026, datetime.date(2026, 12, 31))
+                      {**ANSWERED, "filing_status": "MFJ", "dependents": [OLDER]}, law, None, 2026, datetime.date(2026, 12, 31))

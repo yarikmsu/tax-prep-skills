@@ -39,20 +39,35 @@ def test_the_spouse_counts_only_on_a_joint_return():
     assert age_and_blind_boxes({}, "MFJ") == 0
 
 
-def _line_12(amount, profile, status="MFJ", added=ADDED):
+def _line_12(amount, profile, status="MFJ", added=ADDED, method="standard_worksheet"):
     law = {"federal": {"additional_standard_deduction": added,
                        "filing_statuses": {key: {"standard_deduction": base} for key, base in (("mfj", 31500), ("mfs", 15750), ("single", 15750))}}}
     result = {"meta": {"filing_status": status}, "form_1040": {"line_12_standard_deduction": amount}}
-    return material_evidence._deduction_problem(result, {"filing_status": status, **profile}, law, "standard_worksheet")
+    return material_evidence._deduction_problem(result, {"filing_status": status, **profile}, law, method)
 
 
 @pytest.mark.parametrize("amount, status, right", [
     (33100, "MFJ", True), (33099, "MFJ", False), (36500, "MFJ", False), (17750, "Single", True), (17350, "Single", False),
-    # The boxes of a spouse with no income can count on a separate return, and the profile does not say so.
-    (17350, "MFS", True), (18950, "MFS", True), (20550, "MFS", True), (22150, "MFS", False),
+    (17350, "MFS", True), (18950, "MFS", False),
 ])
 def test_line_12_must_be_the_exact_amount(amount, status, right):
     assert (_line_12(amount, OLD, status) == "") is right
+
+
+@pytest.mark.parametrize("own, spouse, right", [
+    (0, 1, [15750, 17350]), (1, 1, [17350, 18950]), (0, 2, [15750, 17350, 18950]), (1, 0, [17350]), (0, 0, []),
+])
+def test_a_separate_return_can_count_the_recorded_boxes_of_the_spouse(own, spouse, right):
+    facts = {"flags": {"age_65_plus_primary": own == 1, "age_65_plus_spouse": spouse > 0}, "ca_exemptions": {"spouse_blind": spouse == 2}}
+    amounts = (15750, 17350, 18950, 20550)
+    assert [amount for amount in amounts if _line_12(amount, facts, "MFS") == ""] == right
+    # The basic amount stays right where the spouse has income, and it needs no fetched figure.
+    assert (_line_12(15750, facts, "MFS", added=None, method="standard") == "") is (own == 0)
+
+
+def test_an_old_spouse_block_adds_no_box_to_a_single_return():
+    both = {"flags": {"age_65_plus_primary": True, "age_65_plus_spouse": True}}
+    assert [_line_12(amount, both, "Single") == "" for amount in (17750, 19750)] == [True, False]
 
 
 def test_a_dependent_of_65_gets_no_more_than_both_parts():
@@ -102,15 +117,17 @@ def test_a_schedule_a_forecast_with_another_amount_stops():
 
 
 @pytest.mark.parametrize("changes, asked", [
-    ({}, []),
+    ({}, ["primary.dob", "spouse.dob"]),  # the template's false answers
+    ({"flags": {"age_65_plus_primary": True, "age_65_plus_spouse": True}}, []),
     ({"ca_exemptions": {"primary_blind": None, "spouse_blind": False}}, ["ca_exemptions.primary_blind"]),
     ({"ca_exemptions": {"primary_blind": False}}, ["ca_exemptions.spouse_blind"]),
     ({"ca_exemptions": {"primary_blind": False}, "filing_status": "Single"}, []),
-    ({"flags": {}}, ["primary.dob", "spouse.dob"]),
-    ({"flags": {}, "primary": {"dob": "1980-01-02"}, "spouse": {"dob": "1980-01-02"}}, []),
+    ({"flags": {}, "primary": {}}, ["primary.dob"]),
+    ({"flags": {}}, []),
 ])
 def test_the_projection_asks_for_an_answer_nobody_gave(changes, asked):
-    profile = FAMILY | changes
+    known = {"primary": {"dob": "1980-01-02"}, "spouse": {"dob": "1980-01-02"}} if changes and "age_65_plus_primary" not in str(changes) else {}
+    profile = FAMILY | known | changes
     note = projection._larger_deduction_note(profile, profile["filing_status"])
     assert ("" if note is None else note).count("`") == 2 * len(asked)
     assert all(f"`{name}`" in note for name in asked)
@@ -146,6 +163,11 @@ def test_in_a_projection_the_birth_date_decides():
         _report(law, profile=FAMILY | {"primary": {"dob": "1961"}})
 
 
+def test_a_total_without_the_senior_deduction_gets_a_question():
+    said = projection._senior_deduction_note({"filing_status": "MFJ", **OLD}, "MFJ", {"schedule_1a": 1200}, 2026)
+    assert "check that" in said and "NOT COUNTED" not in said
+
+
 @pytest.mark.parametrize("status, year, said", [("MFJ", 2028, True), ("Single", 2025, True), ("MFS", 2026, False), ("MFJ", 2029, False)])
 def test_who_can_have_the_senior_deduction(status, year, said):
     profile = {"filing_status": status, **OLD}
@@ -161,7 +183,7 @@ def test_an_old_spouse_block_stops_only_a_joint_projection():
 
 @pytest.mark.parametrize("profile, status, needed", [
     (OLD, "mfj", {"married"}), (OLD, "qss", {"married"}), (OLD, "single", {"unmarried"}), (OLD, "hoh", {"unmarried"}),
-    ({"ca_exemptions": {"primary_blind": True}}, "mfs", {"married"}), ({}, "mfj", set()),
+    ({"ca_exemptions": {"primary_blind": True}}, "mfs", {"married"}), ({"flags": {"age_65_plus_spouse": True}}, "mfs", {"married"}), ({}, "mfj", set()),
 ])
 def test_the_filing_check_asks_for_the_right_amount(profile, status, needed):
     name = "federal.additional_standard_deduction."

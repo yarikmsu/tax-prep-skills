@@ -442,6 +442,9 @@ def _deduction_problem(result: dict, profile: dict, law: dict, method: str | Non
             key = _full_status_key(status, "line 12 deduction election")
             older, dependent = _deduction_facts(profile, key)
             base = _amount(_get_path(law, f"federal.filing_statuses.{key}.standard_deduction"), "cached standard deduction")
+            boxes = age_and_blind_boxes(profile, status)
+            # On a separate return the boxes of a spouse with no income can count. The profile records the boxes, not the income.
+            spouse = age_and_blind_boxes(profile, "MFJ") - boxes if key == "mfs" and method == "standard_worksheet" else 0
             if sched_a.get("use_itemized") is True:
                 return "The reviewed standard deduction conflicts with the Schedule A election."
             if method == "standard":
@@ -452,14 +455,11 @@ def _deduction_problem(result: dict, profile: dict, law: dict, method: str | Non
                     return "Line 12 must equal the covered-year basic standard deduction."
             # The worksheet is for a fact the profile records. Without one it
             # accepted any line 12 with any file attached, the AA113 zero included.
-            elif not (older or dependent):
+            elif not (older or dependent or spouse):
                 return "Use the basic standard deduction: no age, blindness or dependent fact needs the worksheet."
-            boxes = age_and_blind_boxes(profile, status)
-            # On a separate return the two boxes of a spouse with no income can count, and the profile does not say so.
-            extra = 2 if key == "mfs" and boxes else 0
             try:
                 added = [additional_standard_deduction(status, boxes + more, _get_path(law, "federal.additional_standard_deduction"))
-                         for more in range(extra + 1)]
+                         for more in range(spouse + 1)]
             except ValueError as exc:
                 return str(exc)
             allowed = added[0] < amount <= base + added[-1] if dependent else amount in [base + more for more in added]

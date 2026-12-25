@@ -536,9 +536,12 @@ def _senior_deduction_note(profile: dict, fs: str, overrides: dict, year: "int |
     """The deduction of Schedule 1-A for people of 65 or older is a separate one, and only the taxpayer's own total holds it."""
     flags = _with_ages(profile, year).get("flags") or {}
     older = flags.get("age_65_plus_primary") is True or (fs == "MFJ" and flags.get("age_65_plus_spouse") is True)
-    if (not older or fs == "MFS" or overrides.get("schedule_1a")
+    if (not older or fs == "MFS"
             or not _SCH1A_EFFECTIVE_FROM <= (year or 0) <= _SCH1A_EFFECTIVE_THROUGH):
         return None
+    if overrides.get("schedule_1a"):
+        return ("SENIOR DEDUCTION: check that `forecast_overrides.schedule_1a` holds the deduction for a person of 65 or older too. If it "
+                "holds only tips, overtime or car-loan interest, the federal tax here can be too high.")
     return ("SENIOR DEDUCTION NOT COUNTED: a person of 65 or older can have one more deduction, on Schedule 1-A, which shrinks as income "
             "grows. `forecast_overrides.schedule_1a` is 0, so the federal tax here can be too high. Work it out with "
             "`compute_schedule_1a` and enter the total there.")
@@ -551,7 +554,8 @@ def _larger_deduction_note(profile: dict, fs: str) -> "str | None":
     for who in ("primary", "spouse")[:2 if fs == "MFJ" else 1]:
         if type(exemptions.get(f"{who}_blind")) is not bool:
             asked.append(f"`ca_exemptions.{who}_blind`")
-        if type(flags.get(f"age_65_plus_{who}")) is not bool and not (profile.get(who) or {}).get("dob"):
+        # The template ships false, so false with no birth date can mean that nobody asked.
+        if flags.get(f"age_65_plus_{who}") is not True and not (profile.get(who) or {}).get("dob"):
             asked.append(f"`{who}.dob`")
     notes = [f"Not answered: {', '.join(asked)}. Age 65 or blindness adds to the standard deduction in every state, and without an "
              "answer it is not counted, so the federal tax can be too high."] if asked else []
