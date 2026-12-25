@@ -113,6 +113,7 @@ class WithholdingInputs:
     projected_full_year_withholding: float
     projected_paid: float
     pay_frequency: str
+    coming_bonus_withholding: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -294,6 +295,7 @@ class TrueUpReport:
     # — see `projection.resolve_as_of`. In the payload as well as the markdown
     # because /tax-withholding reads `--json` first.
     stale_as_of_note: "str | None" = None
+    coming_bonus_note: "str | None" = None
     # Whether an `archive/{year-1}/` prior return was supplied at all, and
     # separate from `degraded`: `degraded` tracks only whether an explicit
     # `prior_year_form_2210_tax_base` was given, which is the common NO now
@@ -339,7 +341,8 @@ def build_inputs(proj_inputs: dict, as_of: datetime.date,
     # `shortfall + estimates`, so that drift reaches the voucher column too.
     estimates_paid = round(
         _nonneg_num(est.get("federal"), "estimated_payments_made.federal"), 2)
-    proj_wh, _ = full_year_withholding(ytd, proj_inputs.get("forecast_overrides") or {}, frac)
+    proj_wh, coming = full_year_withholding(
+        ytd, proj_inputs.get("forecast_overrides") or {}, frac, "federal_withholding")
     projected_paid = round(proj_wh + estimates_paid, 2)
     return WithholdingInputs(
         ytd_withholding=round(ytd_wh, 2),
@@ -349,6 +352,7 @@ def build_inputs(proj_inputs: dict, as_of: datetime.date,
         projected_full_year_withholding=proj_wh,
         projected_paid=projected_paid,
         pay_frequency=pay_frequency,
+        coming_bonus_withholding=coming,
     )
 
 
@@ -510,7 +514,8 @@ def _state_payments(spec: StateTrueUpSpec, inputs: dict, as_of: datetime.date):
     # NC preserves its existing raw input until the combined paid figure.
     if spec.round_estimates:
         paid_estimates = round(paid_estimates, 2)
-    _, projected_wh = full_year_withholding(ytd, inputs.get("forecast_overrides") or {}, frac)
+    projected_wh, _ = full_year_withholding(
+        ytd, inputs.get("forecast_overrides") or {}, frac, "state_withholding")
     return _StatePayments(round(ytd_wh, 2), projected_wh, paid_estimates,
                           round(projected_wh + paid_estimates, 2))
 
@@ -805,6 +810,17 @@ def build_nc_true_up(result: dict, proj_inputs: dict, prior,
         as_of, paychecks_left, year, tax_law, today))
 
 
+def _coming_bonus_note(federal: float, proj_inputs: dict, as_of: datetime.date, with_state: bool) -> "str | None":
+    """Name the tax of pay still to come: the computed return may not hold that pay."""
+    state = full_year_withholding(proj_inputs.get("ytd") or {}, proj_inputs.get("forecast_overrides") or {},
+                                  elapsed_fraction(as_of), "state_withholding")[1] if with_state else 0.0
+    if not (federal or state):
+        return None
+    return (f"The forecast has a bonus or vested stock that is not paid yet. The tax to be withheld from it is not counted "
+            f"here: {_money(federal)} federal" + (f", {_money(state)} state" if state else "") + ". If result.json already "
+            "taxes that pay, the amounts still to pay are lower by up to that much. If it does not, the return is missing income.")
+
+
 def build_report(result: dict, proj_inputs: dict, prior, year: int,
                  as_of: datetime.date,
                  today: "datetime.date | None" = None,
@@ -908,6 +924,8 @@ def build_report(result: dict, proj_inputs: dict, prior, year: int,
         nc_cache_missing=cache_missing.get("nc_cache_missing", False),
         ny_it203_manual=ny_form == "IT203",
         ca_540nr_manual=ca_form == "540NR",
+        coming_bonus_note=_coming_bonus_note(
+            inputs.coming_bonus_withholding, proj_inputs, as_of, any(state_reports.values())),
         voucher_catchup_note=_voucher_catchup_note(
             _FEDERAL_CATCHUP, vouchers_penalty, safe_harbor, as_of),
         voucher_dates_note=_voucher_dates_note(
@@ -970,7 +988,9 @@ def render_markdown(r: TrueUpReport) -> str:
                  f"({i.paychecks_remaining} paychecks remaining)")
     lines.append("- Projected full-year withholding assumes the rest of the year "
                  "continues at the YTD withholding rate. The tax withheld from a bonus or "
-                 "vested stock in `forecast_overrides` is counted once.")
+                 "vested stock already paid is counted once.")
+    if r.coming_bonus_note:
+        lines.append(f"- **Note:** {r.coming_bonus_note}")
     # Shared with projection.render_markdown — see `_prior_baseline_lines` for
     # why "none" is not "no archive" and what the CA gate is doing. Only the
     # attribute path to the CA harbor differs between the two reports.
@@ -1114,6 +1134,7 @@ def _report_to_dict(r: TrueUpReport) -> dict:
         "voucher_dates_note": r.voucher_dates_note,
         "w4_lever_note": r.w4_lever_note,
         "stale_as_of_note": r.stale_as_of_note,
+        "coming_bonus_note": r.coming_bonus_note,
         "w4_penalty": vars(r.w4_penalty), "w4_zero": vars(r.w4_zero),
         "ny_cache_missing": r.ny_cache_missing,
         "ny_it203_manual": r.ny_it203_manual,

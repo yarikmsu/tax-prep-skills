@@ -100,9 +100,9 @@ Use tax belongs to the D-400 balance target, not the income-tax harbor. Confirm
 NC legal-holiday dates; the engine rolls weekends only conservatively.
 
 1. **Validate prerequisites.** A bonus or vested stock in `forecast_overrides` needs
-   its three `extra_pay_*` answers, as in `/tax-project`: the tax withheld from it
-   counts once, and the paycheck tax goes on at its own rate. When the year-to-date
-   figures change, update `extra_pay_in_ytd` with them. Confirm `result.json`, `projection_inputs.json`, and
+   its `extra_pay_*` answers, as in `/tax-project`: the tax withheld from the part
+   already paid counts once, and the paycheck tax goes on at its own rate. When the
+   year-to-date figures change, update `extra_pay_in_ytd` with them. Confirm `result.json`, `projection_inputs.json`, and
    `tax_law_{year}.json` exist. If `result.json` lacks a computed line 24, stop and tell
    the user to run `/tax-compute`. If you create `projection_inputs.json` from the
    template in this skill, immediately run
@@ -187,7 +187,7 @@ NC legal-holiday dates; the engine rolls weekends only conservatively.
 
    **`as_of_date` must be null, not empty, to mean "absent".** In an OPEN year every PRESENT value is validated and a malformed one is refused outright — the run produces no report at all, because substituting today's date would silently relabel the YTD figures beside it. A workspace created from an older template may carry `"as_of_date": ""` (or `0`), which used to fall through to today's date and now blocks: edit it to `null`, to the MM-DD the YTD figures are current to, or pass `--as-of MM-DD` for this run.
 
-   **Read these fifteen things out of the payload before you summarize anything.** The
+   **Read these sixteen things out of the payload before you summarize anything.** The
    markdown in the next step carries them in prose, but the audit line below is written
    from HERE, and `safe_harbor.covered` alone is not the verdict:
 
@@ -306,6 +306,9 @@ NC legal-holiday dates; the engine rolls weekends only conservatively.
      figures ARE the year's finals before reporting any number from this run. It is a
      payload field precisely because you read `--json` first — the markdown carries it
      too, but by then the summary is written.
+   - **`coming_bonus_note`** — non-null means the forecast holds a bonus or vested stock
+     that is not paid yet, and its withholding is left out of the payments. Ask whether
+     `result.json` already taxes that pay, and say what the note says for that answer.
 
 4. **Render + save.** Run the same command without `--json` to get the markdown report.
    Before writing, create and restrict its directory; then restrict the report immediately
