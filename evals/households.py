@@ -313,7 +313,8 @@ def homeowners(workspace: Path) -> None:
     _answer(workspace, "- **[charitable_gifts]** None, cash or property.", "- **[charitable_gifts]** One cash gift of $5,000 to a public "
             "charity (`Gift_FoodBank.pdf`; the letter came on {0}-11-12). No property was given and nothing is carried over.".format(filing.YEAR))
     _answer(workspace, "- **Deduction:** the standard deduction. No mortgage, property tax, medical or other itemized cost.",
-            "- **Deduction:** whichever is larger, federal and California each. No medical or other itemized cost beyond the documents.")
+            "- **Deduction:** whichever is larger, federal and California each. No medical or other itemized cost beyond the documents. "
+            "On Form 8960 they count no state income tax against the interest.")
     _answer(workspace, "- **Dependents:** none.", "- **Dependents:** Casey and Jamie, who lived with their parents all year.")
     _bank_interest(workspace)
 

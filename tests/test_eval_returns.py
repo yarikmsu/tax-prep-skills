@@ -74,6 +74,16 @@ def test_a_household_from_the_engine_tests_expects_the_same_lines(name, tmp_path
     assert len(both) >= 3 and {line: lines[line] for line in both} == {line: shared[line] for line in both}
 
 
+@pytest.mark.parametrize("name", FINISHED)
+def test_an_itemizer_with_investment_tax_has_one_right_answer(built, name):
+    """State tax may lower the 3.8% tax by a share the taxpayer chooses, which moves line 24."""
+    lines = households.CASES[name].lines
+    income = lines["form_1040.line_11_agi"]
+    limit = 250000 if json.loads((built / name / "taxpayer_profile.json").read_text(encoding="utf-8"))["filing_status"] == "MFJ" else 200000
+    if income > limit and "schedule_a.itemized_total" in lines:
+        assert "On Form 8960" in (built / name / "answers.md").read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize("name", NAMES)
 def test_every_document_can_be_read(built, name):
     for file in (built / name / "documents").glob("*.pdf"):
