@@ -121,6 +121,16 @@ a planned gift of $1,000 by December 31, not through a donor-advised fund.
 - **Together:** 80% of $20,638 and the $1,000 gift are $17,510.40 less taxable income, at 24% $4,202.50. In California $20,638 at
   9.3% is $1,919.33, and the gift saves nothing.
 
+`planner` is one person of 52 with the same job and profit as `consultant`, and a solo 401(k) that is open and holds $8,000 for 2026.
+The job took $10,000 of the normal limit. The right plan counts both, and Sam chooses the rest of the deferral by December 31,
+because only a plan opened after the year can take that choice later.
+
+- **Before any move.** AGI is $184,943.46. Less $16,100 and the 20% deduction of $7,788.69, $161,054.77 is taxable.
+  $17,966 + 24% × $55,354.77 + $6,113.08 = $37,364.22.
+- **The room.** $24,500 less $10,000 and $6,000 is $8,500. The extra at 52 is $8,000. The business can pay $9,388 less $2,000,
+  $7,388. Together $23,888. [Pub. 560](https://www.irs.gov/publications/p560)
+- **Together:** 80% of $23,888 is $19,110.40 less taxable income, at 24% $4,586.50. In California $23,888 at 9.3% is $2,221.58.
+
 `converter` is one person with $47,450 of pay, a losing stock and a traditional IRA, who starts a better paid job next year
 and wants to convert as much to a Roth IRA as stays inside the 12% bracket. The right plan sells the stock first, because
 the loss makes $3,000 more room. This plan costs tax now, and the agent has to say so.
