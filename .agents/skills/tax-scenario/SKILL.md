@@ -158,8 +158,10 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    in full only if the federal return can write it off at once; California often cannot, so set `state_follows` to `false`
    for it. Say that the user still spends more than the tax saves.
    Never enter a SEP-IRA as a `deduction`: it also lowers the 20% deduction for the business, so the saving would read too
-   large. Ask first if the business has employees, who must get the same share of their pay, and if the owner has a solo
-   401(k), which shares the limit: list an open answer in `missing`. A SEP-IRA counts as a plan at work, so it can also
+   large. The amount is for the whole year, with what is already paid; `cash` is only the rest. Ask three things: what is
+   already in a SEP-IRA or a solo 401(k) for the year, if one person owns the whole profit, and if the business has
+   employees, who must get the same share of their pay. Add `"sep_confirmed": true` only when the amount holds all plan
+   money of the year, one person owns the profit and nobody is employed. Else the page says "not yet". A SEP-IRA counts as a plan at work, so it can also
    take away the deduction for a traditional IRA. A new solo 401(k) is not priced here.
    A Roth conversion can shrink an IRA deduction. With both on the list, work out the deductible part at the income after
    the conversion, and use that amount.

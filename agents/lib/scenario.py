@@ -91,7 +91,9 @@ DELTA_KEYS = set(SCENARIO_INPUT_KEYS) | set(DELTA_ALIASES) | {"short_term_gain",
 SCENARIO_INCOME_VERSION = 3
 
 YEAR_END_SCHEMA = "tax-year-end/v1"
-MOVE_KEYS = {"name", "changes", "by", "cash", "later", "missing", "state_follows"}
+MOVE_KEYS = {"name", "changes", "by", "cash", "later", "missing", "state_follows", "sep_confirmed"}
+SEP_QUESTION = ("confirm the SEP-IRA: the amount is for the whole year, with what is already paid; no solo 401(k) or other plan of the "
+                 "business shares its limit; one person owns the whole profit; the business has no employees")
 
 
 @dataclass(frozen=True)
@@ -970,6 +972,40 @@ def _ny_pension(result: dict) -> bool:
                 or excluded.get("pension_annuity") or excluded.get("government_pensions"))
 
 
+def _earned(inputs: dict, change: float, ss_wage_base: "float | None") -> float:
+    """The owner's profit after `change`, less its part of half the self-employment tax."""
+    held = inputs["held"]
+    profit = round(inputs["self_employment_net"] + change, 2)
+    if profit <= 0:
+        return 0.0
+    half = _scenario_se(held, profit, 0.0, ss_wage_base)["deductible_half"]
+    # Income from a partnership has its own part of half the tax, and is not this business's.
+    everything = max(profit, round(held["se_owners"][0]["net"] + profit - held["se_net"], 2))
+    return profit - half * profit / everything
+
+
+def _require_room_in_the_profit(result: dict, inputs: dict, deltas: dict, ss_wage_base: "float | None") -> None:
+    """Refuse a cost or a SEP-IRA that would shrink a deduction which the plan holds.
+
+    The deductions for the owner's health insurance (Form 7206) and plan stop at the profit. Held above
+    that limit, they would show a saving that the return does not give."""
+    change, paid = deltas.get("self_employment_net", 0.0), -deltas.get("sep_ira", 0.0)
+    if (change >= 0 and paid <= 0) or len(inputs["held"].get("se_owners") or []) != 1:
+        return
+    sheet = result.get("schedule_se") or {}
+    after = _earned(inputs, change, ss_wage_base)
+    if _known_non_negative(sheet.get("schedule_1_line_17_health")):
+        forms = sheet.get("forms_7206") or []
+        room = min((_num(form.get("line_13_limit"), "Form 7206 line 13") - _num(form.get("line_14_deduction"), "Form 7206 line 14")
+                    for form in forms), default=0.0)
+        if _earned(inputs, 0.0, ss_wage_base) - after + paid > room + .01:
+            raise ScenarioError("This change lowers the deduction for the owner's health insurance, which cannot pass the profit "
+                                "(Form 7206), so the real saving is smaller. Price it with /tax-compute on a copy of the return.")
+    if (_known_non_negative(sheet.get("schedule_1_line_16_retirement")) or 0.0) > after * EMPLOYER_SHARE + 1:
+        raise ScenarioError("After this change the retirement plan of the business can pass its limit (Schedule 1 line 16), so the "
+                            "real saving is smaller. Price it with /tax-compute on a copy of the return.")
+
+
 def _with_a_sep(result: dict, inputs: dict, deltas: dict, tax_law: dict, ss_wage_base: "float | None") -> "tuple[dict, dict]":
     """Price a SEP-IRA contribution: a deduction above the line that also lowers the income of the business.
 
@@ -994,11 +1030,7 @@ def _with_a_sep(result: dict, inputs: dict, deltas: dict, tax_law: dict, ss_wage
     if not yearly:
         raise ScenarioError("A SEP-IRA needs the fetched yearly limit, `federal.retirement_401k.total_annual_limit`. "
                             "Run /tax-setup to fetch it.")
-    profit = round(inputs["self_employment_net"] + deltas.get("self_employment_net", 0.0), 2)
-    half = _scenario_se(held, profit, 0.0, ss_wage_base)["deductible_half"]
-    # Income from a partnership has its own part of half the tax, and is not this business's.
-    everything = max(profit, round(owners[0]["net"] + profit - held["se_net"], 2))
-    earned = max(0.0, profit - half * profit / everything) if profit > 0 else 0.0
+    earned = _earned(inputs, deltas.get("self_employment_net", 0.0), ss_wage_base)
     most = min(yearly, math.floor(earned * EMPLOYER_SHARE * 100) / 100)
     if paid > most + .005:
         raise ScenarioError(f"A SEP-IRA can take at most {_money(math.floor(most))} at this profit: 20% of the net profit less "
@@ -1051,6 +1083,7 @@ def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: st
         raise ScenarioError("A SEP-IRA depends on the whole profit of the year, so it cannot be stacked. Give all the changes in "
                             "one run, without --base.")
     moved_inputs, priced_deltas, short_moved = _net_by_term(result, base_inputs, deltas)
+    _require_room_in_the_profit(result, moved_inputs, priced_deltas, rate_kwargs["ss_wage_base"])
     moved_inputs, priced_deltas = _with_a_sep(result, moved_inputs, priced_deltas, tax_law, rate_kwargs["ss_wage_base"])
     if (base_scenario is not None
             and base_inputs.get("schedule_1a_se_tips", 0)
@@ -1564,8 +1597,13 @@ def _read_move(move, year: int, today: datetime.date) -> dict:
     if changes.get("self_employment_net", 0) < 0 and "state_follows" not in move:
         raise ScenarioError(f"{name}: say in `state_follows` if the state allows this cost in full this year. Equipment written off "
                             "at once can save less there: California has no bonus depreciation and a lower limit.")
-    if not follows and not late and set(changes) != {"self_employment_net"}:
+    cost = set(changes) == {"self_employment_net"} and changes["self_employment_net"] < 0
+    if not follows and not late and not cost:
         raise ScenarioError(f"{name}: only a deduction or a business cost can have `state_follows` false.")
+    if "sep_confirmed" in move and "sep_ira" not in changes:
+        raise ScenarioError(f"{name}: `sep_confirmed` belongs to a `sep_ira` move only.")
+    if "sep_ira" in changes and move.get("sep_confirmed") is not True:
+        missing = [*missing, SEP_QUESTION]
     # A deduction above the line lowers ordinary income, like a smaller IRA distribution.
     tokens = [f"{'ira_distribution' if key == 'deduction' else key}={amount!r}" for key, amount in changes.items()]
     return {"name": name, "by": by.isoformat(), "cash": move.get("cash"), "later": redact(move["later"]),
@@ -1619,6 +1657,9 @@ def _page_notes(start: ScenarioReport, moves: "list[dict]") -> "list[str]":
             move["changes"].get("capital_gains", 0) < 0 for move in moves):
         notes += ["- A loss entered as `capital_gains` is a long-term loss, so it comes off the long-term gain first. A short-term "
                   "loss can save more: enter that part as `short_term_gain`."]
+    if any("sep_ira" in move["changes"] for move in moves):
+        notes += ["- **A SEP-IRA counts as a plan at work.** Beside a deduction for a traditional IRA, on this list or already in the "
+                  "figures, work out the deductible part of that IRA again: it can shrink to nothing."]
     if any(move["is_deduction"] and "sep_ira" not in move["changes"] for move in moves) and any(sum(move["changes"].values()) > 0 for move in moves):
         notes += ["- **A deduction stands beside a move that raises income.** An IRA deduction can shrink at the higher income. "
                   "Work out its deductible part again at the combined income before you rely on the last row."]

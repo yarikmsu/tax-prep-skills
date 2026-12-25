@@ -14,7 +14,7 @@ LAW["federal"]["retirement_401k"] = {"elective_deferral": 24500, "total_annual_l
 COST = {"name": "Buy the laptop", "changes": {"self_employment_net": -5000}, "by": "2026-12-31", "cash": 5000, "state_follows": True,
         "later": "No cost is left for later years."}
 SEP = {"name": "Pay into a SEP-IRA", "changes": {"sep_ira": -5000}, "by": "2027-04-15", "cash": 5000, "state_follows": True,
-       "later": "Withdrawals are taxed in retirement."}
+       "sep_confirmed": True, "later": "Withdrawals are taxed in retirement."}
 
 
 def _start(profit=40000, law=LAW, **more):
@@ -39,6 +39,8 @@ def test_a_cost_must_say_if_the_state_allows_it():
     assert federal_only["moves"][0]["state"] == federal_only["together"]["state"] == 0 > whole["moves"][0]["state"]
     assert federal_only["moves"][0]["federal"] == whole["moves"][0]["federal"] < 0
     assert _page({**silent, "changes": {"self_employment_net": 5000}})["moves"][0]["state"] > 0, "more profit needs no answer"
+    with pytest.raises(scenario.ScenarioError, match="state_follows"):
+        _page({**COST, "changes": {"self_employment_net": 5000}, "state_follows": False})
     with pytest.raises(scenario.ScenarioError, match="state_follows"):
         _page({**COST, "changes": {"self_employment_net": -5000, "wages": -1}, "state_follows": False})
 
@@ -132,6 +134,52 @@ def test_a_sep_that_cannot_be_priced_is_refused(case):
         _price(changes, start, base=base)
 
 
+@pytest.mark.parametrize("answer", [None, False, "yes"])
+def test_a_sep_is_not_ready_before_the_owner_confirms_its_limit(answer):
+    """A projection holds the household's profit as one owner's, and no plan money that is already paid."""
+    row = _page({**SEP, "sep_confirmed": answer})["moves"][0]
+    assert row["federal"] == -800 and not row["ready"]
+    assert all(word in str(row["missing"]) for word in ("whole year", "already paid", "one person", "employees"))
+    assert _page(SEP)["moves"][0]["missing"] == []
+    with pytest.raises(scenario.ScenarioError, match="sep_confirmed"):
+        _page({**COST, "sep_confirmed": True})
+
+
+def _with_premiums(deducted, limit):
+    start = _start()
+    start["schedule_se"] |= {"schedule_1_line_17_health": deducted, "forms_7206": [
+        {"line_13_limit": limit, "line_14_deduction": deducted}]}
+    return start
+
+
+@pytest.mark.parametrize("changes, room", [({"sep_ira": -5000}, 5000), ({"self_employment_net": -5000}, 4646.76)])
+def test_a_move_that_shrinks_the_deduction_for_health_premiums_is_refused(changes, room):
+    """Form 7206 stops at the profit less half the SE tax and the plan, so there the deduction falls by what the move takes."""
+    assert _price(changes, _with_premiums(3000, 3000 + room)).diff.delta_total_tax < 0
+    with pytest.raises(scenario.ScenarioError, match="health insurance"):
+        _price(changes, _with_premiums(3000, 3000 + room - 1))
+    no_form = _with_premiums(3000, 9000)
+    del no_form["schedule_se"]["forms_7206"]
+    with pytest.raises(scenario.ScenarioError, match="health insurance"):
+        _price(changes, no_form)
+    assert _price({"wages": -1000}, no_form).diff.delta_agi == -1000
+    assert _price({"self_employment_net": 1000}, no_form).diff.delta_agi > 0
+
+
+def test_a_cost_cannot_leave_a_plan_deduction_above_its_limit():
+    """After a cost of 5,000 the most is 6,505.46, and the return check allows a dollar for a worksheet in whole dollars."""
+    start = _start()
+    start["schedule_se"]["schedule_1_line_16_retirement"] = 6506
+    assert _price({"self_employment_net": -5000}, start).diff.delta_total_tax < 0
+    start["schedule_se"]["schedule_1_line_16_retirement"] = 6507
+    with pytest.raises(scenario.ScenarioError, match="retirement plan"):
+        _price({"self_employment_net": -5000}, start)
+    # A solo 401(k) can lawfully pass that share with the owner's own deferral, so other moves stay priced.
+    assert _price({"self_employment_net": 5000}, start).diff.delta_total_tax > 0 > _price({"wages": -1000}, start).diff.delta_total_tax
+    start["schedule_se"]["schedule_1_line_16_retirement"] = 20000
+    assert _price({"wages": -1000}, start).diff.delta_total_tax < 0
+
+
 def test_a_sep_has_its_own_last_day_and_row():
     assert _page({**SEP, "by": "2027-10-15"})["moves"][0]["ready"]
     for wrong in ({"by": "2027-10-16"}, {"changes": {"sep_ira": -5000, "wages": -1}}, {"changes": {"sep_ira": 5000}}):
@@ -142,8 +190,9 @@ def test_a_sep_has_its_own_last_day_and_row():
 
 def test_the_page_says_only_what_fits_these_moves():
     raised = {"name": "Convert to Roth", "changes": {"roth_conversion": 3000}, "by": "2026-12-31", "cash": 0, "later": "No tax later."}
-    ira = {**SEP, "name": "Pay into an IRA", "changes": {"deduction": -1000}}
+    ira = {key: value for key, value in SEP.items() if key != "sep_confirmed"} | {"name": "Pay into an IRA", "changes": {"deduction": -1000}}
     assert "An IRA deduction can shrink" in str(_page(ira, raised)["notes"])
     assert "An IRA deduction can shrink" not in str(_page(SEP, raised)["notes"])
+    assert "counts as a plan at work" in str(_page(SEP)["notes"]) and "counts as a plan at work" not in str(_page(ira)["notes"])
     text = scenario.render_year_end(_page({**COST, "state_follows": False}, {**ira, "state_follows": False}))
     assert "does not allow this cost in full this year" in text and "does not allow this deduction" in text
