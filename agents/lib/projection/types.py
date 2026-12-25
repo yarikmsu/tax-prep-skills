@@ -351,6 +351,8 @@ class CaSafeHarbor:
     # base IS netted", a claim the engine never makes. Do not re-add it: the
     # federal answer is that the question cannot arise.
     prior_tax_unnetted: bool = False
+    # The prior year came from the reviewed facts in the profile, not from an archived Form 540.
+    prior_from_profile: bool = False
     # See SafeHarbor for all of these — same rule, same floor arithmetic, R&TC
     # §19136 in place of §6654(e)(1) and §6654(f). The CA note is deliberately
     # narrower for the same reason: which credits FTB 5805

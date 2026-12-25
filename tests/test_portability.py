@@ -2728,7 +2728,7 @@ class TestTheAdvisorySkillRestatesTheEnginesLawExactly:
         # this one went red the first time a note keyed on a new field.
         notes = "\n".join(PROJ._ca_notes(types.SimpleNamespace(
             high_income_90_only=False, degraded=False, prior_agi_missing=False,
-            prior_tax=None, prior_tax_unnetted=False, de_minimis=False,
+            prior_tax=None, prior_tax_unnetted=False, prior_from_profile=False, de_minimis=False,
             prior_year_floor=False, prior_year_floor_unknown=False,
             current_tax_unnetted=False)))
         assert "5805F" in notes, (

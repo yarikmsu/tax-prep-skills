@@ -1825,7 +1825,7 @@ def compute_estimated_vouchers(shortfall: float, as_of: datetime.date,
 def compute_ca_safe_harbor(projected_tax: float, prior_tax: "float | None",
                            prior_agi: "float | None", current_agi: float,
                            filing_status: "str | None", withholding: float,
-                           estimates_paid: float) -> CaSafeHarbor:
+                           estimates_paid: float, prior_from_profile: bool = False) -> CaSafeHarbor:
     """CA required annual payment per FTB Form 5805.
 
     Same structure as the federal §6654 test (CA conforms, including the
@@ -1978,7 +1978,8 @@ def compute_ca_safe_harbor(projected_tax: float, prior_tax: "float | None",
         prior_agi_missing=prior_agi_missing, de_minimis=de_minimis,
         prior_year_floor=prior_year_floor,
         prior_year_floor_unknown=prior_year_floor_unknown,
-        de_minimis_margin=ca_margin, prior_tax_unnetted=prior_based is not None,
+        de_minimis_margin=ca_margin, prior_tax_unnetted=prior_based is not None and not prior_from_profile,
+        prior_from_profile=prior_from_profile,
         shortfall_before_de_minimis=shortfall,
         de_minimis_cliff_more_tax=ca_cliff_more_tax,
         de_minimis_cliff_less_withholding=ca_cliff_less_withholding,
@@ -2148,6 +2149,29 @@ def _prior_ca_tax_agi(prior):
     ca = result.get("california_540", {}) or {}
     tax = _prior_numeric(ca.get("ca_total_tax"), allow_negative=False)
     return tax, _prior_numeric(ca.get("ca_agi"), allow_negative=True)
+
+
+def ca_prior_year(prior, profile: "dict | None", year: int) -> "tuple[float | None, float | None, bool]":
+    """Last year's CA tax and AGI, and whether they are the profile's.
+
+    An archived return comes first. A first-year user has none, but /tax-setup
+    recorded the same facts for FTB 5805 (`ca_5805.prior_return`). They count
+    only when confirmed, for the year before `year`, and for a filed return of
+    12 months. A fact in doubt is left out, and the report then asks for 90% of
+    this year's tax: more than needed, never less.
+    """
+    tax, agi = _prior_ca_tax_agi(prior)
+    block = (profile or {}).get("ca_5805")
+    facts = block.get("prior_return") if isinstance(block, dict) else None
+    if tax is not None or not isinstance(facts, dict):
+        return tax, agi, False
+    reviewed = (all(facts.get(key) is True for key in ("confirmed", "filed", "full_year"))
+                and type(facts.get("tax_year")) is int and facts["tax_year"] == year - 1)
+    own_tax = _prior_numeric(facts.get("tax"), allow_negative=False)
+    own_agi = _prior_numeric(facts.get("agi"), allow_negative=True)
+    if not reviewed or own_tax is None or own_agi is None:
+        return tax, agi, False
+    return own_tax, own_agi, True
 
 
 def _prior_tax_agi(completed_line8_tax=None, completed_line8_agi=None,
@@ -2635,10 +2659,11 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
     ca_voucher_catchup_note = None
     ca_voucher_dates_note = None
     if state is not None and state.code == "CA":
-        prior_ca_tax, prior_ca_agi = _prior_ca_tax_agi(prior)
+        prior_ca_tax, prior_ca_agi, from_profile = ca_prior_year(prior, profile, year)
         ca_safe_harbor = compute_ca_safe_harbor(
             state.tax, prior_ca_tax, prior_ca_agi, state.agi, fs,
-            withholding=state.withholding, estimates_paid=state.estimates_paid)
+            withholding=state.withholding, estimates_paid=state.estimates_paid,
+            prior_from_profile=from_profile)
         ca_vouchers = compute_ca_estimated_vouchers(
             ca_safe_harbor.shortfall, as_of, ca_safe_harbor.estimates_paid)
         ca_voucher_catchup_note = _voucher_catchup_note(

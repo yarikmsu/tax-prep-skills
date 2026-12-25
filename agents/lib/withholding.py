@@ -68,6 +68,7 @@ from agents.lib.projection import (  # noqa: E402
     _voucher_catchup_note,
     compute_ca_estimated_vouchers,
     compute_ca_safe_harbor,
+    ca_prior_year,
     compute_estimated_vouchers,
     compute_ny_estimated_vouchers,
     compute_safe_harbor,
@@ -528,17 +529,18 @@ def _state_payments(spec: StateTrueUpSpec, inputs: dict, as_of: datetime.date):
 
 
 def _ca_requirement(spec, result, tax, agi, payments, prior, inputs,
-                    filing_status, year, tax_law):
-    prior_tax, prior_agi = _prior_state_tax_agi(spec, prior)
+                    filing_status, year, tax_law, profile=None):
+    prior_tax, prior_agi, from_profile = ca_prior_year(prior, profile, year)
     harbor = compute_ca_safe_harbor(
         tax, prior_tax, prior_agi, agi, filing_status,
-        withholding=payments.projected_withholding, estimates_paid=payments.estimates_paid)
+        withholding=payments.projected_withholding, estimates_paid=payments.estimates_paid,
+        prior_from_profile=from_profile)
     return _StateRequirement(harbor.required_annual, harbor.shortfall, tax,
                              {"safe_harbor": harbor}, harbor)
 
 
 def _ny_requirement(spec, result, tax, agi, payments, prior, inputs,
-                    filing_status, year, tax_law):
+                    filing_status, year, tax_law, profile=None):
     prior_tax, prior_agi = _prior_state_tax_agi(spec, prior)
     required = compute_ny_required_annual_payment(
         tax, prior_tax, prior_agi,
@@ -569,7 +571,7 @@ def _nc_vouchers(shortfall, as_of, estimates):
 
 
 def _nc_requirement(spec, result, tax, agi, payments, prior, inputs,
-                    filing_status, year, tax_law):
+                    filing_status, year, tax_law, profile=None):
     _validate_tax_law_year(tax_law, year)
     state = tax_law.get("state")
     if not isinstance(state, dict) or state.get("code") != "NC":
@@ -755,7 +757,7 @@ _STATE_TRUE_UP_SPECS = {
 
 
 def _build_state_true_up(spec: StateTrueUpSpec, result: dict, inputs: dict, prior,
-                         filing_status, as_of, paychecks_left, year, tax_law=None, today=None):
+                         filing_status, as_of, paychecks_left, year, tax_law=None, today=None, profile=None):
     if spec.cache_before_read and (not spec.computed(result) or not tax_law):
         return None
     state_inputs = _read_state_inputs(spec, result)
@@ -764,7 +766,7 @@ def _build_state_true_up(spec: StateTrueUpSpec, result: dict, inputs: dict, prio
     tax, agi = state_inputs
     payments = _state_payments(spec, inputs, as_of)
     requirement = spec.requirement(spec, result, tax, agi, payments, prior, inputs,
-                                   filing_status, year, tax_law)
+                                   filing_status, year, tax_law, profile)
     zero = round(max(0.0, requirement.balance_tax - payments.projected_paid), 2)
     penalty_vouchers = spec.vouchers(requirement.shortfall, as_of, payments.estimates_paid)
     zero_vouchers = spec.vouchers(zero, as_of, payments.estimates_paid)
@@ -830,7 +832,7 @@ def _coming_bonus_note(federal: float, proj_inputs: dict, as_of: datetime.date, 
 def build_report(result: dict, proj_inputs: dict, prior, year: int,
                  as_of: datetime.date,
                  today: "datetime.date | None" = None,
-                 tax_law: "dict | None" = None) -> TrueUpReport:
+                 tax_law: "dict | None" = None, profile: "dict | None" = None) -> TrueUpReport:
     """Build the report. `today` is the real date, NOT the as-of date.
 
     Optional, and omitting it omits the calendar notes rather than guessing
@@ -839,6 +841,7 @@ def build_report(result: dict, proj_inputs: dict, prior, year: int,
     NY and NC read their own fetched estimated-payment rules from `tax_law`.
     Without it their blocks are omitted with explicit missing-cache notes;
     federal and CA advice retains the existing cache-independent behavior.
+    `profile` gives last year's CA return where no archived one holds it.
     """
     from agents.lib.tax_computations.state.registry import selected_ny_return, selected_ca_return
     try:
@@ -904,7 +907,7 @@ def build_report(result: dict, proj_inputs: dict, prior, year: int,
     state_reports = {
         spec.report_field: _build_state_true_up(
             spec, result, proj_inputs, prior, filing_status, as_of,
-            inputs.paychecks_remaining, year, tax_law, today)
+            inputs.paychecks_remaining, year, tax_law, today, profile)
         if not (spec.code == "CA" and ca_form == "540NR") else None
         for spec in _STATE_TRUE_UP_SPECS.values()
     }
@@ -1004,7 +1007,8 @@ def render_markdown(r: TrueUpReport) -> str:
     lines += _prior_baseline_lines(
         r.baseline_source, r.year,
         ca_prior_resolved=(r.ca is not None
-                           and r.ca.safe_harbor.prior_based is not None),
+                           and r.ca.safe_harbor.prior_based is not None
+                           and not r.ca.safe_harbor.prior_from_profile),
         degraded=r.degraded)
     if i.ytd_withholding == 0:
         lines.append("- **Note:** YTD federal withholding is $0 — verify it was entered.")
@@ -1205,13 +1209,15 @@ def _main(argv: list) -> int:
         tax_law = _read_json(tax_law_path) if tax_law_path.exists() else None
         if tax_law is not None:
             _validate_tax_law_year(tax_law, year)
+        profile_path = workspace / "taxpayer_profile.json"
+        profile = _read_json(profile_path) if profile_path.exists() else None
     except (WorkspaceError, WithholdingError, ProjectionError, RolloverError) as e:
         print(f"ERROR: {redact(e)}", file=sys.stderr)
         return 1
 
     try:
         report = build_report(result, proj_inputs, prior, year, as_of,
-                              today=today, tax_law=tax_law)
+                              today=today, tax_law=tax_law, profile=profile)
     except (WithholdingError, ProjectionError, ValueError) as e:
         print(f"ERROR: {redact(e)}", file=sys.stderr)
         return 1

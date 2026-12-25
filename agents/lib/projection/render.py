@@ -690,17 +690,18 @@ def _ca_notes(csh: CaSafeHarbor) -> list:
                      "using the 90%-of-current-year test only. Either "
                      "`archive/{year-1}/` is missing, or its `result.json` "
                      "carries no COMPUTED `california_540` section (an "
-                     "all-zero template scaffold is not one). That "
-                     "archive is the ONLY route to the CA prior-year prong: "
-                     "unlike the federal base there is no "
-                     "`projection_inputs.json` field for a hand-entered Form "
-                     "540 figure, so run `/tax-archive` on the prior year — "
-                     "and a prior year computed outside this toolkit cannot "
-                     "supply the prong at all. The §19136(c)(2) floor is a "
+                     "all-zero template scaffold is not one). Without that "
+                     "archive, record last year's reviewed figures in "
+                     "`taxpayer_profile.json`, `ca_5805.prior_return`: the year, the "
+                     "FTB 5805 tax base, CA AGI, and that the return was "
+                     "filed, for 12 months, and confirmed. The §19136(c)(2) floor is a "
                      "separate question, and one the same Form 540 still "
                      "answers by hand whatever this report can compute.")
     if csh.current_tax_unnetted:
         notes.append(_CA_CURRENT_TAX_UNNETTED_NOTE)
+    if csh.prior_from_profile:
+        notes.append("- **Last year's CA tax and AGI are the confirmed figures of the profile** (`ca_5805.prior_return`), "
+                     "because no archived return holds them. Check them against last year's Form 540 before you rely on them.")
     if csh.prior_tax_unnetted:
         notes.append(_CA_PRIOR_TAX_UNNETTED_NOTE)
     if csh.prior_agi_missing:
@@ -712,8 +713,9 @@ def _ca_notes(csh: CaSafeHarbor) -> list:
     notes.append(
         "- Not modeled: farmers/fishermen (FTB 5805F — 66⅔% harbor, single "
         "Jan 15 installment; this 30/40/0/30 schedule does not apply to "
-        "them) and the prior-year-harbor precondition of a filed 12-month "
-        "prior-year CA return.")
+        "them)" + ("." if csh.prior_from_profile else
+                   " and the prior-year-harbor precondition of a filed 12-month "
+                   "prior-year CA return."))
     return notes
 
 
@@ -735,7 +737,8 @@ def render_markdown(r: ProjectionReport) -> str:
     lines += _prior_baseline_lines(
         r.baseline_source, r.year,
         ca_prior_resolved=(r.ca_safe_harbor is not None
-                           and r.ca_safe_harbor.prior_based is not None),
+                           and r.ca_safe_harbor.prior_based is not None
+                           and not r.ca_safe_harbor.prior_from_profile),
         degraded=r.degraded)
     # Independent of `degraded`: an explicit `prior_year_form_2210_tax_base`
     # can be supplied with no `archive/{year-1}/` at all, clearing `degraded`
