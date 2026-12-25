@@ -92,7 +92,7 @@ def profile(status: str, people: dict, **flags: bool) -> dict:
     out.update(tax_year=filing.YEAR, filing_status=status, dependents=[],
                address={"street": "418 Mission Street", "city": "San Jose", "state": "CA", "zip": "95112"})
     for who, (first, last, last4, dob, job) in people.items():
-        out[who] = {"first_name": first, "middle_name": "", "last_name": last, "ssn_last4": last4, "dob": dob, "occupation": job}
+        out[who] = {"first_name": first, "middle_name": "", "last_name": last, "ssn_last4": last4, "dob": dob, "date_of_death": None, "occupation": job}
     out["residency"].update(domicile_state="CA", days_present_by_state={"CA": 365}, abode_months_by_state={"CA": 12},
                             telecommutes_for_out_of_state_employer=False)
     out["flags"] = {name: False if value is None else value for name, value in out["flags"].items()} | flags

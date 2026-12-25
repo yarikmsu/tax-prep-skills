@@ -35,7 +35,8 @@ filing a return for. Same logic applies to `/tax-project` and
 ## Prerequisites
 
 - `taxpayer_profile.json` exists with `filing_status`, `address.state`, and
-  the age-flag set (`age_50_plus_primary`, `age_55_plus_primary`,
+  `primary.dob` / `spouse.dob`, which decide the ages. Where there is no date of
+  birth, ask for the age and set the age-flag set (`age_50_plus_primary`, `age_55_plus_primary`,
   `age_60_63_primary` — these are pure age windows, NOT cohort-dependent
   unlike RMD; the existing flags work fine)
 - **For MFS filers ONLY:** `flags.lived_apart_from_spouse_all_year` MUST

@@ -330,7 +330,7 @@ def taxpayer_profile() -> dict:
             ("spouse", SPOUSE_PARTS, "XXX-XX-8765", "1981-11-15", "Teacher")):
         profile[key] = {"first_name": parts[0], "middle_name": parts[1],
                         "last_name": parts[2], "ssn_last4": last4,
-                        "dob": dob, "occupation": occupation}
+                        "dob": dob, "date_of_death": None, "occupation": occupation}
     profile["address"] = {"street": STREET, "city": CITY,
                           "state": "CA", "zip": ZIP_CODE}
     # The template ships ONE placeholder dependent, marked as such, so that a

@@ -396,7 +396,9 @@ no extractor reads. Its extensions are the tie-out's, held equal by test.
   projection) `price_dashboard` prices each account, and all together as one run, with the
   engine of `/tax-scenario`; a start that cannot be priced stops. Without it one user-supplied
   rate (`--marginal-fed`, `--marginal-state`) prices every dollar, which reads high once the
-  money reaches into a lower bracket. **Key invariants:** age windows are NESTED (60-63 ⊂ 55+ ⊂ 50+) and normalized
+  money reaches into a lower bracket. **Key invariants:** `primary.dob` / `spouse.dob`
+  decides the ages where it is recorded, and the flags only where it is not
+  (`capabilities.age_at_year_end`); age windows are NESTED (60-63 ⊂ 55+ ⊂ 50+) and normalized
   at input — setting only `age_60_63_primary` still grants the IRA/HSA catch-ups
   (the 401(k), IRA, and HSA sections read different age flags, so the implication
   is propagated before any per-account math); same propagation on the spouse side
