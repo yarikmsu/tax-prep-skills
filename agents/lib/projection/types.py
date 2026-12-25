@@ -168,6 +168,8 @@ class FederalProjection:
     amt_note: str | None = None
     foreign_tax_credit: float = 0.0
     minimum_tax_credit: float = 0.0
+    # Line 28, taken off `balance` and never off `total_tax` (line 24). None: there may be one, and its yearly limit is not fetched.
+    ctc_refund: float | None = 0.0
     schedule_a: "dict | None" = None  # the worked Schedule A forecast, for a saved baseline only
 
 
@@ -284,8 +286,8 @@ class SafeHarbor:
     # here as $1,500 with a payment to make.
     #
     # Flagged rather than derived because
-    # neither caller HAS the credits. `project_federal_tax` applies the CTC as
-    # a nonrefundable credit only and models no EIC or ACTC, and result.json
+    # neither caller HAS all the credits. The projection nets the refund of the
+    # child credit and models no EIC, and result.json
     # carries a field for the refundable AOTC and for the Schedule 3 Part II
     # aggregate — which mixes real refundable credits with an extension PAYMENT
     # and with excess social security, a §31 credit belonging to the OTHER side

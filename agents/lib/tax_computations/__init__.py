@@ -3653,6 +3653,15 @@ def _qbi(facts: FederalFacts, law: FederalLaw, before_qbi: float, net_capital_ga
     return allowed, over
 
 
+def child_credit_refund(children: int, others: int, per_child: float, agi: float, phase_out_start: float,
+                        limit: "float | None", tax_left: float, earned: float) -> float:
+    """Form 1040 line 28: the part of the child credit that comes back (Schedule 8812). `tax_left` is line 18 after the
+    credits of Schedule 3, and `limit` the year's most for one child."""
+    return compute_child_tax_credit(
+        children, per_child, agi, phase_out_start, num_other_dependents=others, tax_liability=tax_left,
+        earned_income=max(0.0, earned), actc_limit_per_child=limit)["refundable_actc"]
+
+
 def federal_tax(facts: FederalFacts, law: FederalLaw) -> dict:
     """Lines 11 to 24 for a household that a plan or a projection describes."""
     agi = max(0.0, facts.total_income - facts.adjustments)
@@ -4015,12 +4024,10 @@ def compute_scenario(
         # The owners' nets also hold a partner's pay, which Schedule C does not.
         owners = held.get("se_owners")
         profit = sum(owner["net"] for owner in owners) + se_net - held["se_net"] if owners else se_net
-        refund = compute_child_tax_credit(
-            num_ctc_children, ctc_per_child, priced["agi"], ctc_phase_out_start or 0,
-            num_other_dependents=num_other_dependents,
-            tax_liability=line_22_tax(priced["tax_before_credits"], facts.schedule_2_part_1, facts.schedule_3_credits),
-            earned_income=max(0.0, wages + profit - se["deductible_half"]),
-            actc_limit_per_child=ctc_refundable_limit)["refundable_actc"]
+        refund = child_credit_refund(
+            num_ctc_children, num_other_dependents, ctc_per_child, priced["agi"], ctc_phase_out_start or 0, ctc_refundable_limit,
+            tax_left=line_22_tax(priced["tax_before_credits"], facts.schedule_2_part_1, facts.schedule_3_credits),
+            earned=wages + profit - se["deductible_half"])
     limit, before_qbi = "", priced["taxable_income"] + priced["qbi_deduction"]
     if qbi_threshold is None:
         limit = "unknown" if qbi_income > half or facts.qbi_component_limited else ""

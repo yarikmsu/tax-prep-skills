@@ -79,6 +79,8 @@ from agents.lib.tax_computations import (  # noqa: E402
     _SCH1A_EFFECTIVE_FROM,
     _SCH1A_EFFECTIVE_THROUGH,
     FederalFacts,
+    child_credit_refund,
+    line_22_tax,
     FederalLaw,
     federal_tax,
 )
@@ -493,7 +495,29 @@ def _itemized_deduction_note(federal, state) -> "str | None":
 
 
 
-def _left_out_notes(federal, overrides: dict, counted_benefits: bool = False, has_child: bool = True) -> "list[str]":
+def _tax_for_child_credit(federal: FederalProjection) -> float:
+    """The credit pays AMT too: line 18 is lines 16 and 17."""
+    return line_22_tax(federal.tax_before_credits, federal.amt or 0.0, federal.foreign_tax_credit)
+
+
+def _unused_child_credit(federal: FederalProjection) -> float:
+    return round(max(0.0, federal.ctc - _tax_for_child_credit(federal)), 2)
+
+
+def _with_child_refund(federal: FederalProjection, children: int, others: int, per_child: float, phase_out_start: float,
+                       limit: "float | None", earned: float) -> FederalProjection:
+    """The part of the child credit that comes back (Schedule 8812), in the balance. Line 24 is before it.
+    `limit` is the year's most for one child; None where it is not fetched, and then the refund is unknown."""
+    if not children or not _unused_child_credit(federal):
+        return federal
+    if limit is None:
+        return replace(federal, ctc_refund=None)
+    refund = child_credit_refund(children, others, per_child, federal.agi, phase_out_start, limit,
+                                 tax_left=_tax_for_child_credit(federal), earned=earned)
+    return replace(federal, ctc_refund=refund, balance=round(federal.balance - refund, 2))
+
+
+def _left_out_notes(federal, overrides: dict, counted_benefits: bool = False, year: "int | None" = None) -> "list[str]":
     """Amounts that this projection knows of and does not price. `counted_benefits`: the reviewed NY or NC forecast names the
     taxable Social Security that `other_income` holds."""
     notes = []
@@ -505,12 +529,15 @@ def _left_out_notes(federal, overrides: dict, counted_benefits: bool = False, ha
         notes.append(f"SOCIAL SECURITY NOT COUNTED: {_money(benefits)} of benefits were entered, and this projection does not add them to "
                      f"income. Up to {_money(benefits * .85)} of them can be taxable. Unless `other_income` already holds the taxable "
                      "part, the federal tax, the balance and every federal payment here can be too low.")
-    # The credit pays AMT too: line 18 is lines 16 and 17.
-    unused = round(federal.ctc - max(0.0, federal.tax_before_credits + (federal.amt or 0.0) - federal.foreign_tax_credit), 2)
-    if unused > 0 and has_child:
-        notes.append(f"CHILD CREDIT NOT USED UP: the credit for dependents is {_money(unused)} more than the income tax. For children under "
-                     "17, part of that can come back as a refund (Schedule 8812). It is not counted here, so the refund can be too low, "
-                     "or the balance too high.")
+    if federal.ctc_refund is None:
+        notes.append(f"CHILD CREDIT NOT USED UP: the credit for dependents is {_money(_unused_child_credit(federal))} more than the income "
+                     "tax. For children under 17, part of that can come back as a refund (Schedule 8812). It is not counted here, so the "
+                     "refund can be too low, or the balance too high. `federal.child_tax_credit.refundable_limit` is not fetched; "
+                     "/tax-setup fetches it.")
+    elif federal.ctc_refund:
+        later = " The new Schedule 3-A can lower it, and nothing here works that form, so the balance can be too low." if (year or 0) >= 2026 else ""
+        notes.append(f"CHILD CREDIT REFUND COUNTED: {_money(federal.ctc_refund)} of the child credit is more than the income tax and comes "
+                     f"back (Schedule 8812). It is in the balance and in the payments here.{later} The earned income credit is not counted.")
     return notes
 
 
@@ -1717,8 +1744,15 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
         # is worked at, never a figure to pay from.
         return federal
     from agents.lib.projection.exposure import apply_projected_amt
-    return apply_projected_amt(federal, proj, profile, tax_law, fs, proj_year,
-                               net_ltcg, cg_zero, cg_fifteen, schedule_a)
+    federal = apply_projected_amt(federal, proj, profile, tax_law, fs, proj_year,
+                                  net_ltcg, cg_zero, cg_fifteen, schedule_a)
+    path = "federal.child_tax_credit.refundable_limit"
+    limit = (fed.get("child_tax_credit") or {}).get("refundable_limit")
+    if (profile.get("flags") or {}).get("claims_foreign_earned_income_exclusion") is True:
+        limit = 0  # IRC 24(d)(3)
+    return _with_child_refund(federal, children, num_other_dependents(profile), per_child, phase_out_start,
+                              None if limit is None else _nonneg_num(_fetched_num(limit, path), path),
+                              proj.wages + proj.self_employment_net - se["deductible_half"])
 
 
 def _de_minimis_cliff_paths(projected_tax: float, withholding: float,
@@ -1774,8 +1808,8 @@ def compute_safe_harbor(projected_tax: float, prior_tax: float | None, prior_agi
     /tax-withholding reads `form_1040.line_24_total_tax`. It is NOT Form 2210
     line 4, which is what §6654 actually measures: `compute_form_2210` in
     `tax_computations` states that contract on its own argument, and neither
-    caller here can meet it, because the projection models the CTC only as a
-    nonrefundable credit and models neither the EIC nor the ACTC. (The
+    caller here can meet it, because the projection nets the refund of the
+    child credit and models no EIC, and /tax-withholding nets neither. (The
     FIELDS exist — V1's second slice added `line_27_eic` and
     `line_28_refundable_actc`; this sentence claimed they did not, for
     long enough to outlive the change that added them.) Line 4 can only be LOWER than what arrives here, so both the
@@ -2853,8 +2887,10 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
         _confirmed_flag(
             inputs.get("prior_year_return_filed_12_months_confirmed"),
             "prior_year_return_filed_12_months_confirmed"))
+    # Form 2210 line 3 takes the refund of the child credit off.
+    tax_after_refund = max(0.0, round(federal.total_tax - (federal.ctc_refund or 0.0), 2))
     safe_harbor = compute_safe_harbor(
-        federal.total_tax, prior_tax, prior_agi, fs,
+        tax_after_refund, prior_tax, prior_agi, fs,
         withholding=federal.withholding, estimates_paid=federal.estimates_paid)
 
     vouchers = compute_estimated_vouchers(
@@ -2864,7 +2900,7 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
     voucher_dates_note = _voucher_dates_note(
         _FEDERAL_CALENDAR, [vouchers], year, today)
 
-    full_shortfall = max(0.0, federal.total_tax - federal.withholding - federal.estimates_paid)
+    full_shortfall = max(0.0, tax_after_refund - federal.withholding - federal.estimates_paid)
     w4_penalty = compute_w4_4c(safe_harbor.shortfall, proj.paychecks_remaining)
     w4_zero = compute_w4_4c(full_shortfall, proj.paychecks_remaining)
 
@@ -3002,7 +3038,7 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
         left_out_notes=[
             *_left_out_notes(federal, inputs.get("forecast_overrides") or {}, counted_benefits=(
                 state_schedule is not None and bool((forecast or {}).get("taxable_social_security"))),
-                has_child=any(isinstance(d, dict) and d.get("ctc_eligible") for d in profile.get("dependents") or [])),
+                year=year),
             *filter(None, [_california_cut_note(federal, state, proj, fs, tax_law.get("state") or {}, _last_ca_law(prior_tax_law, year))])],
         medicare_withholding_note=_medicare_withholding_note(proj, tax_law),
         itemized_deduction_note=_itemized_deduction_note(federal, state),

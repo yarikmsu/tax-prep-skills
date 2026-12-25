@@ -325,8 +325,8 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
      there is deliberately no federal counterpart field.
    - **`safe_harbor.current_tax_unnetted`** — the same §6654(f) gap on THIS year, and it
      drives both prongs and the $1,000 floor rather than one prong. True means the tax the
-     harbor ran on is a line-24 total, not Form 2210 line 4 net of the refundable credits.
-     Ask whether this year's return claims any of them; if it does, the required annual
+     harbor ran on is line 24 less only the refund of the child credit, not Form 2210 line 4.
+     Ask whether this year's return claims another refundable credit; if it does, the required annual
      payment and the shortfall may be OVERSTATED, and a balance those credits bring under
      $1,000 owes no penalty at any pace whatever the shortfall says.
      `ca_safe_harbor.current_tax_unnetted` is the CA analogue.

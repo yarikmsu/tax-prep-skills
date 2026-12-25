@@ -61,18 +61,63 @@ def test_a_child_credit_that_the_tax_takes_whole_says_nothing(wages, said):
     assert bool(_report(wages=wages, children=3)[0].left_out_notes) is said
 
 
-def test_a_foreign_tax_credit_uses_the_tax_first():
-    federal = dataclasses.replace(_report(wages=70000, children=3)[0].federal, foreign_tax_credit=400)
-    [note] = P._left_out_notes(federal, NO_BENEFITS)
-    assert "$400 more than the income tax" in note
+def _refunded(wages=60000, children=3, flags=None, limit=1700, changes=None, **overrides):
+    law = _salt_law()
+    law["federal"]["child_tax_credit"]["refundable_limit"] = limit
+    pay = {"wages": wages, "ss_wages": wages, "medicare_wages": wages, "federal_withholding": 500, **(changes or {})}
+    return _build_report({"pay_frequency": "biweekly", "ytd": pay, "forecast_overrides": {**NO_BENEFITS, **overrides}},
+                         {"filing_status": "MFJ", "dependents": [CHILD] * children, "flags": flags or {}}, law, None, 2026,
+                         datetime.date(2026, 12, 31))
 
 
-def test_the_child_credit_pays_the_alternative_minimum_tax_too():
-    """4,000 of regular tax and 2,000 of AMT take the 6,000 whole; 1,500 of AMT leaves 500."""
-    federal = _report(children=3)[0].federal
-    assert P._left_out_notes(dataclasses.replace(federal, amt=2000.0), NO_BENEFITS) == []
-    [note] = P._left_out_notes(dataclasses.replace(federal, amt=1500.0), NO_BENEFITS)
-    assert "$500 more than the income tax" in note
+def test_the_refund_of_the_child_credit_is_in_the_balance():
+    """Three children are 6,000 and the tax 4,000: 2,000 comes back, on top of 500 withheld. Line 24 stays 0."""
+    report = _refunded()
+    assert (report.federal.total_tax, report.federal.ctc_refund, report.federal.balance) == (0, 2000, -2500)
+    [note] = report.left_out_notes
+    assert "$2,000" in note and "Schedule 3-A" in note and "earned income credit" in note
+    text = P.render_markdown(report)
+    assert "| Refund of the child credit (Schedule 8812) | ($2,000) |" in text
+    assert "Refund of the child credit" not in P.render_markdown(_refunded(wages=70000))
+
+
+def test_low_earnings_and_the_yearly_limit_hold_the_refund_down():
+    # 15% of what is earned over 2,500: 10,000 gives 1,125.
+    assert _refunded(wages=10000).federal.ctc_refund == 1125
+    # No tax at 30,000. Two children: 4,000 unused, 3,400 is the most, 4,125 by earnings.
+    assert _refunded(wages=30000, children=2).federal.ctc_refund == 3400
+    assert _refunded(limit=0).federal.ctc_refund == 0
+    assert _refunded(limit=0).left_out_notes == []
+
+
+def test_a_foreign_earned_income_filer_gets_no_refund():
+    assert _refunded(flags={"claims_foreign_earned_income_exclusion": True}).federal.ctc_refund == 0
+
+
+def test_a_side_business_earns_too_and_its_tax_stays():
+    """6,000 of wages and a net of 10,000: SE tax 1,412.96, half 706.48. Earned 15,293.52, so 15% over 2,500 is 1,919.03."""
+    federal = _refunded(wages=6000, self_employment_net=10000, business_owner_ss_wages=6000).federal
+    assert (federal.total_tax, federal.ctc_refund) == (1412.96, 1919.03)
+    assert federal.balance == round(1412.96 - 1919.03 - 500, 2)
+
+
+def test_the_penalty_test_nets_the_refund():
+    """Form 2210 line 3 takes the refund off: with it nothing is due, so there is no payment to make."""
+    report = _refunded(wages=6000, children=2, self_employment_net=20000, business_owner_ss_wages=6000)
+    assert report.federal.total_tax == 2825.91
+    assert (report.safe_harbor.shortfall, report.w4_zero.shortfall) == (0, 0)
+    alone = _refunded(wages=6000, children=0, self_employment_net=20000, business_owner_ss_wages=6000)
+    assert alone.safe_harbor.shortfall > 0 and alone.w4_zero.shortfall > 0
+
+
+def test_a_foreign_tax_credit_and_the_minimum_tax_come_before_the_refund():
+    federal = _refunded().federal
+    def again(**changes):
+        return P._with_child_refund(dataclasses.replace(federal, ctc_refund=0.0, balance=0.0, **changes), 3, 0, 2000, 400000, 1700, 60000)
+    assert again(foreign_tax_credit=400).ctc_refund == 2400
+    assert again(amt=1500.0).ctc_refund == 500
+    done = again(amt=2000.0)
+    assert (done.ctc_refund, done.balance) == (0, 0)
 
 
 @pytest.mark.parametrize("benefits", [20000, None])
