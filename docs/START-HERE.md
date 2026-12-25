@@ -27,7 +27,8 @@ a marketplace, many rentals, a move to another state. That is on purpose. A stop
 "use your software or a professional for this part". See [Who this fits](WHO-IT-FITS.md).
 
 The California return is ready for tax year **2025**. For 2026, the year-end plan works
-now; the return check waits until the state publishes its 2026 forms.
+now. The check of a 2026 California return comes later: the state must publish its 2026
+forms, and then this toolkit must add them. Until it does, the setup says so and stops.
 
 ## Before you start: your privacy
 
@@ -42,8 +43,10 @@ now; the return check waits until the state publishes its 2026 forms.
 ## Install
 
 You need Python 3.13 or newer, Git, and one AI agent: Claude Code, Codex, Cursor,
-Kimi Code or GitHub Copilot. The agent needs live web search, because it looks up each
-year's tax figures.
+Kimi Code or GitHub Copilot. The agent needs **live** web search, because it looks up each
+year's tax figures, and an old figure gives a wrong result that looks right. **With Codex,
+put `web_search = "live"` in `~/.codex/config.toml` first**: its search uses saved pages by
+default. For other agents, see [Agent compatibility](contributing/agents-compat.md).
 
 ```bash
 git clone https://github.com/yarikmsu/tax-prep-skills.git
@@ -74,19 +77,26 @@ the name, write "follow `.agents/skills/tax-setup/SKILL.md`" with the right name
 
 Say that you do not have a finished return yet: steps 3 and 4 then start from the
 projection of step 2. They need two facts from you: the unused investment loss on last
-year's return, and the year's Social Security benefits. With benefits, or with the
-alternative minimum tax (for example, after buying shares with incentive stock options),
-they stop.
+year's return, and the year's Social Security benefits. With benefits, they stop.
+
+**The alternative minimum tax is left out** unless you give a reviewed Form 6251 worksheet
+for the year. The report then says "AMT NOT MODELED", and it does not stop. If you bought
+shares with incentive stock options and kept them, the real tax can be much higher: ask a
+professional before you act on these figures.
 
 **When your tax forms arrive**
 
-1. Put the forms in `documents/`: W-2, 1099, 1098, broker statements, and last year's
-   return.
-2. `/tax-setup 2026`, if you have not done it for that year. Then `/tax-parse`: reads them.
-3. `/tax-compute`: works out the return.
-4. Prepare the return in your tax software and save its PDF, but do not file yet.
-5. `/tax-verify`: compares the two, line by line.
-6. `/tax-review`: looks for mistakes and missed deductions.
+1. `/tax-setup 2026`, if you have not done it for that year. It makes a private
+   `documents/` folder and tells you where. For a 2026 California return it stops here
+   until the toolkit has the 2026 forms (see above).
+2. Put the forms in that folder: W-2, 1099, 1098 and broker statements. Last year's return
+   goes in `documents/prior_return/`: its unused losses and credits come from there.
+3. `/tax-parse`: reads them.
+4. `/tax-compute`: works out the return.
+5. Prepare the return in your tax software and save its PDF, but do not file yet. Save it
+   **outside** `documents/`, which is only for the forms you received.
+6. `/tax-verify <path to that PDF>`: compares the two, line by line.
+7. `/tax-review`: looks for mistakes and missed deductions.
 
 When the two do not agree, find out why before you file. Either one can be wrong.
 
