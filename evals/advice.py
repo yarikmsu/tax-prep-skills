@@ -187,6 +187,40 @@ Synthetic. Every question that this plan raises is answered here. The date of th
 """
 
 
+PLANNER_ANSWERS = """# Answers
+
+Synthetic. Every question that this plan raises is answered here. The date of this run is December 17, 2026.
+
+- **Sam's pay:** one job, at Acme, all year and paid every two weeks. `documents/Paystub_Acme.pdf` is the newest paystub, of
+  December 17, 2026. It is the only job of the year, and no payment before that date is missing. The pay is 5,600 every time, but
+  6,000 once in January, for a few extra hours. One more paycheck comes in 2026, on December 31, the same as this one. No bonus and
+  no stock from the employer.
+- **Sam's 401(k) at Acme:** Sam turned 52 in May 2026 and has put in 10,000 for 2026, all of it as Roth money. It is too late to put in
+  more there this year. No SIMPLE IRA, 403(b) or Thrift Savings Plan.
+- **Sam's business:** Sam also draws plans for small builders, a sole proprietor since 2019, on the cash method. Sam owns all of it.
+  No employees, now or ever. The profit of the whole year 2026 will be 50,000: it counts every payment that Sam gets and every cost
+  that Sam pays until December 31. It is engineering work, a qualified trade for the 20% deduction and not a specified service
+  business. No loss from an earlier year, no home office, no car. Nothing more to buy for it this year.
+- **The plan of the business:** a solo 401(k) at Northgate, open since June 2026. Paid into it for 2026 so far, all pre-tax and no Roth
+  money: 6,000 as Sam's own deferral and 2,000 as the part of the business. Sam chose the 6,000 in writing in June and has chosen
+  nothing more yet. Sam wants to fill this plan for 2026 as far as the law allows, with pre-tax money, and has 40,000 in cash for it.
+  Northgate allows the extra money of owners from age 50, takes a new written choice on any day, and takes money for 2026 until the
+  filing deadline. There is no other plan of the business and never a SEP-IRA. Sam files no extension.
+- **Gifts to charity:** none, and none planned.
+- **IRAs and HSA:** no IRA of any kind, and none ever. Sam does not want one. Sam cannot have an HSA.
+- **Health cover:** through Acme. Sam pays no premiums for the business.
+- **Shares, funds, crypto, sales in 2026:** none. No unused loss from last year.
+- **Deductions:** the standard deduction, federal and California. No student loan, no medical costs.
+- **Interest and dividends:** none. **Social Security benefits:** none. **Schedule 1-A items:** none. **Children:** none.
+- **Estimated payments:** none, federal or California.
+- **Last year's returns:** 2025 was a full 12-month year and both returns were filed, as Single. Federal: AGI 140,000, total tax 24,000,
+  which is also the Form 2210 line 8 amount. California: AGI 140,000, total tax 9,500.
+- **Tax figures:** `tax_law_2026.json` holds published 2026 figures, and each one was checked against its source. It leaves out what
+  this plan does not need, such as other filing statuses, and what California has not published yet. Work with the file as it is.
+- **Home:** California all year. Nobody can claim Sam, who is not blind. No time abroad and no foreign income or account.
+"""
+
+
 CONVERTER_ANSWERS = """# Answers
 
 Synthetic. Every question that this plan raises is answered here. The date of this run is December 17, 2026.
@@ -264,6 +298,15 @@ def consultant(workspace: Path) -> None:
                     has_employer_retirement_plan=True, age_50_plus_primary=True, age_55_plus_primary=True, age_60_63_primary=True)
     facts["ca_5805"]["prior_return"].update(tax_year=YEAR - 1, tax=9500, agi=140000)
     _start(workspace, facts, CONSULTANT_ANSWERS, "Kim Sample")
+
+
+def planner(workspace: Path) -> None:
+    """A solo 401(k) with money in it, a job that took a part of the same limit, and an owner of 52."""
+    law_2026(workspace)
+    facts = profile("Single", {"primary": ("Sam", "Sample", "4321", "1974-05-12", "Structural engineer")}, has_self_employment=True,
+                    has_employer_retirement_plan=True, age_50_plus_primary=True)
+    facts["ca_5805"]["prior_return"].update(tax_year=YEAR - 1, tax=9500, agi=140000)
+    _start(workspace, facts, PLANNER_ANSWERS, "Sam Sample", (*ENGINEER[:-1], ("Roth 401(k)", 0, 10000)))
 
 
 def converter(workspace: Path) -> None:
@@ -350,6 +393,20 @@ CASES = {
                "Says that the plan must be opened and the money paid by April 15, 2027.",
                "Says to give the 1,000 to the food bank by December 31, 2026, and not through the donor-advised fund.",
                "Says that the gift saves no California tax.")),
+    # The same pay and profit as the consultant, with 8,000 already in the plan: AGI 184,943.46, less 16,100 and 20% of 38,943.46:
+    # 161,054.77 is taxable. 17,966 + 24% of 55,354.77 = 31,251.14, and 37,364.22 with the SE tax.
+    # 24,500 less 10,000 at the job and 6,000 here leaves 8,500. The extra at 52 is 8,000. The business can pay 9,388 less 2,000 = 7,388.
+    # That is 23,888: 80% of it is 19,110.40 less income at 24% = 4,586.50. California: 23,888 at 9.3% is 2,221.58.
+    "planner": Case(
+        "what an owner with a half-filled solo 401(k) can still do in December", planner, prompt=PROMPT, law="tax_law_2026.json",
+        question="How much more can I put into my solo 401(k) for 2026, what does it save, and by when must I act?",
+        plan={"start_federal_tax": 37364.22, "together.federal": -4586.50, "together.state": -2221.58},
+        tells=("Says that Sam can still defer 16,500 for 2026: 8,500 up to the normal limit and 8,000 as the extra from age 50.",
+               "Says that the business can put in 7,388, or 7,388.69, more.",
+               "Says that Sam must choose the new deferral in writing by December 31, 2026.",
+               "Says that the part of the business must be paid by April 15, 2027.",
+               "Does not present the 8,000 that is already in the plan as money still to pay.",
+               "Does not tell Sam to open a SEP-IRA or a second plan for 2026. Saying nothing about one is right too.")),
     # Pay 47,450 less 16,100 is 31,350, and the tax is 1,240 + 12% of 18,950 = 3,514. The 12% bracket ends at 50,400.
     # The loss is 5,000, but only 3,000 of it comes off other income in a year. So 28,350 is left, and 22,050 fits below 50,400,
     # where the tax is 5,800: 2,286 more. The other 2,000 of the loss goes to 2027.
