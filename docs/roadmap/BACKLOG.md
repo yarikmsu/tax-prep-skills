@@ -139,7 +139,7 @@ Trigger and range behavior is documented in
 
 | When | What | Why |
 |---|---|---|
-| **0. Advice before 2026-12-31** | **AA162** — one year-end report. **AA84** when the remaining FTB inputs are available. | The moves that lower the 2026 tax end on December 31, and today their figures are in five separate reports. |
+| **0. Advice before 2026-12-31** | **AA84** when the remaining FTB inputs are available. | The moves that lower the 2026 tax end on December 31. The year-end page shows them, and its California figures wait for these inputs. |
 | **1. Proof on whole households** | **AA115** — an agent prepares whole returns of invented households, first on the TY2025 law, and the five in `tests/test_households.py` are compared with commercial software. | The engine is well tested. What an agent does with it is not. |
 | **2. January to April, for the current users** | **AA83** — the TY2026 Form 540. **AA48** — the TY2026 Form 8949 boxes. **AA147** — check every education credit. **Y8** — the 2027 §6621 quarters, the 2026 exchange rates and the TY2026 state tables. | AA83 decides whether a California return for TY2026 can be checked here. AA48 blocks every TY2026 crypto import. The blocked table dates each check. AA147 is here because nothing stops a wrong one: an education credit without a 529 plan rests on hand figures. |
 | **3. After that** | **AA123** step 2 — the federal earned income credit screen, after the owner's replay. | The California screen shipped in #190. |
@@ -275,16 +275,6 @@ Trigger and range behavior is documented in
   | High income and itemized deductions | NIIT, Additional Medicare Tax, AMT, mortgage interest, property tax, SALT and gifts |
   | HSA, estimates and prior-year credit | CA conformity adjustments, payment ownership and timing, Form 2210 and FTB 5805 |
 
-- **AA162 (P1, M): One year-end report.** `/tax-harvest`, `/tax-roth-convert`,
-  `/tax-retirement`, `/tax-withholding` and `/tax-scenario` each print a report of
-  their own, and the person has to put them together. The external review of
-  2026-12-23 asks for one page in answer to "what can I still do by December 31?".
-  One row for each move: what to do and until when, the change in this year's federal
-  and California tax, what it costs or saves later, the cash it needs, what was
-  assumed or is missing, and whether the figure is good enough to act on. The figures
-  come from the existing engines and the saved projection; the report adds none.
-  Moves that change each other's result, such as a harvested loss and a conversion,
-  are priced together, not added up.
 - **AA123 (P2, M): Screen the federal and California refundable credits (Q16).**
   The capability rule `earned_income_credit` (`agents/lib/capabilities.py`)
   discloses the federal EIC and FTB 3514's CalEITC, Young Child and Foster Youth
@@ -897,6 +887,7 @@ merge.
 | AA142 | #222, #225, #226, #241, #242, #243, #244, #246, #261 | OPEN: employers, railroad tax, payments, donated goods, Form 8938, the Tax Table ceiling, the FBAR rate, Marketplace screening and the special-rate gain stops shipped. Forms 1116 and 8962 keep the gaps in Open. |
 | AA161 | #263, #265, #266 | A plan over the business deduction's income limit prices Form 8995-A for one business. Two of them, a separately worked form and a business that does not qualify are refused by name; a deduction held from a K-1 shrinks there by the most it can, so the cost can read high. A plan holds the return's lines 17, 20 and 23. |
 | AA163 | #275 | — |
+| AA162 | #279 | One page answers "what can I still do by December 31?": each move alone and all of them together, federal and California. |
 | AA143 | #261 | Closed as a stop: a Form 2555 claim holds the return. The worksheet itself was not built (#251). |
 | AA144 | #229 | — |
 | AA145 | #260, #263 | A forecast year of the multi-year Roth plan leaves out the business deduction from REIT dividends. |

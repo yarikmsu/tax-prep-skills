@@ -5608,3 +5608,11 @@ The parse cost that #124 added was cut with a benchmark, `scripts/bench_masking.
 
 CI runs the suite in four processes. A test leg takes about 5 minutes where it took
 11 to 20, which matters because merges go one at a time.
+
+## AA162 — the year-end page (#279)
+
+`/tax-scenario` prices each planned move alone and all moves together, federal and
+California, from a finished return or a saved projection. Two moves can save less
+together than the two figures added up, so the page never adds them. A move that cannot
+be priced stays on the page with its reason. The projection also takes the IRA, HSA and
+student loan amounts that no paystub shows; without them every saving read too high.
