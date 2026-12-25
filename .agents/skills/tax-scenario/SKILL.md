@@ -149,7 +149,7 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    | HSA, or a deductible IRA | `/tax-retirement` | `deduction`: the deductible part, below zero | the filing deadline in the next year |
    | A business cost paid this year | the order or the bill | `self_employment_net`: the cost, below zero | December 31 |
    | SEP-IRA of a business owner | the owner names the amount; the command refuses more than fits and says the most | `sep_ira`: below zero | the filing deadline, October 15 with an extension |
-   | Solo 401(k) of a business owner | the owner names the amounts; the command refuses more than fits and says the most | `solo_deferral` and `solo_employer`: each below zero | December 31 for the deferral into an open plan; see below for the rest |
+   | Solo 401(k) of a business owner | the owner names the amounts; the command refuses more than fits and says the most | `solo_deferral` and `solo_employer`: each below zero | December 31 to choose the deferral, unless the plan opens next year; see below |
    | A tax payment, or a new W-4 | `/tax-withholding`, `/tax-project` | `{}`: it does not change the tax | its due date |
 
    Every `deduction`, `sep_ira`, solo 401(k) and business cost needs `state_follows`, from the state's covered-year instructions: `false`
@@ -171,10 +171,12 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    an owner with no employees. Only pre-tax money is a move here: Roth money saves nothing now. `solo_deferral` is the owner's
    deferral, `solo_employer` the part of the business. Price it instead of new SEP-IRA money, never beside it. Ask what the
    owner puts this year into the 401(k), 403(b), SIMPLE IRA or Thrift Savings Plan of every job, Roth money too and with what
-   this list still adds there, and enter it as `deferrals_elsewhere`, 0 if none. Ask if the plan is open already and enter
-   `plan_is_open`. An open plan needs the choice of the deferral by December 31. A new one can be opened, and its deferral
-   paid, until the filing deadline with no extension (Pub. 560): tell the owner to ask a provider early. The part of the
-   business can wait for the extended deadline, as a move of its own.
+   this list still adds there, and enter it as `deferrals_elsewhere`, 0 if none. Ask when the plan opens and if the deferral is chosen,
+   and enter `deferral_choice`: `made` when the owner chose it in writing this year and still has to pay it by the filing
+   deadline; `by_december_31` for a plan that is open, or opens before the year ends: the choice must be made by then;
+   `plan_opens_next_year` for a new plan opened after December 31, whose deferral is chosen and paid by the filing deadline,
+   with no extension (Pub. 560). Tell the owner to ask a provider early. The part of the business can wait for the extended
+   deadline, as a move of its own, if the owner files an extension.
    Add `"solo_confirmed": true` only when one person owns the business, nobody is employed, nothing is paid yet for this year
    into this plan or another plan of the business, and no SEP-IRA is on Form 5305-SEP, which allows no other plan. SEP-IRA
    money already paid must be in the projection; on a page from a finished return there may be none. Else leave it out.

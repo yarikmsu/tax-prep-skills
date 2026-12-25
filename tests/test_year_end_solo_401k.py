@@ -1,14 +1,17 @@
 """A solo 401(k) on the year-end page, against Publication 560's deduction worksheet for the self-employed."""
+import datetime
+
 import pytest
 
 from agents.lib import scenario
+from tests.test_ca_one_calculator import FAMILY
 from tests.test_projected_california import _law
 from tests.test_year_end_business import COST, SEP, _page, _price, _start
 
 # Profit 40,000: half the SE tax is 2,825.91, so step 3 is 37,174.09. With a deferral of 24,500, step 12 is half of 12,674.09 = 6,337.04,
 # less than 20% of step 3 = 7,434.81.
 SOLO = {"name": "Open a solo 401(k)", "changes": {"solo_deferral": -10000, "solo_employer": -7434}, "by": "2027-04-15", "cash": 17434,
-        "state_follows": True, "solo_confirmed": True, "deferrals_elsewhere": 0, "plan_is_open": False, "later": "Withdrawals are taxed in retirement."}
+        "state_follows": True, "solo_confirmed": True, "deferrals_elsewhere": 0, "deferral_choice": "plan_opens_next_year", "later": "Withdrawals are taxed in retirement."}
 
 
 def test_a_solo_401k_saves_what_a_sep_of_the_same_amount_saves():
@@ -105,7 +108,7 @@ def test_the_whole_deferral_is_one_move():
     with pytest.raises(scenario.ScenarioError, match="one move"):
         _page(half, {**half, "name": "Again"})
     employer = {**SOLO, "name": "The business part", "changes": {"solo_employer": -5000}}
-    del employer["deferrals_elsewhere"], employer["plan_is_open"]
+    del employer["deferrals_elsewhere"], employer["deferral_choice"]
     assert _page(half, employer)["together"]["total"] < 0
 
 
@@ -116,28 +119,40 @@ def test_a_pay_cut_beside_a_deferral_is_named():
     assert told == [True, False, False, False]
 
 
-@pytest.mark.parametrize("changes, is_open, last", [
-    ({"solo_deferral": -1000}, True, "2026-12-31"), ({"solo_deferral": -1000}, False, "2027-04-15"),
-    ({"solo_deferral": -1000, "solo_employer": -1000}, True, "2026-12-31"), ({"solo_employer": -1000}, None, "2027-10-15"),
+@pytest.mark.parametrize("changes, choice, last", [
+    ({"solo_deferral": -1000}, "by_december_31", "2026-12-31"), ({"solo_deferral": -1000}, "plan_opens_next_year", "2027-04-15"),
+    ({"solo_deferral": -1000}, "made", "2027-04-15"), ({"solo_deferral": -1000, "solo_employer": -1000}, "by_december_31", "2026-12-31"),
+    ({"solo_employer": -1000}, None, "2027-10-15"),
 ])
-def test_the_last_day_depends_on_the_plan(changes, is_open, last):
-    """An open plan needs the choice of the deferral in the year. The part of the business can wait for an extended deadline."""
-    move = {key: value for key, value in SOLO.items() if key != "plan_is_open"} | {"changes": changes, "by": last}
-    if is_open is None:
-        del move["deferrals_elsewhere"]
-    else:
-        move["plan_is_open"] = is_open
+def test_the_last_day_depends_on_the_choice_of_the_deferral(changes, choice, last):
+    """A plan of this year needs the choice in the year. The part of the business can wait for an extended deadline."""
+    move = SOLO | {"changes": changes, "by": last, "deferral_choice": choice}
+    if choice is None:
+        del move["deferrals_elsewhere"], move["deferral_choice"]
     assert _page(move)["moves"][0]["ready"]
     with pytest.raises(scenario.ScenarioError, match="does not count"):
         _page({**move, "by": {"2026-12-31": "2027-01-01", "2027-04-15": "2027-04-16", "2027-10-15": "2027-10-16"}[last]})
 
 
-def test_a_deferral_says_if_the_plan_is_open():
-    for wrong in (None, "no", 0):
-        with pytest.raises(scenario.ScenarioError, match="plan_is_open"):
-            _page({**SOLO, "plan_is_open": wrong})
-    with pytest.raises(scenario.ScenarioError, match="plan_is_open"):
-        _page({**SEP, "plan_is_open": True})
+def test_a_choice_made_in_time_can_be_paid_after_the_year():
+    move = SOLO | {"deferral_choice": "made"}
+    page = scenario.build_year_end(_start(), FAMILY, _law(), 2026, [move], datetime.date(2027, 2, 1))
+    assert page["moves"][0]["ready"]
+
+
+def test_a_deferral_says_when_it_is_chosen():
+    for wrong in (None, "no", True, ["made"]):
+        with pytest.raises(scenario.ScenarioError, match="deferral_choice"):
+            _page({**SOLO, "deferral_choice": wrong})
+    with pytest.raises(scenario.ScenarioError, match="deferral_choice"):
+        _page({**SEP, "deferral_choice": "made"})
+
+
+@pytest.mark.parametrize("move", [SEP, {key: value for key, value in SOLO.items() if key not in ("deferrals_elsewhere", "deferral_choice")}
+                                  | {"changes": {"solo_employer": -5000}}], ids=["sep", "solo"])
+def test_a_day_after_the_filing_deadline_needs_an_extension(move):
+    told = ["needs an extension" in str(_page({**move, "by": day})["notes"]) for day in ("2027-04-15", "2027-04-16", "2027-10-15")]
+    assert told == [False, True, True]
 
 
 def test_a_solo_401k_is_a_move_of_its_own_until_the_deadline():

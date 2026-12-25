@@ -94,8 +94,9 @@ SCENARIO_INCOME_VERSION = 3
 
 YEAR_END_SCHEMA = "tax-year-end/v1"
 MOVE_KEYS = {"name", "changes", "by", "cash", "later", "missing", "state_follows", "sep_confirmed", "solo_confirmed",
-             "deferrals_elsewhere", "plan_is_open"}
-SOLO_ANSWERS = ("solo_confirmed", "deferrals_elsewhere", "plan_is_open")
+             "deferrals_elsewhere", "deferral_choice"}
+SOLO_ANSWERS = ("solo_confirmed", "deferrals_elsewhere", "deferral_choice")
+DEFERRAL_CHOICES = ("made", "by_december_31", "plan_opens_next_year")  # only a plan opened after the year may choose after it
 # What shares the owner's yearly limit of elective deferrals (IRC 402(g)(3)).
 JOB_PLANS = "401(k), 403(b), SIMPLE IRA or Thrift Savings Plan"
 SEP_PAID = "what is already paid into it for this year is in the projection (`sep_ira_deduction`)"
@@ -1622,15 +1623,16 @@ def _read_move(move, year: int, today: datetime.date, from_projection: bool, ele
         raise ScenarioError(f"{name}: `by` must be the last day to act, as YYYY-MM-DD.") from None
     if by < today:
         raise ScenarioError(f"{name}: its last day, {by}, has passed.")
-    if "solo_deferral" in changes and not isinstance(move.get("plan_is_open"), bool):
-        raise ScenarioError(f"{name}: say in `plan_is_open` if the solo 401(k) is open already. An open plan needs the choice of the "
-                            "deferral by December 31. A new one can be opened and paid until the filing deadline, with no extension.")
+    if "solo_deferral" in changes and move.get("deferral_choice") not in DEFERRAL_CHOICES:
+        raise ScenarioError(f"{name}: say in `deferral_choice` when the owner chooses the deferral: `made` if it is done in writing this "
+                            "year, `by_december_31` for a plan that is open or opens this year, or `plan_opens_next_year`. Only a new plan "
+                            "opened after the year can take the choice later, until the filing deadline with no extension.")
     # The filing deadline; the extended one for what a business pays. The deferral goes first: it sets the day of a move with both.
     later_days = {"deduction": (4, 15), "sep_ira": (10, 15), "solo_deferral": (4, 15), "solo_employer": (10, 15)}
     late = next((key for key in later_days if key in changes), "")
     if late and len(changes) > 1 and not set(changes) <= SOLO_KEYS:
         raise ScenarioError(f"{name}: a `{late}` has a later last day than other changes. Give it a move of its own.")
-    this_year = not late or late == "solo_deferral" and move["plan_is_open"]
+    this_year = not late or late == "solo_deferral" and move["deferral_choice"] == "by_december_31"
     last = datetime.date(year, 12, 31) if this_year else next_business_day(datetime.date(year + 1, *later_days[late]))
     if changes and by > last:
         raise ScenarioError(f"{name}: a move after {last} does not count for {year}.")
@@ -1709,7 +1711,7 @@ def _price_moves(moves: "list[dict]", price, tax_free: str, pension: bool) -> di
     return out
 
 
-def _page_notes(start: ScenarioReport, moves: "list[dict]", has_plan: bool) -> "list[str]":
+def _page_notes(start: ScenarioReport, moves: "list[dict]", has_plan: bool, year: int) -> "list[str]":
     """What this start or this list of moves can make wrong, beside the engine's own notes."""
     notes = ["- The alternative minimum tax, Medicare premiums and refundable credits."]
     if start.inputs["schedule_1a_deduction"]:
@@ -1719,6 +1721,10 @@ def _page_notes(start: ScenarioReport, moves: "list[dict]", has_plan: bool) -> "
             move["changes"].get("capital_gains", 0) < 0 for move in moves):
         notes += ["- A loss entered as `capital_gains` is a long-term loss, so it comes off the long-term gain first. A short-term "
                   "loss can save more: enter that part as `short_term_gain`."]
+    deadline = next_business_day(datetime.date(year + 1, 4, 15)).isoformat()
+    if any(move["changes"] and move["by"] > deadline for move in moves):
+        notes += [f"- **A day after {deadline} needs an extension.** File it by {deadline}. Without it, the money must be paid by that day too, "
+                  "or the saving is lost."]
     if any("solo_deferral" in move["changes"] for move in moves) and any(move["changes"].get("wages", 0) < 0 for move in moves):
         notes += ["- **A pay cut stands beside a deferral into a solo 401(k).** If it is the same person's 401(k) at a job, both use the same limit: "
                   "`deferrals_elsewhere` must hold that money too, or the last row shows too much saving."]
@@ -1763,7 +1769,7 @@ def build_year_end(result: dict, profile: dict, tax_law: dict, year: int, moves:
     return {"schema": YEAR_END_SCHEMA, "tax_year": year, "created": today.isoformat(), "projected": projected_start(result),
             "state": start.state_effect.get("state") or "", "start_federal_tax": start.anchor["line_24"],
             "moves": rows, "together": together, "notes": _page_notes(
-                start, read, bool(_known_amount(_get(result, "schedule_se.schedule_1_line_16_retirement", default=None))))}
+                start, read, bool(_known_amount(_get(result, "schedule_se.schedule_1_line_16_retirement", default=None))), year)}
 
 
 def _change(value: "float | None") -> str:
