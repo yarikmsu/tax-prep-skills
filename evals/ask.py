@@ -129,7 +129,7 @@ def call(prompt: str, folder: Path, tools: str, model: str | None) -> tuple[str,
     return reply["result"], float(reply.get("total_cost_usd") or 0)
 
 
-def _numbered(steps: list[str]) -> str:
+def numbered(steps: list[str]) -> str:
     return "\n".join(f"{i}. {step}" for i, step in enumerate(steps, 1)) or "(none)"
 
 
@@ -162,8 +162,8 @@ def ask(case: dict, rev: str, model: str | None, grader: str | None, *, bare: bo
             else:
                 copy_of(rev, copy)
                 answer, cost = call(ASK.format(question=case["question"]), copy, "Read,Glob,Grep", model)
-            reply, more = call(GRADE.format(question=case["question"], answer=answer, expected=_numbered(case["expected"]),
-                                            must_not=_numbered(case["must_not"])), empty, "", grader)
+            reply, more = call(GRADE.format(question=case["question"], answer=answer, expected=numbered(case["expected"]),
+                                            must_not=numbered(case["must_not"])), empty, "", grader)
             cost = round(cost + more, 4)
             return {**verdict(case, reply), "answer": answer, "cost": cost}
         except AskError as e:
