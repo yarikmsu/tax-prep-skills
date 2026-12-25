@@ -54,6 +54,27 @@ reviewed credit, but can use the independent regular-credit path below.
 AMT and allowed credits flow into federal total tax, balance, the current-year
 safe-harbor prong, vouchers and W-4 guidance. Medicare premiums never do.
 
+## California AMT (Schedule P 540)
+
+A California resident's AMT comes from the same worksheet plus two more answers.
+`amt_projection.california_adjustments` is the signed net of the other
+[Schedule P (540)](https://www.ftb.ca.gov/forms/2025/2025-540-p-instructions.html)
+Part I items, zero included. For most people who itemize that is the property tax
+in the California deduction (line 3), less the itemized deductions the income
+limit took away (line 18). Leave out the standard deduction (line 1) and the
+option spread (line 10): the projection adds both itself.
+`amt_projection.california_deduction_at_review` is the California deduction that
+net was worked out for, the same amount as `state.deduction`. Property tax counts
+only for a filer who itemizes, so a net made for the other deduction is not used.
+
+`state.amt` in the tax-law file comes from this year's Schedule P, which FTB
+publishes late in the year. Last year's lower exemption would overstate the tax, so
+it never stands in. Without the answers or the amounts, or for a filer whose
+exemption Schedule P line 22 limits (a child someone else can claim), the report
+prints **CALIFORNIA AMT NOT MODELED** with the reason, and state tax, balance and
+540-ES payments may be too low. The federal figures stand. Last year's California AMT credit (FTB 3510) is
+never counted; `state.amt_note` names the amount.
+
 ## Regular foreign tax credit without an AMT forecast
 
 When AMT remains unmodeled, supply a reviewed allowed regular foreign tax

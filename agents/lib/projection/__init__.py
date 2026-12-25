@@ -3875,10 +3875,10 @@ def _last_ca_law(law: "dict | None", year: "int | None") -> dict:
 
 
 def _projected_ca_tax(taxable: float, federal_agi: float, filing_status: "str | None", state: dict,
-                      profile: "dict | None", last_year: dict) -> tuple[float, float, "str | None"]:
-    """California's tax from the return's own calculation, the exemption credit
-    in it, and what to say about that credit. One that cannot be confirmed is
-    left out: the tax then reads high, never low."""
+                      profile: "dict | None", last_year: dict) -> tuple[dict, "str | None"]:
+    """California's tax lines from the return's own calculation, and what to say
+    about the exemption credit in them. One that cannot be confirmed is left
+    out: the tax then reads high, never low."""
     from agents.lib.return_builder import ca_resident_exemption_counts  # it imports this module
     from agents.lib.tax_computations.state.ca import ca_income_tax
     people, unanswered = {"dependent": 0}, None
@@ -3903,7 +3903,7 @@ def _projected_ca_tax(taxable: float, federal_agi: float, filing_status: "str | 
     elif lines["exemption_source"] == "form_540_es":
         note = ("California's exemption credit here is last year's, as Form 540-ES directs for an estimate. "
                 "The return uses this year's own, which can differ a little.")
-    return lines["line_33"] + lines["line_62"], lines["line_32"], note
+    return lines, note
 
 
 def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
@@ -4130,13 +4130,19 @@ def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
         except ValueError as exc:
             raise ProjectionError(str(exc)) from None
     state_ti = max(0.0, state_agi - state_deduction)
-    credit, credit_note = 0.0, None
+    credit, credit_note, amt, amt_note = 0.0, None, None, None
     if code == "CA":
-        # Lines 31 to 33 and the 1% tax over $1M, whose omission understates
-        # the target of the filers §19136.3 holds to 90% of the current year.
-        tax, credit, credit_note = _projected_ca_tax(
+        from agents.lib.projection.exposure import projected_ca_amt
+        lines, credit_note = _projected_ca_tax(
             state_ti, federal_agi, filing_status, dict(state_cfg, code=code), profile,
             _last_ca_law(prior_tax_law, _cache_year(tax_law, None)))
+        credit = lines["line_32"]
+        amt, amt_note = projected_ca_amt(
+            proj.amt_projection, state_cfg, state_agi - state_deduction, lines["line_31"],
+            status_key, state_deduction, state_itemized, profile)
+        # Line 61 and the 1% tax over $1M count toward the payment target, so
+        # leaving either out understates it (§19136(c)(2), §19136.3).
+        tax = lines["line_33"] + lines["line_62"] + (amt or 0.0)
     else:
         tax, _ = compute_bracket_tax(state_ti, brackets)
     balance = round(tax - proj.state_withholding - proj.estimated_state_paid, 2)
@@ -4146,6 +4152,7 @@ def project_state_tax(proj: ProjectedInputs, prior, tax_law: dict,
         estimates_paid=round(proj.estimated_state_paid, 2), balance=balance,
         agi=round(state_agi, 2), deduction=round(state_deduction, 2),
         itemized=state_itemized, exemption_credit=credit, exemption_note=credit_note,
+        amt=amt, amt_note=amt_note,
     )
 
 

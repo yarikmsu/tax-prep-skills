@@ -25,8 +25,13 @@ _AMT_MONEY = {
 }
 _AMT_KEYS = _AMT_MONEY | {
     "tax_year", "filing_status", "full_year_inputs_confirmed",
-    "federal_agi_at_review", "unsupported_items",
+    "federal_agi_at_review", "unsupported_items", "california_adjustments",
+    "california_deduction_at_review",
 }
+
+CA_AMT_NOT_MODELED = (
+    "CALIFORNIA AMT NOT MODELED: {fix}. State tax, balance and 540-ES payments leave it out and may be "
+    "too low, most of all in a year you exercise incentive stock options and keep the shares.")
 
 
 def _number(value, where: str, *, signed=False) -> float:
@@ -230,6 +235,50 @@ def apply_projected_amt(federal: FederalProjection, proj: ProjectedInputs,
                    foreign_tax_credit=round(ftc, 2), minimum_tax_credit=credit["credit_allowed"],
                    total_tax=total,
                    balance=round(total - federal.withholding - federal.estimates_paid, 2))
+
+
+def _price_ca_amt(raw: "dict | None", law: dict, signed_taxable: float, line_31: float,
+                  status_key: str, deduction: float, itemized: bool, profile: dict) -> float:
+    from agents.lib.return_builder import refuse_schedule_p_child  # it imports the projection
+    from agents.lib.tax_computations.state.ca import ca_schedule_p
+    if raw is None or raw.get("california_adjustments") is None:
+        raise ProjectionError("complete amt_projection, with california_adjustments for the California-only items")
+    other = _number(raw["california_adjustments"], "amt_projection.california_adjustments", signed=True)
+    reviewed = raw.get("california_deduction_at_review")
+    if (reviewed is None or round(_number(reviewed, "amt_projection.california_deduction_at_review"), 2)
+            != round(deduction, 2)):
+        raise ProjectionError(
+            f"review california_adjustments for the {'itemized' if itemized else 'standard'} deduction of "
+            f"{deduction:,.2f} this projection takes for California, then record that amount as "
+            "california_deduction_at_review (property tax belongs in it only for a filer who itemizes)")
+    refuse_schedule_p_child(profile, status_key)
+    # Line 1 adds the standard deduction back.
+    return ca_schedule_p(law, signed_taxable, line_31, status_key, other + (0.0 if itemized else deduction),
+                         _number(raw.get("iso_bargain_element"), "amt_projection.iso_bargain_element"))["ca_amt"]
+
+
+def projected_ca_amt(raw: "dict | None", law: dict, signed_taxable: float, line_31: float,
+                     status_key: str, deduction: float, itemized: bool,
+                     profile: "dict | None") -> "tuple[float | None, str | None]":
+    """Form 540 line 61 from the reviewed AMT worksheet, and what to say about
+    it. None means it is left out, never zero. Whatever stops it leaves out
+    California AMT alone: no federal figure reads these answers. Only this
+    year's `state.amt` serves, since last year's lower exemption overstates."""
+    amt, notes, profile = None, [], profile or {}
+    try:
+        amt = _price_ca_amt(raw, law, signed_taxable, line_31, status_key, deduction, itemized, profile)
+    except (ProjectionError, ValueError) as exc:
+        notes.append(CA_AMT_NOT_MODELED.format(fix=exc))
+    prior = profile.get("prior_year")
+    try:
+        opening = _number((prior if isinstance(prior, dict) else {}).get("ca_amt_credit_carryforward") or 0,
+                          "profile prior California AMT credit")
+        if opening:
+            notes.append(f"The ${opening:,.0f} California AMT credit from last year (FTB 3510) is not counted "
+                         "here, so the state tax can read high by up to that amount.")
+    except ProjectionError as exc:
+        notes.append(f"Last year's California AMT credit is not counted: {exc}.")
+    return amt, " ".join(notes) or None
 
 
 def project_irmaa(raw, federal: FederalProjection, fs: str, year: int,

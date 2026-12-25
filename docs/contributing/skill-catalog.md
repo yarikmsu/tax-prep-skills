@@ -306,7 +306,9 @@ no extractor reads. Its extensions are the tie-out's, held equal by test.
   90%-of-current test — see "Step 0's handoff" below.
   A reviewed `amt_projection` adds Form 6251 AMT and eligible FTC/Form 8801
   credits to federal liability and payment targets. Missing inputs banner an
-  AMT-excluding estimate; present unsupported preferences refuse. A separate
+  AMT-excluding estimate; present unsupported preferences refuse. With its
+  `california_adjustments` answer, bound to the California deduction taken, the same worksheet prices California's
+  Schedule P through the return's `ca_schedule_p`. A separate
   `foreign_tax_credit_projection` accepts an externally reviewed allowed
   regular FTC without a full AMT worksheet, bound to the covered-year income
   and regular-tax frame, which `--review-frame` prints alone, with no payment.
