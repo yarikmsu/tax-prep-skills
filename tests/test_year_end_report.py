@@ -317,7 +317,7 @@ def test_the_page_warns_only_about_what_can_be_wrong_here():
     plain = scenario.build_report(START, FAMILY, LAW, 2026, "s", {}, None, DAY)
     assert "seniors" not in notes(CONVERT)
     plain.inputs["schedule_1a_deduction"] = 6000
-    assert "seniors" in " ".join(scenario._page_notes(plain, []))
+    assert "seniors" in " ".join(scenario._page_notes(plain, [], False))
 
 
 @pytest.mark.parametrize("change, message", [

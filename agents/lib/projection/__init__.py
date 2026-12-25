@@ -49,6 +49,7 @@ from agents.lib.rollover import (  # noqa: E402
     load_prior,
 )
 from agents.lib.tax_computations._shared import qbi_status_key  # noqa: E402
+from agents.lib.tax_computations.federal.business_deductions import EMPLOYER_SHARE  # noqa: E402
 from agents.lib.tax_computations.state.registry import (  # noqa: E402
     BY_CODE as _STATE_REGISTRY,
     STATE_SECTIONS,
@@ -391,6 +392,9 @@ def _business_owner_note(fs: str, federal, proj) -> "str | None":
         # tips row the paystub import leaves out lifts the owner's above it.
         note += (" The owner's Social Security wages entered are more than `ytd.ss_wages` projects for both "
                  "spouses: check both, since a figure too high makes the SE tax too low.")
+    if proj.sep_ira_deduction:
+        note += (" The limit of the SEP-IRA is checked against the whole profit: if both spouses earned it, each can deduct less, and "
+                 "the tax and payments here can be too low.")
     return note
 
 
@@ -403,10 +407,11 @@ def _adjustments_note(proj, state) -> "str | None":
     code = state.code if state is not None else None
     amounts = proj.state_modification_amounts
     hsa_rule = any(amount for rule, amount in (amounts or {}).items() if "hsa" in rule.lower())
-    unanswered = [f"`forecast_overrides.{name}`" for name in OWN_ADJUSTMENTS if getattr(proj, name) is None]
+    unanswered = [f"`forecast_overrides.{name}`" for name in OWN_ADJUSTMENTS if getattr(proj, name) is None
+                  and (name != "sep_ira_deduction" or proj.self_employment_net > 0)]
     if unanswered:
-        notes.append(f"Not answered: {', '.join(unanswered)}. Money put into an IRA or an HSA outside payroll, and student "
-                     "loan interest, can lower the tax. They are not counted here, so the tax and every payment can be too "
+        notes.append(f"Not answered: {', '.join(unanswered)}. Money put into an IRA, a SEP-IRA or an HSA outside payroll, and "
+                     "student loan interest, can lower the tax. They are not counted here, so the tax and every payment can be too "
                      "high. Enter 0 for none.")
     if code in _TAXES_HSA and proj.hsa_through_payroll is None:
         notes.append("Not answered: `forecast_overrides.hsa_through_payroll`. HSA money that payroll takes out, or the employer "
@@ -417,6 +422,9 @@ def _adjustments_note(proj, state) -> "str | None":
     if proj.ira_deduction or proj.student_loan_interest:
         notes.append("The IRA deduction and the student loan interest are taken as entered. Both shrink as income grows, so "
                      "work them out again for a plan that raises income: it can cost more than shown.")
+    if proj.ira_deduction and proj.sep_ira_deduction:
+        notes.append("A SEP-IRA counts as a plan at work, so the IRA deduction can shrink to nothing. Check that the amount entered "
+                     "is worked out that way, or the tax is too low.")
     added = [name for name in ("hsa_deduction", "hsa_through_payroll") if getattr(proj, name)
              and (code == "CA" or name == "hsa_through_payroll" and code in _TAXES_HSA)]
     if hsa_rule and added:
@@ -424,10 +432,10 @@ def _adjustments_note(proj, state) -> "str | None":
                      f"`state_modification_amounts` holds the same money, it is counted twice and the {code} tax is too high: "
                      "take it out there.")
     if proj.own_adjustments and amounts is not None and code not in (None, "CA"):
-        notes.append(f"The {code} state tax starts after the IRA, HSA and student loan deductions. Check that "
+        notes.append(f"The {code} state tax starts after the IRA, SEP-IRA, HSA and student loan deductions. Check that "
                      "`state_modification_amounts` add back each one the state does not allow, or its tax is too low.")
     if proj.own_adjustments and state is not None and state.code != "CA" and not state.form_modeled and amounts is None:
-        notes.append(f"The {state.code} state tax does not count the IRA, HSA and student loan deductions, because no reviewed rule "
+        notes.append(f"The {state.code} state tax does not count the IRA, SEP-IRA, HSA and student loan deductions, because no reviewed rule "
                      "here says which of them it allows. It can be too high.")
     return " ".join(notes) or None
 
@@ -1282,6 +1290,22 @@ def _projected_se(proj: ProjectedInputs, filing_status: "str | None", fed: dict)
                           ss_wage_base=(fed.get("social_security", {}) or {}).get("wage_base"))
 
 
+def _require_a_sep_that_fits(proj: ProjectedInputs, se: dict, fed: dict) -> None:
+    """20% of the profit less half the SE tax, and the year's limit (Pub. 560). More would make every payment too low."""
+    paid, name = proj.sep_ira_deduction or 0.0, "forecast_overrides.sep_ira_deduction"
+    if not paid:
+        return
+    yearly = _num((fed.get("retirement_401k") or {}).get("total_annual_limit"), "federal.retirement_401k.total_annual_limit")
+    if yearly <= 0:
+        raise ProjectionError(f"{name} needs the fetched yearly limit, `federal.retirement_401k.total_annual_limit`. Run "
+                              "/tax-setup to fetch it.")
+    most = max(0.0, (proj.self_employment_net - se["deductible_half"]) * EMPLOYER_SHARE)
+    # A dollar for a worksheet in whole dollars, as the return's own check allows.
+    if paid > yearly or paid > most + (1 if most else 0):
+        raise ProjectionError(f"{name}: a SEP-IRA can take at most {_money(math.floor(min(yearly, most)))} at the projected profit. Check "
+                              "the profit and what was paid: more than that cannot be deducted.")
+
+
 def active_qbi_minimum(profile: dict, tax_law: dict) -> "dict | None":
     """The smallest QBI deduction of an active trade, which only the profile can say this is."""
     if (profile.get("flags") or {}).get("qbi_active_trade") is not True:
@@ -1358,6 +1382,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
     cap_gain_in_gross = cap_input if cap_input >= 0 else max(cap_input, -loss_limit)
 
     se = _projected_se(proj, fs, fed)
+    _require_a_sep_that_fits(proj, se, fed)
 
     gross = (proj.wages + cap_gain_in_gross + ordinary_short + proj.ordinary_dividends
              + proj.taxable_interest + proj.other_income + proj.self_employment_net)
@@ -1425,7 +1450,8 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
     se_tips_qbi_excl = (
         min(proj.schedule_1a_se_tips, proj.self_employment_net, sch1a)
         if sch1a > 0 else 0.0)
-    qbi_base = max(0.0, proj.self_employment_net - se_tips_qbi_excl)
+    # A SEP-IRA comes off the business income too (Reg. §1.199A-3(b)(1)(vi)).
+    qbi_base = max(0.0, proj.self_employment_net - se_tips_qbi_excl - (proj.sep_ira_deduction or 0.0))
     cg_zero, cg_fifteen = capital_gains_limits(tax_law, fs, "federal projection")
     children, per_child, phase_out_start = _projected_children(profile, fed, bin_key)
     addl_cfg = fed.get("additional_medicare_tax", {}) or {}
@@ -1454,8 +1480,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
             total_income=gross, adjustments=adjustments, deduction=line_12, other_deductions=sch1a + line_13c,
             qualified_dividends=proj.qualified_dividends, net_long_term_gain=net_ltcg,
             # §199A(c)(4) / Reg. §1.199A-3(b)(1)(vi): QBI is net of the deductible
-            # half of SE tax. SE health insurance and retirement are not
-            # projection inputs.
+            # half of SE tax. SE health insurance is not a projection input.
             qbi_income=qbi_base, half_se_tax=se["deductible_half"], ctc_children=children,
             se_tax=se["se_tax"], se_earnings=se["se_earnings"], medicare_wages=proj.medicare_wages or proj.wages,
             # Form 8960 line 5a is the net gain/loss AS INCLUDED IN AGI — a net capital

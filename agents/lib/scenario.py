@@ -92,8 +92,10 @@ SCENARIO_INCOME_VERSION = 3
 
 YEAR_END_SCHEMA = "tax-year-end/v1"
 MOVE_KEYS = {"name", "changes", "by", "cash", "later", "missing", "state_follows", "sep_confirmed"}
-SEP_QUESTION = ("confirm the SEP-IRA: nothing is paid yet for this year into a SEP-IRA, a solo 401(k) or another plan of the business, "
-                "which would share its limit; one person owns the whole profit; the business has no employees")
+SEP_PAID = "what is already paid into it for this year is in the projection (`sep_ira_deduction`)"
+SEP_NOT_PAID = "nothing is paid yet into it for this year"  # a finished return never reads the projection
+SEP_QUESTION = ("confirm the SEP-IRA: {paid}; nothing is "
+                "paid into a solo 401(k) or another plan of the business, which would share its limit; one person owns the whole profit; the business has no employees")
 
 
 @dataclass(frozen=True)
@@ -633,6 +635,9 @@ def _held_from_return(result: dict, inputs: dict) -> dict:
     held["qbi_trade"] = qbi_trade(result)
     recorded = _recorded_business_income(result)
     held.update(recorded)
+    if not recorded:
+        # Form 8995 line 2 is already net of the plan of the business. The profit is not.
+        held["planned_sep"] = _known_non_negative(sheet.get("schedule_1_line_16_retirement")) or 0.0
     if not recorded and inputs["self_employment_net"] <= 0:
         # What is on line 13a is not from this business.
         held.update(_recorded_qbi_component(result))
@@ -1020,7 +1025,8 @@ def _with_a_sep(result: dict, inputs: dict, deltas: dict, tax_law: dict, ss_wage
     if len(owners) != 1 or owners[0]["exempt"]:
         raise ScenarioError("A SEP-IRA contribution is priced for one owner who pays the self-employment tax on the profit "
                             "of the business. Work this one out with /tax-compute on a copy of the return.")
-    if _known_amount(_get(result, "schedule_se.schedule_1_line_16_retirement", default=None)):
+    already = _known_amount(_get(result, "schedule_se.schedule_1_line_16_retirement", default=None)) or 0.0
+    if already and not projected_start(result):
         raise ScenarioError("The return already deducts a retirement plan of the business (Schedule 1 line 16), and it shares "
                             "the limit of a SEP-IRA. Change that plan with /tax-compute on a copy of the return.")
     if _ny_pension(result):
@@ -1032,12 +1038,13 @@ def _with_a_sep(result: dict, inputs: dict, deltas: dict, tax_law: dict, ss_wage
                             "Run /tax-setup to fetch it.")
     earned = _earned(held, round(inputs["self_employment_net"] + deltas.get("self_employment_net", 0.0), 2), ss_wage_base)
     most = min(yearly, math.floor(earned * EMPLOYER_SHARE * 100) / 100)
-    if paid > most + .005:
-        raise ScenarioError(f"A SEP-IRA can take at most {_money(math.floor(most))} at this profit: 20% of the net profit less "
+    room = max(0.0, most - already)
+    if paid > room + .005:
+        raise ScenarioError(f"A SEP-IRA can take at most {_money(math.floor(room))}{' more' if already else ''} at this profit: 20% of the net profit less "
                             "half the self-employment tax, and never more than the year's limit. Enter that or less.")
     priced = {key: amount for key, amount in deltas.items() if key != "sep_ira"}
     priced["ira_distribution"] = round(priced.get("ira_distribution", 0.0) - paid, 2)
-    return {**inputs, "held": {**held, "planned_sep": paid}}, priced
+    return {**inputs, "held": {**held, "planned_sep": held.get("planned_sep", 0.0) + paid}}, priced
 
 
 def build_report(result: dict, profile: dict, tax_law: dict, year: int, name: str,
@@ -1555,7 +1562,7 @@ def salt_phasedown_caveat(may_move: bool, effect: str) -> "list[str]":
             "filed /tax-compute return applies it exactly."]
 
 
-def _read_move(move, year: int, today: datetime.date) -> dict:
+def _read_move(move, year: int, today: datetime.date, from_projection: bool) -> dict:
     """One move of a year-end report, checked. What is not known stays not known."""
     if not isinstance(move, dict) or not isinstance(move.get("name"), str) or not move["name"].strip():
         raise ScenarioError("Each move needs a name, in words.")
@@ -1603,7 +1610,7 @@ def _read_move(move, year: int, today: datetime.date) -> dict:
     if "sep_confirmed" in move and "sep_ira" not in changes:
         raise ScenarioError(f"{name}: `sep_confirmed` belongs to a `sep_ira` move only.")
     if "sep_ira" in changes and move.get("sep_confirmed") is not True:
-        missing = [*missing, SEP_QUESTION]
+        missing = [*missing, SEP_QUESTION.format(paid=SEP_PAID if from_projection else SEP_NOT_PAID)]
     # A deduction above the line lowers ordinary income, like a smaller IRA distribution.
     tokens = [f"{'ira_distribution' if key == 'deduction' else key}={amount!r}" for key, amount in changes.items()]
     return {"name": name, "by": by.isoformat(), "cash": move.get("cash"), "later": redact(move["later"]),
@@ -1647,7 +1654,7 @@ def _price_moves(moves: "list[dict]", price, tax_free: str, pension: bool) -> di
     return out
 
 
-def _page_notes(start: ScenarioReport, moves: "list[dict]") -> "list[str]":
+def _page_notes(start: ScenarioReport, moves: "list[dict]", has_plan: bool) -> "list[str]":
     """What this start or this list of moves can make wrong, beside the engine's own notes."""
     notes = ["- The alternative minimum tax, Medicare premiums and refundable credits."]
     if start.inputs["schedule_1a_deduction"]:
@@ -1657,7 +1664,7 @@ def _page_notes(start: ScenarioReport, moves: "list[dict]") -> "list[str]":
             move["changes"].get("capital_gains", 0) < 0 for move in moves):
         notes += ["- A loss entered as `capital_gains` is a long-term loss, so it comes off the long-term gain first. A short-term "
                   "loss can save more: enter that part as `short_term_gain`."]
-    if any("sep_ira" in move["changes"] for move in moves):
+    if any("sep_ira" in move["changes"] or has_plan and move["is_deduction"] for move in moves):
         notes += ["- **A SEP-IRA counts as a plan at work.** Beside a deduction for a traditional IRA, on this list or already in the "
                   "figures, work out the deductible part of that IRA again: it can shrink to nothing."]
     if any(move["is_deduction"] and "sep_ira" not in move["changes"] for move in moves) and any(sum(move["changes"].values()) > 0 for move in moves):
@@ -1672,7 +1679,7 @@ def build_year_end(result: dict, profile: dict, tax_law: dict, year: int, moves:
 
     Moves change each other's tax, so the total is a run of its own and never a sum.
     """
-    read = [_read_move(move, year, today) for move in moves]
+    read = [_read_move(move, year, today, projected_start(result) is not None) for move in moves]
     if not read:
         raise ScenarioError("No moves given.")
     names = [move["name"] for move in read]
@@ -1694,7 +1701,8 @@ def build_year_end(result: dict, profile: dict, tax_law: dict, year: int, moves:
     rows.sort(key=lambda row: (row["total"] is None, row["total"] or 0))
     return {"schema": YEAR_END_SCHEMA, "tax_year": year, "created": today.isoformat(), "projected": projected_start(result),
             "state": start.state_effect.get("state") or "", "start_federal_tax": start.anchor["line_24"],
-            "moves": rows, "together": together, "notes": _page_notes(start, read)}
+            "moves": rows, "together": together, "notes": _page_notes(
+                start, read, bool(_known_amount(_get(result, "schedule_se.schedule_1_line_16_retirement", default=None))))}
 
 
 def _change(value: "float | None") -> str:

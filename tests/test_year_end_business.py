@@ -4,13 +4,13 @@ import copy
 import pytest
 
 from agents.lib import scenario
+from agents.lib.projection import ProjectionError
 from agents.lib.projection.exposure import projected_result
 from tests.test_ca_one_calculator import FAMILY
 from tests.test_projected_baseline import DAY
 from tests.test_projected_california import LAST, _law, _report
 
 LAW = _law()
-LAW["federal"]["retirement_401k"] = {"elective_deferral": 24500, "total_annual_limit": 72000}
 COST = {"name": "Buy the laptop", "changes": {"self_employment_net": -5000}, "by": "2026-12-31", "cash": 5000, "state_follows": True,
         "later": "No cost is left for later years."}
 SEP = {"name": "Pay into a SEP-IRA", "changes": {"sep_ira": -5000}, "by": "2027-04-15", "cash": 5000, "state_follows": True,
@@ -121,7 +121,9 @@ def test_a_sep_that_cannot_be_priced_is_refused(case):
     elif case == "minister":
         owners["primary"]["approved_form_4361"] = True
     elif case == "a plan already":
-        start["schedule_se"]["schedule_1_line_16_retirement"] = 500
+        # On a finished return the plan can be a solo 401(k), which shares the limit in another way.
+        start = _start(sep_ira_deduction=500)
+        del start["meta"]["projected_as_of"]
     elif case == "stacked":
         base = scenario._report_to_dict(_price({"wages": -100}, start))
     elif case == "stacked on one":
@@ -139,7 +141,7 @@ def test_a_sep_is_not_ready_before_the_owner_confirms_its_limit(answer):
     """A projection holds the household's profit as one owner's, and no plan money that is already paid."""
     row = _page({**SEP, "sep_confirmed": answer})["moves"][0]
     assert row["federal"] == -800 and not row["ready"]
-    assert all(word in str(row["missing"]) for word in ("nothing is paid yet", "solo 401(k)", "one person", "employees"))
+    assert all(word in str(row["missing"]) for word in ("sep_ira_deduction", "solo 401(k)", "one person", "employees"))
     assert _page(SEP)["moves"][0]["missing"] == []
     with pytest.raises(scenario.ScenarioError, match="sep_confirmed"):
         _page({**COST, "sep_confirmed": True})
@@ -179,16 +181,97 @@ def test_stacked_costs_are_measured_from_the_return():
 
 def test_a_cost_cannot_leave_a_plan_deduction_above_its_limit():
     """After a cost of 5,000 the most is 6,505.46, and the return check allows a dollar for a worksheet in whole dollars."""
-    start = _start()
-    start["schedule_se"]["schedule_1_line_16_retirement"] = 6506
+    start = _start(sep_ira_deduction=6506)
     assert _price({"self_employment_net": -5000}, start).diff.delta_total_tax < 0
-    start["schedule_se"]["schedule_1_line_16_retirement"] = 6507
+    start = _start(sep_ira_deduction=6507)
     with pytest.raises(scenario.ScenarioError, match="retirement plan"):
         _price({"self_employment_net": -5000}, start)
     # A solo 401(k) can lawfully pass that share with the owner's own deferral, so other moves stay priced.
     assert _price({"self_employment_net": 5000}, start).diff.delta_total_tax > 0 > _price({"wages": -1000}, start).diff.delta_total_tax
+    start = _start()
     start["schedule_se"]["schedule_1_line_16_retirement"] = 20000
+    start["form_8995_qbi"] = {"line_2_total_qbi": 37174.09, "line_3_prior_loss": 0, "line_6_reit_dividends": 0,
+                              "line_7_prior_reit_ptp_loss": 0}
     assert _price({"wages": -1000}, start).diff.delta_total_tax < 0
+
+
+def test_a_sep_already_paid_saves_what_a_planned_one_saves():
+    """The projection holds it, so a plan starts from the lower income and never counts it again."""
+    before, after, plan = _start(), _start(sep_ira_deduction=5000), _price({"sep_ira": -5000})
+    moved = {name: round(after["form_1040"][name] - before["form_1040"][name], 2) for name in ("line_11_agi", "line_13a_qbi_deduction",
+                                                                                            "line_24_total_tax")}
+    assert moved == {"line_11_agi": -5000, "line_13a_qbi_deduction": -1000, "line_24_total_tax": -800}
+    assert plan.diff.delta_total_tax == -800
+    assert after["projected_state"]["tax"] - before["projected_state"]["tax"] == pytest.approx(plan.state_effect["delta_total_tax"], abs=.02)
+    # Another 2,000 from there is worth what 7,000 is worth from the start, less the first 5,000.
+    more, whole = _price({"sep_ira": -2000}, after), _price({"sep_ira": -7000})
+    assert more.diff.delta_total_tax == pytest.approx(whole.diff.delta_total_tax + 800, abs=.02)
+    assert more.state_effect["delta_total_tax"] == pytest.approx(
+        whole.state_effect["delta_total_tax"] - plan.state_effect["delta_total_tax"], abs=.02)
+
+
+def test_a_sep_already_paid_can_shrink_an_ira_deduction():
+    """The SEP-IRA is a plan at work, if this list pays it or the start already holds it."""
+    ira = {"name": "Pay into an IRA", "changes": {"deduction": -7000}, "by": "2027-04-15", "cash": 7000, "state_follows": True,
+           "later": "Withdrawals are taxed."}
+    told = [("counts as a plan at work" in str(_page(move, start=_start(sep_ira_deduction=paid))["notes"]))
+            for move, paid in ((ira, 5000), (ira, 0), (COST, 5000), (SEP, 0))]
+    assert told == [True, False, False, True]
+    notes = [_report(LAW, self_employment_net=40000, business_owner_ss_wages=0, sep_ira_deduction=sep, ira_deduction=own).adjustments_note
+             or "" for sep, own in ((5000, 7000), (0, 7000), (5000, 0))]
+    assert ["plan at work" in note for note in notes] == [True, False, False]
+
+
+def test_the_question_fits_the_start():
+    """A finished return never reads the projection, so there the paid amount must be on the return."""
+    unsure = {**SEP, "sep_confirmed": False}
+    finished = _start()
+    del finished["meta"]["projected_as_of"]
+    assert "sep_ira_deduction" in str(_page(unsure)["moves"][0]["missing"])
+    asked = str(_page(unsure, start=finished)["moves"][0]["missing"])
+    assert "sep_ira_deduction" not in asked and "nothing is paid yet" in asked and "one person" in asked
+
+
+def test_a_joint_projection_says_whose_limit_it_checked():
+    """20% of 60,000 passes, and is too much for a spouse who earned half of it."""
+    notes = [_report(LAW, self_employment_net=60000, business_owner_ss_wages=0, sep_ira_deduction=paid).business_owner_note
+             for paid in (9000, 0)]
+    assert ["SEP-IRA" in note for note in notes] == [True, False]
+
+
+def test_a_sep_already_paid_uses_up_the_limit():
+    """The most is 7,434 at this profit."""
+    start = _start(sep_ira_deduction=5000)
+    assert _price({"sep_ira": -2434}, start).diff.delta_total_tax < 0
+    with pytest.raises(scenario.ScenarioError, match=r"at most \$2,434 more"):
+        _price({"sep_ira": -2435}, start)
+    with pytest.raises(scenario.ScenarioError, match="retirement plan"):
+        _price({"self_employment_net": -20000}, start)
+
+
+@pytest.mark.parametrize("profit, paid, ok", [(40000, 7434, True), (40000, 7436, False), (0, 100, False), (-5000, 100, False),
+                                              (600000, 72000, True), (600000, 72001, False)])
+def test_a_projection_refuses_a_sep_above_its_limit(profit, paid, ok):
+    """A deduction above the limit would make the tax, and every payment, too low."""
+    if ok:
+        assert _report(LAW, self_employment_net=profit, business_owner_ss_wages=0, sep_ira_deduction=paid).federal.adjustments > paid
+    else:
+        with pytest.raises(ProjectionError, match="sep_ira_deduction"):
+            _report(LAW, self_employment_net=profit, business_owner_ss_wages=0, sep_ira_deduction=paid)
+
+
+def test_a_sep_needs_the_years_limit():
+    law = _law()
+    del law["federal"]["retirement_401k"]
+    with pytest.raises(ProjectionError, match="total_annual_limit"):
+        _report(law, self_employment_net=40000, business_owner_ss_wages=0, sep_ira_deduction=5000)
+    assert _report(law, self_employment_net=40000, business_owner_ss_wages=0, sep_ira_deduction=0).federal.agi > 0
+
+
+def test_only_a_business_owner_is_asked_about_a_sep():
+    asked = [_report(LAW, self_employment_net=profit, business_owner_ss_wages=owner, **more).adjustments_note or ""
+             for profit, owner, more in ((40000, 0, {}), (40000, 0, {"sep_ira_deduction": 0}), (0, None, {}))]
+    assert ["sep_ira_deduction" in note for note in asked] == [True, False, False]
 
 
 def test_a_sep_has_its_own_last_day_and_row():

@@ -146,6 +146,8 @@ calculation. It prices nothing, and says why, when:
 - the mental health tax on high income is not fetched;
 - California AMT can be worked for some of the amounts only.
 
+A SEP-IRA contribution already paid is `sep_ira_deduction` in the projection. It lowers the
+income of the business too, and a planned one adds to it under one limit.
 A change of business profit is priced as the projection taxes it, with a note on equipment:
 California has no bonus depreciation. On the page of year-end moves a business cost must
 say in `state_follows` whether the state allows it in full this year. A plan from a
