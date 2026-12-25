@@ -17,7 +17,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from agents.lib.projection.types import (
-    SCHEDULE_1A_UNFETCHED_NOTE, FederalProjection, ProjectedInputs, ProjectionError, ProjectionReport)
+    SCHEDULE_1A_UNFETCHED_NOTE, FederalProjection, ProjectedInputs, ProjectionError, ProjectionReport, StateProjection)
 from agents.lib.secure_fs import atomic_write, redact, secure_path
 from agents.lib.tax_computations import line_22_tax
 from agents.lib.tax_computations.federal.amt import compute_form_6251, compute_form_8801_credit
@@ -362,7 +362,7 @@ def project_irmaa(raw, federal: FederalProjection, fs: str, year: int,
             "note": "Full-year Part B plus Part D surcharge above base/plan premiums, per beneficiary. Separate from income tax; SSA may use another income year or grant a life-event redetermination."}
 
 
-def projected_result(report: ProjectionReport, profile: dict) -> dict:
+def projected_result(report: ProjectionReport, profile: dict, prior_tax_law: "dict | None" = None) -> dict:
     """The planners' starting lines, from the projection's own figures."""
     proj, fed = report.proj, report.federal
     profit = round(proj.self_employment_net, 2)
@@ -413,7 +413,57 @@ def projected_result(report: ProjectionReport, profile: dict) -> dict:
         result["schedule_1a"] = {"tips": {"allowed": tips}, "se_tips_deducted": tips}
     if profit:
         result.update(_business_sections(proj, fed, report.year, profit))
+    if report.state is not None and report.state.code == "CA" and not report.state.form_modeled:
+        result["projected_state"] = _california_start(report, prior_tax_law)
     return result
+
+
+def _california_start(report: ProjectionReport, prior_tax_law: "dict | None") -> dict:
+    """What `price_california` needs to work the projection's California tax again."""
+    state = report.state
+    assert state is not None
+    from agents.lib.projection import _last_ca_law
+    last = _last_ca_law(prior_tax_law, report.year)
+    notes = [note for note in (state.exemption_note, state.amt_note, report.state_mfs_deduction_note,
+                               report.nonresident_income_warning) if note]
+    if state.itemized:
+        notes.append("California itemized deductions are held as entered. Over California's income limit they shrink as "
+                     "income grows, so the cost of more income can read too low.")
+    if state.exemption_left_out:
+        notes.append("No exemption credit is in California's tax here, so a credit that more income takes away is not in the "
+                     "cost of a plan.")
+    return {"code": "CA", "tax": state.tax, "inputs": vars(report.proj), "notes": notes,
+            "last_year_law": {"tax_year": report.year - 1, "state": {
+                key: last[key] for key in ("code", "type", "personal_exemption", "dependent_exemption",
+                                           "exemption_phaseout") if key in last}} if last else None}
+
+
+def price_california(result: dict, profile: "dict | None", tax_law: dict, agi_changes: "list[float]") -> "list[float]":
+    """California's tax after each change of federal AGI, from the projection's own calculation."""
+    from agents.lib.projection import _normalize_state_code, project_state_tax
+    start = result["projected_state"]
+    proj = ProjectedInputs(**start["inputs"])
+    surtax = (tax_law.get("state") or {}).get("mental_health_surcharge") or {}
+    if None in (surtax.get("rate"), surtax.get("threshold")):
+        raise ProjectionError("the tax-law file does not have the mental health tax on high income. Run /tax-setup")
+    address = (profile or {}).get("address")
+    resident = _normalize_state_code(address.get("state") if isinstance(address, dict) else None)
+    changed = "the profile or the tax-law file has changed since it was saved"
+
+    def priced(change: float) -> StateProjection:
+        state = project_state_tax(
+            replace(proj, other_income=round(proj.other_income + change, 2)), None, tax_law, result["meta"]["filing_status"],
+            resident_state=resident or "CA", profile=profile, prior_tax_law=start["last_year_law"])
+        if state is None:
+            raise ProjectionError(changed)
+        return state
+
+    now, after = priced(0.0), [priced(change) for change in agi_changes]
+    if now.tax != start["tax"]:
+        raise ProjectionError(changed)
+    if any((state.amt is None) != (now.amt is None) for state in after):
+        raise ProjectionError("its alternative minimum tax can be worked for some of the amounts only")
+    return [state.tax for state in after]
 
 
 def _tax_notes(report: ProjectionReport) -> "list[str]":
@@ -470,10 +520,11 @@ def _require_the_answers(overrides: dict, prior_year: dict) -> None:
                               "income can make more of the benefits taxable, which it does not rework. Use a finished return.")
 
 
-def save_baseline(workspace: Path, report: ProjectionReport, inputs: dict, profile: dict) -> Path:
+def save_baseline(workspace: Path, report: ProjectionReport, inputs: dict, profile: dict,
+                  prior_tax_law: "dict | None" = None) -> Path:
     """Write projections/TY<year>_baseline.json, owner-only."""
     _require_the_answers(inputs.get("forecast_overrides") or {}, profile.get("prior_year") or {})
-    content = json.dumps(projected_result(report, profile), indent=2)
+    content = json.dumps(projected_result(report, profile, prior_tax_law), indent=2)
     folder = Path(workspace) / "projections"
     target = folder / f"TY{report.year}_baseline.json"
     try:

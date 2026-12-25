@@ -25,9 +25,10 @@ model that does not reproduce every credit/schedule of the filed return.
   itemized, which the engine prices from and refuses without (else: run `/tax-compute`).
   **Before the return exists** (planning in December), start from the projection: run `/tax-project`
   step 8, then pass `--result projections/TY{year}_baseline.json` in every command below. The report
-  says that it rests on a projection; keep that line whenever you quote a figure from it. California and
-  other state tax is not priced from a projection. To see it, copy `projection_inputs.json` into
-  `projections/`, add the amount to `other_income` in the copy, and run `/tax-project` on the copy.
+  says that it rests on a projection; keep that line whenever you quote a figure from it. California tax
+  for a full-year resident comes from the projection's own calculation. Another state's is not priced: to see it,
+  copy `projection_inputs.json` into `projections/`, add the amount to `other_income`, rework any reviewed AMT,
+  foreign tax credit and Medicare blocks for the new income, and compare the state tax that `/tax-project` gives for the copy.
   Never save a baseline from that copy, or the amount is counted twice.
 - `tax_law_{year}.json` (federal brackets for the filing status), with populated `federal.capital_gains_rates` (both `zero_pct_limit`
   and `fifteen_pct_limit` for the filing status) whenever the return has qualified
@@ -91,6 +92,7 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    shrinks by the most it can there, with the same note.
    For state effects, read `docs/contributing/state-planning.md` and record
    reviewed `result.state_planning_inputs` plus covered-year fetched state law.
+   (A projection brings California's own start instead. Skip this for it.)
    Ask for missing classification, residency, raw deductions and local evidence;
    in a headless run use `answers.md`, never template defaults. Reproduce the
    state baseline before pricing changes. An unavailable state verdict leaves

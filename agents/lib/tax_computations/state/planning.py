@@ -366,9 +366,54 @@ def _without_a_state_return(profile: "dict | None", year: int) -> str:
                 "/tax-compute works that tax from the sales")
     if isinstance(code, str) and _none_type_allowed(code, year):
         return f"{code} has no individual income tax, so none is added here"
+    if code == "CA":
+        return ("California tax comes on top of the figures here, and this projection has no California start. Fetch the "
+                "state's figures if they are missing (/tax-setup). Save the projection again (/tax-project step 8)")
     return ("Any state income tax comes on top of the figures here. To see it, run /tax-project on a copy of "
-            "projection_inputs.json in projections/, with the amount added to `other_income`. Never save a baseline "
-            "from that copy")
+            "projection_inputs.json in projections/, with the amount added to `other_income` and its reviewed AMT, foreign "
+            "tax credit and Medicare blocks reworked for the new income. Never save a baseline from that copy")
+
+
+def _changed_income(original_inputs: dict, points: "list[tuple[dict, dict]]") -> "set[str]":
+    """The incomes a plan moves. It refuses a deduction or a business, which a state may treat its own way."""
+    changed = {key for inputs, _ in points for key in original_inputs
+               if key != "social_security" and inputs.get(key) != original_inputs.get(key)}
+    if changed - _INCOME_KEYS:
+        raise StatePlanningError("State adjustment/business deltas require separate conformity and local worksheets")
+    return changed
+
+
+def _from_a_projection(result: dict, tax_law: dict, year: int, profile: "dict | None", original_inputs: dict,
+                       original_outcome: dict, points: "list[tuple[dict, dict]]") -> dict:
+    """The state tax of a plan that starts from a projection. California's is the projection's own,
+    worked again at each point; no other state's is priced."""
+    from agents.lib.projection import ProjectionError
+    from agents.lib.projection.exposure import price_california
+    start = result.get("projected_state")
+    unpriced: dict = {"modeled": False, "fingerprint": None, "points": []}
+    if not isinstance(start, dict):
+        return {**unpriced, "limitations": [_without_a_state_return(profile, year)]}
+
+    def signed(outcome: dict) -> float:
+        return outcome["gross_income"] - outcome["adjustments"]
+    try:
+        if _shares_residency(profile):
+            raise StatePlanningError("another state may tax part of this year's income")
+        _changed_income(original_inputs, points)
+        taxes = price_california(result, profile, tax_law,
+                                 [round(signed(outcome) - signed(original_outcome), 2) for _, outcome in points])
+    except StatePlanningError as exc:
+        return {**unpriced, "limitations": [f"California tax comes on top of the figures here: {exc}"]}
+    except (ProjectionError, ValueError, TypeError, KeyError) as exc:
+        reason = str(exc) if isinstance(exc, ProjectionError) else "its saved figures cannot be read"
+        return {**unpriced, "limitations": [f"California tax comes on top of the figures here, and it could not be priced: "
+                                            f"{reason}. Save the projection again (/tax-project step 8)"]}
+    fingerprint = hashlib.sha256(json.dumps([start, tax_law.get("state")], sort_keys=True).encode()).hexdigest()
+    return {"modeled": True, "state": "CA", "recorded_liability": start["tax"], "fingerprint": fingerprint,
+            "points": [{"total_tax": tax, "anchored_total_tax": tax} for tax in taxes],
+            "limitations": ["California tax is the projection's own estimate, worked again with the added income. It taxes "
+                            "all of that income. California does not tax interest on U.S. Treasury bonds, and an old IRA can "
+                            "have a different California basis.", *start["notes"]]}
 
 
 def price_state_points(result: dict, tax_law: dict, year: int, status: str | None,
@@ -391,7 +436,7 @@ def price_state_points(result: dict, tax_law: dict, year: int, status: str | Non
         return {"modeled": False, "limitations": [str(exc)], "fingerprint": None, "points": []}
     plan = result.get("state_planning_inputs")
     if plan is None and (result.get("meta") or {}).get("projected_as_of"):
-        return {"modeled": False, "limitations": [_without_a_state_return(profile, year)], "fingerprint": None, "points": []}
+        return _from_a_projection(result, tax_law, year, profile, original_inputs, original_outcome, points)
     if plan is None:
         return {"modeled": False, "limitations": ["State/local tax not modeled: record reviewed state_planning_inputs"],
                 "fingerprint": None, "points": []}
@@ -422,10 +467,7 @@ def price_state_points(result: dict, tax_law: dict, year: int, status: str | Non
                               or "new_york_it203" in result):
             raise StatePlanningError("NY IT-203 source allocation cannot use resident state planning")
         treatment = _obj(plan.get("income_treatment"), "state income_treatment")
-        changed = {key for inputs, _ in points for key in original_inputs
-                   if key != "social_security" and inputs.get(key) != original_inputs.get(key)}
-        if changed - _INCOME_KEYS:
-            raise StatePlanningError("State adjustment/business deltas require separate conformity and local worksheets")
+        changed = _changed_income(original_inputs, points)
         for key in changed - {"qualified_dividends"}:
             allowed = {"taxable", "ny_pension"} if code == "NY" and key == "ira_distribution" else {"taxable"}
             if treatment.get(key) not in allowed:

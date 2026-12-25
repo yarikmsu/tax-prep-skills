@@ -132,6 +132,23 @@ Roth planning binds a reviewed NY pension `retirement_owner` to the selected
 `--ira-owner`. A mismatch leaves state and combined estimates unavailable until
 the individual exclusion evidence is corrected.
 
+## A plan that starts from a projection
+
+`/tax-project --save-baseline` records no `state_planning_inputs`, whose reviewed
+years end before the year in progress. For California it writes `projected_state`:
+the projection's inputs, its California tax, last year's exemption credits and its
+own notes. `projection/exposure.py::price_california` then runs `project_state_tax`
+again with the income that the plan adds, so the plan and the projection share one
+calculation. It prices nothing, and says why, when:
+
+- the plan changes a business, or the profile has a move or income of another state;
+- the profile or the law file no longer gives the saved tax;
+- the mental health tax on high income is not fetched;
+- California AMT can be worked for some of the amounts only.
+
+Every other state keeps the message that its tax comes on top. A generic state's
+projection is a bracket estimate, not a form, so no plan is priced from it.
+
 ## Mid-year payment forecasts (AA43)
 
 `projection/states.py` consumes **`projection_inputs.json.state_projection`**,
