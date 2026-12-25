@@ -3064,6 +3064,29 @@ def _sch1a_per1000_phaseout(magi: float, threshold: float, per_1000: float,
     return min(capped_amount, per_1000 * increments)
 
 
+def age_and_blind_boxes(profile: dict, filing_status: str) -> int:
+    """The boxes for age 65 and blindness on Form 1040. The spouse's count only on a joint return here: on a separate return
+    they count for a spouse with no income, which the profile does not record."""
+    status = _normalize_filing_status(filing_status)
+    flags, exemptions = profile.get("flags") or {}, profile.get("ca_exemptions") or {}
+    people = ("primary", "spouse") if status == "MFJ" else ("primary",)
+    return sum((flags.get(f"age_65_plus_{who}") is True) + (exemptions.get(f"{who}_blind") is True) for who in people)
+
+
+def additional_standard_deduction(filing_status: str, boxes: int, amounts: "dict | None") -> float:
+    """What the boxes add to the standard deduction (IRC §63(f)). `amounts`: the fetched `federal.additional_standard_deduction`.
+    The higher amount is for a person who is unmarried and not a surviving spouse."""
+    status = _normalize_filing_status(filing_status)
+    key = "unmarried" if status in ("SINGLE", "HOH") else "married"
+    if not boxes:
+        return 0.0
+    amount = (amounts or {}).get(key)
+    if isinstance(amount, bool) or not isinstance(amount, (int, float)) or not math.isfinite(amount) or amount <= 0:
+        raise ValueError(f"federal.additional_standard_deduction.{key} is not fetched. It is the amount that age 65 or blindness adds to "
+                         "the standard deduction. Run /tax-setup to fetch it for this year")
+    return round(boxes * float(amount), 2)
+
+
 def compute_schedule_1a(
     filing_status: str,
     tax_year: int,

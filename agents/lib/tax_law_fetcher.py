@@ -1643,6 +1643,8 @@ def check_freshness(year: int, workspace: str = ".") -> dict:
                 # required fetched figure that compute_ca_540 refuses unfetched.
                 if k == "phaseout_rate" and v is None and path == "federal.amt":
                     continue
+                if path == "federal.additional_standard_deduction" and v is None:
+                    continue  # A return needs one of the two amounts, and only for age 65 or blindness.
                 if path == "federal.charitable_substantiation" and v is None:
                     continue  # Applicable filing law requires these for current itemized gifts.
                 if path.startswith("federal.premium_tax_credit") and v in (None, []):
@@ -2681,7 +2683,7 @@ def _check_against(dotted: str, ref, value, *, top: bool = True,
         # A None seed (unfetched) or a numeric structural constant.
         parent = dotted.rsplit(".", 1)[0] if "." in dotted else ""
         _check_number(dotted, value, is_rate=(parent == "federal.historical_top_rate") or None)
-        if parent == "federal.charitable_substantiation" and (value <= 0 or int(value) != value):
+        if parent in ("federal.additional_standard_deduction", "federal.charitable_substantiation") and (value <= 0 or int(value) != value):
             raise TaxLawSetError(f"{dotted}: expected a positive whole-dollar amount")
         if parent in ("exchange_rates", "federal.historical_top_rate") and value <= 0:
             raise TaxLawSetError(f"{dotted}: must be positive")
@@ -2713,6 +2715,7 @@ def cache_schema(data: dict, year: int, *, requested_federal_block: str = "") ->
     optional = {"fbar_year_end_rates": {},
                 "tax_table": {"max_taxable_income": None, "worksheet_min_income": None,
                               "row_segments": [], "pinned_rows": []},
+                "additional_standard_deduction": {"married": None, "unmarried": None},
                 "charitable_substantiation": dict.fromkeys((*SUBSTANTIATION_LIMITS, *PROPERTY_LIMITS.values())),
                 # AA120: whether the covered year's Form 8962 limits an excess
                 # advance credit repayment, and Table 5's line 28 amounts by

@@ -45,6 +45,11 @@ covered year; part-year deductions, tax and AMT use these annual inputs.
 - Search: `"IRS {year} 401k contribution limit"`
 - Search: `"IRS {year} IRA contribution limit phase out"`
 - Search: `"IRS {year} social security wage base"`
+- When a filer is 65 or older by year end, or blind, fetch
+  `federal.additional_standard_deduction` with `set`: `married`, or
+  `unmarried` for Single and head of household. It is one amount per box,
+  "Aged or blind" in the IRS's inflation Revenue Procedure for the covered
+  year, and it changes every year. /tax-project stops without it.
 - For current-year itemized gifts, fetch `federal.charitable_substantiation`.
   Get `acknowledgment_minimum` from the covered-year Schedule A instructions,
   and `form_8283_threshold` and `qualified_appraisal_threshold` from the

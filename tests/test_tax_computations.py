@@ -8670,6 +8670,8 @@ class TestEveryEngineEntryPointValidatesItsFilingStatus:
         "retirement_dashboard.py::compute_ira_traditional_deductible_fraction": "direct",
         "retirement_dashboard.py::compute_roth_contribution_fraction": "direct",
         "tax_computations/__init__.py::state_brackets_for_status": "direct",
+        "tax_computations/__init__.py::additional_standard_deduction": "direct",
+        "tax_computations/__init__.py::age_and_blind_boxes": "direct",
         "tax_computations/__init__.py::compute_taxable_ss": "direct",
         "tax_computations/__init__.py::compute_form_2441": "direct",
         "tax_computations/__init__.py::compute_schedule_a": "direct",

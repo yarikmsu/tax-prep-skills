@@ -35,6 +35,11 @@ map goes stale in a way the schema cannot.
 - `federal.child_tax_credit.phase_out_start`
 - `federal.additional_medicare_tax.threshold`
 - `federal.niit.threshold`
+- `federal.additional_standard_deduction.{married,unmarried}` — opt-in, added
+  by `cache_schema` like `tax_table`, never seeded. What each box for age 65 or
+  blindness adds to the standard deduction (§63(f)). `unmarried` is for Single
+  and HoH; MFJ, MFS and QSS read `married`. The projection, the check of
+  Form 1040 line 12 and the filing-law gate require it when a filer has a box.
 - `federal.charitable_substantiation.{acknowledgment_minimum,form_8283_threshold,qualified_appraisal_threshold}`
   — amounts from the covered year's Schedule A and Form 8283 instructions.
   Required for current-year itemized gifts. The acknowledgment threshold is
