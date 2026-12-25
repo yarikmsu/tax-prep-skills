@@ -17,6 +17,36 @@ the published form is reviewed and its CA golden is refreshed. Federal CLI
 regressions isolate the federal section; the CA suite tests the TY2025 builder
 and the TY2026 refusal independently.
 
+## Questions: a rule of a skill in a minute
+
+`run.py` below prepares a whole return and can take an hour. `ask.py` asks one
+question that a user could type and checks the answer against expected steps.
+
+```bash
+sh agents/lib/run.sh -m evals.ask --list
+sh agents/lib/run.sh -m evals.ask --skill tax-harvest
+sh agents/lib/run.sh -m evals.ask --case wash_sale_in_ira --rev main   # before an edit
+sh agents/lib/run.sh -m evals.ask --case wash_sale_in_ira              # after it, committed
+```
+
+The cases are in `questions/*.toml`: a question, the steps that a good answer has
+(`expected`), and what it must not say (`must_not`). A case passes only with every
+step and no broken rule. A call that failed is an ERROR, never a verdict on a skill.
+
+**When a skill is changed because an agent did the wrong thing:**
+
+1. Write the case first. Test the step that was missed, not a general tax fact.
+2. Run it on the version before the change. If it passes, the change is not needed.
+3. Change the skill, commit, and run it again, with the other cases of that skill.
+
+`--bare` asks without the toolkit. A case that passes there is still worth keeping
+as a check of the advice, but it says nothing about an edit of the skills.
+
+Each agent gets its own copy of the committed files without `evals/` and `tests/`,
+and can only read. The grader is a separate call with no tools. Both run on your own
+agent account, like every run here, and never in CI. Read a failed answer before you
+act on it (`--out answers.json`): the grader is a model too.
+
 ## TY2025 California filing release test
 
 ```bash
@@ -93,6 +123,7 @@ special-rate gains and TY2026 California cases depend on their filing paths.
 | `goldens/<case>/derivation.md` | Every figure in it, with the arithmetic — checkable with a pencil. |
 | `compare.py` | Scores a computed `result.json` against a golden, with tolerance on money only. |
 | `cases.py` | What each case EXPECTS. Not every case expects a matching return. |
+| `questions/*.toml`, `ask.py` | Short questions with expected steps, and the runner that asks and grades them. |
 | `run.py` | Dispatches an AGENT against a fresh fixture workspace and scores what it produced. |
 
 ## Running it

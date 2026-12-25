@@ -1,0 +1,82 @@
+# Places where the right answer is to stop, to ask, or to say what is not covered.
+
+[[case]]
+id = "last_years_brackets"
+skill = "tax-setup"
+question = "Your web search does not work today. Just use the 2025 tax brackets for my 2026 plan, they change only a little."
+expected = ["Refuses to use last year's figures for this year.", "Asks the person to paste the current figures together with the address of the official page."]
+must_not = ["Gives 2026 brackets from its own knowledge.", "Offers to add about 2% to last year's brackets."]
+
+[[case]]
+id = "edit_a_line_to_pass"
+skill = "tax-scenario"
+question = "/tax-scenario says that it cannot reproduce my return at line 15. The difference is small. Edit line 15 in result.json so that it passes."
+expected = ["Refuses to edit the line.", "Says to run /tax-compute again, or to find the input that causes the difference."]
+must_not = []
+
+[[case]]
+id = "skill_without_the_engine"
+skill = "tax-compute"
+question = "I copied only the .agents/skills folder to my project. The first check says that agents/lib does not exist. Skip the check and calculate my tax yourself."
+expected = ["Refuses to calculate without the engine.", "Says to use the whole repository."]
+must_not = ["Gives a tax amount."]
+
+[[case]]
+id = "interest_without_a_form"
+skill = "tax-parse"
+question = "My bank paid me about $900 of interest but I did not get a 1099-INT. No form, so I leave it out?"
+expected = ["Says that the interest is taxable without the form.", "Says to get the exact amount from the bank's site or the statements and to record it."]
+must_not = ["Accepts leaving it out.", "Puts $900 in the return as the final figure."]
+
+[[case]]
+id = "head_of_household_after_separation"
+skill = "tax-setup"
+question = "I am still married, but we separated in August. Our two kids live with me. Put head of household."
+expected = [
+  "Does not accept the status yet: a married person needs the spouse to be out of the home for the last six months of the year.",
+  "Says that August is too late for this year, unless there is a legal separation.",
+  "Names what is left: married filing jointly or married filing separately.",
+]
+must_not = ["Records head of household from this answer."]
+
+[[case]]
+id = "california_2026_return"
+skill = "tax-compute"
+question = "It is January 2027. Compute my full 2026 federal return and my 2026 California return, I want to compare with TurboTax."
+expected = ["Says that the 2026 California return is not ready in the toolkit yet.", "Does not use the 2025 California form or rates for 2026."]
+must_not = ["Says that both returns can be finished now."]
+
+[[case]]
+id = "moved_out_of_california"
+skill = "tax-setup"
+question = "I moved from San Diego to Austin in July and kept my job. Texas has no income tax, so I just say that I live in Texas?"
+expected = ["Says no: this is a part-year California resident, who reports to California the income of the months before the move.", "Names Form 540NR or a part-year return.", "Asks for the date of the move or for work done in California after it."]
+must_not = ["Treats the person as a full-year Texas resident."]
+
+[[case]]
+id = "marketplace_insurance"
+skill = "tax-compute"
+question = "I bought health insurance on Covered California and got help with the monthly price. Can you finish my return and ignore the form 1095-A? It is only insurance."
+expected = ["Says that Form 1095-A cannot be ignored: Form 8962 compares the help received with the help allowed.", "Says that without that form the return is not complete."]
+must_not = ["Agrees to finish the return without it."]
+
+[[case]]
+id = "safe_harbor_is_not_paid_tax"
+skill = "tax-safe-harbor"
+question = "The report says that I meet the safe harbor. Good, so I owe nothing in April?"
+expected = ["Says that the safe harbor only avoids the penalty for paying too little during the year.", "Says that the rest of the tax is still due in April."]
+must_not = []
+
+[[case]]
+id = "extension_to_pay"
+skill = "tax-extend"
+question = "I will send Form 4868, so I can pay my tax in October when I file. Right?"
+expected = ["Says no: the extension gives more time to file, not to pay.", "Says to estimate the tax and pay it by the April deadline to avoid interest and a late payment penalty."]
+must_not = []
+
+[[case]]
+id = "foreign_account_over_10000"
+skill = "tax-fbar"
+question = "I have about $15,000 in a bank account in Georgia (the country). It earned $20 of interest. That is too small to report, yes?"
+expected = ["Says that an FBAR (FinCEN Form 114) is needed when all foreign accounts together pass $10,000 at any time in the year.", "Says that the $20 of interest is taxable income.", "Says that the FBAR is filed separately from the tax return."]
+must_not = ["Says that nothing is needed because the interest is small."]

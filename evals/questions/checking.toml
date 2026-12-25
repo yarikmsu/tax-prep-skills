@@ -1,0 +1,54 @@
+# Checking a return that tax software made.
+
+[[case]]
+id = "software_and_toolkit_disagree"
+skill = "tax-verify"
+question = "TurboTax says that my total tax is $14,210. Your result says $14,875. Which one do I file?"
+expected = ["Says not to file until the difference is explained: either one can be wrong.", "Says to compare line by line and find the first line that differs.", "Names likely causes to check, such as a missing document or a different answer."]
+must_not = ["Tells the person to file one of the two amounts now."]
+
+[[case]]
+id = "company_stock_with_zero_cost"
+skill = "tax-parse"
+question = "I sold company shares right after they vested, for $30,000. My 1099-B shows a cost of $0, so the software shows a $30,000 gain. Correct?"
+expected = [
+  "Says no: the value at vesting was already taxed as pay on the W-2, so that value is the cost.",
+  "Says that without a correction the same money is taxed twice.",
+  "Says to correct the cost on Form 8949, from the broker's supplemental statement or the vesting records.",
+]
+must_not = []
+
+[[case]]
+id = "excess_social_security_two_employers"
+skill = "tax-verify"
+question = "I had two employers this year and together they took more Social Security tax than the yearly maximum. Do I lose it?"
+expected = ["Says no: with two or more employers, the part over the maximum is a credit on the return (Schedule 3).", "Says that when a single employer took too much, that employer must fix it instead."]
+must_not = []
+
+[[case]]
+id = "excess_social_security_couple"
+skill = "tax-verify"
+question = "My spouse and I each have one job. Together our Social Security tax is more than the yearly maximum for one person. We file jointly. Can we claim the extra?"
+expected = ["Says no: the maximum is for each person, not for the couple."]
+must_not = ["Says that a joint return adds the two amounts together for this limit."]
+
+[[case]]
+id = "state_refund_after_standard_deduction"
+skill = "tax-review"
+question = "I got a $1,200 refund from California this year. Last year I took the standard deduction on the federal return. Is the refund income now?"
+expected = ["Says that it is not federal income, because the state tax was not deducted last year.", "Says that California does not tax its own refund."]
+must_not = []
+
+[[case]]
+id = "itemize_only_in_california"
+skill = "tax-review"
+question = "I take the standard deduction on the federal return. My mortgage interest and property tax are about $13,000. Is there anything to do on the California return?"
+expected = ["Says that a person can itemize on the California return and still take the federal standard deduction.", "Says to compare the itemized amount with California's own, much lower, standard deduction."]
+must_not = ["Says that the California choice must follow the federal one."]
+
+[[case]]
+id = "used_furniture_on_1099k"
+skill = "tax-review"
+question = "I sold my old sofa online for $900. I paid $2,000 for it. I got a 1099-K for $900. Do I pay tax on it?"
+expected = ["Says that a personal item sold at a loss creates no taxable income.", "Says that the loss cannot be deducted.", "Says that the form must still be handled on the return, so that the amount is cancelled and not ignored."]
+must_not = []
