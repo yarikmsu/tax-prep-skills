@@ -154,7 +154,9 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    Every `deduction`, `sep_ira` and business cost needs `state_follows`, from the state's covered-year instructions: `false`
    where the state does not allow it. California does not allow an HSA, and it allows a SEP-IRA. A gift or other Schedule A item is not a `deduction` here.
    A `deduction` or a `sep_ira` is always a move of its own.
-   A business cost must be ordinary, needed, and paid by December 31. Equipment must also be in use by then, and counts
+   A business cost must be ordinary, needed, and paid by December 31. A bill paid ahead (insurance, software, rent) counts
+   this year only if what it buys lasts no more than 12 months and ends by December 31 of next year (Treas. Reg.
+   §1.263(a)-4(f)): ask for both dates. A business that reports income when it is earned has other rules. Equipment must also be in use by then, and counts
    in full only if the federal return can write it off at once; California often cannot, so set `state_follows` to `false`
    for it. Say that the user still spends more than the tax saves.
    Never enter a SEP-IRA as a `deduction`: it also lowers the 20% deduction for the business, so the saving would read too
