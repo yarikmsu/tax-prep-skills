@@ -144,7 +144,8 @@ def _toolkit(folder: Path) -> Path:
     """
     new_folder(folder)
     ask.copy_of("HEAD", folder)
-    (folder / ".venv").symlink_to(sys.prefix)
+    if sys.prefix != sys.base_prefix:  # without a virtual environment, the launcher takes the host's python3
+        (folder / ".venv").symlink_to(sys.prefix)
     return folder
 
 

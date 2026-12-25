@@ -358,6 +358,15 @@ def test_each_finished_run_is_saved_before_the_next_one_ends(monkeypatch, tmp_pa
     assert returns.main(["--case", "rental", "--repeat", "3", "--jobs", "1", "--out", str(out)]) == 0
 
 
+def test_a_copy_links_only_a_real_virtual_environment(monkeypatch, tmp_path):
+    """The launcher refuses a `.venv` without an activate script, and CI installs into the host's Python."""
+    monkeypatch.setattr(ask, "copy_of", lambda rev, folder: None)
+    monkeypatch.setattr(returns.sys, "prefix", str(tmp_path))
+    assert (returns._toolkit(tmp_path / "own") / ".venv").is_symlink()
+    monkeypatch.setattr(returns.sys, "base_prefix", str(tmp_path))
+    assert not (returns._toolkit(tmp_path / "host") / ".venv").is_symlink()
+
+
 def test_the_gates_are_read_from_the_clean_copy(monkeypatch, tmp_path):
     def fake(command, **kwargs):
         assert kwargs["cwd"] == tmp_path / "clean" and "TAX_WORKSPACE" not in kwargs["env"]
