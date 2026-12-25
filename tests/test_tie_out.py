@@ -417,6 +417,37 @@ def test_an_education_credit_without_a_529_plan_is_recomputed():
         assert _credit_problems(ledger, changed, profile), key
 
 
+def test_a_credit_in_whole_dollars_is_the_same_credit():
+    # MFJ at 171,111.20: (180,000 - 171,111.20) / 20,000 = 0.44444 of 2,500 is 1,111.10, 40% of it refundable.
+    ledger, result, profile = _credit_only(FRESHMAN, magi=171111.20)
+    form, section = result["form_1040"], result["form_8863"]
+    assert (form["line_29_refundable_aotc"], form["line_20_schedule3_line8"]) == (444.44, 666.66)
+    assert _credit_problems(ledger, result, profile) == []
+    form.update(line_29_refundable_aotc=444, line_20_schedule3_line8=667)
+    assert _credit_problems(ledger, result, profile) == []
+    section.update(refundable_aotc_line29=444, nonrefundable_credit_schedule3_line3=667)
+    assert _credit_problems(ledger, result, profile) == []
+    for part, key, value in [(form, "line_29_refundable_aotc", 445), (form, "line_20_schedule3_line8", 666),
+                             (section, "nonrefundable_credit_schedule3_line3", 668), (section, "refundable_aotc_line29", 443)]:
+        kept = part[key]
+        part[key] = value
+        assert _credit_problems(ledger, result, profile), key
+        part[key] = kept
+    # 833.33 rounds down, so line 20 can be below the credit in cents.
+    ledger, result, profile = _credit_only(FRESHMAN, magi=168888.92)
+    assert result["form_1040"]["line_20_schedule3_line8"] == 833.33
+    result["form_1040"]["line_20_schedule3_line8"] = 833
+    assert _credit_problems(ledger, result, profile) == []
+
+
+@pytest.mark.parametrize("value", ["1500", float("nan"), True, [1500]])
+def test_a_credit_that_is_not_a_number_is_refused(value):
+    for part, key in (("form_8863", "nonrefundable_credit_schedule3_line3"), ("form_1040", "line_20_schedule3_line8")):
+        ledger, result, profile = _credit_only(FRESHMAN)
+        result[part][key] = value
+        assert _credit_problems(ledger, result, profile), key
+
+
 def test_a_credit_line_with_no_form_8863_is_refused():
     ledger, result, profile = _credit_only(FRESHMAN)
     del result["form_8863"]["students"]

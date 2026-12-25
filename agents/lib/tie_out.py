@@ -3383,6 +3383,16 @@ def _one_row_per_student(students: list) -> None:
         raise ValueError("give each student one row in form_8863.students, with a student_id of its own")
 
 
+def _in_dollars(amount: float) -> float:
+    """The amount as a return in whole dollars shows it: half a dollar goes up."""
+    return float(math.floor(amount + 0.5))
+
+
+def _is_credit(recorded: object, credit: float) -> bool:
+    """A credit in cents, or in whole dollars."""
+    return ca_values_agree(recorded, credit) or ca_values_agree(recorded, _in_dollars(credit))
+
+
 def _education_credit_check(result: dict, profile: dict, rows: "list[dict]") -> None:
     """Tie the credit the return claims to its students. `rows` are the coordinated 529 worksheets.
 
@@ -3411,17 +3421,18 @@ def _education_credit_check(result: dict, profile: dict, rows: "list[dict]") -> 
         if magi is None or agi is None or (round(agi - magi, 2) > 0.01 and magi != math.floor(agi + 0.5)):
             raise ValueError("form_8863.magi must be recorded and at least Form 1040 line 11")
     # The Credit Limit Worksheet can only lower the nonrefundable credit.
-    if (any(not ca_values_agree(section.get(key, 0), credits[value]) for key, value in (
+    nonrefundable = _get_num(section, "nonrefundable_credit_schedule3_line3") or 0.0
+    if not ca_values_agree(section.get("nonrefundable_credit_schedule3_line3") or 0.0, nonrefundable):
+        raise ValueError("form_8863.nonrefundable_credit_schedule3_line3 must be a number")
+    if (any(not _is_credit(section.get(key, 0), credits[value]) for key, value in (
             ("aotc_tentative", "aotc_tentative"), ("llc_tentative", "llc_tentative"),
             ("refundable_aotc_line29", "refundable_aotc")))
-            or not ca_values_agree(_get_num(result, "form_1040.line_29_refundable_aotc") or 0.0,
-                                   credits["refundable_aotc"])
-            or round(_get_num(section, "nonrefundable_credit_schedule3_line3") or 0.0, 2)
-            > credits["nonrefundable_credit"]):
+            or not _is_credit(_get_num(result, "form_1040.line_29_refundable_aotc") or 0.0, credits["refundable_aotc"])
+            or round(nonrefundable, 2) > max(credits["nonrefundable_credit"], _in_dollars(credits["nonrefundable_credit"]))):
         raise ValueError("compute Form 8863 from form_8863.students, coordinated rows included, "
                          "and carry its line 29 to Form 1040")
-    nonrefundable = _get_num(section, "nonrefundable_credit_schedule3_line3") or 0.0
-    if round((_get_num(result, "form_1040.line_20_schedule3_line8") or 0.0) - nonrefundable, 2) < 0:
+    carried = _get_num(result, "form_1040.line_20_schedule3_line8") or 0.0
+    if round(carried - min(nonrefundable, _in_dollars(nonrefundable)), 2) < 0:
         raise ValueError("carry the education credit of Schedule 3 line 3 to Form 1040 line 20")
     if not claimed:
         return
