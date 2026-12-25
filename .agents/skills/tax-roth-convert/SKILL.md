@@ -37,9 +37,10 @@ defines its own explicit annual income and law requirements.
   itemized, which the engine prices from and refuses without (else: run `/tax-compute`).
   **Before the return exists** (planning in December), start from the projection: run `/tax-project`
   step 8, then pass `--result projections/TY{year}_baseline.json` in every command below. The report
-  says that it rests on a projection; keep that line whenever you quote a figure from it. California and
-  other state tax is not priced from a projection. To see it, copy `projection_inputs.json` into
-  `projections/`, add the amount to `other_income` in the copy, and run `/tax-project` on the copy.
+  says that it rests on a projection; keep that line whenever you quote a figure from it. California tax
+  for a full-year resident comes from the projection's own calculation. Another state's is not priced: to see it,
+  copy `projection_inputs.json` into `projections/`, take out its reviewed AMT, foreign tax credit and Medicare
+  blocks, add the amount to `other_income`, and compare the state tax that `/tax-project` gives for the copy.
   Never save a baseline from that copy, or the amount is counted twice.
 - `tax_law_{year}.json` (federal brackets, `niit`), with populated `federal.capital_gains_rates` (both `zero_pct_limit`
   and `fifteen_pct_limit` for the filing status) whenever the return has qualified
@@ -161,7 +162,8 @@ missing fetched law without the user's explicit plan selection.
 
 ## Caveats (v1)
 - State/local liability requires reviewed `result.state_planning_inputs` and
-  fetched covered-year law under `docs/contributing/state-planning.md`.
+  fetched covered-year law under `docs/contributing/state-planning.md`. A projection
+  brings California's own start instead, and needs neither.
   Missing residency, retirement classification/basis, raw deduction or local
   answers are explicit asks (read `answers.md` in headless runs). Never fill
   missing evidence from template defaults or conformity metadata. An unavailable

@@ -733,7 +733,7 @@ def render_markdown(r: LadderReport) -> str:
             lines.append(f"| {_money(rung.amount)} | {_money(rung.state_local_tax)} | "
                          f"{_money(rung.state_local_cost)} | {_money(rung.combined_cost)} | "
                          f"{_pct(rung.combined_marginal_rate)} |")
-        lines.append("")
+        lines += ["", *(f"- {note}" for note in r.state_effect.get("limitations", [])), ""]
     else:
         lines += [f"> **State/local tax not modeled:** {note}" for note in r.state_effect.get("limitations", [])]
         lines.append("")

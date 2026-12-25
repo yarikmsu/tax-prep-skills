@@ -3896,7 +3896,7 @@ def _main(argv: list) -> int:
                               today=today, irmaa_tax_law=irmaa_law, prior_tax_law=prior_law)
         if args.save_baseline:
             from agents.lib.projection.exposure import save_baseline
-            saved = save_baseline(workspace, report, inputs, profile)
+            saved = save_baseline(workspace, report, inputs, profile, prior_law)
             print(f"# Saved projections/{redact(saved.name)}", file=sys.stderr)
     except (ProjectionError, ValueError) as e:
         print(f"ERROR: {redact(e)}", file=sys.stderr)
