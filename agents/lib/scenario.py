@@ -102,6 +102,7 @@ YEAR_END_SCHEMA = "tax-year-end/v1"
 MOVE_KEYS = {"name", "changes", "by", "cash", "later", "missing", "state_follows", "sep_confirmed", "solo_confirmed",
              "deferrals_elsewhere", "deferral_choice", "owner_age", "gift_is_new"}
 SOLO_ANSWERS = ("solo_confirmed", "deferrals_elsewhere", "deferral_choice", "owner_age")
+ANSWERS = (*SOLO_ANSWERS, "sep_confirmed", "gift_is_new")  # what the person said about a move: the saved page keeps it
 DEFERRAL_CHOICES = ("made", "by_december_31", "plan_opens_next_year")  # only a plan opened after the year may choose after it
 # What shares the owner's yearly limit of elective deferrals (IRC 402(g)(3)).
 JOB_PLANS = "401(k), 403(b), SIMPLE IRA or Thrift Savings Plan"
@@ -1752,7 +1753,8 @@ def _read_move(move, year: int, today: datetime.date, from_projection: bool, tax
     tokens = [f"{'ira_distribution' if key == 'deduction' else key}={amount!r}" for key, amount in changes.items()]
     return {"name": name, "by": by.isoformat(), "cash": move.get("cash"), "later": redact(move["later"]),
             "missing": [redact(item) for item in missing], "state_follows": follows,
-            "is_deduction": bool(late), "changes": parse_deltas(tokens) if tokens else {}}
+            "is_deduction": bool(late), "changes": parse_deltas(tokens) if tokens else {},
+            "answers": {key: move[key] for key in ANSWERS if key in move}}
 
 
 def _add_changes(moves: "list[dict]") -> dict:

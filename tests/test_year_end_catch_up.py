@@ -96,6 +96,12 @@ def test_the_extra_alone_follows_the_rules_of_a_deferral():
             _paged(move)
 
 
+def test_the_saved_page_keeps_the_answers_it_was_priced_with():
+    row = _paged(CATCH)["moves"][0]
+    assert row["answers"] == {key: CATCH[key] for key in ("solo_confirmed", "deferrals_elsewhere", "deferral_choice", "owner_age")}
+    assert _paged(COST)["moves"][0]["answers"] == {}
+
+
 def test_the_limit_must_be_fetched():
     law = _law()
     with pytest.raises(scenario.ScenarioError, match="catch_up_50_plus"):

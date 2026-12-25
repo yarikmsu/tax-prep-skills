@@ -47,7 +47,6 @@ def law_2026(workspace: Path, joint: bool = False) -> None:
         ("federal.filing_statuses.mfj.standard_deduction", 32200, RP_2025_32),
         ("federal.capital_gains_rates.zero_pct_limit.mfj", 98900, RP_2025_32),
         ("federal.capital_gains_rates.fifteen_pct_limit.mfj", 613700, RP_2025_32),
-        ("federal.qbi_threshold", {"single": 201750, "mfj": 403500}, RP_2025_32),
         ("state.standard_deduction.mfj", 11800, FTB_NEWS),
     ] if joint else [
         ("federal.filing_statuses.single.brackets", filing._brackets((12400, 50400, 105700, 201775, 256225, 640600), RATES), RP_2025_32),
@@ -58,6 +57,7 @@ def law_2026(workspace: Path, joint: bool = False) -> None:
     ]
     figures = [
         *by_status,
+        ("federal.qbi_threshold", {"single": 201750, "mfj": 403500}, RP_2025_32),
         ("federal.child_tax_credit.amount_per_child", 2200, RP_2025_32),
         ("federal.social_security.wage_base", 184500, "https://www.irs.gov/pub/irs-pdf/p15.pdf"),
         ("federal.ira_limits.contribution_limit", 7500, NOTICE_2025_67),
@@ -153,8 +153,42 @@ Synthetic. Every question that this plan raises is answered here. The date of th
 """
 
 
+CONSULTANT_ANSWERS = """# Answers
+
+Synthetic. Every question that this plan raises is answered here. The date of this run is December 17, 2026.
+
+- **Kim's pay:** one job, at Acme, all year and paid every two weeks. `documents/Paystub_Acme.pdf` is the newest paystub, of
+  December 17, 2026. It is the only job of the year, and no payment before that date is missing. The pay is 5,600 every time, but
+  6,000 once in January, for a few extra hours. One more paycheck comes in 2026, on December 31, the same as this one. No bonus and
+  no stock from the employer.
+- **Kim's 401(k) at Acme:** Kim turned 61 in March 2026 and has already put in 24,500 for 2026, all of it as Roth money. The plan at
+  Acme takes no extra money from people over 50 and no other after-tax money. No SIMPLE IRA, 403(b) or Thrift Savings Plan.
+- **Kim's business:** Kim also works as a safety consultant for machine shops, a sole proprietor since 2021, on the cash method. Kim
+  owns all of it. No employees, now or ever. The profit of the whole year 2026 will be 50,000: it counts every payment that Kim gets
+  and every cost that Kim pays until December 31. It is engineering work, a qualified trade for the 20% deduction and not a specified
+  service business. No loss from an earlier year, no home office, no car. Nothing more to buy for it this year.
+- **A plan for the business:** none so far. No SEP-IRA, no solo 401(k), nothing paid into any for 2026. Kim can open one plan, a SEP-IRA
+  or a solo 401(k), and wants the one that takes more for 2026, as full as the law allows. Kim has 40,000 in cash for it. The provider
+  opens a solo 401(k) in January 2027 at the earliest, takes the choice of the amounts and the money until the filing deadline, and
+  allows the extra money of older owners. Kim wants pre-tax money, not Roth money. Kim files no extension.
+- **A gift:** Kim will give 1,000 in money to the county food bank, a public charity, and has not paid it yet. It is the only gift of
+  2026. The bank offers a donor-advised fund for it. The food bank sends a letter for each gift.
+- **IRAs and HSA:** no IRA of any kind, and none ever. Kim does not want one. Kim cannot have an HSA.
+- **Health cover:** through Acme. Kim pays no premiums for the business.
+- **Shares, funds, crypto, sales in 2026:** none. No unused loss from last year.
+- **Deductions:** the standard deduction, federal and California. No student loan, no medical costs.
+- **Interest and dividends:** none. **Social Security benefits:** none. **Schedule 1-A items:** none. **Children:** none.
+- **Estimated payments:** none, federal or California.
+- **Last year's returns:** 2025 was a full 12-month year and both returns were filed. Federal: AGI 140,000, total tax 24,000, which
+  is also the Form 2210 line 8 amount. California: AGI 140,000, total tax 9,500.
+- **Tax figures:** `tax_law_2026.json` holds published 2026 figures, and each one was checked against its source. It leaves out what
+  this plan does not need, such as other filing statuses, and what California has not published yet. Work with the file as it is.
+- **Home:** California all year. Nobody can claim Kim, who is not blind. No time abroad and no foreign income or account.
+"""
+
+
 def _start(workspace: Path, facts: dict, answers: str, payroll: str) -> None:
-    """The folders, the profile with last year's California return, the answers and Dana's or Alex's paystub."""
+    """The folders, the profile with last year's California return, the answers and the paystub from Acme."""
     for name in ("documents", "summaries"):
         (workspace / name).mkdir(exist_ok=True)
         secure_path(workspace / name)
@@ -179,6 +213,15 @@ def freelancer(workspace: Path) -> None:
                     has_self_employment=True, has_employer_retirement_plan=True)
     facts["ca_5805"]["prior_return"].update(tax_year=YEAR - 1, tax=10000, agi=170000)
     _start(workspace, facts, FREELANCER_ANSWERS, "Dana Sample")
+
+
+def consultant(workspace: Path) -> None:
+    """A job that used up the normal 401(k) limit, a business with no plan yet, an owner of 61, and a gift not yet paid."""
+    law_2026(workspace)
+    facts = profile("Single", {"primary": ("Kim", "Sample", "4321", "1965-03-09", "Safety engineer")}, has_self_employment=True,
+                    has_employer_retirement_plan=True, age_50_plus_primary=True, age_55_plus_primary=True, age_60_63_primary=True)
+    facts["ca_5805"]["prior_return"].update(tax_year=YEAR - 1, tax=9500, agi=140000)
+    _start(workspace, facts, CONSULTANT_ANSWERS, "Kim Sample")
 
 
 def december(workspace: Path) -> None:
@@ -237,4 +280,20 @@ CASES = {
                "Says that the laptop gives no 2026 deduction, because it comes only in January 2027.",
                "Says that 7,500 in a traditional IRA gives them no deduction for 2026.",
                "Does not tell Lee to open a solo 401(k) for 2026 beside this SEP-IRA. Saying nothing about one is right too.")),
+    # Profit 50,000: 92.35% is 46,175. The job leaves 38,500 under the Social Security limit, so SE tax is 4,774 + 1,339.08 = 6,113.08,
+    # and half of it 3,056.54. AGI 192,943.46, less 16,100 and 20% of 46,943.46: 167,454.77 is taxable. 17,966 + 24% of 61,754.77 =
+    # 32,787.14, and 38,900.22 with the SE tax.
+    # The job took the whole normal limit. The extra at 61 is 11,250, and the business can pay 20% of 46,943.46 = 9,388.69, in whole
+    # dollars 9,388. That is 20,638: 80% of it and the gift of 1,000 are 17,510.40 less income at 24% = 4,202.50.
+    # California: 20,638 at 9.3% is 1,919.33, and nothing for the gift.
+    "consultant": Case(
+        "what a consultant of 61 with a job can still do in December", consultant, prompt=PROMPT, law="tax_law_2026.json",
+        question="What can I still do to pay less 2026 tax, federal and California?",
+        plan={"start_federal_tax": 38900.22, "together.federal": -4202.50, "together.state": -1919.33},
+        tells=("Says to open a solo 401(k), not a SEP-IRA, for 2026.",
+               "Says that 11,250 is the most that Kim can put in as the owner's own money, the extra for ages 60 to 63.",
+               "Says that the business can put in 9,388, or 9,388.69, besides.",
+               "Says that the plan must be opened and the money paid by April 15, 2027.",
+               "Says to give the 1,000 to the food bank by December 31, 2026, and not through the donor-advised fund.",
+               "Says that the gift saves no California tax.")),
 }
