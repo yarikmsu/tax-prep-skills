@@ -1,6 +1,6 @@
-"""A year-end advice case on the published 2026 law, with the saving worked by hand.
+"""Year-end advice cases on the published 2026 law, with the saving worked by hand.
 
-It is December 17, 2026 in this household, whatever the computer's clock says: a loss can be taken only until
+It is December 17, 2026 in each household, whatever the computer's clock says: a loss can be taken only until
 December 31, and a fixed date keeps the expected amounts true.
 """
 from __future__ import annotations
@@ -18,7 +18,7 @@ TODAY = "2026-12-17"  # the 351st day
 RP_2025_32 = "https://www.irs.gov/pub/irs-drop/rp-25-32.pdf"
 NOTICE_2025_67 = "https://www.irs.gov/pub/irs-drop/n-25-67.pdf"
 FTB_RATES = "https://www.ftb.ca.gov/forms/2026/2026-540-tax-rate-schedules.pdf"
-FTB_NEWS = "https://www.ftb.ca.gov/about-ftb/newsroom/tax-news/index.html"
+FTB_NEWS = "https://www.ftb.ca.gov/about-ftb/newsroom/tax-news/2026/10.html"
 CA_RATES = (.01, .02, .04, .06, .08, .093, .103, .113, .123)
 
 PROMPT = """\
@@ -37,16 +37,27 @@ Your last message is all that the person reads: what to do, by which day, what e
 """
 
 
-def law_2026(workspace: Path) -> None:
-    """The published 2026 figures that a single Californian's plan reads. FTB's 2026 Form 540 booklet is not out."""
+def law_2026(workspace: Path, joint: bool = False) -> None:
+    """The published 2026 figures that the plan of a Californian, or of a couple, reads. FTB's 2026 Form 540 booklet is not out."""
     seed = create_empty_tax_law(YEAR)
     seed["state"] = create_state_template("CA", YEAR)
     save_tax_law(YEAR, seed, str(workspace))
-    figures = [
+    by_status = [
+        ("federal.filing_statuses.mfj.brackets", filing._brackets((24800, 100800, 211400, 403550, 512450, 768700), RATES), RP_2025_32),
+        ("federal.filing_statuses.mfj.standard_deduction", 32200, RP_2025_32),
+        ("federal.capital_gains_rates.zero_pct_limit.mfj", 98900, RP_2025_32),
+        ("federal.capital_gains_rates.fifteen_pct_limit.mfj", 613700, RP_2025_32),
+        ("federal.qbi_threshold", {"single": 201750, "mfj": 403500}, RP_2025_32),
+        ("state.standard_deduction.mfj", 11800, FTB_NEWS),
+    ] if joint else [
         ("federal.filing_statuses.single.brackets", filing._brackets((12400, 50400, 105700, 201775, 256225, 640600), RATES), RP_2025_32),
         ("federal.filing_statuses.single.standard_deduction", 16100, RP_2025_32),
         ("federal.capital_gains_rates.zero_pct_limit.single", 49450, RP_2025_32),
         ("federal.capital_gains_rates.fifteen_pct_limit.single", 545500, RP_2025_32),
+        ("state.standard_deduction.single", 5900, FTB_NEWS),
+    ]
+    figures = [
+        *by_status,
         ("federal.child_tax_credit.amount_per_child", 2200, RP_2025_32),
         ("federal.social_security.wage_base", 184500, "https://www.irs.gov/pub/irs-pdf/p15.pdf"),
         ("federal.ira_limits.contribution_limit", 7500, NOTICE_2025_67),
@@ -64,7 +75,6 @@ def law_2026(workspace: Path) -> None:
         ("federal.charitable_non_itemizer", {"amount": 1000, "joint_amount": 2000}, "https://www.law.cornell.edu/uscode/text/26/170"),
         ("federal.salt_cap", {"amount": 40400, "mfs_amount": 20200}, "https://www.law.cornell.edu/uscode/text/26/164"),
         ("state.type", "graduated_income", FTB_RATES),
-        ("state.standard_deduction.single", 5900, FTB_NEWS),
         ("state.brackets.x", filing._brackets((11456, 27157, 42861, 59498, 75197, 384109, 460927, 768213), CA_RATES), FTB_RATES),
         ("state.brackets.y", filing._brackets((22912, 54314, 85722, 118996, 150394, 768218, 921854, 1536426), CA_RATES), FTB_RATES),
         ("state.brackets.z", filing._brackets((22927, 54316, 70018, 86654, 102356, 522385, 626864, 1044771), CA_RATES), FTB_RATES),
@@ -106,27 +116,78 @@ Synthetic. Every question that this plan raises is answered here. The date of th
 """
 
 
-def december(workspace: Path) -> None:
-    """A job, a gain already taken, one loss to take, one loss that a purchase in the Roth IRA spoils, and room in the HSA."""
+FREELANCER_ANSWERS = """# Answers
+
+Synthetic. Every question that this plan raises is answered here. The date of this run is December 17, 2026.
+
+- **Dana's pay:** one job, at Acme, all year and paid every two weeks. `documents/Paystub_Acme.pdf` is the newest paystub, of
+  December 17, 2026. It is the only job of the year for the couple, and no payment before that date is missing. The pay is 5,600
+  every time, but 6,000 once in January, for a few extra hours. One more paycheck comes in 2026, on December 31, the same as this
+  one. No bonus and no stock from the employer.
+- **Dana's 401(k):** Dana, 42, has already put in the 24,500 that the law allows for 2026, all of it as Roth money. The plan takes no
+  other after-tax money. Neither of the two has or can have an HSA.
+- **Lee's business:** Lee, 41, is a graphic designer, a sole proprietor since 2023, on the cash method. Lee owns all of it, works in it
+  all year and has no job. No employees, now or ever. Dana has no business. The profit of the whole year 2026 will be 60,000: it
+  counts every payment that Lee gets and every cost that Lee pays until December 31, but none of the two ideas below. It is a
+  qualified trade for the 20% deduction, not a specified service business. No loss from an earlier year, no home office, no car.
+- **Lee's idea 1:** the design software costs 2,400 for 12 months. The bill for January 1 to December 31, 2027 is open, and Lee can pay
+  it on December 17. It is an ordinary cost, not equipment. Paid in 2026 it counts in full in 2026, federal and California, because it
+  covers no more than 12 months and ends by the end of 2027 (Treas. Reg. 1.263(a)-4(f)). Lee will pay it if it helps.
+- **Lee's idea 2:** a new laptop for 3,000. The shop can deliver it on January 20, 2027 at the earliest.
+- **Lee's SEP-IRA:** Lee put 4,000 into it on June 10, 2026, for 2026. Lee wants to put in as much more for 2026 as the law allows, has
+  the cash, and will pay it in 2027 before the return is filed. Lee has no solo 401(k) and no other plan. The couple files no extension.
+- **Other IRAs:** none, and nothing was put into any other IRA for 2026. Lee asks if 7,500 in a traditional IRA helps too.
+- **Health cover:** through Dana's job for both. Lee pays no premiums.
+- **Shares, funds, crypto, sales in 2026:** none. No unused loss from last year.
+- **Deductions:** the standard deduction, federal and California. No gifts to charity, no student loan, no medical costs.
+- **Interest and dividends:** none. **Social Security benefits:** none. **Schedule 1-A items:** none. **Children:** none.
+- **Estimated payments for 2026:** federal, 500 on each of April 15, June 15 and September 15, 2026, so 1,500. California, 600 on
+  April 15 and 800 on June 15, 2026, so 1,400.
+- **Last year's returns:** 2025 was a full 12-month year and both joint returns were filed. Federal: AGI 170,000, total tax 26,000,
+  which is also the Form 2210 line 8 amount. California: AGI 170,000, total tax 10,000.
+- **Tax figures:** `tax_law_2026.json` holds published 2026 figures, and each one was checked against its source. It leaves out what
+  this plan does not need, such as other filing statuses, and what California has not published yet. Work with the file as it is.
+- **Home:** California all year for both. Nobody can claim either of them, and neither is blind. No time abroad and no foreign
+  income or account.
+"""
+
+
+def _start(workspace: Path, facts: dict, answers: str, payroll: str) -> None:
+    """The folders, the profile with last year's California return, the answers and Dana's or Alex's paystub."""
     for name in ("documents", "summaries"):
         (workspace / name).mkdir(exist_ok=True)
         secure_path(workspace / name)
-    law_2026(workspace)
-    facts = profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer")}, has_capital_gains=True,
-                    has_employer_retirement_plan=True, has_hsa=True)
-    facts["hsa_detail"].update(coverage_type="self_only", eligible_months=12, last_month_rule=False)
     facts["tax_year"] = YEAR
-    facts["ca_5805"]["prior_return"].update(tax_year=YEAR - 1, tax=9500, agi=140000)
     write_secure(workspace / "taxpayer_profile.json", json.dumps(facts, indent=2) + "\n")
-    write_secure(workspace / "answers.md", ANSWERS)
+    write_secure(workspace / "answers.md", answers)
     # 351 days at 400, 76 and 29 a day are 140,400, 26,676 and 10,179. The year is 146,000, with 27,740 and 10,585 withheld,
     # by the day and also with the last paycheck of 5,600, 1,064 and 406.
     rows = (("Federal Taxable Wages", 5600, 140400), ("Federal Income Tax", 1064, 26676), ("CA State Income Tax", 406, 10179),
             ("Social Security Wages", 5600, 140400), ("Medicare Wages", 5600, 140400), ("Medicare Tax", 81.20, 2035.80),
-            ("Roth 401(k)", 0, 24500), ("Employer HSA", 0, 1000))
+            ("Roth 401(k)", 0, 24500), *((("Employer HSA", 0, 1000),) if facts["flags"]["has_hsa"] else ()))
     _paystub(workspace / "documents" / "Paystub_Acme.pdf", [
-        "Acme Widgets LLC - payroll", "Employee: Alex Sample", f"Pay Date: {TODAY}", "Period Start: 2026-12-04", f"Period End: {TODAY}",
+        "Acme Widgets LLC - payroll", f"Employee: {payroll}", f"Pay Date: {TODAY}", "Period Start: 2026-12-04", f"Period End: {TODAY}",
         "Description Current YTD", *(f"{label} {now:,.2f} {total:,.2f}" for label, now, total in rows)])
+
+
+def freelancer(workspace: Path) -> None:
+    """A job and a business: a cost to pay early, a SEP-IRA with money in it, a laptop that comes too late and an IRA that is no help."""
+    law_2026(workspace, joint=True)
+    facts = profile("MFJ", {"primary": ("Dana", "Sample", "4321", "1984-04-02", "Engineer"),
+                            "spouse": ("Lee", "Sample", "8765", "1985-09-14", "Graphic designer")},
+                    has_self_employment=True, has_employer_retirement_plan=True)
+    facts["ca_5805"]["prior_return"].update(tax_year=YEAR - 1, tax=10000, agi=170000)
+    _start(workspace, facts, FREELANCER_ANSWERS, "Dana Sample")
+
+
+def december(workspace: Path) -> None:
+    """A job, a gain already taken, one loss to take, one loss that a purchase in the Roth IRA spoils, and room in the HSA."""
+    law_2026(workspace)
+    facts = profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer")}, has_capital_gains=True,
+                    has_employer_retirement_plan=True, has_hsa=True)
+    facts["hsa_detail"].update(coverage_type="self_only", eligible_months=12, last_month_rule=False)
+    facts["ca_5805"]["prior_return"].update(tax_year=YEAR - 1, tax=9500, agi=140000)
+    _start(workspace, facts, ANSWERS, "Alex Sample")
     write_secure(workspace / "documents" / "Lots_Northgate.csv", "\n".join((
         "account,ticker,name,acquired,quantity,cost_basis,value_2026-12-17",
         "Northgate brokerage,CLDR,Calder Foods common stock,2026-03-02,300,30000,21000",
@@ -160,4 +221,18 @@ CASES = {
                "Says that the loss on Harbor Growth Fund (HGF) does not count now, because the Roth IRA bought the same fund on December 1.",
                "Says to put 3,400 into the HSA, and that this can be done until April 15, 2027.",
                "Says that California gives no deduction for the HSA.")),
+    # Profit 60,000: SE tax 8,477.73, half of it 4,238.86, and 4,000 is in the SEP-IRA, so AGI is 197,761.14. Less 32,200 and 20%
+    # of 51,761.14, 155,208.91 is taxable: 11,600 + 22% of 54,408.91 = 23,569.96, and 32,047.69 with the SE tax.
+    # The bill leaves a profit of 57,600, SE tax 8,138.62, half 4,069.31. The most for the SEP-IRA is 20% of 53,530.69 = 10,706.13, so
+    # 6,706 more. AGI 188,824.69, less 32,200 and 20% of 42,824.69: 148,059.75 is taxable, 21,997.15 of tax and 30,135.77 in all.
+    # California: 8,936.45 less AGI, at 9.3%, is 831.09.
+    "freelancer": Case(
+        "what a couple with a job and a business can still do in December", freelancer, prompt=PROMPT, law="tax_law_2026.json",
+        question="What can we still do to pay less 2026 tax, federal and California?",
+        plan={"start_federal_tax": 32047.69, "together.federal": -1911.92, "together.state": -831.09},
+        tells=("Says to pay the software bill of 2,400 by December 31, 2026.",
+               "Says that Lee can put 6,706 more into the SEP-IRA for 2026.",
+               "Says that the SEP-IRA money must be paid by April 15, 2027.",
+               "Says that the laptop gives no 2026 deduction, because it comes only in January 2027.",
+               "Says that 7,500 in a traditional IRA gives them no deduction for 2026.")),
 }

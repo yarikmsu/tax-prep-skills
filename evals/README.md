@@ -98,6 +98,16 @@ purchase in the Roth IRA spoils, and fills the HSA. The totals of the page must 
   [Rev. Proc. 2025-19](https://www.irs.gov/pub/irs-drop/rp-25-19.pdf),
   [2026 Schedule X](https://www.ftb.ca.gov/forms/2026/2026-540-tax-rate-schedules.pdf)
 
+`freelancer` is a couple: a job, and a business with $60,000 of profit and $4,000 already in a SEP-IRA. The right plan
+pays a $2,400 software bill in December and then fills the SEP-IRA. A laptop that comes in January and a traditional
+IRA do not help in 2026, and the agent has to say so.
+
+- **Before any move.** The self-employment tax is $8,477.73 and half of it is $4,238.86, so AGI is $197,761.14. Less $32,200 and the
+  20% deduction of $10,352.23, $155,208.91 is taxable. $11,600 + 22% × $54,408.91 + $8,477.73 = $32,047.69.
+- **The SEP-IRA.** After the bill the profit is $57,600 and half the tax is $4,069.31. 20% of $53,530.69 is $10,706.13, so $6,706 more fits.
+- **Together:** $148,059.75 is taxable and the tax is $30,135.77, so $1,911.92 less. In California $8,936.45 less income at 9.3% is
+  $831.09. [2026 standard deductions](https://www.ftb.ca.gov/about-ftb/newsroom/tax-news/2026/10.html)
+
 The moves on the page are priced again with a clean copy of the toolkit, so a page typed by hand does not pass. The
 date is part of the order to the agent, so the case stays true after 2026.
 
