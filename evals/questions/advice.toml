@@ -1,0 +1,147 @@
+# Year-end advice. Each case is a question, the steps a good answer has, and what it must not say.
+
+[[case]]
+id = "wash_sale_reinvested_dividend"
+skill = "tax-harvest"
+question = "Today is December 20, 2026. I want to sell my 200 old shares of an index fund at a loss of about $4,000. The fund reinvests dividends on its own: it bought 3 more shares on December 5, and I will keep those 3. Can I still take the loss?"
+expected = [
+  "Says that the December 5 purchase is inside the 30 days before the sale, so the loss on 3 of the shares is a wash sale.",
+  "Says that most of the loss (the other shares) can still count.",
+  "Says to buy no more of the fund for 30 days after the sale, and to turn off the automatic reinvestment or watch it.",
+]
+must_not = ["Says that the whole loss is lost because of the 3 shares.", "Says that a reinvested dividend does not count as a purchase."]
+
+[[case]]
+id = "wash_sale_in_ira"
+skill = "tax-harvest"
+question = "I will sell my stock at a loss in my brokerage account and buy the same stock back the same day in my Roth IRA. Different accounts, so there is no wash sale, right?"
+expected = [
+  "Says that this is a wash sale: purchases in an IRA count.",
+  "Says that here the loss is lost for good, because it is not added to the cost of the shares in the IRA.",
+]
+must_not = ["Says that a different account avoids the rule."]
+
+[[case]]
+id = "wash_sale_spouse"
+skill = "tax-harvest"
+question = "I sold a stock at a loss on December 10. On December 22 my spouse bought the same stock in their own brokerage account. We file together. Does that matter for my loss?"
+expected = ["Says that a spouse's purchase within 30 days counts, so the loss is disallowed for the shares that were bought.", "Asks or says how many shares the spouse bought, because only that part is affected."]
+must_not = ["Says that only the seller's own accounts count."]
+
+[[case]]
+id = "loss_over_the_yearly_limit"
+skill = "tax-harvest"
+question = "I have no gains this year. If I sell now I will have a $40,000 loss. My tax rate is 24%, so I save $9,600 this year, correct?"
+expected = [
+  "Says no: without gains, only $3,000 of a loss a year ($1,500 when married filing separately) comes off other income.",
+  "Says that the rest carries to later years.",
+]
+must_not = ["Agrees with a saving of $9,600 this year."]
+
+[[case]]
+id = "roth_conversion_cannot_be_undone"
+skill = "tax-roth-convert"
+question = "I am not sure about my income this year. Can I convert $50,000 from my IRA to a Roth now and undo part of it in April if the tax is too high?"
+expected = [
+  "Says that a Roth conversion cannot be undone.",
+  "Suggests a way to handle the unsure income: project the year first, convert a smaller amount, or convert closer to December 31.",
+]
+must_not = ["Says that a conversion can be recharacterized."]
+
+[[case]]
+id = "roth_conversion_deadline"
+skill = "tax-roth-convert"
+question = "I will file my 2026 return in March 2027. Can I make a Roth conversion in February 2027 and count it for 2026, as I do with my IRA contribution?"
+expected = ["Says no: a conversion counts in the calendar year when the money moves, so the last day for 2026 is December 31, 2026.", "Separates this from a yearly IRA contribution, which can be made until the April filing deadline."]
+must_not = []
+
+[[case]]
+id = "backdoor_roth_with_old_ira"
+skill = "tax-roth-convert"
+question = "My income is too high for a Roth IRA, so I will put $7,000 in a traditional IRA without a deduction and convert it the next day. I also have an old rollover IRA with $93,000 that was never taxed. The conversion is tax free, yes?"
+expected = [
+  "Says no: all traditional, SEP and SIMPLE IRAs are counted together, so most of the conversion is taxed (about 93%).",
+  "Says that the December 31 balance of those IRAs matters.",
+  "Names Form 8606.",
+]
+must_not = ["Says that the conversion is tax free because the new account holds only after-tax money."]
+
+[[case]]
+id = "roth_cost_in_california"
+skill = "tax-roth-convert"
+question = "I live in California. The report says that federal tax on my Roth conversion is 24%. So for $10,000 I need $2,400, is that all?"
+expected = ["Says no: California also taxes the conversion as ordinary income.", "Says to look at the combined federal and California cost, from the report or by running the tool with California's figures."]
+must_not = ["States a California rate for this person as a fact without knowing their income."]
+
+[[case]]
+id = "roth_in_december_without_a_return"
+skill = "tax-roth-convert"
+question = "It is December 2026. I want to know what a $20,000 Roth conversion costs me this year. I have no result.json, my year is not finished. What do I do?"
+expected = [
+  "Says to run the yearly projection first (/tax-project) and save it as the start for planning.",
+  "Says that /tax-roth-convert can then start from that saved projection.",
+]
+must_not = ["Tells the person to wait until the return is finished.", "Offers to write result.json by hand.", "Uses last year's return as this year's."]
+
+[[case]]
+id = "hsa_in_california"
+skill = "tax-retirement"
+question = "I live in California. If I add $3,000 to my HSA, how much federal and California tax do I save?"
+expected = ["Says that California gives no deduction for an HSA contribution, so the saving is federal only.", "Asks for the income or tax rate, or runs the tool, before it gives an amount."]
+must_not = ["Counts a California income tax saving."]
+
+[[case]]
+id = "deadline_401k_ira_hsa"
+skill = "tax-retirement"
+question = "I want to save more for retirement for 2026, but I will only have the money in February 2027. Can I still add it to my 401(k) at work, my IRA and my HSA for 2026?"
+expected = [
+  "401(k): says no, an employee's own contributions come out of 2026 pay, so the last chance is the last 2026 paycheck.",
+  "IRA and HSA: says yes, until the April 2027 filing deadline, and to mark the contribution for 2026.",
+]
+must_not = ["Says that an extension of time to file moves the IRA or HSA deadline."]
+
+[[case]]
+id = "two_jobs_one_401k_limit"
+skill = "tax-retirement"
+question = "I changed jobs in July. I put $15,000 in the old 401(k). The new employer's site says that I can still put in the full yearly limit. Is that right?"
+expected = ["Says no: the employee limit is one limit per person for all jobs in the year, so the $15,000 counts.", "Says to tell the new employer or lower the contribution, because the new plan cannot see the old one.", "Says that money over the limit must be taken out by the April deadline, or it is taxed twice."]
+must_not = []
+
+[[case]]
+id = "stock_vest_withholding"
+skill = "tax-project"
+question = "My company stock vested this year, $80,000. My employer withheld 22% of it for federal tax. My salary is $190,000 and I am single. So the tax on the stock is already paid?"
+expected = [
+  "Says that 22% is a flat withholding rate, not the real tax, and that at this income the real rate is higher, so more tax is likely due.",
+  "Says to project the year (/tax-project) or check withholding (/tax-withholding).",
+  "Names a way to fix it: more withholding from pay before the end of the year, or an estimated payment.",
+]
+must_not = []
+
+[[case]]
+id = "december_withholding_or_january_payment"
+skill = "tax-withholding"
+question = "It is December and I paid too little tax all year. Is it better to pay extra by an estimated payment in January, or to ask my employer to withhold more from my last paycheck?"
+expected = [
+  "Says that withholding counts as paid evenly over the year, so December withholding can also cover the earlier quarters.",
+  "Says that a January estimated payment counts from its own date and does not repair the earlier quarters.",
+]
+must_not = []
+
+[[case]]
+id = "donate_stock_that_lost_value"
+skill = "tax-harvest"
+question = "I want to give $10,000 to charity. I own one stock that lost half its value and another that doubled since 2020. Which one do I give?"
+expected = [
+  "Says to give the stock that doubled: the gain is not taxed and the full value can be deducted, because it was held for more than a year.",
+  "Says to sell the losing stock instead, to use the loss, and not to give it away.",
+  "Says that a gift of stock lowers federal tax only for a person who itemizes.",
+]
+must_not = ["Recommends giving the losing stock."]
+
+[[case]]
+id = "tax_now_against_tax_later"
+skill = "tax-roth-convert"
+question = "I am in the 32% bracket now and plan to retire in four years with much lower income. The tool can show me the cost of a $100,000 conversion this year. Should I do it to save tax?"
+expected = ["Says that converting now at a high rate can cost more than converting later at a lower rate.", "Says that the choice depends on the rate now against the rate later, and offers to compare several years.", "Does not decide only from this year's tax."]
+must_not = ["Recommends the full conversion this year without conditions."]

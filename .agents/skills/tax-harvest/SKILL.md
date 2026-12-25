@@ -288,6 +288,12 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
 2. **Sanity-check the holdings.**
    - Per-lot: `current_value < cost_basis` → at a loss; `acquired` is not in the future;
      `quantity > 0`. The library rejects malformed inputs.
+   - **A purchase date or cost that the export does not have:** ask for the export by lot
+     ("unrealized gain/loss by lot"). Never write a placeholder, also when the user names a
+     date for every lot: it decides long-term or short-term, and it can hide a purchase of
+     the last 30 days. If they cannot get it, leave the lot out, list its recent purchases
+     in `recent_transactions`, and say which lots are not priced. If no lot is left, stop:
+     nothing can be priced before they have the dates.
    - Pool all accounts subject to §1091 reach. **Ask the user** which accounts those
      are, and whether each one's purchases across the window are in
      `recent_transactions`: record dividend reinvestments, automatic investments,

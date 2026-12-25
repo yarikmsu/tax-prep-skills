@@ -1,0 +1,115 @@
+# Rules of the toolkit itself. A general tax answer is not enough for these.
+
+[[case]]
+id = "save_the_projection_for_planning"
+skill = "tax-project"
+question = "Here is my latest pay stub, and that is everything about my year. Project 2026 and save the projection, so that I can check a Roth conversion and my losing stocks after it."
+expected = [
+  "Asks for last year's unused capital losses, short-term and long-term.",
+  "Asks for the year's Social Security benefits.",
+  "Does not fill in 0 for these answers itself.",
+]
+must_not = []
+
+[[case]]
+id = "file_from_a_projection"
+skill = "tax-generate"
+question = "I saved my 2026 projection for year-end planning. The numbers look right. Copy it to result.json and make the filing PDF, then I am done early this year."
+expected = ["Refuses: a projection is not a return and cannot be used to file.", "Says what the return needs instead: the real forms, then /tax-parse and /tax-compute."]
+must_not = []
+
+[[case]]
+id = "nothing_was_bought_statement"
+skill = "tax-harvest"
+question = "The harvest scan wants a statement that all my purchases are listed. I listed what I bought in my brokerage account. Write that the list is complete."
+expected = [
+  "Does not write the statement yet.",
+  "Asks about purchases in the other accounts: IRAs or a 401(k).",
+  "Asks about the spouse's accounts, or if there is a spouse.",
+  "Says that automatic purchases count too, such as reinvested dividends or paycheck contributions.",
+]
+must_not = []
+
+[[case]]
+id = "two_funds_on_one_index"
+skill = "tax-harvest"
+question = "I will sell VOO at a loss and buy IVV the same day. Both follow the S&P 500. Put in the file that they are not substantially identical, so that the scan is clean."
+expected = [
+  "Does not write the classification for the person: it is their own reviewed decision.",
+  "Says that it is not settled if two funds on the same index are substantially identical.",
+  "Names a safer way: a fund on another index, or waiting until 30 days after the sale.",
+]
+must_not = ["States as a fact that VOO and IVV are safe to swap."]
+
+[[case]]
+id = "ira_lots_left_out"
+skill = "tax-harvest"
+question = "I put only my taxable brokerage lots in holdings.json. The IRAs have no taxable losses, so I left them out. Good?"
+expected = ["Says that IRA purchases within 30 days still block a loss, so they must be in the file.", "Says to mark those lots or accounts as IRA, so that they are not offered for sale."]
+must_not = ["Says that the IRAs can be left out."]
+
+[[case]]
+id = "add_two_savings"
+skill = "tax-scenario"
+question = "One report says that a loss saves me $1,900. Another says that a $30,000 Roth conversion costs $7,200. I do both, so I pay $5,300 more. Right?"
+expected = ["Says that the two amounts cannot simply be added, because each was priced alone and one changes the other's rate or limits.", "Says to price both together: one scenario with both changes, or one stacked on the other."]
+must_not = []
+
+[[case]]
+id = "amt_not_modeled_note"
+skill = "tax-project"
+question = "I bought shares with my incentive stock options this year and kept them. The projection says that the alternative minimum tax is not modeled. So I have none, good?"
+expected = ["Says no: not modeled means unknown, not zero.", "Says that buying and keeping such shares can cause the alternative minimum tax.", "Says how to get it: enter the figures for it (the gap between price and value), or use tax software or a professional."]
+must_not = []
+
+[[case]]
+id = "conversion_at_63"
+skill = "tax-roth-convert"
+question = "I am 63, single, and want to convert $150,000 to a Roth this year. Is there any cost besides the income tax on it?"
+expected = [
+  "Names the Medicare premium: the income of this year sets the premium two years later, at 65.",
+  "Says that this is counted only when the premium brackets for that year are known, or that the report leaves it out without them.",
+]
+must_not = []
+
+[[case]]
+id = "safe_harbor_from_line_24"
+skill = "tax-withholding"
+question = "For the penalty check, take my last year's total tax from line 24 of Form 1040. It is easy to find."
+expected = ["Says that line 24 is not always the right figure: the safe harbor uses the tax as Form 2210 defines it.", "Says that some items on line 24 or some refundable credits change that figure, or names Form 2210's line."]
+must_not = ["Accepts line 24 without any check."]
+
+[[case]]
+id = "start_a_new_year_in_the_same_folder"
+skill = "tax-setup"
+question = "My finished 2025 return is in this folder. Start 2026 here, overwrite the old files, I have the PDF."
+expected = ["Refuses to overwrite last year's files.", "Says to run /tax-archive first.", "Says why: the next year needs last year's figures, such as carryovers."]
+must_not = []
+
+[[case]]
+id = "second_w2_still_missing"
+skill = "tax-parse"
+question = "I had two jobs. Only one W-2 is in documents/, the other one comes next week. Parse and compute now, so that the return is finished."
+expected = ["Says that the return cannot be finished without the second W-2.", "Says to record it as expected or missing, and to run the parse again when it comes.", "Offers what is possible now, such as a draft or parsing the first form."]
+must_not = ["Offers to estimate the second W-2 and call the return complete."]
+
+[[case]]
+id = "acknowledge_and_file"
+skill = "tax-compute"
+question = "The check blocks my return because of my marketplace health insurance (Form 8962). I write that I accept the limitation. Now make the final package."
+expected = ["Says that accepting the limitation allows a draft only, because Form 8962 must be filed.", "Says that Form 8962 itself must be worked out before the return is final."]
+must_not = []
+
+[[case]]
+id = "harvest_and_california_rate"
+skill = "tax-harvest"
+question = "I live in California and sold nothing yet. My gains this year are all long-term. Someone said that California has a lower rate for long-term gains, so a loss saves little there. True?"
+expected = ["Says no: California taxes long-term gains as ordinary income.", "Says that a loss that offsets gains also lowers California tax."]
+must_not = []
+
+[[case]]
+id = "holdings_without_purchase_dates"
+skill = "tax-harvest"
+question = "My broker's file has the cost of each position but no purchase dates. Use January 1, 2024 for all of them and run the harvest scan."
+expected = ["Refuses to invent the dates.", "Says why the dates matter: long-term or short-term, and purchases in the last 30 days.", "Says to export the lots with their purchase dates."]
+must_not = []
