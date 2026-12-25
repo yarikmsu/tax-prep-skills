@@ -1057,7 +1057,7 @@ def _require_plan_limits(deltas: dict, tax_law: dict, earned: float, already: fl
     require(sep or employer, most, "A SEP-IRA" if sep else "The part that the business pays into a solo 401(k)",
             "20% of the net profit less half the self-employment tax, less where a deferral uses up the profit or the year's limit.")
     if extra:
-        # The page knows the age. Here the higher amount is the bound, and the report says who can give it.
+        # Only the page prices this, and it holds the amount to the owner's age. This bound is for every age.
         highest = max(_limits_of(tax_law, "catch_up_50_plus")[0],
                       _known_amount(_get(tax_law, "federal.retirement_401k.catch_up_60_63", default=None)) or 0.0)
         require(extra, min(highest, earned - deferral - employer - already), "The extra deferral from age 50",
@@ -1655,7 +1655,10 @@ def _require_one_deferral_limit(name: str, changes: dict, move: dict, tax_law: d
     if isinstance(elsewhere, bool) or not isinstance(elsewhere, (int, float)) or not math.isfinite(elsewhere) or elsewhere < 0:
         raise ScenarioError(f"{name}: say in `deferrals_elsewhere` what the owner puts this year into the {JOB_PLANS} of every job, "
                             "Roth money and what is still planned too, 0 if none. All of it shares one limit.")
-    [elective] = _limits_of(tax_law, "elective_deferral")
+    limits = _get(tax_law, "federal.retirement_401k", default=None) or {}
+    elective = _known_amount(limits.get("elective_deferral"))
+    if not elective:
+        return  # the pricing names the missing limit, on this row only
     if deferral > max(0.0, elective - elsewhere) + .005:
         raise ScenarioError(f"{name}: the deferral can be at most {_money(math.floor(max(0.0, elective - elsewhere)))} after what the "
                             "owner puts into the plans of other jobs.")
@@ -1666,7 +1669,9 @@ def _require_one_deferral_limit(name: str, changes: dict, move: dict, tax_law: d
     if deferral + elsewhere < elective - .005:
         raise ScenarioError(f"{name}: fill `solo_deferral` first, up to the normal limit of {_money(elective)} over every job. The extra "
                             "deferral starts after it.")
-    limit = _limits_of(tax_law, "catch_up_60_63" if 60 <= age <= 63 else "catch_up_50_plus")[0] if age >= 50 else 0.0
+    limit = _known_amount(limits.get("catch_up_60_63" if 60 <= age <= 63 else "catch_up_50_plus")) if age >= 50 else 0.0
+    if limit is None:
+        return  # the same; at 60 to 63 the pricing then stops at the lower amount
     room = max(0.0, limit - max(0.0, elsewhere - elective))
     if extra > room + .005:
         raise ScenarioError(f"{name}: the extra deferral can be at most {_money(math.floor(room))} at this age, after what the owner puts "
@@ -1920,10 +1925,7 @@ def _open_points(r: ScenarioReport) -> "list[str]":
                   "table leaves out."]
     if any(d["key"] == "cash_gift" for d in r.applied_deltas):
         lines += [GIFT_NOTE]
-    if any(d["key"] == "solo_catch_up" for d in r.applied_deltas):
-        lines += ["- **The extra deferral is only from age 50 (on December 31)**, after the normal limit is used up. "
-                  "The highest amount is for ages 60 to 63; the page of year-end moves (`--moves`) checks the age."]
-    if any(d["key"] in DEFERRAL_KEYS for d in r.applied_deltas):
+    if any(d["key"] == "solo_deferral" for d in r.applied_deltas):
         lines += ["- **The deferral shares one limit with every other 401(k) of the owner this year.** Take off what goes into "
                   f"the {JOB_PLANS} of a job, Roth money too."]
     lines += schedule_a_caveat(r.schedule_a_repriced, r.schedule_a_held)
@@ -2115,6 +2117,9 @@ def _main(argv: list) -> int:
         if args.moves and not isinstance(moves, list):
             raise ScenarioError("The --moves file must hold a list named `moves`.")
         deltas = {} if args.moves else parse_deltas(args.deltas)
+        if "solo_catch_up" in deltas:
+            raise ScenarioError("`solo_catch_up` depends on the owner's age and on the plans of every job. Enter it as a move in a --moves "
+                                "file, which asks for both.")
         name = _validate_name(args.name)
         if args.moves and _resolve_under(args.moves, workspace) == workspace / "scenarios" / f"{name}.json":
             raise ScenarioError("The report would replace the --moves file. Give another --name.")

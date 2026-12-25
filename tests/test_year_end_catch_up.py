@@ -3,7 +3,8 @@ import pytest
 
 from agents.lib import scenario
 from tests.test_projected_california import _law
-from tests.test_year_end_business import _page, _price, _start
+from tests.test_year_end_business import COST, _page, _price, _start
+from tests.test_year_end_report import _command, workspace  # noqa: F401
 from tests.test_year_end_solo_401k import SOLO
 
 LAW = _law()
@@ -101,7 +102,18 @@ def test_the_limit_must_be_fetched():
         _price({"solo_catch_up": -1000}, _start(100000, law=law), law=law)
 
 
-def test_a_single_run_says_who_can_give_the_extra():
-    text = scenario.render_markdown(_priced({"solo_catch_up": -8000}))
-    assert "from age 50" in text and "60 to 63" in text and "every other 401(k)" in text
-    assert "60 to 63" not in scenario.render_markdown(_priced({"solo_deferral": -8000}))
+def test_a_single_run_refuses_the_extra(workspace, capsys):  # noqa: F811
+    """Only the page asks for the age and for the deferrals at every job, and both decide how much counts."""
+    assert _command(workspace, "solo_catch_up=-1000", "--no-save") == 1
+    assert "--moves" in capsys.readouterr().err
+    assert _command(workspace, "wages=-1000", "--no-save") == 0
+
+
+@pytest.mark.parametrize("key, age", [("elective_deferral", 50), ("catch_up_50_plus", 50), ("catch_up_60_63", 60)])
+def test_a_limit_that_is_not_fetched_stops_its_own_row_only(key, age):
+    law = _law()
+    law["federal"]["retirement_401k"] = {**LAW["federal"]["retirement_401k"], key: None}
+    move = {**CATCH, "owner_age": age, "changes": {"solo_deferral": -24500, "solo_catch_up": -11250}}
+    page = _page(COST, move, start=_start(100000, law=law), law=law)
+    assert page["moves"][0]["federal"] < 0 and page["moves"][1]["federal"] is None
+    assert (key if age == 50 else "at most $8,000 ") in page["moves"][1]["problem"]

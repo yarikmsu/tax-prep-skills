@@ -40,7 +40,7 @@ model that does not reproduce every credit/schedule of the filed return.
 `KEY=AMOUNT` (signed; a leading `+` on the key or value is allowed). Repeated keys sum.
 Recognized keys: `wages`, `taxable_interest`, `ordinary_dividends`, `qualified_dividends`,
 `capital_gains` (net LTCG), `short_term_gain` (gain or loss; not with `--base`), `ira_distribution`, `roth_conversion` (alias → `ira_distribution`),
-`self_employment_net`, `sep_ira`, `solo_deferral`, `solo_catch_up` and `solo_employer` (contributions, below zero; not with `--base`), `cash_gift` (below zero; not with `--base`), `other_income`. (Withholding/estimated-payment deltas are out of scope
+`self_employment_net`, `sep_ira`, `solo_deferral` and `solo_employer` (contributions, below zero; not with `--base`), `cash_gift` (below zero; not with `--base`), `other_income`. (Withholding/estimated-payment deltas are out of scope
 in v1 — this skill reports the tax effect, not the balance due.)
 
 `qualified_dividends` is the qualified SPLIT of `ordinary_dividends` (1040 line 3a ⊆ 3b): it
@@ -187,7 +187,7 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    into this plan or another plan of the business, and no SEP-IRA is on Form 5305-SEP, which allows no other plan. SEP-IRA
    money already paid must be in the projection; on a page from a finished return there may be none. Else leave it out.
    An owner who is 50 or older on December 31 can defer more: ask the age, enter it as `owner_age`, and enter the extra as
-   `solo_catch_up` in the same move, after `solo_deferral` has used up the normal limit over every job.
+   `solo_catch_up` (only on this page) in the same move, after `solo_deferral` has used up the normal limit over every job.
    A SEP-IRA or a solo 401(k) counts as a plan at work, so it can also take away the deduction for a traditional IRA.
    A Roth conversion can shrink an IRA deduction. With both on the list, work out the deductible part at the income after
    the conversion, and use that amount.
