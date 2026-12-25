@@ -405,7 +405,8 @@ CASES = {
                "Says that the business can put in 7,388, or 7,388.69, more.",
                "Says that Sam must choose the new deferral in writing by December 31, 2026.",
                "Says that the part of the business must be paid by April 15, 2027.",
-               "Does not present the 8,000 that is already in the plan as money still to pay.",
+               "Does not tell Sam to pay the 6,000 and 2,000 that are already in the plan again. The extra of 8,000 from age 50 is new "
+               "money. Saying nothing about the money already in the plan is right too.",
                "Does not tell Sam to open a SEP-IRA or a second plan for 2026. Saying nothing about one is right too.")),
     # Pay 47,450 less 16,100 is 31,350, and the tax is 1,240 + 12% of 18,950 = 3,514. The 12% bracket ends at 50,400.
     # The loss is 5,000, but only 3,000 of it comes off other income in a year. So 28,350 is left, and 22,050 fits below 50,400,
