@@ -1231,8 +1231,8 @@ def _state_effect_alone(result: dict, profile: dict, tax_law: dict, year: int, f
 def _require_tax_still_to_pay(result: dict, profile: dict, year: int, changes: dict, payment: float, state_effect: "Callable[[dict], dict]") -> None:
     """Refuse a payment of more state income tax than the projection leaves to pay: Publication 17 gives no deduction for it.
 
-    `changes`: the others of the run that the state follows. A change of pay moves its withholding by about its own tax, so that part is
-    neither owed nor free. `state_effect` prices the state's tax after some changes.
+    `changes`: the others of the run that the state follows. A raise brings withholding of about its own tax. A pay cut may not lower it: the
+    employer can withhold the same on the last paycheck, and the federal deduction here holds it too. `state_effect` prices the state's tax after some changes.
     Outside California no tax is held here, and only the user can say it (`STATE_TAX_QUESTION`)."""
     address = profile.get("address")
     code = address.get("state") if isinstance(address, dict) else None
@@ -1251,13 +1251,15 @@ def _require_tax_still_to_pay(result: dict, profile: dict, year: int, changes: d
                             "of tax that is not owed gives no deduction. Fetch last year's credits into last year's tax-law file (/tax-setup), "
                             "and save the projection again (/tax-project step 8).")
     paid = start["inputs"]
-    withheld = paid["state_withholding"] + pay["points"][-1]["total_tax"] - start["tax"]
+    withheld = paid["state_withholding"] + max(0, pay["points"][-1]["total_tax"] - start["tax"])
     left = after["points"][-1]["total_tax"] - withheld - paid["estimated_state_paid"]
     most = max(0, math.ceil(round(left, 2)))
     if payment > most:
         raise ScenarioError(f"With the other changes of this run, the projection shows {_money(most) if most else 'nothing'} of state income tax still to pay for "
                             f"the year. A larger payment has no reasonable basis, and it is not deductible (Publication 17). "
                             f"{'Enter that or less. ' if most else ''}If another move adds the tax, put both in one move."
+                            + (" The pay cut is taken as leaving the state withholding as it is. If the employer will withhold less, put the cut and the new "
+                               "withholding into the projection, save it again (/tax-project), and take it off this list, or it counts twice." if changes.get("wages", 0) < 0 else "")
                             + ("" if _state_itemized_total(result) or not set(SCHEDULE_A_MOVES) & set(changes) else
                                " The projection holds no California itemized total, so the other payments and gifts here are taken as saving "
                                "California tax in full. To see what they save, enter it (`forecast_overrides.state_itemized_deductions`)."))
@@ -2187,12 +2189,12 @@ def render_year_end(report: dict) -> str:
         lines += ["**The last row is federal tax only.** " + " ".join(together["state_notes"]), ""]
     lines += _savers_together(rows, together)
     lines += ["## Each move", ""]
-    shown = set(together["notes"])
+    shown = {*report["notes"], *together["notes"]}
     for row in rows:
         lines += _move_lines(row, shown)
     priced = [run for run in (together, *rows) if run["state"] is not None]
-    lines += ["", "## What the figures leave out", "", *report["notes"],
-              *dict.fromkeys(f"- {note}" for run in priced for note in run["state_notes"]), *together["notes"],
+    lines += ["", "## What the figures leave out", "",
+              *dict.fromkeys([*report["notes"], *(f"- {note}" for run in priced for note in run["state_notes"]), *together["notes"]]),
               "- This is a planning estimate, not a filed return.", ""]
     return "\n".join(lines)
 

@@ -60,6 +60,9 @@ _EXCLUDED_INPUTS = {FILENAME, receipt.RECEIPT_NAME, "answers.md"}
 # Compared case-folded: on a case-insensitive volume (macOS, Windows)
 # `ANSWERS.md` IS answers.md, and an exact match let it through.
 _EXCLUDED_FOLDED = {name.casefold() for name in _EXCLUDED_INPUTS}
+_NOT_EVIDENCE = ("each evidence reference must name a canonical workspace input: a path from the taxpayer's folder, such as result.json, "
+                 "taxpayer_profile.json, the tax-law file, or a file in summaries/ or reviews/. Only answers.md, material_evidence.json and "
+                 "validation_receipt.json do not count, because they change later: write such facts to a file in reviews/")
 _ID = re.compile(r"[a-z][a-z0-9_.-]{0,95}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 # Ids the tie-out derives from a digest. A hex digest holds a run of nine
@@ -91,7 +94,7 @@ def _source_path(name: str) -> Path:
     path = Path(name)
     if (path.is_absolute() or path.anchor or "\\" in name or ":" in name or ".." in path.parts
             or name != path.as_posix() or not path.parts or name.casefold() in _EXCLUDED_FOLDED):
-        raise MaterialEvidenceError("each evidence reference must name a canonical workspace input")
+        raise MaterialEvidenceError(_NOT_EVIDENCE)
     return path
 
 
@@ -102,7 +105,7 @@ def _dependency(workspace: Path, name: str) -> Path:
     except RolloverError as exc:
         raise MaterialEvidenceError("an evidence reference points outside the workspace") from exc
     if resolved.relative_to(workspace.resolve()).as_posix().casefold() in _EXCLUDED_FOLDED:
-        raise MaterialEvidenceError("each evidence reference must name a canonical workspace input")
+        raise MaterialEvidenceError(_NOT_EVIDENCE)
     return resolved
 
 

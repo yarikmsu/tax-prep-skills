@@ -1656,6 +1656,24 @@ def test_a_trust_k1_qualifies_and_every_payee_statement_needs_its_digest():
     assert any("source-bound qualified payee statement" in issue for issue in issues), issues
 
 
+def test_a_zero_foreign_tax_needs_no_section():
+    """A 1099-DIV prints a zero in box 7. A live run dropped the section as not applicable, and the gate stopped."""
+    result = _ftc_return(paid=0, claimed=0)
+    del result["form_1116_ftc"]
+    assert not _evaluate_ftc(result, 0).failed
+    assert any("'form_1116_ftc' section" in issue for issue in _ftc_issues(result, 1))
+    for claim in ({"schedule_3_line_1_foreign_tax_credit": 100}, {"line_20_schedule3_line8": 450}):
+        claimed = result | {"form_1040": result["form_1040"] | claim}
+        assert _evaluate_ftc(claimed, 0).failed, claim
+    carried = {"filing_status": "Single", "prior_year": {"imported_ftc_baskets": [{"category": "passive"}]}}
+    assert any("'form_1116_ftc' section" in issue for issue in _ftc_issues(result, 0, profile=carried))
+    # An education credit is on line 20 too. The message says how to go on, and that way works.
+    result["form_1040"]["line_20_schedule3_line8"] = 1500
+    assert any('"method": "not_claimed"' in issue for issue in _ftc_issues(result, 0))
+    assert not any("not_claimed" in issue for issue in _ftc_issues(result, 1) if "section in" in issue)
+    assert not _evaluate_ftc(result | {"form_1116_ftc": {"method": "not_claimed"}}, 0).failed
+
+
 def test_foreign_tax_paid_needs_an_explicit_treatment():
     # Form 1040 line 20 has no decomposition here, so a credit typed into it
     # with Schedule 3 line 1 left at zero is visible only as a missing method.

@@ -4247,10 +4247,16 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
                 # No advance credit was paid: Form 8962 is required only if the
                 # credit is claimed, which the capability gate holds.
                 pass
+            elif cat == "foreign_tax_paid" and sums[cat] == 0 and not (
+                    (result.get("form_1040") or {}).get("line_20_schedule3_line8") or ((profile or {}).get("prior_year") or {}).get("imported_ftc_baskets")):
+                # A printed zero. A credit on line 20 or one carried from last year still needs the section.
+                pass
             else:
                 missing_targets.append(
                     f"{cat} (ledger total {round(sums[cat], 2):,.2f}) — no "
-                    f"'{section_name}' section in result.json")
+                    f"'{section_name}' section in result.json"
+                    + ('. If line 20 holds no foreign tax credit and none is carried from last year, record the section with "method": "not_claimed"'
+                       if cat == "foreign_tax_paid" and sums[cat] == 0 else ""))
             continue
         delta = round(sums[cat] - result_total, 2)
         # at-least categories: only ledger > result (the under-report
