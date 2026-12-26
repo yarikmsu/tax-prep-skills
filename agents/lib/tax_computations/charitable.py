@@ -262,7 +262,8 @@ def substantiation_issues(result: dict, law: dict, sources: set[str]) -> list[st
             # Below the minimum, the donee's letter is as good a record as any.
             refs, document = ("source_ref", "acknowledgment_ref"), "supporting record"
         if not any(_bound(row.get(ref), sources) for ref in refs):
-            issues.append(f"Bind the {document} for charitable gift #{number}.")
+            issues.append(f"Bind the {document} for charitable gift #{number}: write its path in `{'` or `'.join(refs)}`, and give "
+                          "`material_evidence` the same path as one more `--input`.")
         if kind == "noncash":
             group = row.get("similar_group")
             if not isinstance(group, str) or not group.strip():

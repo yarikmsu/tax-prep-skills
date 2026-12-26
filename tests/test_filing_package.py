@@ -2522,7 +2522,8 @@ def test_a_small_gift_may_rest_on_its_acknowledgment():
     letter = "reviews/letter.json"
     schedule = _itemized_gifts(100, 0, [{"kind": "cash", "amount": 100, "acknowledgment_ref": letter}])
     assert not _gift_issues(schedule, [letter])
-    assert any("supporting record for charitable gift #1" in issue for issue in _gift_issues(schedule))
+    [issue] = [issue for issue in _gift_issues(schedule) if "supporting record for charitable gift #1" in issue]
+    assert "`source_ref`" in issue and "--input" in issue
 
 
 @pytest.mark.parametrize("federal, state, reminded", [

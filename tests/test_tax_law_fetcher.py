@@ -121,7 +121,7 @@ def test_null_sdi_limit_flagged_before_2024(tmp_path):
     _write_cache(tmp_path, 2023, sdi_wage_limit=None)
     result = check_freshness(2023, str(tmp_path))
     assert any("sdi_wage_limit" in f for f in result["null_fields"])
-    assert result["status"] == "INCOMPLETE"
+    assert result["status"] == "INCOMPLETE" and "tax_law_fetcher.py needed 2023" in result["recommendation"]
 
 
 def test_populated_sdi_limit_never_flagged(tmp_path):

@@ -388,7 +388,7 @@ def compute_ca_5805(*, tax_year: int, filing_status: str, state_law: dict,
                     current_tax, current_agi, withholding, prior_tax, prior_agi,
                     prior_withholding, prior_full_year, payments: list, opening_credit,
                     withholding_method: str, actual_withholding: list,
-                    regular_method_confirmed: bool, early_return: dict | None = None,
+                    regular_method_confirmed: bool, early_return: "dict | bool | None" = None,
                     prior_return_filed=None) -> dict:
     """FTB5805 regular method, from reviewed tax bases and fetched CA law.
 
@@ -444,6 +444,8 @@ def compute_ca_5805(*, tax_year: int, filing_status: str, state_law: dict,
             raise ValueError("actual-date withholding must reconcile to Form540 lines71+73")
     else:
         raise ValueError("confirm deemed or actual-date CA withholding")
+    if early_return is False:  # the natural way to write "no"
+        early_return = None
     early = early_return is not None
     if early:
         if not isinstance(early_return, dict) or set(early_return) != {"filed_date", "fully_paid_date", "verified"} or early_return["verified"] is not True:
