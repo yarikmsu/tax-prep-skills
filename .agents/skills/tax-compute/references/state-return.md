@@ -206,7 +206,11 @@ Read taxpayer's state from `taxpayer_profile.json`. Compute state return:
     `filing_status`, and `exemption` / `phaseout_start` from **`state.amt`**
     keyed by status (map MFS→`mfs`, QSS→`mfj`) — unfetched HARD-ERRORS (never a
     guessed exemption). Pass `iso_bargain_element` (same CA-conforming spread as
-    federal — CA conforms to the ISO adjustment) and any other CA Schedule P
+    federal — CA conforms to the ISO adjustment; the Form 540 build stops when
+    `california_540.schedule_p.iso_bargain_element` differs from the federal
+    figure or the Form 3921 records, unless a reviewed California qualified
+    stock option explains it: `schedule_p.iso_difference_reviewed: true`, with
+    the reason in `answers.md`) and any other CA Schedule P
     preference/adjustment items via `ca_preference_adjustments`. Pass `tmt_rate=state.amt.tmt_rate` and
     `phaseout_rate=state.amt.phaseout_rate`, fetched for the covered year. **`ca_amt` is ADDED to
     the CA tax** (write the `schedule_p` block: ca_amti / ca_exemption_allowed /

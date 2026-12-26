@@ -671,7 +671,8 @@ sh agents/lib/run.sh agents/lib/tax_law_fetcher.py set-many <figures.json> --yea
 The file is a list, with the source of every figure beside it:
 `[{"path": "federal.salt_cap.amount", "value": 40000, "source": "https://www.irs.gov/…"}, …]`.
 A figure for another period also has `"applies_to"`. Each one goes through the checks below. A
-refused row is named and the others are written; correct it and run the list again.
+refused row is named and the others are written; correct it and send **only the refused rows** again.
+Write the empty state template first, with `set` as shown below, never in a list.
 
 For example `set federal.filing_statuses.mfj.standard_deduction 32200 --source
 'https://www.irs.gov/pub/irs-drop/rp-25-32.pdf' --year {year}`, or a whole list:

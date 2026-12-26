@@ -854,8 +854,9 @@ federal credit is computed by the engine.
     computation (Form 6251 — the bargain element is the most common AMT
     trigger and can add tens of thousands of tax) and the Form 8801 credit
     carryforward. California has its own AMT (Schedule P):
-    `/tax-compute` works it out from California's own spread, so tell a CA
-    exerciser to compare that part with their software. If Form 3921
+    `/tax-compute` works it out from the same spread. Tell a CA exerciser to
+    compare that part with their software. An option that is a **California
+    qualified stock option** can have another spread for California: ask. If Form 3921
     is among the documents, /tax-parse extracts the spread per exercise —
     only ask for the figure (FMV − strike per share × shares held) when no
     3921 will be provided.

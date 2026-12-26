@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from agents.lib import return_builder, rollover
+from agents.lib import return_builder, rollover, tie_out
 from agents.lib.tax_computations.federal.amt import compute_form_6251
 from agents.lib.tax_computations.federal.ira_basis import opening_basis
-from agents.lib.tax_law_fetcher import load_tax_law
+from agents.lib.tax_law_fetcher import create_state_template, load_tax_law
 from evals import ca_filing_2025
 from tests.test_ca_5805_builder import priced
 
@@ -151,3 +151,54 @@ def test_the_federal_amt_note_sends_a_californian_to_the_state_worksheet():
     notes = " ".join(compute_form_6251(100000, "Single", 2025, 17000, exemption=88100, phaseout_start=626350,
                                        rate_28_breakpoint=239100, standard_deduction_taken=15750)["notes"])
     assert "Schedule P" in notes and "NOT computed" not in notes
+
+
+ZERO, FIFTEEN = "federal.capital_gains_rates.zero_pct_limit.single", "federal.capital_gains_rates.fifteen_pct_limit.single"
+
+
+def test_two_readings_of_one_figure_are_both_refused(cache):
+    done = _set_many(cache, [{"path": ZERO, "value": 48350, "source": IRS}, {"path": FIFTEEN, "value": 533400, "source": IRS},
+                             {"path": ZERO, "value": 47025, "source": IRS}])
+    assert done.returncode == 1 and "1 of 3 figures written" in done.stdout
+    assert "row 1" in done.stderr and "row 3" in done.stderr and "more than once" in done.stderr
+    limits = load_tax_law(2025, str(cache))["federal"]["capital_gains_rates"]
+    assert limits["zero_pct_limit"]["single"] is None and limits["fifteen_pct_limit"]["single"] == 533400
+
+
+def test_a_list_cannot_blank_the_state_figures(cache):
+    template = create_state_template("CA", 2025)
+    ftb = "https://www.ftb.ca.gov/forms/2025/2025-540-booklet.html"
+    assert _fetcher("set", "state", json.dumps(template), "--source", ftb, "--year", 2025, "--workspace", cache).returncode == 0
+    assert _set_many(cache, [{"path": "state.standard_deduction.single", "value": 5706, "source": ftb}]).returncode == 0
+    done = _set_many(cache, [{"path": "state", "value": template, "source": ftb}])
+    assert done.returncode == 1 and "`set`" in done.stderr
+    assert load_tax_law(2025, str(cache))["state"]["standard_deduction"]["single"] == 5706
+
+
+def test_a_whole_block_cannot_replace_a_figure_written_above_it(cache):
+    block = {"single": 48350, "mfj": 96700, "mfs": 48350, "hoh": 64750}
+    done = _set_many(cache, [{"path": ZERO, "value": 48000, "source": IRS},
+                             {"path": "federal.capital_gains_rates.zero_pct_limit", "value": block, "source": IRS}])
+    assert done.returncode == 1 and "row 2" in done.stderr and "replace" in done.stderr
+
+
+@pytest.mark.parametrize("california, federal, records, reviewed, stops", [
+    (0, 200000, 200000, None, True),       # the template's zero: no California AMT, and no word about it
+    (0, 200000, 0, None, True),            # the spread was given in words, with no Form 3921
+    (0, 0, 200000, None, True),
+    (200000, 0, 0, None, True),
+    (200000, 200000, 200000, None, False),
+    (150000, 200000, 200000, True, False),  # a California qualified option, reviewed
+    (150000, 200000, 200000, "yes", True),
+    (0, 0, 0, None, False),
+])
+def test_the_california_build_needs_the_option_spread_of_the_federal_one(california, federal, records, reviewed, stops):
+    profile, result, cache = priced()
+    result["form_6251"] = {"iso_bargain_element": federal}
+    result["california_540"]["schedule_p"] = {"iso_bargain_element": california, "iso_difference_reviewed": reviewed}
+    ledger = [tie_out.LedgerRecord("d1", "3921.pdf", "3921", "Acme", "primary", (("iso_bargain", records),), None)] if records else []
+    if stops:
+        with pytest.raises(return_builder.Blocked, match="ISO spread"):
+            return_builder.build_california(result, cache, ledger, profile)
+    else:
+        assert return_builder.build_california(result, cache, ledger, profile)["schedule_p"]["iso_bargain_element"] == california

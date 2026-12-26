@@ -2831,6 +2831,25 @@ def _build_ca_540nr(result: dict, tax_law: dict, ledger, profile: dict) -> dict:
     return built
 
 
+def _ca_iso_spread(result: dict, sums: dict) -> float:
+    """Schedule P's stock-option spread, held to the federal one and Form 3921.
+
+    California conforms, so a difference is either a California qualified
+    option, which a person reviewed, or a zero that nobody filled in.
+    """
+    paper = result["california_540"].get("schedule_p") or {}
+    spread = _num(paper.get("iso_bargain_element"), "CA ISO spread")
+    federal = _num((result.get("form_6251") or {}).get("iso_bargain_element", 0), "Form 6251 ISO spread")
+    recorded = sums.get("iso_bargain", 0)
+    same = ca_values_agree(spread, federal) and (not recorded or ca_values_agree(spread, recorded))
+    if not same and paper.get("iso_difference_reviewed") is not True:
+        raise ValueError(
+            "the CA ISO spread in california_540.schedule_p.iso_bargain_element differs from form_6251.iso_bargain_element "
+            "or the Form 3921 records. California taxes the same spread: write it there. For a California qualified "
+            "stock option, review the difference and set schedule_p.iso_difference_reviewed to true")
+    return spread
+
+
 def build_california(result: dict, tax_law: dict, ledger, profile: dict) -> dict:
     """The CA half of the receipted check, independently of federal scope."""
     from agents.lib.capabilities import _profile_state
@@ -2914,7 +2933,7 @@ def build_california(result: dict, tax_law: dict, ledger, profile: dict) -> dict
             **{f"{name}_count": count for name, count in counts.items()},
             ca_preference_adjustments=_num(ca.get("ca_preference_adjustments"), "CA Schedule P adjustments"),
             lump_sum_tax=_num(ca.get("ca_lump_sum_tax"), "CA Schedule G-1 tax in line 34"),
-            iso_bargain_element=_num((ca.get("schedule_p") or {}).get("iso_bargain_element"), "CA ISO spread"),
+            iso_bargain_element=_ca_iso_spread(result, sums),
             components=components, credits=credit_inputs)
         built["ca_lump_sum_tax"] = ca.get("ca_lump_sum_tax")
         paper, penalty_note = derive_ca_5805(built, profile, state, _tax_year(result, profile), fs)

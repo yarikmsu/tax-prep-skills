@@ -620,6 +620,7 @@
       "ca_tmt": 0,
       "ca_amt": 0,
       "iso_bargain_element": 0,
+      "iso_difference_reviewed": null,
       "ftb3510_credit_available": null,
       "ftb3510_credit_allowable": null,
       "ftb3510_worksheet_confirmed": false,
