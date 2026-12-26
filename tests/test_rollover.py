@@ -1537,3 +1537,25 @@ def test_two_forms_from_one_bank_told_apart_by_series_stay_two_entries(tmp_path)
     received = load_ledger({"records": [_interest_record(3, person="primary")]})
     assert missing_expected_forms(received, {"interest_payers": bank}) == [
         ("interest reporting", "Example Bank")]
+
+
+def test_a_return_that_was_only_checked_asks_for_its_carryovers():
+    """/tax-verify needs no computed return, so /tax-archive can hold the empty template of a year that was filed."""
+    template = json.loads((Path(__file__).resolve().parents[1] / "agents/templates/result_template.json").read_text())
+    current = CurrentState(result={}, profile={}, tax_law={})
+    for agi, asks in ((0, True), (90000, False)):
+        template["form_1040"]["line_11_agi"] = agi
+        changes = compute_diff(PriorReturn(year=2026, result=template, profile={"filing_status": "MFJ"}), current, {"carryforwards"}, {})["carryforwards"]
+        asked = [change for change in changes if "never computed here" in change.reason]
+        assert [change.action_suggested for change in asked] == ["ask"] * asks
+
+
+def test_a_question_about_carryovers_writes_nothing(tmp_path):
+    from agents.lib.rollover import Change
+    for name in ("result.json", "taxpayer_profile.json"):
+        (tmp_path / name).write_text('{"expected_sources": {"w2": ["Acme"]}}')
+    changes = {name: [Change(name, name, "taxpayer_profile.json", None, None, "ask", "Take them from the filed return.")]
+               for name in ("carryforwards", "expected_sources")}
+    report = apply_changes(changes, dict.fromkeys(changes, "apply"), WritePaths(tmp_path / "result.json", tmp_path / "taxpayer_profile.json"))
+    assert report.written == [] and len(report.warnings) == 2
+    assert json.loads((tmp_path / "taxpayer_profile.json").read_text()) == {"expected_sources": {"w2": ["Acme"]}}

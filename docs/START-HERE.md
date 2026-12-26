@@ -11,7 +11,7 @@ tested code, and tells you what it found. Use it for three jobs:
 | When | What you get |
 |---|---|
 | **October to December** | Your projected tax for the year, and moves that can lower it before December 31 |
-| **January to April** | A check of the return that your tax software made, line by line |
+| **January to April** | A check of the return that your tax software made, before you file it |
 | **Any time** | How much more to put into a 401(k), IRA or HSA, and what a Roth conversion costs |
 
 **It does not file your return.** File with tax software such as FreeTaxUSA or
@@ -26,9 +26,9 @@ It stops, and names the form, when it cannot work something out: health insuranc
 a marketplace, many rentals, a move to another state. That is on purpose. A stop means
 "use your software or a professional for this part". See [Who this fits](WHO-IT-FITS.md).
 
-The California return is ready for tax year **2025**. For 2026, the year-end plan works
-now. The check of a 2026 California return comes later: the state must publish its 2026
-forms, and then this toolkit must add them. Until it does, the setup says so and stops.
+For 2026, the year-end plan works now. The check of a 2026 California return can start when the
+state has published its 2026 figures, early in 2027. Working out a whole California return here is
+ready for tax year **2025** only.
 
 ## Before you start: your privacy
 
@@ -92,20 +92,21 @@ is too late.
 
 1. `/tax-setup 2026`, if you have not done it for that year. Write the year of the forms:
    the year in which you earned the money, not the year in which you file. It makes a private
-   `documents/` folder and tells you where. A 2026 California return has to wait here
-   until the toolkit has the 2026 forms (see above).
+   `documents/` folder and tells you where.
 2. If you have last year's return as a PDF, ask the agent to make `documents/prior_return/`
    and put it there. Then `/tax-rollover 2025`: brings in its unused losses and credits. It
    shows you each figure that it read, and uses them only after you confirm them.
-3. Put the forms in `documents/`: W-2, 1099, 1098 and broker statements. Then `/tax-parse`:
-   reads them. **Use the PDF from the payroll, bank or broker website, not a photo or a scan.**
-   The toolkit cannot read a picture. It stops there and asks you to read the amounts to it.
-4. `/tax-compute`: works out the return.
-5. Prepare the return in your tax software and save its PDF, but do not file yet. Save it
+3. Put the forms in `documents/`: W-2, 1099, 1098 and broker statements. **Use the PDF from the
+   payroll, bank or broker website, not a photo or a scan.** The toolkit cannot read a picture.
+4. Prepare the return in your tax software and save its PDF, but do not file yet. Save it
    in the folder that holds `documents/`, next to it and **not inside** it.
-6. `/tax-verify <name of that PDF>`: compares the two, line by line.
-7. `/tax-review`: a second agent works the return out again from your documents, and you see
-   only the lines that differ. Then it looks for mistakes and missed deductions.
+5. `/tax-verify <name of that PDF>`: a fresh agent works your return out from the documents and
+   names each line of the software's return that is wrong, and why. It takes about a minute.
+   It checks the federal and the California return, and says what it did not check.
+
+**If you want more,** the toolkit can also work out the whole return itself: `/tax-parse`,
+`/tax-compute`, then `/tax-review`, which looks for missed deductions too. For a California
+return this needs the state's forms of that year in the toolkit. The first two take longer and cost more.
 
 When the two do not agree, find out why before you file. Either one can be wrong.
 

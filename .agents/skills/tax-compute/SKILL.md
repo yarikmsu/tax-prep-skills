@@ -137,7 +137,7 @@ silently omits a form it cannot model:
      two options verbatim from the tool output. Do NOT compute past this point
      unless the user chooses one:
      a. Prepare this return in tax software / with a professional — the toolkit
-        stays useful as a checker (`/tax-verify`) and planner; or
+        still checks that return (`/tax-verify`) and plans the year; or
      b. The user EXPLICITLY accepts proceeding without the named form(s). Then:
         (1) record the decision in `answers.md` (date, rule id, form, one-line
         user rationale); (2) add the rule id(s) to `acknowledged_limitations`

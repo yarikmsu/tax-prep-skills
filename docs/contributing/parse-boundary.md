@@ -49,7 +49,7 @@ So the mode is a judgement per skill and per document, not a rule:
 | | |
 |---|---|
 | many small documents | ENFORCED is cheap — prefer it |
-| one large document (`tax-verify`'s 15-30 page return) | extract and dispatch in page RANGES, or take SEQUENTIAL with its banner; three times a 30-page return is a real cost for a boundary around a party that has already seen the bytes |
+| one large document (the 15-30 page return of `tax-verify` step 2) | extract and dispatch in page RANGES, or take SEQUENTIAL with its banner; three times a 30-page return is a real cost for a boundary around a party that has already seen the bytes |
 | a dispatch that fails | SEQUENTIAL, with the banner. Never a workaround |
 
 ## The fence, and why the marker changes every time

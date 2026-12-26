@@ -60,7 +60,8 @@ def test_an_unreviewed_year_still_allows_a_plan(tmp_path, capsys):
     profile = _profile() | {"tax_year": YEAR}
     (tmp_path / "taxpayer_profile.json").write_text(json.dumps(profile), encoding="utf-8")
     assert capabilities._main(["--workspace", str(tmp_path), "--coverage"]) == 2
-    assert "A plan for the year can: /tax-project" in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert "plan the year: /tax-project" in said and "/tax-verify" in said
 
 
 def test_california_says_that_it_allows_no_hsa():

@@ -131,7 +131,7 @@ tax-compute  → Compute all form values from parsed data
       ↓
 tax-generate → Generate summary PDF from result.json (--filing-package adds the
       ↓        form-ordered, line-numbered package + attachment checklist; NOT e-file)
-tax-verify   → Cross-reference against tax software return
+tax-verify   → Check a tax software return; needs only tax-setup
       ↓
 tax-review   → EA + IRS officer perspective review
       ↓
