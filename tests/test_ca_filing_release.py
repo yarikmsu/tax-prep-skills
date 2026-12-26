@@ -38,6 +38,13 @@ def _package(workspace, *args, expected=0):
     return release.run(workspace, "filing_package", "--result", "result.json", *args, expected=expected)
 
 
+def _save_ledger(workspace, ledger):
+    """Through the records, as the parse guide wants. A ledger edited by hand beside other records is refused."""
+    for record in ledger["records"]:
+        parse_records.write_record(workspace, record)
+    parse_records.write_ledger(workspace)
+
+
 def _assert_ready(workspace, forms=("form_1040", "schedule_d", "california_540")):
     verified = json.loads(release.run(workspace, "receipt", "--for-filing", "--json", subcommand="verify"))
     assert verified["valid"] and not verified["reasons"] and not verified["notes"]
@@ -188,7 +195,7 @@ def _add_box_2b(workspace):
     ledger = release.read_json(ledger_path)
     broker = next(record for record in ledger["records"] if record["doc_id"] == "broker")
     broker["key_boxes"].update(capital_gain_distributions=125, unrecaptured_section_1250_gain=125)
-    release.write_json(ledger_path, ledger)
+    _save_ledger(workspace, ledger)
     result_path = workspace / "result.json"
     result = release.read_json(result_path)
     result["form_1040"]["line_7_capital_gain"] = 4625
@@ -245,7 +252,7 @@ def test_a_depreciated_sale_blocks_release_until_worksheet_is_reviewed(workspace
     _assert_ready(workspace)
     # A re-read box 2b changes only the ledger: the worksheet priced the old one.
     broker["key_boxes"]["unrecaptured_section_1250_gain"] = 10
-    release.write_json(ledger_path, ledger)
+    _save_ledger(workspace, ledger)
     _assert_refused(workspace, f"{reason}. The result, profile or covered-year law or parse ledger needs fresh review.")
 
 
@@ -306,7 +313,7 @@ def test_a_reit_distribution_closes_the_worksheet_as_computed(workspace):
     release.validate(workspace)
     _assert_ready(workspace)
     broker["key_boxes"]["unrecaptured_section_1250_gain"] = 10
-    release.write_json(ledger_path, ledger)
+    _save_ledger(workspace, ledger)
     _assert_refused(workspace, f"{reason}. The result, profile or covered-year law or parse ledger needs fresh review.")
 
 
@@ -528,7 +535,7 @@ def test_box_5_wages_trigger_other_tax_review_for_final_export(workspace):
     assert w2["key_boxes"]["wages"] == 138000
     # 0.90 of tax, inside the rounding that `--check` allows. More stops there first (tests/test_typed_lines.py).
     w2["key_boxes"]["medicare_wages"] = 200100
-    release.write_json(ledger_path, ledger)
+    _save_ledger(workspace, ledger)
     release.validate(workspace)
     _assert_refused(workspace, "Open material item: Schedule 2 Part II other-tax worksheets")
 
@@ -558,7 +565,7 @@ def test_personal_1099k_requires_source_bound_review_when_business_is_active(wor
         "source_form": {"tax_year": release.YEAR, "series_id": "personal-payments"},
         "key_boxes": {"form_1099k_box_1a": 125, "personal_1099k": 125},
     })
-    release.write_json(ledger_path, ledger)
+    _save_ledger(workspace, ledger)
     release.record_business_overlap(workspace)
     release.run(workspace, "return_builder", "--check")
     report = release.run(workspace, "tie_out", "--json", expected=2)
@@ -773,7 +780,7 @@ def test_one_brokerage_account_does_not_clear_two_expected_accounts(workspace):
     ledger = release.read_json(ledger_path)
     broker = next(record for record in ledger["records"] if record["form_type"] == "1099-B")
     broker["source_form"]["account_last4"] = "1011"
-    release.write_json(ledger_path, ledger)
+    _save_ledger(workspace, ledger)
     release.run(workspace, "capabilities", "--json")
     release.run(workspace, "return_builder", "--check")
     report = release.run(workspace, "tie_out", "--json", expected=2)
@@ -811,7 +818,7 @@ def test_crypto_csv_mismatch_blocks_final_until_reimported(workspace):
         "skipped": "crypto exchange CSV — ingested by /tax-parse-crypto",
         "source_sha256": digest,
     })
-    release.write_json(ledger_path, ledger)
+    _save_ledger(workspace, ledger)
     normalized = workspace / "crypto_transactions.json"
     release.write_json(normalized, {"transactions": [], "csv_source_digests": ["f" * 64]})
     release.run(workspace, "return_builder", "--check")
@@ -864,7 +871,7 @@ def test_one_railroad_employers_overwithholding_cannot_support_filing(workspace)
     first["key_boxes"].update(ss_wages=0, rrta_tier1_tax_withheld=12000)
     # A Box 4 the second W-2 never recorded is refused first; record its $0.
     second["key_boxes"].setdefault("ss_tax_withheld", 0)
-    release.write_json(ledger_path, ledger)
+    _save_ledger(workspace, ledger)
 
     result_path = workspace / "result.json"
     result = release.read_json(result_path)
@@ -947,7 +954,7 @@ def test_dropped_excess_social_security_credit_blocks_release(workspace):
             record["key_boxes"].update(ss_wages=100000, ss_tax_withheld=6200)
             record["payer"] = record["doc_id"]  # Distinct synthetic employers.
             record["source_form"]["employer_ein"] = f"12-{index:07d}"
-    release.write_json(ledger_path, ledger)
+    _save_ledger(workspace, ledger)
     release.run(workspace, "return_builder", "--check")
     output = release.run(workspace, "tie_out", "--json", expected=2)
     assert "Schedule 3 line 11 disagrees" in output
@@ -964,7 +971,7 @@ def test_employer_name_variants_cannot_turn_one_employers_excess_into_a_credit(w
         record["payer"] = payer
         record["source_form"].update(employer_ein="12-0000001", series_id=f"statement-{index}")
         record["key_boxes"].update(ss_wages=100000, ss_tax_withheld=6200)
-    release.write_json(ledger_path, ledger)
+    _save_ledger(workspace, ledger)
 
     result_path = workspace / "result.json"
     result = release.read_json(result_path)
@@ -986,7 +993,7 @@ def test_related_w2_employers_with_distinct_eins_require_review_before_release(w
         record["payer"] = payer
         record["source_form"].update(employer_ein=f"12-{index:07d}", series_id=f"statement-{index}")
         record["key_boxes"].update(ss_wages=100000, ss_tax_withheld=6200)
-    release.write_json(ledger_path, ledger)
+    _save_ledger(workspace, ledger)
 
     result_path = workspace / "result.json"
     result = release.read_json(result_path)
@@ -1028,7 +1035,7 @@ def test_misread_w2_employer_name_and_ein_cannot_support_filing(workspace):
     for index, record in enumerate((first, second), 1):
         record["source_form"].update(employer_ein=f"12-{index:07d}", series_id=f"statement-{index}")
         record["key_boxes"].update(ss_wages=100000, ss_tax_withheld=6200)
-    release.write_json(ledger_path, ledger)
+    _save_ledger(workspace, ledger)
 
     result_path = workspace / "result.json"
     result = release.read_json(result_path)
@@ -1050,7 +1057,7 @@ def test_misread_w2_employer_name_and_ein_cannot_support_filing(workspace):
     # Take that employer's excess out of the return before releasing it.
     second["payer"] = first["payer"]
     second["source_form"]["employer_ein"] = first["source_form"]["employer_ein"]
-    release.write_json(ledger_path, ledger)
+    _save_ledger(workspace, ledger)
     result["form_1040"].update(schedule_3_line_11_excess_ss=0, line_31_schedule3_part2=0)
     release.write_json(result_path, result)
     release.run(workspace, "return_builder")
@@ -1113,6 +1120,28 @@ def test_ca_schedule_selection_and_breakpoints(workspace, status, schedule):
     state["bracket_schedule_by_status"][status] = "x" if schedule != "x" else "y"
     with pytest.raises(ValueError, match="status map"):
         _ca_tax(ceiling, status, state)
+
+
+def _reread_w2(workspace, **change):
+    """Write the W-2 record again, as a person does who finds a wrong box, and leave the saved ledger alone."""
+    record = next(row for _, row in parse_records.read_records(workspace) if row["form_type"] == "W-2")
+    boxes = record["key_boxes"] | change.pop("key_boxes", {})
+    parse_records.write_record(workspace, record | change | {"key_boxes": boxes})
+
+
+def test_a_corrected_record_stops_the_old_refund(workspace):
+    """The W-2 was read as 29,000 of tax withheld, and the paper says 24,000. The old ledger kept 5,000 too much refund ready to file."""
+    release.compute(workspace)
+    _reread_w2(workspace, notes="read twice")
+    _assert_ready(workspace)
+    _reread_w2(workspace, key_boxes={"federal_withholding_w2": 19000})
+    report = receipt.verify(workspace, for_filing=True)
+    assert not report.valid and any("--build-ledger" in reason for reason in report.reasons)
+    release.run(workspace, "return_builder", "--check", expected=2)
+    release.run(workspace, "return_builder", expected=2)
+    release.run(workspace, "parse_records", "--build-ledger")
+    release.run(workspace, "return_builder")
+    assert release.read_json(workspace / "result.json")["form_1040"]["line_25a_w2_withholding"] == 19000
 
 
 def test_joint_employees_release(workspace):

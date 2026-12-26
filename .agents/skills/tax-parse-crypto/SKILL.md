@@ -452,10 +452,10 @@ make the next `/tax-compute` fail on an otherwise valid workspace:
 
 Add the `source_sha256` returned by the adapter or bound CSV read used to
 produce those transactions. Save the same record in `summaries/<doc_id>.record.json`
-so ordinary ledger rebuilds carry it over. Secure that file with `secure_fs`.
-Re-import and rebuild both artifacts when a digest is missing or the CSV changes.
-Never import a byte-identical second download: give its record
-`"source_form": {"duplicate_of": "<imported CSV's doc_id>"}`.
+so ordinary ledger rebuilds carry it over, and remove the placeholder's own
+record file: two records of one document stop the build. Secure that file with `secure_fs`.
+Re-import and rebuild both artifacts when a digest is missing or the CSV changes. Never import a
+byte-identical second download: give its record `"source_form": {"duplicate_of": "<imported CSV's doc_id>"}`.
 
 Set `"foreign": true` on the record when the exchange entity is
 foreign-domiciled (Kraken/Binance non-US entities) so `/tax-fbar` step 1.6

@@ -2352,6 +2352,9 @@ def load(workspace: Path) -> tuple:
         ledger = load_ledger(raw_ledger)
     except TieOutError as e:
         raise ReturnBuilderError(f"{LEDGER_NAME} is not valid: {redact(e)}") from None
+    from agents.lib.parse_records import ledger_drift
+    if drift := ledger_drift(workspace, ledger):
+        raise Blocked(drift)
     year = _tax_year(result, profile)
     cache = workspace / f"tax_law_{year}.json"
     if cache.is_file():

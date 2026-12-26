@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from agents.lib import return_builder as RB
+from agents.lib import parse_records, return_builder as RB
 from agents.lib.tax_computations.federal.business_deductions import qbi
 from tests.test_business_retirement import _source
 from tests.test_return_builder import _workspace
@@ -259,13 +259,13 @@ def test_a_corrected_source_clears_the_builders_own_form(tmp_path):
     law["tax_year"] = 2026
     law["federal"].update(qbi_threshold={"mfj": 400000, "single": 200000}, qbi_deduction_rate=.2)
     law_path.write_text(json.dumps(law))
-    ledger = json.loads(ledger_path.read_text())
-    boxes = ledger["records"][0]["key_boxes"]
+    record = json.loads(ledger_path.read_text())["records"][0]
     before = json.loads(path.read_text())
 
     def build(dividends, *flags):
-        boxes["qbi_dividends"] = dividends
-        ledger_path.write_text(json.dumps(ledger))
+        record["key_boxes"]["qbi_dividends"] = dividends
+        parse_records.write_record(ws, record)
+        parse_records.write_ledger(ws)
         code = RB._main(["--workspace", str(ws), *flags])
         return code, json.loads(path.read_text())
 

@@ -263,8 +263,7 @@ def test_professional_contribution_uses_business_receipts_and_reviewed_net_incom
 
 def test_source_changes_invalidate_receipt_and_refresh_income_and_payments(tmp_path):
     import json
-    from agents.lib import return_builder as B, receipt
-    from agents.lib.secure_fs import write_secure
+    from agents.lib import parse_records, return_builder as B, receipt
     ws=w2g_workspace(tmp_path)
     assert B._main(['--workspace',str(ws)])==0
     assert B._main(['--workspace',str(ws),'--check'])==0
@@ -272,7 +271,8 @@ def test_source_changes_invalidate_receipt_and_refresh_income_and_payments(tmp_p
     row=next(r for r in ledger['records'] if r['doc_id']=='w2g')
     row['w2g_income'].update(box_1=1500,schedule_1_income=1500,box_4=250)
     row['key_boxes'].update(gambling_winnings=1500,federal_withholding_w2g=250)
-    write_secure(ws/'parse_ledger.json',json.dumps(ledger))
+    parse_records.write_record(ws,row)
+    parse_records.write_ledger(ws)
     assert not receipt.verify(ws,required=(B.GATE,)).valid
     assert B._main(['--workspace',str(ws),'--check'])==2
     assert B._main(['--workspace',str(ws)])==0
