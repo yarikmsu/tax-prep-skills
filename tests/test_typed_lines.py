@@ -6,6 +6,7 @@ import pytest
 
 from agents.lib import return_builder
 from agents.lib.tax_computations import compare_typed_lines
+from agents.lib.tie_out import load_ledger
 from tests.test_ca_540_builder import workspace
 
 REPO = Path(__file__).resolve().parents[1]
@@ -15,6 +16,9 @@ LAW = {"federal": {
     "additional_medicare_tax": {"rate": .009, "threshold": {"single": 200000, "mfj": 250000, "mfs": 125000}},
     "niit": {"rate": .038, "threshold": {"single": 200000, "mfj": 250000, "mfs": 125000}}}}
 CHILD, TEEN, UNSURE = {"ctc_eligible": True}, {"ctc_eligible": False}, {"first_name": "Casey"}
+
+
+NO_TAX = {"line_19_ctc": 0, "line_18_tax_plus_schedule2": 0}
 
 
 def _found(lines, dependents=(), wages=0, status="MFJ", year=2025, flags=None, **taxes):
@@ -47,6 +51,7 @@ def _found(lines, dependents=(), wages=0, status="MFJ", year=2025, flags=None, *
     ({"line_19_ctc": 0, "line_18_tax_plus_schedule2": 0, "line_28_refundable_actc": 3400}, [CHILD, CHILD], ""),
     ({"line_19_ctc": 0, "line_18_tax_plus_schedule2": 0, "line_28_refundable_actc": 4400}, [CHILD, CHILD], "3,400"),
     ({"line_19_ctc": 4400, "line_28_refundable_actc": 1700}, [CHILD, CHILD], "4,400"),
+    ({"line_19_ctc": 4400, "line_18_tax_plus_schedule2": 1500}, [CHILD, CHILD], "1,500"),  # the whole credit, and its refund is lost
     # 15% of the earned income over 2,500.
     ({"line_19_ctc": 0, "line_18_tax_plus_schedule2": 0, "line_1z_total_wages": 12500, "line_28_refundable_actc": 1500}, [CHILD, CHILD], ""),
 ])
@@ -59,8 +64,24 @@ def test_the_credit_for_children_agrees_with_the_profile(lines, dependents, word
 def test_the_credit_that_the_toolkit_cannot_be_sure_of_does_not_stop():
     abroad = _found({"line_19_ctc": 2200, "line_11_agi": 350000}, [CHILD, CHILD], flags={"lives_abroad": True})
     assert abroad == ([], []), "income left out of the return lowers the credit"
-    refund = {"line_19_ctc": 0, "line_18_tax_plus_schedule2": 0}
-    assert _found(refund, [CHILD], year=2025)[0] and not _found(refund, [CHILD], year=2026)[0], "Schedule 3-A of 2026 can lower the refund"
+    assert _found(NO_TAX, [CHILD], year=2025)[0] and not _found(NO_TAX, [CHILD], year=2026)[0], "Schedule 3-A of 2026 can lower the refund"
+
+
+def test_a_business_moves_the_earned_income_so_the_refund_is_only_a_note():
+    """Wages of 20,000 and a loss of 15,000 leave 5,000 of earned income: 375, not 1,700."""
+    lines = NO_TAX | {"line_1z_total_wages": 20000, "line_28_refundable_actc": 375}
+    assert _found(lines, [CHILD])[0]
+    stops, notes = _found(lines, [CHILD], has_business=True)
+    assert not stops and "line 28" in notes[0]
+    assert _found(lines | {"line_1z_total_wages": 0, "line_28_refundable_actc": 0}, [CHILD], has_business=True)[1]
+    assert _found(lines | {"line_28_refundable_actc": 1700}, [CHILD], has_business=True) == ([], [])
+
+
+def test_the_foreign_income_exclusion_ends_the_refund():
+    """IRC 24(d)(3). A person who came back this year has `lives_abroad` false."""
+    flags = {"claims_foreign_earned_income_exclusion": True}
+    assert _found(NO_TAX, [CHILD], flags=flags) == ([], [])
+    assert "Form 2555" in _found(NO_TAX | {"line_28_refundable_actc": 1700}, [CHILD], flags=flags)[0][0]
 
 
 @pytest.mark.parametrize("status, wages, agi, line_23, due", [
@@ -85,6 +106,19 @@ def test_the_tax_on_investment_income_is_in_line_23(change, line_23, stops):
     found, _ = _found(INVESTOR | {"line_23_other_taxes": line_23} | change, status="Single")
     assert bool(found) is stops, found
     assert not stops or ("form_8960_line_12_net_investment_income" in found[0]) is ("form_8960_line_12_net_investment_income" not in change)
+
+
+def test_rent_and_other_income_need_the_reviewed_line():
+    """A person with 50,000 of rent owes the tax on it, and the sum of the three lines does not hold it."""
+    lines = {"line_11_agi": 300000, "line_2b_taxable_interest": 1000, "line_23_other_taxes": 38}
+    assert _found(lines, status="Single") == ([], [])
+    for less in ({}, {"line_2b_taxable_interest": 0, "line_23_other_taxes": 0}):
+        [stop] = _found(lines | less, status="Single", more_investment_income=True)[0]
+        assert "form_8960_line_12_net_investment_income" in stop
+    reviewed = lines | {"form_8960_line_12_net_investment_income": 51000}
+    assert "1,938.00" in _found(reviewed, status="Single", more_investment_income=True)[0][0]
+    assert _found(reviewed | {"line_23_other_taxes": 1938}, status="Single", more_investment_income=True) == ([], [])
+    assert _found(lines | {"line_11_agi": 190000, "line_23_other_taxes": 0}, status="Single", more_investment_income=True) == ([], [])
 
 
 def test_a_surviving_spouse_has_the_joint_limit_of_form_8960_only():
@@ -147,6 +181,32 @@ def test_the_last_check_stops_and_the_right_figure_clears_it(tmp_path, capsys, b
     change("result.json", lambda result: result["form_1040"].update({line: amount}))
     assert return_builder._main(["--workspace", str(folder)]) == 0
     assert return_builder._main(["--workspace", str(folder), "--check"]) == 0, capsys.readouterr().err
+
+
+@pytest.mark.parametrize("boxes, line_4, stops, note", [
+    ({"wages": 300000}, None, False, "box 5"), ({"wages": 300000}, 300000, True, ""),
+    ({"wages": 90000}, None, False, ""), ({"ss_wages": 130000, "ss_tips": 80000}, None, True, ""), ({"medicare_wages": 300000}, None, True, "")])
+def test_pay_without_a_box_5_is_not_taken_as_nothing(tmp_path, capsys, boxes, line_4, stops, note):
+    folder = workspace(tmp_path)
+    ledger = json.loads((folder / "parse_ledger.json").read_text())
+    ledger["records"][0]["key_boxes"] = {"wages": 100000, "state_withholding_ca": 5000} | boxes
+    result = json.loads((folder / "result.json").read_text())
+    if line_4:
+        result["form_8959_additional_medicare"] = {"line_4_total_medicare_wages": line_4}
+    pay, highest, unread = return_builder._medicare_pay(result, load_ledger(ledger))
+    lines = {"line_11_agi": 190000}
+    found, notes = compare_typed_lines(lines, {}, LAW, "Single", 2025, medicare_wages=pay, highest_medicare_wages=highest, unread_medicare_wages=unread)
+    assert bool(found) is stops, found
+    assert any("no box 5" in text for text in notes) is bool(note), notes
+
+
+@pytest.mark.parametrize("section", [{"schedule_e_rentals": {"computed_tax_year": 2025}}, {"schedule_1_other_income": {"miscellaneous_other_income": 5}},
+                                     {"form_1040": {"schedule_e_k1_income": 5}}])
+def test_the_builder_finds_the_other_investment_income(section):
+    assert return_builder._more_investment_income(section)
+    template = json.loads((REPO / "agents/templates/result_template.json").read_text(encoding="utf-8"))
+    assert not return_builder._more_investment_income(template) and not return_builder._has_business(template)
+    assert return_builder._has_business({"schedule_c": {"line_31_net": -15000}}) and return_builder._has_business({"schedule_c": {"activities": [{}]}})
 
 
 def test_the_template_and_the_guide_name_the_reviewed_amount():

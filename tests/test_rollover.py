@@ -804,6 +804,21 @@ def test_age_tick_16_to_17_flips_ctc_eligible():
     assert alice.action_suggested == "ask"  # surfaces because of warning
 
 
+def test_an_age_does_not_make_a_child_eligible():
+    """Last year's answer was no, for example because the child has an ITIN and no Social Security number."""
+    prior = load_prior(FIXTURES / "prior_2024_clean", year=2024)
+    child = prior.profile["dependents"][0]
+    current = _load_current("current_2025_empty")
+
+    def tick(answer):
+        child.update(dob="2016-03-15", ctc_eligible=answer)
+        return compute_diff(prior, current, categories={"dependents"}, tax_law_new=current.tax_law)["dependents"][0]
+    refused, open_, eligible = tick(False), tick(None), tick(True)
+    assert (refused.prior_value["ctc_eligible"], refused.action_suggested) == (False, "ask") and "Social Security number" in refused.reason
+    assert (open_.prior_value["ctc_eligible"], open_.action_suggested) == (None, "ask")
+    assert (eligible.prior_value["ctc_eligible"], eligible.action_suggested) == (True, "apply")
+
+
 def test_age_tick_21_to_22_no_change():
     prior = load_prior(FIXTURES / "prior_2024_clean", year=2024)
     current = _load_current("current_2025_empty")
