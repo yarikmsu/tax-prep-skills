@@ -66,10 +66,12 @@ published yet, and the plan reads others.
 - Search: `"IRS {year} HSA contribution limits"`
 - Search: `"IRS {year} 401k contribution limit"`
 - Search: `"IRS {year} IRA contribution limit phase out"`
-- Social Security wage base: Schedule SE line 7 prints the one of its own year.
-  `https://www.irs.gov/pub/irs-pdf/f1040sse.pdf` is the newest form and
-  `https://www.irs.gov/pub/irs-prior/f1040sse--{year}.pdf` an earlier one. The IRS
-  topic page shows the current year's, and ssa.gov can refuse an automated reader.
+- Social Security wage base: Publication 15 of the year
+  (`https://www.irs.gov/pub/irs-pdf/p15.pdf`, an earlier year
+  `https://www.irs.gov/pub/irs-prior/p15--{year}.pdf`), or line 7 of the year's
+  Schedule SE. Read the year on the page first: `irs-pdf` holds the newest edition,
+  which is next year's Publication 15 in December and last year's Schedule SE for
+  part of the year. ssa.gov can refuse an automated reader.
 - When a filer is 65 or older by year end, or blind, fetch
   `federal.additional_standard_deduction` with `set`: `married`, or
   `unmarried` for Single and head of household. It is one amount per box,

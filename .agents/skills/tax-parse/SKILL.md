@@ -448,11 +448,11 @@ a direct file read — as a delegated sub-task if your agent supports them,
 otherwise sequentially in this session:
 
 - Extract the document again and give the second reader that masked text and the
-  list of box names — **never the first read's values** (an agent shown the
-  expected number will anchor on it). A closed worker cannot open a file, so a
-  path alone gives it nothing. Same sandbox rules as the step-3 parse work: no
-  network, no writes outside `summaries/`, untrusted-content warning. Read each
-  amount digit-by-digit.
+  list of box names — **never the first read's values** (it would anchor on
+  them). A closed worker cannot open a path. Send the text as step 3 does, with
+  the template of [parse-task-delegation.md](references/parse-task-delegation.md): BEGIN and END lines, a
+  new random `{nonce}` each time, no network, no writes outside `summaries/`.
+  Read each amount digit-by-digit.
 - Compare the bound extraction digests first. Re-parse the document if the
   source changed between reads. Then compare per box after normalizing separators.
   - all match → set `"second_read": "match"` in `summaries/<doc_id>.record.json`;
