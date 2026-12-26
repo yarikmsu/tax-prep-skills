@@ -251,13 +251,26 @@ def test_a_form_of_tax_software_keeps_the_tax_that_is_not_worked_here(more):
     """Gains with a special rate, the worksheet for excluded foreign income, and a foreign tax credit with its own limit for this tax. The exemption is still the one of the year."""
     credit = more.get("form_1040", {}).get("schedule_3_line_1_foreign_tax_credit", 0)
     regular = 39234.60 - credit
-    form = {"amti": 243496, "exemption_allowed": 88100, "tmt": regular + 400, "amt": 400}
-    lines = {**LINES, RB.AMT_FIELD: 400.0}
+    form = {"amti": 243496, "exemption_allowed": 88100, "tmt": regular + 100, "amt": 100}
+    lines = {**LINES, RB.AMT_FIELD: 100.0}
     _check(form, lines=lines, **more)
     with pytest.raises(RB.Blocked, match="137,000.00.*88,100.00"):
         _check({**form, "exemption_allowed": 137000}, lines=lines, **more)
     with pytest.raises(RB.Blocked, match="`exemption_allowed` is 0.00.*88,100.00"):  # nothing else looks at its tax
         _check({**form, "exemption_allowed": 0}, lines=lines, **more)
+
+
+@pytest.mark.parametrize("credit, most", [(0, 201.68), (300, 501.68)])
+def test_a_foreign_tax_credit_never_raises_the_minimum_tax(credit, most):
+    """Its own limit for this tax can leave none of it, so the most is the tax of 39,436.28 without it, less the regular tax after its credit."""
+    more = {"form_1040": {"schedule_3_line_1_foreign_tax_credit": credit}, "form_1116_ftc": {"method": "form_1116"}}
+
+    def check(amt):
+        _check({"amti": 243496, "exemption_allowed": 88100, "tmt": 39234.60 - credit + amt, "amt": amt}, lines={**LINES, RB.AMT_FIELD: amt}, **more)
+    check(most)
+    check(50.0)
+    with pytest.raises(RB.Blocked, match=f"at most {most}"):
+        check(1168.36)
 
 
 @pytest.mark.parametrize("abroad, rates, elsewhere", [(False, False, False), (True, False, True), (False, True, True)])

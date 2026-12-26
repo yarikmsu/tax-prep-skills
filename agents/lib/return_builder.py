@@ -1252,6 +1252,9 @@ def _check_the_amt_was_worked(result: dict, lines: dict, tax_law: dict, filing_s
         # Form 1116 has a second limit for this tax: it can give a credit here and none against the regular tax. Form 2555 has a second worksheet.
         own_credit = _section(result, "form_1116_ftc").get("method") == "form_1116"
         _check_the_amt_figures(result, worked, not (special or own_credit or worked_elsewhere))
+        most = max(0.0, worked["tmt"] + credit - regular_tax)
+        if own_credit and not (special or worked_elsewhere) and _amt(result) >= most + 5:
+            raise Blocked(f"form_6251 `amt` is {_amt(result):,.2f}, and without any foreign tax credit it is at most {most:,.2f}. Work Form 6251 again.")
         return
     # Priced above at 0%, 15% or 20%. Form 6251 taxes these gains at no more than 28%, and only what the exemption leaves.
     special = min(max(0.0, worked["amti"] - worked["exemption_allowed"]), special)
