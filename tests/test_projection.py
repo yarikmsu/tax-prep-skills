@@ -341,21 +341,39 @@ def test_the_medicare_tax_an_employer_withholds_over_200000_is_counted():
 def test_a_reported_zero_of_medicare_wages_is_kept():
     """Pay such as a disqualifying sale of statutory option stock is in box 1 and not in boxes 3 and 5 (Publication 15-B). A missing
     figure still takes the wages. Medicare wages hold all Social Security wages, so a zero beside those is a mistake."""
-    def project(**ytd):
-        overrides = {"itemized_deductions": 0, "charitable_cash_gifts": 0, "medicare_wages_over_200k": 100000}
+    def project(over_200k=None, bonus=None, **ytd):
+        overrides = {"itemized_deductions": 0, "charitable_cash_gifts": 0, "medicare_wages_over_200k": over_200k, **(bonus or {})}
         return P.annualize({"wages": 300000, **ytd}, datetime.date(2026, 12, 31), "monthly", overrides, {}, {})
 
     law, single = _tax_law_2026(), {"filing_status": "Single"}
-    exempt, unsaid = project(medicare_wages=0, ss_wages=0), project(ss_wages=0)
+    exempt, unsaid = project(medicare_wages=0, ss_wages=0), project(ss_wages=0, over_200k=100000)
     assert (exempt.medicare_wages, unsaid.medicare_wages) == (0, 300000)
     fed = P.project_federal_tax(exempt, single, law)
-    assert (fed.additional_medicare, P._medicare_withholding(exempt, law), P._medicare_withholding_note(exempt, law)) == (0, 0, None)
+    assert (fed.additional_medicare, P._medicare_withholding(exempt, law)) == (0, 0)
     assert P.project_federal_tax(unsaid, single, law).additional_medicare == 900 and P._medicare_withholding(unsaid, law) == 900
     with pytest.raises(P.ProjectionError, match="ytd.medicare_wages"):
         project(medicare_wages=0, ss_wages=184500)
     with pytest.raises(P.ProjectionError, match="ytd.ss_wages"):  # a zero typed for "not known" would lose the tax
         project(medicare_wages=0)
+    # A job without Social Security tax, as of many teachers, still has Medicare wages. The tax withheld shows them.
+    with pytest.raises(P.ProjectionError, match="ytd.medicare_withheld"):
+        project(medicare_wages=0, ss_wages=0, medicare_withheld=4350)
+    with pytest.raises(P.ProjectionError, match="medicare_wages_over_200k"):
+        project(medicare_wages=0, ss_wages=0, over_200k=100000)
+    stock = {"rsu_vesting": 250000, "extra_pay_in_ytd": 250000, "extra_pay_federal_withholding": 0, "extra_pay_state_withholding": 0}
+    assert project(medicare_wages=0, ss_wages=0, bonus=stock).medicare_wages == 0, "the zero already holds the stock"
     assert project(wages=0, medicare_wages=0).medicare_wages == 0
+
+
+@pytest.mark.parametrize("status, wages, profit, noted", [
+    ("Single", 220000, 0, True), ("Single", 200000, 0, False), ("MFJ", 240000, 0, False), ("Single", 150000, 60000, True)])
+def test_a_zero_that_takes_the_medicare_tax_away_is_named(status, wages, profit, noted):
+    """Railroad pay is not in boxes 3 and 5, and Form 8959 Part III taxes it over the same limit."""
+    report = _build_report({"pay_frequency": "biweekly", "ytd": {"wages": wages, "ss_wages": 0, "medicare_wages": 0},
+                            "forecast_overrides": {"self_employment_net": profit}},
+                           {**_profile_mfj(), "filing_status": status}, _tax_law_2026(), None, 2026, datetime.date(2026, 12, 31))
+    notes = [note for note in report.left_out_notes if "Railroad" in note]
+    assert len(notes) == noted and all("too low" in note and note in P.render_markdown(report) for note in notes)
 
 
 def test_unanswered_medicare_withholding_is_named():
@@ -366,6 +384,7 @@ def test_unanswered_medicare_withholding_is_named():
     assert "medicare_wages_over_200k" in report.medicare_withholding_note
     assert "too high" in report.medicare_withholding_note
     assert report.medicare_withholding_note in P.render_markdown(report)
+    assert not any("Railroad" in left_out for left_out in report.left_out_notes)
     assert note(200000).medicare_withholding_note is None
     assert note(220000, {"medicare_wages": 0, "ss_wages": 0}).medicare_withholding_note is None
     assert note(220000, medicare_wages_over_200k=0).medicare_withholding_note is None
