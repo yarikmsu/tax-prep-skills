@@ -35,6 +35,9 @@ EXCESS_SS_EMPLOYERS_ITEM = "input.excess_ss_employers"
 SCHEDULE_D_WORKSHEET_ITEM = "input.schedule_d_tax_worksheet"
 FORM_8962_ITEM = "input.form_8962"
 CA_FAMILY_CREDITS_ITEM = "input.ca_family_credits"
+EIC_ITEM = "input.earned_income_credit"
+ADJUSTMENTS_ITEM = "input.adjustments"
+OTHER_WITHHOLDING_ITEM = "input.other_withholding"
 # A required form with a reviewed route closes when its route item is
 # reviewed and current; `filing_input_issues` holds that item to the form.
 FORM_ROUTES = {"form.marketplace_insurance": FORM_8962_ITEM}
@@ -49,13 +52,16 @@ _FILING_INPUT_LABELS = {
     EXCESS_SS_EMPLOYERS_ITEM: "Schedule 3 line 11 employer identity",
     SCHEDULE_D_WORKSHEET_ITEM: "Schedule D Tax Worksheet for Form 1040 line 16",
     FORM_8962_ITEM: "Form 8962 premium tax credit and each Form 1095-A it reads",
+    EIC_ITEM: "Form 1040 line 27 earned income credit worksheet",
+    ADJUSTMENTS_ITEM: "Form 1040 line 10 adjustments of Schedule 1 Part II",
+    OTHER_WITHHOLDING_ITEM: "Form 1040 line 25c withholding of other forms",
     "input.nonrefundable_credits": "Form 1040 lines 19–20 nonrefundable credit worksheets",
     "input.amt": "Form 6251 alternative minimum tax worksheet",
     "input.other_taxes": "Schedule 2 Part II other-tax worksheets",
     "input.payments": "Form 1040 and Form 2210 payment worksheets",
 }
 # The files that every outcome is bound to. They are not its worksheet.
-_RETURN_INPUT = re.compile(r"result\.json|taxpayer_profile\.json|parse_ledger\.json|tax_law_\d{4}\.json")
+_RETURN_INPUT = re.compile(r"result\.json|taxpayer_profile\.json|parse_ledger\.json|tax_law_\d{4}\.json", re.IGNORECASE)
 _EXCLUDED_INPUTS = {FILENAME, receipt.RECEIPT_NAME, "answers.md"}
 # Compared case-folded: on a case-insensitive volume (macOS, Windows)
 # `ANSWERS.md` IS answers.md, and an exact match let it through.
@@ -265,6 +271,27 @@ def _ca_family_credit_status(result: dict, profile: dict, law: dict) -> tuple[bo
         _get_path(law, "state.caleitc.investment_income_limit"))
 
 
+def _typed_without_a_document(result: dict, law: dict, ledger: list | None) -> set[str]:
+    """Items for amounts that raise a refund and that neither a document nor the engine proves."""
+    from agents.lib.tax_computations import _ROUNDING, _WITHHOLD_ABOVE
+    from agents.lib.tax_law_fetcher import _get_path, _is_number
+
+    form = result.get("form_1040") or {}
+    adjustments = form.get("line_10_adjustments")
+    sheet = result.get("schedule_se") or {}
+    if sheet.get("computed_tax_year"):  # the engine works out half of the tax, line 16 and line 17 from their own documents
+        adjustments = round((_get_path(sheet, "inputs.remaining_adjustments") or 0) - (sheet.get("schedule_1_line_16_retirement") or 0)
+                            - (sheet.get("schedule_1_line_17_health") or 0), 2)
+    other = result.get("other_forms_withholding") or {}
+    proved = (other.get("w2g_withholding") or 0) if other.get("computed_tax_year") else 0
+    rate = _get_path(law, "federal.additional_medicare_tax.rate")
+    if _is_number(rate):  # an employer withholds this from what it pays one person above the limit
+        proved += rate * sum(max(0, dict(row.key_boxes).get("medicare_wages", 0) - _WITHHOLD_ABOVE) for row in ledger or [] if row.skipped is None)
+    withheld = form.get("line_25c_other_withholding") or 0
+    return ({EIC_ITEM} if _positive(form.get("line_27_eic")) else set()) | ({ADJUSTMENTS_ITEM} if _positive(adjustments) else set()) | (
+        {OTHER_WITHHOLDING_ITEM} if _positive(withheld) and withheld > proved + _ROUNDING else set())
+
+
 def _required_filing_inputs(result: dict, profile: dict, law: dict | None = None, *,
                             ledger: list | None = None) -> dict[str, bool]:
     """Applicable inputs, with True when a positive amount is already claimed
@@ -361,6 +388,7 @@ def _required_filing_inputs(result: dict, profile: dict, law: dict | None = None
     if (result.get("form_1116_ftc") or {}).get("method") == "form_1116":
         required[FORM_1116_ITEM] = True
     # A claim the limits rule out is refused by `filing_input_issues` itself.
+    required |= dict.fromkeys(_typed_without_a_document(result, law, ledger), True)
     ca_credit = _ca_family_credit_status(result, profile, law)
     if ca_credit is not None and not ca_credit[1]:
         required[CA_FAMILY_CREDITS_ITEM] = ca_credit[0]
@@ -496,6 +524,9 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
         if _ca_family_credit_status(result, profile, law) == (True, True):
             reasons.append(f"{_FILING_INPUT_LABELS[CA_FAMILY_CREDITS_ITEM]}: "
                            "the covered-year limits rule out the claimed credit.")
+        if _positive(result["form_1040"].get("line_27_eic")) and (profile.get("flags") or {}).get("may_qualify_for_eic") is False:
+            reasons.append(f"{_FILING_INPUT_LABELS[EIC_ITEM]}: the profile answers no to `flags.may_qualify_for_eic`, and line 27 claims the credit. "
+                           "Correct the one that is wrong.")
         for item_id, positive in _required_filing_inputs(result, profile, law, ledger=ledger).items():
             item = items.get(item_id) or {}
             outcome = item.get("outcome")
@@ -512,8 +543,9 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
                 continue
             # The worksheet reads box 2b and 2d amounts the return does not
             # restate, so a re-read source changes only the ledger; the
-            # Form 8962 reads each Form 1095-A's column C total there.
-            bound = mandatory | ({"parse_ledger.json"} if item_id in (SCHEDULE_D_WORKSHEET_ITEM, FORM_8962_ITEM)
+            # Form 8962 reads each Form 1095-A's column C total there, and
+            # line 25c each W-2's box 5.
+            bound = mandatory | ({"parse_ledger.json"} if item_id in (SCHEDULE_D_WORKSHEET_ITEM, FORM_8962_ITEM, OTHER_WITHHOLDING_ITEM)
                                  else set())
             if not bound <= inputs.keys() or any(not captured.get(name) or
                     inputs[name] != receipt._sha256(captured[name] or b"") for name in bound):
@@ -528,6 +560,9 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
                 reasons.append(f"{prefix} The engine's Form 6251 Part III does not price collectibles gain, "
                                "unrecaptured section 1250 gain or a Form 4952 election. Work the form in tax "
                                "software and record it as reviewed.")
+                continue
+            if item_id == EIC_ITEM and outcome != "reviewed":
+                reasons.append(f"{prefix} Record it as reviewed: the engine does not compute it.")
                 continue
             if item_id == SCHEDULE_D_WORKSHEET_ITEM:
                 detail = _schedule_d_worksheet_problem(result, profile, outcome)
@@ -571,7 +606,7 @@ def _worksheet_attached(item_id, method, inputs, mandatory, outcome=None) -> boo
     # The engine's own Schedule D Tax Worksheet is in the bound result.
     return bool(item_id == DEDUCTION_ITEM and method == "standard"
                 or item_id == SCHEDULE_D_WORKSHEET_ITEM and outcome == "computed"
-                or inputs.keys() - mandatory)
+                or any(not _RETURN_INPUT.fullmatch(name) for name in inputs.keys() - mandatory))
 
 
 def _special_rates_apply(result: dict, profile: dict, ledger) -> bool:

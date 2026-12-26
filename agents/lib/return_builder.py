@@ -1259,6 +1259,24 @@ def _schedule_d_nets(result: dict) -> "tuple[float, float]":
             _path_num(result, long, "schedule_d long-term net"))
 
 
+def _check_line_13c(result: dict, filing_status: str, tax_law: dict, year: int) -> None:
+    """The gifts beside the standard deduction (IRC 170(p)): the line was added to the deductions in any year, with any amount."""
+    from agents.lib.tax_computations import compute_charitable_non_itemizer
+    claimed = _section(result, "form_1040").get("line_13c_charitable_non_itemizer") or 0
+    if not claimed:
+        return
+    gifts, limits = _section(result, "charitable_non_itemizer"), (tax_law.get("federal") or {}).get("charitable_non_itemizer") or {}
+    try:
+        allowed = compute_charitable_non_itemizer(
+            gifts.get("raw") or 0, filing_status, year, _section(result, "schedule_a").get("use_itemized") is True,
+            amount=limits.get("amount"), joint_amount=limits.get("joint_amount"))
+    except ValueError as exc:
+        raise Blocked(f"form_1040.line_13c_charitable_non_itemizer: {redact(exc)}") from None
+    if abs(claimed - allowed["allowed"]) > 1:
+        raise Blocked(f"form_1040.line_13c_charitable_non_itemizer holds {claimed:,.2f}, and compute_charitable_non_itemizer allows {allowed['allowed']:,.2f} for the "
+                      f"cash gifts in `charitable_non_itemizer.raw`. {' '.join(allowed['notes'])}")
+
+
 def check(result: dict, profile: "dict | None" = None, *, filing_status: str | None = None,
           tax_law: "dict | None" = None) -> "PremiumTaxCredit | None":
     """Everything wrong with the return AS RECORDED, in one place and before
@@ -1283,6 +1301,8 @@ def check(result: dict, profile: "dict | None" = None, *, filing_status: str | N
     _check_the_payments(result, (filing_status, (result.get("meta") or {}).get("filing_status"),
                                  (profile or {}).get("filing_status")), ptc)
     _check_charitable_vintages(result, profile)
+    if tax_law is not None and filing_status:
+        _check_line_13c(result, filing_status, tax_law, _tax_year(result, profile or {}))
     if profile is not None:
         from agents.lib.tax_computations.federal.ira_basis import validate_individual_8606
         try:

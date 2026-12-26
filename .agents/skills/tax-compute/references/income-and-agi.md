@@ -858,7 +858,8 @@ provisionally first (the election weighs it), whichever way the election goes:**
   `over_250_substantiated` (the same tri-state as Schedule A), and
   `amount`/`joint_amount` from `federal.charitable_non_itemizer`.
 - The `allowed` goes to `form_1040.line_13c_charitable_non_itemizer` and the
-  `charitable_non_itemizer` result section. It is BELOW AGI (in line 14, NOT
+  `charitable_non_itemizer` result section, with the cash gifts in its `raw`:
+  the builder works line 13c out again from them and stops on another amount. It is BELOW AGI (in line 14, NOT
   line 10) — verify AGI and every MAGI-gated computation are unchanged, exactly
   like line 13b.
 - **QBI base:** line 13c ALSO reduces the Form 8995 taxable-income-before-QBI

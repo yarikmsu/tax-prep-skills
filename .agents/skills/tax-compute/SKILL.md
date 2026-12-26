@@ -299,6 +299,13 @@ Record these outcomes when the corresponding worksheets apply:
   income exceed the Additional Medicare threshold. Include the reviewed
   Form 5329 Part II worksheet whenever taxable QTP earnings are on this
   return, even when an exception leaves no additional tax.
+- `input.adjustments` for Form 1040 line 10 without half of the
+  self-employment tax: an IRA or HSA deduction, student loan interest. Attach
+  the worksheet or the source, for example Form 1098-E.
+- `input.other_withholding` for line 25c above what W-2Gs and the Additional
+  Medicare withholding of box 6 explain, with `parse_ledger.json` as one more input.
+- `input.earned_income_credit` for a claimed line 27: `reviewed`, with the
+  worksheet of the 1040 instructions or of tax software.
 - `input.payments` for Schedule 3 payments, excess Social Security withholding
   included, and manual Form 2210 work.
 - `input.excess_ss_employers` when tie-out asks for the employer review behind
