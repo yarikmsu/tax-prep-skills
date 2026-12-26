@@ -5,6 +5,7 @@ $24,000 of withholding read as $42,000 raised the refund by $18,000 with exit 0.
 """
 
 import datetime
+import hashlib
 import json
 import subprocess
 import time
@@ -12,7 +13,7 @@ import time
 import openpyxl
 import pytest
 
-from agents.lib import parse_utils
+from agents.lib import parse_records, parse_utils
 from agents.lib import tie_out as T
 from evals import ca_filing_2025 as filing
 from evals.fixture import _document
@@ -569,17 +570,44 @@ def test_the_extractor_says_that_a_page_has_no_text(household):
     assert json.loads(scan.stdout)["data"] == {"0": ""}, "the note stays out of the JSON"
 
 
-@pytest.mark.parametrize("title, stops", [("Form W-2 - 2024", False), ("Form W-2 - 2025", True), ("Form W-2 no. 120245", True)])
-def test_a_form_left_out_for_its_year_prints_that_year(workspace, title, stops):
-    """Else a typed year could drop a real second W-2."""
+OLD = {"key_boxes": {}, "skipped": "last year's form", "source_form": {"tax_year": 2024}}
+
+
+def _year_review(workspace, record, year=2025):
+    return T.unprinted_amounts(T.load_ledger({"records": [record]}), parse_utils.SourceText(workspace), year)
+
+
+@pytest.mark.parametrize("title, stops", [
+    ("Form W-2 - 2024", False), ("Form W-2 - 2025", True), ("Form W-2 no. 120245", True),
+    ("Form W-2 - 2025 (Rev. January 2024)", True), ("Form W-2 for 20 24", True)])
+def test_a_form_left_out_for_its_year_prints_only_that_year(workspace, title, stops):
+    """Else a typed year could drop a real second W-2. What the text cannot show, the person says."""
     _document(workspace / "documents/w2.pdf", title, W2_LINES)
-    old = _record(key_boxes={}, skipped="last year's form", source_form={"tax_year": 2024})
-    said, _ = _review(workspace, old)
-    assert bool(said) is stops and all("does not print 2024" in line for line in said)
-    assert _review(workspace, old | {"source_form": {}}) == ([], [])
+    said, notes = _year_review(workspace, _record(**OLD))
+    assert bool(said) is stops and not notes and all("skipped as a form for 2024" in line for line in said)
+    said, notes = _year_review(workspace, _record(**OLD, read_by_person=["skipped"]))
+    assert not said and bool(notes) is stops and all("the person says" in line for line in notes)
 
 
-def test_a_table_left_out_for_its_year_is_not_proven(workspace):
+def test_only_another_year_is_asked_about(workspace):
+    _document(workspace / "documents/w2.pdf", "Notice", W2_LINES)
+    assert _year_review(workspace, _record(**OLD | {"source_form": {"tax_year": 2025}})) == ([], [])
+    assert _year_review(workspace, _record(**OLD | {"source_form": {}})) == ([], [])
+    assert _year_review(workspace, _record(**OLD), None) == ([], []), "the tie-out knows the year of the return"
+
+
+def test_a_table_left_out_for_its_year_needs_the_person(workspace):
     (workspace / "documents/w2.csv").write_text("wages,100\n", encoding="utf-8")
-    old = _record("w2.csv", key_boxes={}, skipped="last year's export", source_form={"tax_year": 2024})
-    assert "does not print 2024" in _review(workspace, old)[0][0]
+    assert _year_review(workspace, _record("w2.csv", **OLD))[0]
+    assert not _year_review(workspace, _record("w2.csv", **OLD, read_by_person=["skipped"]))[0]
+
+
+def test_the_ledger_and_the_tie_out_ask_for_the_year(workspace):
+    _document(workspace / "documents/w2.pdf", "Form W-2 - 2025", W2_LINES)
+    record = _record(**OLD, source_sha256=hashlib.sha256((workspace / "documents/w2.pdf").read_bytes()).hexdigest())
+    report = T.evaluate(T.load_ledger({"records": [record]}), {"meta": {"tax_year": 2025}}, ["documents/w2.pdf"], source_workspace=workspace)
+    assert "skipped as a form for 2024" in str(report.to_dict() if hasattr(report, "to_dict") else report)
+    parse_records.write_record(workspace, record)
+    (workspace / "taxpayer_profile.json").write_text('{"tax_year": 2025}')
+    with pytest.raises(parse_records.ParseRecordError, match="skipped as a form for 2024"):
+        parse_records._require_printed_amounts(workspace)

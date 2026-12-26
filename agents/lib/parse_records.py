@@ -210,10 +210,19 @@ def build_ledger(workspace: Path) -> dict:
     return ledger
 
 
+def _return_year(workspace: Path) -> object:
+    """The year of the return, None before there is a readable profile. The tie-out takes it from the return."""
+    try:
+        profile = json.loads((workspace / "taxpayer_profile.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return profile.get("tax_year") if isinstance(profile, dict) else None
+
+
 def _require_printed_amounts(workspace: Path) -> None:
     """The tie-out asks this again. Here the document is still open."""
     ledger = load_ledger(build_ledger(workspace))
-    unprinted, _ = unprinted_amounts(ledger, SourceText(workspace))
+    unprinted, _ = unprinted_amounts(ledger, SourceText(workspace), _return_year(workspace))
     if unprinted:
         raise ParseRecordError("\n  ".join(unprinted))
 

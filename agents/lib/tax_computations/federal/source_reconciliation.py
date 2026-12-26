@@ -327,7 +327,7 @@ def _review_forms(ledger: list[LedgerRecord], year: object,
         link = details.get("duplicate_of") or details.get("superseded_by") or details.get("included_in")
         if source_year is not None and year is not None and source_year != year:
             if record.skipped is not None and not link:
-                # The tie-out looks for that year in the document's text (`unprinted_amounts`).
+                # The tie-out looks for proof of that year (`unprinted_amounts`).
                 disclosures.append(f"Document #{number} is left out as a form for {source_year}. Check that it is not for {year}.")
                 continue
             problems.append(f"Document #{number} names a different filing year.")
