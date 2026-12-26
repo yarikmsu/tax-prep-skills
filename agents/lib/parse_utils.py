@@ -2397,8 +2397,17 @@ def scan_workspace(workspace_dir: str) -> list[dict]:
 
 
 # "138,000.00", "138000", and the cents in a column of their own: "138,000 37".
-_PRINTED_NUMBER = re.compile(r"(\d[\d,]*(?:\.\d+)?)(?:(?= +(\d\d)(?![\d.,])))?")
-_PRINTED_CELL = re.compile(r"\s*([-(]?)\s*\$?\s*(-?\d[\d,]*(?:\.\d+)?)\s*\)?\s*")
+_PRINTED_NUMBER = re.compile(r"(\d[\d,]*(?:\.\d+)?|\.\d+)(?:(?= +(\d\d)(?![\d.,])))?")
+_PRINTED_CELL = re.compile(r"([-(]?)\s?\$?\s?(-?(?:\d[\d,]*(?:\.\d+)?|\.\d+))\s?\)?")
+# Longer than any amount: a hostile file must not crash the gate or keep it busy.
+_AMOUNT_CHARACTERS = 24
+_LABELLED_COLUMNS = 60
+_LABEL_TOTALS = 100_000
+_TOTAL_LABEL = re.compile(r"\b(?:sub-?)?totals?\b", re.IGNORECASE)
+_HEADING_YEARS = range(1990, 2100)
+PAGES_AT_ONCE = 200
+_FEW_WORDS = 10
+_PICTURE_SHARE = 0.25
 
 
 def printed_cents(value: float) -> int:
@@ -2416,6 +2425,8 @@ def _printed_numbers(text: str) -> set[int]:
     found = set()
     for match in _PRINTED_NUMBER.finditer(text):
         whole, cents = match[1].replace(",", ""), match[2]
+        if len(whole) > _AMOUNT_CHARACTERS:
+            continue
         found.add(printed_cents(float(whole)))
         if cents and "." not in whole:
             found.add(printed_cents(float(f"{whole}.{cents}")))
@@ -2425,30 +2436,60 @@ def _printed_numbers(text: str) -> set[int]:
 def _cell_value(cell: object) -> float | None:
     if isinstance(cell, (int, float)) and not isinstance(cell, bool) and math.isfinite(cell):
         return float(cell)
-    match = _PRINTED_CELL.fullmatch(cell) if isinstance(cell, str) else None
+    text = cell.strip() if isinstance(cell, str) else ""
+    match = _PRINTED_CELL.fullmatch(text) if len(text) <= _AMOUNT_CHARACTERS else None
     if match is None:
         return None
     value = float(match[2].replace(",", ""))
     return -abs(value) if match[1] else value
 
 
+class _ColumnSum:
+    """One column added up without the total rows that the table itself prints."""
+
+    def __init__(self) -> None:
+        self.total = self.group = 0.0
+        self.count = 0
+
+    def add(self, value: float, needed: int | None) -> bool:
+        """False for a row that repeats the sum above it, which is not one more amount. `needed` is how
+        many amounts such a sum has, None for a row that cannot be one."""
+        if needed and self.count >= needed and printed_cents(value) in (printed_cents(self.total), printed_cents(self.group)):
+            self.group = 0.0
+            return False
+        self.total, self.group, self.count = self.total + value, self.group + value, self.count + 1
+        return True
+
+
 def _table_amounts(rows: Iterable) -> set[int]:
     """The cells of a table, each column's total, and its total for each label beside it."""
     found: set[int] = set()
+    sums: dict[int, _ColumnSum] = defaultdict(_ColumnSum)
     totals: dict[tuple, float] = defaultdict(float)
-    for row in rows:
+    for number, row in enumerate(rows):
         values = [_cell_value(cell) for cell in row]
+        labels = [cell for cell, value in zip(row, values) if value is None and isinstance(cell, str) and cell.strip()]
+        # A row called a total, or one with no name at all under two amounts or more.
+        needed = 1 if any(map(_TOTAL_LABEL.search, labels)) else None if labels else 2
         for cell in row:
             found |= _printed_numbers(cell) if isinstance(cell, str) else set()
         for column, value in enumerate(values):
             if value is None:
                 continue
             found.add(printed_cents(value))
-            totals[column, None] += value
-            for beside, label in enumerate(row):
-                if isinstance(label, str) and values[beside] is None and label.strip():
+            if number == 0 and value in _HEADING_YEARS or not sums[column].add(value, needed):
+                continue
+            for beside, label in enumerate(row[:_LABELLED_COLUMNS]):
+                if (isinstance(label, str) and values[beside] is None and label.strip()
+                        and len(totals) < _LABEL_TOTALS):
                     totals[column, beside, label.strip().casefold()] += value
-    return found | {printed_cents(total) for total in totals.values()}
+    return found | {printed_cents(total) for total in (*totals.values(), *(one.total for one in sums.values()))}
+
+
+def _is_picture(page) -> bool:
+    """A page that is a photo or a scan: next to no text, and pictures over a good part of it."""
+    covered = sum(abs(image["width"] * image["height"]) for image in page.images)
+    return covered >= _PICTURE_SHARE * float(page.width * page.height)
 
 
 class SourceText:
@@ -2457,21 +2498,43 @@ class SourceText:
     def __init__(self, workspace: Path) -> None:
         self.workspace = workspace
         self._pages: dict[str, dict[int, str]] = {}
+        self._pictures: dict[str, list[int]] = {}
         self._amounts: dict[str, set[int] | None] = {}
 
     def pages(self, name: str) -> dict[int, str]:
         """A PDF's masked text by page, {} when it cannot be read."""
         if name not in self._pages:
+            path, workspace = str(self.workspace / name), str(self.workspace)
             try:
-                self._pages[name] = extract_pdf_text(
-                    str(self.workspace / name), workspace=str(self.workspace))
+                # In slices, as the parse reads it: one call has one time limit, and a statement can be long.
+                count = pdf_page_count(path, workspace=workspace)
+                _refuse_too_many_pages(count, path)
+                self._pages[name] = {
+                    number: text for start in range(0, count, PAGES_AT_ONCE)
+                    for number, text in extract_pdf_text(
+                        path, pages=list(range(start, min(start + PAGES_AT_ONCE, count))), workspace=workspace).items()}
             except Exception:
                 # Never pass a parser's message on: it can quote the document.
                 self._pages[name] = {}
         return self._pages[name]
 
+    def pictures(self, name: str) -> list[int]:
+        """The pages of a PDF that are a photo or a scan, counted from 1. Its other pages may have text."""
+        if name not in self._pictures:
+            short = [number for number, text in self.pages(name).items() if len(text.split()) < _FEW_WORDS]
+            self._pictures[name] = self._find_pictures(name, short) if short else []
+        return self._pictures[name]
+
+    def _find_pictures(self, name: str, short: list[int]) -> list[int]:
+        import pdfplumber
+        try:
+            with pdfplumber.open(_validate_file_path(str(self.workspace / name), {".pdf"}, str(self.workspace))) as pdf:
+                return [number + 1 for number in short if _is_picture(pdf.pages[number])]
+        except Exception:
+            return [number + 1 for number in short]
+
     def readable(self, name: str) -> bool:
-        """False for a file no parser opens and for a PDF without one number: a photo or a scan."""
+        """False for a file no parser opens and for a PDF with next to no text: a photo or a scan."""
         if name not in self._amounts:
             self._amounts[name] = self._read_amounts(name)
         return self._amounts[name] is not None
@@ -2484,7 +2547,9 @@ class SourceText:
         path, workspace = str(self.workspace / name), str(self.workspace)
         kind = Path(name).suffix.lower()
         if kind == ".pdf":
-            return _with_whole_dollars(set().union(*map(_printed_numbers, self.pages(name).values()))) or None
+            pages = self.pages(name).values()
+            found = _with_whole_dollars(set().union(*map(_printed_numbers, pages)))
+            return found if found or any(len(text.split()) >= _FEW_WORDS for text in pages) else None
         try:
             if kind == ".csv":
                 return _with_whole_dollars(_table_amounts(extract_csv(path, workspace=workspace)))

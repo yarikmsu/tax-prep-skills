@@ -843,11 +843,12 @@ _READ_LOTS = "broker_sales"
 _READ_SKIPPED = "skipped"
 
 # Categories the parse works out from other figures (shares times a price, a count,
-# a share of overtime pay). No document has to print them, so they are only named.
+# a share of overtime pay or tips). No document has to print them, so they are only named.
 _WORKED_OUT = frozenset({
     "iso_bargain", "espp_purchase_info", "employer_stock_basis_adjustment", "collectibles_transactions",
-    "collectibles_long_term_gain", "qualified_overtime_premium",
+    "collectibles_long_term_gain", "qualified_overtime_premium", "qualified_tips",
 })
+_W2_STATUS_BOXES = {"1": "wages", "2": "federal_withholding_w2"}
 
 
 def _breakdown(record: LedgerRecord, category: str) -> list[float]:
@@ -873,11 +874,11 @@ def _figure(value) -> float:
 
 
 def _lots_are_printed(sales: list[dict], printed: set[int]) -> bool:
-    """Each lot's columns, where one lot of a box may be the printed subtotal less the others."""
+    """Each lot's columns, where one lot of an account's box may be its printed subtotal less the others."""
     for column in ("proceeds", "reported_basis", "wash_sale"):
         boxes = defaultdict(list)
         for sale in sales:
-            boxes[str(sale["box"])].append(_figure(sale.get(column)))
+            boxes[str(sale.get("broker_account")), str(sale["box"])].append(_figure(sale.get(column)))
         for values in boxes.values():
             unprinted = [value for value in values if value and printed_cents(value) not in printed]
             if len(unprinted) > 1 or unprinted and printed_cents(sum(values)) not in printed:
@@ -885,10 +886,17 @@ def _lots_are_printed(sales: list[dict], printed: set[int]) -> bool:
     return True
 
 
-def _unprinted(record: LedgerRecord, sources: parse_utils.SourceText, everywhere: set[int]) -> list[str]:
+def _sales_of_one_total(record: LedgerRecord, printed: set[int]) -> bool:
+    """A Form 1099-K prints one gross for all its sales, and no basis."""
+    proceeds = sum(_figure(sale.get("proceeds")) for sale in record.broker_sales or [])
+    return source_reconciliation._base_form(record.form_type) == "1099K" and printed_cents(proceeds) in printed
+
+
+def _unprinted(record: LedgerRecord, printed: set[int], everywhere: set[int]) -> list[str]:
     """The record's amounts, by category or cost reference, that its document does not print."""
-    printed = sources.amounts(record.file)
     boxes = dict(record.key_boxes)
+    # What one form's box leaves for another category of the same record is no misread digit.
+    subtractable = everywhere | {printed_cents(value) for value in boxes.values()}
     routes = source_reconciliation._K_ROUTES
     gross = boxes.get(source_reconciliation.K_REPORTED_GROSS)
     split_of_gross = gross is not None and printed_cents(sum(boxes.get(route, 0) for route in routes)) == printed_cents(gross)
@@ -902,17 +910,33 @@ def _unprinted(record: LedgerRecord, sources: parse_utils.SourceText, everywhere
         if category in routes and split_of_gross:
             return True  # how much was business is the person's answer; the gross is printed
         parts = [part for part in _breakdown(record, category) if part]
-        return bool(parts) and all(printed_cents(part) in (everywhere if part < 0 else printed) for part in parts)
+        return bool(parts) and all(printed_cents(part) in (subtractable if part < 0 else printed) for part in parts)
 
     names = [category for category, value in boxes.items() if not explained(category, value)]
     names += [reference for reference, cost in (record.business_costs or {}).items()
               if not explained(reference, _figure(cost.get("amount")))]
-    return names if _lots_are_printed(record.broker_sales or [], printed) else [*names, _READ_LOTS]
+    if _lots_are_printed(record.broker_sales or [], printed) or _sales_of_one_total(record, printed):
+        return names
+    return [*names, _READ_LOTS]
+
+
+def _unseen(record: LedgerRecord) -> list[str]:
+    """Everything a record says about a document no parser reads, a zero and a blank box included."""
+    blank = [_W2_STATUS_BOXES[box] for box in record.w2_box_status or {} if box in _W2_STATUS_BOXES]
+    named = [*(category for category, _ in record.key_boxes), *blank, *_unprinted(record, set(), set())]
+    return list(dict.fromkeys(named))
+
+
+def _printed_for(record: LedgerRecord, records: list[LedgerRecord], sources: parse_utils.SourceText) -> set[int]:
+    """The numbers of the record's document. A correction repeats only the boxes it changes, so the form
+    it replaces counts too."""
+    replaced = [other.file for other in records if (other.source_form or {}).get("superseded_by") == record.doc_id]
+    return set().union(*(sources.amounts(name) for name in (record.file, *replaced)))
 
 
 _READ_AGAIN = (
-    "Read the document again and correct the record. If the amount is a sum, list the printed amounts it adds up "
-    "from in amount_parts. If the text does not show it, ask the person to read it from the document, then name it "
+    "Read the document again and correct the record. If the amount is a sum or a share of a printed amount, list "
+    "what it is made of in amount_parts. If the text does not show it, ask the person to read it from the document, then name it "
     "in read_by_person")
 _NO_TEXT = (
     "this document has no readable text (a photo, a scan or an .xls file), so nothing holds these amounts to it: "
@@ -921,51 +945,81 @@ _NO_TEXT = (
 _SKIPPED_SCAN = (
     "skipped, and it has no readable text, so nothing shows what was left out. Ask the person what it is. If it "
     'holds amounts, record them. If it does not, add "read_by_person": ["skipped"]')
+_PICTURE_SKIPPED = (
+    "skipped, and {pages} of it is a photo or a scan, so nothing shows what was left out. Ask the person what is on "
+    'it. If it holds amounts, record them. If it does not, add "read_by_person": ["skipped"]')
+
+
+def _is_pdf(record: LedgerRecord) -> bool:
+    return Path(record.file).suffix.lower() == ".pdf"
+
+
+def _page_names(pages: list[int]) -> str:
+    return f"page {', '.join(map(str, pages))}" if pages else ""
+
+
+def _replaced_by(record: LedgerRecord) -> list[str]:
+    """The records that hold a skipped copy's amounts; the source checks prove each link."""
+    return [str(value) for key, value in (record.source_form or {}).items()
+            if key in ("duplicate_of", "superseded_by", "included_in")]
 
 
 def unprinted_amounts(ledger: list[LedgerRecord], sources: parse_utils.SourceText) -> tuple[list[str], list[str]]:
     """What must be read again, and what rests on something other than the document's text."""
     records = [record for record in ledger if (sources.workspace / record.file).is_file()]
-    if any(Path(record.file).suffix.lower() == ".pdf" for record in records) and (
+    if any(Path(record.file).suffix.lower() in (".pdf", ".xlsx") for record in records) and (
             off_lock := parse_utils._off_lock_parsers()):
-        return [f"No PDF could be read to check its amounts: {off_lock}. Restore the pinned tree: "
+        return [f"No PDF or workbook could be read to check its amounts: {off_lock}. Restore the pinned tree: "
                 "sh agents/lib/run.sh -m pip install -r requirements.txt"], []
     stops, notes = [], []
     subtracted = any(part < 0 for record in records for parts in (record.amount_parts or {}).values() for part in parts)
     everywhere = set().union(*(sources.amounts(record.file) for record in records)) if subtracted else set()
+    everywhere |= {printed_cents(value) for record in records for category, value in record.key_boxes
+                   if category in record.read_by_person}
+    known = {record.doc_id for record in records}
     for record in records:
         name, by_person = source_display_name(record.file), record.read_by_person
         readable = sources.readable(record.file)
+        pages = _page_names(sources.pictures(record.file)) if readable and _is_pdf(record) else ""
         if record.skipped is not None:
-            if not readable and _READ_SKIPPED in by_person:
-                notes.append(f"{name}: skipped with no readable text; the person says it holds no amounts for this return.")
-            elif not readable:
-                stops.append(f"{name}: {_SKIPPED_SCAN}.")
+            if (readable and not pages) or known & set(_replaced_by(record)):
+                continue
+            if _READ_SKIPPED in by_person:
+                notes.append(f"{name}: skipped with no readable text{pages and ' on ' + pages}; the person says it holds "
+                             "no amounts for this return.")
+            else:
+                stops.append(f"{name}: {_PICTURE_SKIPPED.format(pages=pages) if pages else _SKIPPED_SCAN}.")
             continue
-        unprinted = _unprinted(record, sources, everywhere)
+        unprinted = _unprinted(record, _printed_for(record, records, sources), everywhere) if readable else _unseen(record)
         read = [item for item in unprinted if item in by_person]
-        worked_out = [item for item in unprinted if item not in read and (item in _WORKED_OUT or record.foreign)]
+        worked_out = [item for item in unprinted if item not in read and readable
+                      and (item in _WORKED_OUT or record.foreign)]
         wrong = [item for item in unprinted if item not in read and item not in worked_out]
         if read:
             notes.append(f"{name}: read from the document by the person, not checked against its text: {', '.join(read)}.")
+        if pages:
+            notes.append(f"{name}: {pages} is a photo or a scan that was not read. Check that no amount on it is missing.")
         if worked_out:
             notes.append(f"{name}: worked out or converted, not printed in the document: {', '.join(worked_out)}.")
         if wrong and readable:
             stops.append(f"{name}: the document does not print the recorded {', '.join(wrong)}. {_READ_AGAIN}.")
         elif wrong:
             stops.append(f"{name}: {_NO_TEXT.format(names=', '.join(wrong))}.")
-    return stops, notes + _corrected_basis_notes(records, sources)
+    return stops, notes + _cited_amount_notes(records, sources)
 
 
-def _corrected_basis_notes(records: list[LedgerRecord], sources: parse_utils.SourceText) -> list[str]:
+def _cited_amount_notes(records: list[LedgerRecord], sources: parse_utils.SourceText) -> list[str]:
     files = {record.doc_id: record.file for record in records}
     notes = []
     for record in records:
         for sale in record.broker_sales or []:
-            source = files.get(str((sale.get("basis_evidence") or {}).get("doc_id")))
-            if source and printed_cents(_figure(sale["corrected_basis"])) not in sources.amounts(source):
-                notes.append(f"{source_display_name(source)}: does not print a corrected basis recorded from it for "
-                             f"{source_display_name(record.file)}; check how it was worked out.")
+            cited = [("a corrected basis", sale.get("basis_evidence") or {}, sale.get("corrected_basis"))]
+            cited += [("an adjustment", row, row.get("amount")) for row in sale.get("other_adjustments") or []]
+            for what, evidence, amount in cited:
+                source = files.get(str(evidence.get("doc_id")))
+                if source and printed_cents(_figure(amount)) not in sources.amounts(source):
+                    notes.append(f"{source_display_name(source)}: does not print {what} recorded from it for "
+                                 f"{source_display_name(record.file)}; check how it was worked out.")
     return list(dict.fromkeys(notes))
 
 
@@ -1762,10 +1816,12 @@ def _amount_fields(record: dict, boxes: dict) -> tuple[dict[str, list[float]], t
     names = record.get("read_by_person", [])
     if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
         raise ValueError("read_by_person must be a list of names")
+    boxes_left_blank = {_W2_STATUS_BOXES.get(box) for box in record.get("w2_box_status") or {}}
     skipped = record.get("skipped") is not None
     if skipped != (_READ_SKIPPED in names) and names:
         raise ValueError('read_by_person is ["skipped"] on a skipped record and nowhere else')
-    if not skipped and any(name not in known and not (name == _READ_LOTS and record.get(_READ_LOTS)) for name in names):
+    if not skipped and any(name not in known and name not in boxes_left_blank
+                           and not (name == _READ_LOTS and record.get(_READ_LOTS)) for name in names):
         raise ValueError("read_by_person may only name a category in key_boxes, a business cost or broker_sales")
     return parts, tuple(names)
 

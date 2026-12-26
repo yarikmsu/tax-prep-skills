@@ -6,6 +6,7 @@ $24,000 of withholding read as $42,000 raised the refund by $18,000 with exit 0.
 
 import json
 import subprocess
+import time
 
 import openpyxl
 import pytest
@@ -41,11 +42,17 @@ def _w2(workspace, lines=W2_LINES):
     _document(workspace / "documents/w2.pdf", "Form W-2", lines)
 
 
-def _scan(path):
-    """A page that is one picture: no text layer, as a phone photo saved to PDF."""
+def _scan(path, *pages):
+    """A page that is one picture: no text layer, as a phone photo saved to PDF. `pages` go before it:
+    a page of text, or None for a blank page."""
+    from PIL import Image
+    from reportlab.lib.utils import ImageReader
     from reportlab.pdfgen import canvas
     page = canvas.Canvas(str(path))
-    page.rect(50, 50, 400, 600, fill=1)
+    for text in pages:
+        page.drawString(50, 700, text or "")
+        page.showPage()
+    page.drawImage(ImageReader(Image.new("RGB", (40, 60), "gray")), 50, 50, 400, 600)
     page.save()
 
 
@@ -73,6 +80,11 @@ def test_the_ways_a_document_prints_one_amount(workspace, printed):
 def test_cents_printed_in_a_column_of_their_own(workspace):
     _w2(workspace, [("1 Wages", "138,000 37")])
     assert _review(workspace, _record(key_boxes={"wages": 138000.37})) == ([], [])
+
+
+def test_cents_without_a_leading_zero(workspace):
+    _w2(workspace, [("Interest", "$.37")])
+    assert _review(workspace, INTEREST | {"file": "documents/w2.pdf", "key_boxes": {"taxable_interest": .37}}) == ([], [])
 
 
 def test_a_zero_needs_no_print(workspace):
@@ -167,6 +179,24 @@ def test_a_subtotal_less_the_lots_listed_on_their_own(workspace):
     assert "broker_sales" in _review(workspace, _broker(lots))[0][0]
 
 
+def test_each_account_of_one_statement_may_print_its_own_subtotal(workspace):
+    rows, lots = [], []
+    for account, total in (("a", 50000), ("b", 70000)):
+        rows += [(f"Account {account} Box D total", f"{total:,}.00 41,000.00"), (f"Lot {account}", "2,000.00 2,600.00 wash 600.00")]
+        lots += [_lot("total", total - 2000, 38400, broker_account=account),
+                 _lot("7", 2000, 2600, broker_account=account, direct=False, wash_sale=600)]
+    _statement(workspace, *rows)
+    assert _review(workspace, _broker(lots)) == ([], [])
+
+
+def test_another_adjustment_is_looked_for_in_the_document_it_cites(workspace):
+    _statement(workspace, ("Lot 1", "10,000.00 5,500.00"), ("Fee", "25.00"))
+    fee = {"code": "E", "amount": -25, "doc_id": "broker", "sha256": "a" * 64, "reference": "fee"}
+    assert _review(workspace, _broker([_lot("1", 10000, 5500, direct=False, other_adjustments=[fee])])) == ([], [])
+    _, (note,) = _review(workspace, _broker([_lot("1", 10000, 5500, direct=False, other_adjustments=[fee | {"amount": -52}])]))
+    assert "adjustment" in note
+
+
 def test_a_corrected_basis_is_looked_for_in_the_document_it_cites(workspace):
     _statement(workspace, ("Lot 1", "10,000.00 0.00"))
     _document(workspace / "documents/supplement.pdf", "Supplement", [("Adjusted cost basis", "9,100.00")])
@@ -205,6 +235,20 @@ def test_a_column_total_counts_its_negative_cells(workspace):
     assert _review(workspace, record | {"key_boxes": {"se_health_premiums": 1200.0}})[0]
 
 
+@pytest.mark.parametrize("rows, right, wrong", [
+    ("Category,Paid\nbooks,100\npaper,200\nTotal,300\n", 300, 600),
+    ("Category,2025\nbooks,100\npaper,200\n", 300, 2325),
+    ("books,100\npaper,200\nSubtotal,300\nads,40\nink,10\nSubtotal,50\n", 350, 400),
+    ("books,100\npaper,200\n,300\n", 300, 600),
+    # A cost that only happens to equal the ones above it is still a cost.
+    ("books,100\npaper,200\nTotal Wine shop,40\nads,340\n", 680, 340.5)])
+def test_a_total_row_and_a_year_heading_are_not_added(workspace, rows, right, wrong):
+    (workspace / "documents/book.csv").write_text(rows, encoding="utf-8")
+    record = _record("book.csv", form_type="Health statement", key_boxes={"se_health_premiums": right})
+    assert _review(workspace, record) == ([], [])
+    assert _review(workspace, record | {"key_boxes": {"se_health_premiums": wrong}})[0]
+
+
 def test_the_digital_part_of_a_statement_is_printed_too(workspace):
     _statement(workspace, ("Lot 1", "10,000.00 5,500.00"), ("Digital assets", "700.00"))
     record = _broker([_lot("1", 10000, 5500)], digital_proceeds=700)
@@ -229,6 +273,15 @@ def test_a_1099k_split_adds_up_to_its_printed_gross(workspace):
     assert _review(workspace, record | {"key_boxes": boxes | {"personal_1099k": 2000.0}})[0]
 
 
+def test_a_hostile_file_neither_crashes_the_check_nor_keeps_it_busy(workspace):
+    rows = ["9" * 400, " " * 20000 + "x", ",".join(["label", "1"] * 3000)]
+    (workspace / "documents/w2.csv").write_text("\n".join(rows * 5) + "\n138000,24000,9800\n", encoding="utf-8")
+    started = time.monotonic()
+    assert _review(workspace, _record("w2.csv")) == ([], [])
+    assert time.monotonic() - started < 5
+    assert parse_utils._printed_numbers("9" * 400 + " 24,000.00") == {2400000}
+
+
 # Amounts no document prints ------------------------------------------------
 
 def test_a_computed_amount_is_a_note(workspace):
@@ -243,6 +296,38 @@ def test_a_foreign_statement_converted_to_dollars_is_a_note(workspace):
     assert not stops and "taxable_interest" in note
 
 
+def test_a_share_of_a_printed_box_is_the_box_less_the_other_share(workspace):
+    _document(workspace / "documents/misc.pdf", "Form 1099-G", [("Box 1", "10,000.00")])
+    shares = {"state_refund_1099g": 6000.0, "taxable_interest": 4000.0}
+    parts = {"state_refund_1099g": [10000, -4000], "taxable_interest": [10000, -6000]}
+    record = _record("misc.pdf", form_type="statement", key_boxes=shares)
+    assert "a share" in _review(workspace, record)[0][0]
+    assert _review(workspace, record | {"amount_parts": parts}) == ([], [])
+    # 9,000 and 4,000 do not add up to the printed 10,000.
+    wrong = {"state_refund_1099g": [13000, -4000], "taxable_interest": [10000, -6000]}
+    assert _review(workspace, record | {"key_boxes": shares | {"state_refund_1099g": 9000.0}, "amount_parts": wrong})[0]
+
+
+def test_two_sales_behind_one_1099k_total(workspace):
+    """The guide wants one lot for each sale, and the form prints only their gross."""
+    _document(workspace / "documents/broker.pdf", "Form 1099-K", [("1a Gross amount", "12,000.00")])
+    record = _broker([_lot("1", 7000, 0), _lot("2", 5000, 0)])
+    record |= {"form_type": "1099-K", "key_boxes": {"capital_proceeds": 12000.0, "form_1099k_box_1a": 12000.0}}
+    assert not _review(workspace, record)[0]
+    record["broker_sales"][1]["proceeds"], record["key_boxes"]["capital_proceeds"] = 6000, 13000.0
+    assert "broker_sales" in _review(workspace, record)[0][0]
+
+
+def test_a_corrected_form_may_keep_a_box_of_the_form_it_replaces(workspace):
+    """A Form W-2c that corrects box 2 does not print box 1 again."""
+    _w2(workspace)
+    _document(workspace / "documents/w2c.pdf", "Form W-2c", [("2 correct", "21,000.00")])
+    old = _record(key_boxes={}, skipped="superseded", source_form={"tax_year": 2025, "superseded_by": "w2c"})
+    new = _record("w2c.pdf", form_type="W-2c", key_boxes=W2_BOXES | {"federal_withholding_w2": 21000.0})
+    assert _review(workspace, old, new) == ([], [])
+    assert _review(workspace, old, new | {"key_boxes": W2_BOXES | {"wages": 118000.0}})[0]
+
+
 # Documents with no readable text -------------------------------------------
 
 def test_a_scan_stops_until_the_person_has_read_its_amounts(workspace):
@@ -253,6 +338,24 @@ def test_a_scan_stops_until_the_person_has_read_its_amounts(workspace):
     assert "federal_withholding_w2" in stop
     stops, (note,) = _review(workspace, _record(read_by_person=list(W2_BOXES)))
     assert not stops and "w2.pdf" in note and "wages" in note
+
+
+def test_a_scan_recorded_as_blank_or_foreign_still_needs_the_person(workspace):
+    _scan(workspace / "documents/w2.pdf")
+    blank = _record(key_boxes={}, w2_box_status={"1": "blank", "2": "blank"})
+    assert "wages" in _review(workspace, blank)[0][0]
+    assert not _review(workspace, blank | {"read_by_person": ["wages", "federal_withholding_w2"]})[0]
+    foreign = _record(form_type="statement", key_boxes={"taxable_interest": 9400.0}, foreign=True)
+    assert "no readable text" in _review(workspace, foreign)[0][0]
+
+
+def test_an_amount_read_from_a_scan_can_be_subtracted_elsewhere(workspace):
+    _scan(workspace / "documents/w2.pdf")
+    _document(workspace / "documents/hsa.pdf", "Form 5498-SA", [("2 Contributions", "4,300.00")])
+    w2 = _record(key_boxes={"hsa_contributions": 2000.0}, read_by_person=["hsa_contributions"])
+    hsa = _record("hsa.pdf", form_type="5498-SA", key_boxes={"hsa_contributions": 2300.0},
+                  amount_parts={"hsa_contributions": [4300, -2000]})
+    assert not _review(workspace, w2, hsa)[0]
 
 
 def test_a_document_that_cannot_be_opened_is_a_scan_too(workspace, capsys):
@@ -269,6 +372,52 @@ def test_a_skipped_scan_stops_until_the_person_has_looked_at_it(workspace):
     assert "w2.pdf" in stop and "skipped" in stop
     stops, (note,) = _review(workspace, skipped | {"read_by_person": ["skipped"]})
     assert not stops and "w2.pdf" in note
+
+
+def test_a_picture_behind_a_page_of_text(workspace):
+    """A letter with a date on page 1, and the W-2 as a picture on page 2."""
+    _scan(workspace / "documents/w2.pdf", "Letter of January 31, 2026")
+    (stop,), _ = _review(workspace, _record(key_boxes={}, skipped="a letter"))
+    assert "page 2" in stop
+    stops, (note,) = _review(workspace, _record(form_type="statement", key_boxes={"taxable_interest": 31.0}))
+    assert not stops and "page 2" in note
+
+
+def test_a_blank_page_is_not_a_picture(workspace):
+    from reportlab.pdfgen import canvas
+    page = canvas.Canvas(str(workspace / "documents/w2.pdf"))
+    page.drawString(50, 700, "This letter only says that the bank has a new address and a new name")
+    page.showPage()
+    page.showPage()
+    page.save()
+    assert _review(workspace, _record(key_boxes={}, skipped="a letter")) == ([], [])
+
+
+@pytest.mark.parametrize("link", ["duplicate_of", "superseded_by"])
+def test_a_scanned_copy_that_names_the_form_it_repeats_is_no_question(workspace, link):
+    _w2(workspace)
+    _scan(workspace / "documents/copy.pdf")
+    copy = _record("copy.pdf", key_boxes={}, skipped="copy", source_form={"tax_year": 2025, link: "w2"})
+    assert _review(workspace, _record(), copy) == ([], [])
+    assert _review(workspace, copy)[0], "the record that holds its amounts is not there"
+
+
+def test_a_long_statement_is_read_in_slices(workspace, monkeypatch):
+    _w2(workspace)
+    real, asked = parse_utils.extract_pdf_text, []
+    monkeypatch.setattr(parse_utils, "PAGES_AT_ONCE", 1)
+    monkeypatch.setattr(parse_utils, "extract_pdf_text", lambda *a, **k: asked.append(k["pages"]) or real(*a, **k))
+    _scan(workspace / "documents/long.pdf", "1,000.00", "250.00")
+    record = _record("long.pdf", form_type="1099-INT", key_boxes={"taxable_interest": 250.0})
+    assert not _review(workspace, record)[0]
+    assert asked == [[0], [1], [2]]
+
+
+def test_a_workbook_no_locked_parser_reads_is_not_called_a_scan(workspace, monkeypatch):
+    openpyxl.Workbook().save(workspace / "documents/book.xlsx")
+    monkeypatch.setattr(parse_utils, "_off_lock_parsers", lambda: "openpyxl 0.0 is not the pinned version")
+    (stop,), _ = _review(workspace, _record("book.xlsx", form_type="Health statement", key_boxes={"se_health_premiums": 1.0}))
+    assert "pinned" in stop and "scan" not in stop
 
 
 def test_a_skipped_document_with_text_is_not_looked_at(workspace):

@@ -34,6 +34,7 @@ from agents.lib import parse_records as PR  # noqa: E402
 from agents.lib import receipt as RC  # noqa: E402
 from agents.lib import return_builder as RB  # noqa: E402
 from agents.lib import tie_out as T  # noqa: E402
+from evals.fixture import _document  # noqa: E402
 from tests.filing_law import (  # noqa: E402
     TABLE_ENDING_AT_FIVE,
     TY2025_BRACKET_TOPS,
@@ -2717,6 +2718,7 @@ def test_form_8959_part_ii_comes_from_schedule_se_and_medicare_wages(tmp_path):
     ws = _schedule_c_workspace(tmp_path, net=300000, other_taxes=0, records=(
         {"wages": 100000, "ss_wages": 100000, "medicare_wages": 100000},
     ))
+    _document(ws / "documents/doc0.pdf", "Form W-2", [("1 Wages", "100,000.00")])
     _bind_trade(ws)
     result_path = ws / "result.json"
     result = json.loads(result_path.read_text())
