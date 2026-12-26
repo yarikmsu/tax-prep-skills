@@ -57,17 +57,18 @@ def test_a_finished_cache_has_an_empty_list(tmp_path):
     households.complete_law(tmp_path)
     law = json.loads((tmp_path / "tax_law_2025.json").read_text())
     assert _paths(households.profile("MFJ", ALEX), law) == ([], [])
-    law["state"]["exemption_phaseout"]["reduction_per_step"] = None
-    assert _paths(households.profile("MFJ", ALEX), law)[0] == ["state.exemption_phaseout.reduction_per_step"]
+    law["state"]["exemption_phaseout"]["reduction_per_step"] = law["state"]["amt"]["exemption"]["single"] = None
+    assert _paths(households.profile("MFJ", ALEX), law)[0] == ["state.amt.exemption.single", "state.exemption_phaseout.reduction_per_step"]
 
 
 def test_only_figures_of_this_person_are_listed():
     listed, notes = _paths(households.profile("MFJ", ALEX))
     assert not any(word in path for path in listed for word in ("hsa_limits", "irmaa", "qbi_minimum", "se_tax", "exchange_rates", "child_tax_credit"))
     assert "federal.filing_statuses.mfj.standard_deduction" in listed and "federal.filing_statuses.hoh.standard_deduction" not in listed
-    assert not any(path.endswith((".amt.exemption.single", ".amt.exemption.mfs")) for path in listed)
+    assert not any(path.endswith(("federal.amt.exemption.single", "federal.amt.exemption.mfs")) for path in listed)
     assert "federal.qbi_threshold.mfj" in listed, "any fund can pay the dividends of Form 8995"
     assert any("state template" in note for note in notes), "the cache has no state block yet"
+    assert {"state.amt", "state.estimated_tax_safe_harbor"} <= set(listed), "one row for a block that is empty"
 
 
 @pytest.mark.parametrize("year, status, figure", [(2025, "MFJ", None), (2026, "MFJ", "joint_amount"), (2026, "Single", "amount")])
@@ -190,6 +191,26 @@ def test_the_filled_list_goes_in_at_once_and_the_next_one_is_empty(tmp_path, sta
     done = _run_cli("set-many", str(tmp_path / "figures.json"), "--year", "2025", "--workspace", str(new))
     assert done.returncode == 0, done.stderr
     assert json.loads(_run_cli("needed", "2025", str(new)).stdout) == []
+
+
+@pytest.mark.parametrize("joint", [False, True])
+def test_the_listed_figures_are_enough_to_finish_a_return(tmp_path, joint):
+    """The builder reads whole California blocks, and the last check only this person's part. A live run met the difference."""
+    full, work = tmp_path / "full", tmp_path / "work"
+    full.mkdir()
+    work.mkdir()
+    households.complete_law(full)
+    law = json.loads((full / "tax_law_2025.json").read_text())
+    filing.make_workspace(work)
+    if joint:
+        filing.joint_employees(work)
+    save_tax_law(2025, create_empty_tax_law(2025), str(work))
+    set_figure(2025, "state", create_state_template("CA", 2025), filing.FTB, str(work), applies_to=2025)
+    rows, _ = figures_to_fetch(json.loads((work / "taxpayer_profile.json").read_text()), json.loads((work / "tax_law_2025.json").read_text()))
+    for row in rows:
+        set_figure(2025, row["path"], _get_path(law, row["path"]), filing.FTB if row["path"].startswith("state.") else filing.IRS, str(work), applies_to=2025)
+    filing.compute(work)
+    assert json.loads(filing.run(work, "receipt", "--for-filing", "--json", subcommand="verify"))["valid"]
 
 
 def test_a_state_without_an_income_tax_and_a_profile_with_no_status():

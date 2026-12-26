@@ -34,7 +34,7 @@ empty `value` and `source`. Fill both from the official page of the covered year
 
 **Read its notes: they name what is not on the list.** It has no figures for the income tax of a state other than
 California, for rented property, for Form 8962, 8621 or 8938. Nor does it have figures that concern only some people:
-- `federal.underpayment_rates` and California's penalty figures, when too little was paid during the year;
+- `federal.underpayment_rates` and California's `underpayment_rates`, when too little was paid during the year;
 - Medicare surcharges (`irmaa`), workplace plan limits and the credit for savers;
 - the rate of a currency that the profile does not name;
 - `state.sdi_rate`, for a person with two jobs or an SDI deduction.

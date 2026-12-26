@@ -390,7 +390,9 @@ _NOT_LISTED = {
     ("has_pfic_taxable_event",): "`federal.historical_top_rate` and `federal.underpayment_rates` for Form 8621",
     ("has_foreign_accounts", "has_foreign_financial_account"): "`federal.form_8938_thresholds`: write the row again with its source, although the file holds it",
 }
-_WHOLE_BLOCKS = ("federal.tax_table", "federal.ira_limits", "state.tax_table", "state.bracket_schedule_by_status")
+# The builder of Form 540 checks these for every filing status, and the safe harbor also where no penalty is due.
+_CA_BUILDER_BLOCKS = ("amt", "exemption_phaseout", "underpayment_screen", "estimated_tax_safe_harbor", "bracket_schedule_by_status")
+_WHOLE_BLOCKS = ("federal.tax_table", "federal.ira_limits", "state.tax_table", *(f"state.{name}" for name in _CA_BUILDER_BLOCKS))
 
 
 def _leaves(node, path: str) -> set[str]:
@@ -428,9 +430,10 @@ def _state_rows(profile: dict, law: dict, result: dict, year: int, status: str) 
         return law, set(), notes
     # A half-written set of rate schedules is an error to the check, and here only something to list.
     fields, _ = _state_figures(result, profile, law | {"state": law["state"] | {"brackets": {}}}, year, status)
-    fields = {path for path in fields if not path.startswith(("state.brackets", "state.bracket_schedule"))}
-    fields |= {f"state.brackets.{schedule}" for schedule in "xyz"} | {f"state.bracket_schedule_by_status.{key}" for key in ("single", "mfj", "mfs", "hoh", "qss")}
-    return law, fields | {"state.caleitc.income_limit", "state.caleitc.investment_income_limit"}, notes
+    seed = cache.create_state_template("CA", tax_year=year)
+    fields = {path for path in fields if not path.startswith("state.brackets")} | {f"state.brackets.{schedule}" for schedule in "xyz"}
+    fields = fields.union(*(_leaves(seed[name], f"state.{name}") for name in _CA_BUILDER_BLOCKS))
+    return law, fields | {"state.dependent_exemption.amount", "state.caleitc.income_limit", "state.caleitc.investment_income_limit"}, notes
 
 
 def figures_to_fetch(profile: dict, law: dict) -> tuple[list[dict], list[str]]:
