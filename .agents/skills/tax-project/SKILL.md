@@ -62,8 +62,8 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
 ### Procedure
 
 1. **Validate prerequisites.** Confirm `taxpayer_profile.json` and `tax_law_{year}.json` exist. If not, stop and tell the user to run `/tax-setup {year}`.
-   **Open a pay stub, a broker file or last year's return only with** `sh agents/lib/run.sh agents/lib/parse_utils.py extract FILE`
-   (or `csv`, `excel`): it hides a Social Security number, and any other reader sends the whole number to the company that runs your model.
+   **Open a pay stub, a broker file or last year's return only with** `sh agents/lib/run.sh agents/lib/parse_utils.py extract 'FILE'`
+   (or `csv`, `excel`). It hides a Social Security number; any other reader sends the whole number to the company that runs your model. It refuses a file outside the workspace: ask the user to put it in `documents/` (last year's return in `documents/prior_return/`).
 
 2. **Load or create `projection_inputs.json`.** If paystubs are available,
    optionally populate YTD via the local importer first:

@@ -40,8 +40,8 @@ ready for tax year **2025** only.
 - Never put your documents, or this folder after you have used it, on GitHub.
 - It keeps only the last four digits of a Social Security number, and its own reader hides
   the rest before the agent sees the page. **An agent must open each document with that reader:**
-  `sh agents/lib/run.sh agents/lib/parse_utils.py extract FILE`. Another way of opening it
-  shows the whole number, so black the number out first if you can.
+  `sh agents/lib/run.sh agents/lib/parse_utils.py extract 'FILE'`. Another way of opening it
+  shows the whole number.
 
 ## Install
 
@@ -71,8 +71,8 @@ the name, write "follow `.agents/skills/tax-setup/SKILL.md`" with the right name
 
 1. `/tax-setup 2026`: answers about you, and the year's tax figures. **Write the year.**
    Without it, the command takes last year.
-2. `/tax-project 2026`: your tax for the whole year. Have your latest pay stub and last
-   year's return ready. Ask it to save the projection for year-end planning.
+2. `/tax-project 2026`: your tax for the whole year. Put your latest pay stub in `documents/`
+   and last year's return in `documents/prior_return/` first. Ask it to save the projection for year-end planning.
 3. `/tax-harvest`: which losing investments are worth selling. Export your lots
    ("unrealized gain/loss by lot") from your broker first.
 4. `/tax-roth-convert`: what it costs to move money from an IRA to a Roth IRA now.

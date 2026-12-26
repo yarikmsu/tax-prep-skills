@@ -21,6 +21,7 @@ NUMBER = "-".join(("123", "45", "8890"))
     ("docs/START-HERE.md", "## What to type"),
     (".agents/skills/tax-setup/SKILL.md", "### 1. "),
     (".agents/skills/tax-project/SKILL.md", "2. **Load or create"),
+    (".agents/skills/tax-rollover/SKILL.md", "### 2. "),
 ])
 def test_the_masked_reader_is_named_before_the_first_document_is_read(name, before):
     """In December no step uses /tax-parse, the one skill that named it: 2 of 4 agents printed a pay stub with the full number."""
@@ -54,3 +55,35 @@ def test_a_long_broker_statement_is_given_whole(tmp_path, capsys):
     assert "Too long" not in capsys.readouterr().out
     papers = (tmp_path / "reviews" / "2025-software-check-papers.md").read_text(encoding="utf-8")
     assert "1,851,840.00" in papers and review_findings._CUT not in papers
+
+
+def test_a_reply_about_a_paper_cut_at_another_place_is_refused(tmp_path, capsys, monkeypatch):
+    """The first version gave 60,000 characters. A reply about those papers must not pass as a check of the whole document."""
+    CASES["investor"].build(tmp_path)
+    software_returns.write_software_return(tmp_path / "return.pdf", "investor", False)
+    marks = {review_findings.papers_mark(tmp_path, 2025, "return.pdf")}
+    for limit in ("_DOCUMENT_CHARACTERS", "_ALL_CHARACTERS", "_SOFTWARE_CHARACTERS"):
+        with monkeypatch.context() as changed:
+            changed.setattr(review_findings, limit, 60_000)
+            marks |= {review_findings.papers_mark(tmp_path, 2025, "return.pdf"), review_findings.papers_mark(tmp_path, 2025)}
+    assert len(marks) == 7
+
+
+@pytest.mark.parametrize(("lengths", "room"), [
+    ([], 100), ([90, 100], 100), ([10, 20, 30], 100), ([500], 100),  # nothing but the limit of one document
+    ([100, 100, 100, 100], 60), ([10, 100, 100, 100], 76), ([500, 500, 40], 100), ([500, 500, 500], 80),
+])
+def test_only_the_longest_documents_are_cut_when_all_do_not_fit(monkeypatch, lengths, room):
+    monkeypatch.setattr(review_findings, "_DOCUMENT_CHARACTERS", 100)
+    monkeypatch.setattr(review_findings, "_ALL_CHARACTERS", 240)
+    assert review_findings._room(lengths) == room
+    assert sum(min(length, room) for length in lengths) <= 240
+
+
+def test_a_document_that_does_not_fit_beside_the_others_is_named(tmp_path, capsys, monkeypatch):
+    CASES["investor"].build(tmp_path)
+    software_returns.write_software_return(tmp_path / "return.pdf", "investor", False)
+    monkeypatch.setattr(review_findings, "_ALL_CHARACTERS", 2_000)
+    assert review_findings._main(["--workspace", str(tmp_path), "papers", "--software", "return.pdf"]) == 0
+    said = capsys.readouterr().out
+    assert "Too long" in said and "1099B_Northgate.pdf" in said and "1099INT_BaySavings.pdf" not in said

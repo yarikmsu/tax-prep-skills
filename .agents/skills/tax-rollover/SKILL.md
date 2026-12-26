@@ -56,7 +56,8 @@ follow [references/prior-return-import.md](references/prior-return-import.md).
 The importer currently has reviewed TY2025 official-line mappings only, for
 rollover into TY2026. It creates an owner-only, pending archive seed. Neither
 the agent nor `rollover` may use a pending seed. Confirm every extracted figure
-against the PDF, resolve the ownership and missing-worksheet questions, and
+against the PDF, opened with `sh agents/lib/run.sh agents/lib/parse_utils.py extract 'FILE'`,
+which hides its Social Security numbers. Resolve the ownership and missing-worksheet questions, and
 record that review through the importer. Missing values are never zeros.
 This seed is only for rollover, never a complete computed-return baseline.
 

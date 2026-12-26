@@ -18,7 +18,7 @@ These rules are absolute. Violating one is worse than failing the task.
 - **NEVER store or emit a full SSN.** Record only the last four digits, in
   `ssn_last4` fields, formatted `XXX-XX-{last4}`, and never extract a full one, even
   into an intermediate file. **Open every document with**
-  `sh agents/lib/run.sh agents/lib/parse_utils.py extract FILE` (or `csv`, `excel`): it
+  `sh agents/lib/run.sh agents/lib/parse_utils.py extract 'FILE'` (or `csv`, `excel`): it
   masks the number. `pdfplumber`, `cat` or a page viewer sends it to your model's provider.
 - **Restrict every file holding PII or financial data** immediately after
   writing it — `taxpayer_profile.json`, `result.json`, `answers.md`, `FBAR_*.md`,
