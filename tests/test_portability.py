@@ -982,14 +982,6 @@ class TestSkillLayout:
         # Neither file may simply run out: the reader has to be sent on.
         assert "interview-income.md" in parts[0][-300:] and "SKILL.md" in parts[1][-800:]
 
-    def test_one_read_shows_a_whole_guide(self):
-        """An agent reads a file up to about 25,000 tokens, which was 52,000 bytes of these guides, and gets no error for the rest.
-
-        Four guides were longer: a live run never saw Schedule A, which stood after the cut. Split a guide that grows; do not shorten its rules.
-        """
-        long = {str(p.relative_to(SKILLS_DIR)): p.stat().st_size for p in SKILLS_DIR.rglob("*.md") if p.stat().st_size > 50_000}
-        assert not long
-
     def test_old_flat_location_is_gone(self):
         assert not (REPO / "agents" / "skills").exists(), (
             "agents/skills/ must not survive the move — a stale copy would drift "

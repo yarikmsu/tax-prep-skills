@@ -366,3 +366,13 @@ def test_the_guides_name_what_two_live_runs_got_wrong():
     fetch = _words(REPO / ".agents/skills/tax-setup/references/tax-law-fetch.md")
     assert "Rev. Proc. 2024-40 prints a 2025 standard deduction that a later law raised" in fetch
     assert "run the builder again" in _words(REPO / ".agents/skills/tax-compute/references/finalize.md")
+
+
+def test_one_read_shows_a_whole_guide():
+    """An agent reads a file up to about 25,000 tokens, which was 52,000 bytes of these guides, and gets no error for the rest.
+
+    Four guides were longer: a live run never saw Schedule A, which stood after the cut. Split a guide that grows; do not shorten its rules.
+    """
+    guides = list((REPO / ".agents/skills").rglob("*.md"))
+    assert len(guides) > 20
+    assert not {str(guide.relative_to(REPO)) for guide in guides if guide.stat().st_size > 50_000}
