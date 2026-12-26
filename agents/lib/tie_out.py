@@ -191,6 +191,13 @@ _INFORMATIONAL.update(CA_INVESTMENT_COMPONENTS, _SPECIAL_RATE_GAIN_CATEGORIES)
 _INFORMATIONAL.add(source_reconciliation.BOOK_GROSS)
 _INFORMATIONAL.update(HEALTH_BOXES, PLAN_BOXES, {W2_DEFERRAL, "qbi_dividends"})
 _INFORMATIONAL.update({"rrta_compensation", "rrta_tier1_tax_withheld"})
+# Each Schedule A paper category and the `compute_schedule_a` inputs it supports.
+_DEDUCTION_PAPERS = {
+    "mortgage_interest": ("mortgage_interest", "mortgage_points"),
+    "real_estate_taxes": ("real_estate_taxes",),
+    "charitable_gifts": ("charitable_cash", "charitable_noncash"),
+}
+_INFORMATIONAL.update(_DEDUCTION_PAPERS)
 
 # Informational categories that are POTENTIALLY taxable — never silently
 # skipped: their presence in the ledger emits a loud advisory (not a
@@ -970,6 +977,42 @@ def _retained(record: LedgerRecord) -> str | None:
     """The record that holds the amounts of an exact copy or a replaced form; the source checks prove the link."""
     link = record.source_form or {}
     return link.get("duplicate_of") or link.get("superseded_by")
+
+
+def _deduction_papers(sums: dict[str, float], result: dict, tolerance: float) -> tuple[list[str], list[str]]:
+    """Schedule A's inputs against the papers behind them: what must be fixed, and what a person should look at.
+
+    More than the papers is too little tax. For gifts it is only named: a small cash gift can rest on a bank record.
+    """
+    section = result.get("schedule_a")
+    inputs = section.get("inputs") if isinstance(section, dict) else None
+    stops, notes = [], []
+    for category, names in _DEDUCTION_PAPERS.items():
+        papers = sums.get(category)
+        if not isinstance(inputs, dict) or not inputs:
+            if papers:
+                notes.append(f"{category} ({papers:,.2f}): Schedule A was not worked with compute_schedule_a, so nothing "
+                             "shows whether these papers give a larger deduction, federal or state.")
+            continue
+        values = [inputs.get(name) or 0 for name in names]
+        if any(type(value) not in (int, float) or not math.isfinite(value) or value < 0 for value in values):
+            stops.append(f"{category}: schedule_a.inputs holds a value that is not an amount.")
+            continue
+        used = round(sum(values), 2)
+        if papers is None:
+            if used:
+                notes.append(f"{category}: Schedule A uses {used:,.2f} and no paper in the ledger shows it. Record the paper, "
+                             "or check what the person keeps as proof.")
+        elif used - papers > tolerance:
+            line = f"{category}: Schedule A uses {used:,.2f}, more than the papers show ({papers:,.2f})."
+            if category == "charitable_gifts":
+                notes.append(f"{line} Check what the person keeps as proof of the rest.")
+            else:
+                stops.append(f"{line} Read the papers again. If a paper is missing, add it to documents/ and record it.")
+        elif papers - used > tolerance:
+            notes.append(f"{category}: Schedule A uses {used:,.2f}, less than the papers show ({papers:,.2f}). Check that the "
+                         "rest is not deductible here, or belongs to another form or person.")
+    return stops, notes
 
 
 def _other_year(record: LedgerRecord, year: object) -> int | None:
@@ -4519,6 +4562,10 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
             category=cat, ledger_total=round(sums[cat], 2),
             result_total=round(result_total, 2), delta=delta,
             ok=ok, advisory=cat in _ADVISORY_MISMATCH_CATEGORIES))
+
+    deduction_stops, deduction_notes = _deduction_papers(sums, result, tolerance)
+    missing_targets += deduction_stops
+    advisories += deduction_notes
 
     records_by_id = {rec.doc_id: rec for rec in ledger}
     marketplace_files = {rec.file for rec in ledger if is_form_1095a(rec)}

@@ -1,0 +1,100 @@
+"""Schedule A's mortgage interest, property tax and gifts against the papers in the folder.
+
+The amounts are those of a joint couple with a $26,000 Form 1098, two $7,000 tax
+installments and one $5,000 gift. A digit read wrong (62,000) had no gate at all.
+"""
+
+import pytest
+
+from agents.lib import parse_utils
+from agents.lib import tie_out as T
+from evals.fixture import _document
+
+PAPERS = {"mortgage_interest": 26000.0, "real_estate_taxes": 14000.0, "charitable_gifts": 5000.0}
+INPUTS = {"mortgage_interest": 26000.0, "mortgage_points": 0.0, "real_estate_taxes": 14000.0,
+          "charitable_cash": 5000.0, "charitable_noncash": 0.0}
+
+
+def _record(category, amount, **fields):
+    return {"doc_id": category.split("_")[0], "file": f"documents/{category}.pdf", "form_type": "Statement", "payer": "Payer",
+            "person": "joint", "key_boxes": {category: amount}} | fields
+
+
+def _report(papers=PAPERS, schedule_a=None, **inputs):
+    ledger = T.load_ledger({"records": [_record(*paper) for paper in papers.items()]})
+    section = {"use_itemized": True, "inputs": INPUTS | inputs} if schedule_a is None else schedule_a
+    result = {"meta": {"tax_year": 2025}, "schedule_a": section}
+    return T.evaluate(ledger, result, [record.file for record in ledger])
+
+
+def _about(lines, name):
+    return [line for line in lines if name in line]
+
+
+def test_the_same_amounts_say_nothing():
+    report = _report()
+    for name in PAPERS:
+        assert not _about(report.missing_result_targets, name) and not _about(report.advisories, name)
+
+
+@pytest.mark.parametrize("name, inputs", [
+    ("mortgage_interest", {"mortgage_interest": 62000.0}),
+    ("mortgage_interest", {"mortgage_points": 900.0}),
+    ("real_estate_taxes", {"real_estate_taxes": 41000.0})])
+def test_a_deduction_above_its_papers_stops(name, inputs):
+    """Too large a deduction is too little tax."""
+    [line] = _about(_report(**inputs).missing_result_targets, name)
+    assert "more than the papers show" in line
+
+
+def test_a_gift_above_its_papers_is_named():
+    """A small cash gift can rest on a bank record that nobody put in the folder."""
+    report = _report(charitable_noncash=300.0)
+    assert not _about(report.missing_result_targets, "charitable_gifts")
+    assert "more than the papers show" in _about(report.advisories, "charitable_gifts")[0]
+
+
+@pytest.mark.parametrize("name, inputs", [
+    ("mortgage_interest", {"mortgage_interest": 20000.0}), ("real_estate_taxes", {"real_estate_taxes": 0.0}),
+    ("charitable_gifts", {"charitable_cash": 500.0})])
+def test_a_deduction_below_its_papers_is_named(name, inputs):
+    report = _report(**inputs)
+    assert not _about(report.missing_result_targets, name)
+    assert "less than the papers show" in _about(report.advisories, name)[0]
+
+
+def test_a_deduction_with_no_paper_is_named():
+    report = _report(papers={})
+    assert not _about(report.missing_result_targets, "mortgage_interest")
+    assert "no paper" in _about(report.advisories, "mortgage_interest")[0]
+
+
+@pytest.mark.parametrize("section", [{}, {"use_itemized": False, "inputs": None}, None])
+def test_papers_that_no_schedule_a_used_are_named(section):
+    """The larger deduction was never looked for."""
+    result = {"meta": {"tax_year": 2025}} | ({} if section is None else {"schedule_a": section})
+    ledger = T.load_ledger({"records": [_record("mortgage_interest", 26000.0)]})
+    report = T.evaluate(ledger, result, ["documents/mortgage_interest.pdf"])
+    assert "Schedule A was not worked" in _about(report.advisories, "mortgage_interest")[0]
+
+
+def test_rounding_to_the_dollar_is_not_a_difference():
+    report = _report(papers=PAPERS | {"mortgage_interest": 25999.6})
+    assert not _about((report.missing_result_targets + report.advisories), "mortgage_interest")
+
+
+@pytest.mark.parametrize("value", ["26000", True, float("nan"), -5.0])
+def test_an_input_that_is_not_an_amount_stops(value):
+    assert "is not an amount" in _about(_report(mortgage_interest=value).missing_result_targets, "mortgage_interest")[0]
+
+
+def test_a_misread_paper_stops_and_two_installments_do_not(tmp_path):
+    (tmp_path / "documents").mkdir()
+    _document(tmp_path / "documents/mortgage_interest.pdf", "Form 1098", [("1 Mortgage interest received", "26,000.00")])
+    _document(tmp_path / "documents/real_estate_taxes.pdf", "Secured property tax", [
+        ("First installment", "7,000.00"), ("Second installment", "7,000.00")])
+    tax = _record("real_estate_taxes", 14000.0, amount_parts={"real_estate_taxes": [7000.0, 7000.0]})
+    for interest, stops in ((26000.0, 0), (62000.0, 1)):
+        ledger = T.load_ledger({"records": [_record("mortgage_interest", interest), tax]})
+        said, _ = T.unprinted_amounts(ledger, parse_utils.SourceText(tmp_path))
+        assert len(said) == stops and all("does not print the recorded mortgage_interest" in line for line in said)

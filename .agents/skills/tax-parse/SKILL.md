@@ -388,8 +388,8 @@ Rules:
   | 1099-INT box 6 / 1099-DIV box 7 | `foreign_tax_paid` in USD from qualified payee statements, including their consolidated equivalents; count each amount once |
   | 1099-DIV box 1a / 1b / eligible box 5 | `ordinary_dividends` / `qualified_dividends` / `qbi_dividends`. Verify REIT eligibility and reconcile box 5 to `dividend_detail.total_sec_199a`. |
   | 1099-DIV box 2a | `capital_gain_distributions` (→ Schedule D line 13) |
-  | 1099-DIV box 2b | `unrecaptured_section_1250_gain` (part of box 2a; prices the Schedule D Tax Worksheet) |
-  | 1099-DIV box 2d | `collectibles_gain_distributions` (part of box 2a; prices the Schedule D Tax Worksheet) |
+  | 1099-DIV box 2b / box 2d | `unrecaptured_section_1250_gain` / `collectibles_gain_distributions` (parts of box 2a; they price the Schedule D Tax Worksheet) |
+  | Form 1098 boxes 1 + 6 / property tax paid this year (bill, or Form 1098 box 10) / gift letters | `mortgage_interest` / `real_estate_taxes` / `charitable_gifts`, for a home and gifts of the person, not a rental or a business. Use `amount_parts` for a sum. The tie-out compares them with the inputs of `compute_schedule_a`: more interest or property tax than the papers show stops it |
   | 1099-DIV box 12 | `exempt_interest_dividends` AND inclusive `tax_exempt_interest` (add to INT box 8, never to ordinary dividends); retain per-fund detail and annual qualification evidence |
   | Fund portion of 1099-DIV box 1a | `fund_ordinary_dividends` AND inclusive `ordinary_dividends`; a component, never additional federal income |
   | 1099-R box 1 / 2a | `retirement_gross` / `retirement_taxable` (box 2a is ADVISORY at the gate — the return may legitimately recompute 4b/5b via Form 8606 basis, QCD, or rollover; OMIT `retirement_taxable` when box 2b "taxable amount not determined" is checked — box 1 still hard-ties) |
