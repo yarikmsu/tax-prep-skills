@@ -308,7 +308,8 @@ class HoldingLot:
 
     @property
     def held_back(self) -> bool:
-        return self.allowed_loss > 0 and bool(self.history_gap or self.classification_gaps)
+        # A lot at its cost has these only if `planned_sales` names it: it can hold back the sale of a losing one.
+        return (self.allowed_loss > 0 or self.unrealized_loss == 0) and bool(self.history_gap or self.classification_gaps)
 
 
 def _required_str(d: dict, key: str, label: str) -> str:
@@ -1029,6 +1030,10 @@ def _match_sales(
         # Where each kind of slice went: a replacement, or allowed.
         destinations: set = set()
         for loss_slice in sorted(slices, key=lambda part: tuple(-key for key in _slice_kind(part))):
+            if not loss_slice.cents:
+                # §1091 disallows a loss. Shares without one take no replacement from a sale that has one.
+                destinations.add("allowed")
+                continue
             used_shares = Fraction(0)
             used_cents = 0
             while used_shares < loss_slice.quantity and replacement_cursor < len(available):
@@ -2525,8 +2530,9 @@ def render_markdown(r: HarvestReport) -> str:
                   "in the plan or the savings until `holdings.json` fixes that and the scan "
                   "re-runs.", ""]
     if review_held:
+        amount = sum(l.allowed_loss for l in review_held)
         lines += [f"> **⚠ Wash-sale review incomplete — "
-                  f"{_money(sum(l.allowed_loss for l in review_held))} of losses held "
+                  f"{f'{_money(amount)} of losses' if amount else 'the plan is'} held "
                   "back.** Each lot under "
                   f"\"{held_title}\" names its reason: a purchase of another ticker that "
                   "needs a reviewed decision in `wash_sale_classifications`; an order the file "
@@ -2750,6 +2756,9 @@ def render_markdown(r: HarvestReport) -> str:
 
     blocked = [l for l in r.lots if l.wash_sale_status == "fully_blocked" and l.id not in sold_ids]
     if blocked:
+        # Only shares in a taxable account can give the loss back.
+        freed = [l.id for l in blocked if l.wash_sale_adjustments
+                 and all(a["complete"] and not a["permanent_loss"] and a["basis_increase"] for a in l.wash_sale_adjustments)]
         lines += ["## Fully wash-sale blocked lots", "",
                   "_These lots have replacement purchases matching at least the lot's "
                   "share count in the ±30-day §1091 window. Selling one calls for "
@@ -2762,9 +2771,9 @@ def render_markdown(r: HarvestReport) -> str:
                   "Future-year tax savings depend on later trades. **Exception:** if the replacement was bought inside an "
                   "seller's own IRA/Roth (Rev. Rul. 2008-5), the loss is PERMANENTLY lost — an IRA has "
                   "no adjustable basis to absorb it._", "",
-                  "_**If you can sell the replacement shares too:** sell all of them, old and new, this year, after the new ones "
-                  "came in, and buy none for 30 days. Then the loss can count this year. To price it, list the new shares as a lot, set "
-                  "`as_of` to that sale and name both lots in `planned_sales`._", "",
+                  *([f"_**Lots {', '.join(freed)}, if you can sell the replacement shares too:** sell all of them, old and new, this year, after "
+                     "the new ones came in, and buy none for 30 days. Then the loss can count this year. To price it, list the new shares "
+                     "as a lot, set `as_of` to that sale and name both lots in `planned_sales`._", ""] if freed else []),
                   "| Lot | Ticker | Account | Loss | Blocked by |",
                   "|---|---|---|---:|---|"]
         for l in blocked:
@@ -2800,7 +2809,7 @@ def render_markdown(r: HarvestReport) -> str:
         lines.append("")
 
     # Gain lots — for visibility (no action recommended this year)
-    gains = [l for l in r.lots if l.unrealized_loss == 0 and l.id not in sold_ids]
+    gains = [l for l in r.lots if l.unrealized_loss == 0 and l.id not in sold_ids and not l.held_back]
     if gains:
         lines += ["## Positions at a gain (no harvest action)", "",
                   "| Lot | Ticker | Account | Held | Unrealized gain |",

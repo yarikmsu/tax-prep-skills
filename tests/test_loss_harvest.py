@@ -4114,6 +4114,9 @@ def test_a_purchase_after_the_sale_holds_the_plan():
     later = {"ticker": "ACMW", "account": "A", "date": "2027-01-04", "kind": "buy", "quantity": 20, "account_type": "taxable", "cost_basis": 4000}
     report = _build(holdings=_after_a_vest(txns=[later]))
     assert (report.total_loss_harvested, report.wash_sale_blocked_loss, report.planned_sale_lot_ids) == (0, 3000, [])
+    page = lh.render_markdown(report)
+    assert lh.SLICE_GAP in page and "the plan is held back" in page, "the reason stands at the new shares"
+    assert "Positions at a gain" not in page and "sell all of them, old and new" not in page, "both are named already"
 
 
 @pytest.mark.parametrize("holdings", [_after_a_vest(new_value=16000.01), _after_a_vest(new_value=16800), _after_a_vest(tax_advantaged=True)],
@@ -4135,4 +4138,21 @@ def test_a_separate_return_does_not_sell_the_shares_of_the_spouse():
 
 
 def test_the_page_says_when_the_new_shares_can_free_the_loss():
-    assert "sell all of them, old and new, this year" in lh.render_markdown(_build(holdings=_after_a_vest(plan=None)))
+    holdings = _after_a_vest(plan=None)
+    assert "sell all of them, old and new, this year" in lh.render_markdown(_build(holdings=holdings))
+    for account in ({"account_type": "ira", "owner_is_taxpayer": True}, {"account_type": "other_tax_advantaged"}):
+        vest = {**holdings["recent_transactions"][0], "account": "Other", **account}
+        page = lh.render_markdown(_build(holdings={**_holdings_with(holdings["lots"][:1], [vest])}))
+        assert "Fully wash-sale blocked" in page and "old and new" not in page, "a sale there frees nothing"
+
+
+@pytest.mark.parametrize("acquired", ["2026-08-03", "2026-09-21", "2026-10-05"], ids=["older", "same day", "newer"])
+def test_a_lot_with_no_loss_takes_no_new_shares(acquired):
+    """The 60 shares that are bought and kept block the loss, whatever else is sold beside it."""
+    lots = [{"id": "FLAT", "acquired": acquired, "quantity": 60, "cost_basis": 12000, "current_value": 12000},
+            {"id": "LOSS", "acquired": "2026-09-21", "quantity": 60, "cost_basis": 15000, "current_value": 12000}]
+    lots = [{"ticker": "ACMW", "account": name, "tax_advantaged": False, **lot} for name, lot in zip("AB", lots)]
+    bought = {"ticker": "ACMW", "account": "A", "date": "2026-12-14", "kind": "buy", "quantity": 60, "account_type": "taxable", "cost_basis": 12000}
+    for plan in (["LOSS"], ["FLAT", "LOSS"]):
+        report = _build(holdings={**_holdings_with(lots, [bought]), "planned_sales": plan})
+        assert (report.total_loss_harvested, report.wash_sale_blocked_loss, report.total_savings) == (0, 3000, 0)
