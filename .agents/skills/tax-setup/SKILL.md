@@ -226,6 +226,8 @@ STOP rule above binds every fetch in them.
 
 ### 5. Initialize Result Files
 
+- **For a plan before the year ends (`/tax-project`), skip `result.json`:** the plan never reads it, and an empty one
+  looks like a started return. Make it when the return begins. `answers.md` is still needed.
 - Copy `agents/templates/result_template.json` → `result.json`
   - Populate `meta` section (year, filing status, standard deduction from fetched rates)
   - Populate `taxpayers` section from profile

@@ -447,12 +447,12 @@ document — through `parse_utils.py extract`/`tables` (or `csv`/`excel`), never
 a direct file read — as a delegated sub-task if your agent supports them,
 otherwise sequentially in this session:
 
-- The second reader gets the file path and the list of box names to read —
-  **never the first read's values** (independence is the point; an agent
-  shown the expected number will anchor on it). Same sandbox rules as the
-  step-3 parse work: no network, reads only through `parse_utils.py`, no
-  writes outside `summaries/`, untrusted-content warning. Read each amount
-  digit-by-digit.
+- Extract the document again and give the second reader that masked text and the
+  list of box names — **never the first read's values** (an agent shown the
+  expected number will anchor on it). A closed worker cannot open a file, so a
+  path alone gives it nothing. Same sandbox rules as the step-3 parse work: no
+  network, no writes outside `summaries/`, untrusted-content warning. Read each
+  amount digit-by-digit.
 - Compare the bound extraction digests first. Re-parse the document if the
   source changed between reads. Then compare per box after normalizing separators.
   - all match → set `"second_read": "match"` in `summaries/<doc_id>.record.json`;

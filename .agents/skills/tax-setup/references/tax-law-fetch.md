@@ -66,7 +66,10 @@ published yet, and the plan reads others.
 - Search: `"IRS {year} HSA contribution limits"`
 - Search: `"IRS {year} 401k contribution limit"`
 - Search: `"IRS {year} IRA contribution limit phase out"`
-- Search: `"IRS {year} social security wage base"`
+- Social Security wage base: Schedule SE line 7 prints the one of its own year.
+  `https://www.irs.gov/pub/irs-pdf/f1040sse.pdf` is the newest form and
+  `https://www.irs.gov/pub/irs-prior/f1040sse--{year}.pdf` an earlier one. The IRS
+  topic page shows the current year's, and ssa.gov can refuse an automated reader.
 - When a filer is 65 or older by year end, or blind, fetch
   `federal.additional_standard_deduction` with `set`: `married`, or
   `unmarried` for Single and head of household. It is one amount per box,
@@ -114,7 +117,8 @@ published yet, and the plan reads others.
   Proc. §1(h) table: head of household has its own breakpoints and married
   filing separately is half of joint. A cache carrying only `single`/`mfj`
   makes the engine REFUSE to price preferential income for an HoH or MFS
-  filer rather than use the single figure.
+  filer rather than use the single figure. The `needed` list names only this
+  person's status, which is enough for the return.
 - Fetch `federal.tax_table` for every return from the covered year's Tax
   Table (Form 1040 instructions, or Publication 1040 `p1040--{year}.pdf`):
   Form 1040 line 16 uses it below its ceiling and the Tax Computation

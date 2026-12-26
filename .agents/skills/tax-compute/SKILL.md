@@ -65,6 +65,11 @@ workspace whose last run died is one where every later answer is about a
 half-written return, and a reader given that fact after two other verdicts has
 already started believing them.
 
+**Your own files stay in the workspace.** Put a worksheet, a helper script or a
+printed result in `reviews/`, and make it owner-only with
+`sh agents/lib/run.sh -m agents.lib.secure_fs`. Never use the system's temporary
+folder: it is outside the workspace, and the figures stay there.
+
 ### Step 0.5: Tax Law Freshness Verification
 
 Before any computation, verify tax law data is current:
@@ -79,7 +84,7 @@ Before any computation, verify tax law data is current:
    which says WHICH figures:
    - **FRESH:** Proceed. Print the key rates being used (standard deduction, CTC amount, top bracket) so user can eyeball them.
    - **STALE:** Search the web (live results required — tax figures change annually; if your agent's web access is unavailable or cached-only, STOP and ask the user to paste the current figures with their source URL) to check for new legislation since the fetch date (`"federal tax law changes {year} since {fetch_date}"`). Re-fetch affected rates and record each changed figure with `tax_law_fetcher.py set`. Do not re-run `set` on an unchanged figure to refresh its date: final export checks each figure's pin, covered year and checksum, not when it was written.
-   - **INCOMPLETE:** Re-fetch missing applicable fields listed in `null_fields` (same live-results requirement — with no live web access, STOP and ask the user to paste the missing figures with their source URL; never guess a rate or threshold). Keep unused blocks empty, such as exchange rates on a domestic return with no currency conversions.
+   - **INCOMPLETE:** Correct each wrong figure that `null_fields` names, and re-fetch the empty ones that apply (`tax_law_fetcher.py needed {year}` lists those of this return; same live-results requirement — with no live web access, STOP and ask the user to paste the missing figures with their source URL; never guess a rate or threshold). Keep unused blocks empty, such as exchange rates on a domestic return with no currency conversions.
    - **NOT_FOUND:** **STOP.** Tell user to run `/tax-setup` first. Do not proceed.
 4. Print the rates being used:
    ```
