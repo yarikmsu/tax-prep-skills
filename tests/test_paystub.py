@@ -96,7 +96,8 @@ def test_csv_requires_named_ytd_columns_and_ignores_unrelated_columns():
 
 TIP_ROWS = [("Social Security Tips 0.00 4,000.00", True), ("Social Security Tips 4,000.00", True), ("SS Tips YTD - 4,000.00", True),
             ("OASDI Tips: 40.00 4,000.00*", True), ("Soc Sec Tip 40.00 4,000.00", True), ("Social Security Tips 0.00 0.00", False),
-            ("Social Security Tips - -", False), ("Cash Tips 40.00 4,000.00", False), ("Class Tips 40.00 4,000.00", False)]
+            ("Soc. Sec. Tips 40.00 4,000.00", True), ("SS-Tips 40.00 4,000.00", True), ("FICA Tips 40.00 4,000.00", True),
+            ("SocialSecurityTips 40.00 4,000.00", True), ("Social Security Tips - -", False), ("Cash Tips 40.00 4,000.00", False), ("Class Tips 40.00 4,000.00", False)]
 
 
 @pytest.mark.parametrize("row,listed", TIP_ROWS)
@@ -122,6 +123,13 @@ def test_the_import_says_when_tips_may_be_missing(tmp_path, capsys, header, amou
     assert ("Social Security tips" in capsys.readouterr().out) is noted
     inputs = json.loads((tmp_path / "projection_inputs.json").read_text(encoding="utf-8"))
     validate_projection_provenance(inputs, 2026, datetime.date(2026, 6, 30), "CA")
+
+
+@pytest.mark.parametrize("first", [0, 1])
+def test_two_sources_of_one_payday_keep_the_note(first):
+    listed, plain = {**record(source="a"), "ss_tips_listed": True}, record(source="b")
+    pair = [listed, plain] if first == 0 else [plain, listed]
+    assert combine([job(records=pair)])["jobs"][0]["selected"]["ss_tips_listed"] is True
 
 
 def test_latest_per_job_is_not_sum_of_cumulative_statements():

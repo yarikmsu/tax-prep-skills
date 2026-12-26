@@ -29,11 +29,11 @@ LABELS = {"Federal Taxable Wages": "wages", "Federal Income Tax": "federal_withh
           "Social Security Wages": "ss_wages", "Medicare Wages": "medicare_wages",
           "Medicare Tax": "medicare_withheld"}
 CSV_FIELDS = ("pay_date", "period_start", "period_end", "state") + tuple(f"{k}_ytd" for k in FIELDS)
-_TIPS = re.compile(r"(?i)(?<![a-z])(?:social[ _]security|soc[ _]sec|ss|oasdi)[ _]tips?(?![a-z])")
-_TIPS_NOTE = ("A paystub lists Social Security tips on their own. The import reads only its Social Security wages, and cannot tell "
-              "whether they hold the tips. It matters only beside a side business: ask payroll, and where the wages leave the tips out, "
-              "type `ytd.ss_wages` with them into projection_inputs.json, set `paystub_provenance` to null and count the paychecks "
-              "yourself.")
+_TIPS = re.compile(r"(?i)(?<![a-z])(?:soc(?:ial)?[ ._-]*sec(?:urity)?|ss|oasdi|fica)[ ._-]*tips?(?![a-z])")
+_TIPS_NOTE = ("A paystub lists Social Security tips on their own. The import cannot tell whether its Social Security wages hold them, "
+              "so ask payroll. If they do not, a projection with a side business can show too much self-employment tax, never too "
+              "little; without a side business nothing changes. On a joint projection, enter `business_owner_ss_wages` with the "
+              "owner's tips.")
 _MONEY = r"-?\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{2})?"
 
 
@@ -212,6 +212,8 @@ def reconcile(jobs, *, year, as_of, all_jobs_confirmed):
             if pay in by_date and any(by_date[pay][k] != record[k] for k in
                                       ("ytd", "current", "period_start", "period_end")):
                 raise PaystubError("Conflicting paystubs share a pay date; resolve corrected/supplemental records")
+            if by_date.get(pay, {}).get("ss_tips_listed"):
+                record = {**record, "ss_tips_listed": True}
             by_date[pay] = record
         ordered = [by_date[d] for d in sorted(by_date)]
         for earlier, later in zip(ordered, ordered[1:]):
