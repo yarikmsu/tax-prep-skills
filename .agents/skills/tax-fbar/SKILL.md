@@ -145,9 +145,9 @@ mechanical. When `parse_ledger.json` exists (written by `/tax-parse` step 6.5):
 
 ```bash
 sh agents/lib/run.sh -c "
-import json
+import json; from agents.lib.workspace import resolve_workspace as w
 from agents.lib.tie_out import load_ledger, foreign_payers
-ledger = load_ledger(json.load(open('parse_ledger.json')))
+ledger = load_ledger(json.loads((w() / 'parse_ledger.json').read_text()))
 print('\n'.join(foreign_payers(ledger)) or '(none)')"
 ```
 

@@ -1161,6 +1161,12 @@ def _check_components(lines: dict) -> None:
             "still look computed. `result_template.json` ships every one of "
             "them at 0, so a missing one means the section was never "
             "initialised; run /tax-setup.")
+    unknown = sorted(f for f, value in lines.items() if f.startswith("line_") and f not in SLICE_FIELDS and value not in (None, 0))
+    if unknown:
+        known = {form_line(f): f for f in SLICE_FIELDS}
+        names = [f"{f} (the name is {known[form_line(f)]})" if form_line(f) in known else f for f in unknown]
+        raise Blocked(f"form_1040 has an amount on a line that nothing reads: {', '.join(names)}. It would be left out of the "
+                      "tax and the refund. Move the amount to the right line and remove this one.")
     for field in sorted(COMPONENT_FIELDS - MAY_BE_NEGATIVE):
         value = _num(lines[field], f"form_1040.{field}")
         if value < 0:

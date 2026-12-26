@@ -25,7 +25,9 @@ Update `result.json` with ALL computed values:
   `sh agents/lib/run.sh agents/lib/capabilities.py --json`
   and copy its `limitations` array verbatim into `result.json`
   `meta.limitations`. It is
-  never empty (it always carries at least the state-scope note); `/tax-generate`
+  never empty (it always carries at least the state-scope note). Then
+  run the builder again: it puts back its own lines, such as the one for the Form 540 penalty,
+  and the last check stops without them. `/tax-generate`
   prints it on page 1 so the taxpayer sees what this return does NOT cover.
 
 Update `answers.md` with computed results section.

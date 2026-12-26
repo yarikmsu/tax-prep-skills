@@ -3762,7 +3762,8 @@ def derive_ca_schedule_ca(ledger: "list[LedgerRecord]", result: dict, profile: d
         boxes = dict(rec.key_boxes)
         if rec.ca_investments is not None or any(boxes.get(k, 0) for k in relevant):
             if rec.ca_investments is None:
-                raise ValueError("re-read investment sources: legacy federal totals need ca_investments and explicit component splits")
+                raise ValueError("re-read investment sources: a California return needs ca_investments, with the interest and dividends of each document split, "
+                                 "zeros included (tax-parse, California investments)")
             investment_records.append({"key_boxes": boxes, "ca_investments": rec.ca_investments})
     federal = result.get("form_1040") or {}
     ss = _ca_input(federal.get("line_6b_taxable_ss", 0), "federally taxable Social Security")

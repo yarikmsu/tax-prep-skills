@@ -312,3 +312,34 @@ def test_a_quoted_pattern_means_files_of_the_workspace(tmp_path, names, code):
 
 def test_the_parse_guide_quotes_that_pattern():
     assert "secure_fs 'summaries/*.md' result.json" in _words(REPO / ".agents/skills/tax-parse/SKILL.md")
+
+
+@pytest.mark.parametrize("key, real", [("line_19_child_tax_credit", "line_19_ctc"), ("line_12_deduction", "line_12_standard_deduction"),
+                                       ("line_40_other", None)])
+def test_an_amount_on_a_line_that_the_form_does_not_have_is_named(tmp_path, capsys, key, real):
+    """A live run typed `line_19_child_tax_credit`: the build went on and showed 13,386 owed in place of a 6,340 refund."""
+    folder = workspace(tmp_path)
+    assert return_builder._main(["--workspace", str(folder)]) == 0
+    before = (folder / "result.json").read_bytes()
+    for value, code in ((4400, 2), ("4400", 2), (0, 0), (None, 0)):
+        result = json.loads(before)
+        result["form_1040"][key] = value
+        write_secure(folder / "result.json", json.dumps(result))
+        for option in ([], ["--check"]):
+            capsys.readouterr()
+            assert return_builder._main(["--workspace", str(folder), *option]) == code
+            told = capsys.readouterr()
+            assert (key in told.err + told.out) is bool(code)
+            assert not code or real is None or real in told.err + told.out
+
+
+def test_no_guide_opens_a_taxpayer_file_in_the_toolkits_folder():
+    """With TAX_WORKSPACE set, the toolkit's folder holds none of them."""
+    for guide in sorted((REPO / ".agents/skills").rglob("*.md")):
+        assert not re.search(r"""open\(['"](?!/)""", guide.read_text(encoding="utf-8")), guide
+
+
+def test_the_guides_name_what_two_live_runs_got_wrong():
+    fetch = _words(REPO / ".agents/skills/tax-setup/references/tax-law-fetch.md")
+    assert "Rev. Proc. 2024-40 prints a 2025 standard deduction that a later law raised" in fetch
+    assert "run the builder again" in _words(REPO / ".agents/skills/tax-compute/references/finalize.md")
