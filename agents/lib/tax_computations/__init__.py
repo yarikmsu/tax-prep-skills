@@ -3726,6 +3726,7 @@ def federal_tax(facts: FederalFacts, law: FederalLaw) -> dict:
 # Form 1040 lines 19, 23 and 28 are typed by the agent. A forgotten credit or tax left a finished-looking return, so the last check compares them
 # with the profile and the documents. It stops only where those leave no doubt.
 REVIEWED_NII = "form_8960_line_12_net_investment_income"
+REVIEWED_EARNED = "schedule_8812_line_18a_earned_income"
 _WITHHOLD_ABOVE = 200000  # IRC 3102(f)(1): an employer withholds from what it pays one person above this, whatever the status
 _FIRST_SCHEDULE_3A = 2026  # it can lower the refund of the child credit
 _ROUNDING = 2.0  # each form can be filled in whole dollars
@@ -3745,9 +3746,9 @@ def _cached_figure(law: dict, block: str, *keys: str) -> float:
 
 
 def _typed_child_credit(lines: dict, profile: dict, law: dict, status: str, year: int,
-                        business_income: "float | None") -> "tuple[list[str], list[str]]":
+                        business_income: float) -> "tuple[list[str], list[str]]":
     """The credit is at least that of the children who surely count, and at most that of everyone who can."""
-    from agents.lib.projection import _binary_status_key
+    from agents.lib.projection import joint_return_key
     people = [person for person in profile.get("dependents") or [] if isinstance(person, dict) and not person.get("_template_placeholder")]
     sure = sum(person.get("ctc_eligible") is True for person in people)
     others = sum(person.get("ctc_eligible") is False for person in people)
@@ -3757,7 +3758,7 @@ def _typed_child_credit(lines: dict, profile: dict, law: dict, status: str, year
     if not sure and not claimed and not refund:
         return [], notes
     amount = _cached_figure(law, "child_tax_credit", "amount_per_child") if possible else 0.0
-    start = _cached_figure(law, "child_tax_credit", "phase_out_start", _binary_status_key(status)) if people else 0.0
+    start = _cached_figure(law, "child_tax_credit", "phase_out_start", joint_return_key(status)) if people else 0.0
     each = _cached_figure(law, "child_tax_credit", "refundable_limit") if possible else 0.0
 
     def worth(children: int, rest: int) -> float:
@@ -3786,14 +3787,22 @@ def _typed_child_credit(lines: dict, profile: dict, law: dict, status: str, year
     if claimed < due - _ROUNDING:
         return [f"{who}. Line 19 must hold at least {_to_the_cent(due)} at this income and tax, and it has {_to_the_cent(claimed)}. {fix}"], []
     back = min(least - claimed, sure * each)
-    if business_income is None:
-        if year < _FIRST_SCHEDULE_3A and refund < back - _ROUNDING:
-            notes.append(f"The child credit is larger than the tax, and line 28 has {_to_the_cent(refund)}. Its refund depends on earned income, which holds the "
-                         "profit or loss of the business too. Check it with Schedule 8812.")
-        return [], notes
-    back = min(back, .15 * max(0, (lines.get("line_1z_total_wages") or 0) + business_income - 2500))
+    reviewed, wages = lines.get(REVIEWED_EARNED), lines.get("line_1z_total_wages") or 0
+    if reviewed is not None and (isinstance(reviewed, bool) or not isinstance(reviewed, (int, float)) or not math.isfinite(reviewed) or reviewed < 0):
+        raise ValueError(f"form_1040.{REVIEWED_EARNED} must be a number, 0 or more")
+    earned = reviewed if reviewed is not None else wages + business_income
+    share = .15 * max(0, earned - 2500)
+    ask = (f"If the earned income is not {_to_the_cent(earned)}, as with nontaxable combat pay or a Schedule K-1, record line 18a of Schedule 8812 in "
+           f"`form_1040.{REVIEWED_EARNED}`.")
+    if refund > share + _ROUNDING:
+        too_much = f"Line 28 holds {_to_the_cent(refund)}, and 15% of the earned income over 2,500 is {_to_the_cent(share)} (Schedule 8812 line 20)."
+        homes = (profile.get("residency") or {}).get("domicile_state"), (profile.get("address") or {}).get("state")
+        if possible < 3 and "PR" not in homes:
+            return [f"{too_much} {ask} {fix}"], []
+        notes.append(f"{too_much} Three children, or a home in Puerto Rico (Part II-B), can allow more: check it with Schedule 8812.")
+    back = min(back, share)
     if year < _FIRST_SCHEDULE_3A and refund < back - _ROUNDING:
-        return [f"{who}. The credit is larger than the tax, so line 28 must hold at least {_to_the_cent(back)}, and it has {_to_the_cent(refund)}. {fix}"], []
+        return [f"{who}. The credit is larger than the tax, so line 28 must hold at least {_to_the_cent(back)}, and it has {_to_the_cent(refund)}. {ask} {fix}"], []
     return [], notes
 
 
@@ -3840,7 +3849,7 @@ def _typed_other_taxes(lines: dict, law: dict, status: str, wages: float, se_tax
 
 def compare_typed_lines(lines: dict, profile: dict, law: dict, status: str, year: int, *, medicare_wages: float, highest_medicare_wages: float = 0.0,
                         unread_medicare_wages: float = 0.0, se_tax: float = 0.0, computed_medicare_tax: float = 0.0,
-                        business_income: "float | None" = 0.0, more_investment_income: bool = False) -> "tuple[list[str], list[str]]":
+                        business_income: float = 0.0, more_investment_income: bool = False) -> "tuple[list[str], list[str]]":
     """What stops the return, and what the person should look at.
 
     `highest_medicare_wages`: the largest box 5 of one W-2. `unread_medicare_wages`: box 1 above what `medicare_wages` counts, of each W-2 without a box 5.

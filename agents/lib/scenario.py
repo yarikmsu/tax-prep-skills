@@ -27,6 +27,7 @@ from agents.lib.projection import (  # noqa: E402
     SOLO_401K_PARTS,
     ProjectionError,
     _binary_status_key,
+    joint_return_key,
     additional_medicare_threshold,
     capital_gains_limits,
     _capital_loss_limit,
@@ -98,7 +99,8 @@ PLAN_KEYS = {"sep_ira"} | SOLO_KEYS  # the retirement plans of a business, Sched
 # Earlier anchors may carry Schedule C in both self_employment_net and other_income.
 # Version 1 left out the return's other adjustments and NIIT. Version 2 priced
 # NIIT with no net capital loss, and for a claimed foreign income exclusion.
-SCENARIO_INCOME_VERSION = 4
+# Version 4 gave a surviving spouse the child credit limit of a joint return.
+SCENARIO_INCOME_VERSION = 5
 
 GIFT_NOTE = ("- **A cash gift costs more than it saves.** It counts only when it is paid by December 31, in money, straight to a public "
              "charity. A gift to a donor-advised fund or a supporting organization is not priced here: beside the standard deduction it does not count. A gift "
@@ -861,7 +863,6 @@ def _rate_kwargs(profile: dict, tax_law: dict, filing_status: "str | None",
         if (_full_status_key(saved_status, "Social Security worksheet") != full_key
                 or (str(saved_status).strip().upper() == "MFJ") != (str(filing_status).strip().upper() == "MFJ")):
             raise ScenarioError("Social Security worksheet filing status differs from the planner")
-    bin_key = _binary_status_key(filing_status)
     fed = tax_law.get("federal", {}) or {}
     fstatus = (fed.get("filing_statuses", {}) or {}).get(full_key, {}) or {}
     brackets = fstatus.get("brackets") or []
@@ -874,6 +875,10 @@ def _rate_kwargs(profile: dict, tax_law: dict, filing_status: "str | None",
     ctc_cfg = fed.get("child_tax_credit", {}) or {}
     addl_cfg = fed.get("additional_medicare_tax", {}) or {}
     qbi_column = qbi_status_key(filing_status)
+    joint_key = joint_return_key(filing_status)
+    phase_out_start = (ctc_cfg.get("phase_out_start") or {}).get(joint_key)
+    if phase_out_start is None and (_num_ctc_children(profile) and ctc_cfg.get("amount_per_child") or num_other_dependents(profile)):
+        raise ScenarioError(f"Fetch federal.child_tax_credit.phase_out_start.{joint_key} with /tax-setup: without it the credit for dependents would shrink from the first dollar.")
     return {
         "brackets": brackets,
         "cg_zero_limit": cg_zero,
@@ -883,7 +888,7 @@ def _rate_kwargs(profile: dict, tax_law: dict, filing_status: "str | None",
         "num_ctc_children": _num_ctc_children(profile),
         "num_other_dependents": num_other_dependents(profile),
         "ctc_per_child": ctc_cfg.get("amount_per_child"),
-        "ctc_phase_out_start": (ctc_cfg.get("phase_out_start") or {}).get(bin_key),
+        "ctc_phase_out_start": phase_out_start,
         # A return with Form 2555 gets no refund of the credit (IRC 24(d)(3)).
         "ctc_refundable_limit": (0 if (profile.get("flags") or {}).get("claims_foreign_earned_income_exclusion") is True
                                  else ctc_cfg.get("refundable_limit")),
@@ -968,8 +973,8 @@ def resolve_base(result: dict, base_scenario: "dict | None", year: int,
         )
     # Likewise refuse a base built under a different filing status: its anchor was
     # computed with that status's brackets, but build_report recomputes the carried
-    # inputs with the CURRENT status — mixing the two is silently wrong. Compare by
-    # effective bracket key so MFJ/QSS (same brackets) are treated as compatible.
+    # inputs with the CURRENT status — mixing the two is silently wrong. MFJ and QSS
+    # share brackets and not the limit of the child credit, so both keys must agree.
     base_fs = base_scenario.get("filing_status")
     try:
         base_key = _full_status_key(base_fs, "--base scenario")
@@ -986,7 +991,7 @@ def resolve_base(result: dict, base_scenario: "dict | None", year: int,
             "/tax-scenario, or correct that field in the scenario file by "
             "hand — result.json and taxpayer_profile.json are not at fault."
         ) from None
-    if base_key != _full_status_key(filing_status, "scenario"):
+    if (base_key, joint_return_key(base_fs)) != (_full_status_key(filing_status, "scenario"), joint_return_key(filing_status)):
         raise ScenarioError(
             f"--base scenario filing status ({base_fs}) differs from current "
             f"({filing_status}). Cannot stack across filing statuses."

@@ -1109,14 +1109,11 @@ def _medicare_pay(result: dict, ledger) -> "tuple[float, float, float]":
     return max(counted, reviewed), max(pay, default=0), unread if reviewed < counted + unread else 0
 
 
-def _business_earned_income(result: dict, computed: "dict | None") -> "float | None":
-    """Net profit or loss of a business less half of its tax. None: there is one, and this does not know its whole result."""
+def _business_earned_income(result: dict, computed: "dict | None") -> float:
+    """The known net profit or loss of a business less half of its tax. A Schedule K-1 can hold more, and no line names it."""
     if computed is not None:
-        if any(row.get("other_net_profit") for row in computed["inputs"]["by_owner"].values()):
-            return None
         return round(computed["schedule_1_line_3_business_income"] - computed["schedule_1_line_15_deductible_se_tax"], 2)
-    section = _section(result, "schedule_c")
-    return section.get("line_31_net") or (None if section.get("activities") else 0)
+    return _section(result, "schedule_c").get("line_31_net") or 0
 
 
 def _more_investment_income(result: dict, profile: dict) -> bool:

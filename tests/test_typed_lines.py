@@ -21,9 +21,9 @@ CHILD, TEEN, UNSURE = {"ctc_eligible": True}, {"ctc_eligible": False}, {"first_n
 NO_TAX = {"line_19_ctc": 0, "line_18_tax_plus_schedule2": 0}
 
 
-def _found(lines, dependents=(), wages=0, status="MFJ", year=2025, flags=None, **taxes):
+def _found(lines, dependents=(), wages=0, status="MFJ", year=2025, flags=None, home=None, **taxes):
     form = {"line_1z_total_wages": 150000, "line_11_agi": 150000, "line_18_tax_plus_schedule2": 20000} | lines
-    profile = {"dependents": list(dependents), "flags": flags or {}}
+    profile = {"dependents": list(dependents), "flags": flags or {}, **(home or {})}
     return compare_typed_lines(form, profile, LAW, status, year, medicare_wages=wages, **taxes)
 
 
@@ -67,16 +67,51 @@ def test_the_credit_that_the_toolkit_cannot_be_sure_of_does_not_stop():
     assert _found(NO_TAX, [CHILD], year=2025)[0] and not _found(NO_TAX, [CHILD], year=2026)[0], "Schedule 3-A of 2026 can lower the refund"
 
 
-def test_a_business_moves_the_earned_income_so_the_refund_is_only_a_note():
+@pytest.mark.parametrize("status, right", [("MFJ", 2200), ("QSS", 0), ("Single", 0), ("HoH", 0), ("MFS", 0)])
+def test_only_a_joint_return_has_the_higher_income_limit(status, right):
+    """Schedule 8812 line 9: 400,000 for a joint return and 200,000 for all others. 45 steps of 50 take the whole 2,200."""
+    lines = {"line_11_agi": 245000, "line_1z_total_wages": 245000}
+    assert _found(lines | {"line_19_ctc": right}, [CHILD], status=status)[0] == []
+    assert _found(lines | {"line_19_ctc": 2200 - right}, [CHILD], status=status)[0]
+
+
+def test_the_refund_is_not_above_15_percent_of_the_earned_income():
+    """Schedule 8812 lines 19, 20 and 27: 15% of 3,500 less 2,500 is 150."""
+    lines = NO_TAX | {"line_1z_total_wages": 3500, "line_11_agi": 3500}
+    assert _found(lines | {"line_28_refundable_actc": 150}, [CHILD])[0] == []
+    [stop] = _found(lines | {"line_28_refundable_actc": 1500}, [CHILD])[0]
+    assert "150.00" in stop and "schedule_8812_line_18a_earned_income" in stop
+    assert _found(lines | {"line_28_refundable_actc": 1500, "schedule_8812_line_18a_earned_income": 12500}, [CHILD])[0] == [], "combat pay"
+    assert _found(lines | {"line_28_refundable_actc": 1500}, [CHILD], business_income=9000)[0] == []
+    known = {"schedule_8812_line_18a_earned_income": 12500}
+    assert "1,500.00" in _found(lines | known, [CHILD], business_income=-9000)[0][0], "the recorded amount answers for the business too"
+    for home, stopped in (({"residency": {"domicile_state": "PR"}}, False), ({"address": {"state": "PR"}}, False), ({"address": {"state": "GU"}}, True), ({}, True)):
+        stops, notes = _found(lines | {"line_28_refundable_actc": 1500}, [CHILD], flags={"bona_fide_territory_resident": True}, home=home)
+        assert bool(stops) is stopped and (stopped or "Puerto Rico" in notes[0]), "Part II-B is for Puerto Rico, not for the other territories"
+    for wrong in (float("nan"), float("inf"), True, "3500", -1):
+        with pytest.raises(ValueError, match="schedule_8812_line_18a"):
+            _found(lines | {"schedule_8812_line_18a_earned_income": wrong}, [CHILD])
+    stops, notes = _found(lines | {"line_28_refundable_actc": 1500}, [CHILD] * 3)
+    assert not stops and "earned income" in notes[0]
+
+
+def test_a_business_moves_the_earned_income():
     """Wages of 20,000 and a loss of 15,000 leave 5,000 of earned income: 375, not 1,700."""
     lines = NO_TAX | {"line_1z_total_wages": 20000, "line_28_refundable_actc": 375}
     assert _found(lines, [CHILD])[0]
     assert _found(lines, [CHILD], business_income=-15000) == ([], [])
     assert _found(lines, [CHILD], business_income=200)[0]
     assert "1,125.00" in _found(NO_TAX | {"line_1z_total_wages": 0}, [CHILD], business_income=10000)[0][0]
-    stops, notes = _found(lines, [CHILD], business_income=None)
-    assert not stops and "line 28" in notes[0]
-    assert _found(lines | {"line_28_refundable_actc": 1700}, [CHILD], business_income=None) == ([], [])
+
+
+@pytest.mark.parametrize("wages, refund, ok", [(40000, 0, False), (40000, 1700, True), (3500, 1700, False), (3500, 150, True)])
+def test_a_result_that_no_line_names_asks_for_the_earned_income(wages, refund, ok):
+    """A K-1 of an S corporation has no earned income, and one of a partnership can. Only a refund that the wages do not give asks for line 18a."""
+    lines = NO_TAX | {"line_1z_total_wages": wages, "line_11_agi": wages, "line_28_refundable_actc": refund}
+    stops, _ = _found(lines, [CHILD])
+    assert bool(stops) is not ok and (ok or "schedule_8812_line_18a_earned_income" in stops[0])
+    right = {"schedule_8812_line_18a_earned_income": 2500 + refund / .15}
+    assert _found(lines | right, [CHILD])[0] == []
 
 
 def test_other_credits_beside_the_child_credit_are_a_note():
@@ -224,10 +259,8 @@ def test_the_builder_finds_the_other_investment_income(section):
 
 
 @pytest.mark.parametrize("section, computed, income", [
-    ({}, None, 0), ({"schedule_c": {"line_31_net": -15000}}, None, -15000), ({"schedule_c": {"activities": [{}]}}, None, None),
-    ({}, {"schedule_1_line_3_business_income": 10000, "schedule_1_line_15_deductible_se_tax": 706.5, "inputs": {"by_owner": {}}}, 9293.5),
-    ({}, {"schedule_1_line_3_business_income": 0, "schedule_1_line_15_deductible_se_tax": 706.5,
-          "inputs": {"by_owner": {"primary": {"other_net_profit": 10000}}}}, None)])
+    ({}, None, 0), ({"schedule_c": {"line_31_net": -15000}}, None, -15000), ({"schedule_c": {"activities": [{}]}}, None, 0),
+    ({}, {"schedule_1_line_3_business_income": 10000, "schedule_1_line_15_deductible_se_tax": 706.5, "inputs": {"by_owner": {}}}, 9293.5)])
 def test_the_builder_finds_the_earned_income_of_a_business(section, computed, income):
     template = json.loads((REPO / "agents/templates/result_template.json").read_text(encoding="utf-8"))
     assert return_builder._business_earned_income(template | section, computed) == income

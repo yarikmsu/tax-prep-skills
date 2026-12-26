@@ -293,6 +293,20 @@ def test_compute_scenario_mfs_capital_loss_limit_is_1500():
     assert out["gross_income"] == 148500.0  # 150000 - 1500
 
 
+@pytest.mark.parametrize("status, start", [("MFJ", 400000), ("QSS", 200000), ("Single", 200000)])
+def test_only_a_joint_return_has_the_higher_child_credit_limit(status, start):
+    """Schedule 8812 line 9."""
+    table = {"standard_deduction": 15000, "brackets": [{"rate": 0.10, "min": 0, "max": None}]}
+    law = {"federal": {"filing_statuses": {"mfj": table, "single": table},
+                       "child_tax_credit": {"phase_out_start": {"single": 200000, "mfj": 400000}}}}
+    assert sc._rate_kwargs({}, law, status, _RETURN)["ctc_phase_out_start"] == start
+    law["federal"]["child_tax_credit"] = {"amount_per_child": 2200, "phase_out_start": {}}
+    assert sc._rate_kwargs({}, law, status, _RETURN)["ctc_phase_out_start"] is None, "nobody needs it"
+    for eligible in (True, False):  # an empty limit would shrink the credit from the first dollar
+        with pytest.raises(sc.ScenarioError, match="phase_out_start"):
+            sc._rate_kwargs({"dependents": [{"first_name": "Casey", "ctc_eligible": eligible}]}, law, status, _RETURN)
+
+
 def test_rate_kwargs_sets_mfs_capital_loss_limit():
     b = [{"rate": 0.10, "min": 0, "max": None}]
     tax_law = {"federal": {"filing_statuses": {
@@ -796,13 +810,14 @@ def test_stacking_rejects_mismatched_filing_status():
         _build(["wages=1"], base_scenario=base)
 
 
-def test_resolve_base_allows_mfj_qss_equivalence():
-    # MFJ and QSS share the same brackets, so stacking across them is compatible.
+def test_resolve_base_refuses_a_joint_base_for_a_surviving_spouse():
+    # The same brackets, and another limit for the child credit (Schedule 8812 line 9).
     base = {"schema": "tax-scenario/v1", "tax_year": 2026, "filing_status": "MFJ",
             "inputs": {}, "anchor": {"line_24": 1.0, "baseline_recompute_total": 1.0}}
-    sc.resolve_base({}, base, 2026, "QSS")  # no raise
-    with pytest.raises(sc.ScenarioError):
-        sc.resolve_base({}, base, 2026, "single")
+    sc.resolve_base({}, base, 2026, "mfj")  # no raise
+    for status in ("QSS", "single"):
+        with pytest.raises(sc.ScenarioError, match="filing status"):
+            sc.resolve_base({}, base, 2026, status)
 
 
 def test_stacking_rejects_non_numeric_base_input():
@@ -1630,9 +1645,10 @@ def test_schedule_c_stacking_requires_a_current_anchor(tmp_path, capsys):
 
     # Pre-AA144 bases already had the business profit in other_income. Version 2
     # priced the investment tax with no net capital loss. Version 3 left the
-    # refund of the child credit out of the total.
+    # refund of the child credit out of the total. Version 4 gave a surviving
+    # spouse the child credit limit of a joint return.
     saved["inputs"]["other_income"] += 80000
-    for version in (None, 2, 3):
+    for version in (None, 2, 3, 4):
         saved["anchor"]["income_version"] = version
         write_secure(first, json.dumps(saved))
         assert sc._main([*args, "--base", str(first), "--name", "stacked", "ira_distribution=30000"]) == 1

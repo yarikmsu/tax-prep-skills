@@ -138,7 +138,7 @@ def _federal_figures(result: dict, profile: dict, law: dict, year: int, status: 
     flags = profile.get("flags") or {}
     form = result.get("form_1040") or {}
     filing_key = "mfj" if status == "qss" else status
-    two_status_key = "mfj" if filing_key == "mfj" else "single"
+    two_status_key = "mfj" if status == "mfj" else "single"  # a surviving spouse has the limits of a single person here
     fields = {f"federal.filing_statuses.{filing_key}.brackets", f"federal.filing_statuses.{filing_key}.standard_deduction"}
 
     # An itemizer's too, since the two deductions are compared. On a separate return the spouse's boxes can count.
@@ -206,9 +206,7 @@ def _federal_figures(result: dict, profile: dict, law: dict, year: int, status: 
     if (_section_present(result, "form_8960_niit") or _section_present(result, "schedule_e_rentals")
             or any(_positive(form.get(line)) for line in (
                 "line_2b_taxable_interest", "line_3b_ordinary_dividends", "line_7_capital_gain"))):
-        # §1411(b) gives a surviving spouse the joint threshold, which
-        # `two_status_key` already holds for that status.
-        niit_key = "mfs" if status == "mfs" else two_status_key
+        niit_key = {"mfs": "mfs", "mfj": "mfj", "qss": "mfj"}.get(status, "single")  # §1411(b): the joint threshold for a surviving spouse
         fields.update({"federal.niit.rate", f"federal.niit.threshold.{niit_key}"})
     if _positive(form.get("schedule_3_line_11_excess_ss")):
         fields.update({"federal.social_security.wage_base", "federal.social_security.employee_rate"})

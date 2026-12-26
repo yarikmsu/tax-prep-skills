@@ -213,6 +213,17 @@ def test_the_listed_figures_are_enough_to_finish_a_return(tmp_path, joint):
     assert json.loads(filing.run(work, "receipt", "--for-filing", "--json", subcommand="verify"))["valid"]
 
 
+@pytest.mark.parametrize("status, key, investment_key", [("MFJ", "mfj", "mfj"), ("QSS", "single", "mfj"), ("HoH", "single", "single"), ("MFS", "single", "mfs")])
+def test_a_surviving_spouse_has_the_limits_of_a_joint_return_only_where_the_form_says_so(status, key, investment_key):
+    """Schedule 8812 line 9 and Schedule 1-A lines 9 and 17 name the joint return alone. IRC 1411(b) names the surviving spouse too."""
+    person = households.profile(status, ALEX, has_qualified_overtime=True) | {"dependents": [{"first_name": "Casey", "ctc_eligible": True}]}
+    law = create_empty_tax_law(2025)
+    law["federal"]["niit"]["threshold"] = dict.fromkeys(("single", "mfj", "mfs"))  # fixed by law, so the empty file holds them
+    listed, _ = _paths(person, law)
+    for name, right in (("child_tax_credit.phase_out_start", key), ("schedule_1a.overtime_cap", key), ("niit.threshold", investment_key)):
+        assert {path for path in listed if path.startswith(f"federal.{name}")} == ({f"federal.{name}.{right}"} if (status, name) != ("MFS", "schedule_1a.overtime_cap") else set())
+
+
 def test_a_state_without_an_income_tax_and_a_profile_with_no_status():
     texas = households.profile("Single", ALEX) | {"address": {"state": "TX"}, "residency": {}}
     listed, notes = _paths(texas)
