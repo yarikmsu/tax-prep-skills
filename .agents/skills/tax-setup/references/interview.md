@@ -652,7 +652,9 @@ federal credit is computed by the engine.
 - Number of dependents (0 = skip, and set `has_dependent_unearned_income` to
   `false` — no dependent, no Form 8615)
 - For each: name, SSN (last 4), DOB, relationship, months lived with taxpayer
-- Under 17 at end of tax year? (for CTC eligibility)
+- Under 17 at end of tax year, with a Social Security number valid for work, and
+  meets the other rules of Schedule 8812? All yes: `ctc_eligible: true`. Any no
+  (an ITIN, for example): `false`. The final check of line 19 relies on it.
 - Does any dependent have investment/unearned income over the kiddie-tax
   threshold (INDEXED — take it from the covered year's Form 8615 instructions;
   do not state a figure to the taxpayer)? → sets `has_dependent_unearned_income` (Form 8615 is

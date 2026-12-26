@@ -1108,8 +1108,13 @@ def _diff_dependents(prior: PriorReturn, current: CurrentState, tax_law_new: dic
             continue
 
         new_dep = dict(dep)
-        new_dep["ctc_eligible"] = new_age < ctc_age
+        # The age can end the credit and cannot give it: the child also needs a Social Security number, and only a person can say that.
+        # Last year's no stays open, because a number can come later and the template's default is no.
+        new_dep["ctc_eligible"] = False if new_age >= ctc_age else dep.get("ctc_eligible") is True or None
         warnings = []
+        if new_age < ctc_age and dep.get("ctc_eligible") is not True:
+            warnings.append(f"{new_age} at the end of the year, but last year's profile does not say that the child counts for the child credit: "
+                            "ask if the child now has a Social Security number and meets the other rules of Schedule 8812")
         if dep.get("ctc_eligible") and not new_dep["ctc_eligible"]:
             warnings.append(
                 f"turned {new_age} — no longer CTC-eligible (now qualifies for $500 "
