@@ -188,9 +188,9 @@ def compute_form_6251(
         "drilling and other 6251 lines go through other_adjustments "
         "(treated as exclusion items — the 8801 credit may be understated, "
         "never overstated)",
-        "CA has its OWN AMT (Schedule P, 7% flat, different exemption) — "
-        "NOT computed; a CA ISO exerciser must verify Schedule P in "
-        "software",
+        "CA has its OWN AMT (Schedule P, 7% flat, different exemption), "
+        "which this federal worksheet does not include: the California "
+        "return build works it out from its own Schedule P inputs",
     ]
 
 

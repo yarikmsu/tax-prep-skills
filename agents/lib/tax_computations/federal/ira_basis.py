@@ -16,6 +16,7 @@ OWNERS = {"primary", "spouse"}
 IRA_KINDS = {"traditional_ira", "sep_ira", "simple_ira"}
 RETIREMENT_KINDS = IRA_KINDS | {"pension", "roth_ira", "inherited_ira"}
 STATUSES = {"Single", "MFJ", "MFS", "HOH", "HoH", "QSS"}
+STATUS_HELP = "write filing_status in taxpayer_profile.json as Single, MFJ, MFS, HoH or QSS"
 EXCLUSIONS = {"qcd", "rollover", "hsa_funding", "returned_contribution", "recharacterization"}
 
 
@@ -32,7 +33,7 @@ def opening_basis(profile):
         raise ValueError("Individual IRA profile must be an object")
     status = profile.get("filing_status")
     if status not in STATUSES:
-        raise ValueError("IRA basis needs a canonical filing status")
+        raise ValueError(f"IRA basis needs a canonical filing status: {STATUS_HELP}")
     prior = profile.get("prior_year") or {}
     if not isinstance(prior, dict):
         raise ValueError("prior_year must be an object")

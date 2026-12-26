@@ -2540,7 +2540,9 @@ def derive_ca_5805(form: dict, profile: dict, state: dict, year: int, status: st
         raise ValueError("resolve unknown CA payment dates before pricing FTB5805")
     paper["source_review"] = inputs.copy()
     paper["payment_sources"] = selected
-    note = f"{title}: FTB5805 regular-method penalty computed from reviewed PartII tax, withholding and dated payments."
+    basis = "from reviewed PartII tax, withholding and dated payments."
+    note = (f"{title}: FTB5805 regular-method penalty computed {basis}" if paper["total"] > 0
+            else f"{title}: no FTB5805 penalty under the regular method, worked {basis}")
     return paper, note
 
 

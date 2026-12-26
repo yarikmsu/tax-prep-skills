@@ -96,7 +96,7 @@ def seed_law(workspace: Path) -> None:
             "threshold": dict(zip(STATUSES, (252203, 504411, 252203, 378310, 504411), strict=True)),
             "band": dict.fromkeys(STATUSES, 2500) | {"mfs": 1250}, "reduction_per_step": 6,
         }, FTB),
-        ("state.amt_screening", dict(zip(STATUSES, (92749, 123667, 61830, 92749, 123667), strict=True)), FTB),
+        ("state.amt_screening", dict(zip(STATUSES, (347808, 463745, 231868, 347808, 463745), strict=True)), FTB),
         ("state.amt", {"exemption": {"single": 92749, "mfj": 123667, "mfs": 61830, "hoh": 92749},
                        "phaseout_start": {"single": 347808, "mfj": 463745, "mfs": 231868, "hoh": 347808},
                        "tmt_rate": .07, "phaseout_rate": .25}, SCHEDULE_P),

@@ -3425,6 +3425,11 @@ def _cli_workspace(index: int) -> str:
         sys.exit(1)
 
 
+def _period(value):
+    """A bare year is a number in the cache; a quarter or half-year stays text."""
+    return int(value) if isinstance(value, str) and re.fullmatch(r"\d{4}", value) else value
+
+
 def _set_main(argv: list) -> int:
     import argparse
     p = argparse.ArgumentParser(
@@ -3440,9 +3445,7 @@ def _set_main(argv: list) -> int:
                         "(a calendar year for historical_top_rate, a quarter for underpayment_rates)")
     args = p.parse_args(argv)
     try:
-        period = args.applies_to
-        if period is not None and re.fullmatch(r"\d{4}", period):
-            period = int(period)
+        period = _period(args.applies_to)
         workspace = resolve_workspace(args.workspace)
         hold_workspace(workspace, "tax_law_fetcher")
         out = set_figure(args.year, args.dotted, _parse_cli_value(args.value),
@@ -3454,15 +3457,60 @@ def _set_main(argv: list) -> int:
     return 0
 
 
+def _set_many_main(argv: list) -> int:
+    """Write a JSON list of figures, each through `set_figure` and its checks.
+
+    One refused figure does not stop the others: the person fixes the named
+    rows and runs the same list again.
+    """
+    import argparse
+    p = argparse.ArgumentParser(
+        prog="tax_law_fetcher.py set-many",
+        description='Write a JSON list of figures: [{"path": ..., "value": ..., "source": <url>, "applies_to": <optional>}, ...]')
+    p.add_argument("file", help="the JSON file that holds the list")
+    p.add_argument("--year", required=True, type=int, help="the tax year; must equal the cache's tax_year")
+    add_workspace_argument(p)
+    args = p.parse_args(argv)
+    try:
+        rows = json.loads(Path(args.file).read_text(encoding="utf-8"))
+        if not isinstance(rows, list) or not rows or not all(isinstance(row, dict) for row in rows):
+            raise TaxLawSetError("the file must hold a JSON list of objects with path, value and source")
+        workspace = resolve_workspace(args.workspace)
+        hold_workspace(workspace, "tax_law_fetcher")
+    except (WorkspaceError, ValueError, OSError) as e:
+        print(f"Error: {redact(e)}", file=sys.stderr)
+        return 1
+    written = 0
+    for number, row in enumerate(rows, 1):
+        try:
+            if not {"path", "value", "source"} <= set(row) <= {"path", "value", "source", "applies_to"}:
+                raise TaxLawSetError("needs exactly path, value and source, with an optional applies_to")
+            if not isinstance(row["path"], str) or not isinstance(row["source"], str):
+                raise TaxLawSetError("path and source must be text")
+            set_figure(args.year, row["path"], row["value"], row["source"], str(workspace), applies_to=_period(row.get("applies_to")))
+            written += 1
+        except (ValueError, OSError) as e:
+            print(f"Error: row {number}, {redact(row.get('path'))}: {redact(e)}", file=sys.stderr)
+    print(f"{written} of {len(rows)} figures written")
+    return 0 if written == len(rows) else 1
+
+
+_USAGE = (
+    "Usage: python tax_law_fetcher.py <create|load|freshness|state|fbar> <year> [state|workspace] [workspace]\n"
+    "       python tax_law_fetcher.py set <dotted.path> <value> --source <url> --year <y> [--workspace .] [--applies-to <period>]\n"
+    "       python tax_law_fetcher.py set-many <figures.json> --year <y> [--workspace .]")
+
+
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("Usage: python tax_law_fetcher.py <create|load|freshness|state|fbar> <year> [state|workspace] [workspace]\n"
-              "       python tax_law_fetcher.py set <dotted.path> <value> --source <url> --year <y> [--workspace .] [--applies-to <period>]")
-        sys.exit(1)
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+        print(_USAGE)
+        sys.exit(0 if len(sys.argv) > 1 else 1)
 
     cmd = sys.argv[1]
     if cmd == "set":
         sys.exit(_set_main(sys.argv[2:]))
+    if cmd == "set-many":
+        sys.exit(_set_many_main(sys.argv[2:]))
     if sys.argv[2:3] == ["--year"] and len(sys.argv) > 3:  # `set` names the year this way
         del sys.argv[2]
     if len(sys.argv) > 2:
@@ -3553,6 +3601,6 @@ if __name__ == "__main__":
         template = create_state_template(state, tax_year=year)
         print(json.dumps(template, indent=2))
     else:
-        print(f"Error: Unknown command '{cmd}'. Valid commands: create, load, freshness, state, set",
+        print(f"Error: Unknown command '{cmd}'. Valid commands: create, load, freshness, state, set, set-many",
               file=sys.stderr)
         sys.exit(1)

@@ -292,7 +292,8 @@ Record these outcomes when the corresponding worksheets apply:
 
 - `input.nonrefundable_credits` for Form 1040 lines 19 and 20, including a
   prior-year AMT credit (`prior_year.amt_credit_carryforward`, Form 8801).
-- `input.amt` for the Form 6251 review.
+- `input.amt` for the Form 6251 review, with the worked form as one more `--input`
+  (for example `reviews/form_6251.md`), a worked zero included.
 - `input.other_taxes` for remaining Schedule 2 Part II taxes, and whenever AGI
   with investment income exceeds the NIIT threshold or wages and business
   income exceed the Additional Medicare threshold. Include the reviewed
