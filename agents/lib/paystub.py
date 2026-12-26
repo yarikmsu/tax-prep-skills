@@ -220,6 +220,8 @@ def reconcile(jobs, *, year, as_of, all_jobs_confirmed):
             if any(later["ytd"][k] < earlier["ytd"][k] for k in FIELDS):
                 raise PaystubError("Cumulative paystub figures decreased; explicitly resolve payroll corrections")
         latest = ordered[-1]
+        if any(record.get("ss_tips_listed") for record in ordered):  # a payday without tips has no such row
+            latest = {**latest, "ss_tips_listed": True}
         for key in FIELDS:
             total[key] = round(total[key] + latest["ytd"][key], 2)
             if not math.isfinite(total[key]):
