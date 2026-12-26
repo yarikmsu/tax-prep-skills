@@ -382,7 +382,7 @@ Prove every parsed document landed on the return — the CP2000 killer:
    Resolve any applicable-law findings with `tax_law_fetcher.py set` and the
    covered-year primary source. Recompute and rerun the gates after a cache
    change. If it lists open material items, name each one and describe the
-   return as a draft.
+   return as a draft. Tell the user each line of `filing_dates`: the return or a payment is late.
    Re-read any open W-2 box from the source, repair its per-document intake
    record and rebuild the ledger before recomputing. Verify ownership when
    transcribing an amount. A missing source digest also requires re-parsing.

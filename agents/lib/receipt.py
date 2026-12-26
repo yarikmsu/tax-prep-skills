@@ -721,6 +721,17 @@ def covers_result(workspace, result_path, *, contents: "bytes | None" = None) ->
     return ""
 
 
+def _filing_dates(workspace: Path) -> "list[str]":
+    """What a late return needs said. Never a reason or a note of the gates: the figures are right, and the package stays clean."""
+    from agents.lib.tax_calendar import late_return_notes
+    try:
+        profile, result = (json.loads(_validate_subpath(workspace / name, workspace).read_text(encoding="utf-8"))
+                           for name in ("taxpayer_profile.json", "result.json"))
+        return late_return_notes(profile, result, datetime.now().date())
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RolloverError):
+        return []  # the checks beside this one name what is wrong with the files
+
+
 _USAGE = """usage:
   receipt.py record --workspace DIR --gate GATE --outcome PASS
     GATE is one of: capabilities, return_builder, tie_out
@@ -754,9 +765,11 @@ def _main(argv: list) -> int:
             path = record(workspace, args.gate, args.outcome)
             print(f"recorded {args.gate}={args.outcome} in {redact(path)}")
             return 0
-        report = verify(resolve_workspace(args.workspace), for_filing=args.for_filing)
+        workspace = resolve_workspace(args.workspace)
+        report = verify(workspace, for_filing=args.for_filing)
+        dates = _filing_dates(workspace) if args.for_filing else []
         if args.json:
-            print(json.dumps(report.to_dict(), indent=2))
+            print(json.dumps(report.to_dict() | ({"filing_dates": dates} if dates else {}), indent=2))
         elif report.valid:
             print("VALID: every gate passed on the inputs that are here now.")
             for note in report.notes:
@@ -766,6 +779,9 @@ def _main(argv: list) -> int:
             for reason in report.reasons:
                 print(f"  - {reason}")
             print("\nResolve open items and re-run /tax-compute before assembling the package.")
+        if not args.json:
+            for note in dates:
+                print(f"  NOTE: {note}")
         return 0 if report.valid else 2
     except (WorkspaceError, ReceiptError, RolloverError, OSError) as e:
         print(f"ERROR: {redact(e)}", file=sys.stderr)

@@ -131,6 +131,47 @@ def _state_due(year: int, month: int, day: int, state: str) -> datetime.date:
     return next_business_day_state(datetime.date(year, month, day), state)
 
 
+def _long_date(day: datetime.date) -> str:
+    return f"{day:%B} {day.day}, {day.year}"
+
+
+def _late_california(year: int, owed: float, today: datetime.date) -> list[str]:
+    paid_by, filed_by = _state_due(year + 1, 4, 15, "CA"), _state_due(year + 1, 10, 15, "CA")
+    if today > filed_by:
+        return [f"The California return for {year} was due {_long_date(filed_by)}, with the extension that everyone gets. If it is not filed yet, file it now."]
+    if owed > 0 and today > paid_by:
+        return [f"The California payment was due {_long_date(paid_by)}. If the {owed:,.2f} is not paid yet, pay it now: interest and a penalty grow until then."]
+    return []
+
+
+def late_return_notes(profile: dict, result: dict, today: datetime.date) -> list[str]:
+    """What a person must hear who makes the return after its due date. IRS and FTB can move the dates after a disaster."""
+    from agents.lib.capabilities import _NO_INCOME_TAX_STATES
+
+    year, flags = result["meta"]["tax_year"], profile.get("flags") or {}
+    form, state = result.get("form_1040") or {}, (profile.get("address") or {}).get("state")
+    owed = form.get("line_37_amount_owed") or 0
+    paid_by = filed_by = _fed_due(year + 1, 4, 15)
+    if flags.get("filed_extension") is True:
+        filed_by = _fed_due(year + 1, 10, 15)
+    elif flags.get("lives_abroad") is True:
+        filed_by = _fed_due(year + 1, 6, 15)
+    notes = []
+    if today > filed_by:
+        cost = (f"file it now and pay the {owed:,.2f}: penalties and interest grow until then, and /tax-extend prices them" if owed > 0 else
+                "file it soon. A refund has no penalty for late filing, but it is lost when the return comes more than three years after its due date")
+        notes.append(f"The federal return for {year} was due {_long_date(filed_by)}. If it is not filed yet, {cost}.")
+    elif owed > 0 and today > paid_by:
+        notes.append(f"The federal payment was due {_long_date(paid_by)}. If the {owed:,.2f} is not paid yet, pay it now: interest and a penalty grow until "
+                     f"then. The return itself has until {_long_date(filed_by)}.")
+    if state == "CA":
+        owed = sum((result.get(section) or {}).get("ca_amount_owed") or 0 for section in ("california_540", "california_540nr"))
+        notes += _late_california(year, owed, today)
+    elif state and today > paid_by and state not in _NO_INCOME_TAX_STATES:
+        notes.append(f"If you file a return with the state of {state}, check its due date too.")
+    return notes
+
+
 def _observed_note(statutory: datetime.date, observed: datetime.date,
                    *, state: "str | None" = None) -> str:
     """A description suffix naming the observed shift, empty when none.
