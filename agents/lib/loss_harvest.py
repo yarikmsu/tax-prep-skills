@@ -621,8 +621,23 @@ def _planned_sales(holdings: dict, candidates: list[HoldingLot]) -> set[str] | N
     if len(ids) != len(supplied):
         raise LossHarvestError("planned_sales must list each lot ID once")
     if ids - {lot.id for lot in candidates}:
-        raise LossHarvestError("planned_sales must name only taxable losing lots on this return")
+        raise LossHarvestError("planned_sales must name only taxable lots on this return, at a loss or exactly at their cost. A sale of a lot "
+                               "at a gain is not priced here: its gain comes off the losses")
     return ids
+
+
+def _sellable(lots: list[HoldingLot], holdings: dict, *, spouse_excluded: bool) -> list[HoldingLot]:
+    """The lots that a plan can sell: every losing one, and one exactly at its cost if `planned_sales` names it.
+
+    New shares stand at their cost when a plan is made before they come in. Their sale can bring the loss that they took from older ones.
+    """
+    named = holdings.get("planned_sales")
+    named = {lot_id.strip() for lot_id in named if isinstance(lot_id, str)} if isinstance(named, list) else set()
+
+    def at_cost(lot: HoldingLot) -> bool:
+        return (lot.id in named and round(lot.current_value - lot.cost_basis, 2) == 0
+                and not (spouse_excluded and lot.owner == "spouse"))
+    return sorted((lot for lot in lots if not lot.tax_advantaged and (lot.allowed_loss > 0 or at_cost(lot))), key=_sale_key)
 
 
 def _buy_matches_owner(buy: ReplacementPurchase, lot: HoldingLot, shared_owners: bool,
@@ -1221,8 +1236,7 @@ def _apply_wash_sale_prorate(
     order, which limits the figures to a sale on `as_of`: a later date can
     move another order's tacked holding period past a year.
     """
-    candidates = sorted((lot for lot in lots if lot.allowed_loss > 0 and not lot.tax_advantaged),
-                        key=_sale_key)
+    candidates = _sellable(lots, holdings, spouse_excluded=spouse_excluded)
     declared = _planned_sales(holdings, candidates)
     buys = _replacement_purchases(lots, recent_txns, as_of)
     # Only the planned sales' tickers decide which orders can matter.
@@ -2748,6 +2762,9 @@ def render_markdown(r: HarvestReport) -> str:
                   "Future-year tax savings depend on later trades. **Exception:** if the replacement was bought inside an "
                   "seller's own IRA/Roth (Rev. Rul. 2008-5), the loss is PERMANENTLY lost — an IRA has "
                   "no adjustable basis to absorb it._", "",
+                  "_**If you can sell the replacement shares too:** sell all of them, old and new, this year, after the new ones "
+                  "came in, and buy none for 30 days. Then the loss can count this year. To price it, list the new shares as a lot, set "
+                  "`as_of` to that sale and name both lots in `planned_sales`._", "",
                   "| Lot | Ticker | Account | Loss | Blocked by |",
                   "|---|---|---|---:|---|"]
         for l in blocked:
@@ -2783,7 +2800,7 @@ def render_markdown(r: HarvestReport) -> str:
         lines.append("")
 
     # Gain lots — for visibility (no action recommended this year)
-    gains = [l for l in r.lots if l.unrealized_loss == 0]
+    gains = [l for l in r.lots if l.unrealized_loss == 0 and l.id not in sold_ids]
     if gains:
         lines += ["## Positions at a gain (no harvest action)", "",
                   "| Lot | Ticker | Account | Held | Unrealized gain |",

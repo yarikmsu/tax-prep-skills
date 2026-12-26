@@ -136,7 +136,8 @@ The scanner refuses unknown keys at the top level of `holdings.json`, in each lo
   report clears sales only up to 30 days before this date. Without it the figures hold
   only for a sale on `as_of`: an absent statement clears no sale after `as_of`.
 - **`planned_sales`** (optional): lot IDs for the full lots to sell on `as_of`.
-  List each taxable losing lot on this return at most once. An empty list models
+  List each taxable lot on this return at most once, at a loss or exactly at its cost: new
+  shares that have not come in yet stand at their cost. An empty list models
   keeping every lot; `null` is refused. The example above prices L1 alone: omit the
   field to price every eligible lot. If this field is omitted, the scanner starts with all eligible
   losing lots and reprices whenever it drops a sale. A fully blocked sale stays in
@@ -380,6 +381,13 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
      ±30-day window is measured from the trade date, the same date Schedule D recognizes.
    - For wash-blocked lots, note the **unblocking date** (31 days past the blocking buy)
      and re-run `/tax-harvest` then.
+   - **Blocked by new shares in a taxable account, such as an RSU vest:** ask if the user may
+     sell them too this year (an employer can close trading around the end of a quarter), and
+     wants to. A sale of all the shares, old and new, after the new ones came in brings the loss this
+     year. To price it, add the new shares as a lot beside their buy, at their cost while the price
+     is not known, set `as_of` to the sale and name both lots in `planned_sales`. It holds only if
+     none of the shares is kept and none comes in for 30 days after the sale. A gain on the new
+     shares comes off the loss.
 
 6. **Audit note.** Append one line to `answers.md` (NO dollar PII):
    ```

@@ -4068,3 +4068,71 @@ def test_a_lot_cleared_because_an_earlier_lot_took_the_purchase_is_sold_with_it(
     assert report.total_savings == 1124.0       # main's figures
     _, kept = _scan([dict(old1, current_value=26000), old2], spouse)   # OLD1 at a gain
     assert kept["OLD2"].wash_sale_status == "fully_blocked"
+
+
+# --------------------------------------------------------------------------
+# Company shares that vest near the sale: the old ones and the new ones sold together
+# --------------------------------------------------------------------------
+
+def _after_a_vest(new_value=16000, vested=80, plan=("OLD", "NEW"), txns=None, **new):
+    """60 shares with a loss of 3,000, and `vested` new ones that came in the day before the sale at 200 each."""
+    account = {"ticker": "ACMW", "account": "A", "tax_advantaged": False}
+    lots = [{"id": "OLD", "acquired": "2026-09-21", "quantity": 60, "cost_basis": 15000, "current_value": 12000, **account},
+            {"id": "NEW", "acquired": "2026-12-14", "quantity": vested, "cost_basis": 200 * vested, "current_value": new_value, **account, **new}]
+    vest = {"ticker": "ACMW", "account": "A", "date": "2026-12-14", "kind": "buy", "quantity": vested, "account_type": "taxable",
+            "cost_basis": 200 * vested}
+    held = _holdings_with(lots, [vest, *(txns or [])])
+    return held if plan is None else {**held, "planned_sales": list(plan)}
+
+
+def test_new_shares_at_their_cost_can_be_sold_with_the_old_ones():
+    """The loss moves into the cost of the new shares, 80 x 200 + 3,000, and their sale at 16,000 brings it."""
+    report = _build(holdings=_after_a_vest())
+    assert (report.st_loss_harvested, report.lt_loss_harvested) == (3000, 0)
+    assert report.wash_sale_blocked_loss == 0
+    assert report.planned_sale_lot_ids == ["OLD", "NEW"]
+    assert report.no_buy_tickers == ["ACMW"]
+    alone = _build(holdings=_after_a_vest(plan=["OLD"]))
+    assert (alone.total_loss_harvested, alone.wash_sale_blocked_loss) == (0, 3000)
+    page = lh.render_markdown(report)
+    assert "Positions at a gain" not in page and "| NEW |" in page
+
+
+def test_only_a_named_lot_at_its_cost_is_sold():
+    report = _build(holdings=_after_a_vest(plan=None))
+    assert report.planned_sale_lot_ids == [] and report.wash_sale_blocked_loss == 3000
+
+
+def test_fewer_new_shares_take_their_part_of_the_loss_and_give_it_back():
+    report = _build(holdings=_after_a_vest(new_value=4000, vested=20))
+    assert report.st_loss_harvested == 3000
+    assert {lot.id: lot.allowed_loss for lot in report.lots} == {"OLD": 2000, "NEW": 1000}
+
+
+def test_a_purchase_after_the_sale_holds_the_plan():
+    """20 more shares within 30 days take a part of the loss, and no rule says which part."""
+    later = {"ticker": "ACMW", "account": "A", "date": "2027-01-04", "kind": "buy", "quantity": 20, "account_type": "taxable", "cost_basis": 4000}
+    report = _build(holdings=_after_a_vest(txns=[later]))
+    assert (report.total_loss_harvested, report.wash_sale_blocked_loss, report.planned_sale_lot_ids) == (0, 3000, [])
+
+
+@pytest.mark.parametrize("holdings", [_after_a_vest(new_value=16000.01), _after_a_vest(new_value=16800), _after_a_vest(tax_advantaged=True)],
+                         ids=["a cent above", "a gain", "in an IRA"])
+def test_a_lot_with_a_gain_or_in_an_ira_is_not_priced(holdings):
+    with pytest.raises(lh.LossHarvestError, match="at a gain|taxable"):
+        _build(holdings=holdings)
+
+
+def test_a_separate_return_does_not_sell_the_shares_of_the_spouse():
+    holdings = _after_a_vest(owner="spouse")
+    holdings["lots"][0]["owner"] = "taxpayer"
+    holdings["recent_transactions"][0]["owner_is_taxpayer"] = False
+    result = _load("result.json")
+    result["meta"]["filing_status"] = "MFS"
+    profile = {**_load("taxpayer_profile.json"), "filing_status": "MFS"}
+    with pytest.raises(lh.LossHarvestError, match="taxable lots on this return"):
+        lh.build_harvest(result, profile, _load("tax_law_2026.json"), holdings, 2026, name="mfs", today=TODAY)
+
+
+def test_the_page_says_when_the_new_shares_can_free_the_loss():
+    assert "sell all of them, old and new, this year" in lh.render_markdown(_build(holdings=_after_a_vest(plan=None)))
