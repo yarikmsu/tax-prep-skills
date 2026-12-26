@@ -78,6 +78,14 @@ Capture `result_sha256` from
 starting the review. If the command fails, surface the error and resolve it
 before recording findings.
 
+### 1.2. A second reader
+
+A fresh agent works the return out again from the documents alone, and the person sees only the
+lines that differ. It finds what the gates cannot: a number read from the wrong box, or a rule
+that was missed. Follow [references/second-reader.md](references/second-reader.md) before you
+form your own view of the return. If the person does not want it, write "No second reader" in
+the report.
+
 ### 1.5. Review Context Questions
 
 Gather context that affects review quality. **First check `answers.md` "Confirmed Assumptions" — skip any question already answered there.** For remaining unknowns, ask the user, one topic at a time:

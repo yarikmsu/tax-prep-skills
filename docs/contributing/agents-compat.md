@@ -54,6 +54,29 @@ That is why the parse worker holds no `Read`. `PreToolUse` hooks fail OPEN and
 `permissions` rules are session-wide, so neither can be the boundary. The full
 probe is in `docs/ops/review-subagent-acceptance.md`.
 
+## A second reader
+
+`/tax-review` gives the masked documents to a fresh agent with no tools and compares its lines
+with the return. Run the command from the toolkit's folder, with the year of the return. It
+starts in an empty folder, so the reader does not load this repository's instructions.
+
+```bash
+YEAR=2025
+WS="$(sh agents/lib/run.sh -m agents.lib.workspace --path)"
+PAPERS="$WS/reviews/$YEAR-second-reader-papers.md"
+REPLY="$WS/reviews/$YEAR-second-reader.md"
+```
+
+| Agent | Command | No tools? |
+|---|---|---|
+| Claude Code | `(cd "$(mktemp -d)" && env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_SESSION claude -p --tools "" --strict-mcp-config --setting-sources project --no-session-persistence) < "$PAPERS" > "$REPLY"` | **Enforced** |
+| Codex | `codex exec --sandbox read-only --skip-git-repo-check --ephemeral -C "$(mktemp -d)" -o "$REPLY" - < "$PAPERS"` | Not enforced: it cannot write or reach the network, but it can read files |
+| Cursor, Kimi Code, Copilot | A new chat, with the papers file and "Follow this file. Use no tools." Save the reply as `$REPLY`. | Not enforced |
+
+`env -u` keeps the reader out of the session that starts it. `evals/second_reader.py` calls the
+same agent with the same limits. The Codex command follows its own help text and was not measured.
+A command that fails leaves an empty reply, and `compare` and `finalize` say so.
+
 ## Two hazards that cut across every agent
 
 **1. Stale tax figures.** Tax numbers change annually, and a prior-year figure

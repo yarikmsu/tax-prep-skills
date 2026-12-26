@@ -480,6 +480,21 @@ kept at full precision (the IRS 3-dp form rule injects error — matches tax sof
 `/tax-verify`). Federal-only v1.
 
 
+### The second reader
+
+`/tax-review` step 1.2 (`agents/lib/review_findings.py`, commands `papers` and `compare`). Every
+gate starts from the parse record, so a number read from the wrong box passes all of them: it is
+printed in the document too. `papers` writes the masked documents, the answers, the profile and
+the year's figures into one file, and no line of `result.json`. A fresh agent with no tools
+works the return out from it. `compare` prints only the lines that differ, in form order.
+
+- It holds no tax rule of its own and blocks nothing: a difference is a question for a person.
+- The mark around each document is a digest of all that the reader sees, and the reply must repeat
+  it. So no document can close its own marks, and a reply about older papers is not compared.
+- It compares Form 1040 and the resident Form 540. Other states are not compared.
+- The papers and the reply stay in `reviews/`, owner-only. They are archived with the return.
+- `python -m evals.second_reader` measures its false alarms on the invented households.
+
 ### One federal tax computation
 
 `federal_tax` in `agents/lib/tax_computations` works out Form 1040 lines 11 to 24 for every
