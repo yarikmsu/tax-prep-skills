@@ -2121,8 +2121,10 @@ def check_freshness(year: int, workspace: str = ".") -> dict:
     if null_fields:
         status = "INCOMPLETE"
         recommendation = (
-            f"Tax law data has {len(null_fields)} unfilled field(s). `sh agents/lib/run.sh agents/lib/tax_law_fetcher.py needed {year}` lists the "
-            "ones that this person's return reads, and its notes say what it leaves out: re-fetch those from the web. Another one can stay empty."
+            f"Tax law data has {len(null_fields)} field(s) that are empty or wrong. One with a reason beside it, such as its source or its year, "
+            "holds a wrong figure: always correct it. For the empty ones, begin with "
+            f"`sh agents/lib/run.sh agents/lib/tax_law_fetcher.py needed {year}`: it lists what this person's return reads, and you re-fetch those "
+            "from the web. It does not name every figure of a plan, a retirement account, Medicare or a foreign currency, so then go through the rest."
         )
     elif age_days is None:
         status = "STALE"

@@ -537,7 +537,7 @@ def test_build_dashboard_hsa_self_only_emitted():
     assert hsa.annual_limit == 4300
     assert hsa.ytd_contributed == 1000
     assert hsa.remaining == 3300
-    assert "Social Security and Medicare tax" in hsa.note and "deposit that you make yourself" in hsa.note
+    assert "saves Medicare tax" in hsa.note and "under the year's Social Security wage base" in hsa.note and "A deposit that you make yourself saves neither" in hsa.note
     full = rd.build_dashboard(profile, _inputs(hsa_coverage="self_only", hsa_employee=4300), law,
                               marginal_fed_rate=0.24, marginal_state_rate=0.0, modified_agi=80000)
     assert "Medicare tax" not in next(a for a in full.accounts if a.name == "HSA").note, "nothing left to put in"

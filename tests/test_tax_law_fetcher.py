@@ -122,6 +122,9 @@ def test_null_sdi_limit_flagged_before_2024(tmp_path):
     result = check_freshness(2023, str(tmp_path))
     assert any("sdi_wage_limit" in f for f in result["null_fields"])
     assert result["status"] == "INCOMPLETE" and "tax_law_fetcher.py needed 2023" in result["recommendation"]
+    # `needed` knows neither a wrong figure nor one that only a plan reads.
+    assert "wrong" in result["recommendation"] and "does not name" in result["recommendation"]
+    assert "can stay empty" not in result["recommendation"]
 
 
 def test_populated_sdi_limit_never_flagged(tmp_path):
