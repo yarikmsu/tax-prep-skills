@@ -275,7 +275,7 @@ def _ca_family_credit_status(result: dict, profile: dict, law: dict) -> tuple[bo
         _get_path(law, "state.caleitc.investment_income_limit"))
 
 
-def _typed_without_a_document(result: dict, ledger: list | None) -> set[str]:
+def _typed_without_a_document(result: dict, law: dict, ledger: list | None) -> set[str]:
     """Items for amounts that raise a refund and that neither a document nor the engine proves."""
     from agents.lib.tax_computations import _ROUNDING, REVIEWED_EARNED, additional_medicare_withheld
     from agents.lib.tax_law_fetcher import _get_path, _is_number
@@ -291,14 +291,16 @@ def _typed_without_a_document(result: dict, ledger: list | None) -> set[str]:
                             - (sheet.get("schedule_1_line_17_health") or 0), 2)
     other = result.get("other_forms_withholding") or {}
     proved = (other.get("w2g_withholding") or 0) if other.get("computed_tax_year") else 0
-    proved += additional_medicare_withheld([dict(row.key_boxes) for row in ledger or [] if row.skipped is None])
+    proved += additional_medicare_withheld([dict(row.key_boxes) for row in ledger or [] if row.skipped is None],
+                                           number(_get_path(law, "federal.additional_medicare_tax.rate")))[1]
     withheld = form.get("line_25c_other_withholding") or 0
     # A business, a rental and the other tracked income have their own documents. Only the rest of line 8 is typed.
     typed_income = form.get("line_8_schedule1_other")
     for section, field in (("schedule_1_government_benefits", "other_income"), ("schedule_1_other_income", "remaining_income")):
         if _get_path(result, f"{section}.computed_tax_year"):
             typed_income = _get_path(result, f"{section}.{field}")
-    loss = min(number(typed_income), number(form.get("schedule_e_k1_income"))) < 0
+    # A recorded refund or partnership profit inside it must not hide a loss of the same size.
+    loss = number(typed_income) - sum(max(0.0, number(form.get(name))) for name in ("taxable_state_refund", "schedule_e_k1_income")) < -_ROUNDING
     # The recorded earned income asks for proof only where the refund of line 28 is not there without it.
     known = number(form.get("line_1z_total_wages")) + number(_get_path(result, "schedule_c.line_31_net")) - number(
         sheet.get("schedule_1_line_15_deductible_se_tax"))
@@ -405,7 +407,7 @@ def _required_filing_inputs(result: dict, profile: dict, law: dict | None = None
     if (result.get("form_1116_ftc") or {}).get("method") == "form_1116":
         required[FORM_1116_ITEM] = True
     # A claim the limits rule out is refused by `filing_input_issues` itself.
-    required |= dict.fromkeys(_typed_without_a_document(result, ledger), True)
+    required |= dict.fromkeys(_typed_without_a_document(result, law, ledger), True)
     ca_credit = _ca_family_credit_status(result, profile, law)
     if ca_credit is not None and not ca_credit[1]:
         required[CA_FAMILY_CREDITS_ITEM] = ca_credit[0]

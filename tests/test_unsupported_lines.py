@@ -45,6 +45,9 @@ def _business(remaining):
     ({"line_25c_other_withholding": 400}, [_W2(230000, 3605), _W2(210000, 3135)], {}, {WITHHOLDING}),
     ({"line_25c_other_withholding": 360}, [_W2(230000, 3605), _W2(210000, 3045)], {}, {WITHHOLDING}),  # one employer withheld nothing more
     ({"line_25c_other_withholding": 270}, [_W2(230000)], {}, {WITHHOLDING}),  # box 6 was not read: what payroll should do is no proof
+    ({"line_25c_other_withholding": 7583.2}, [_W2(230000, 10918.2)], {}, {WITHHOLDING}),  # box 4 copied into box 6
+    ({"line_25c_other_withholding": 270}, [_W2(230000, 10918.2)], {}, set()),
+    ({"line_25c_other_withholding": 4750}, [_W2(100000, 6200)], {}, {WITHHOLDING}),
     ({"line_25c_other_withholding": 90}, [_W2(110000, 1595), _W2(100000, 1450)], {}, {WITHHOLDING}),
     # A negative amount in line 8 is a loss or an exclusion. The engine works out a business and a rental from their own documents.
     ({"line_8_schedule1_other": -10000}, [], {}, {LOSS}),
@@ -52,7 +55,11 @@ def _business(remaining):
     ({"line_8_schedule1_other": -9000}, [], {"schedule_1_other_income": {"computed_tax_year": 2025, "remaining_income": 0}}, set()),
     ({"line_8_schedule1_other": 5000}, [], {"schedule_1_other_income": {"computed_tax_year": 2025, "remaining_income": -4000}}, {LOSS}),
     ({"line_8_schedule1_other": 5000}, [], {"schedule_1_government_benefits": {"computed_tax_year": 2025, "other_income": -4000}}, {LOSS}),
-    ({"line_8_schedule1_other": 5000, "schedule_e_k1_income": -4000}, [], {}, {LOSS}),
+    ({"line_8_schedule1_other": 12000, "schedule_e_k1_income": 12000}, [], {}, set()),
+    ({"line_8_schedule1_other": 2000, "schedule_e_k1_income": 12000}, [], {}, {LOSS}),  # 10,000 of loss is netted inside
+    ({"line_8_schedule1_other": 3000, "taxable_state_refund": 3000}, [], {}, set()),
+    ({"line_8_schedule1_other": 2999, "taxable_state_refund": 3000.4}, [], {}, set()),  # whole dollars
+    ({"line_8_schedule1_other": 1000, "taxable_state_refund": 3000}, [], {}, {LOSS}),
     # Line 28 is 15% of the earned income over 2,500: 150 of 3,500 and 1,500 of 12,500.
     ({"line_28_refundable_actc": 150, "line_1z_total_wages": 3500, "schedule_8812_line_18a_earned_income": 3500}, [], {}, set()),
     ({"line_28_refundable_actc": 150, "line_1z_total_wages": 3500, "schedule_8812_line_18a_earned_income": 12500}, [], {}, set()),

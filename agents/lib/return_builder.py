@@ -1123,14 +1123,19 @@ def _medicare_pay(result: dict, ledger) -> "tuple[float, float, float]":
     return max(counted, reviewed), max(pay, default=0), unread if reviewed < counted + unread else 0
 
 
-def _proved_withholding(result: dict, ledger) -> "float | None":
-    """What the W-2s and the Forms W-2G prove on line 25c. None: box 6 of a W-2 that needs it was not read."""
-    from agents.lib.tax_computations import _WITHHOLD_ABOVE, additional_medicare_withheld
+def _employer_medicare_rate(tax_law: dict) -> float:
+    return _maybe_num((((tax_law.get("federal") or {}).get("additional_medicare_tax")) or {}).get("rate")) or 0.0
+
+
+def _proved_withholding(result: dict, ledger, rate: float) -> "tuple[float, str]":
+    """What the W-2s and the Forms W-2G prove on line 25c, and what is wrong with box 6 (`compare_typed_lines`)."""
+    from agents.lib.tax_computations import _ROUNDING, _WITHHOLD_ABOVE, additional_medicare_withheld
     boxes = [dict(record.key_boxes) for record in ledger if record.skipped is None]
-    if any(row.get("medicare_wages", 0) > _WITHHOLD_ABOVE and "medicare_tax_withheld" not in row for row in boxes):
-        return None
+    missing = any(row.get("medicare_wages", 0) > _WITHHOLD_ABOVE and "medicare_tax_withheld" not in row for row in boxes)
+    shown, proved = additional_medicare_withheld(boxes, rate)
     other = _section(result, "other_forms_withholding")
-    return round(additional_medicare_withheld(boxes) + ((other.get("w2g_withholding") or 0) if other.get("computed_tax_year") else 0), 2)
+    return round(proved + ((other.get("w2g_withholding") or 0) if other.get("computed_tax_year") else 0), 2), (
+        "missing" if missing else "high" if shown > proved + _ROUNDING else "")
 
 
 def _business_earned_income(result: dict, computed: "dict | None") -> float:
@@ -1153,11 +1158,12 @@ def _check_the_typed_lines(result: dict, lines: dict, ledger, profile: dict, tax
     from agents.lib.tax_computations import compare_typed_lines
     try:
         pay, highest, unread = _medicare_pay(result, ledger)
+        proved, box_6 = _proved_withholding(result, ledger, _employer_medicare_rate(tax_law))
         stops, notes = compare_typed_lines(
             lines, profile, tax_law, _filing_status(profile, result), _tax_year(result, profile), medicare_wages=pay,
             highest_medicare_wages=highest, unread_medicare_wages=unread, business_income=_business_earned_income(result, business_tax),
             more_investment_income=_more_investment_income(result, profile), se_tax=(business_tax or {}).get("schedule_2_line_4_se_tax", 0),
-            computed_medicare_tax=(medicare or {}).get("line_18_total_additional_tax", 0), proved_withholding=_proved_withholding(result, ledger))
+            computed_medicare_tax=(medicare or {}).get("line_18_total_additional_tax", 0), proved_withholding=proved, box_6=box_6)
     except (ValueError, TypeError) as exc:
         raise Blocked(f"Form 1040 lines 19, 23, 25c and 28: {redact(exc)}") from None
     for note in notes:
