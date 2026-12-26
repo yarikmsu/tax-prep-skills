@@ -98,18 +98,49 @@ def _with_field(path, value):
     page.save()
 
 
-@pytest.mark.parametrize("value, stops", [("13,933", True), ("24", False), ("Rivera", False), ("", False)])
+@pytest.mark.parametrize("value, stops", [("13,933", True), ("24", False), ("Rivera", False), ("", False), ("-".join(("123", "45", "6789")), False),
+                                          ("04/15/2026", False), ("415 555 0100", False)])
 def test_amounts_in_form_fields_stop_the_check(workspace, capsys, value, stops):
     _with_field(workspace / RETURN, value)
     code, said = _run(workspace, capsys, "papers")
     assert code == int(stops) and ("choose Print" in said) is stops
 
 
+def test_an_amount_on_the_parent_of_a_field_is_found():
+    from agents.lib.parse_utils import _field_text
+    assert _field_text({"T": b"kid", "Parent": {"Parent": {"V": b"13,933"}}}) == "13,933"
+    assert _field_text({"T": b"kid", "Parent": None}) == _field_text(None) == ""
+
+
+def test_a_document_with_its_amounts_in_form_fields_is_not_checked(workspace, capsys):
+    _with_field(workspace / "documents/k1.pdf", "77,123")
+    _run(workspace, capsys, "papers")
+    assert "in form fields that you cannot see" in (workspace / "reviews/2025-software-check-papers.md").read_text()
+    said = _check(workspace, capsys)[1]
+    assert "NOT CHECKED: k1.pdf: its amounts are in form fields" in said and CLEAN not in said
+
+
 def test_bank_numbers_do_not_go_to_the_agent():
     digits = "01234" + "5678"
-    given = "35a Refund 13,933. 13933\n{}\n35b Routing number {} c Type: Checking\n35d Account number {}\n36 2,067."
+    given = "35a Refund 13,933. 13933\n{}\n35b Routing number\n35b Routing number {} c Type: Checking\n35d Account number {}\n36 2,067."
     assert review_findings._without_bank_numbers(given.format(" ".join(digits), digits, " ".join(digits))) == (
-        "35a Refund 13,933. 13933\nX\n35b Routing number X c Type: Checking\n35d Account number X\n36 2,067.")
+        "35a Refund 13,933. 13933\nX\n35b Routing number\n35b Routing number X c Type: Checking\n35d Account number X\n36 2,067.")
+
+
+@pytest.mark.parametrize("label", ["Routing number", "Routing transit number", "Routing #", "RTN:", "Account no.", "Acct. #", "Acct No", "Account:"])
+@pytest.mark.parametrize("between", ["", " ", "-", "\xa0"])
+def test_a_bank_number_is_hidden_under_each_label(label, between):
+    given = f"{label} {between.join('01234' + '5678')}\n24 Total tax 13,933. 13933"
+    assert review_findings._without_bank_numbers(given) == f"{label} X\n24 Total tax 13,933. 13933"
+
+
+@pytest.mark.parametrize("given, left", [
+    ("35d Account number\n36 123456", "35d Account number\n36 123456"),
+    ("Account number 12345678 Maximum value 150000", "Account number X Maximum value 150000"),
+    ("Routing number Account number\n{} 1234567", "Routing number Account number\nX X"),
+    ("116 Direct deposit amount 13933", "116 Direct deposit amount 13933")])
+def test_an_amount_beside_a_bank_number_stays(given, left):
+    assert review_findings._without_bank_numbers(given.format("01234" + "5678")) == left
 
 
 def test_the_papers_hold_no_bank_number(workspace, capsys):
@@ -164,10 +195,16 @@ def test_a_total_that_was_not_compared_is_not_checked(workspace, capsys, wrong, 
     assert "NOT CHECKED: California total tax" in said and why in said and CLEAN not in said
 
 
-@pytest.mark.parametrize("software, right", [(4949, 0), (0, 4949), (4949, 4955)])
-def test_a_total_that_differs_with_no_line_named_is_no_agreement(workspace, capsys, software, right):
-    said = _check(workspace, capsys, totals=_total("state_tax", software, right))[1]
-    assert "NOT CHECKED" in said and "it names no wrong line" in said and CLEAN not in said
+@pytest.mark.parametrize("software, right", [(4949, 0), (0, 4949), (4949, 4955), (0, 0)])
+@pytest.mark.parametrize("wrong", [[], [_row("2b", 0, 10)]])
+def test_a_total_that_differs_and_is_not_named_is_no_agreement(workspace, capsys, wrong, software, right):
+    said = _check(workspace, capsys, wrong, _total("state_tax", software, right))[1]
+    assert "NOT CHECKED" in said and CLEAN not in said
+
+
+def test_a_total_that_the_check_names_as_wrong_is_said_once(workspace, capsys):
+    said = _check(workspace, capsys, [_row("64", 4949, 5100, "540")], _total("state_tax", 4949, 5100))[1]
+    assert "Form 540 line 64" in said and "NOT CHECKED" not in said
 
 
 def test_a_right_total_printed_on_another_line_is_no_agreement(workspace, capsys):
@@ -183,6 +220,8 @@ def test_rounding_is_no_difference(workspace, capsys, right, agrees):
 
 
 def test_a_return_with_no_state_tax_can_be_right(workspace, capsys):
+    _document(workspace / RETURN, "Form 1040", [("11a Adjusted gross income", "142,500."), ("24 Total tax", "13,933."),
+                                                ("33 Total payments", "16,000."), ("64 Total tax", "0."), ("78 Total payments", "5,800.")])
     assert CLEAN in _check(workspace, capsys, totals=_total("state_tax", 0, 0))[1]
 
 
@@ -190,11 +229,30 @@ def test_a_return_with_no_state_tax_can_be_right(workspace, capsys):
 def test_another_state_is_not_called_right(workspace, capsys, state, covered):
     profile, law = workspace / "taxpayer_profile.json", workspace / "tax_law_2025.json"
     data = json.loads(profile.read_text())
-    profile.write_text(json.dumps(data | {"address": data["address"] | {"state": state}}))
+    profile.write_text(json.dumps(data | {"address": data["address"] | {"state": state}, "residency": {"domicile_state": state}}))
     if covered:
         law.write_text(json.dumps(json.loads(law.read_text()) | {"state": {"type": "none"}}))
     code, said = _check(workspace, capsys, totals={key: TOTALS[key] for key in ("agi", "total_tax", "federal_payments")})
     assert code == 0 and (CLEAN in said) is covered and ("NOT CHECKED" in said) is not covered
+
+
+@pytest.mark.parametrize("change", [{"flags": {"has_nonresident_source_income": True}}, {"flags": {"moved_states_this_year": True}},
+                                    {"residency": {"domicile_state": "NV"}}, {"state_filings": {"NY": {}}}])
+def test_a_second_state_is_not_called_checked(workspace, capsys, change):
+    path = workspace / "taxpayer_profile.json"
+    data = json.loads(path.read_text())
+    path.write_text(json.dumps(data | {key: (data.get(key) or {}) | value for key, value in change.items()}))
+    said = _check(workspace, capsys)[1]
+    assert "NOT CHECKED: the second state or part-year return" in said and CLEAN not in said
+
+
+def test_a_paper_that_the_agent_could_not_read_is_not_checked(workspace, capsys):
+    said = _check(workspace, capsys, unread=["1099-B.pdf"])[1]
+    assert "NOT CHECKED: 1099-B.pdf: the check could not read it" in said and CLEAN not in said
+
+
+def test_an_open_question_stands_beside_the_result(workspace, capsys):
+    assert "With its questions still open, the check found no wrong line" in _check(workspace, capsys, questions=["Was rent paid?"])[1]
 
 
 def test_a_mistake_with_no_line_is_shown(workspace, capsys):
@@ -205,12 +263,14 @@ def test_a_mistake_with_no_line_is_shown(workspace, capsys):
 def test_a_scan_is_not_checked_until_a_person_has_read_it(workspace, capsys):
     _scan(workspace / "documents/late.pdf")
     _run(workspace, capsys, "papers")
-    assert "Say in the questions that you could not read it." in (workspace / "reviews/2025-software-check-papers.md").read_text()
+    assert "Say in the unread list that you could not read it." in (workspace / "reviews/2025-software-check-papers.md").read_text()
     said = _check(workspace, capsys)[1]
     assert "NOT CHECKED: late.pdf: a photo or a scan" in said and CLEAN not in said
-    with (workspace / "answers.md").open("a") as answers:
-        answers.write("\n- late.pdf, Form 1099-INT, box 1: 900.00\n")
-    assert CLEAN in _check(workspace, capsys)[1]
+    before = (workspace / "answers.md").read_text()
+    for line, read in (("spouse_late.pdf, box 1: 900.00", False), ("late.pdf is a scan, still to be read in 2026", False),
+                       ("late.pdf.old: 900.00", False), ("late.pdf, Form 1099-INT, box 1: 900.00", True)):
+        (workspace / "answers.md").write_text(f"{before}\n- {line}\n")
+        assert (CLEAN in _check(workspace, capsys)[1]) is read, line
 
 
 @pytest.mark.parametrize("limit", ["_SOFTWARE_CHARACTERS", "_DOCUMENT_CHARACTERS"])

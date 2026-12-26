@@ -87,8 +87,9 @@ a time, and skip what `answers.md` or the profile already answers:
 - Was any amount typed by hand over the software's own? Which, and why?
 
 A document that is a photo or a scan has no text for the check. Ask the person to read its boxes
-to you, and write them in `answers.md` with the name of the file. Never open the picture: it can
-show a full Social Security number.
+to you, and write them in `answers.md`, one line for each document that starts with its file
+name: `- w2_scan.pdf, W-2: box 1 85,000.00, box 2 9,400.00`. Never open the picture: it can show
+a full Social Security number.
 
 Write the answers to `answers.md`, then run:
 

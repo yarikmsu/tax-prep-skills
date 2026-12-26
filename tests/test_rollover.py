@@ -1548,3 +1548,14 @@ def test_a_return_that_was_only_checked_asks_for_its_carryovers():
         changes = compute_diff(PriorReturn(year=2026, result=template, profile={"filing_status": "MFJ"}), current, {"carryforwards"}, {})["carryforwards"]
         asked = [change for change in changes if "never computed here" in change.reason]
         assert [change.action_suggested for change in asked] == ["ask"] * asks
+
+
+def test_a_question_about_carryovers_writes_nothing(tmp_path):
+    from agents.lib.rollover import Change
+    for name in ("result.json", "taxpayer_profile.json"):
+        (tmp_path / name).write_text('{"expected_sources": {"w2": ["Acme"]}}')
+    changes = {name: [Change(name, name, "taxpayer_profile.json", None, None, "ask", "Take them from the filed return.")]
+               for name in ("carryforwards", "expected_sources")}
+    report = apply_changes(changes, dict.fromkeys(changes, "apply"), WritePaths(tmp_path / "result.json", tmp_path / "taxpayer_profile.json"))
+    assert report.written == [] and len(report.warnings) == 2
+    assert json.loads((tmp_path / "taxpayer_profile.json").read_text()) == {"expected_sources": {"w2": ["Acme"]}}

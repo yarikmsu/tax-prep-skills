@@ -2504,6 +2504,23 @@ def _is_picture(page) -> bool:
     return covered >= _PICTURE_SHARE * float(page.width * page.height)
 
 
+_FIELD_AMOUNT = r"[-(]?\$?(?:\d{1,3}(?:,\d{3})+|\d{1,8})(?:\.\d{0,2})?\)?"
+
+
+def _field_text(field: object) -> str:
+    """What a PDF form holds in one field. A field with several boxes keeps it one level up."""
+    from pdfminer.pdftypes import resolve1
+    from pdfminer.utils import decode_text
+    for _ in range(8):
+        if not isinstance(field, dict):
+            break
+        value = resolve1(field.get("V"))
+        if value is not None:
+            return decode_text(value) if isinstance(value, bytes) else value if isinstance(value, str) else ""
+        field = resolve1(field.get("Parent"))
+    return ""
+
+
 class SourceText:
     """What each source document prints, read once for every check of a run."""
 
@@ -2549,16 +2566,14 @@ class SourceText:
     def unprinted_fields(self, name: str) -> bool:
         """True for a PDF form with an amount in a field that its text does not hold: a reader sees that line empty."""
         import pdfplumber
-        from pdfminer.pdftypes import resolve1
-        from pdfminer.utils import decode_text
-        printed = _printed_numbers("\n".join(self.pages(name).values()))
+        printed, text = _printed_numbers("\n".join(self.pages(name).values())), []
         try:
             with pdfplumber.open(_validate_file_path(str(self.workspace / name), {".pdf"}, str(self.workspace))) as pdf:
-                fields = [resolve1(annotation["data"].get("V")) for page in pdf.pages for annotation in page.annots]
+                text = [_field_text(annotation["data"]) for page in pdf.pages for annotation in page.annots]
         except Exception:
-            return False
-        typed = [decode_text(value) if isinstance(value, bytes) else value for value in fields]
-        return any(_printed_numbers(value) - printed for value in typed if isinstance(value, str) and len(value) <= _AMOUNT_CHARACTERS)
+            return True  # What cannot be read is not known to be empty.
+        # Only a field that is an amount and nothing else: a date, a phone or an ID number has another shape.
+        return any(_printed_numbers(value) - printed for value in text if re.fullmatch(_FIELD_AMOUNT, value.strip()))
 
     def readable(self, name: str) -> bool:
         """False for a file no parser opens and for a PDF with next to no text: a photo or a scan."""
