@@ -658,7 +658,8 @@ Line 27: EIC — NOT COMPUTED by this toolkit, federally or for New York.
 Line 28: `compute_child_tax_credit()`'s `refundable_actc` — write it to
          `line_28_refundable_actc`. Step 7 computes it; this is where it lands.
          With one or two children, and no home in Puerto Rico, it is at most
-         15% of the earned income over $2,500. Nontaxable combat pay counts too: then record line 18a in
+         15% of the earned income over $2,500. Nontaxable combat pay and the self-employment earnings of a
+         Schedule K-1 count too: then record line 18a in
          `form_1040.schedule_8812_line_18a_earned_income`.
 Line 29: refundable AOTC (Form 8863 line 8)
 Line 31: Schedule 3 Part II total. Excess social security withholding is INSIDE

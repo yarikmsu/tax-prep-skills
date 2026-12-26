@@ -3746,7 +3746,7 @@ def _cached_figure(law: dict, block: str, *keys: str) -> float:
 
 
 def _typed_child_credit(lines: dict, profile: dict, law: dict, status: str, year: int,
-                        business_income: "float | None") -> "tuple[list[str], list[str]]":
+                        business_income: float) -> "tuple[list[str], list[str]]":
     """The credit is at least that of the children who surely count, and at most that of everyone who can."""
     from agents.lib.projection import joint_return_key
     people = [person for person in profile.get("dependents") or [] if isinstance(person, dict) and not person.get("_template_placeholder")]
@@ -3790,22 +3790,19 @@ def _typed_child_credit(lines: dict, profile: dict, law: dict, status: str, year
     reviewed, wages = lines.get(REVIEWED_EARNED), lines.get("line_1z_total_wages") or 0
     if reviewed is not None and (isinstance(reviewed, bool) or not isinstance(reviewed, (int, float)) or not math.isfinite(reviewed) or reviewed < 0):
         raise ValueError(f"form_1040.{REVIEWED_EARNED} must be a number, 0 or more")
-    earned = reviewed if reviewed is not None else wages + (business_income or 0)
+    earned = reviewed if reviewed is not None else wages + business_income
     share = .15 * max(0, earned - 2500)
+    ask = (f"If the earned income is not {_to_the_cent(earned)}, as with nontaxable combat pay or a Schedule K-1, record line 18a of Schedule 8812 in "
+           f"`form_1040.{REVIEWED_EARNED}`.")
     if refund > share + _ROUNDING:
-        too_much = (f"Line 28 holds {_to_the_cent(refund)}, and 15% of the earned income over 2,500 is {_to_the_cent(share)} (Schedule 8812 line 20). If the "
-                    f"earned income is another amount, as with nontaxable combat pay, record line 18a in `form_1040.{REVIEWED_EARNED}`.")
-        if possible < 3 and flags.get("bona_fide_territory_resident") is not True and (business_income is not None or reviewed is not None):
-            return [f"{too_much} {fix}"], []
-        notes.append(f"{too_much} A business, three children, or a home in Puerto Rico (Part II-B) can allow more: check it with Schedule 8812.")
-    if business_income is None and reviewed is None:
-        if year < _FIRST_SCHEDULE_3A and refund < back - _ROUNDING:
-            notes.append(f"The child credit is larger than the tax, and line 28 has {_to_the_cent(refund)}. Its refund depends on earned income, which holds the "
-                         "profit or loss of the business too. Check it with Schedule 8812.")
-        return [], notes
+        too_much = f"Line 28 holds {_to_the_cent(refund)}, and 15% of the earned income over 2,500 is {_to_the_cent(share)} (Schedule 8812 line 20)."
+        homes = (profile.get("residency") or {}).get("domicile_state"), (profile.get("address") or {}).get("state")
+        if possible < 3 and "PR" not in homes:
+            return [f"{too_much} {ask} {fix}"], []
+        notes.append(f"{too_much} Three children, or a home in Puerto Rico (Part II-B), can allow more: check it with Schedule 8812.")
     back = min(back, share)
     if year < _FIRST_SCHEDULE_3A and refund < back - _ROUNDING:
-        return [f"{who}. The credit is larger than the tax, so line 28 must hold at least {_to_the_cent(back)}, and it has {_to_the_cent(refund)}. {fix}"], []
+        return [f"{who}. The credit is larger than the tax, so line 28 must hold at least {_to_the_cent(back)}, and it has {_to_the_cent(refund)}. {ask} {fix}"], []
     return [], notes
 
 
@@ -3852,7 +3849,7 @@ def _typed_other_taxes(lines: dict, law: dict, status: str, wages: float, se_tax
 
 def compare_typed_lines(lines: dict, profile: dict, law: dict, status: str, year: int, *, medicare_wages: float, highest_medicare_wages: float = 0.0,
                         unread_medicare_wages: float = 0.0, se_tax: float = 0.0, computed_medicare_tax: float = 0.0,
-                        business_income: "float | None" = 0.0, more_investment_income: bool = False) -> "tuple[list[str], list[str]]":
+                        business_income: float = 0.0, more_investment_income: bool = False) -> "tuple[list[str], list[str]]":
     """What stops the return, and what the person should look at.
 
     `highest_medicare_wages`: the largest box 5 of one W-2. `unread_medicare_wages`: box 1 above what `medicare_wages` counts, of each W-2 without a box 5.

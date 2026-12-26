@@ -1109,27 +1109,18 @@ def _medicare_pay(result: dict, ledger) -> "tuple[float, float, float]":
     return max(counted, reviewed), max(pay, default=0), unread if reviewed < counted + unread else 0
 
 
-def _k1_income(result: dict, profile: dict) -> bool:
-    return bool(_section(result, "form_1040").get("schedule_e_k1_income") or (profile.get("flags") or {}).get("has_k1_income"))
-
-
-def _business_earned_income(result: dict, computed: "dict | None", profile: dict) -> "float | None":
-    """Net profit or loss of a business less half of its tax. None: there is one, and this does not know its whole result."""
-    if _k1_income(result, profile):
-        return None  # it can hold self-employment earnings, and no line names them
+def _business_earned_income(result: dict, computed: "dict | None") -> float:
+    """The known net profit or loss of a business less half of its tax. A Schedule K-1 can hold more, and no line names it."""
     if computed is not None:
-        if any(row.get("other_net_profit") for row in computed["inputs"]["by_owner"].values()):
-            return None
         return round(computed["schedule_1_line_3_business_income"] - computed["schedule_1_line_15_deductible_se_tax"], 2)
-    section = _section(result, "schedule_c")
-    return section.get("line_31_net") or (None if section.get("activities") else 0)
+    return _section(result, "schedule_c").get("line_31_net") or 0
 
 
 def _more_investment_income(result: dict, profile: dict) -> bool:
     """Income that Form 8960 can hold beside interest, dividends and the gain on line 7."""
     return bool(_section(result, "schedule_e_rentals").get("computed_tax_year")
                 or _section(result, "schedule_1_other_income").get("miscellaneous_other_income")
-                or _k1_income(result, profile))
+                or _section(result, "form_1040").get("schedule_e_k1_income") or (profile.get("flags") or {}).get("has_k1_income"))
 
 
 def _check_the_typed_lines(result: dict, lines: dict, ledger, profile: dict, tax_law: dict, business_tax: "dict | None",
@@ -1140,7 +1131,7 @@ def _check_the_typed_lines(result: dict, lines: dict, ledger, profile: dict, tax
         pay, highest, unread = _medicare_pay(result, ledger)
         stops, notes = compare_typed_lines(
             lines, profile, tax_law, _filing_status(profile, result), _tax_year(result, profile), medicare_wages=pay,
-            highest_medicare_wages=highest, unread_medicare_wages=unread, business_income=_business_earned_income(result, business_tax, profile),
+            highest_medicare_wages=highest, unread_medicare_wages=unread, business_income=_business_earned_income(result, business_tax),
             more_investment_income=_more_investment_income(result, profile), se_tax=(business_tax or {}).get("schedule_2_line_4_se_tax", 0),
             computed_medicare_tax=(medicare or {}).get("line_18_total_additional_tax", 0))
     except (ValueError, TypeError) as exc:
