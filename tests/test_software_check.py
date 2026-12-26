@@ -263,10 +263,12 @@ def test_an_entry_that_no_paper_supports_is_not_checked(workspace, capsys, wrong
 
 def test_the_agent_is_told_what_to_do_with_an_entry_without_a_paper(workspace, capsys):
     _run(workspace, capsys, "papers")
-    text = (workspace / "reviews/2025-software-check-papers.md").read_text(encoding="utf-8")
+    text = " ".join((workspace / "reviews/2025-software-check-papers.md").read_text(encoding="utf-8").split())
     assert '"no_paper": ["..."]' in text and "An entry that one of them contradicts is a wrong line" in text
     assert "no paper, no answer and no line of the profile" in text  # carryovers and estimated payments can stand there alone
     assert "only the difference goes in no_paper" in text  # one of two Forms W-2 is no proof against the sum of both
+    assert "look for a misread, mistyped or doubled box first" in text  # it also makes a line higher than its papers
+    assert "A 0 or a false in the profile can be a default" in text
 
 
 @pytest.mark.parametrize("field", WORDS)
@@ -339,6 +341,15 @@ def test_a_reply_about_other_papers_is_no_check(workspace, capsys, change):
         _document(workspace / "documents/late.pdf", "Form 1099-INT", [("1 Interest income", "900.00")])
     code, said = _check(workspace, capsys, papers=mark)
     assert code == 1 and "other papers" in said
+
+
+def test_papers_from_before_an_update_are_written_again(workspace, capsys, monkeypatch):
+    """The old papers do not ask for each list, so a second agent would send the same half reply."""
+    with monkeypatch.context() as before:
+        before.setattr(review_findings, "_CHECK", "Older words.")
+        mark = review_findings.papers_mark(workspace, 2025, RETURN)
+    code, said = _check(workspace, capsys, papers=mark, no_paper=None)
+    assert code == 1 and "Write the papers again" in said
 
 
 def test_its_words_are_masked_and_on_one_line(workspace, capsys):

@@ -308,8 +308,10 @@ Check it against the papers of the household: work the return out yourself from 
 - Software rounds to whole dollars. A line is wrong only when it differs by more than $5.
 - Where the right amount rests on a fact that the papers do not give, do not guess. Put the question in the questions.
 - An entry on the software return that has no paper, no answer and no line of the profile behind it always goes in no_paper, also when you
-  ask about it. Keep it in your figures, and do not call it wrong. When the papers add up to less than a line, as with one of two Forms W-2,
-  only the difference goes in no_paper. An entry that one of them contradicts is a wrong line.
+  ask about it. Keep it in your figures, and do not call it wrong. An entry that one of them contradicts is a wrong line. A 0 or a false in
+  the profile can be a default that nobody confirmed: alone, it contradicts nothing.
+- When the papers add up to less than a line, look for a misread, mistyped or doubled box first: such a line is wrong. When a whole paper is
+  lost, as one of two Forms W-2, only the difference goes in no_paper.
 - Leave out any penalty for late payment or for low estimated payments.
 
 Say which lines of the software return are wrong and why. End with one block like this, with plain numbers in dollars:
@@ -382,7 +384,7 @@ def papers_mark(workspace: Path, year: int, software: str = "") -> str:
     read = _read_by_person([data for _, data in parse_records.read_records(workspace)])
     seen = [*sorted(digests), *_facts(workspace, year), _household_answers(workspace), read]
     if software:
-        seen.append(receipt._file_digest(workspace / software))
+        seen += [receipt._file_digest(workspace / software), _CHECK]  # older papers ask for another reply
     return hashlib.sha256("\0".join(seen).encode()).hexdigest()[:16]
 
 
@@ -623,7 +625,7 @@ def _words(value: object) -> list[str]:
 
 def _refuse_other_papers(reply: dict, mark: str, who: str) -> None:
     if reply.get("papers") != mark:
-        raise ReviewFindingError(f"The {who} reply is about other papers: a document or an answer came or changed since. "
+        raise ReviewFindingError(f"The {who} reply is about other papers: a document, an answer or this toolkit changed since. "
                                  "Write the papers again and give them to a fresh agent")
 
 
@@ -688,6 +690,7 @@ def _compare(workspace: Path) -> None:
 def _check_reply(text: str, mark: str, totals: dict[str, str]) -> dict:
     """The block of an agent that checked the software's return. Half a block is no check."""
     reply = _last_block(text)
+    _refuse_other_papers(reply, mark, "checking agent's")
     given, wrong = reply.get("totals"), reply.get("wrong_lines")
     if (not isinstance(given, dict) or not all(
             isinstance(given.get(key), dict) and all(side in given[key] and (given[key][side] is None or _number(given[key][side]))
@@ -698,7 +701,6 @@ def _check_reply(text: str, mark: str, totals: dict[str, str]) -> dict:
             or not all(isinstance(reply.get(words), list) and all(isinstance(word, str) and word.strip() for word in reply[words])
                        for words in ("causes", "no_paper", "unread", "questions"))):  # an unread list would count as an empty one
         raise ReviewFindingError("The reply has no block with usable lines. Give the same papers to a fresh agent again")
-    _refuse_other_papers(reply, mark, "checking agent's")
     return reply
 
 
