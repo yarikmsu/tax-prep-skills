@@ -2945,8 +2945,8 @@ def rerun_schedule_a(inputs: dict, agi: float,
         extra = sorted(set(inputs) - expected)
         raise ValueError(
             "schedule_a.inputs is not what compute_schedule_a records "
-            f"(missing {missing}, unexpected {extra}): re-run /tax-compute "
-            "so the section carries the inputs it was computed from")
+            f"(missing {missing}, unexpected {extra}). Run compute_schedule_a and store all of the `inputs` "
+            "that it returns (a return: /tax-compute; a projection: /tax-project)")
     args = {k: v for k, v in inputs.items() if k not in _SCHEDULE_A_RERUN_KEYS}
     if non_itemizer_charitable is not None:
         args["non_itemizer_charitable"] = non_itemizer_charitable

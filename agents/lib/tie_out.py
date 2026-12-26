@@ -4243,9 +4243,9 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
             section_name = _category_target(result, cat)[0]
             if isinstance(result.get(section_name), dict):
                 unverifiable.append(cat)
-            elif cat == ADVANCE_PTC and sums[cat] == 0:
-                # No advance credit was paid: Form 8962 is required only if the
-                # credit is claimed, which the capability gate holds.
+            elif cat in (ADVANCE_PTC, "foreign_tax_paid") and sums[cat] == 0:
+                # No advance credit or foreign tax was paid: the form is required
+                # only if a credit is claimed, which its own check holds.
                 pass
             else:
                 missing_targets.append(

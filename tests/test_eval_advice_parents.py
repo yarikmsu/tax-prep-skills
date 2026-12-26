@@ -77,6 +77,26 @@ def test_a_plan_without_the_disability_insurance_does_not_pass(tmp_path):
     assert "start_federal_tax" in _problems(planned) and "together.federal" in _problems(planned)
 
 
+def test_expenses_typed_by_hand_are_sent_to_the_command_that_writes_them(tmp_path, capsys):
+    """There is no return in December, so the message must not send to /tax-compute alone."""
+    workspace, *_ = _planned(tmp_path)
+    inputs = json.loads((workspace / "projection_inputs.json").read_text(encoding="utf-8"))
+    del inputs["forecast_overrides"]["schedule_a_inputs"]["mortgage_points"]
+    _write(workspace / "projection_inputs.json", inputs)
+    capsys.readouterr()
+    assert project(["--workspace", str(workspace), "--inputs", "projection_inputs.json", "--year", "2026", "--as-of", "12-17", "--today", advice.TODAY]) != 0
+    said = "".join(capsys.readouterr())
+    assert "mortgage_points" in said and "Run compute_schedule_a" in said and "a projection: /tax-project" in said
+
+
+@pytest.mark.parametrize("paid, refused", [(2093, False), (2094, True)])
+def test_no_more_than_the_tax_left_beside_a_fixed_withholding(planned, paid, refused):
+    """Acme takes the same for California on December 31, so the 401(k) lowers the tax and not the withholding."""
+    assert _page(planned[0], MORE, STATE | {"changes": {"state_income_tax": -paid}}) == 0
+    page = json.loads((planned[0] / "scenarios" / "year-end.json").read_text(encoding="utf-8"))
+    assert bool(page["together"]["problem"]) is refused
+
+
 def test_california_is_owed_the_payment_with_the_401k_too(planned):
     start = json.loads((planned[0] / "projections" / "TY2026_baseline.json").read_text(encoding="utf-8"))["projected_state"]
     assert start["tax"] == 29318.47 and start["inputs"]["state_withholding"] == 26645

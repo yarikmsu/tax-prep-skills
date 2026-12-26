@@ -1656,6 +1656,16 @@ def test_a_trust_k1_qualifies_and_every_payee_statement_needs_its_digest():
     assert any("source-bound qualified payee statement" in issue for issue in issues), issues
 
 
+def test_a_zero_foreign_tax_needs_no_section():
+    """A 1099-DIV prints a zero in box 7. A live run dropped the section as not applicable, and the gate stopped."""
+    result = _ftc_return(paid=0, claimed=0)
+    del result["form_1116_ftc"]
+    assert not _evaluate_ftc(result, 0).failed
+    assert any("'form_1116_ftc' section" in issue for issue in _ftc_issues(result, 1))
+    result["form_1040"]["schedule_3_line_1_foreign_tax_credit"] = 100
+    assert _evaluate_ftc(result, 0).failed
+
+
 def test_foreign_tax_paid_needs_an_explicit_treatment():
     # Form 1040 line 20 has no decomposition here, so a credit typed into it
     # with Schedule 3 line 1 left at zero is visible only as a missing method.
