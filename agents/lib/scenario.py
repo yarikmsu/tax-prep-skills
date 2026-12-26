@@ -2064,6 +2064,8 @@ NOT_COUNTED = ("The alternative minimum tax, Medicare premiums, the earned incom
 
 def move_pricer(result: dict, profile: dict, tax_law: dict, year: int, today: datetime.date):
     """Prices a list of moves together from this return or saved projection. A move is `changes`, `state_follows` and `is_deduction`."""
+    return_deduction(result)  # the template has no pay, so no move is ever priced from it and each one would show 0
+
     def price(changes: dict, in_state: "dict | None") -> ScenarioReport:
         return build_report(result, profile, tax_law, year, "year-end", changes, None, today, in_state)
     tax_free, pension = no_state_income_tax(profile, year), _ny_pension(result)
