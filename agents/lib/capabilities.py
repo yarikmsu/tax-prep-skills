@@ -490,8 +490,8 @@ RULES: "tuple[Rule, ...]" = (
          "tips (Schedule 1-A Part II has a Form 4137 line), but include them in "
          "the qualified-tips deduction ONLY after hand-computing Form 4137 and "
          "adding the paired income + payroll tax; otherwise the deduction is "
-         "claimed while the income and FICA are dropped. Verify in tax "
-         "software."),
+         "claimed while the income and FICA are dropped. The toolkit has "
+         "no field for line 1c, so finish this return in tax software."),
     Rule("feie", "lives_abroad", MANUAL,
          "Living abroad", "Form 2555 (FEIE)",
          "Only the foreign tax credit path is computed. Whether the foreign "

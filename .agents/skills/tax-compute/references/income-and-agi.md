@@ -807,7 +807,8 @@ BELOW-AGI deductions; they never touch line 10/11.
   income + FICA have been entered by hand. While that paired treatment is NOT
   done, keep them OUT of `qualified_tips` (else the deduction is claimed while
   the income + payroll tax are dropped). The capability gate flags this as a
-  manual item either way.
+  manual item either way. The toolkit has no field for line 1c, so finish this return in tax software: its total income
+  and tax here leave the tips out.
 - **Self-employed tips:** additionally, `qualified_tips` from a Schedule C /
   1099 trade or business must already be capped at that business's NET PROFIT
   **reduced by the allocable ½-SE-tax, SE-retirement, and SE-health-insurance

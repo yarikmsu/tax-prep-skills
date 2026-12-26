@@ -206,7 +206,7 @@ def test_legacy_totals_missing_qualification_and_wrong_screens_block():
     for screened in (False, True):
         legacy_profile = copy.deepcopy(p)
         legacy_profile['flags'].update(ca_has_us_obligation_income=screened, ca_has_nonca_muni_interest=screened)
-        with pytest.raises(B.Blocked, match='legacy'):
+        with pytest.raises(B.Blocked, match='needs ca_investments'):
             B.build_california(result, {'state':law()}, T.load_ledger({'records':[raw]}), legacy_profile)
     for flag in ('ca_has_us_obligation_income','ca_has_nonca_muni_interest'):
         bad = copy.deepcopy(p)

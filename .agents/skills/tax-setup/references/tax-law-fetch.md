@@ -675,6 +675,9 @@ A figure for another period also has `"applies_to"`. Each one goes through the c
 refused row is named and the others are written; correct it and send **only the refused rows** again.
 Write the empty state template first, with `set` as shown below, never in a list.
 
+**A revenue procedure can be out of date for its own year.** Rev. Proc. 2024-40 prints a 2025 standard deduction that a later
+law raised. Read the 2025 amount in the 2025 Form 1040 instructions, and compare every other amount of the year with its form.
+
 For example `set federal.filing_statuses.mfj.standard_deduction 32200 --source
 'https://www.irs.gov/pub/irs-drop/rp-25-32.pdf' --year {year}`, or a whole list:
 `set federal.filing_statuses.mfj.brackets '[{"rate":0.10,"min":0,"max":24800}, …]'`.

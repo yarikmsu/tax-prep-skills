@@ -473,10 +473,10 @@ anything the conversational step missed:
 
 ```bash
 sh agents/lib/run.sh -c "
-import json
+import json; from agents.lib.workspace import resolve_workspace as w
 from agents.lib.tie_out import load_ledger, missing_expected_payers
-ledger = load_ledger(json.load(open('parse_ledger.json')))
-profile = json.load(open('taxpayer_profile.json'))
+ledger = load_ledger(json.loads((w() / 'parse_ledger.json').read_text()))
+profile = json.loads((w() / 'taxpayer_profile.json').read_text())
 missing = missing_expected_payers(ledger, profile.get('expected_sources') or {})
 print('\n'.join(missing) or '(all expected payers accounted for)')"
 ```

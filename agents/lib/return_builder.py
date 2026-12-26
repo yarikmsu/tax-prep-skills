@@ -1141,6 +1141,21 @@ def _check_the_amt_was_worked(result: dict, lines: dict, tax_law: dict, filing_s
                       "record form_6251, and build again.")
 
 
+def _the_name_meant(typed: str) -> str:
+    """What to do with an unknown line. The fields keep the numbers of 2025, and an agent can type those of the 2026 form."""
+    from agents.lib.pdf_render import _LINES_2026
+    printed = {field: _LINES_2026["form_1040"].get(field, field) for field in SLICE_FIELDS}
+    fields = ([field for field, name in printed.items() if name == typed]
+              or sorted(field for field, name in printed.items() if form_line(typed) in (form_line(field), form_line(name))))
+    if not fields:  # `line_13` for 13a, or `line_12a` for 12; `line_1c` is neither
+        number, letter = re.fullmatch(r"(\d*)(.*)", form_line(typed)).groups()  # type: ignore[union-attr]
+        fields = sorted(f for f in SLICE_FIELDS if number and (form_line(f) == number if letter else re.fullmatch(number + "[a-z]", form_line(f))))
+    if fields:
+        return f"{typed}: the name is {' or '.join(fields)}. Move the amount there and remove this line."
+    return (f"{typed}: this toolkit has no field for it. Never add the amount to another line. Remove it here, and tell the "
+            "person to finish the return in tax software, because the totals here leave the amount out.")
+
+
 def _check_components(lines: dict) -> None:
     """The COMPONENTS, before anything is summed over them.
 
@@ -1161,6 +1176,10 @@ def _check_components(lines: dict) -> None:
             "still look computed. `result_template.json` ships every one of "
             "them at 0, so a missing one means the section was never "
             "initialised; run /tax-setup.")
+    unknown = sorted(f for f, value in lines.items() if f.startswith("line_") and f not in SLICE_FIELDS and value not in (None, 0))
+    if unknown:
+        raise Blocked("form_1040 has an amount on a line that nothing reads, so it would be left out of the tax and the refund. "
+                      + " ".join(map(_the_name_meant, unknown)))
     for field in sorted(COMPONENT_FIELDS - MAY_BE_NEGATIVE):
         value = _num(lines[field], f"form_1040.{field}")
         if value < 0:

@@ -312,3 +312,56 @@ def test_a_quoted_pattern_means_files_of_the_workspace(tmp_path, names, code):
 
 def test_the_parse_guide_quotes_that_pattern():
     assert "secure_fs 'summaries/*.md' result.json" in _words(REPO / ".agents/skills/tax-parse/SKILL.md")
+
+
+@pytest.mark.parametrize("key, real", [("line_19_child_tax_credit", "line_19_ctc"), ("line_12_deduction", "line_12_standard_deduction"),
+                                       ("line_30_refundable_adoption_credit", None), ("line_1c_unreported_tips", None), ("line_13_qbi_deduction", "line_13a_qbi_deduction"),
+                                       ("line_35_refund", "line_35a_refund"), ("line_12a_standard_deduction", "line_12_standard_deduction"),
+                                       ("line_24a_total_tax", "line_24_total_tax")])
+def test_an_amount_on_a_line_that_the_form_does_not_have_is_named(tmp_path, capsys, key, real):
+    """A live run typed `line_19_child_tax_credit`: the build went on and showed 13,386 owed in place of a 6,340 refund."""
+    folder = workspace(tmp_path)
+    assert return_builder._main(["--workspace", str(folder)]) == 0
+    before = (folder / "result.json").read_bytes()
+    for value, code in ((4400, 2), ("4400", 2), (0, 0), (None, 0)):
+        result = json.loads(before)
+        result["form_1040"][key] = value
+        write_secure(folder / "result.json", json.dumps(result))
+        for option in ([], ["--check"]):
+            capsys.readouterr()
+            assert return_builder._main(["--workspace", str(folder), *option]) == code
+            told = capsys.readouterr()
+            assert (key in told.err + told.out) is bool(code)
+            assert not code or (real or "has no field for it") in told.err + told.out
+
+
+@pytest.mark.parametrize("typed", ["line_13a_schedule_1a_deductions", "line_13b_qbi_deduction", "line_13a_other"])
+def test_a_line_that_the_2026_form_renumbered_is_not_sent_to_the_wrong_one(typed):
+    """The 2026 form prints Schedule 1-A on 13a and QBI on 13b. The fields keep the numbers of 2025."""
+    lines = json.loads((REPO / "agents/templates/result_template.json").read_text(encoding="utf-8"))["form_1040"]
+    with pytest.raises(return_builder.Blocked) as stop:
+        return_builder._check_components(lines | {typed: 6000})
+    named = {field for field in ("line_13a_qbi_deduction", "line_13b_schedule_1a_deductions") if field in str(stop.value)}
+    assert named == {"line_13a_schedule_1a_deductions": {"line_13b_schedule_1a_deductions"}, "line_13b_qbi_deduction": {"line_13a_qbi_deduction"},
+                     "line_13a_other": {"line_13a_qbi_deduction", "line_13b_schedule_1a_deductions"}}[typed]
+
+
+def test_every_guide_to_unreported_tips_says_where_the_return_is_finished():
+    """Form 4137 puts them on line 1c, which has no field here: the build stops on it."""
+    from agents.lib.capabilities import RULES
+    texts = [_words(REPO / ".agents/skills" / name) for name in ("tax-compute/references/income-and-agi.md",
+             "tax-parse/references/tips-overtime.md", "tax-setup/references/interview.md")]
+    texts.append(next(rule.note for rule in RULES if rule.rule_id == "unreported_allocated_tips"))
+    assert all("no field for line 1c, so finish this return in tax software" in text for text in texts)
+
+
+def test_no_guide_opens_a_taxpayer_file_in_the_toolkits_folder():
+    """With TAX_WORKSPACE set, the toolkit's folder holds none of them."""
+    for guide in sorted((REPO / ".agents/skills").rglob("*.md")):
+        assert not re.search(r"""open\(['"](?!/)""", guide.read_text(encoding="utf-8")), guide
+
+
+def test_the_guides_name_what_two_live_runs_got_wrong():
+    fetch = _words(REPO / ".agents/skills/tax-setup/references/tax-law-fetch.md")
+    assert "Rev. Proc. 2024-40 prints a 2025 standard deduction that a later law raised" in fetch
+    assert "run the builder again" in _words(REPO / ".agents/skills/tax-compute/references/finalize.md")

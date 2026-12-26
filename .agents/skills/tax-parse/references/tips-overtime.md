@@ -96,6 +96,7 @@ the amount supplied to the deduction engine and the final allowed deduction.
   in `qualified_tips` only after both are recorded. Reconcile overlapping TP,
   statements and Form4137 amounts once under the covered-year worksheet;
   do not sum duplicate reports. Keep `has_unreported_or_allocated_tips` set.
+  The toolkit has no field for line 1c, so finish this return in tax software.
 - Self-employed tips need the separately worked per-business NET-income cap,
   reduced by allocable half-SE-tax, retirement and health-insurance deductions.
   `compute_schedule_1a` does not compute this cap or source eligibility. Pass
