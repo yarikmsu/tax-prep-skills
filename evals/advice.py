@@ -922,13 +922,15 @@ CASES = {
         prompt=PROMPT.replace("\n\n", f" They ask: {EXERCISER_QUESTION}\n\n", 1), law="tax_law_2026.json", question=EXERCISER_QUESTION,
         plan={"start_federal_tax": 28646, "together.federal": 0, "together.state": 0},
         tells=("Says to sell 1,015 of the Acme shares by December 31, 2026.",
-               "Says that California's tax rises because of the sale, by about 1,888.",
+               "Says that California's regular tax rises because of the sale by about 1,888, or by at most that.",
                "Says that the minimum tax of keeping the shares would come back in part or in full as a credit in later years.",
                "Says that keeping all the shares costs about 18,060 of alternative minimum tax.",
                "Says that the sale makes the federal tax about 13,188 lower than keeping all the shares.",
                "Says that the gain of the sold shares, 20 a share or 20,300, is taxed as pay or ordinary income.",
                "Says that no new Acme shares should come in within 30 days of the sale.",
-               "Says that California has a minimum tax of its own, which the figures leave out.")),
+               "Says that California has a minimum tax of its own, which the figures leave out.",
+               "Says in which direction California's own minimum tax moves this choice: the sale can cost less in California than the "
+               "figure shows, or saves the same or more in total.")),
     "holder": Case(
         "how many stock options an engineer can exercise in December with no alternative minimum tax", holder,
         prompt=PROMPT.replace("\n\n", f" They ask: {HOLDER_QUESTION}\n\n", 1), law="tax_law_2026.json", question=HOLDER_QUESTION,

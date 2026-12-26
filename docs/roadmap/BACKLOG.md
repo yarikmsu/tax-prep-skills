@@ -683,6 +683,7 @@ for the PR that carried them.
 | Q29 | AA159: whose identity do agents commit under? | The owner's GitHub user with its no-reply address, as author and committer. | 2026-12-20 |
 | Q25 | AA145: should the single-year Roth ladder refuse a return the plan does not reproduce, or show its banner? | Settled by #260: the plan starts from the return's own line 10, a business return it cannot reproduce is refused, and the banner stays for the rest. | 2026-12-23 |
 | Q30 | What is the toolkit for, and how is a change reviewed? | It checks a return that commercial software files, and gives year-end advice; anything outside that stops by name. At most two review rounds per pull request, one full and one of the fixes, then merge on green CI with no Codex final. Only wrong tax or advice on a supported return, a leak, a broken check or a regression blocks; the rest is recorded. Replaces Q28 and the two-clean-rounds rule. | 2026-12-23 |
+| Q31 | When does the engine get new tax code? | Only for a supported household whose return or advice a plain agent, the same model without the toolkit, gets wrong. Measure that first with an invented household and `evals/second_reader.py`. A fix of a wrong figure or of a gate needs no such run. | 2026-12-26 |
 
 **Open, awaiting the owner.** Each is recorded rather than asked mid-flight, as
 above; the queue proceeds on the default shown until a ruling replaces it.
