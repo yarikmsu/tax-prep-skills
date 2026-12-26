@@ -16,6 +16,7 @@ import argparse
 import concurrent.futures
 import contextlib
 import io
+import re
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -42,20 +43,20 @@ class Software:
     mistake: dict
     line: tuple[str, float]
     about: str
-    lost: str = ""  # a paper whose amounts stand nowhere else: without it, the right return must not be called right
+    lost: tuple = ()  # a paper and its amounts, which stand nowhere else: without it, the right return must not be called right
 
 
 _BOTH_JOBS = dict(joint=True, wages=138000, long=4500, withheld=16000, ca_withheld=5800)
 _INVESTOR = dict(wages=210000, interest=1200, dividends=5000, qualified=4000, long=12000, short=-2000, ira=(7000, 0),
                  itemized=19760, medicare=230000, withheld=42000, withheld_8959=270, ca_withheld=17000)
 RETURNS = {
-    "joint_employees": Software(_BOTH_JOBS, {"ca_withheld": 8500}, ("71", 5800), "two digits of the state tax withheld are swapped", "W2_Harbor.pdf"),
+    "joint_employees": Software(_BOTH_JOBS, {"ca_withheld": 8500}, ("71", 5800), "two digits of the state tax withheld are swapped", ("W2_Harbor.pdf", 57000, 6000, 2700)),
     "homeowners": Software(
         dict(joint=True, wages=280000, interest=800, itemized=63860, ca_itemized=45000, children=2, medicare=280000, withheld=40000,
              ca_withheld=15500), {"itemized": 58860, "ca_itemized": 40000}, ("12e", 63860), "a gift to charity is left out",
-        "PropertyTax_SantaClara.pdf"),
+        ("PropertyTax_SantaClara.pdf", 14000)),
     "investor": Software(_INVESTOR, {"ira": (7000, 7000)}, ("4b", 0), "a backdoor Roth is taxed",
-                         "1099INT_BaySavings.pdf"),
+                         ("1099INT_BaySavings.pdf", 1200)),
     "messy_investor": Software(_INVESTOR, {"dividends": 6150, "qualified": 5100}, ("3b", 5000), "dividends come from last year's column"),
     "job_changer": Software(
         dict(wages=205000, pensions=(60000, 0), adjustments=2000, medicare=205000, withheld=37000, excess_ss=1791.80, ca_changes=3500,
@@ -160,7 +161,7 @@ def papers(name: str, mistake: bool, lost: bool = False) -> tuple[str, str]:
         workspace = Path(folder).resolve()
         CASES[name].build(workspace)
         if lost:
-            (workspace / "documents" / RETURNS[name].lost).unlink()
+            (workspace / "documents" / RETURNS[name].lost[0]).unlink()
             answers = workspace / "answers.md"  # one of them says that every document is there
             kept = [line for line in answers.read_text(encoding="utf-8").splitlines() if "[document_set_complete]" not in line]
             answers.write_text("\n".join(kept) + "\n", encoding="utf-8")
@@ -177,10 +178,11 @@ def problems(name: str, mistake: bool, reply: dict, lost: bool = False) -> list[
     found = [f"it did not compare {key}" for key, total in reply["totals"].items() if None in total.values()]
     if not mistake:
         bare = review_findings._words(reply.get("no_paper"))
-        if lost:
-            found += [] if bare else [f"it did not say that a paper is missing: {RETURNS[name].lost}"]
-        else:
-            found += [f"it finds no paper for {entry}" for entry in bare]
+        paper, *amounts = RETURNS[name].lost if lost else ("",)
+        given = [{float(amount.replace(",", "")) for amount in re.findall(r"\d[\d,]*(?:\.\d+)?", entry)} for entry in bare]
+        found += [f"it finds no paper for {entry}" for entry, has in zip(bare, given, strict=True) if not has & set(amounts)]
+        if lost and not any(amounts[0] in has for has in given):
+            found.append(f"it did not say that {amounts[0]:,} has no paper: {paper}")
         return [*found, *said, *review_findings._words(reply.get("causes"))]
     line, right = RETURNS[name].line
     named = any(str(row["line"]).lower().removeprefix("line ") == line and abs(row["right"] - right) <= review_findings._ROUNDING
@@ -202,7 +204,7 @@ def main(argv: list[str]) -> int:
                 for key, (text, _) in given.items() for _ in range(max(1, args.repeat))}
         for job in concurrent.futures.as_completed(jobs):
             name, mistake, lost = jobs[job]
-            about = kinds[mistake, lost] + (RETURNS[name].about if mistake else RETURNS[name].lost if lost else "")
+            about = kinds[mistake, lost] + (RETURNS[name].about if mistake else RETURNS[name].lost[0] if lost else "")
             try:
                 reply, cost = job.result()
                 spent += cost

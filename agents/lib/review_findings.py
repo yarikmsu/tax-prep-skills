@@ -307,8 +307,9 @@ Check it against the papers of the household: work the return out yourself from 
   the federal rules.
 - Software rounds to whole dollars. A line is wrong only when it differs by more than $5.
 - Where the right amount rests on a fact that the papers do not give, do not guess. Put the question in the questions.
-- An entry on the software return that no paper and no answer supports goes in no_paper. Keep it in your figures, and do not call it wrong.
-  An entry that a paper or an answer contradicts is a wrong line.
+- An entry on the software return that has no paper, no answer and no line of the profile behind it always goes in no_paper, also when you
+  ask about it. Keep it in your figures, and do not call it wrong. When the papers add up to less than a line, as with one of two Forms W-2,
+  only the difference goes in no_paper. An entry that one of them contradicts is a wrong line.
 - Leave out any penalty for late payment or for low estimated payments.
 
 Say which lines of the software return are wrong and why. End with one block like this, with plain numbers in dollars:
@@ -322,10 +323,9 @@ Say which lines of the software return are wrong and why. End with one block lik
 - totals: {titles}. "right" is what you worked out yourself, or null when you could not. "software" is what the software return prints on
   that very line, or null when it has no such line.
 - wrong_lines: each wrong line, in the order of the forms, with 0 for an empty one. An empty list when the return is right.
-- causes: what went wrong, one short sentence for each mistake, also for one that has no line, such as a form that is missing.
-  Empty when nothing is wrong.
-- no_paper: each entry that no paper and no answer supports, with its amount and nothing else, such as "1,200 of taxable interest".
-  Empty when each entry has its paper or answer.
+- causes: what went wrong, one short sentence for each mistake, also for one that has no line, such as a form that the
+  return should have. Empty when nothing is wrong. A lost paper of the household is no mistake: it goes in no_paper.
+- no_paper: each such entry, with its amount and nothing else, such as "1,200 of taxable interest". Empty when there is none.
 - unread: the file name of each paper, or part of the software return, that you could not read. Empty when you read them all.
 - questions: what the person must answer or bring before this return can be trusted, one short sentence each. Empty when there is nothing.
 """
@@ -694,7 +694,9 @@ def _check_reply(text: str, mark: str, totals: dict[str, str]) -> dict:
                                                      for side in ("software", "right")) for key in totals)
             or not isinstance(wrong, list) or not all(
                 isinstance(row, dict) and row.get("form") and row.get("line") and _number(row.get("software")) and _number(row.get("right"))
-                for row in wrong)):
+                for row in wrong)
+            or not all(isinstance(reply.get(words), list) and all(isinstance(word, str) and word.strip() for word in reply[words])
+                       for words in ("causes", "no_paper", "unread", "questions"))):  # an unread list would count as an empty one
         raise ReviewFindingError("The reply has no block with usable lines. Give the same papers to a fresh agent again")
     _refuse_other_papers(reply, mark, "checking agent's")
     return reply
