@@ -5,7 +5,7 @@ import re
 
 from agents.lib import capabilities, tax_law_fetcher as cache
 from agents.lib.projection import _full_status_key, _section_computed
-from agents.lib.tax_computations._shared import qbi_status_key  # noqa: E402
+from agents.lib.tax_computations._shared import filing_status_conflict, qbi_status_key  # noqa: E402
 from agents.lib.tax_computations.state.registry import CA_FAMILY_CREDIT_LINES, STATE_SECTIONS, ca_section_key
 from agents.lib.yoy_diff import _section_present
 
@@ -317,6 +317,8 @@ def filing_issues(result: dict, profile: dict, law: dict, *, now: datetime | Non
     if (type(year) is not int or not 2000 <= year <= 2099 or type(profile_year) is not int
             or profile_year != year or type(law_year) is not int or law_year != year):
         return ["The return, profile and tax-law cache need the same covered year."]
+    if conflict := filing_status_conflict(result, profile):
+        return [conflict]
     try:
         raw_status = (meta.get("filing_status") or profile.get("filing_status"))
         key = _full_status_key(raw_status, "filing law")
