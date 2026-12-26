@@ -198,6 +198,12 @@ _DEDUCTION_PAPERS = {
     "charitable_gifts": ("charitable_cash", "charitable_noncash"),
 }
 _INFORMATIONAL.update(_DEDUCTION_PAPERS)
+# The Schedule A lines that cannot be larger than the sum of their own inputs.
+_SCHEDULE_A_LINES = {
+    "mortgage_deductible": ("mortgage_interest", "mortgage_points"),
+    "salt_before_cap": ("state_local_income_taxes", "state_local_sales_taxes", "real_estate_taxes", "personal_property_taxes"),
+    "charitable_deductible": ("charitable_cash", "charitable_noncash"),
+}
 
 # Informational categories that are POTENTIALLY taxable — never silently
 # skipped: their presence in the ledger emits a loud advisory (not a
@@ -979,36 +985,74 @@ def _retained(record: LedgerRecord) -> str | None:
     return link.get("duplicate_of") or link.get("superseded_by")
 
 
-def _deduction_papers(sums: dict[str, float], result: dict, tolerance: float) -> tuple[list[str], list[str]]:
+def _schedule_a_total(inputs: dict, names: tuple[str, ...]) -> float | None:
+    """The sum of some inputs, None when one of them is not an amount."""
+    values = [inputs.get(name) or 0 for name in names]
+    if any(type(value) not in (int, float) or not math.isfinite(value) or value < 0 for value in values):
+        return None
+    return round(sum(values), 2)
+
+
+def _schedule_a_stops(section: dict, inputs: dict, tolerance: float) -> list[str]:
+    """Schedule A's own lines must follow from the inputs that the papers are compared with."""
+    in_use = section.get("use_itemized") is True or any(_figure(section.get(line)) for line in _SCHEDULE_A_LINES)
+    if in_use and not {name for names in _DEDUCTION_PAPERS.values() for name in names} <= inputs.keys():
+        return ["schedule_a.inputs: Schedule A is worked and its inputs are not all recorded, so it cannot be compared with "
+                "the papers. Record the whole output of compute_schedule_a."]
+    stops = []
+    for line, names in _SCHEDULE_A_LINES.items():
+        if line == "charitable_deductible" and (inputs.get("charitable_prior_ledger") or inputs.get("charitable_worksheet")):
+            continue  # Gifts carried from earlier years; the builder checks their ledger.
+        total = _schedule_a_total(inputs, names)
+        if total is not None and _figure(section.get(line)) - total > tolerance:
+            stops.append(f"schedule_a.{line} ({_figure(section.get(line)):,.2f}) is more than its inputs give ({total:,.2f}): "
+                         "work Schedule A again with compute_schedule_a and record its whole output.")
+    return stops
+
+
+def _papers_with_one_amount(ledger: list[LedgerRecord]) -> list[str]:
+    seen: dict[tuple[str, float], list[str]] = defaultdict(list)
+    for record in ledger:
+        for category, amount in record.key_boxes if record.skipped is None else ():
+            if category in _DEDUCTION_PAPERS and amount:
+                seen[category, amount].append(source_display_name(record.file))
+    return [f"{category}: {', '.join(names)} show the same amount. Check that it is not one payment on two papers."
+            for (category, _), names in seen.items() if len(names) > 1]
+
+
+def _deduction_papers(ledger: list[LedgerRecord], sums: dict[str, float], result: dict,
+                      tolerance: float) -> tuple[list[str], list[str]]:
     """Schedule A's inputs against the papers behind them: what must be fixed, and what a person should look at.
 
-    More than the papers is too little tax. For gifts it is only named: a small cash gift can rest on a bank record.
+    More than the papers is too little tax. Two cases are only named: a small cash gift can rest on a bank record, and
+    a yearly share of refinance points is printed nowhere.
     """
     section = result.get("schedule_a")
-    inputs = section.get("inputs") if isinstance(section, dict) else None
-    stops, notes = [], []
+    section = section if isinstance(section, dict) else {}
+    inputs = section.get("inputs")
+    inputs = inputs if isinstance(inputs, dict) else {}
+    stops, notes = _schedule_a_stops(section, inputs, tolerance), _papers_with_one_amount(ledger)
     for category, names in _DEDUCTION_PAPERS.items():
         papers = sums.get(category)
-        if not isinstance(inputs, dict) or not inputs:
-            if papers:
+        if not inputs:
+            if papers and not stops:
                 notes.append(f"{category} ({papers:,.2f}): Schedule A was not worked with compute_schedule_a, so nothing "
                              "shows whether these papers give a larger deduction, federal or state.")
             continue
-        values = [inputs.get(name) or 0 for name in names]
-        if any(type(value) not in (int, float) or not math.isfinite(value) or value < 0 for value in values):
+        used, main = _schedule_a_total(inputs, names), _schedule_a_total(inputs, names[:1])
+        if used is None or main is None:
             stops.append(f"{category}: schedule_a.inputs holds a value that is not an amount.")
-            continue
-        used = round(sum(values), 2)
-        if papers is None:
+        elif papers is None:
             if used:
                 notes.append(f"{category}: Schedule A uses {used:,.2f} and no paper in the ledger shows it. Record the paper, "
                              "or check what the person keeps as proof.")
+        elif category != "charitable_gifts" and main - papers > tolerance:
+            stops.append(f"{category}: Schedule A uses {main:,.2f}, more than the papers show ({papers:,.2f}). Read the papers "
+                         "again. If a paper is missing, add it to documents/ and record it.")
         elif used - papers > tolerance:
-            line = f"{category}: Schedule A uses {used:,.2f}, more than the papers show ({papers:,.2f})."
-            if category == "charitable_gifts":
-                notes.append(f"{line} Check what the person keeps as proof of the rest.")
-            else:
-                stops.append(f"{line} Read the papers again. If a paper is missing, add it to documents/ and record it.")
+            proof = ("what the person keeps as proof of the rest" if category == "charitable_gifts"
+                     else "that the rest is this year's yearly share of points from a refinance")
+            notes.append(f"{category}: Schedule A uses {used:,.2f}, more than the papers show ({papers:,.2f}). Check {proof}.")
         elif papers - used > tolerance:
             notes.append(f"{category}: Schedule A uses {used:,.2f}, less than the papers show ({papers:,.2f}). Check that the "
                          "rest is not deductible here, or belongs to another form or person.")
@@ -4563,7 +4607,7 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
             result_total=round(result_total, 2), delta=delta,
             ok=ok, advisory=cat in _ADVISORY_MISMATCH_CATEGORIES))
 
-    deduction_stops, deduction_notes = _deduction_papers(sums, result, tolerance)
+    deduction_stops, deduction_notes = _deduction_papers(ledger, sums, result, tolerance)
     missing_targets += deduction_stops
     advisories += deduction_notes
 

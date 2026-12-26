@@ -338,6 +338,8 @@ def _review_forms(ledger: list[LedgerRecord], year: object,
                 problems.extend(_review_1099k(record, number, personal_sources, own_form=form == "1099K"))
             if _information_return(form):
                 active.append((number, record, form, payer))
+            elif "mortgage_interest" in dict(record.key_boxes):
+                active.append((number, record, "1098", payer))  # Whatever its label says, a copy doubles the interest.
             continue
         copy_of, superseded_by = details.get("duplicate_of"), details.get("superseded_by")
         included_in = details.get("included_in")

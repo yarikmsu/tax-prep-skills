@@ -20,8 +20,8 @@ def _record(category, amount, **fields):
             "person": "joint", "key_boxes": {category: amount}} | fields
 
 
-def _report(papers=PAPERS, schedule_a=None, **inputs):
-    ledger = T.load_ledger({"records": [_record(*paper) for paper in papers.items()]})
+def _report(papers=PAPERS, schedule_a=None, more=(), **inputs):
+    ledger = T.load_ledger({"records": [_record(*paper) for paper in papers.items()] + list(more)})
     section = {"use_itemized": True, "inputs": INPUTS | inputs} if schedule_a is None else schedule_a
     result = {"meta": {"tax_year": 2025}, "schedule_a": section}
     return T.evaluate(ledger, result, [record.file for record in ledger])
@@ -39,7 +39,6 @@ def test_the_same_amounts_say_nothing():
 
 @pytest.mark.parametrize("name, inputs", [
     ("mortgage_interest", {"mortgage_interest": 62000.0}),
-    ("mortgage_interest", {"mortgage_points": 900.0}),
     ("real_estate_taxes", {"real_estate_taxes": 41000.0})])
 def test_a_deduction_above_its_papers_stops(name, inputs):
     """Too large a deduction is too little tax."""
@@ -63,13 +62,66 @@ def test_a_deduction_below_its_papers_is_named(name, inputs):
     assert "less than the papers show" in _about(report.advisories, name)[0]
 
 
+def test_points_above_the_papers_are_named():
+    """A yearly share of refinance points is right, and no paper prints it."""
+    report = _report(mortgage_points=200.0)
+    assert not _about(report.missing_result_targets, "mortgage_interest")
+    assert "yearly share" in _about(report.advisories, "mortgage_interest")[0]
+
+
+@pytest.mark.parametrize("papers", [PAPERS, {}])
+@pytest.mark.parametrize("section", [
+    {"use_itemized": True, "inputs": None}, {"use_itemized": True, "inputs": {}}, {"use_itemized": True},
+    {"use_itemized": True, "inputs": {"charitable_cash": 5000.0}}])
+def test_a_schedule_a_in_use_needs_its_inputs(papers, section):
+    """The template ships `inputs` as null, so leaving it there passed 62,000 of interest."""
+    report = _report(papers, section | {"mortgage_deductible": 62000.0})
+    assert "whole output of compute_schedule_a" in _about(report.missing_result_targets, "schedule_a.inputs")[0]
+
+
+@pytest.mark.parametrize("line, value", [
+    ("mortgage_deductible", 62000.0), ("salt_before_cap", 41000.0), ("charitable_deductible", 5600.0)])
+def test_a_line_above_its_own_inputs_stops(line, value):
+    """After a stop, only the input was corrected and the return kept the wrong line."""
+    lines = {"mortgage_deductible": 26000.0, "salt_before_cap": 29500.0, "charitable_deductible": 5000.0}
+    inputs = INPUTS | {"state_local_income_taxes": 15500.0}
+    assert not _about(_report(schedule_a={"use_itemized": True, "inputs": inputs} | lines).missing_result_targets, "schedule_a")
+    report = _report(schedule_a={"use_itemized": True, "inputs": inputs} | lines | {line: value})
+    assert "work Schedule A again" in _about(report.missing_result_targets, f"schedule_a.{line}")[0]
+
+
+def test_a_gift_carried_from_last_year_is_not_above_its_inputs():
+    inputs = INPUTS | {"charitable_prior_ledger": {"rows": []}}
+    report = _report(schedule_a={"use_itemized": True, "inputs": inputs, "charitable_deductible": 9000.0})
+    assert not _about(report.missing_result_targets, "charitable_deductible")
+
+
+def test_two_papers_of_one_lender_need_their_own_identity():
+    """The same Form 1098 downloaded twice doubled the interest, and Schedule A agreed with the sum."""
+    copy = _record("mortgage_interest", 26000.0, doc_id="copy", file="documents/copy.pdf", form_type="Form 1098 (corrected)")
+    assert any("share a payer" in issue for issue in _report(more=[copy], mortgage_interest=52000.0).source_issues)
+    named = [_record("mortgage_interest", 26000.0, doc_id=name, file=f"documents/{name}.pdf",
+                     source_form={"tax_year": 2025, "series_id": name}) for name in ("first", "second")]
+    assert not _report({}, more=named, mortgage_interest=52000.0).source_issues
+
+
+@pytest.mark.parametrize("category, payer, named", [
+    ("real_estate_taxes", "Redwood Home Loans", True), ("charitable_gifts", "Payer", True), ("real_estate_taxes", "County", False)])
+def test_two_papers_with_one_amount_are_named(category, payer, named):
+    """A tax bill and box 10 of a Form 1098 can show one payment. Two equal installments are real too."""
+    amount = PAPERS[category] if named else 900.0
+    again = _record(category, amount, doc_id="again", file="documents/again.pdf", payer=payer)
+    said = [line for line in _report(more=[again]).advisories if "show the same amount" in line]
+    assert bool(said) is named
+
+
 def test_a_deduction_with_no_paper_is_named():
     report = _report(papers={})
     assert not _about(report.missing_result_targets, "mortgage_interest")
     assert "no paper" in _about(report.advisories, "mortgage_interest")[0]
 
 
-@pytest.mark.parametrize("section", [{}, {"use_itemized": False, "inputs": None}, None])
+@pytest.mark.parametrize("section", [{}, {"use_itemized": False, "inputs": None, "mortgage_deductible": 0}, None])
 def test_papers_that_no_schedule_a_used_are_named(section):
     """The larger deduction was never looked for."""
     result = {"meta": {"tax_year": 2025}} | ({} if section is None else {"schedule_a": section})
