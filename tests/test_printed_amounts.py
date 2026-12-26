@@ -567,3 +567,19 @@ def test_the_extractor_says_that_a_page_has_no_text(household):
     assert scan.returncode == 0 and "no readable text" in scan.stderr and "a photo or a scan" in scan.stderr
     assert "no readable text" not in text.stderr
     assert json.loads(scan.stdout)["data"] == {"0": ""}, "the note stays out of the JSON"
+
+
+@pytest.mark.parametrize("title, stops", [("Form W-2 - 2024", False), ("Form W-2 - 2025", True), ("Form W-2 no. 120245", True)])
+def test_a_form_left_out_for_its_year_prints_that_year(workspace, title, stops):
+    """Else a typed year could drop a real second W-2."""
+    _document(workspace / "documents/w2.pdf", title, W2_LINES)
+    old = _record(key_boxes={}, skipped="last year's form", source_form={"tax_year": 2024})
+    said, _ = _review(workspace, old)
+    assert bool(said) is stops and all("does not print 2024" in line for line in said)
+    assert _review(workspace, old | {"source_form": {}}) == ([], [])
+
+
+def test_a_table_left_out_for_its_year_is_not_proven(workspace):
+    (workspace / "documents/w2.csv").write_text("wages,100\n", encoding="utf-8")
+    old = _record("w2.csv", key_boxes={}, skipped="last year's export", source_form={"tax_year": 2024})
+    assert "does not print 2024" in _review(workspace, old)[0][0]

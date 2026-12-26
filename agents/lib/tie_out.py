@@ -987,6 +987,12 @@ def unprinted_amounts(ledger: list[LedgerRecord], sources: parse_utils.SourceTex
         readable = sources.readable(record.file)
         pages = _page_names(sources.pictures(record.file)) if readable and _is_pdf(record) else ""
         if record.skipped is not None:
+            year = (record.source_form or {}).get("tax_year")
+            if readable and year and not {"duplicate_of", "superseded_by", "included_in"} & record.source_form.keys() and not re.search(
+                    rf"(?<!\d){year}(?!\d)", " ".join(sources.pages(record.file).values()) if _is_pdf(record) else ""):
+                stops.append(f"{name}: skipped as a form for {year}, and its text does not print {year}. Read its year again. "
+                             "If it is for the year of this return, record its amounts.")
+                continue
             if (readable and not pages) or _retained(record) in known:
                 continue
             if _READ_SKIPPED in by_person:

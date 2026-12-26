@@ -322,10 +322,15 @@ def _review_forms(ledger: list[LedgerRecord], year: object,
         serial = details.get("series_id")
         form = _base_form(record.form_type)
         payer = _payer_identity(record.payer)
-        if source_year is not None and year is not None and source_year != year:
-            problems.append(f"Document #{number} names a different filing year.")
         if record.source_sha256:
             digests[record.source_sha256].append((number, record))
+        link = details.get("duplicate_of") or details.get("superseded_by") or details.get("included_in")
+        if source_year is not None and year is not None and source_year != year:
+            if record.skipped is not None and not link:
+                # The tie-out looks for that year in the document's text (`unprinted_amounts`).
+                disclosures.append(f"Document #{number} is left out as a form for {source_year}. Check that it is not for {year}.")
+                continue
+            problems.append(f"Document #{number} names a different filing year.")
         if record.skipped is None:
             # The box decides, not the label: a consolidated statement's
             # Form 1099-K section otherwise passed with Box 1a half routed.
@@ -336,7 +341,6 @@ def _review_forms(ledger: list[LedgerRecord], year: object,
             continue
         copy_of, superseded_by = details.get("duplicate_of"), details.get("superseded_by")
         included_in = details.get("included_in")
-        link = copy_of or superseded_by or included_in
         if not link:
             if form == "1099K":
                 problems.append(f"Document #{number} is a skipped Form 1099-K. Record its disposition or route the form.")

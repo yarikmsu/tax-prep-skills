@@ -346,7 +346,7 @@ sh agents/lib/run.sh -m agents.lib.parse_records --build-ledger
 
 Rules:
 - **Every inventoried source document gets exactly one record** — parsed with
-  `key_boxes`, or `"skipped": "<reason>"` (duplicate scan, non-tax document,
+  `key_boxes`, or `"skipped": "<reason>"` (duplicate scan, non-tax document, a form for another year with its `source_form.tax_year`,
   informational-only). Copy the scanner's canonical `file`, including subdirectories.
   The builder ignores dot-prefixed entries and blocks refusals even with a skip record.
 - Resolve federal wages and withholding on each W-2 using the

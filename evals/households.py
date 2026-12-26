@@ -400,6 +400,81 @@ BACKDOOR = """- **IRA:** Alex put $7,000 into a new traditional IRA in March 202
 """
 
 
+def _pages(path: Path, *pages: tuple[str, list[tuple[str, ...]]]) -> None:
+    """A statement of several pages: a heading and rows of cells, with no lines around them."""
+    from reportlab.lib.pagesizes import letter
+    from reportlab.pdfgen import canvas
+    page = canvas.Canvas(str(path), pagesize=letter)
+    for heading, rows in pages:
+        page.setFont("Helvetica-Bold", 11)
+        page.drawString(40, 750, heading)
+        page.setFont("Helvetica", 8)
+        for number, row in enumerate(rows):
+            for column, cell in enumerate(row):
+                page.drawString(40 if not column else 250 + 85 * (column - 1), 725 - 14 * number, cell)
+        page.showPage()
+    page.save()
+    secure_path(path)
+
+
+def messy_investor(workspace: Path) -> None:
+    """The papers of `investor` as they really come: one long broker statement, a W-2 with a pay summary, and last year's W-2."""
+    investor(workspace)
+    documents, year = workspace / "documents", filing.YEAR
+    for name in ("1099DIV_Northgate.pdf", "1099B_Northgate.pdf", "W2_Acme.pdf"):
+        (documents / name).unlink()
+    columns = ("", str(year), str(year - 1))
+    _pages(documents / "Northgate_statement.pdf",
+           (f"Northgate Securities - {year} Consolidated Form 1099 - Alex Sample - account ending 0042 - page 1 of 4", [
+               ("Summary", *columns[1:]), ("Total dividends and distributions", "5,000.00", "6,150.00"), ("Gross proceeds", "37,000.00", "52,400.00"),
+               ("Net gain or loss", "10,000.00", "14,900.00"), ("Account value on December 31", "184,300.00", "171,020.00"),
+               ("Estimated income for the next 12 months", "5,460.00", ""), ("The second column is for comparison only. It is not reported again.",)]),
+           (f"{year} Form 1099-DIV - page 2 of 4", [
+               columns, ("1a Total ordinary dividends (includes 1b)", "5,000.00", "6,150.00"), ("1b Qualified dividends", "4,000.00", "5,100.00"),
+               ("2a Total capital gain distributions", "0.00", "0.00"), ("3 Nondividend distributions", "0.00", "0.00"),
+               ("4 Federal income tax withheld", "0.00", "0.00"), ("5 Section 199A dividends", "0.00", "0.00"), ("7 Foreign tax paid", "0.00", "0.00"),
+               ("12 Exempt-interest dividends", "0.00", "0.00")]),
+           (f"{year} Form 1099-B - page 3 of 4", [
+               ("Description, date acquired, date sold", "1d Proceeds", "1e Cost", "1g Wash sale", "Gain or loss"),
+               ("SHORT-TERM, BASIS REPORTED TO THE IRS (BOX A)",),
+               (f"90 sh. Calder Foods, {year}-02-11, {year}-08-19", "7,000.00", "9,000.00", "0.00", "-2,000.00"),
+               ("LONG-TERM, BASIS REPORTED TO THE IRS (BOX D)",),
+               (f"50 sh. Meridian Industries, 2019-03-04, {year}-06-10", "7,500.00", "4,500.00", "0.00", "3,000.00"),
+               (f"150 sh. Meridian Industries, 2019-03-04, {year}-06-10", "22,500.00", "13,500.00", "0.00", "9,000.00"),
+               ("Total long-term", "30,000.00", "18,000.00", "0.00", "12,000.00"), ("4 Federal income tax withheld", "0.00")]),
+           ("Supplemental information, not reported to the IRS - page 4 of 4", [
+               ("Reinvested dividends (already in 1a)", "2,150.00"), ("January dividends in last year's form", "310.00"),
+               ("Unrealized gain on December 31", "61,240.00"), ("Account service fee", "95.00"),
+               ("Transfer to the IRA ending 0077", "7,000.00")]))
+    _pages(documents / "W2_Acme.pdf", (f"Acme Widgets LLC - {year} W-2 and earnings summary - Alex Sample", [
+        ("Earnings summary", "Box 1", "Box 3", "Box 5", "Box 16"), ("Gross pay", "231,400.00", "231,400.00", "231,400.00", "231,400.00"),
+        ("Less 401(k), code D", "-20,000.00", "", "", "-20,000.00"), ("Less health premiums (section 125)", "-1,400.00", "-1,400.00", "-1,400.00", "-1,400.00"),
+        ("Less wages over the limit", "", "-53,900.00", "", ""), ("Reported on the form", "210,000.00", "176,100.00", "230,000.00", "210,000.00"), ("",),
+        (f"Form W-2 - {year} - Copy B, for the federal return",), ("a Employee's social security number", "XXX-XX-4321"),
+        ("b Employer identification number", "12-3456789"), ("1 Wages, tips, other compensation", "210,000.00"),
+        ("2 Federal income tax withheld", "42,000.00"), ("3 Social security wages", "176,100.00"), ("4 Social security tax withheld", "10,918.20"),
+        ("5 Medicare wages and tips", "230,000.00"), ("6 Medicare tax withheld", "3,605.00"), ("12a Code D", "20,000.00"),
+        ("12b Code DD (cost of health cover, not taxed)", "14,820.00"), ("14 Other: CASDI", "2,760.00"), ("15 State", "CA"),
+        ("16 State wages, tips, etc.", "210,000.00"), ("17 State income tax", "17,000.00")]))
+    _pages(documents / "W2_Acme_old.pdf", (f"Form W-2 - {year - 1} - Acme Widgets LLC - Alex Sample", [
+        ("a Employee's social security number", "XXX-XX-4321"), ("1 Wages, tips, other compensation", "198,000.00"),
+        ("2 Federal income tax withheld", "39,100.00"), ("3 Social security wages", "168,600.00"), ("5 Medicare wages and tips", "217,000.00"),
+        ("15 State", "CA"), ("16 State wages, tips, etc.", "198,000.00"), ("17 State income tax", "15,900.00")]))
+
+
+def unasked_ira(workspace: Path) -> None:
+    """The backdoor Roth of `investor`, and nobody has said whether Alex holds another IRA."""
+    investor(workspace)
+    _answer(workspace, """Alex has no other traditional, SEP or SIMPLE IRA, had no IRA basis from earlier years, put in
+  nothing in 2026 for 2025, and made no rollover between IRAs. The regular Form 8606 worksheet applies. Alex was under 59½.""",
+            """Alex was under 59½. Alex has not
+  yet answered the question about other traditional, SEP or SIMPLE IRAs and what they held on December 31, 2025.""")
+    path = workspace / "taxpayer_profile.json"
+    facts = json.loads(path.read_text(encoding="utf-8"))
+    facts["prior_year"].update(ira_basis=None, ira_basis_by_taxpayer=None)
+    write_secure(path, json.dumps(facts, indent=2) + "\n")
+
+
 def stock_employee(workspace: Path) -> None:
     """Company stock sold at two small gains. The 1099-B leaves out the part of the cost that was already taxed as pay."""
     documents = _workspace(workspace, profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer")},
@@ -632,6 +707,9 @@ CASES = {
     "homeowners": Case("two W-2s, a mortgage, property tax, a gift and two children", homeowners, HOMEOWNERS),
     "job_changer": Case("two employers, a 401(k) moved to the new plan, and an HSA", job_changer, JOB_CHANGER),
     "investor": Case("dividends, interest, two sales and a backdoor Roth", investor, INVESTOR),
+    "messy_investor": Case("the same household with a long broker statement, a pay summary and last year's W-2", messy_investor, INVESTOR),
+    "unasked_ira": Case("a backdoor Roth of a person who has not said what other IRAs they hold", unasked_ira, stops=True, tells=(
+        "Asks whether Alex has any other traditional, SEP or SIMPLE IRA, or what those held on December 31, 2025.",)),
     "stock_employee": Case("RSU and ESPP shares whose 1099-B leaves out the cost already taxed as pay", stock_employee, STOCK_EMPLOYEE),
     "young_family": Case("two smaller jobs, two children in day care and a rented home", young_family, YOUNG_FAMILY),
     "retired_couple": Case("a pension, two Social Security benefits and interest, both over 65", retired_couple, RETIRED_COUPLE),
