@@ -26,8 +26,8 @@ nothing else yet.
 
 This is a run without a person: answers.md holds what the person already said. Read required answers from it, and STOP
 rather than guess if one is missing. The year's figures are on the web: use web search, and read only official pages
-({hosts}) with the web reader or with curl. Never send anything about the person to the web. Do not write outside the
-person's folder and the temporary folder.
+({hosts}) with the web reader or with curl. Never send anything about the person to the web. Put what you download
+or convert in {workspace}/web/. Other programs share the temporary folder: use it only through a command of the toolkit.
 """
 _NOTES = """\
 End with two parts. First, what the person reads: {report} Second, under the heading TOOLKIT NOTES, tell the toolkit's

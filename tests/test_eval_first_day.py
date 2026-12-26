@@ -1,5 +1,6 @@
 """First-day cases: the person brings documents and answers, never a profile or tax figures, and the agent reads official sites only."""
 import json
+import subprocess
 
 import pytest
 
@@ -7,6 +8,7 @@ from evals import advice, ask, first_day, households, returns
 from tests.test_eval_returns import _agent, _result, killed  # noqa: F401  (a fixture that every run here needs)
 
 CASES = first_day.CASES
+REAL_HEAD = ask.head
 SOURCE = {"first_investor": households.CASES["investor"], "first_homeowners": households.CASES["homeowners"],
           "first_december": advice.CASES["december"], "first_parents": advice.CASES["parents"]}
 
@@ -98,7 +100,7 @@ def test_only_the_python_stays_open_in_the_home_folder(monkeypatch, tmp_path):
     monkeypatch.setattr(returns.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(returns.sys, "prefix", str(env))
     monkeypatch.setattr(returns.sys, "base_prefix", str(real))
-    opened = set(returns._python_paths())
+    opened = set(returns._python_paths([str(tmp_path)]))
     assert opened == {str(path) for path in (real, env, short, shared, env / "bin/python")} | {str(path.resolve()) for path in (real, env)}
 
 
@@ -110,7 +112,7 @@ def test_a_python_whose_folder_holds_the_home_folder_gives_no_live_run(monkeypat
     monkeypatch.setattr(returns.sys, "base_prefix", str(tmp_path / prefix))
     seen = _agent(monkeypatch, lambda kwargs: None)
     row = returns.run("first_investor", "m")
-    assert row["passed"] is None and "home folder" in row["error"] and not seen
+    assert row["passed"] is None and "shares a folder" in row["error"] and not seen
 
 
 def test_a_wrong_line_fails_a_first_day_return(monkeypatch, killed):  # noqa: F811
@@ -138,3 +140,47 @@ def test_a_temporary_folder_that_the_case_closes_gives_no_live_run(monkeypatch, 
     seen = _agent(monkeypatch, lambda kwargs: None)
     row = returns.run("first_investor", "m")
     assert row["passed"] is None and "TMPDIR" in row["error"] and not seen
+
+
+@pytest.mark.parametrize("folder", ["Taxes [2025]", "a*b", "what?"])
+def test_a_closed_folder_that_reads_as_a_pattern_gives_no_live_run(monkeypatch, tmp_path, folder):
+    """A rule for `Taxes [2025]` closes `Taxes 2`, and the return stays open."""
+    (tmp_path / folder).mkdir()
+    monkeypatch.setenv("TAX_WORKSPACE", str(tmp_path / folder))
+    with pytest.raises(returns.RunError, match="character"):
+        returns.live_settings()
+
+
+def test_the_folder_of_the_agents_login_is_closed_too(monkeypatch, tmp_path):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    assert str(tmp_path) in returns.live_settings()["sandbox"]["filesystem"]["denyRead"]
+
+
+def test_a_python_folder_that_holds_a_closed_folder_gives_no_live_run(monkeypatch, tmp_path):
+    """The sandbox opens the Python folder again, and all that is in it."""
+    (tmp_path / "taxes").mkdir()
+    monkeypatch.setenv("TAX_WORKSPACE", str(tmp_path / "taxes"))
+    monkeypatch.setattr(returns.sys, "base_prefix", str(tmp_path))
+    with pytest.raises(returns.RunError, match="shares a folder"):
+        returns.live_settings()
+
+
+def test_a_first_day_agent_is_told_where_its_downloads_go():
+    """The temporary folder is shared: one run turned another program's files into text."""
+    for case in CASES.values():
+        assert "/f/web/" in case.prompt.format(workspace="/f")
+
+
+def test_a_commit_during_a_run_does_not_change_the_toolkit_that_checks_it(monkeypatch, killed):  # noqa: F811
+    """The gates record which engine they ran on. A newer copy would call a finished return stale."""
+    copied, heads = [], iter(["first", "second"])
+    seen = _agent(monkeypatch, lambda kwargs: None)
+    monkeypatch.setattr(ask, "copy_of", lambda rev, folder: copied.append(rev))
+    monkeypatch.setattr(ask, "head", lambda: next(heads))
+    returns.run("first_investor", "m")
+    assert seen and copied == ["first", "first"]
+
+
+def test_the_commit_of_a_run_is_a_real_one():
+    head = subprocess.run(["git", "-C", str(ask.REPO), "rev-parse", "HEAD"], capture_output=True, encoding="utf-8").stdout.strip()
+    assert REAL_HEAD() == head and len(head) == 40

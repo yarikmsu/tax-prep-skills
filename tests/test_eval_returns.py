@@ -124,6 +124,7 @@ def killed(monkeypatch):
     """The agents that a run stopped. A fake one has an invented number, so nothing real may be signalled."""
     stopped: list = []
     monkeypatch.setattr(returns, "_kill", lambda agent: stopped.append(agent.pid))
+    monkeypatch.setattr(ask, "head", lambda: "HEAD")  # git would run through the fake agent
     return stopped
 
 

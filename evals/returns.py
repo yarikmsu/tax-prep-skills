@@ -144,14 +144,14 @@ def new_folder(path: Path) -> Path:
     return path
 
 
-def _toolkit(folder: Path) -> Path:
-    """A copy of this checkout's last commit that runs on this environment's packages.
+def _toolkit(folder: Path, commit: str = "HEAD") -> Path:
+    """A copy of this checkout's last commit, as the run began, that runs on this environment's packages.
 
     No other revision can be named: the copy's own code checks the return, outside
     the sandbox, so it must be code that the person already runs.
     """
     new_folder(folder)
-    ask.copy_of("HEAD", folder)
+    ask.copy_of(commit, folder)
     if sys.prefix != sys.base_prefix:  # without a virtual environment, the launcher takes the host's python3
         (folder / ".venv").symlink_to(sys.prefix)
     return folder
@@ -172,27 +172,31 @@ def _links(path: Path) -> list[Path]:
     return []
 
 
-def _python_paths() -> list[str]:
-    """What the toolkit's Python needs of the home folder: the environment, the Python behind it, and the links to them.
+def _python_paths(closed: list[str]) -> list[str]:
+    """What the toolkit's Python needs of the closed folders: the environment, the Python behind it, and the links to them.
 
     Only a link into those two is opened. The folder that holds a link can hold anything else.
     """
-    home, roots = Path.home().resolve(), {Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve()}
+    roots = {Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve()}
     links = {link for start in (Path(sys.prefix) / "bin" / "python", Path(sys.base_prefix)) for link in _links(start)}
-    links = {link for link in links if link.is_relative_to(home)}
-    if (any(home.is_relative_to(root) or root == home / ".local" for root in roots)
+    links = {link for link in links if any(link.is_relative_to(folder) for folder in closed)}
+    if (any(Path(folder).resolve().is_relative_to(root) for folder in closed for root in roots) or Path.home().resolve() / ".local" in roots
             or not all(any(link.resolve().is_relative_to(root) for root in roots) for link in links)):
-        raise RunError("this Python shares a folder with other files of the home folder, so the agent could read them. "
+        raise RunError("this Python shares a folder with files that this case closes to the agent. "
                        "Run it from a virtual environment (.venv).")
     return sorted(map(str, roots | links))
 
 
 def _closed_folders(*used: Path) -> list[str]:
-    """Where a person can keep a real return: the home folder, other drives, this checkout and their own TAX_WORKSPACE."""
-    named = [Path.home(), Path(__file__).parents[1], *map(Path, MOUNTS), *map(Path, filter(None, [os.environ.get("TAX_WORKSPACE")]))]
+    """Where a person can keep a real return: the home folder, other drives, this checkout and their own TAX_WORKSPACE.
+    CLAUDE_CONFIG_DIR holds the login."""
+    own = [Path(os.environ[name]) for name in ("TAX_WORKSPACE", "CLAUDE_CONFIG_DIR") if os.environ.get(name)]
+    named = [Path.home(), Path(__file__).parents[1], *map(Path, MOUNTS), *own]
     closed = {path for folder in named if folder.exists() for path in (folder.absolute(), folder.resolve())}
     if any(folder.resolve().is_relative_to(path) for folder in used for path in closed):
         raise RunError("the temporary folder is inside a folder that this case closes to the agent. Set TMPDIR to another one.")
+    if any(set("*?[]{}()!\\") & set(str(path)) for path in closed):
+        raise RunError("a folder that this case closes has a character in its name that a rule reads as a pattern: rename it.")
     return sorted(map(str, closed))
 
 
@@ -204,7 +208,7 @@ def live_settings(*used: Path) -> dict:
     """
     closed = _closed_folders(*used)
     return {"sandbox": SANDBOX | {"network": {"allowedDomains": list(first_day.HOSTS)},
-                                  "filesystem": {"denyRead": closed, "allowRead": _python_paths()}},
+                                  "filesystem": {"denyRead": closed, "allowRead": _python_paths(closed)}},
             "permissions": {"allow": ["Bash", "WebSearch", *(f"WebFetch(domain:{host})" for host in first_day.HOSTS)],
                             "deny": [f"Read(/{folder}/**)" for folder in closed]}}
 
@@ -390,15 +394,15 @@ def run(name: str, model: str | None, grader: str | None = None) -> dict:
     row: dict = {"id": name, "passed": None, "cost": 0.0, "reply": "", "problems": found}
     with tempfile.TemporaryDirectory(prefix="tax-return-", ignore_cleanup_errors=True) as folder:
         try:
-            root = Path(folder).resolve()
+            root, commit = Path(folder).resolve(), ask.head()
             workspace = new_folder(root / "household")
             case.build(workspace)
             law = None if case.live else (workspace / case.law).read_bytes()
-            reply = dispatch(_toolkit(root / "toolkit"), workspace, model, case.prompt, case.live)
+            reply = dispatch(_toolkit(root / "toolkit", commit), workspace, model, case.prompt, case.live)
             row.update(cost=float(reply.get("total_cost_usd") or 0), steps=reply.get("num_turns"),
                        refused=len(reply.get("permission_denials") or []), reply=reply["result"])
             with tempfile.TemporaryDirectory(prefix="tax-check-", ignore_cleanup_errors=True) as apart:
-                for problem in problems(case, root, _toolkit(Path(apart).resolve() / "clean"), law):
+                for problem in problems(case, root, _toolkit(Path(apart).resolve() / "clean", commit), law):
                     found.append(problem)
                 silent, cost = untold(case, reply["result"], new_folder(Path(apart) / "empty"), grader)
             row["cost"] += cost
