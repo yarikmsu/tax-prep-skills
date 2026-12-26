@@ -730,7 +730,7 @@ works out line 16, the child credit or the 3.8% tax.
   year's tax NET of its refundable credits (EIC, ACTC, the refundable part of the AOTC,
   the refundable part of the ADOPTION credit, net PTC, the fuel credit, §1341(a)(5)(B)),
   floored at zero — the same intake contract `/tax-compute` already states for
-  `prior_year_tax` in `references/tax-and-credits.md`, and the Form 2210 line 8
+  `prior_year_tax` in `references/payments.md`, and the Form 2210 line 8
   instruction ("first add the amounts listed in (1), then subtract the refundable credits
   listed in (2)"). A draft asked for raw line 24, which reads as harmlessly conservative
   and is not: on a return where refundable credits met or exceeded the tax, the netted

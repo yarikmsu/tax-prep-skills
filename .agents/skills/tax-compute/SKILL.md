@@ -65,6 +65,11 @@ workspace whose last run died is one where every later answer is about a
 half-written return, and a reader given that fact after two other verdicts has
 already started believing them.
 
+**Your own files stay in the workspace.** Put a worksheet, a helper script or a
+printed result in `reviews/`, never in the system's temporary folder, where the
+figures would stay. Make the workspace's folder owner-only first, then each file in it:
+`WS="$(sh agents/lib/run.sh -m agents.lib.workspace --path)" && mkdir -p "$WS/reviews" && sh agents/lib/run.sh -m agents.lib.secure_fs "$WS/reviews"`
+
 ### Step 0.5: Tax Law Freshness Verification
 
 Before any computation, verify tax law data is current:
@@ -79,7 +84,7 @@ Before any computation, verify tax law data is current:
    which says WHICH figures:
    - **FRESH:** Proceed. Print the key rates being used (standard deduction, CTC amount, top bracket) so user can eyeball them.
    - **STALE:** Search the web (live results required — tax figures change annually; if your agent's web access is unavailable or cached-only, STOP and ask the user to paste the current figures with their source URL) to check for new legislation since the fetch date (`"federal tax law changes {year} since {fetch_date}"`). Re-fetch affected rates and record each changed figure with `tax_law_fetcher.py set`. Do not re-run `set` on an unchanged figure to refresh its date: final export checks each figure's pin, covered year and checksum, not when it was written.
-   - **INCOMPLETE:** Re-fetch missing applicable fields listed in `null_fields` (same live-results requirement — with no live web access, STOP and ask the user to paste the missing figures with their source URL; never guess a rate or threshold). Keep unused blocks empty, such as exchange rates on a domestic return with no currency conversions.
+   - **INCOMPLETE:** Correct each wrong figure that `null_fields` names, and re-fetch the empty ones that apply (`tax_law_fetcher.py needed {year}` lists most federal and California ones; read its notes, and fetch those of another state and the others that concern this person too; same live-results requirement — with no live web access, STOP and ask the user to paste the missing figures with their source URL; never guess a rate or threshold). Keep unused blocks empty, such as exchange rates on a domestic return with no currency conversions.
    - **NOT_FOUND:** **STOP.** Tell user to run `/tax-setup` first. Do not proceed.
 4. Print the rates being used:
    ```
@@ -156,9 +161,11 @@ Read each reference file when you reach its steps; do not read them all up front
 
 | Steps | What they cover | Read |
 |---|---|---|
-| 1 – 5 | Load inputs, confidence check, applicable forms, income, AGI, taxable income (1040 lines 1-15) | [references/income-and-agi.md](references/income-and-agi.md) |
+| 1 – 4 | Load inputs, confidence check, applicable forms, income, AGI (1040 lines 1-11) | [references/income-and-agi.md](references/income-and-agi.md) |
+| 5 | Deductions and taxable income: standard or itemized, Schedule 1-A, QBI (1040 lines 12-15) | [references/taxable-income.md](references/taxable-income.md) |
 | Before AGI-dependent worksheets, when rentals apply | Reviewed TY2025 residential Schedule E, depreciation, passive losses and CA difference | [references/rental-income.md](references/rental-income.md) |
-| 6 – 9.5 | Tax, AMT, credits, other taxes, payments, estimated-tax penalty (1040 lines 16-38) | [references/tax-and-credits.md](references/tax-and-credits.md) |
+| 6 – 8 | Tax, AMT, credits, other taxes (1040 lines 16-24) | [references/tax-and-credits.md](references/tax-and-credits.md) |
+| 9 – 9.5 | Payments, refund, estimated-tax penalty (1040 lines 25-38) | [references/payments.md](references/payments.md) |
 | 10 | State return — California, no-income-tax states, the generic bracket estimate | [references/state-return.md](references/state-return.md) |
 | 10 | State return — **California Form540NR** (reviewed TY2025 part-year allocation plan) | [references/state-return-ca-part-year.md](references/state-return-ca-part-year.md) |
 | 10 | State return — **New York** (Form IT-201, full-year resident) | [references/state-return-ny.md](references/state-return-ny.md) |
@@ -310,13 +317,13 @@ Record these outcomes when the corresponding worksheets apply:
   included, and manual Form 2210 work.
 - `input.excess_ss_employers` when tie-out asks for the employer review behind
   an excess Social Security credit: `reviewed`, with `parse_ledger.json` and
-  each W-2 it names (Step 9 in `references/tax-and-credits.md`).
+  each W-2 it names (Step 9 in `references/payments.md`).
 - `input.schedule_d_tax_worksheet` for special-rate gains: `computed` when the
   builder priced the worksheet, `reviewed` otherwise (Step 6 in
   `references/tax-and-credits.md`).
 - `input.form_8962` for a Form 8962: `reviewed`, with `parse_ledger.json`,
   every Form 1095-A in the ledger, a skipped one included, and the worked form as inputs (Step 9 in
-  `references/tax-and-credits.md`).
+  `references/payments.md`).
 - `input.ca_family_credits` for the FTB 3514 CalEITC, Young Child and Foster
   Youth Tax Credit review when the covered-year limits leave eligibility open.
   Bind the worked FTB 3514 worksheets. Use `reviewed` for a claimed credit

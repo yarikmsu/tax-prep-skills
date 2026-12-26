@@ -319,9 +319,9 @@ NC legal-holiday dates; the engine rolls weekends only conservatively.
    Before writing, create and restrict its directory; then restrict the report immediately
    after saving it and print the report:
    ```bash
-   mkdir -p withholding && sh agents/lib/run.sh -m agents.lib.secure_fs withholding
+   WS="$(sh agents/lib/run.sh -m agents.lib.workspace --path)" && mkdir -p "$WS/withholding" && sh agents/lib/run.sh -m agents.lib.secure_fs "$WS/withholding"
    ```
-   Now save the report. Only once the file exists, restrict it — the two
+   Now save the report in that folder of the workspace. Only once the file exists, restrict it — the two
    commands are in separate blocks because running them as one would call
    `secure_fs` on a path that does not exist yet, which exits 1:
    ```bash

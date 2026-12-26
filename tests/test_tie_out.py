@@ -3001,7 +3001,7 @@ class TestUnroutedStateWithholding:
     def test_every_1099_state_amount_reaches_the_schedule_a_recipe(self):
         """State income tax withheld is deductible on Schedule A line 5a
         whichever state's return claims it."""
-        recipe = (REPO / ".agents/skills/tax-compute/references/income-and-agi.md").read_text(encoding="utf-8")
+        recipe = (REPO / ".agents/skills/tax-compute/references/taxable-income.md").read_text(encoding="utf-8")
         line = recipe[recipe.index("- `state_local_income_taxes` ="):].split("\n- ")[0]
         assert "every 1099's state" in line and "all states" in line.split("1099")[1], line
 
@@ -3010,7 +3010,7 @@ class TestUnroutedStateWithholding:
         local half of each included: the recipe once took W-2 box 17, CA SDI
         and STATE payments alone, so a NYC resident's box 19 never reached an
         itemized return."""
-        recipe = (REPO / ".agents/skills/tax-compute/references/income-and-agi.md").read_text(encoding="utf-8")
+        recipe = (REPO / ".agents/skills/tax-compute/references/taxable-income.md").read_text(encoding="utf-8")
         line = " ".join(recipe[recipe.index("- `state_local_income_taxes` ="):].split("\n- ")[0].split())
         for item in ("W-2 box 17 (all states)", "counted once from its own form",
                      "box 19 (every locality's income tax", "local tax withheld (1099-R box 17)",

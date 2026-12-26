@@ -127,8 +127,10 @@ you do obtain back into `answers.md` so a later non-interactive run can reuse it
 The question groups themselves — filing basics, life events, address, dependents,
 tax-situation flags, foreign currencies, income estimates, retirement, deductions
 and prior-year carryforwards — are in
-[references/interview.md](references/interview.md). Read it now and work through
-it in order; the non-interactive rule above applies to every question in it.
+[references/interview.md](references/interview.md) (Groups 1 to 2) and
+[references/interview-income.md](references/interview-income.md) (Groups 3 to 9).
+Read them now and work through both in order; the non-interactive rule above
+applies to every question in them.
 
 ### 9.5. Auto-invoke /tax-rollover if archive exists
 
@@ -218,8 +220,9 @@ To fetch tax rates for the specified year from authoritative sources, search the
 
 The per-figure search list (federal, state, exchange rates, new-legislation
 check), the cache-write schema and the `_sources` pinning rules are in
-[references/tax-law-fetch.md](references/tax-law-fetch.md). Read it now. The
-STOP rule above binds every fetch in it.
+[references/tax-law-fetch.md](references/tax-law-fetch.md), and the state list in
+[references/tax-law-state.md](references/tax-law-state.md). Read both now. The
+STOP rule above binds every fetch in them.
 
 ### 5. Initialize Result Files
 

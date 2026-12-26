@@ -424,7 +424,7 @@ def _state_rows(profile: dict, law: dict, result: dict, year: int, status: str) 
         if code == "FL":
             notes.append("Not on this list: `state.sales_tax`, for a person who itemizes with Florida's sales tax tables.")
         elif cache._expected_state_regime(code, year) != "none":
-            notes.append(f"This list has NO figures for the state of {code}. Fetch all that its entry under \"State\" in tax-law-fetch.md names.")
+            notes.append(f"This list has NO figures for the state of {code}. Fetch all that its entry in tax-law-state.md names.")
         return law, set(), notes
     # A half-written set of rate schedules is an error to the check, and here only something to list.
     fields, _ = _state_figures(result, profile, law | {"state": law["state"] | {"brackets": {}}}, year, status)

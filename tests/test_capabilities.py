@@ -222,7 +222,7 @@ def test_a_template_profile_that_later_gains_crypto_must_answer_it():
     assert "unanswered_digital_asset_option" in [f.rule_id for f in C.evaluate(profile).blocking]
     # Neither skill may answer it for the taxpayer: the interview leaves it
     # null without crypto, and the crypto parse asks when it sets has_crypto.
-    interview = " ".join((REPO / ".agents/skills/tax-setup/references/interview.md").read_text().split())
+    interview = " ".join((REPO / ".agents/skills/tax-setup/references/interview-income.md").read_text().split())
     assert "With no crypto, leave it `null`" in interview
     crypto = " ".join((REPO / ".agents/skills/tax-parse-crypto/SKILL.md").read_text().split())
     assert "if `flags.has_digital_asset_option_exercise` is absent or null, ask now" in crypto
@@ -1976,12 +1976,12 @@ def test_a_conditionally_asked_gate_question_is_answered_when_skipped(flag):
     template's `false` when the condition failed. With the template null
     (AA31), the interview has to say so, or a correctly run interview leaves
     the flag null and the gate blocks every filer the condition skipped."""
-    text = " ".join((REPO / ".agents/skills/tax-setup/references/interview.md")
-                    .read_text().split())
+    text = " ".join(" ".join((REPO / ".agents/skills/tax-setup/references" / name).read_text() for name in (
+        "interview.md", "interview-income.md")).split())
     near_false = [i for i in range(len(text)) if text.startswith(flag, i)
                   and "`false`" in text[max(0, i - 250):i + 250]]
     assert near_false, (
-        f"interview.md never says to set `{flag}` false when its condition "
+        f"the interview never says to set `{flag}` false when its condition "
         "skips the question")
 
 
