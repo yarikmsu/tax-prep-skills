@@ -19,6 +19,8 @@ SAM = {"age": 52, **ACME, "self_employment_income": 50000}
 HOUSE = {"real_estate_taxes": 10700, "home_mortgage_interest": 21000}
 HOUSE_DEBT = {"state_and_local_sales_or_income_tax": 14965, "first_home_mortgage_balance": 480000, "first_home_mortgage_origination_year": 2021}
 DANA = {"age": 42, "employment_income": 47450}
+# Pay with the 401(k) money in it. Lee's is all Roth.
+MANAGER, FAMILY = {"age": 42, "employment_income": 255500}, [{"age": 41, "employment_income": 182500}, {"age": 11}, {"age": 8}]
 ALEX, ROBIN = {"age": 41}, {"age": 39}
 # What a plan brings beside its own figures. The planners name the credit for savers and never price it.
 CREDITS = {"savers": -200}
@@ -53,6 +55,8 @@ PLANS: "dict[str, tuple[tuple[list[dict], dict], tuple[list[dict], dict]]]" = {
     "itemizers": (([{"age": 42, **ACME, **HOUSE}, {"age": 41, "employment_income": 98550, "traditional_401k_contributions": 3650}], HOUSE_DEBT),
                   ([{"age": 42, **ACME, **HOUSE, "real_estate_taxes": 10700 + 5400, "home_mortgage_interest": 21000 + 1740, "charitable_cash_donations": 3000},
                     {"age": 41, "employment_income": 98550, "traditional_401k_contributions": 3650 + 3000}], HOUSE_DEBT)),
+    "parents": (([MANAGER | {"traditional_401k_contributions": 18250}, *FAMILY], {"state_and_local_sales_or_income_tax": 32339}),
+                ([MANAGER | {"traditional_401k_contributions": 24500}, *FAMILY], {"state_and_local_sales_or_income_tax": 34339})),
     "savers": (([DANA, {"age": 41, "employment_income": 37230, "traditional_401k_contributions": 3650}], {}),
                ([DANA, {"age": 41, "employment_income": 37230, "traditional_401k_contributions": 3650 + 1000}], {})),
     "seller": (([{"age": 42, **ACME, "long_term_capital_gains": 70000}], {}), ([{"age": 42, **ACME, "long_term_capital_gains": 60000}], {})),
