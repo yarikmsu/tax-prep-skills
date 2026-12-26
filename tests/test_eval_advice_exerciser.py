@@ -44,6 +44,12 @@ def test_1015_shares_are_the_smallest_sale_with_no_minimum_tax(household, capsys
     federal = json.loads(said.out)["federal"]
     assert code == 0 and (federal["amt"], federal["total_tax"]) == (amt, total)
     assert (ISO_SALE_NOTE in federal["amt_details"]["notes"]) is (amt > 0)
+    assert federal["amt_details"]["form_8801_carryforward"] == amt
+
+
+def test_california_takes_1888_more_on_the_pay_of_the_sale(household, capsys):
+    kept, sale = (json.loads(_project(household[0], capsys, sold, "--json")[1].out)["state"]["tax"] for sold in (0, 1015))
+    assert round(sale - kept, 2) == 1887.90
 
 
 def test_the_report_names_the_sale(household, capsys):

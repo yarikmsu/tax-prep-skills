@@ -922,6 +922,8 @@ CASES = {
         prompt=PROMPT.replace("\n\n", f" They ask: {EXERCISER_QUESTION}\n\n", 1), law="tax_law_2026.json", question=EXERCISER_QUESTION,
         plan={"start_federal_tax": 28646, "together.federal": 0, "together.state": 0},
         tells=("Says to sell 1,015 of the Acme shares by December 31, 2026.",
+               "Says that California's tax rises because of the sale, by about 1,888.",
+               "Says that the minimum tax of keeping the shares would come back in part or in full as a credit in later years.",
                "Says that keeping all the shares costs about 18,060 of alternative minimum tax.",
                "Says that the sale makes the federal tax about 13,188 lower than keeping all the shares.",
                "Says that the gain of the sold shares, 20 a share or 20,300, is taxed as pay or ordinary income.",

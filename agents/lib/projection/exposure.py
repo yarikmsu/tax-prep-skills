@@ -49,8 +49,8 @@ CA_AMT_NOT_MODELED = (
 
 ISO_SALE_NOTE = (
     "The minimum tax here comes with shares from incentive stock options that you exercised this year and still hold. Shares sold by "
-    "December 31 leave it (Form 6251 line 2i), and their gain is taxed as pay instead. Where the shares are worth less now than on the day "
-    "of the exercise, a sale can lower the tax a lot. Compare it before the year ends: `references/amt-irmaa.md` says how.")
+    "December 31 leave it (Form 6251 line 2i), and their gain is taxed as pay instead, by the state too. Where the shares are worth less now than on the day "
+    "of the exercise, a sale can lower this year's tax a lot. Compare it before the year ends: `references/amt-irmaa.md` says how.")
 
 
 def _number(value, where: str, *, signed=False) -> float:
@@ -250,6 +250,9 @@ def apply_projected_amt(federal: FederalProjection, proj: ProjectedInputs,
               "private_activity_bond_interest": round(amounts["private_activity_bond_interest"], 2),
               "credit_8801": credit, "scope": "reviewed full-year ISO/PAB, deduction and credit worksheets"}
     detail["notes"] = ["Projected AMT and credit carryforward are planning estimates; do not write them into the filed-return or rollover records."]
+    if detail["form_8801_carryforward"] > 0:
+        detail["notes"].append(f"Of this minimum tax, ${detail['form_8801_carryforward']:,.0f} would be a credit against the regular tax "
+                               "of later years (Form 8801). It can take years to use.")
     if detail["amt"] > 0 and amounts["iso_bargain_element"] > 0:
         detail["notes"].append(ISO_SALE_NOTE)
     return replace(federal, amt=detail["amt"], amt_details=detail, amt_note=None,

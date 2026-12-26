@@ -66,20 +66,30 @@ is too late. Always compare the sale, most of all when the shares fell after the
    is a capital gain. A sale below the option price is a capital loss and no pay
    ([Pub. 525](https://www.irs.gov/publications/p525)). No income tax has to be withheld from it
    ([26 U.S.C. 421(b)](https://www.law.cornell.edu/uscode/text/26/421)), so its tax is still to pay.
-2. **Run the projection for each choice:** keep all, sell all, and numbers between. For the sold shares
-   take their part out of `iso_bargain_element`, put their pay into `forecast_overrides.other_income` and
-   a capital gain or loss into `capital_gains_short`, and set `federal_agi_at_review` to the new income.
-3. **Find the smallest sale with no AMT.** Where the shares fell, total federal tax falls until the AMT is gone
-   and rises with every share after that. Give both numbers: that sale, and what keeping all costs. Where the
-   shares did not fall, the sale saves no federal tax this year.
-4. **Say what else counts.** AMT from options is in part a credit for later years (Form 8801), so not all of
-   the difference is saved for good. The price can move until the sale. California has its own
-   minimum tax, and it taxes the pay from the sale. The employer can close trading at the end of a quarter.
-5. **No new shares of the company within 30 days before or after the sale:** no purchase, no exercise and no
+2. **One line for each exercise.** Only shares of this year's exercises leave the AMT, and each exercise has its
+   own option price and value on that day. Price them apart and sell first where a share lowers the tax most.
+   The user must name those shares to the broker at the sale: without that, the oldest shares count as sold.
+3. **Put every other move of the year into the projection first**, such as a 401(k), a Roth conversion or a loss.
+   Each one moves the AMT, so the number of shares comes last.
+4. **Run the projection for each choice:** keep all, sell all, the smallest sale with no AMT, and numbers around
+   it. For the sold shares take their part out of `iso_bargain_element`, put their pay into
+   `forecast_overrides.other_income` and a capital gain or loss into `capital_gains_short`, and set
+   `federal_agi_at_review` to the new income.
+5. **Compare federal and state tax together**, because the state taxes that pay too. Where the shares fell only
+   a little, the state can take more than the sale saves. Where they did not fall, the sale saves no federal tax.
+   Above the option price, more shares than the smallest sale with no AMT only add tax. Below it, each one adds
+   a capital loss, so also price larger sales until the yearly limit on losses.
+6. **Show the credit of keeping the shares.** The report says how much of the AMT is a credit against the regular
+   tax of later years (Form 8801). The tax on the pay from a sale never comes back. So give, for each choice, this
+   year's federal tax, this year's state tax and that credit, and let the user choose. Advise a sale as a
+   saving only where this year's federal and state tax fall together, and say that keeping can cost less in the end.
+7. **Say what else counts.** The price can move until the sale. California has its own minimum tax. The employer
+   can close trading at the end of a quarter.
+8. **No new shares of the company within 30 days before or after the sale:** no purchase, no exercise and no
    vest. With one, a loss does not count, and the pay is the full gain of the day of the exercise
    ([26 U.S.C. 422(c)(2)](https://www.law.cornell.edu/uscode/text/26/422)).
 
-Then save the projection that holds the chosen sale (step 8). The planning tools refuse a start with AMT.
+Then save the projection that holds the chosen sale (step 8 of the skill). The planning tools refuse a start with AMT.
 
 ## California AMT (Schedule P 540)
 
