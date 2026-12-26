@@ -198,6 +198,11 @@ Read taxpayer's state from `taxpayer_profile.json`. Compute state return:
    tax still earns 2 x $150 for two filers, and subtracting it without the
    floor produces a negative tax that becomes an invented refund downstream.
    Over-stating a refund is the direction AGENTS.md §4 calls a hard error.
+   **Child care (`line_40`, FTB 3506) and the renter's credit (`line_46`)** are
+   worked by hand when `has_dependent_care` or `ca_paid_rent` is true. The
+   engine only limits them to the tax, and no gate notices a credit left out.
+   Take the year's figures from `answers.md`. If they are not there, read the
+   FTB pages that `/tax-setup` names, or ask: never leave a silent 0.
 9. Mental health surcharge (1% on income > $1M)
 9.5. **CA Schedule P (540) AMT** — run `compute_ca_schedule_p()` on EVERY CA
     return, including one without an ISO exercise. The CA analogue

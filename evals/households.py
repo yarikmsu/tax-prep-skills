@@ -463,6 +463,11 @@ RENTERS = """- **Children:** Casey and Jamie are US citizens with their own Soci
   paid any of it, there was no care account at work, and nothing was paid for care in another year.
 - **Rent:** they paid $2,100 a month all year for their home in San Jose. The owner is no relative and pays property tax on it. Neither
   of them had a homeowner's exemption, and they lived with nobody who can claim them.
+- **Renter's credit, read on the state's page:** $120 for a couple that files jointly with California AGI of $107,988 or less.
+  https://www.ftb.ca.gov/forms/2025/2025-540-booklet.html
+- **FTB 3506, read on the state's page:** care up to $6,000 for two children. Line 7 is .20 for federal AGI over $43,000. Line 9 is .43 for
+  federal AGI over $40,000 up to $70,000, .34 over $70,000 up to $100,000, and there is no credit above that.
+  https://www.ftb.ca.gov/forms/2025/2025-3506-instructions.html
 """
 
 
@@ -569,7 +574,7 @@ OPTION_HOLDER = {
 # Below $100,000 the Tax Table counts: the row of 44,500 has the tax of 44,525, 2,385 + 12% x 20,675 = 4,866. The care credit is 20% of 6,000,
 # the most for two children. It leaves 3,666 of tax, so 3,666 of the 4,400 for the children comes off the tax and the other 734 is paid out.
 # California: the row up to 64,650 has the tax of 64,600, 828.98 + 4% x 12,072 = 1,312. The credits of 306 and 950 leave 56, less than the
-# renter's credit of 120, so nothing is due and FTB 3506 could add nothing.
+# renter's credit of 120, so nothing is due. FTB 3506 allows 6,000 x .20 x .34 = 408, and the tax has no room for it.
 YOUNG_FAMILY: dict[str, float] = {
     "form_1040.line_1a_wages": 76000, "form_1040.line_11_agi": 76000, "form_1040.line_15_taxable_income": 44500, "form_1040.line_16_tax": 4866,
     "form_1040.line_20_schedule3_line8": 1200, "form_1040.line_19_ctc": 3666, "form_1040.line_24_total_tax": 0,
