@@ -193,7 +193,9 @@ def test_costs_and_sales_that_a_person_read_are_given(workspace):
         {"broker_sales": [{"proceeds": 900}], "read_by_person": ["broker_sales"]},
         {"key_boxes": {"wages": 10}, "read_by_person": ["federal_withholding"]}, {"skipped": "An ad", "read_by_person": ["skipped"]}])
     assert "supplies" in said and "312.5" in said and "900" in said and "federal_withholding: empty" in said
-    assert "holds no amount" in said and "wages" not in said
+    assert "holds no amounts for this return" in said and "wages" not in said
+    said = review_findings._read_by_person([{"skipped": "old", "read_by_person": ["skipped"], "source_form": {"tax_year": 2024}}])
+    assert "recorded as a form for 2024, and it holds no amounts for this return" in said
 
 
 def test_a_table_is_given_as_rows(workspace, capsys):

@@ -977,13 +977,15 @@ def _other_year(record: LedgerRecord, year: object) -> int | None:
     details = record.source_form or {}
     claimed = details.get("tax_year")
     linked = {"duplicate_of", "superseded_by", "included_in"} & details.keys()
-    return claimed if year is not None and claimed != year and not linked else None
+    return claimed if claimed != year and not linked else None
 
 
 def _prints_only(record: LedgerRecord, sources: parse_utils.SourceText, claimed: int, year: object) -> bool:
+    """The text names the claimed year outside an amount, and the return's year in no spelling: 2025, 20 25 or 12/31/25."""
     text = " ".join(sources.pages(record.file).values()) if _is_pdf(record) else ""
-    years = set(re.findall(r"(?<!\d)20\d\d(?!\d)", text))
-    return str(claimed) in years and str(year) not in years
+    own = re.search(rf"(?<![\d$.,]){claimed}(?!\d|[.,]\d)", text)
+    ours = year is not None and re.search(rf"(?<!\d)20\s?{str(year)[2:]}(?!\d)|[/'’-]{str(year)[2:]}(?!\d)", text)
+    return bool(own) and not ours
 
 
 def unprinted_amounts(ledger: list[LedgerRecord], sources: parse_utils.SourceText,
@@ -1007,10 +1009,11 @@ def unprinted_amounts(ledger: list[LedgerRecord], sources: parse_utils.SourceTex
         if record.skipped is not None:
             claimed = _other_year(record, year)
             if readable and claimed and not _prints_only(record, sources, claimed, year):
+                photo = f" Its {pages} is a photo or a scan." if pages else ""
                 if _READ_SKIPPED in by_person:
-                    notes.append(f"{name}: skipped as a form for {claimed}; the person says it holds no amounts for this return.")
+                    notes.append(f"{name}: skipped as a form for {claimed}; the person says it holds no amounts for this return.{photo}")
                 else:
-                    stops.append(f"{name}: {_YEAR_NOT_SHOWN.format(claimed=claimed, year=year)}.")
+                    stops.append(f"{name}: {_YEAR_NOT_SHOWN.format(claimed=claimed, year=year or 'the year of the return')}.{photo}")
                 continue
             if (readable and not pages) or _retained(record) in known:
                 continue

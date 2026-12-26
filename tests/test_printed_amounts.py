@@ -579,7 +579,8 @@ def _year_review(workspace, record, year=2025):
 
 @pytest.mark.parametrize("title, stops", [
     ("Form W-2 - 2024", False), ("Form W-2 - 2025", True), ("Form W-2 no. 120245", True),
-    ("Form W-2 - 2025 (Rev. January 2024)", True), ("Form W-2 for 20 24", True)])
+    ("Form W-2 - 2025 (Rev. January 2024)", True), ("Form W-2 for 20 24", True), ("Form W-2 for 20 25 (Rev. January 2024)", True),
+    ("Form W-2, 2024 to 12/31/25", True), ("Form W-2, fee 2024.50", True), ("Form W-2, fee 2,024", True), ("Form W-2, no. 25, 2024", False)])
 def test_a_form_left_out_for_its_year_prints_only_that_year(workspace, title, stops):
     """Else a typed year could drop a real second W-2. What the text cannot show, the person says."""
     _document(workspace / "documents/w2.pdf", title, W2_LINES)
@@ -593,7 +594,15 @@ def test_only_another_year_is_asked_about(workspace):
     _document(workspace / "documents/w2.pdf", "Notice", W2_LINES)
     assert _year_review(workspace, _record(**OLD | {"source_form": {"tax_year": 2025}})) == ([], [])
     assert _year_review(workspace, _record(**OLD | {"source_form": {}})) == ([], [])
-    assert _year_review(workspace, _record(**OLD), None) == ([], []), "the tie-out knows the year of the return"
+    assert _year_review(workspace, _record(**OLD), None)[0], "with no year of the return the PDF must still print its own"
+
+
+def test_a_photo_beside_an_unclear_year_is_asked_about_too(workspace):
+    _scan(workspace / "documents/w2.pdf", "Form W-2 2024 and 2025: wages of 138,000.00 and tax withheld of 24,000.00 for the year")
+    said, _ = _year_review(workspace, _record(**OLD))
+    assert len(said) == 1 and "page 2 is a photo or a scan" in said[0]
+    _, notes = _year_review(workspace, _record(**OLD, read_by_person=["skipped"]))
+    assert "page 2 is a photo or a scan" in notes[0]
 
 
 def test_a_table_left_out_for_its_year_needs_the_person(workspace):

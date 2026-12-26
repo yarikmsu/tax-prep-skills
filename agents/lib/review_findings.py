@@ -390,13 +390,15 @@ def _read_by_person(records: list[dict]) -> str:
     read = []
     for record in records:
         boxes, costs = record.get("key_boxes") or {}, record.get("business_costs") or {}
+        year = (record.get("source_form") or {}).get("tax_year")
         for name in record.get("read_by_person", []):
             if name in boxes:
                 read.append(f"{name}: {boxes[name]:,.2f}")
             elif name in costs or name == "broker_sales":
                 read.append(f"{name}: {json.dumps(costs.get(name) or record.get(name))}")
             else:
-                read.append("it holds no amount" if name == "skipped" else f"{name}: empty")
+                read.append(f"{name}: empty" if name != "skipped" else (
+                    f"it is recorded as a form for {year}, and it holds no amounts for this return" if year else "it holds no amounts for this return"))
     return f"A person read this from it: {'; '.join(read)}." if read else ""
 
 
