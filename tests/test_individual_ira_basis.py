@@ -325,7 +325,7 @@ def test_skill_contract_and_profile_template_keep_individual_inputs():
     profile = json.loads((root / "agents/templates/taxpayer_profile_template.json").read_text())
     assert "ira_basis_by_taxpayer" in profile["prior_year"]
     assert "ira_basis_unresolved" in profile["prior_year"]
-    interview = (root / ".agents/skills/tax-setup/references/interview.md").read_text()
+    interview = (root / ".agents/skills/tax-setup/references/interview-income.md").read_text()
     assert "each individual" in interview and "ira_basis_by_taxpayer" in interview
     parse = (root / ".agents/skills/tax-parse/SKILL.md").read_text()
     assert "retirement_kind" in parse and "never joint" in parse

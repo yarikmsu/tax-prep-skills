@@ -329,7 +329,7 @@ REQUIRED_ANSWERS: "tuple[RequiredAnswer, ...]" = (
         question="Confirm remaining Form1040 line25c withholding EXCLUDING W-2Gs and all W-2/1099 "
                  "line25a/b amounts, including zero. Use actual Form8959 line24, not net over-withholding "
                  "credit, and other qualifying K-1/withholding forms for the covered year.",
-        asked_by="tax-compute tax-and-credits.md", required_when="W-2G sources or an adopted line25c workpaper are present",
+        asked_by="tax-compute payments.md", required_when="W-2G sources or an adopted line25c workpaper are present",
         when=_line25c_needed,
     ),
     RequiredAnswer(
@@ -488,7 +488,7 @@ REQUIRED_ANSWERS: "tuple[RequiredAnswer, ...]" = (
                  "and any prior-year state or local balance paid during it, "
                  "without its penalties or interest. Filing separately, only "
                  "your own share. (Schedule A line 5a — neither is on a W-2.)",
-        asked_by="tax-compute income-and-agi.md",
+        asked_by="tax-compute taxable-income.md",
         required_when="always — a resident of a state with no income tax "
                       "can still pay a former or another state's tax, and no "
                       "profile field records last year's state; the two "
@@ -514,7 +514,7 @@ REQUIRED_ANSWERS: "tuple[RequiredAnswer, ...]" = (
         kind=FACT,
         question="Resolve each charitable carryover's vintage, category, jurisdiction, "
                  "eligibility and balance from prior worksheets; document the manual resolution.",
-        asked_by="tax-compute income-and-agi.md",
+        asked_by="tax-compute taxable-income.md",
         required_when="an opening charitable ledger is unresolved or a closing total lacks vintages",
         when=_charitable_carryovers_unresolved,
     ),
@@ -535,7 +535,7 @@ REQUIRED_ANSWERS: "tuple[RequiredAnswer, ...]" = (
                  "own SEPARATE return or is considered unmarried and files as "
                  "head of household: the coupling does not bind the second, "
                  "and the two answers differ by the whole margin.",
-        asked_by="tax-compute income-and-agi.md",
+        asked_by="tax-compute taxable-income.md",
         required_when="the filing status is married filing separately",
         when=_filing_separately,
     ),

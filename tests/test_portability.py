@@ -920,7 +920,7 @@ class TestSkillLayout:
     def test_fl_state_sales_tax_rate_is_fetched_and_consumed_from_cache(self):
         """Florida's general rate is a fetched figure, not an inline constant."""
         fetch = (SKILLS_DIR / "tax-setup" / "references" /
-                 "tax-law-fetch.md").read_text()
+                 "tax-law-state.md").read_text()
         compute = (SKILLS_DIR / "tax-compute" / "references" /
                    "state-return.md").read_text()
         assert "state.sales_tax.state_rate" in fetch
@@ -966,29 +966,29 @@ class TestSkillLayout:
         """
         skill_dir = SKILLS_DIR / "tax-setup"
         body = (skill_dir / "SKILL.md").read_text()
-        ref = (skill_dir / "references" / "interview.md").read_text()
-
+        parts = [(skill_dir / "references" / name).read_text() for name in ("interview.md", "interview-income.md")]
         group_re = re.compile(r"\*\*Group ([\d.]+) —")
-        here = set(group_re.findall(ref))
         there = set(group_re.findall(body))
+        assert [sorted(set(group_re.findall(part)) - {"10"}, key=float) for part in parts] == [["1", "1.5", "2"], ["3", "4", "5", "6", "7", "8", "9"]]
+        assert "10" in there
+        for ref in parts:
+            here = set(group_re.findall(ref)) - {"10"}  # each file names it only to send the reader back
+            toc = re.findall(r"^- Group ([\d.]+) —(.*)$", ref, re.M)
+            assert here <= {num for num, _ in toc}
+            for num, rest in toc:
+                assert num in here or num in there and "SKILL.md" in rest, (
+                    f"the Contents list Group {num}, and neither the file nor the entry says where it is: an agent that "
+                    "reads this file in order ends the interview early")
+        # Neither file may simply run out: the reader has to be sent on.
+        assert "interview-income.md" in parts[0][-300:] and "SKILL.md" in parts[1][-800:]
 
-        toc = re.findall(r"^- Group ([\d.]+) —(.*)$", ref, re.M)
-        assert toc, "interview.md lost its Contents block"
-        for num, rest in toc:
-            assert num in here or num in there, (
-                f"interview.md lists Group {num}, which exists in neither "
-                "interview.md nor SKILL.md")
-            if num not in here:
-                assert "SKILL.md" in rest, (
-                    f"interview.md lists Group {num} but does not contain it, "
-                    "and the entry does not say where it lives — an agent "
-                    "reading this file in order ends the interview early")
+    def test_one_read_shows_a_whole_guide(self):
+        """An agent reads a file up to about 25,000 tokens, which was 52,000 bytes of these guides, and gets no error for the rest.
 
-        # And the reference must not simply run out: the reader has to be sent
-        # back for whatever comes after it.
-        assert "SKILL.md" in ref[-800:], (
-            "interview.md ends without pointing the reader back to SKILL.md; "
-            "the last group in the file is not the last group in the interview")
+        Four guides were longer: a live run never saw Schedule A, which stood after the cut. Split a guide that grows; do not shorten its rules.
+        """
+        long = {str(p.relative_to(SKILLS_DIR)): p.stat().st_size for p in SKILLS_DIR.rglob("*.md") if p.stat().st_size > 50_000}
+        assert not long
 
     def test_old_flat_location_is_gone(self):
         assert not (REPO / "agents" / "skills").exists(), (
@@ -3191,7 +3191,7 @@ class TestTheAdvisorySkillsIntakeIsTheForm2210Intake:
     """
 
     SKILL = "tax-safe-harbor"
-    CONTRACT = SKILLS_DIR / "tax-compute" / "references" / "tax-and-credits.md"
+    CONTRACT = SKILLS_DIR / "tax-compute" / "references" / "payments.md"
 
     # Form 2210 line 8's own enumeration, one tuple per credit: the two
     # documents write these out differently (one spells "additional child tax
@@ -3788,7 +3788,7 @@ class TestTheAdvisorySkillIsAnchoredToOneCoveredYear:
          "populate `prior_year_form_2210_agi` with"),
         (".agents/skills/tax-withholding/SKILL.md",
          "populate `prior_year_form_2210_agi` with"),
-        (".agents/skills/tax-compute/references/tax-and-credits.md",
+        (".agents/skills/tax-compute/references/payments.md",
          "`prior_year_agi` must come from"),
         ("agents/templates/projection_inputs_template.json",
          '"_comment_prior_year_form_2210_agi"'),
@@ -4942,11 +4942,11 @@ class TestTheSaltPhasedownHandoffs:
         Northern Marianas a §931 exclusion, which no IRS worksheet has — a
         bona fide resident of either files with the territory (§935)."""
         refs = REPO / ".agents" / "skills" / "tax-compute" / "references"
-        agi = re.sub(r"\s+", " ", (refs / "income-and-agi.md").read_text())
+        agi = re.sub(r"\s+", " ", (refs / "income-and-agi.md").read_text() + (refs / "taxable-income.md").read_text())
         credits = re.sub(r"\s+", " ", (refs / "tax-and-credits.md").read_text())
         # Schedule 1-A's MAGI and Schedule A's, which says it is the same one.
         assert agi.count("lines 45 and 50") >= 2, (
-            "a MAGI step in income-and-agi.md no longer adds back Form 2555 "
+            "a MAGI step in taxable-income.md no longer adds back Form 2555 "
             "line 50, the foreign housing deduction")
         assert "lines 45 and 50" in credits, (
             "the education credits' MAGI no longer adds back Form 2555 line 50")

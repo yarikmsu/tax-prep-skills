@@ -127,11 +127,12 @@ def test_the_california_screen_is_box_c_and_not_the_lower_total_income_figure():
     row = re.search(r'"state\.amt_screening", dict\(zip\(STATUSES, \(([^)]*)\)', source)
     assert row and [int(n) for n in row[1].split(",")] == [347808, 463745, 231868, 347808, 463745]
     assert ca_filing_2025.STATUSES == ("single", "mfj", "mfs", "hoh", "qss")
-    assert "Box C" in _words(SETUP / "tax-law-fetch.md")
+    assert "Box C" in _words(SETUP / "tax-law-state.md")
 
 
 def test_the_guides_say_what_a_first_reader_had_to_find_out():
-    fetch, interview = _words(SETUP / "tax-law-fetch.md"), _words(SETUP / "interview.md")
+    fetch, interview = (" ".join(_words(SETUP / name) for name in names) for names in (
+        ("tax-law-fetch.md", "tax-law-state.md"), ("interview.md", "interview-income.md")))
     assert '{"min": 99951, "max": 100001, "tax": {"single": 5736' in fetch, "the shape of a California table row"
     assert "set-many" in fetch and "https://www.ftb.ca.gov/forms/{year}/{year}-540-booklet.html" in fetch
     assert "INCOMPLETE" in fetch.split("Medicare IRMAA {year}")[1].split("- Search:")[0]
@@ -349,8 +350,8 @@ def test_a_line_that_the_2026_form_renumbered_is_not_sent_to_the_wrong_one(typed
 def test_every_guide_to_unreported_tips_says_where_the_return_is_finished():
     """Form 4137 puts them on line 1c, which has no field here: the build stops on it."""
     from agents.lib.capabilities import RULES
-    texts = [_words(REPO / ".agents/skills" / name) for name in ("tax-compute/references/income-and-agi.md",
-             "tax-parse/references/tips-overtime.md", "tax-setup/references/interview.md")]
+    texts = [_words(REPO / ".agents/skills" / name) for name in ("tax-compute/references/taxable-income.md",
+             "tax-parse/references/tips-overtime.md", "tax-setup/references/interview-income.md")]
     texts.append(next(rule.note for rule in RULES if rule.rule_id == "unreported_allocated_tips"))
     assert all("no field for line 1c, so finish this return in tax software" in text for text in texts)
 

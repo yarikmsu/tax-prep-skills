@@ -154,7 +154,7 @@ def test_complete_phaseout_passes_cache_validation_and_is_not_mutated():
 def test_compute_and_setup_require_the_worksheet_and_senior_flags():
     repo = Path(__file__).resolve().parents[1]
     compute = (repo / ".agents/skills/tax-compute/references/state-return.md").read_text()
-    setup = (repo / ".agents/skills/tax-setup/references/tax-law-fetch.md").read_text()
+    setup = (repo / ".agents/skills/tax-setup/references/tax-law-state.md").read_text()
     assert "compute_ca_exemption_credit()" in compute
     assert "flags.age_65_plus_primary" in compute
     assert "flags.age_65_plus_spouse" in compute

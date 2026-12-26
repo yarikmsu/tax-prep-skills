@@ -494,7 +494,7 @@ class TestTheSplitRunsThroughProfileComputeAndSetup:
 
     def test_setup_asks_for_the_split_and_rollover_names_it(self):
         interview = (self.ROOT / ".agents" / "skills" / "tax-setup" / "references"
-                     / "interview.md").read_text()
+                     / "interview-income.md").read_text()
         group9 = interview[interview.index("**Group 9"):]
         nxt = group9.find("**Group ", 8)
         group9 = group9[:nxt] if nxt > 0 else group9

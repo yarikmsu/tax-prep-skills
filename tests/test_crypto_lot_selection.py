@@ -62,7 +62,7 @@ def test_a_yes_does_not_refuse_an_import_that_removes_no_lots():
 def test_the_question_names_a_brokers_only_method_and_the_relief_limits():
     # Reg. 1.1012-1(j)(3)(ii): a broker's only method is a standing order;
     # Notice 2025-7 covers broker-held units disposed of in 2025 only.
-    for path in ('.agents/skills/tax-setup/references/interview.md',
+    for path in ('.agents/skills/tax-setup/references/interview-income.md',
                  '.agents/skills/tax-parse-crypto/SKILL.md'):
         text = ' '.join((REPO / path).read_text().split())
         assert 'only one' in text and '1.1012-1(j)(3)(ii)' in text, path
@@ -195,7 +195,7 @@ def test_skipped_interview_never_answers_fifo_for_a_later_crypto_import():
                for f in capabilities.evaluate(profile).blocking)
     setup = (REPO / '.agents/skills/tax-setup/SKILL.md').read_text()
     assert 'leave it `null` without crypto and ask before FIFO matching' in setup
-    interview = (REPO / '.agents/skills/tax-setup/references/interview.md').read_text()
+    interview = (REPO / '.agents/skills/tax-setup/references/interview-income.md').read_text()
     skill = (REPO / '.agents/skills/tax-parse-crypto/SKILL.md').read_text()
     for text in (interview, skill):
         text = ' '.join(text.split())

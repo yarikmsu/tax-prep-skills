@@ -52,7 +52,7 @@ Last updated: {{DATE}}
 
 ### Confirm remaining Form1040 line25c withholding EXCLUDING W-2Gs and all W-2/1099 line25a/b amounts, including zero. Use actual Form8959 line24, not net over-withholding credit, and other qualifying K-1/withholding forms for the covered year.
 
-*Asked by tax-compute tax-and-credits.md; required when W-2G sources or an adopted line25c workpaper are present.*
+*Asked by tax-compute payments.md; required when W-2G sources or an adopted line25c workpaper are present.*
 
 - **[line25c_remaining_withholding]**
 
@@ -160,7 +160,7 @@ Last updated: {{DATE}}
 
 ### State and local estimated payments made in good faith DURING this tax year, any prior-year overpayment credited to them included, and any prior-year state or local balance paid during it, without its penalties or interest. Filing separately, only your own share. (Schedule A line 5a — neither is on a W-2.)
 
-*Asked by tax-compute income-and-agi.md; required when always — a resident of a state with no income tax can still pay a former or another state's tax, and no profile field records last year's state; the two figures are inputs to compute_schedule_a and appear on no document.*
+*Asked by tax-compute taxable-income.md; required when always — a resident of a state with no income tax can still pay a former or another state's tax, and no profile field records last year's state; the two figures are inputs to compute_schedule_a and appear on no document.*
 
 - **[state_local_taxes_paid_outside_withholding]**
 
@@ -172,13 +172,13 @@ Last updated: {{DATE}}
 
 ### Resolve each charitable carryover's vintage, category, jurisdiction, eligibility and balance from prior worksheets; document the manual resolution.
 
-*Asked by tax-compute income-and-agi.md; required when an opening charitable ledger is unresolved or a closing total lacks vintages.*
+*Asked by tax-compute taxable-income.md; required when an opening charitable ledger is unresolved or a closing total lacks vintages.*
 
 - **[charitable_carryovers]**
 
 ### Does your spouse itemize ON EACH RETURN they file — federal, and California or New York if either applies? The elections are INDEPENDENT (a spouse can take the federal standard deduction and itemize for CA), so record the state answer separately where it differs and pass each one to its own function. It binds this return BOTH ways: §63(c)(6) zeroes the standard deduction of both spouses once either itemizes, so a yes forces itemizing whatever the total, and a no bars it even when it is worth more. A no is an ANSWER, not an absence — the engine refuses to guess it. If the answer is no, also record whether the spouse files their own SEPARATE return or is considered unmarried and files as head of household: the coupling does not bind the second, and the two answers differ by the whole margin.
 
-*Asked by tax-compute income-and-agi.md; required when the filing status is married filing separately.*
+*Asked by tax-compute taxable-income.md; required when the filing status is married filing separately.*
 
 - **[mfs_spouse_itemizes]**
 

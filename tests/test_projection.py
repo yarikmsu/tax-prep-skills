@@ -4948,9 +4948,9 @@ def test_every_statement_of_6654e2_names_the_no_liability_condition():
             (repo / "agents/templates/projection_inputs_template.json").read_text(),
         "projection.py _prior_tax_agi refusal":
             inspect.getsource(P._prior_tax_agi),
-        "tax-compute references/tax-and-credits.md":
+        "tax-compute references/payments.md":
             (repo / ".agents/skills/tax-compute/references"
-                    "/tax-and-credits.md").read_text(),
+                    "/payments.md").read_text(),
         "tax_computations.py compute_form_2210 $0 branches":
             inspect.getsource(TC.compute_form_2210),
         "tax-withholding": skill_text("tax-withholding"),
