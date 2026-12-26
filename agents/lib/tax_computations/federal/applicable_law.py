@@ -386,7 +386,6 @@ _ANY_BUSINESS = {"line_1_gross_receipts": 1, "line_7_gross_income": 1, "line_28_
 
 # Situations whose figures the list does not hold: the section of the guide says how to read them.
 _NOT_LISTED = {
-    ("has_advance_premium_credit", "claims_premium_tax_credit"): "`federal.premium_tax_credit` for Form 8962",
     ("has_rental_income",): "`federal.rental` and `state.rental` for rented property",
     ("has_pfic_taxable_event",): "`federal.historical_top_rate` and `federal.underpayment_rates` for Form 8621",
     ("has_foreign_accounts", "has_foreign_financial_account"): "`federal.form_8938_thresholds`: write the row again with its source, although the file holds it",
@@ -415,12 +414,16 @@ def _state_rows(profile: dict, law: dict, result: dict, year: int, status: str) 
         if (profile.get("flags") or {}).get("lives_abroad") is True:
             return law, set(), []
         raise ValueError("Set address.state in the profile")
+    if code in capabilities._TERRITORIES:  # not a state: its tax is outside this toolkit, and it has no state block
+        return law, set(), []
     notes = []
     if cache.declared_state_code(law) != code:
         law = law | {"state": cache.create_state_template(code, tax_year=year)}
         notes.append(f"Write the empty state template of {code} first, with `set state`.")
     if code != "CA":
-        if cache._expected_state_regime(code, year) != "none":
+        if code == "FL":
+            notes.append("Not on this list: `state.sales_tax`, for a person who itemizes with Florida's sales tax tables.")
+        elif cache._expected_state_regime(code, year) != "none":
             notes.append(f"This list has NO figures for the state of {code}. Fetch all that its entry under \"State\" in tax-law-fetch.md names.")
         return law, set(), notes
     # A half-written set of rate schedules is an error to the check, and here only something to list.
@@ -462,5 +465,7 @@ def figures_to_fetch(profile: dict, law: dict) -> tuple[list[dict], list[str]]:
     if any(path.startswith("federal.tax_table") for path in paths):  # its rows are checked against the brackets of all four columns
         paths |= _missing_rows({f"federal.filing_statuses.{column}.brackets" for column in ("single", "mfj", "mfs", "hoh")}, law)
     notes += [f"Not on this list, and the profile says it can matter: {what}." for names, what in _NOT_LISTED.items() if flags & set(names)]
+    if capabilities._form_8962_required(profile.get("flags") or {}):  # also while its two questions are open
+        notes.append("Not on this list, and the profile says it can matter: `federal.premium_tax_credit` for Form 8962.")
     # In this order the brackets stand before the tax table, whose rows are checked against them.
     return [{"path": path, "value": cache._reference_for(path, law, None, year), "source": ""} for path in sorted(paths)], notes

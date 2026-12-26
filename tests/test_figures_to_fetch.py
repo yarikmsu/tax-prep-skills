@@ -66,6 +66,7 @@ def test_only_figures_of_this_person_are_listed():
     assert not any(word in path for path in listed for word in ("hsa_limits", "irmaa", "qbi_minimum", "se_tax", "exchange_rates", "child_tax_credit"))
     assert "federal.filing_statuses.mfj.standard_deduction" in listed and "federal.filing_statuses.hoh.standard_deduction" not in listed
     assert not any(path.endswith((".amt.exemption.single", ".amt.exemption.mfs")) for path in listed)
+    assert "federal.qbi_threshold.mfj" in listed, "any fund can pay the dividends of Form 8995"
     assert any("state template" in note for note in notes), "the cache has no state block yet"
 
 
@@ -140,6 +141,20 @@ def test_a_case_that_is_not_listed_is_named(flag, figure):
     assert flag in json.loads((REPO / "agents/templates/taxpayer_profile_template.json").read_text(encoding="utf-8"))["flags"]
     assert any(figure in note for note in _paths(households.profile("Single", ALEX, **{flag: True}))[1])
     assert not any(figure in note for note in _paths(households.profile("Single", ALEX))[1])
+
+
+def test_open_questions_about_marketplace_insurance_name_the_form():
+    person = households.profile("Single", ALEX, has_marketplace_insurance=True, has_advance_premium_credit=None, claims_premium_tax_credit=None)
+    assert any("Form 8962" in note for note in _paths(person)[1])
+
+
+def test_florida_and_a_territory():
+    """Florida has only the figures of its sales tax tables. A territory is not a state, and the guide says to fetch no block for it."""
+    person = households.profile("Single", ALEX) | {"address": {"state": "FL"}, "residency": {}}
+    assert any("state.sales_tax" in note for note in _paths(person)[1])
+    for code in ("PR", "VI", "GU"):
+        listed, notes = _paths(person | {"address": {"state": code}})
+        assert notes == [] and listed and not any(path.startswith("state.") for path in listed)
 
 
 def test_the_minimum_deduction_of_an_active_business():
