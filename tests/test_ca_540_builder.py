@@ -14,6 +14,7 @@ from agents.lib.secure_fs import secure_path, write_secure
 from agents.lib.tax_computations import compute_ca_540, compute_ca_schedule_p
 from agents.lib.tax_computations.state.ca import CA_540_COMPONENT_LINES
 from agents.lib.tax_law_fetcher import validate_cache
+from evals.fixture import _document
 
 
 STATUSES = ("single", "mfj", "mfs", "hoh", "qss")
@@ -334,7 +335,8 @@ def workspace(tmp_path):
     documents = tmp_path / 'documents'
     documents.mkdir()
     secure_path(documents)
-    write_secure(documents / 'wage.pdf', b'%PDF synthetic wage document')
+    _document(documents / 'wage.pdf', 'Form W-2', [('1 Wages', '100,000.00'), ('17 State income tax', '5,000.00')])
+    secure_path(documents / 'wage.pdf')
     raw = {"records": [{"doc_id": "wage", "file": "documents/wage.pdf", "form_type": "W-2",
         "payer": "Synthetic payer", "person": "primary",
         "key_boxes": {"wages": 100000, "state_withholding_ca": 5000}}]}

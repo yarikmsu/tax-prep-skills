@@ -8,6 +8,7 @@ from agents.lib import receipt
 from agents.lib import tie_out as T
 from agents.lib.secure_fs import secure_path, write_secure
 from agents.lib.tax_computations.state.registry import ca_section_key
+from evals.fixture import _document
 from tests.test_ca_540_builder import workspace
 from tests.test_ca_part_year import profile, return_case
 
@@ -283,7 +284,8 @@ def test_first_nr_build_reconciles_mixed_ui_and_legacy_line7_family_benefits(tmp
         benefit["government_benefits"]["family_programs"][0].update(
             program="other_government", ca_exempt=False, ca_exemption_confirmed=True)
     raw["records"].append(benefit)
-    write_secure(ws / benefit["file"], b"%PDF synthetic benefits source")
+    _document(ws / benefit["file"], "Form 1099-G", [(name, f"{value:,.2f}") for name, value in benefit["key_boxes"].items()])
+    secure_path(ws / benefit["file"])
     p["flags"]["has_1099g_benefits"] = True
     # B7 federal1350 includes BOTH benefits, even for source-reviewed legacy
     # family reporting. UI always excluded; EDD PFL excluded; the explicitly

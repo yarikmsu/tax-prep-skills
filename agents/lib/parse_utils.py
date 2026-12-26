@@ -15,6 +15,8 @@ import re
 import sys
 import time
 import zipfile
+from collections import Counter, defaultdict
+from collections.abc import Iterable
 from hashlib import sha256
 from itertools import accumulate, combinations, product
 from pathlib import Path
@@ -2394,6 +2396,182 @@ def scan_workspace(workspace_dir: str) -> list[dict]:
     return documents
 
 
+# "138,000.00", "138000", and the cents in a column of their own: "138,000 37".
+_PRINTED_NUMBER = re.compile(r"(\d[\d,]*(?:\.\d+)?|(?<![.\d])\.\d+)(?:(?= +(\d\d)(?![\d.,])))?")
+_PRINTED_CELL = re.compile(r"([-(]?)\s*\$?\s*(-?(?:\d[\d,]*(?:\.\d+)?|\.\d+))\s*\)?")
+# Longer than any amount: a hostile file must not crash the gate or keep it busy.
+_AMOUNT_CHARACTERS = 24
+_LABELLED_COLUMNS = 60
+_LABEL_TOTALS = 200_000
+_TOTAL_LABEL = re.compile(r"\b(?:sub-?)?totals?\b", re.IGNORECASE)
+_HEADING_YEARS = re.compile(r"20[1-4]\d")
+PAGES_AT_ONCE = 200
+_FEW_WORDS = 10
+_PICTURE_SHARE = 0.25
+
+
+def printed_cents(value: float) -> int:
+    """An amount as a document prints it: to the cent, whatever marks its sign."""
+    return round(abs(value) * 100)
+
+
+def _with_whole_dollars(amounts: set[int]) -> set[int]:
+    """A record may hold the whole dollar a printed amount rounds to, half either way."""
+    down = {cents // 100 * 100 for cents in amounts if cents % 100 <= 50}
+    return amounts | down | {-(-cents // 100) * 100 for cents in amounts if cents % 100 >= 50}
+
+
+def _printed_numbers(text: str) -> set[int]:
+    found = set()
+    for match in _PRINTED_NUMBER.finditer(text):
+        whole, cents = match[1].replace(",", ""), match[2]
+        if len(whole) > _AMOUNT_CHARACTERS:
+            continue
+        found.add(printed_cents(float(whole)))
+        if cents and "." not in whole:
+            found.add(printed_cents(float(f"{whole}.{cents}")))
+    return found
+
+
+def _cell_value(cell: object) -> float | None:
+    if isinstance(cell, (int, float)) and not isinstance(cell, bool) and math.isfinite(cell):
+        return float(cell)
+    text = cell.strip() if isinstance(cell, str) else ""
+    match = _PRINTED_CELL.fullmatch(text) if len(text) <= _AMOUNT_CHARACTERS else None
+    if match is None:
+        return None
+    value = float(match[2].replace(",", ""))
+    return -abs(value) if match[1] else value
+
+
+class _ColumnSum:
+    """One column added up without the total rows that the table itself prints."""
+
+    def __init__(self) -> None:
+        self.total = self.group = 0.0
+        self.count = 0
+        self.all_named = True
+
+    def add(self, value: float, named: bool, called_total: bool) -> bool:
+        """False for a row that repeats the sum above it, which is not one more amount: a row called a
+        total, or one with no name under two or more that have one."""
+        may_be_total = self.count >= 1 if called_total else self.count >= 2 and self.all_named and not named
+        if may_be_total and printed_cents(value) in (printed_cents(self.total), printed_cents(self.group)):
+            self.group = 0.0
+            return False
+        self.total, self.group, self.count = self.total + value, self.group + value, self.count + 1
+        self.all_named = self.all_named and named
+        return True
+
+
+def _row_labels(row) -> dict[int, str]:
+    """The words of a row by column."""
+    return {beside: cell.strip().casefold() for beside, cell in enumerate(row[:_LABELLED_COLUMNS])
+            if isinstance(cell, str) and cell.strip() and _cell_value(cell) is None}
+
+
+def _table_amounts(rows: Iterable) -> set[int]:
+    """The cells of a table, each column's total, and its total for each label beside it."""
+    rows = list(rows)
+    # A label that stands once has no sum of its own, and an export has thousands of them.
+    seen = Counter((beside, name) for row in rows for beside, name in _row_labels(row).items())
+    found: set[int] = set()
+    sums: dict[int, _ColumnSum] = defaultdict(_ColumnSum)
+    totals: dict[tuple, float] = defaultdict(float)
+    for number, row in enumerate(rows):
+        values = [_cell_value(cell) for cell in row]
+        named = any(value is None and str(cell or "").strip() for cell, value in zip(row, values))
+        called_total = any(isinstance(cell, str) and _TOTAL_LABEL.search(cell) for cell in row)
+        repeated = [key for key in _row_labels(row).items() if seen[key] > 1]
+        for cell in row:
+            found |= _printed_numbers(cell) if isinstance(cell, str) else set()
+        for column, value in enumerate(values):
+            if value is None:
+                continue
+            found.add(printed_cents(value))
+            heading = number == 0 and _HEADING_YEARS.fullmatch(str(row[column]).strip())
+            if heading or not sums[column].add(value, named, called_total):
+                continue
+            for key in repeated:
+                if (column, *key) in totals or len(totals) < _LABEL_TOTALS:
+                    totals[(column, *key)] += value
+    return found | {printed_cents(total) for total in (*totals.values(), *(one.total for one in sums.values()))}
+
+
+def _is_picture(page) -> bool:
+    """Pictures over a good part of the page: with next to no text on it, a photo or a scan."""
+    covered = sum(abs(image["width"] * image["height"]) for image in page.images)
+    return covered >= _PICTURE_SHARE * float(page.width * page.height)
+
+
+class SourceText:
+    """What each source document prints, read once for every check of a run."""
+
+    def __init__(self, workspace: Path) -> None:
+        self.workspace = workspace
+        self._pages: dict[str, dict[int, str]] = {}
+        self._pictures: dict[str, list[int]] = {}
+        self._amounts: dict[str, set[int] | None] = {}
+
+    def pages(self, name: str) -> dict[int, str]:
+        """A PDF's masked text by page, {} when it cannot be read."""
+        if name not in self._pages:
+            path, workspace = str(self.workspace / name), str(self.workspace)
+            try:
+                # In slices, as the parse reads it: one call has one time limit, and a statement can be long.
+                count = pdf_page_count(path, workspace=workspace)
+                _refuse_too_many_pages(count, path)
+                self._pages[name] = {
+                    number: text for start in range(0, count, PAGES_AT_ONCE)
+                    for number, text in extract_pdf_text(
+                        path, pages=list(range(start, min(start + PAGES_AT_ONCE, count))), workspace=workspace).items()}
+            except Exception:
+                # Never pass a parser's message on: it can quote the document.
+                self._pages[name] = {}
+        return self._pages[name]
+
+    def pictures(self, name: str) -> list[int]:
+        """The pages of a PDF that are a photo or a scan, counted from 1. Its other pages may have text."""
+        if name not in self._pictures:
+            short = [number for number, text in self.pages(name).items()
+                     if len(text.split()) < _FEW_WORDS or not _printed_numbers(text)]
+            self._pictures[name] = self._find_pictures(name, short) if short else []
+        return self._pictures[name]
+
+    def _find_pictures(self, name: str, short: list[int]) -> list[int]:
+        import pdfplumber
+        try:
+            with pdfplumber.open(_validate_file_path(str(self.workspace / name), {".pdf"}, str(self.workspace))) as pdf:
+                return [number + 1 for number in short if _is_picture(pdf.pages[number])]
+        except Exception:
+            return [number + 1 for number in short]
+
+    def readable(self, name: str) -> bool:
+        """False for a file no parser opens and for a PDF with next to no text: a photo or a scan."""
+        if name not in self._amounts:
+            self._amounts[name] = self._read_amounts(name)
+        return self._amounts[name] is not None
+
+    def amounts(self, name: str) -> set[int]:
+        """Every number a document prints, in cents without its sign, and the whole dollar it rounds to."""
+        return (self._amounts[name] if self.readable(name) else None) or set()
+
+    def _read_amounts(self, name: str) -> set[int] | None:
+        path, workspace = str(self.workspace / name), str(self.workspace)
+        kind = Path(name).suffix.lower()
+        if kind == ".pdf":
+            pages = self.pages(name).values()
+            found = _with_whole_dollars(set().union(*map(_printed_numbers, pages)))
+            return found if found or any(len(text.split()) >= _FEW_WORDS for text in pages) else None
+        try:
+            if kind == ".csv":
+                return _with_whole_dollars(_table_amounts(extract_csv(path, workspace=workspace)))
+            sheets = extract_excel(path, workspace=workspace)
+            return _with_whole_dollars(set().union(*map(_table_amounts, sheets.values())))
+        except Exception:
+            return None
+
+
 if __name__ == "__main__":
     # CLI: python parse_utils.py scan <dir>
     # CLI: python parse_utils.py classify <pdf>
@@ -2552,6 +2730,10 @@ if __name__ == "__main__":
         elif cmd == "extract":
             pages = [int(arg3)] if arg3 is not None else None
             text = extract_pdf_text(path, pages=pages, workspace=workspace, _source=source)
+            if empty := [str(number) for number, content in sorted(text.items()) if not content.strip()]:
+                print(f"NOTE: no readable text on page(s) {', '.join(empty)}: a photo or a scan. Do not skip the document "
+                      "and do not open the image. Ask the person for the PDF from the payroll, bank or broker site, or "
+                      "ask them to read its amounts to you.", file=sys.stderr)
             if bind_source:
                 emit(text)
             else:

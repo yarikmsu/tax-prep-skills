@@ -12,6 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from agents.lib import capabilities, filing_package as FP, material_evidence, receipt  # noqa: E402
 from agents.lib import parse_records, pdf_render, return_builder, tie_out  # noqa: E402
+from evals.fixture import _document  # noqa: E402
 from tests.filing_law import write_synthetic_filing_inputs, write_synthetic_filing_law  # noqa: E402
 
 
@@ -1397,8 +1398,8 @@ def test_w2_box_outcomes_reach_the_filing_gate(tmp_path, wage, box1_status):
     documents.mkdir()
     wage_doc = documents / "w2.pdf"
     interest_doc = documents / "interest.pdf"
-    wage_doc.write_bytes(b"%PDF-1.4 synthetic W-2")
-    interest_doc.write_bytes(b"%PDF-1.4 synthetic 1099-INT")
+    _document(wage_doc, "Form W-2", [("1 Wages", "38,000.00"), ("2 Federal income tax withheld", "500.00")])
+    _document(interest_doc, "Form 1099-INT", [("1 Interest income", "200.00")])
     withholding = 500 if wage is None else 0
     source = {"doc_id": "w2-sample", "file": "documents/w2.pdf", "form_type": "Form W-2",
               "payer": "Example employer", "person": "spouse",
@@ -1613,9 +1614,9 @@ def test_same_path_source_correction_requires_reparsing_before_final_export(tmp_
 def test_validated_package_shows_reviewed_source_dispositions(tmp_path):
     documents = tmp_path / "documents"
     documents.mkdir()
-    content = b"%PDF-1.4 synthetic duplicate source"
-    for name in ("retained.pdf", "copy.pdf"):
-        (documents / name).write_bytes(content)
+    _document(documents / "retained.pdf", "Form 1099-INT", [("1 Interest income", "100.00")])
+    content = (documents / "retained.pdf").read_bytes()
+    (documents / "copy.pdf").write_bytes(content)
     source = {"doc_id": "kept", "file": "documents/retained.pdf", "form_type": "1099-INT",
               "payer": "Example bank", "person": "primary", "source_sha256": sha256(content).hexdigest(),
               "key_boxes": {"taxable_interest": 100}}

@@ -3486,9 +3486,15 @@ def test_render_failure_verdict():
     assert "FAILED" in md and "MISMATCH" in md
 
 
+def _write_w2(path):
+    """A document that prints what `_record()` holds: the gate looks for each amount in it."""
+    from evals.fixture import _document
+    _document(path, "Form W-2", [(category, f"{amount:,.2f}") for category, amount in _record()["key_boxes"].items()])
+
+
 def _build_workspace(tmp_path, wages_in_result):
     (tmp_path / "documents").mkdir()
-    (tmp_path / "documents" / "W2_Acme.pdf").write_bytes(b"%PDF-1.4 fake")
+    _write_w2(tmp_path / "documents" / "W2_Acme.pdf")
     (tmp_path / "parse_ledger.json").write_text(json.dumps(
         {"records": [_record()]}))
     (tmp_path / "result.json").write_text(json.dumps(
@@ -5279,7 +5285,7 @@ def test_eic_cli_reads_the_screening_flag_from_the_profile(tmp_path):
         {"records": [_record()]}))
     (tmp_path / "result.json").write_text(json.dumps(_result(line_27_eic=0)))
     (tmp_path / "documents").mkdir()
-    (tmp_path / "documents" / "W2_Acme.pdf").write_bytes(b"%PDF-1.4\n")
+    _write_w2(tmp_path / "documents" / "W2_Acme.pdf")
     profile = tmp_path / "taxpayer_profile.json"
 
     def run():
@@ -5482,7 +5488,7 @@ def test_ny_household_cli_reads_the_flags_from_the_profile(tmp_path):
     (tmp_path / "parse_ledger.json").write_text(json.dumps(
         {"records": [_record()]}))
     (tmp_path / "documents").mkdir()
-    (tmp_path / "documents" / "W2_Acme.pdf").write_bytes(b"%PDF-1.4\n")
+    _write_w2(tmp_path / "documents" / "W2_Acme.pdf")
     (tmp_path / "result.json").write_text(json.dumps(
         _ny_result(nyc={"line_47a_nyc_resident_tax": None}, line_58=0)))
     profile = tmp_path / "taxpayer_profile.json"
