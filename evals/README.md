@@ -104,7 +104,8 @@ sh agents/lib/run.sh -m evals.returns --case first_investor --model claude-sonne
 
 They run only when you name them. A run takes 5 to 8 minutes, costs about $3 and depends on live web pages, so use them
 before a tax season and after a change to the setup guides. The agent can reach the official tax sites and web search, and no
-other page. It can also read your files, so never add a real document to a case. The last message ends with TOOLKIT NOTES: where the
+other page. It cannot read your home folder or your environment variables, because a web page could ask it to send them out. It can
+read temporary folders and what it finds in the case, so never add a real document to a case. The last message ends with TOOLKIT NOTES: where the
 guides cost the agent time or were wrong. Read them also when the case passes.
 
 ### Year-end advice

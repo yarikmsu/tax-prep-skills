@@ -62,6 +62,8 @@ def test_only_a_first_day_case_reaches_the_web_and_only_official_hosts(monkeypat
         (workspace / "result.json").write_text(json.dumps(_result(CASES["first_investor"].lines)), encoding="utf-8")
     seen = _agent(monkeypatch, act)
     monkeypatch.setattr(ask, "call", lambda *a: pytest.fail("this case has nothing to tell"))
+    monkeypatch.setenv("SOME_SERVICE_TOKEN", "x")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
     row = returns.run("first_investor", "m")
     assert row["passed"], row
     given = json.loads(seen["command"][seen["command"].index("--settings") + 1])
@@ -71,6 +73,22 @@ def test_only_a_first_day_case_reaches_the_web_and_only_official_hosts(monkeypat
     assert "WebFetch" not in allowed and all(rule in ("Bash", "WebSearch") or rule[16:-1] in first_day.HOSTS for rule in allowed)
     assert all(host.endswith(".gov") or host == "www.law.cornell.edu" for host in first_day.HOSTS)
     assert seen["command"][seen["command"].index("--tools") + 1].endswith(",WebSearch,WebFetch")
+    # What a web page could ask it to send out: the home folder for commands and for the file tools, and the variables.
+    assert given["sandbox"]["filesystem"]["denyRead"] == ["~/"] and given["permissions"]["deny"] == ["Read(~/**)"]
+    assert "SOME_SERVICE_TOKEN" not in seen["env"] and {"ANTHROPIC_API_KEY", "HOME", "PATH", "TAX_WORKSPACE"} <= set(seen["env"])
+
+
+def test_only_the_python_stays_open_in_the_home_folder(monkeypatch, tmp_path):
+    """Each link on the way to the interpreter is a path that the sandbox checks by itself."""
+    real, short, env = tmp_path / "cpython-3.13.15", tmp_path / "cpython-3.13", tmp_path / "env"
+    (real / "bin").mkdir(parents=True)
+    (real / "bin/python3.13").touch()
+    short.symlink_to(real)
+    (env / "bin").mkdir(parents=True)
+    (env / "bin/python").symlink_to(short / "bin/python3.13")
+    monkeypatch.setattr(returns.sys, "prefix", str(env))
+    monkeypatch.setattr(returns.sys, "base_prefix", str(real))
+    assert set(returns._python_folders()) == {str(path) for path in (real, short, env)} | {str(path.resolve()) for path in (real, env)}
 
 
 def test_a_wrong_line_fails_a_first_day_return(monkeypatch, killed):  # noqa: F811

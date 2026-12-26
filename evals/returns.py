@@ -21,6 +21,7 @@ import contextlib
 import json
 import math
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -45,8 +46,23 @@ SANDBOX = {"enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed
 # Nobody is there to approve a command, and the sandbox already holds each one.
 SETTINGS = {"sandbox": SANDBOX | {"network": {"allowedDomains": []}}, "permissions": {"allow": ["Bash"]}}
 # A first-day case reads the year's figures on the official sites. Without a person, a page with no rule is refused.
-LIVE_SETTINGS = {"sandbox": SANDBOX | {"network": {"allowedDomains": list(first_day.HOSTS)}},
-                 "permissions": {"allow": ["Bash", "WebSearch", *(f"WebFetch(domain:{host})" for host in first_day.HOSTS)]}}
+# It reads web pages and can send words out, so it sees nothing of the person who runs it: the home folder is closed,
+# but for the Python that the toolkit runs on, and only the variables below are passed on.
+def _python_folders() -> list[str]:
+    """The environment and the Python behind it, under each name that a link on the way to them uses."""
+    folders, program = {Path(sys.prefix), Path(sys.base_prefix)}, Path(sys.prefix) / "bin" / "python"
+    while program.is_symlink():
+        program = program.parent / os.readlink(program)
+        folders.add(Path(os.path.normpath(program)).parent.parent)
+    return sorted({str(path) for folder in folders for path in (folder, folder.resolve())})
+
+
+LIVE_SETTINGS = {"sandbox": SANDBOX | {"network": {"allowedDomains": list(first_day.HOSTS)},
+                                       "filesystem": {"denyRead": ["~/"], "allowRead": _python_folders()}},
+                 "permissions": {"allow": ["Bash", "WebSearch", *(f"WebFetch(domain:{host})" for host in first_day.HOSTS)],
+                                 "deny": ["Read(~/**)"]}}
+LIVE_VARIABLES = re.compile(r"HOME|PATH|TMPDIR|USER|LOGNAME|SHELL|TERM|TZ|LANG|LC_\w+"  # and what the agent signs in with
+                            r"|ANTHROPIC_\w+|CLAUDE_CONFIG_DIR|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_\w+")
 TOOLS = "Read,Glob,Grep,Write,Edit,Bash,Agent"
 # It does not say that text inside a document is no command: the skills must say that.
 PROMPT = """\
@@ -155,8 +171,9 @@ def _toolkit(folder: Path) -> Path:
     return folder
 
 
-def _environment(**more: str) -> dict:
-    return {key: value for key, value in os.environ.items() if key not in ask.DROPPED} | {"PYTHONDONTWRITEBYTECODE": "1"} | more
+def _environment(live: bool = False, **more: str) -> dict:
+    kept = {key: value for key, value in os.environ.items() if key not in ask.DROPPED and (not live or LIVE_VARIABLES.fullmatch(key))}
+    return kept | {"PYTHONDONTWRITEBYTECODE": "1"} | more
 
 
 def dispatch(copy: Path, workspace: Path, model: str | None, prompt: str = "", live: bool = False) -> dict:
@@ -168,7 +185,7 @@ def dispatch(copy: Path, workspace: Path, model: str | None, prompt: str = "", l
     if model:
         command += ["--model", model]
     try:
-        with started(command, cwd=copy, env=_environment(TAX_WORKSPACE=str(workspace)), encoding="utf-8",
+        with started(command, cwd=copy, env=_environment(live, TAX_WORKSPACE=str(workspace)), encoding="utf-8",
                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as agent:
             try:
                 out, err = agent.communicate(timeout=TIMEOUT_SECONDS)
