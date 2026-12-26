@@ -201,6 +201,7 @@ command — never by editing the JSON:
 
 ```bash
 sh agents/lib/run.sh agents/lib/tax_law_fetcher.py create {year}
+sh agents/lib/run.sh agents/lib/tax_law_fetcher.py needed {year}   # the figures to fetch for this profile
 sh agents/lib/run.sh agents/lib/tax_law_fetcher.py set <dotted.path> '<value>' --source '<authoritative URL>' --year {year}
 ```
 

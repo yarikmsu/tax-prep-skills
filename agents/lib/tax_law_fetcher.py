@@ -3508,8 +3508,28 @@ def _set_many_main(argv: list) -> int:
     return 0 if written == len(rows) else 1
 
 
+def _needed_main(workspace: str, year: int) -> int:
+    """Print the figures that this person's return can need and the cache does not have, as the list that `set-many` reads."""
+    from agents.lib.capabilities import CapabilityError
+    from agents.lib.projection.types import ProjectionError
+    from agents.lib.tax_computations.federal.applicable_law import figures_to_fetch
+    try:
+        law = load_tax_law(year, workspace)
+        if law is None:
+            raise ValueError(f"no tax law file for {year}: run `create {year}` first")
+        profile = json.loads((Path(workspace) / "taxpayer_profile.json").read_text(encoding="utf-8"))
+        rows, notes = figures_to_fetch(profile, law)
+    except (ValueError, TypeError, AttributeError, KeyError, OSError, CapabilityError, ProjectionError) as e:
+        print(f"Error: cannot list the figures from taxpayer_profile.json and the tax law file: {redact(e)}", file=sys.stderr)
+        return 2
+    for note in notes:
+        print(f"NOTE: {note}", file=sys.stderr)
+    print(json.dumps(rows, indent=1))
+    return 0
+
+
 _USAGE = (
-    "Usage: python tax_law_fetcher.py <create|load|freshness|state|fbar> <year> [state|workspace] [workspace]\n"
+    "Usage: python tax_law_fetcher.py <create|needed|load|freshness|state|fbar> <year> [state|workspace] [workspace]\n"
     "       python tax_law_fetcher.py set <dotted.path> <value> --source <url> --year <y> [--workspace .] [--applies-to <period>]\n"
     "       python tax_law_fetcher.py set-many <figures.json> --year <y> [--workspace .]")
 
@@ -3554,6 +3574,8 @@ if __name__ == "__main__":
         hold_workspace(workspace, "tax_law_fetcher")
         path = save_tax_law(year, data, workspace)
         print(f"Created empty tax law template: {redact(path)}")
+    elif cmd == "needed":
+        sys.exit(_needed_main(_cli_workspace(3), year))
     elif cmd == "load":
         workspace = _cli_workspace(3)
         data = load_tax_law(year, workspace)
@@ -3614,6 +3636,6 @@ if __name__ == "__main__":
         template = create_state_template(state, tax_year=year)
         print(json.dumps(template, indent=2))
     else:
-        print(f"Error: Unknown command '{cmd}'. Valid commands: create, load, freshness, state, set, set-many",
+        print(f"Error: Unknown command '{cmd}'. Valid commands: create, needed, load, freshness, state, set, set-many",
               file=sys.stderr)
         sys.exit(1)

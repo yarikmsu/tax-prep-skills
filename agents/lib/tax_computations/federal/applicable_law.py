@@ -373,3 +373,99 @@ def filing_issues(result: dict, profile: dict, law: dict, *, now: datetime | Non
         if provenance_issue:
             issues.append(provenance_issue)
     return issues
+
+
+# Lines that make `_federal_figures` ask for the figures of pay, interest, dividends and gains, and of both deductions.
+_ANY_RETURN = {
+    "form_1040": {"line_1a_wages": 1, "line_2b_taxable_interest": 1, "line_3a_qualified_dividends": 1, "line_3b_ordinary_dividends": 1,
+                  "line_7_capital_gain": 1, "schedule_3_line_11_excess_ss": 1},
+    "schedule_a": {"use_itemized": True}, "schedule_ca_itemized": {"use_itemized": True},
+}
+_ANY_BUSINESS = {"line_1_gross_receipts": 1, "line_7_gross_income": 1, "line_28_total_expenses": 0, "line_29_tentative_profit": 1, "line_31_net": 1}
+
+
+# Situations whose figures the list does not hold: the section of the guide says how to read them.
+_NOT_LISTED = {
+    ("has_rental_income",): "`federal.rental` and `state.rental` for rented property",
+    ("has_pfic_taxable_event",): "`federal.historical_top_rate` and `federal.underpayment_rates` for Form 8621",
+    ("has_foreign_accounts", "has_foreign_financial_account"): "`federal.form_8938_thresholds`: write the row again with its source, although the file holds it",
+}
+_WHOLE_BLOCKS = ("federal.tax_table", "federal.ira_limits", "state.tax_table", "state.bracket_schedule_by_status")
+
+
+def _leaves(node, path: str) -> set[str]:
+    return set().union(*(_leaves(value, f"{path}.{key}") for key, value in node.items())) if isinstance(node, dict) and node else {path}
+
+
+def _missing_rows(fields: set[str], law: dict) -> set[str]:
+    """The empty ones. A block that must agree with itself is one row, until a part of it is written: `set-many` then takes only parts."""
+    paths = {path for path in fields if cache._get_path(law, path) in (None, [], {})}
+    for block in _WHOLE_BLOCKS:
+        parts = {path for path in paths if path.startswith(block + ".")}
+        if parts and all(cache._get_path(law, leaf) in (None, [], {}) for leaf in _leaves(cache._get_path(law, block) or {}, block)):
+            paths = paths - parts | {block}
+    return paths
+
+
+def _state_rows(profile: dict, law: dict, result: dict, year: int, status: str) -> tuple[dict, set[str], list[str]]:
+    """The law with a state block, the state's figures and notes. Only California's figures are listed."""
+    code = capabilities._filing_state(profile)
+    if code is None:
+        if (profile.get("flags") or {}).get("lives_abroad") is True:
+            return law, set(), []
+        raise ValueError("Set address.state in the profile")
+    if code in capabilities._TERRITORIES:  # not a state: its tax is outside this toolkit, and it has no state block
+        return law, set(), []
+    notes = []
+    if cache.declared_state_code(law) != code:
+        law = law | {"state": cache.create_state_template(code, tax_year=year)}
+        notes.append(f"Write the empty state template of {code} first, with `set state`.")
+    if code != "CA":
+        if code == "FL":
+            notes.append("Not on this list: `state.sales_tax`, for a person who itemizes with Florida's sales tax tables.")
+        elif cache._expected_state_regime(code, year) != "none":
+            notes.append(f"This list has NO figures for the state of {code}. Fetch all that its entry under \"State\" in tax-law-fetch.md names.")
+        return law, set(), notes
+    # A half-written set of rate schedules is an error to the check, and here only something to list.
+    fields, _ = _state_figures(result, profile, law | {"state": law["state"] | {"brackets": {}}}, year, status)
+    fields = {path for path in fields if not path.startswith(("state.brackets", "state.bracket_schedule"))}
+    fields |= {f"state.brackets.{schedule}" for schedule in "xyz"} | {f"state.bracket_schedule_by_status.{key}" for key in ("single", "mfj", "mfs", "hoh", "qss")}
+    return law, fields | {"state.caleitc.income_limit", "state.caleitc.investment_income_limit"}, notes
+
+
+def figures_to_fetch(profile: dict, law: dict) -> tuple[list[dict], list[str]]:
+    """The empty figures that a return of this person can need, as rows for `set-many`, and notes on what is not listed.
+
+    The last check (`filing_issues`) reads the finished return. This reads the interview, before anything is fetched, and takes
+    pay, interest, dividends, a gain and itemized deductions as present."""
+    from agents.lib.tax_computations.charitable import PROPERTY_LIMITS, SUBSTANTIATION_LIMITS
+
+    year = law["tax_year"]
+    if profile.get("tax_year") != year:
+        raise ValueError("The profile and the tax-law cache need the same covered year")
+    if not profile.get("filing_status"):
+        raise ValueError("Set filing_status in the profile")
+    status = "qss" if str(profile["filing_status"]).strip().upper() == "QSS" else _full_status_key(profile["filing_status"], "list of figures")
+    flags = {name for name, answer in (profile.get("flags") or {}).items() if answer is True}
+    result = _ANY_RETURN | {"meta": {"filing_status": profile["filing_status"]}}
+    if "has_self_employment" in flags:
+        result["schedule_c"] = _ANY_BUSINESS
+    law, fields, notes = _state_rows(profile, law, result, year, status)
+    fields |= _federal_figures(result, profile, law, year, status)
+    fields.add(f"federal.qbi_threshold.{qbi_status_key(status)}")  # any fund can pay the dividends of Form 8995
+    if "qbi_active_trade" in flags and year >= 2026:
+        fields |= {"federal.qbi_minimum.amount", "federal.qbi_minimum.income_threshold"}
+    if "has_ira_contributions" in flags:  # the last check asks for the first limit, the return also for those of the income
+        fields |= _leaves(cache.create_empty_tax_law(year)["federal"]["ira_limits"], "federal.ira_limits")
+    if "has_charitable_giving" in flags:
+        fields |= {f"federal.charitable_substantiation.{key}" for key in (*SUBSTANTIATION_LIMITS, *PROPERTY_LIMITS.values())}
+        if year >= 2026:  # the deduction for a person who does not itemize
+            fields.add("federal.charitable_non_itemizer.joint_amount" if status == "mfj" else "federal.charitable_non_itemizer.amount")
+    paths = _missing_rows(fields, law)
+    if any(path.startswith("federal.tax_table") for path in paths):  # its rows are checked against the brackets of all four columns
+        paths |= _missing_rows({f"federal.filing_statuses.{column}.brackets" for column in ("single", "mfj", "mfs", "hoh")}, law)
+    notes += [f"Not on this list, and the profile says it can matter: {what}." for names, what in _NOT_LISTED.items() if flags & set(names)]
+    if capabilities._form_8962_required(profile.get("flags") or {}):  # also while its two questions are open
+        notes.append("Not on this list, and the profile says it can matter: `federal.premium_tax_credit` for Form 8962.")
+    # In this order the brackets stand before the tax table, whose rows are checked against them.
+    return [{"path": path, "value": cache._reference_for(path, law, None, year), "source": ""} for path in sorted(paths)], notes
