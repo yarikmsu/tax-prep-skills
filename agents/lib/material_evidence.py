@@ -61,7 +61,7 @@ _FILING_INPUT_LABELS = {
     "input.payments": "Form 1040 and Form 2210 payment worksheets",
 }
 # The files that every outcome is bound to. They are not its worksheet.
-_RETURN_INPUT = re.compile(r"result\.json|taxpayer_profile\.json|parse_ledger\.json|tax_law_\d{4}\.json")
+_RETURN_INPUT = re.compile(r"result\.json|taxpayer_profile\.json|parse_ledger\.json|tax_law_\d{4}\.json", re.IGNORECASE)
 _EXCLUDED_INPUTS = {FILENAME, receipt.RECEIPT_NAME, "answers.md"}
 # Compared case-folded: on a case-insensitive volume (macOS, Windows)
 # `ANSWERS.md` IS answers.md, and an exact match let it through.

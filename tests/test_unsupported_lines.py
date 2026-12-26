@@ -114,6 +114,9 @@ def test_a_typed_amount_files_only_with_its_worksheet(workspace, field, item, la
     assert label in _reasons(workspace)
     _review(workspace, item, sheets=["parse_ledger.json"])
     assert label in _reasons(workspace), "the return and its ledger are not their own proof"
+    if (workspace / "PARSE_LEDGER.json").exists():  # macOS and Windows open the same file by any case
+        _review(workspace, item, sheets=["parse_ledger.json", "PARSE_LEDGER.json"])
+        assert label in _reasons(workspace)
     _review(workspace, item)
     assert label not in _reasons(workspace)
 
