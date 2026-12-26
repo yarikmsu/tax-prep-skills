@@ -27,7 +27,8 @@ a rule keyed on a flag nothing sets is dead code, and a test enforces it.
 ---
 
 **Group 1 — Filing basics:**
-- Filing status: Single, Married Filing Jointly (MFJ), Married Filing Separately (MFS), Head of Household (HoH), Qualifying Surviving Spouse (QSS)
+- Filing status: Single, Married Filing Jointly (MFJ), Married Filing Separately (MFS), Head of Household (HoH), Qualifying Surviving Spouse (QSS).
+  Write it in `filing_status` as `Single`, `MFJ`, `MFS`, `HoH` or `QSS`, spelled exactly so.
 - Primary taxpayer: full legal name, SSN (last 4 for display), date of birth, occupation
 - If MFJ/MFS: Spouse name, SSN (last 4), DOB, occupation
 - Write each date of birth as `YYYY-MM-DD` in `primary.dob` / `spouse.dob`. It decides the
@@ -606,6 +607,10 @@ work the federal tax-benefit worksheet before subtracting the taxable part.
 - Which estimated-tax penalty method applies? Record **[ca_penalty_method]**
   and `ca_5805`: confirm regular-method eligibility or a named external
   FTB5805/5805F worksheet; eligible FTB billing is an explicit election.
+  The regular method stops unless all of these are answered, a worked zero included:
+  `method`, `regular_method_confirmed`, `current_tax_components_confirmed`,
+  `section_453a_interest`, `accumulation_distribution_tax`, `withholding_method`
+  (`deemed` or `actual`), and the lists `actual_withholding` and `balance_payments`.
   Ask about annualized income, farming/fishing, waivers, disaster/special
   deadlines, fiscal years and estate/trust methods before confirming regular.
   For regular pricing collect the preceding CA return's year, filing status (Single, MFJ,
@@ -848,8 +853,10 @@ federal credit is computed by the engine.
     `has_iso_exercise`; otherwise set it `false`. This is load-bearing: it triggers the federal AMT
     computation (Form 6251 — the bargain element is the most common AMT
     trigger and can add tens of thousands of tax) and the Form 8801 credit
-    carryforward. CA's own AMT (Schedule P) is NOT computed — tell a CA
-    exerciser now that the CA side needs software verification. If Form 3921
+    carryforward. California has its own AMT (Schedule P):
+    `/tax-compute` works it out from the same spread. Tell a CA exerciser to
+    compare that part with their software. An option that is a **California
+    qualified stock option** can have another spread for California: ask. If Form 3921
     is among the documents, /tax-parse extracts the spread per exercise —
     only ask for the figure (FMV − strike per share × shares held) when no
     3921 will be provided.

@@ -54,6 +54,8 @@ _FILING_INPUT_LABELS = {
     "input.other_taxes": "Schedule 2 Part II other-tax worksheets",
     "input.payments": "Form 1040 and Form 2210 payment worksheets",
 }
+# The files that every outcome is bound to. They are not its worksheet.
+_RETURN_INPUT = re.compile(r"result\.json|taxpayer_profile\.json|parse_ledger\.json|tax_law_\d{4}\.json")
 _EXCLUDED_INPUTS = {FILENAME, receipt.RECEIPT_NAME, "answers.md"}
 # Compared case-folded: on a case-insensitive volume (macOS, Windows)
 # `ANSWERS.md` IS answers.md, and an exact match let it through.
@@ -675,6 +677,11 @@ def _main(argv: list[str]) -> int:
         hold_workspace(workspace, "material_evidence")
         record(workspace, args.id, args.label, args.outcome, args.input,
                deduction_method=args.deduction_method)
+        if args.outcome != "open" and args.id.startswith(_INPUT_PREFIX) and not _worksheet_attached(
+                args.id, args.deduction_method, dict.fromkeys(args.input),
+                {name for name in args.input if _RETURN_INPUT.fullmatch(name)}, args.outcome):
+            print("WARNING: recorded without a worksheet. When this return needs this item, the final check asks for the "
+                  "reviewed worksheet: record it again with one more --input that names it.", file=sys.stderr)
     except (MaterialEvidenceError, WorkspaceError, RolloverError, receipt.ReceiptError, OSError) as exc:
         print(f"ERROR: {redact(exc)}", file=sys.stderr)
         return 1

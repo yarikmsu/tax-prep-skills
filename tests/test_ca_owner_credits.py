@@ -241,6 +241,7 @@ def test_builder_nonzero_tmt_and_exemptions_limit_credit_before_ptet():
 def test_ptet_does_not_reduce_amt_or_prevent_new_iso_credit():
     profile, result, ledger = builder_case()
     result["california_540"]["schedule_p"]["iso_bargain_element"] = 200000
+    result["form_6251"] = {"iso_bargain_element": 200000}
     # TMT14,000 less regular4,500=9,500 AMT. PTET offsets4,440
     # regular tax only. Opening AMT1,000 +newISO9,500=10,500.
     built = B.build_california(result, {"state": law()}, ledger, profile)

@@ -2540,7 +2540,9 @@ def derive_ca_5805(form: dict, profile: dict, state: dict, year: int, status: st
         raise ValueError("resolve unknown CA payment dates before pricing FTB5805")
     paper["source_review"] = inputs.copy()
     paper["payment_sources"] = selected
-    note = f"{title}: FTB5805 regular-method penalty computed from reviewed PartII tax, withholding and dated payments."
+    basis = "from reviewed PartII tax, withholding and dated payments."
+    note = (f"{title}: FTB5805 regular-method penalty computed {basis}" if paper["total"] > 0
+            else f"{title}: no FTB5805 penalty under the regular method, worked {basis}")
     return paper, note
 
 
@@ -2829,7 +2831,30 @@ def _build_ca_540nr(result: dict, tax_law: dict, ledger, profile: dict) -> dict:
     return built
 
 
-def build_california(result: dict, tax_law: dict, ledger, profile: dict) -> dict:
+def _ca_iso_spread(result: dict, sums: dict, final: bool) -> float:
+    """Schedule P's stock-option spread, held to the federal one and Form 3921.
+
+    California conforms, so a difference is either a California qualified
+    option, whose reviewed amount is recorded, or a zero that nobody filled
+    in. The first build runs before Form 6251 is worked: it only warns.
+    """
+    from agents.lib.tie_out import DEFAULT_TOLERANCE
+    spread = _num((result["california_540"].get("schedule_p") or {}).get("iso_bargain_element"), "CA ISO spread")
+    reviewed = _path_num(result, "california_540.schedule_p.iso_california_difference", "reviewed CA ISO difference")
+    federal = _path_num(result, "form_6251.iso_bargain_element", "Form 6251 ISO spread")
+    recorded = sums.get("iso_bargain", 0)
+    if any(abs(spread - reviewed - amount) > DEFAULT_TOLERANCE for amount in (federal, recorded or federal)):
+        problem = ("the CA ISO spread in california_540.schedule_p.iso_bargain_element differs from "
+                   "form_6251.iso_bargain_element or the Form 3921 records. California taxes the same spread: write it "
+                   "there. For a California qualified stock option, record California's amount less the federal one in "
+                   "schedule_p.iso_california_difference")
+        if final:
+            raise ValueError(problem)
+        print(f"WARNING: {problem}. The final check stops on this.", file=sys.stderr)
+    return spread
+
+
+def build_california(result: dict, tax_law: dict, ledger, profile: dict, *, final: bool = True) -> dict:
     """The CA half of the receipted check, independently of federal scope."""
     from agents.lib.capabilities import _profile_state
     from agents.lib.projection import _ca_section_computed
@@ -2912,7 +2937,7 @@ def build_california(result: dict, tax_law: dict, ledger, profile: dict) -> dict
             **{f"{name}_count": count for name, count in counts.items()},
             ca_preference_adjustments=_num(ca.get("ca_preference_adjustments"), "CA Schedule P adjustments"),
             lump_sum_tax=_num(ca.get("ca_lump_sum_tax"), "CA Schedule G-1 tax in line 34"),
-            iso_bargain_element=_num((ca.get("schedule_p") or {}).get("iso_bargain_element"), "CA ISO spread"),
+            iso_bargain_element=_ca_iso_spread(result, sums, final),
             components=components, credits=credit_inputs)
         built["ca_lump_sum_tax"] = ca.get("ca_lump_sum_tax")
         paper, penalty_note = derive_ca_5805(built, profile, state, _tax_year(result, profile), fs)
@@ -3332,7 +3357,7 @@ def _main(argv: list) -> int:
         elif other_income is not None:
             federal_for_state["line_8_schedule1_other"] = other_income["total"]
         california = build_california({**result, "form_1040": federal_for_state},
-                                      tax_law, ledger, profile)
+                                      tax_law, ledger, profile, final=False)
         loss_update = _loss_update(original_result, derived)
         if write(workspace, original_result, derived, california=california, government=government,
                  other_income=other_income, other_withholding=other_withholding, rental=rental,

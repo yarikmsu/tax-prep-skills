@@ -125,7 +125,9 @@ covered year; part-year deductions, tax and AMT use these annual inputs.
   and the top tier at it. From premium year 2019, fetch all five surcharge rows
   for unmarried/joint and the two separate-return rows, with the printed rounded
   thresholds (from 2028 the joint top tier may be a half-thousand). QSS/HOH use unmarried; MFS needs an explicit lived-apart answer.
-  Optional; leave as `[]` if not relevant. These are the named PREMIUM year's
+  Optional; leave as `[]` if not relevant. `freshness` then stays INCOMPLETE
+  on these tiers, and on `exchange_rates` for a person with no foreign income: a
+  return that needs neither goes on. These are the named PREMIUM year's
   figures, read for income two years earlier. `/tax-project` and the
   single-year `/tax-roth-convert` ladder use the separate cache two years after
   the modeled income year. Unpublished premium-year law stays unmodeled.
@@ -275,9 +277,19 @@ covered year; part-year deductions, tax and AMT use these annual inputs.
   required even when the taxpayer is below the threshold, and source-pinned
   to the filing year's Form 540 instructions. No missing block may retain
   the full exemption credit.
+- **California pages.** Instructions are web pages:
+  `https://www.ftb.ca.gov/forms/{year}/{year}-540-booklet.html`, and the same with
+  `540-p-instructions`, `540-ca-instructions`, `540-es-instructions`,
+  `5805-instructions` or `3514-booklet`. The tax table is
+  `{year}-540-taxtable.pdf`. When a page refuses the agent's web reader, `curl`
+  with a browser's user agent can get it.
 - **For every CA return:** fetch Form 540's tax-table ceiling and published
   rows into `state.tax_table`. Include the actual row for the return's taxable
-  income at/below the ceiling; use the fetched rate schedule above it. Fetch
+  income at/below the ceiling; use the fetched rate schedule above it. `min` is
+  the printed lower figure and `max` the printed upper figure **plus 1**, because a
+  row holds incomes below its `max`. The 2025 row "99,951 to 100,000" is
+  `{"min": 99951, "max": 100001, "tax": {"single": 5736, "mfs": 5736, "mfj": 3068, "qss": 3068, "hoh": 3708}}`.
+  Fetch
   line 113's per-status balance screen into
   `state.underpayment_screen.minimum_balance` and its percentage screen into
   `state.underpayment_screen.tax_fraction`. These are required fetched figures,
@@ -307,7 +319,9 @@ covered year; part-year deductions, tax and AMT use these annual inputs.
   compares each quarter's qualifying assets against it; do not substitute an
   income allocation percentage or carry a prior year's rule forward.
 - **Optional CA scenario/Roth planning:** fetch Box C screening
-  ceilings into `state.amt_screening`. Fetch all tax-table rows a sweep touches, without
+  ceilings into `state.amt_screening`: the Form 540 line 17 limits in the
+  line 61 part of the Form 540 instructions, never the lower "total income"
+  figures printed just above them, which are the Schedule P exemptions. Fetch all tax-table rows a sweep touches, without
   inferring a midpoint. These are independently year/source-pinned figures;
   see `docs/contributing/state-planning.md`. No covered form means unavailable
   state planning, even if a newer year's rate has been fetched.
@@ -646,6 +660,19 @@ each fetched figure then goes in through:
 ```bash
 sh agents/lib/run.sh agents/lib/tax_law_fetcher.py set <dotted.path> '<value as JSON>' --source '<authoritative URL>' --year {year}
 ```
+
+**For a whole return use the list command: it is much faster.** Write the figures
+that you read into one JSON file, outside the toolkit's folder, and send them together:
+
+```bash
+sh agents/lib/run.sh agents/lib/tax_law_fetcher.py set-many <figures.json> --year {year}
+```
+
+The file is a list, with the source of every figure beside it:
+`[{"path": "federal.salt_cap.amount", "value": 40000, "source": "https://www.irs.gov/…"}, …]`.
+A figure for another period also has `"applies_to"`. Each one goes through the checks below. A
+refused row is named and the others are written; correct it and send **only the refused rows** again.
+Write the empty state template first, with `set` as shown below, never in a list.
 
 For example `set federal.filing_statuses.mfj.standard_deduction 32200 --source
 'https://www.irs.gov/pub/irs-drop/rp-25-32.pdf' --year {year}`, or a whole list:

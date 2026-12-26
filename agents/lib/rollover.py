@@ -671,7 +671,7 @@ def _charitable_changes(prior, current, entry):
 def _ira_changes(prior: PriorReturn, current: CurrentState) -> list[Change]:
     """Keep individual line 14 balances; ambiguous legacy archives stay blocked."""
     from agents.lib.tax_computations.federal.ira_basis import (
-        SCHEMA, amount, validate_individual_8606,
+        SCHEMA, STATUS_HELP, STATUSES, amount, validate_individual_8606,
     )
     section = prior.result.get("form_8606") or {}
     if not isinstance(section, dict):
@@ -683,8 +683,8 @@ def _ira_changes(prior: PriorReturn, current: CurrentState) -> list[Change]:
     if section.get("schema") not in (None, SCHEMA):
         raise RolloverError("Unknown archived individual IRA worksheet schema")
     status = prior.profile.get("filing_status")
-    if status not in {"Single", "MFJ", "MFS", "HOH", "QSS"}:
-        raise RolloverError("Archived IRA basis needs a canonical filing status")
+    if status not in STATUSES:
+        raise RolloverError(f"Archived IRA basis needs a canonical filing status: {STATUS_HELP}")
     try:
         if section.get("schema") == SCHEMA:
             if section.get("tax_year") != prior.year:

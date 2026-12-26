@@ -90,7 +90,8 @@ is too late.
 
 **When your tax forms arrive**
 
-1. `/tax-setup 2026`, if you have not done it for that year. It makes a private
+1. `/tax-setup 2026`, if you have not done it for that year. Write the year of the forms:
+   the year in which you earned the money, not the year in which you file. It makes a private
    `documents/` folder and tells you where. A 2026 California return has to wait here
    until the toolkit has the 2026 forms (see above).
 2. If you have last year's return as a PDF, ask the agent to make `documents/prior_return/`
