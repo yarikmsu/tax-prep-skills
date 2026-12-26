@@ -1471,6 +1471,12 @@ def compute_ca_540(
                            if not key.startswith("line_")})
         schedule_p["ftb_3510"] = paper["ftb_3510"]
     else:
+        # The two credits worked by hand meet compute_ca_credit_order's limits without its list too.
+        if out["line_40"] > round(max(0.0, out["line_35"] - schedule_p["ca_tmt"]), 2):
+            raise ValueError("Form 540 line 40 is more than line 35 less Schedule P's tentative minimum tax; "
+                             "enter only the credit used")
+        if out["line_46"] > round(out["line_35"] - out["line_40"], 2):
+            raise ValueError("Form 540 line 46 is more than the tax left after line 40; enter only the credit used")
         out.update(credit_workpaper=None, ftb_3804_cr=None)
         schedule_p["ftb_3510"] = None
     out["line_47"] = round(sum(out[f"line_{n}"] for n in (40, 43, 44, 45, 46)), 2)

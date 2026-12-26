@@ -62,6 +62,10 @@ in its template; null is unanswered, never a worked zero:
   distribution tax is outside this reviewed branch; line52 is MFS-only.
   Federal AGI on derived line13 controls the exemption limitation. Refundable credits,
   renter/childcare credits, other taxes and ISR need their own NR worksheets.
+  For FTB 3506 (line50) and the renter's credit (line61), take the tables that
+  `/tax-setup` saved in `answers.md` and the decimals for the computed federal
+  AGI. If they are not there, read the FTB pages that it names, or ask: never
+  leave a silent 0. Enter only the credit used, because the builder refuses more.
   Use FTB 3514 for the family credits on lines85, 86 and 87. Record the reviewed
   `input.ca_family_credits` outcome in Step 12.65 when eligibility remains open.
   General credit codes enter `profile.ca_credits.other_credits`; do not repeat

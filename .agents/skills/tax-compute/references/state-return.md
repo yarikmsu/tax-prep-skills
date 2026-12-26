@@ -204,8 +204,9 @@ Read taxpayer's state from `taxpayer_profile.json`. Compute state return:
    decimals for the computed federal AGI. If they are not there, read the FTB
    pages that `/tax-setup` names, or ask: never leave a silent 0. Write in each
    line only what is used, because the builder refuses more: `line_40` up to
-   line 35 less the tentative minimum tax, then `line_46` up to the tax left
-   after line 40 and the other credits. Neither carries over.
+   line 35 less Schedule P's tentative minimum tax, then `line_46` up to the
+   tax left after line 40, the other Section A credits and the AMT credit. The
+   PTET credit comes after both: it carries over, and these two do not.
 9. Mental health surcharge (1% on income > $1M)
 9.5. **CA Schedule P (540) AMT** — run `compute_ca_schedule_p()` on EVERY CA
     return, including one without an ISO exercise. The CA analogue
