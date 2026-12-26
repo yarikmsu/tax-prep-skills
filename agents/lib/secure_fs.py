@@ -2438,6 +2438,7 @@ def _secure_path_windows(path: str) -> None:
 
 
 if __name__ == "__main__":
+    import glob
     import sys
 
     if len(sys.argv) > 1:
@@ -2456,6 +2457,10 @@ if __name__ == "__main__":
             print(f"Could not resolve the workspace: {redact(e)}", file=sys.stderr)
             sys.exit(1)
         targets = [t if os.path.isabs(t) else str(root / t) for t in sys.argv[1:]]
+        # A QUOTED pattern is looked up here, in the workspace. The shell would
+        # look in the folder of the command, which holds no taxpayer files. One
+        # that matches nothing stays as it is and fails below, by name.
+        targets = [found for t in targets for found in (sorted(glob.glob(t)) if "*" in t and not os.path.lexists(t) else []) or [t]]
         exit_code = 0
         for i, target in enumerate(targets):
             try:

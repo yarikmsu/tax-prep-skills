@@ -51,7 +51,7 @@ def _state_figures(result: dict, profile: dict, law: dict, year: int, status: st
         fields.update({f"state.brackets.{CA_SCHEDULE_BY_STATUS[status]}", f"state.bracket_schedule_by_status.{status}"})
         fields.update({f"state.standard_deduction.{key}", "state.personal_exemption.amount",
                        f"state.exemption_phaseout.threshold.{status}", f"state.exemption_phaseout.band.{status}",
-                       "state.exemption_phaseout.reduction_per_step", f"state.amt_screening.{status}",
+                       "state.exemption_phaseout.reduction_per_step",
                        f"state.underpayment_screen.minimum_balance.{status}", "state.underpayment_screen.tax_fraction"})
         amt_key = "mfj" if status == "qss" else status
         fields.update({f"state.amt.exemption.{amt_key}", f"state.amt.phaseout_start.{amt_key}", "state.amt.tmt_rate",

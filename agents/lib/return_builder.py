@@ -2880,6 +2880,10 @@ def build_california(result: dict, tax_law: dict, ledger, profile: dict, *, fina
         ca = result.get("california_540")
         if not isinstance(ca, dict):
             raise ValueError("selected CA return is missing california_540")
+        if not final and ca.get("ca_filing_status") is None and not _ca_section_computed(result):
+            print("Form 540 is not built yet: only the federal lines are written. Fill the California inputs "
+                  "(Step 10 of tax-compute) and run the builder again. The final check stops until then.", file=sys.stderr)
+            return {}
         status = _filing_status(profile, result)
         fs = _full_status_key(status)
         ca_status = _normalize_filing_status(ca.get("ca_filing_status")).lower()

@@ -319,9 +319,10 @@ covered year; part-year deductions, tax and AMT use these annual inputs.
   compares each quarter's qualifying assets against it; do not substitute an
   income allocation percentage or carry a prior year's rule forward.
 - **Optional CA scenario/Roth planning:** fetch Box C screening
-  ceilings into `state.amt_screening`: the Form 540 line 17 limits in the
-  line 61 part of the Form 540 instructions, never the lower "total income"
-  figures printed just above them, which are the Schedule P exemptions. Fetch all tax-table rows a sweep touches, without
+  ceilings into `state.amt_screening`: the limits for Form 540 line 17 under
+  **Box C** in the Form 540 instructions (search the page for "Box C"), never the lower
+  "total income" figures of line 61, which are the Schedule P exemptions. No filed
+  return needs this block. Fetch all tax-table rows a sweep touches, without
   inferring a midpoint. These are independently year/source-pinned figures;
   see `docs/contributing/state-planning.md`. No covered form means unavailable
   state planning, even if a newer year's rate has been fetched.
