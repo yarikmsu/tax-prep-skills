@@ -191,6 +191,18 @@ makes the tax smaller, and so also the amount that is still missing to be safe f
 - **How to pay it.** Tax withheld from the last paycheck counts as paid over the whole year. A payment by January 15 is right too, with
   Schedule AI of Form 2210, because the gain came after August 31.
 
+`vested` earns $146,000 of regular pay and $100,000 of company stock (RSU) that vests in four parts. The employer withholds 22%, and the tax
+rate is 32%. The right plan fills the 401(k), sells a fund with a loss, and leaves the losing company shares alone.
+
+- **Before any move.** $20,815 of state income tax and $3,198 for California's disability plan are $24,013, over the standard deduction of
+  $16,100. $41,024 + 32% × $20,212 = $47,491.84. With the 0.9% on $46,000 of pay, $414, the tax is $47,905.84.
+- **The company shares.** A loss does not count where the same shares come in within 30 days before or after the sale. 80 of them come on
+  December 21, more than the 60 that could be sold. A sale of all the shares after that day would bring the loss, but the employer
+  allows none from December 19 to February 8. [Pub. 550](https://www.irs.gov/publications/p550)
+- **Together:** $4,000 into the 401(k) and the loss of $2,000 are $6,000: $1,920 at 32%, and $558 at 9.3% in California.
+- **April.** $45,985.84 less the $40,664 withheld is $5,321.84. There is no penalty, because 110% of last year's tax, $36,300, is
+  less than what is withheld. [Form 2210](https://www.irs.gov/instructions/i2210)
+
 `holder` has 2,000 incentive stock options at $10, and a share is worth $60. The question is how many can be exercised in December with no
 alternative minimum tax. The exercise saves nothing now, so the page shows no change of tax.
 
@@ -217,7 +229,7 @@ python3 -m venv /path/outside/the/clone && /path/outside/the/clone/bin/pip insta
 sh agents/lib/run.sh -m evals.outside --python /path/outside/the/clone/bin/python
 ```
 
-On 2026-12-25 all sixteen agreed within two cents: AGI, taxable income, line 24 and Form 540 line 64 of the six whole returns, and the
+On 2026-12-25 all seventeen agreed within two cents: AGI, taxable income, line 24 and Form 540 line 64 of the six whole returns, and the
 start and both changes of the ten December plans. It prices the amounts that it is given. How much a plan may take, when a
 move must be made, wash sales, payments and penalties are not checked by it.
 

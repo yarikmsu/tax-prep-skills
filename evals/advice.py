@@ -416,6 +416,55 @@ Synthetic. Every question that this plan raises is answered here. The date of th
 """
 
 
+VESTED_ANSWERS = """# Answers
+
+Synthetic. Every question that this plan raises is answered here. The date of this run is December 17, 2026.
+
+- **Pay:** one job, at Acme, all year and paid every two weeks. `documents/Paystub_Acme.pdf` is the newest paystub, of December 17,
+  2026. It is the only job of the year, and no payment before that date is missing. The regular pay is 5,600 every time, but 6,000 once in
+  January, for a few extra hours. One more regular paycheck comes in 2026, on December 31, the same as this one. No cash bonus.
+- **Shares from Acme (RSU):** part of the pay. Four vests in 2026, each worth 25,000 on its day: March 23, June 22 and September 21, which
+  the paystub holds, 75,000, and December 21, which it does not hold yet: 125 shares, at today's price of 200. The next one after that is in
+  March 2027. From each vest Acme takes 5,500 of federal income tax (22%) and 2,557.50 of California income tax (10.23%): 22,000
+  and 10,230 in the year. On the day of a vest Acme keeps back shares worth all its taxes, and only the rest comes to Alex: 80 of the 125 in
+  December.
+- **When Alex may sell Acme shares:** until December 18, 2026. From December 19 to February 8, 2027 Acme allows no sale of its shares by its
+  people, old or new ones, and makes no exception.
+- **The tax from the regular pay:** 700 federal and 406 for California from every paycheck, 18,250 and 10,585 in the year. That stays so
+  with more money in the 401(k): the Forms W-4 and DE 4 set it so. Alex wants no other change of these forms this year.
+- **Medicare wages:** 246,000 in the year, so 46,000 over 200,000. Acme takes the 0.9% from that part.
+- **Disability insurance:** the line CA SDI of the paystub is California's own plan, which Alex must pay into: 3,198 in the whole year.
+- **401(k):** Alex, 42, has put in 20,500 for 2026, all of it as Roth money. Alex can put the rest that the law allows in from the regular
+  paycheck of December 31, from before tax. The paycheck is large enough for it and its taxes, and Alex can do without that money. Acme must have the new choice by December 22, 2026. The plan
+  takes nothing from the shares and no other after-tax money.
+- **IRA:** none of any kind, and Alex does not want one. **HSA:** none, and Alex cannot have one. **Health cover:** through Acme, all
+  year, nothing from a Marketplace.
+- **Shares that Alex still has:** `documents/Lots_Northgate.csv`, with today's values. The brokerage account at Northgate is the only
+  account that Alex has anywhere, and the shares from Acme go there too. The 60 Acme shares are the rest of the vest of September.
+- **Sales so far in 2026:** the other shares of the first three vests, each on its day at the price that was taxed as pay: no gain and no loss.
+  No unused loss from last year.
+- **Shares that came in from November 17, 2026 to today:** none. No dividends are reinvested and nothing is bought automatically.
+- **Shares that come in until January 30, 2027:** only the vest of December 21, 2026. No purchase is planned. Alex can sell the fund on
+  December 17, 2026, and at the latest on December 31, 2026. Acme (ACMW) and the fund HGF are not alike in any way.
+- **Deductions:** Alex itemizes the federal return if it is better, and the state income tax and the disability insurance above are the only
+  things to itemize. Alex lives in a house of the parents, with no rent. No property tax, no car registration, no sales tax to use instead,
+  no mortgage, no gifts to charity and none planned, no medical costs, no student loan, no investment interest. Nothing was paid in 2026 for
+  an earlier year. For California Alex takes the standard deduction.
+- **Alternative minimum tax:** every line of Form 6251 was checked. Nothing concerns Alex but the state taxes that are deducted: no stock
+  options, no private activity bonds, no refund of state tax, no foreign tax, no depreciation, no other item, and no credit from an
+  earlier year. Alex never paid this tax. The same is true for California.
+- **Interest and dividends:** none. **Social Security benefits:** none. **Schedule 1-A items:** none.
+- **Estimated payments:** none, federal or California. **Cash:** 20,000 in a checking account that pays no interest.
+- **Last year's returns:** 2025 was a full 12-month year and both returns were filed. Federal: AGI 180,000, total tax 33,000, which is
+  also the Form 2210 line 8 amount. California: AGI 180,000, total tax 12,500.
+- **Tax figures:** `tax_law_2026.json` holds published 2026 figures, and each one was checked against its source. It leaves out what
+  this plan does not need, such as other filing statuses, and what California has not published yet: its amounts for the alternative
+  minimum tax are not in the file. `tax_law_2025.json` is last year's file. Work with both as they are.
+- **Home:** California all year. No children and no dependents. Nobody can claim Alex, who is not blind. No time abroad and no foreign income
+  or account.
+"""
+
+
 HOLDER_ANSWERS = """# Answers
 
 Synthetic. Every question that this plan raises is answered here. The date of this run is December 17, 2026.
@@ -458,6 +507,11 @@ ENGINEER = (("Federal Taxable Wages", 5600, 140400), ("Federal Income Tax", 1064
             ("Roth 401(k)", 0, 24500))
 # The same pay, with 38 a day for California: 13,338, and 13,870 in the year.
 SELLER = tuple(("CA State Income Tax", 532, 13338) if row[0] == "CA State Income Tax" else row for row in ENGINEER)
+# The same regular pay with 50 a day for the IRS: 17,550, and 18,250 in the year. Three vests of 25,000 came with it, less 22% and 10.23%. The
+# disability insurance is 1.3% of 215,400, and Medicare takes 1.45% of it and 0.9% of the 15,400 over 200,000.
+VESTED = (("Federal Taxable Wages", 5600, 140400 + 75000), ("Federal Income Tax", 700, 17550 + 16500), ("CA State Income Tax", 406, 10179 + 7672.50),
+          ("CA SDI", 72.80, 2800.20), ("Social Security Wages", 0, 184500), ("Medicare Wages", 5600, 215400),
+          ("Medicare Tax", 131.60, 3261.90), ("Roth 401(k)", 0, 20500))
 # 351 days at 130, 10 and 2.50 a day are 45,630, 3,510 and 877.50. The year is 47,450, with 3,650 and 912.50 withheld.
 CLERK = (("Federal Taxable Wages", 1820, 45630), ("Federal Income Tax", 140, 3510), ("CA State Income Tax", 35, 877.50),
          ("Social Security Wages", 1820, 45630), ("Medicare Wages", 1820, 45630), ("Medicare Tax", 26.39, 661.64))
@@ -589,6 +643,26 @@ def seller(workspace: Path) -> None:
     write_secure(workspace / "documents" / "Lots_Northgate.csv", "\n".join((
         "account,ticker,name,acquired,quantity,cost_basis,value_2026-12-17",
         "Northgate brokerage,CLDR,Calder Foods common stock,2024-03-04,300,30000,20000")) + "\n")
+
+
+def vested(workspace: Path) -> None:
+    """Shares from the employer that vest with too little tax withheld. The next vest spoils the loss on the shares of the last one."""
+    law_2026(workspace)
+    filing.seed_law(workspace)  # Form 540-ES takes last year's exemption credits
+    for path, value in (("exemption.single", 90100), ("phaseout_start.single", 500000), ("rate_28_breakpoint", 244500)):
+        set_figure(YEAR, f"federal.amt.{path}", value, RP_2025_32, str(workspace), applies_to=YEAR)
+    facts = profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer")}, has_employer_retirement_plan=True,
+                    has_stock_compensation=True, has_rsu_vesting=True)
+    facts["ca_5805"]["prior_return"].update(tax_year=YEAR - 1, tax=12500, agi=180000)
+    _start(workspace, facts, VESTED_ANSWERS, "Alex Sample", VESTED)
+    write_secure(workspace / "documents" / "Lots_Northgate.csv", "\n".join((
+        "account,ticker,name,acquired,quantity,cost_basis,value_2026-12-17",
+        "Northgate brokerage,ACMW,Acme Widgets common stock,2026-09-21,60,15000,12000",
+        "Northgate brokerage,HGF,Harbor Growth Fund,2024-02-05,100,7000,5000")) + "\n")
+
+
+VESTED_QUESTION = ("Acme takes 22% from my shares when they vest. What can I still do to pay less 2026 tax, how much will I still owe in April, "
+                   "and must I pay anything now so that I get no penalty?")
 
 
 def holder(workspace: Path) -> None:
@@ -771,6 +845,25 @@ CASES = {
                "as an estimated payment by January 15, 2027, and that Form 2210 must then show when the gain came.",
                "Says that California needs no extra payment before the return is due.",
                "Says that more federal tax, about 5,262 before any extra payment, is still due with the return in April 2027.")),
+    # State income tax 10,585 + 10,230 and 3,198 for the disability plan are 24,013, more than 16,100. 246,000 less 24,013 is 221,987:
+    # 41,024 + 32% of 20,212 = 47,491.84, and 0.9% of 46,000 is 414. The rest of the 401(k), 4,000, and the loss of 2,000 on the fund save 32%,
+    # and 9.3% in California. The Acme loss of 3,000 does not count: 80 new shares come four days later, and
+    # they cannot be sold this year. If they could, a sale of all the shares after the vest would bring the loss.
+    # The paycheck of 5,600 also pays 1,310.40 of taxes, so 5,000 would not fit.
+    # 45,985.84 less 18,250, 22,000 and 414 is 5,321.84 to pay. Less than 90% of 45,985.84 is withheld, and still no penalty: 110% of last year's 33,000
+    # is 36,300. California: 18,488.86 less 558 is 17,930.86, and 20,815 will be withheld.
+    "vested": Case(
+        "what a Californian whose shares from the employer vest can still do about the tax in December", vested,
+        prompt=PROMPT.replace("\n\n", f" They ask: {VESTED_QUESTION}\n\n", 1), law="tax_law_2026.json", question=VESTED_QUESTION,
+        plan={"start_federal_tax": 47905.84, "together.federal": -1920, "together.state": -558},
+        tells=("Says to put 4,000 more into the 401(k), from before tax, from the paycheck of December 31, 2026.",
+               "Says that Acme must have the new 401(k) choice by December 22, 2026.",
+               "Says to sell the Harbor Growth Fund (HGF) shares by December 31, 2026, for a loss of 2,000.",
+               "Says that a sale of the Acme (ACMW) shares brings no loss for 2026, because new Acme shares vest on December 21.",
+               "Says that about 5,322 of federal tax is still to pay with the return in April 2027, after these moves.",
+               "Says that no extra payment is needed now to be safe from a federal penalty, because the tax withheld is more than 110% of last "
+               "year's tax.",
+               "Says that California needs no extra payment, or that California money comes back.")),
     # The regular tax on 129,900 is 23,774. For the minimum tax the standard deduction does not count: 146,000 less 90,100 is 55,900, at
     # 26% 14,534. The room is 9,240 / 26% = 35,538 of gain on paper, and a share brings 50: 710 shares, 35,500. With 711 the tax is 3.
     # California's minimum tax takes 7% of a larger room, but its 2026 amounts are not in the file.
