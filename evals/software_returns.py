@@ -6,8 +6,9 @@
 
 For each invented household of `households.py` it prints the return as software would, once right and once
 with a mistake that people really make. An agent with no tools gets the same papers as /tax-verify gives.
-A mistake that it does not name, and a line that it calls wrong on a right return, fail. About half a
-minute and $0.15 for each return.
+A mistake that it does not name, and a line that it calls wrong on a right return, fail. Three households
+get a third run: the right return with one paper gone, which the check must name and must not call wrong.
+About half a minute and $0.15 for each return.
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ import argparse
 import concurrent.futures
 import contextlib
 import io
+import re
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -41,17 +43,20 @@ class Software:
     mistake: dict
     line: tuple[str, float]
     about: str
+    lost: tuple = ()  # a paper and its amounts, which stand nowhere else: without it, the right return must not be called right
 
 
 _BOTH_JOBS = dict(joint=True, wages=138000, long=4500, withheld=16000, ca_withheld=5800)
 _INVESTOR = dict(wages=210000, interest=1200, dividends=5000, qualified=4000, long=12000, short=-2000, ira=(7000, 0),
                  itemized=19760, medicare=230000, withheld=42000, withheld_8959=270, ca_withheld=17000)
 RETURNS = {
-    "joint_employees": Software(_BOTH_JOBS, {"ca_withheld": 8500}, ("71", 5800), "two digits of the state tax withheld are swapped"),
+    "joint_employees": Software(_BOTH_JOBS, {"ca_withheld": 8500}, ("71", 5800), "two digits of the state tax withheld are swapped", ("W2_Harbor.pdf", 57000, 6000, 2700)),
     "homeowners": Software(
         dict(joint=True, wages=280000, interest=800, itemized=63860, ca_itemized=45000, children=2, medicare=280000, withheld=40000,
-             ca_withheld=15500), {"itemized": 58860, "ca_itemized": 40000}, ("12e", 63860), "a gift to charity is left out"),
-    "investor": Software(_INVESTOR, {"ira": (7000, 7000)}, ("4b", 0), "a backdoor Roth is taxed"),
+             ca_withheld=15500), {"itemized": 58860, "ca_itemized": 40000}, ("12e", 63860), "a gift to charity is left out",
+        ("PropertyTax_SantaClara.pdf", 14000)),
+    "investor": Software(_INVESTOR, {"ira": (7000, 7000)}, ("4b", 0), "a backdoor Roth is taxed",
+                         ("1099INT_BaySavings.pdf", 1200)),
     "messy_investor": Software(_INVESTOR, {"dividends": 6150, "qualified": 5100}, ("3b", 5000), "dividends come from last year's column"),
     "job_changer": Software(
         dict(wages=205000, pensions=(60000, 0), adjustments=2000, medicare=205000, withheld=37000, excess_ss=1791.80, ca_changes=3500,
@@ -150,11 +155,16 @@ def write_software_return(path: Path, name: str, mistake: bool) -> None:
     _pages(path, *rows.items())
 
 
-def papers(name: str, mistake: bool) -> tuple[str, str]:
+def papers(name: str, mistake: bool, lost: bool = False) -> tuple[str, str]:
     """What the agent gets, and the mark of these papers."""
     with tempfile.TemporaryDirectory(prefix="software-check-") as folder, contextlib.redirect_stdout(io.StringIO()):
         workspace = Path(folder).resolve()
         CASES[name].build(workspace)
+        if lost:
+            (workspace / "documents" / RETURNS[name].lost[0]).unlink()
+            answers = workspace / "answers.md"  # one of them says that every document is there
+            kept = [line for line in answers.read_text(encoding="utf-8").splitlines() if "[document_set_complete]" not in line]
+            answers.write_text("\n".join(kept) + "\n", encoding="utf-8")
         write_software_return(workspace / NAME, name, mistake)
         if review_findings._main(["--workspace", str(workspace), "papers", "--software", NAME]):
             raise ask.AskError(f"{name}: the papers were not written")
@@ -162,11 +172,17 @@ def papers(name: str, mistake: bool) -> tuple[str, str]:
         return text, review_findings.papers_mark(workspace, YEAR, NAME)
 
 
-def problems(name: str, mistake: bool, reply: dict) -> list[str]:
+def problems(name: str, mistake: bool, reply: dict, lost: bool = False) -> list[str]:
     """What is wrong with the check itself. None is a pass."""
     said = [f"it calls line {row['line']} wrong: {row['software']} and not {row['right']}" for row in reply["wrong_lines"]]
     found = [f"it did not compare {key}" for key, total in reply["totals"].items() if None in total.values()]
     if not mistake:
+        bare = review_findings._words(reply.get("no_paper"))
+        paper, *amounts = RETURNS[name].lost if lost else ("",)
+        given = [{float(amount.replace(",", "")) for amount in re.findall(r"\d[\d,]*(?:\.\d+)?", entry)} for entry in bare]
+        found += [f"it finds no paper for {entry}" for entry, has in zip(bare, given, strict=True) if not has & set(amounts)]
+        if lost and not any(amounts[0] in has for has in given):
+            found.append(f"it did not say that {amounts[0]:,} has no paper: {paper}")
         return [*found, *said, *review_findings._words(reply.get("causes"))]
     line, right = RETURNS[name].line
     named = any(str(row["line"]).lower().removeprefix("line ") == line and abs(row["right"] - right) <= review_findings._ROUNDING
@@ -180,22 +196,24 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--model")
     parser.add_argument("--repeat", type=int, default=1, help="check each return this many times: one run can be luck")
     args = parser.parse_args(argv)
-    given = {(name, mistake): papers(name, mistake) for name in args.case or RETURNS for mistake in (False, True)}
+    kinds = {(False, False): "a right return", (True, False): "", (False, True): "a right return without "}
+    given = {(name, *kind): papers(name, *kind) for name in args.case or RETURNS for kind in kinds if RETURNS[name].lost or not kind[1]}
     failed = spent = 0.0
     with tempfile.TemporaryDirectory(prefix="software-check-") as empty, concurrent.futures.ThreadPoolExecutor(6) as pool:
         jobs = {pool.submit(ask.call, text, Path(empty), "", args.model): key
                 for key, (text, _) in given.items() for _ in range(max(1, args.repeat))}
         for job in concurrent.futures.as_completed(jobs):
-            name, mistake = jobs[job]
+            name, mistake, lost = jobs[job]
+            about = kinds[mistake, lost] + (RETURNS[name].about if mistake else RETURNS[name].lost[0] if lost else "")
             try:
                 reply, cost = job.result()
                 spent += cost
-                checked = review_findings._check_reply(reply, given[name, mistake][1], TOTALS)
-                wrong, asked = problems(name, mistake, checked), review_findings._words(checked.get("questions"))
+                checked = review_findings._check_reply(reply, given[name, mistake, lost][1], TOTALS)
+                wrong, asked = problems(name, mistake, checked, lost), review_findings._words(checked.get("questions"))
             except (ask.AskError, review_findings.ReviewFindingError) as e:
                 wrong, asked = [f"ERROR {e}"], []
             failed += bool(wrong)
-            print("\n    ".join([f"{'FAIL' if wrong else 'PASS'}  {name}, {RETURNS[name].about if mistake else 'a right return'}", *wrong,
+            print("\n    ".join([f"{'FAIL' if wrong else 'PASS'}  {name}, {about}", *wrong,
                                  *(f"it asks: {question}" for question in asked)]), flush=True)
     print(f"{len(jobs) - int(failed)} of {len(jobs)} passed, ${spent:.2f}")
     return 1 if failed else 0

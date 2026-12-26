@@ -16,6 +16,7 @@ RETURN = "return.pdf"
 TOTALS = {key: {"software": amount, "right": amount} for key, amount in (
     ("agi", 142500), ("total_tax", 13933), ("federal_payments", 16000), ("state_tax", 4949), ("state_payments", 5800))}
 CLEAN = "found no wrong line"
+WORDS: dict = {"causes": [], "no_paper": [], "unread": [], "questions": []}
 
 
 def _total(key, software, right):
@@ -37,7 +38,7 @@ def _run(workspace, capsys, command, name=RETURN):
 
 
 def _check(workspace, capsys, wrong=(), totals=TOTALS, reply=None, **more):
-    block = {"papers": review_findings.papers_mark(workspace, 2025, RETURN), "totals": totals, "wrong_lines": list(wrong)} | more
+    block = {"papers": review_findings.papers_mark(workspace, 2025, RETURN), "totals": totals, "wrong_lines": list(wrong)} | WORDS | more
     (workspace / "reviews").mkdir(exist_ok=True)
     (workspace / "reviews/2025-software-check.md").write_text(reply or f"Checked.\n\n```json\n{json.dumps(block)}\n```\n", encoding="utf-8")
     return _run(workspace, capsys, "compare")
@@ -254,6 +255,38 @@ def test_a_paper_that_the_agent_could_not_read_is_not_checked(workspace, capsys)
     assert "NOT CHECKED: 1099-B.pdf: the check could not read it" in said and CLEAN not in said
 
 
+@pytest.mark.parametrize("wrong", [[], [_row("2b", 0, 10)]])
+def test_an_entry_that_no_paper_supports_is_not_checked(workspace, capsys, wrong):
+    said = _check(workspace, capsys, wrong, no_paper=["57,000 of wages"])[1]
+    assert "NOT CHECKED: 57,000 of wages: no paper and no answer supports it" in said and CLEAN not in said
+
+
+def test_the_agent_is_told_what_to_do_with_an_entry_without_a_paper(workspace, capsys):
+    _run(workspace, capsys, "papers")
+    text = " ".join((workspace / "reviews/2025-software-check-papers.md").read_text(encoding="utf-8").split())
+    assert '"no_paper": ["..."]' in text and "An entry that one of them contradicts is a wrong line" in text
+    assert "no paper, no answer and no line of the profile" in text  # carryovers and estimated payments can stand there alone
+    assert "only the difference goes in no_paper" in text  # one of two Forms W-2 is no proof against the sum of both
+    assert "look for a misread, mistyped or doubled box first" in text  # it also makes a line higher than its papers
+    assert "A 0 or a false in the profile can be a default" in text
+
+
+@pytest.mark.parametrize("field", WORDS)
+@pytest.mark.parametrize("value", [None, "1,200 of taxable interest", [{"entry": "interest", "amount": 1200}], [" "]])
+def test_a_list_that_cannot_be_read_is_no_check(workspace, capsys, field, value):
+    code, said = _check(workspace, capsys, **{field: value})
+    assert code == 1 and "no block with usable lines" in said and CLEAN not in said
+
+
+def test_a_reply_that_leaves_a_list_out_is_no_check(workspace):
+    mark = review_findings.papers_mark(workspace, 2025, RETURN)
+    block = {"papers": mark, "totals": TOTALS, "wrong_lines": []} | WORDS
+    for field in WORDS:
+        less = {key: value for key, value in block.items() if key != field}
+        with pytest.raises(review_findings.ReviewFindingError, match="no block with usable lines"):
+            review_findings._check_reply(f"```json\n{json.dumps(less)}\n```", mark, TOTALS)
+
+
 def test_an_open_question_stands_beside_the_result(workspace, capsys):
     assert "With its questions still open, the check found no wrong line" in _check(workspace, capsys, questions=["Was rent paid?"])[1]
 
@@ -308,6 +341,15 @@ def test_a_reply_about_other_papers_is_no_check(workspace, capsys, change):
         _document(workspace / "documents/late.pdf", "Form 1099-INT", [("1 Interest income", "900.00")])
     code, said = _check(workspace, capsys, papers=mark)
     assert code == 1 and "other papers" in said
+
+
+def test_papers_from_before_an_update_are_written_again(workspace, capsys, monkeypatch):
+    """The old papers do not ask for each list, so a second agent would send the same half reply."""
+    with monkeypatch.context() as before:
+        before.setattr(review_findings, "_CHECK", "Older words.")
+        mark = review_findings.papers_mark(workspace, 2025, RETURN)
+    code, said = _check(workspace, capsys, papers=mark, no_paper=None)
+    assert code == 1 and "Write the papers again" in said
 
 
 def test_its_words_are_masked_and_on_one_line(workspace, capsys):
@@ -387,6 +429,26 @@ def test_the_eval_scores_a_found_and_a_missed_mistake():
     assert software_returns.problems("investor", False, found)
     assert "did not find" in software_returns.problems("investor", True, {"totals": TOTALS, "wrong_lines": []})[0]
     assert software_returns.problems("investor", False, {"totals": _total("agi", 142500, None), "wrong_lines": []})
+
+
+def test_the_eval_wants_an_entry_without_its_paper_named():
+    right = {"totals": TOTALS, "wrong_lines": []}
+    named = right | {"no_paper": ["57,000 of wages"]}
+    assert software_returns.problems("joint_employees", False, right) == []
+    assert software_returns.problems("joint_employees", False, named)
+    assert software_returns.problems("joint_employees", False, named, lost=True) == []
+    assert software_returns.problems("joint_employees", False, right, lost=True)
+    for other in (["4,500 of capital gain"], ["57,000 of wages", "4,500 of capital gain"], ["wages"], ["6,000 of withholding"]):
+        assert software_returns.problems("joint_employees", False, right | {"no_paper": other}, lost=True), other
+    assert software_returns.problems("joint_employees", False, named | {"wrong_lines": [_row("1a", 138000, 81000)]}, lost=True)
+
+
+@pytest.mark.parametrize("name", [name for name, case in software_returns.RETURNS.items() if case.lost])
+def test_the_eval_takes_the_paper_away(name):
+    lost, *_ = software_returns.RETURNS[name].lost
+    whole, less = (software_returns.papers(name, False, lost=given)[0] for given in (False, True))
+    assert f"File: {lost}" in whole and f"File: {lost}" not in less
+    assert "[document_set_complete]" in whole and "[document_set_complete]" not in less
 
 
 def test_every_finished_household_has_a_software_return():

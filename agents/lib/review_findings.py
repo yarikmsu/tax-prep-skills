@@ -307,6 +307,11 @@ Check it against the papers of the household: work the return out yourself from 
   the federal rules.
 - Software rounds to whole dollars. A line is wrong only when it differs by more than $5.
 - Where the right amount rests on a fact that the papers do not give, do not guess. Put the question in the questions.
+- An entry on the software return that has no paper, no answer and no line of the profile behind it always goes in no_paper, also when you
+  ask about it. Keep it in your figures, and do not call it wrong. An entry that one of them contradicts is a wrong line. A 0 or a false in
+  the profile can be a default that nobody confirmed: alone, it contradicts nothing.
+- When the papers add up to less than a line, look for a misread, mistyped or doubled box first: such a line is wrong. When a whole paper is
+  lost, as one of two Forms W-2, only the difference goes in no_paper.
 - Leave out any penalty for late payment or for low estimated payments.
 
 Say which lines of the software return are wrong and why. End with one block like this, with plain numbers in dollars:
@@ -314,14 +319,15 @@ Say which lines of the software return are wrong and why. End with one block lik
 ```json
 {{"papers": "{mark}", "totals": {{{totals}}},
  "wrong_lines": [{{"form": "1040", "line": "2b", "software": 0, "right": 0}}],
- "causes": ["..."], "unread": ["..."], "questions": ["..."]}}
+ "causes": ["..."], "no_paper": ["..."], "unread": ["..."], "questions": ["..."]}}
 ```
 
 - totals: {titles}. "right" is what you worked out yourself, or null when you could not. "software" is what the software return prints on
   that very line, or null when it has no such line.
 - wrong_lines: each wrong line, in the order of the forms, with 0 for an empty one. An empty list when the return is right.
-- causes: what went wrong, one short sentence for each mistake, also for one that has no line, such as a form that is missing.
-  Empty when nothing is wrong.
+- causes: what went wrong, one short sentence for each mistake, also for one that has no line, such as a form that the
+  return should have. Empty when nothing is wrong. A lost paper of the household is no mistake: it goes in no_paper.
+- no_paper: each such entry, with its amount and nothing else, such as "1,200 of taxable interest". Empty when there is none.
 - unread: the file name of each paper, or part of the software return, that you could not read. Empty when you read them all.
 - questions: what the person must answer or bring before this return can be trusted, one short sentence each. Empty when there is nothing.
 """
@@ -378,7 +384,7 @@ def papers_mark(workspace: Path, year: int, software: str = "") -> str:
     read = _read_by_person([data for _, data in parse_records.read_records(workspace)])
     seen = [*sorted(digests), *_facts(workspace, year), _household_answers(workspace), read]
     if software:
-        seen.append(receipt._file_digest(workspace / software))
+        seen += [receipt._file_digest(workspace / software), _CHECK]  # older papers ask for another reply
     return hashlib.sha256("\0".join(seen).encode()).hexdigest()[:16]
 
 
@@ -619,7 +625,7 @@ def _words(value: object) -> list[str]:
 
 def _refuse_other_papers(reply: dict, mark: str, who: str) -> None:
     if reply.get("papers") != mark:
-        raise ReviewFindingError(f"The {who} reply is about other papers: a document or an answer came or changed since. "
+        raise ReviewFindingError(f"The {who} reply is about other papers: a document, an answer or this toolkit changed since. "
                                  "Write the papers again and give them to a fresh agent")
 
 
@@ -684,20 +690,22 @@ def _compare(workspace: Path) -> None:
 def _check_reply(text: str, mark: str, totals: dict[str, str]) -> dict:
     """The block of an agent that checked the software's return. Half a block is no check."""
     reply = _last_block(text)
+    _refuse_other_papers(reply, mark, "checking agent's")
     given, wrong = reply.get("totals"), reply.get("wrong_lines")
     if (not isinstance(given, dict) or not all(
             isinstance(given.get(key), dict) and all(side in given[key] and (given[key][side] is None or _number(given[key][side]))
                                                      for side in ("software", "right")) for key in totals)
             or not isinstance(wrong, list) or not all(
                 isinstance(row, dict) and row.get("form") and row.get("line") and _number(row.get("software")) and _number(row.get("right"))
-                for row in wrong)):
+                for row in wrong)
+            or not all(isinstance(reply.get(words), list) and all(isinstance(word, str) and word.strip() for word in reply[words])
+                       for words in ("causes", "no_paper", "unread", "questions"))):  # an unread list would count as an empty one
         raise ReviewFindingError("The reply has no block with usable lines. Give the same papers to a fresh agent again")
-    _refuse_other_papers(reply, mark, "checking agent's")
     return reply
 
 
 def _unchecked(workspace: Path, name: str, reply: dict, totals: dict[str, str], state: str) -> list[str]:
-    """Why "no wrong line" would say more than the check knows: a total that nobody compared, or a paper that nobody read."""
+    """Why "no wrong line" would say more than the check knows: a total nobody compared, an entry with no paper, a paper nobody read."""
     source, open_points = parse_utils.SourceText(workspace), [f"the {state} return: this check covers Form 1040 and California Form 540"] if state else []
     text = _software_text(source, name)
     named = [(row["software"], row["right"]) for row in reply["wrong_lines"]]
@@ -722,6 +730,7 @@ def _unchecked(workspace: Path, name: str, reply: dict, totals: dict[str, str], 
             open_points.append(f"{_one_line(file)}: {problem}")
     if _CUT in text:
         open_points.append("the end of the software return: too long to give whole")
+    open_points += [f"{entry}: no paper and no answer supports it" for entry in _words(reply.get("no_paper"))]
     return open_points + [f"{paper}: the check could not read it" for paper in _words(reply.get("unread"))]
 
 
