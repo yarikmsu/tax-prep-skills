@@ -67,6 +67,29 @@ def test_the_credit_that_the_toolkit_cannot_be_sure_of_does_not_stop():
     assert _found(NO_TAX, [CHILD], year=2025)[0] and not _found(NO_TAX, [CHILD], year=2026)[0], "Schedule 3-A of 2026 can lower the refund"
 
 
+@pytest.mark.parametrize("status, right", [("MFJ", 2200), ("QSS", 0), ("Single", 0), ("HoH", 0), ("MFS", 0)])
+def test_only_a_joint_return_has_the_higher_income_limit(status, right):
+    """Schedule 8812 line 9: 400,000 for a joint return and 200,000 for all others. 45 steps of 50 take the whole 2,200."""
+    lines = {"line_11_agi": 245000, "line_1z_total_wages": 245000}
+    assert _found(lines | {"line_19_ctc": right}, [CHILD], status=status)[0] == []
+    assert _found(lines | {"line_19_ctc": 2200 - right}, [CHILD], status=status)[0]
+
+
+def test_the_refund_is_not_above_15_percent_of_the_earned_income():
+    """Schedule 8812 lines 19, 20 and 27: 15% of 3,500 less 2,500 is 150."""
+    lines = NO_TAX | {"line_1z_total_wages": 3500, "line_11_agi": 3500}
+    assert _found(lines | {"line_28_refundable_actc": 150}, [CHILD])[0] == []
+    [stop] = _found(lines | {"line_28_refundable_actc": 1500}, [CHILD])[0]
+    assert "150.00" in stop and "schedule_8812_line_18a_earned_income" in stop
+    assert _found(lines | {"line_28_refundable_actc": 1500, "schedule_8812_line_18a_earned_income": 12500}, [CHILD])[0] == [], "combat pay"
+    assert _found(lines | {"line_28_refundable_actc": 1500}, [CHILD], business_income=9000)[0] == []
+    known = {"schedule_8812_line_18a_earned_income": 12500}
+    assert "1,500.00" in _found(lines | known, [CHILD], business_income=None)[0][0], "the recorded amount answers for the business too"
+    for people, business in (([CHILD] * 3, 0), ([CHILD], None)):
+        stops, notes = _found(lines | {"line_28_refundable_actc": 1500}, people, business_income=business)
+        assert not stops and "earned income" in notes[0]
+
+
 def test_a_business_moves_the_earned_income_so_the_refund_is_only_a_note():
     """Wages of 20,000 and a loss of 15,000 leave 5,000 of earned income: 375, not 1,700."""
     lines = NO_TAX | {"line_1z_total_wages": 20000, "line_28_refundable_actc": 375}

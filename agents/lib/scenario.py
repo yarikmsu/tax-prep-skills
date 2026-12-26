@@ -27,6 +27,7 @@ from agents.lib.projection import (  # noqa: E402
     SOLO_401K_PARTS,
     ProjectionError,
     _binary_status_key,
+    joint_return_key,
     additional_medicare_threshold,
     capital_gains_limits,
     _capital_loss_limit,
@@ -861,7 +862,6 @@ def _rate_kwargs(profile: dict, tax_law: dict, filing_status: "str | None",
         if (_full_status_key(saved_status, "Social Security worksheet") != full_key
                 or (str(saved_status).strip().upper() == "MFJ") != (str(filing_status).strip().upper() == "MFJ")):
             raise ScenarioError("Social Security worksheet filing status differs from the planner")
-    bin_key = _binary_status_key(filing_status)
     fed = tax_law.get("federal", {}) or {}
     fstatus = (fed.get("filing_statuses", {}) or {}).get(full_key, {}) or {}
     brackets = fstatus.get("brackets") or []
@@ -883,7 +883,7 @@ def _rate_kwargs(profile: dict, tax_law: dict, filing_status: "str | None",
         "num_ctc_children": _num_ctc_children(profile),
         "num_other_dependents": num_other_dependents(profile),
         "ctc_per_child": ctc_cfg.get("amount_per_child"),
-        "ctc_phase_out_start": (ctc_cfg.get("phase_out_start") or {}).get(bin_key),
+        "ctc_phase_out_start": (ctc_cfg.get("phase_out_start") or {}).get(joint_return_key(filing_status)),
         # A return with Form 2555 gets no refund of the credit (IRC 24(d)(3)).
         "ctc_refundable_limit": (0 if (profile.get("flags") or {}).get("claims_foreign_earned_income_exclusion") is True
                                  else ctc_cfg.get("refundable_limit")),

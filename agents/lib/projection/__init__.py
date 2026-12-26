@@ -229,12 +229,17 @@ def _binary_status_key(filing_status: "str | None",
                        where: str = "tax computation") -> str:
     """`mfj` or `single` for a VALUE-CHECKED status — see `_full_status_key`.
 
-    The single/mfj-keyed maps (CTC phase-out, IRMAA
-    tiers) collapse MFS and HoH onto `single` BY DESIGN, which is why the
+    The single/mfj-keyed maps collapse MFS and HoH onto `single` BY DESIGN
+    (a figure for joint returns alone needs `joint_return_key`), which is why the
     silent fallback hid here so well: the wrong answer is spelled the same as
     the right one for two of the five statuses.
     """
     return "mfj" if _canonical_status(filing_status, where) in _MFJ_LIKE else "single"
+
+
+def joint_return_key(filing_status: "str | None", where: str = "tax computation") -> str:
+    """`mfj` for a joint return alone. A surviving spouse has the brackets of a joint return, and not its limit for the child credit (Schedule 8812 line 9)."""
+    return "mfj" if _canonical_status(filing_status, where) == "MFJ" else "single"
 
 
 def additional_medicare_threshold(tax_law: dict, filing_status: "str | None"):
@@ -1587,7 +1592,7 @@ def num_other_dependents(profile: dict) -> int:
                and not d.get("_template_placeholder"))
 
 
-def _projected_children(profile: dict, fed: dict, bin_key: str) -> "tuple[int, float, float]":
+def _projected_children(profile: dict, fed: dict, joint_key: str) -> "tuple[int, float, float]":
     """The children who count for the credit, its amount and where it starts to
     shrink. The year's figures are required only when there is such a child, and
     the last one also for any other dependent, whose credit shrinks with it."""
@@ -1604,9 +1609,9 @@ def _projected_children(profile: dict, fed: dict, bin_key: str) -> "tuple[int, f
     if amount <= 0 and not num_other_dependents(profile):
         return 0, 0.0, 0.0
     phases = ctc_cfg.get("phase_out_start")
-    key = f"federal.child_tax_credit.phase_out_start.{bin_key}"
+    key = f"federal.child_tax_credit.phase_out_start.{joint_key}"
     return children, amount, _nonneg_num(
-        _fetched_num(phases.get(bin_key) if isinstance(phases, dict) else None, key), key)
+        _fetched_num(phases.get(joint_key) if isinstance(phases, dict) else None, key), key)
 
 
 def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
@@ -1733,7 +1738,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
     # A SEP-IRA or solo 401(k) comes off the business income too (Reg. §1.199A-3(b)(1)(vi)).
     qbi_base = max(0.0, proj.self_employment_net - se_tips_qbi_excl - proj.business_plans)
     cg_zero, cg_fifteen = capital_gains_limits(tax_law, fs, "federal projection")
-    children, per_child, phase_out_start = _projected_children(profile, fed, bin_key)
+    children, per_child, phase_out_start = _projected_children(profile, fed, joint_return_key(fs))
     addl_cfg = fed.get("additional_medicare_tax", {}) or {}
     # NIIT degrades to $0 when tax_law has no niit block (threshold None).
     niit_cfg = fed.get("niit", {}) or {}

@@ -293,6 +293,15 @@ def test_compute_scenario_mfs_capital_loss_limit_is_1500():
     assert out["gross_income"] == 148500.0  # 150000 - 1500
 
 
+@pytest.mark.parametrize("status, start", [("MFJ", 400000), ("QSS", 200000), ("Single", 200000)])
+def test_only_a_joint_return_has_the_higher_child_credit_limit(status, start):
+    """Schedule 8812 line 9."""
+    table = {"standard_deduction": 15000, "brackets": [{"rate": 0.10, "min": 0, "max": None}]}
+    law = {"federal": {"filing_statuses": {"mfj": table, "single": table},
+                       "child_tax_credit": {"phase_out_start": {"single": 200000, "mfj": 400000}}}}
+    assert sc._rate_kwargs({}, law, status, _RETURN)["ctc_phase_out_start"] == start
+
+
 def test_rate_kwargs_sets_mfs_capital_loss_limit():
     b = [{"rate": 0.10, "min": 0, "max": None}]
     tax_law = {"federal": {"filing_statuses": {

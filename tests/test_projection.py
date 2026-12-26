@@ -35,6 +35,14 @@ def test_status_key_helpers():
     assert P._binary_status_key("HOH") == "single"
 
 
+def test_a_surviving_spouse_has_the_lower_limit_of_the_child_credit():
+    """Schedule 8812 line 9. 45 steps of 50 take 2,250 from 2,200, and 2,000 of this law."""
+    law = _tax_law_2026()
+    profile = {"filing_status": "QSS", "dependents": [{"ctc_eligible": True}]}
+    assert P.project_federal_tax(_proj(wages=245000, medicare_wages=245000, ss_wages=176100), profile, law).ctc == 0
+    assert P.project_federal_tax(_proj(wages=245000, medicare_wages=245000, ss_wages=176100), profile | {"filing_status": "MFJ"}, law).ctc == 2000
+
+
 @pytest.mark.parametrize("helper", ["_full_status_key", "_binary_status_key",
                                     "_capital_loss_limit"])
 @pytest.mark.parametrize("status", [None, "", "   ", "Married Filing Jointly",
