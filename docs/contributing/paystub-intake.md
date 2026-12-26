@@ -29,7 +29,9 @@ Gross pay is not taxable wages. Tax withheld is not a wage base. The importer
 does not infer a missing wage base by dividing tax by a rate. Missing rows,
 scanned PDFs, alternate column orders, duplicate labels and another state's
 withholding require an explicit resolution. Do not rename ambiguous labels
-just to pass the parser; obtain the actual taxable YTD evidence. Other PDF
+just to pass the parser; obtain the actual taxable YTD evidence. A separate row
+or column of Social Security tips is not added to `ss_wages`, because the source
+does not say whether its wages hold them; the CLI prints a note instead. Other PDF
 layouts remain manual, including vendor layouts not carrying these fields.
 
 A payroll CSV needs unique columns `pay_date`, `period_start`, `period_end`,

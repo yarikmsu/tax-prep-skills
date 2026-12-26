@@ -94,6 +94,44 @@ def test_csv_requires_named_ytd_columns_and_ignores_unrelated_columns():
         parse_csv([rows[0][:-1] + ["wages_ytd"], rows[1]], 2026, "CA")
 
 
+TIP_ROWS = [("Social Security Tips 0.00 4,000.00", True), ("Social Security Tips 4,000.00", True), ("SS Tips YTD - 4,000.00", True),
+            ("OASDI Tips: 40.00 4,000.00*", True), ("Soc Sec Tip 40.00 4,000.00", True), ("Social Security Tips 0.00 0.00", False),
+            ("Soc. Sec. Tips 40.00 4,000.00", True), ("SS-Tips 40.00 4,000.00", True), ("FICA Tips 40.00 4,000.00", True),
+            ("SocialSecurityTips 40.00 4,000.00", True), ("Social Security Tips - -", False), ("Cash Tips 40.00 4,000.00", False), ("Class Tips 40.00 4,000.00", False)]
+
+
+@pytest.mark.parametrize("row,listed", TIP_ROWS)
+def test_a_separate_row_of_tips_is_noted(row, listed):
+    """The wage limit covers wages and tips together (W-2 boxes 3 and 7), and the import read only the wages."""
+    parsed = parse_text(TEXT + row + "\n", 2026, "CA")
+    assert parsed["ytd"]["ss_wages"] == 30000 and parsed.get("ss_tips_listed", False) is listed
+
+
+@pytest.mark.parametrize("header,amount,noted", [
+    ("ss_tips_ytd", "4000.00", True), ("Social Security Tips YTD", "4000.00", True), ("ss_tips_ytd", "0.00", False),
+    ("ss_tips_ytd", "", False), ("tips", "4000.00", False)])
+def test_the_import_says_when_tips_may_be_missing(tmp_path, capsys, header, amount, noted):
+    manifest = make_workspace(tmp_path)
+    write_secure(tmp_path / "documents/manifest.json", json.dumps(manifest))
+    rows = csv_rows()
+    rows[0].append(header)
+    rows[1].append(amount)
+    data = io.StringIO(newline="")
+    csv.writer(data).writerows(rows)
+    write_secure(tmp_path / "documents/stub.csv", data.getvalue())
+    assert _main(["--workspace", str(tmp_path), "--manifest", "documents/manifest.json"]) == 0
+    assert ("Social Security tips" in capsys.readouterr().out) is noted
+    inputs = json.loads((tmp_path / "projection_inputs.json").read_text(encoding="utf-8"))
+    validate_projection_provenance(inputs, 2026, datetime.date(2026, 6, 30), "CA")
+
+
+@pytest.mark.parametrize("first", [0, 1])
+def test_two_sources_of_one_payday_keep_the_note(first):
+    listed, plain = {**record(source="a"), "ss_tips_listed": True}, record(source="b")
+    pair = [listed, plain] if first == 0 else [plain, listed]
+    assert combine([job(records=pair)])["jobs"][0]["selected"]["ss_tips_listed"] is True
+
+
 def test_latest_per_job_is_not_sum_of_cumulative_statements():
     early = record("2026-03-31", .5, "b")
     later = record()
