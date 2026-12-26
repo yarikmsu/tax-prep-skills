@@ -77,6 +77,7 @@ from agents.lib.projection import (  # noqa: E402
     elapsed_fraction,
     full_year_withholding,
     load_prior_baseline,
+    newest_payday,
     paychecks_available_for_year,
     paychecks_remaining,
     parse_as_of,
@@ -855,7 +856,7 @@ def build_report(result: dict, proj_inputs: dict, prior, year: int,
     inputs = replace(
         inputs,
         paychecks_remaining=paychecks_available_for_year(
-            pay_frequency, year, today, inputs.paychecks_remaining, as_of))
+            pay_frequency, year, today, inputs.paychecks_remaining, newest_payday(proj_inputs, year)))
 
     # Validated eagerly, regardless of degraded state — mirrors
     # projection.build_report's own pattern. compute_safe_harbor itself only

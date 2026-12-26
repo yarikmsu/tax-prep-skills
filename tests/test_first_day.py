@@ -20,11 +20,13 @@ YEAR = 2026
 
 @pytest.mark.parametrize("pay, last_payday, today, left", [
     ("biweekly", (12, 17), (12, 25), 1),   # December 31 is still to come
-    ("biweekly", (12, 18), (12, 18), 0),   # the next payday is January 1
+    ("biweekly", (12, 18), (12, 18), 1),   # January 1 is a bank holiday, so that pay comes on December 31
+    ("biweekly", (12, 24), (12, 25), 0),   # January 7
     ("biweekly", (12, 3), (12, 25), 1),    # the paystub is one payday old: 17 has passed, 31 has not
     ("biweekly", (12, 17), (12, 31), 0),   # today's payday is over
     ("weekly", (12, 24), (12, 25), 1),
-    ("weekly", (12, 25), (12, 25), 0),
+    ("weekly", (12, 25), (12, 25), 1),
+    ("weekly", (12, 25), (12, 31), 0),
     ("biweekly", (6, 25), (7, 1), 13),
 ])
 def test_paydays_are_counted_from_the_newest_paystub(pay, last_payday, today, left):
@@ -38,10 +40,15 @@ def test_a_payday_in_another_year_or_twice_a_month_keeps_the_share_of_the_year()
     assert projection.paychecks_available_for_year("biweekly", YEAR, datetime.date(YEAR + 1, 1, 5), 99, datetime.date(YEAR, 12, 17)) == 0
 
 
-def test_both_reports_see_the_payday_of_december_31():
+def test_both_reports_see_the_payday_of_december_31(monkeypatch):
     last, now = datetime.date(YEAR, 12, 17), datetime.date(YEAR, 12, 25)
     inputs = _bonus(0, 24400) | {"tax_year": YEAR, "pay_frequency": "biweekly"}
+    assert withholding.build_report(_ca_result(), inputs, None, YEAR, last, today=now).inputs.paychecks_remaining == 0, "no paystub"
+    inputs["paystub_provenance"] = {"jobs": [{"selected": {"pay_date": day}} for day in ("2026-06-01", "2026-12-17")]}
     assert withholding.build_report(_ca_result(), inputs, None, YEAR, last, today=now).inputs.paychecks_remaining == 1
+    assert projection.newest_payday(inputs, YEAR) == last and projection.newest_payday(inputs, YEAR + 1) is None
+    assert projection.newest_payday({"paystub_provenance": {"jobs": [None, {}, {"selected": {"pay_date": "soon"}}]}}, YEAR) is None
+    monkeypatch.setattr("agents.lib.paystub.validate_projection_provenance", lambda *_: None)  # the import has its own tests
     report = projection.build_report(_declared_standard(inputs), {"tax_year": YEAR, "filing_status": "Single", "dependents": []},
                                      _tax_law_2026(), None, YEAR, last, today=now)
     assert report.proj.paychecks_remaining == 1
@@ -66,8 +73,10 @@ def test_freshness_takes_the_year_the_way_set_does(tmp_path):
     runs = [subprocess.run([sys.executable, "agents/lib/tax_law_fetcher.py", "create", *year, str(tmp_path)], cwd=REPO,
                            capture_output=True, encoding="utf-8") for year in (["2026"], ["--year", "2026"])]
     assert [run.returncode for run in runs] == [0, 0] and runs[0].stdout == runs[1].stdout
+    lost = subprocess.run([sys.executable, "agents/lib/tax_law_fetcher.py", "create", "--year"], cwd=REPO, capture_output=True, encoding="utf-8")
+    assert lost.returncode == 1 and "not a valid year" in lost.stderr, "it must never fall back to last year and replace that file"
 
 
 def test_setup_keeps_the_answers_that_it_reads():
     text = " ".join((REPO / ".agents/skills/tax-setup/SKILL.md").read_text(encoding="utf-8").split())
-    assert "Where `answers.md` exists, never copy over it" in text
+    assert "Where `answers.md` exists for {year}, never copy over it" in text

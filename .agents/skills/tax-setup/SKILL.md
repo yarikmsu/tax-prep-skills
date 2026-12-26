@@ -236,8 +236,10 @@ STOP rule above binds every fetch in it.
     Never retain both computed NY variants or initialize an unsupported state's
     zero-tax declaration merely because that state receives the taxpayer's mail.
 
-- Copy `agents/templates/answers_template.md` → `answers.md`. **Where `answers.md` exists, never copy over it:**
-  it holds answers the user already gave. Add the template's missing sections below them.
+- Copy `agents/templates/answers_template.md` → `answers.md`. **Where `answers.md` exists for {year}, never copy over it:**
+  it holds answers the user already gave. Add the template's missing sections below them. Where it is for another
+  year, or names none and the user cannot say, move it to `summaries/answers_before_{year}.md`
+  first: an old answer would pass as this year's.
   - Replace all `{{PLACEHOLDER}}` values with actual taxpayer data
 
 After creating both files, set restrictive permissions:

@@ -573,3 +573,13 @@ def test_the_report_says_how_much_of_the_minimum_tax_comes_back():
     # Interest of private activity bonds is no matter of timing, so nothing comes back.
     bonds = price(*amt_case(iso_bargain_element=0, private_activity_bond_interest=150000))
     assert not any("would be a credit" in note for note in bonds.amt_details["notes"])
+
+
+@pytest.mark.parametrize("change, said", [
+    ({"filing_status": "mfj"}, 'must be "MFJ"'),
+    ({"full_year_inputs_confirmed": False}, "full_year_inputs_confirmed to true"),
+    ({"federal_agi_at_review": 1}, "--review-frame"),
+])
+def test_a_refused_worksheet_says_what_to_correct(change, said):
+    with pytest.raises(P.ProjectionError, match=said):
+        price(*amt_case(**change))

@@ -163,8 +163,10 @@ def apply_projected_amt(federal: FederalProjection, proj: ProjectedInputs,
         raise ProjectionError("AMT requires covered-year fetched federal.amt law")
     _year(raw.get("tax_year"), year, "amt_projection.tax_year")
     _year(profile.get("tax_year"), year, "taxpayer profile tax_year")
-    if raw.get("filing_status") != fs or raw.get("full_year_inputs_confirmed") is not True:
-        raise ProjectionError("Confirm the AMT worksheet's filing status and full-year inputs")
+    if raw.get("filing_status") != fs:
+        raise ProjectionError(f"amt_projection.filing_status must be \"{fs}\", the household's own filing status in this spelling")
+    if raw.get("full_year_inputs_confirmed") is not True:
+        raise ProjectionError("Review the AMT worksheet for the full year, then set amt_projection.full_year_inputs_confirmed to true")
     unsupported = raw.get("unsupported_items")
     if not isinstance(unsupported, list) or unsupported:
         raise ProjectionError(
@@ -176,7 +178,8 @@ def apply_projected_amt(federal: FederalProjection, proj: ProjectedInputs,
     signed_agi = round(federal.gross_income - federal.adjustments, 2)
     reviewed_agi = _number(raw.get("federal_agi_at_review"), "AMT federal_agi_at_review", signed=True)
     if round(reviewed_agi, 2) != signed_agi:
-        raise ProjectionError("Rework AMT deduction and credit worksheets at the projected federal AGI")
+        raise ProjectionError("amt_projection.federal_agi_at_review is not the federal AGI of this projection. Run the same command with "
+                              "--review-frame to read it, and rework the worksheet's deductions and credits at that income")
     amounts = {key: _number(raw.get(key), f"amt_projection.{key}") for key in _AMT_MONEY}
     salt, haircut = amounts["salt_deducted"], amounts["section_68_reduction"]
     if not federal.itemized and (salt or haircut):
