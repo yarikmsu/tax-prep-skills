@@ -557,3 +557,10 @@ def test_projection_cli_reads_premium_year_cache_without_mutating_inputs(tmp_pat
         assert 'AMT NOT MODELED' in out['federal']['amt_note']
     assert out["irmaa"]["premium_year"]==2028 and out["irmaa"]["annual_household_surcharge"]==2000
     assert {name:(tmp_path/name).read_text() for name in originals}==originals
+
+
+def test_the_sale_of_option_shares_is_named_only_where_they_bring_the_tax():
+    from agents.lib.projection.exposure import ISO_SALE_NOTE
+    assert ISO_SALE_NOTE in price(*amt_case()).amt_details["notes"]
+    bonds = price(*amt_case(iso_bargain_element=0, private_activity_bond_interest=150000))
+    assert bonds.amt > 0 and ISO_SALE_NOTE not in bonds.amt_details["notes"]

@@ -54,6 +54,33 @@ reviewed credit, but can use the independent regular-credit path below.
 AMT and allowed credits flow into federal total tax, balance, the current-year
 safe-harbor prong, vouchers and W-4 guidance. Medicare premiums never do.
 
+## Shares from options exercised this year
+
+Where the forecast shows AMT and the user still holds shares from incentive stock options (ISO)
+exercised **this year**, a sale by December 31 takes the sold shares out of the AMT:
+[Form 6251, line 2i](https://www.irs.gov/instructions/i6251) needs no adjustment for them. In January it
+is too late. Always compare the sale, most of all when the shares fell after the exercise.
+
+1. **What a sale costs.** Such a sale is too early for the lower rates. The gain, the sale price less the
+   option price, is pay in box 1 of the W-2, up to the gain on the day of the exercise; a gain above that
+   is a capital gain. A sale below the option price is a capital loss and no pay
+   ([Pub. 525](https://www.irs.gov/publications/p525)). No income tax has to be withheld from it
+   ([26 U.S.C. 421(b)](https://www.law.cornell.edu/uscode/text/26/421)), so its tax is still to pay.
+2. **Run the projection for each choice:** keep all, sell all, and numbers between. For the sold shares
+   take their part out of `iso_bargain_element`, put their pay into `forecast_overrides.other_income` and
+   a capital gain or loss into `capital_gains_short`, and set `federal_agi_at_review` to the new income.
+3. **Find the smallest sale with no AMT.** Where the shares fell, total federal tax falls until the AMT is gone
+   and rises with every share after that. Give both numbers: that sale, and what keeping all costs. Where the
+   shares did not fall, the sale saves no federal tax this year.
+4. **Say what else counts.** AMT from options is in part a credit for later years (Form 8801), so not all of
+   the difference is saved for good. The price can move until the sale. California has its own
+   minimum tax, and it taxes the pay from the sale. The employer can close trading at the end of a quarter.
+5. **No new shares of the company within 30 days before or after the sale:** no purchase, no exercise and no
+   vest. With one, a loss does not count, and the pay is the full gain of the day of the exercise
+   ([26 U.S.C. 422(c)(2)](https://www.law.cornell.edu/uscode/text/26/422)).
+
+Then save the projection that holds the chosen sale (step 8). The planning tools refuse a start with AMT.
+
 ## California AMT (Schedule P 540)
 
 A California resident's AMT comes from the same worksheet plus two more answers.

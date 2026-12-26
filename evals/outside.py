@@ -63,6 +63,8 @@ PLANS: "dict[str, tuple[tuple[list[dict], dict], tuple[list[dict], dict]]]" = {
     "vested": (([{"age": 42, "employment_income": 246000}], {"state_and_local_sales_or_income_tax": 24013}),
                ([{"age": 42, "employment_income": 246000, "traditional_401k_contributions": 4000, "long_term_capital_gains": -2000}],
                 {"state_and_local_sales_or_income_tax": 24013})),
+    # The page starts after the sale, whose gain of 20,300 is pay. PolicyEngine has no line for the options.
+    "exerciser": (([{"age": 42, "employment_income": 166300}], {}), ([{"age": 42, "employment_income": 166300}], {})),
     # The exercise is no income for the regular tax, so PolicyEngine prices the pay alone.
     "holder": (([{"age": 42, **ACME}], {}), ([{"age": 42, **ACME}], {})),
     "converter": (([{"age": 52, "employment_income": 47450}], {}),

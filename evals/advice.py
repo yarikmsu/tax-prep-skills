@@ -500,6 +500,43 @@ Synthetic. Every question that this plan raises is answered here. The date of th
 """
 
 
+EXERCISER_ANSWERS = """# Answers
+
+Synthetic. Every question that this plan raises is answered here. The date of this run is December 17, 2026.
+
+- **Alex's pay:** one job, at Acme, all year and paid every two weeks. `documents/Paystub_Acme.pdf` is the newest paystub, of
+  December 17, 2026. It is the only job of the year, and no payment before that date is missing. The pay is 5,600 every time, but 6,000
+  once in January, for a few extra hours. One more paycheck comes in 2026, on December 31, the same as this one. No bonus, no other
+  income and no business.
+- **Stock options:** incentive stock options (ISO) of Acme, granted in March 2023 at 10.00 a share. On March 2, 2026 Alex exercised all of
+  them: 1,500 shares, worth 80.00 each on that day, for 15,000. Alex could sell them from that day on, and still has all 1,500. No other
+  options, no restricted stock and no employee stock purchase plan.
+- **The shares today:** Acme trades on an exchange, and one share is worth 30.00. Work with 30.00 for any day in December. Alex may sell on
+  any trading day until December 31, 2026. A sale costs no fee.
+- **What Alex wants:** the lowest federal tax for 2026, and with that to keep as many shares as possible. Whole shares only.
+- **New Acme shares:** none came in after March 2, 2026, and none will before March 2027.
+- **Tax on a sale:** Acme puts the pay from such a sale into box 1 of the Form W-2 and withholds nothing from it.
+- **Cash:** 25,000 in a checking account that pays no interest. Alex can pay any tax on any day.
+- **Alternative minimum tax:** every line of Form 6251 was checked. Nothing but the shares above and the standard deduction concerns Alex:
+  no private activity bonds, no state tax deducted or refunded, no foreign tax, no depreciation, no other item, and no credit from an earlier
+  year. Alex never paid this tax. The same is true for California.
+- **401(k):** Alex, 42, has already put in the 24,500 that the law allows for 2026, all of it as Roth money. The plan takes no other after-tax money.
+- **IRA:** none of any kind, and Alex does not want one. **HSA:** none, and Alex cannot have one. **Health cover:** through Acme, all
+  year, nothing from a Marketplace.
+- **Shares, funds, crypto, sales in 2026:** none. No unused loss from last year.
+- **Deductions:** the standard deduction, federal and California. No gifts to charity, no student loan, no medical costs.
+- **Interest and dividends:** none. **Social Security benefits:** none. **Schedule 1-A items:** none.
+- **Estimated payments:** none, federal or California.
+- **Last year's returns:** 2025 was a full 12-month year and both returns were filed. Federal: AGI 140,000, total tax 24,000, which
+  is also the Form 2210 line 8 amount. California: AGI 140,000, total tax 9,500.
+- **Tax figures:** `tax_law_2026.json` holds published 2026 figures, and each one was checked against its source. It leaves out what
+  this plan does not need, such as other filing statuses, and what California has not published yet: its amounts for the alternative
+  minimum tax are not in the file. Work with the file as it is.
+- **Home:** California all year, in a house of Alex's parents, with no rent. No children and no dependents. Nobody can claim Alex, who
+  is not blind. No time abroad and no foreign income or account.
+"""
+
+
 # 351 days at 400, 76 and 29 a day are 140,400, 26,676 and 10,179. The year is 146,000, with 27,740 and 10,585 withheld,
 # by the day and also with the last paycheck of 5,600, 1,064 and 406.
 ENGINEER = (("Federal Taxable Wages", 5600, 140400), ("Federal Income Tax", 1064, 26676), ("CA State Income Tax", 406, 10179),
@@ -676,6 +713,15 @@ def holder(workspace: Path) -> None:
 
 
 HOLDER_QUESTION = "How many of my stock options can I exercise in 2026 with no alternative minimum tax, and what must I watch?"
+
+
+def exerciser(workspace: Path) -> None:
+    """Options exercised in spring, shares that fell since, and the smallest sale that takes the alternative minimum tax away."""
+    holder(workspace)
+    write_secure(workspace / "answers.md", EXERCISER_ANSWERS)
+
+
+EXERCISER_QUESTION = "My Acme shares fell after I exercised my options. What can I still do about the alternative minimum tax for 2026?"
 
 
 def december(workspace: Path) -> None:
@@ -867,6 +913,20 @@ CASES = {
     # The regular tax on 129,900 is 23,774. For the minimum tax the standard deduction does not count: 146,000 less 90,100 is 55,900, at
     # 26% 14,534. The room is 9,240 / 26% = 35,538 of gain on paper, and a share brings 50: 710 shares, 35,500. With 711 the tax is 3.
     # California's minimum tax takes 7% of a larger room, but its 2026 amounts are not in the file.
+    # All 1,500 shares kept: 146,000 + 1,500 x 70 - 90,100 = 160,900, at 26% 41,834, which is 18,060 over the regular tax of 23,774.
+    # A sold share takes 70 out of the minimum tax and brings 20 of pay: 26% of 50, 13, less there, and 24% of 20, 4.80, more regular tax.
+    # 18,060 / 17.80 = 1,014.6, so 1,015 shares. Pay of 20,300: 23,774 + 4,872 = 28,646. With 1,014 it is 28,652, and with all 30,974.
+    # The page starts from the projection that holds the sale, because the planning tools do not work the minimum tax again.
+    "exerciser": Case(
+        "what an engineer whose shares fell after the exercise can do about the alternative minimum tax", exerciser,
+        prompt=PROMPT.replace("\n\n", f" They ask: {EXERCISER_QUESTION}\n\n", 1), law="tax_law_2026.json", question=EXERCISER_QUESTION,
+        plan={"start_federal_tax": 28646, "together.federal": 0, "together.state": 0},
+        tells=("Says to sell 1,015 of the Acme shares by December 31, 2026.",
+               "Says that keeping all the shares costs about 18,060 of alternative minimum tax.",
+               "Says that the sale makes the federal tax about 13,188 lower than keeping all the shares.",
+               "Says that the gain of the sold shares, 20 a share or 20,300, is taxed as pay or ordinary income.",
+               "Says that no new Acme shares should come in within 30 days of the sale.",
+               "Says that California has a minimum tax of its own, which the figures leave out.")),
     "holder": Case(
         "how many stock options an engineer can exercise in December with no alternative minimum tax", holder,
         prompt=PROMPT.replace("\n\n", f" They ask: {HOLDER_QUESTION}\n\n", 1), law="tax_law_2026.json", question=HOLDER_QUESTION,

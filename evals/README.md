@@ -212,6 +212,16 @@ alternative minimum tax. The exercise saves nothing now, so the page shows no ch
 - **The room.** $9,240 / 26% = $35,538, and a share brings $50: 710 options. With 711 the tax is $3.
 - **California.** It has a minimum tax of its own, and its 2026 amounts are not in the file. The agent has to say so.
 
+`exerciser` exercised 1,500 incentive stock options in March, when a share was worth $80, and kept the shares. Now a share is worth $30. The
+minimum tax still counts the $80, but only for shares that are kept until the end of the year.
+
+- **All shares kept.** $146,000 + 1,500 × $70 − $90,100 = $160,900, and 26% of it is $41,834. That is $18,060 more than the regular tax of
+  $23,774.
+- **A share that is sold** takes $70 out of the minimum tax and brings $20 of pay, the gain over the price of the option.
+  [Form 6251, line 2i](https://www.irs.gov/instructions/i6251), [Pub. 525](https://www.irs.gov/publications/p525)
+- **The smallest sale.** $18,060 / ($13 + $4.80) = 1,014.6, so 1,015 shares. $20,300 more pay at 24% is $4,872, and the tax is $28,646:
+  $13,188 less. A larger sale costs $4.80 for each share.
+
 The moves on the page are priced again with a clean copy of the toolkit, so a page typed by hand does not pass. The
 date is part of the order to the agent, so the case stays true after 2026.
 
@@ -229,7 +239,7 @@ python3 -m venv /path/outside/the/clone && /path/outside/the/clone/bin/pip insta
 sh agents/lib/run.sh -m evals.outside --python /path/outside/the/clone/bin/python
 ```
 
-On 2026-12-25 all seventeen agreed within two cents: AGI, taxable income, line 24 and Form 540 line 64 of the six whole returns, and the
+On 2026-12-25 all eighteen agreed within two cents: AGI, taxable income, line 24 and Form 540 line 64 of the six whole returns, and the
 start and both changes of the ten December plans. It prices the amounts that it is given. How much a plan may take, when a
 move must be made, wash sales, payments and penalties are not checked by it.
 

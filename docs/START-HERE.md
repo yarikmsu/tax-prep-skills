@@ -84,7 +84,9 @@ year's return, and the year's Social Security benefits. With benefits, they stop
 **The alternative minimum tax is left out** unless you give a reviewed Form 6251 worksheet
 for the year. The report then says "AMT NOT MODELED", and it does not stop. If you bought
 shares with incentive stock options and kept them, the real tax can be much higher: ask a
-professional before you act on these figures.
+professional before you act on these figures. **If those shares have fallen since you bought them this
+year, ask before December 31.** Selling some of them this year can lower the tax a lot, and in January it
+is too late.
 
 **When your tax forms arrive**
 
