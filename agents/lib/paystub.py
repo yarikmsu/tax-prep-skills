@@ -29,6 +29,11 @@ LABELS = {"Federal Taxable Wages": "wages", "Federal Income Tax": "federal_withh
           "Social Security Wages": "ss_wages", "Medicare Wages": "medicare_wages",
           "Medicare Tax": "medicare_withheld"}
 CSV_FIELDS = ("pay_date", "period_start", "period_end", "state") + tuple(f"{k}_ytd" for k in FIELDS)
+_TIPS = re.compile(r"(?i)(?<![a-z])(?:social[ _]security|soc[ _]sec|ss|oasdi)[ _]tips?(?![a-z])")
+_TIPS_NOTE = ("A paystub lists Social Security tips on their own. The import reads only its Social Security wages, and cannot tell "
+              "whether they hold the tips. It matters only beside a side business: ask payroll, and where the wages leave the tips out, "
+              "type `ytd.ss_wages` with them into projection_inputs.json, set `paystub_provenance` to null and count the paychecks "
+              "yourself.")
 _MONEY = r"-?\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{2})?"
 
 
@@ -54,13 +59,18 @@ def _money(value, *, current=False):
     return round(number, 2)
 
 
+def _lists_tips(label, amounts):
+    """An amount above zero beside a label for Social Security tips, however the row is laid out."""
+    return bool(_TIPS.search(label) and re.search(r"[1-9]", amounts))
+
+
 def _validate_record(record, year):
     if not isinstance(record, dict):
         raise PaystubError("Paystub record must be an object")
     if isinstance(year, bool) or not isinstance(year, int) or not 2000 <= year <= 2099:
         raise PaystubError("Paystub year must be a covered integer year")
     allowed = {"pay_date", "period_start", "period_end", "state", "ytd", "current",
-               "source_ref", "source_sha256"}
+               "source_ref", "source_sha256", "ss_tips_listed"}
     required = {"pay_date", "period_start", "period_end", "state", "ytd", "current"}
     if set(record) - allowed or not required <= set(record):
         raise PaystubError("Paystub records may contain only documented evidence fields")
@@ -103,6 +113,8 @@ def parse_text(text, year, state):
         raise PaystubError("Unsupported paystub columns; require explicit Current then YTD labels")
     record = {"ytd": {}, "current": {}, "state": state}
     for line in lines:
+        if _lists_tips(line, line):
+            record["ss_tips_listed"] = True
         metadata = re.fullmatch(r"(Pay Date|Period Start|Period End): (\d{4}-\d{2}-\d{2})", line)
         if metadata:
             key = {"Pay Date": "pay_date", "Period Start": "period_start", "Period End": "period_end"}[metadata[1]]
@@ -148,6 +160,8 @@ def parse_csv(rows, year, state):
         record["ytd"] = {k: _money(row[f"{k}_ytd"]) for k in FIELDS}
         record["current"] = {k: _money(row[f"{k}_current"], current=True)
                              for k in FIELDS if f"{k}_current" in row}
+        if any(_lists_tips(label, amount) for label, amount in row.items()):
+            record["ss_tips_listed"] = True
         out.append(_validate_record(record, year))
     if not out:
         raise PaystubError("Payroll CSV has no paystub records")
@@ -362,6 +376,8 @@ def _main(argv=None):
         print(f"Paystub import complete: {len(report['jobs'])} job(s); projection inputs and evidence secured")
         if question:
             print(question)
+        if any(job["selected"].get("ss_tips_listed") for job in report["jobs"]):
+            print(_TIPS_NOTE)
         return 0
     except (ValueError, OSError, RuntimeError, WorkspaceError, KeyError, TypeError) as exc:
         print(f"Paystub import BLOCKED: {redact(exc)}", file=sys.stderr)
