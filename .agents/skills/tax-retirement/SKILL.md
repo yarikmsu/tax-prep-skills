@@ -191,6 +191,11 @@ Print the rendered markdown. Then summarize for the user:
   $0-$10K phase-out window for both Traditional IRA deduction (when
   covered) and Roth IRA contribution; lived-apart uses Single's wider
   windows. The flag is load-bearing — hard-error if missing for MFS.
+- **Income decides the Roth IRA room and the IRA deduction.** A loss or an HSA payment that the user makes after this
+  report changes both. A Roth conversion changes only the deduction: its income does not count for the Roth limit
+  (Pub. 590-A, Worksheet 2-1). The command takes one `--magi` for both, so with a conversion run it twice: read the Roth IRA
+  row from the run without that income, and every other row from the run with it. Where the room is less than the full limit, run it again with those moves in
+  the projection, and tell the user which moves the larger room needs.
 - **State conformity is per account and per year** — fetch the current DOR
   treatment in the matrix above. No state deduction is assumed from a state's
   general federal conformity or its absence from a historical exception list.
@@ -248,6 +253,9 @@ greater of the monthly calculation and December's annual limit. A joint
 spouse's separate catch-up needs independently confirmed spouse eligibility
 fields and its own last-month election/acknowledgement; contribute it to the
 spouse's separate HSA. No shared family base is counted twice.
+
+With `--start` from a projection, `employee_401k` holds what is in the plan until December 31 by the present payroll
+choice, not only until today: the projected pay is already lower by it, and money left out here is offered twice.
 
 `roth_401k_ytd` is included in `employee_401k`, never added to it. Obtain it from
 the sponsoring plan's records. Confirm with payroll that the plan permits

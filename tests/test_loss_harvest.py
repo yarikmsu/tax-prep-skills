@@ -1798,6 +1798,9 @@ def test_render_surfaces_1091d_basis_shift_for_fully_blocked():
     assert "DEFERRED, not lost" in md
     assert "§1091(d)" in md
     assert "§1223" in md
+    assert "31 days or more after the last purchase" in md and "gone for good" not in md
+    h = _holdings_with(lots=h["lots"], txns=[h["recent_transactions"][0] | {"account": "Roth", "account_type": "ira", "owner_is_taxpayer": True}])
+    assert "Do not sell X now: an IRA bought the replacement, so the loss would be gone for good" in lh.render_markdown(_build(holdings=h))
     assert "PERMANENTLY lost" in md  # the IRA exception
 
 

@@ -179,8 +179,9 @@ sh agents/lib/run.sh -m agents.lib.capabilities --coverage
 ```
 
 Show the coverage row to the user. Exit 2 means the selected form year is
-unreviewed. Stop before `/tax-parse`. Exit 1 means setup needs a corrected
-profile or a working engine. An `estimate_only` row permits planning.
+unreviewed: the return cannot be made yet, so stop before `/tax-parse`. For a
+plan before the year ends, go on with step 4 and then `/tax-project`, whatever
+the row says. Exit 1 means setup needs a corrected profile or a working engine.
 
 ### 4. Fetch Current Tax Law
 
@@ -235,7 +236,10 @@ STOP rule above binds every fetch in it.
     Never retain both computed NY variants or initialize an unsupported state's
     zero-tax declaration merely because that state receives the taxpayer's mail.
 
-- Copy `agents/templates/answers_template.md` → `answers.md`
+- Copy `agents/templates/answers_template.md` → `answers.md`. **Where `answers.md` exists for {year}, never copy over it:**
+  it holds answers the user already gave. Add the template's missing sections below them. Where it is for another
+  year, or names none and the user cannot say, move it to `summaries/answers_before_{year}.txt`
+  first (the later skills read every `.md` there): an old answer would pass as this year's.
   - Replace all `{{PLACEHOLDER}}` values with actual taxpayer data
 
 After creating both files, set restrictive permissions:

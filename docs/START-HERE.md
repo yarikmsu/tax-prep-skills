@@ -91,7 +91,7 @@ is too late.
 **When your tax forms arrive**
 
 1. `/tax-setup 2026`, if you have not done it for that year. It makes a private
-   `documents/` folder and tells you where. For a 2026 California return it stops here
+   `documents/` folder and tells you where. A 2026 California return has to wait here
    until the toolkit has the 2026 forms (see above).
 2. If you have last year's return as a PDF, ask the agent to make `documents/prior_return/`
    and put it there. Then `/tax-rollover 2025`: brings in its unused losses and credits. It

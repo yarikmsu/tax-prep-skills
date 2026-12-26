@@ -3463,6 +3463,8 @@ if __name__ == "__main__":
     cmd = sys.argv[1]
     if cmd == "set":
         sys.exit(_set_main(sys.argv[2:]))
+    if sys.argv[2:3] == ["--year"] and len(sys.argv) > 3:  # `set` names the year this way
+        del sys.argv[2]
     if len(sys.argv) > 2:
         try:
             year = int(sys.argv[2])

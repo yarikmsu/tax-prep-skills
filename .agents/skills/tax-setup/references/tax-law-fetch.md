@@ -18,6 +18,7 @@ covered year; part-year deductions, tax and AMT use these annual inputs.
 - State (based on taxpayer's state)
 - Exchange rates (if foreign income)
 - Check for new tax legislation
+- Before the year ends: a plan, not a return
 
 ---
 
@@ -692,3 +693,26 @@ site) is NOT acceptable —
 recorded URL as **INCOMPLETE**, and a populated-but-unpinned fetched block as an
 advisory. This is the chain-of-custody pin: an LLM-fetched bracket must trace to
 a government source before it flows into a filed return.
+
+**Before the year ends: a plan, not a return**
+
+For `/tax-project` and the planners in the covered year, some state figures are not published yet, and
+`freshness` lists them as empty. Do not search long for them, and never fill one from last year. Fetch what the
+plan reads, and go on:
+
+- **Federal:** brackets, standard deduction, capital gain breakpoints, the child credit, and `salt_cap`,
+  `qbi_threshold`, `charitable_non_itemizer` or `savers_credit` where they can concern the user. IRS publishes these
+  the autumn before the year. For any business income also `social_security.wage_base`: without it all of the profit
+  is taxed as if no limit existed, with no error. For a filer who is 65 or blind, `additional_standard_deduction`.
+- **Retirement limits** (IRS Notice for the year) and the HSA limits (IRS Rev. Proc. of the spring before).
+- **California:** FTB publishes the year's brackets, standard deduction and exemption credits in the autumn, first in
+  Tax News (`https://www.ftb.ca.gov/about-ftb/newsroom/tax-news/index.html` and its past issues). The Form 540
+  booklet comes around the new year. The Form 540-ES page of the year can still show last year's amounts:
+  check the year beside each one.
+- **California exemption credit:** without the year's booklet the projection needs **last year's** credits, as Form
+  540-ES directs. Without them its California tax reads high. Where `tax_law_{year-1}.json` does not exist
+  in the workspace or its archive, run `create {year-1}`, then `set state` with the value of
+  `create_state_template("CA", tax_year={year-1})`, and then `set` for
+  `state.personal_exemption.amount`, `state.dependent_exemption.amount` and `state.exemption_phaseout`, each with
+  `--year {year-1}` and last year's Form 540 booklet as the source. `create` replaces a whole file, so never run it on one that
+  exists.

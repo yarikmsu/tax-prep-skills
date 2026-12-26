@@ -1066,9 +1066,30 @@ def paychecks_remaining(pay_frequency: str, fraction: float) -> int:
     return max(0, round(total * (1 - fraction)))
 
 
+def newest_payday(inputs: dict, year: int) -> "datetime.date | None":
+    """The pay date of the newest imported paystub, or None. The as-of date is no pay date: with none stored it is today.
+
+    `pay_frequency` is that of one job, and the import does not record which. So several jobs count only when all were paid on one day."""
+    provenance = inputs.get("paystub_provenance")
+    jobs = provenance.get("jobs") if isinstance(provenance, dict) else None
+    try:
+        [newest] = {datetime.date.fromisoformat(job["selected"]["pay_date"]) for job in jobs or []}
+    except (TypeError, KeyError, ValueError):
+        return None
+    return newest if newest.year == year else None
+
+
+def _paydays_left(step: int, last_payday: datetime.date, today: datetime.date) -> int:
+    """Paydays after today that count for the year, `step` days apart. One of January 1, a bank holiday, is paid on the business day before."""
+    if today >= datetime.date(last_payday.year, 12, 31):
+        return 0
+    new_year = datetime.date(last_payday.year + 1, 1, 1)
+    return (new_year - last_payday).days // step - (max(today, last_payday) - last_payday).days // step
+
+
 def paychecks_available_for_year(pay_frequency: str, year: int,
                                   today: "datetime.date | None",
-                                  as_of_count: int) -> int:
+                                  as_of_count: int, last_payday: "datetime.date | None" = None) -> int:
     """Paychecks on which a covered-year withholding change can still land.
 
     The stored/as-of date remains the provenance used to annualize YTD inputs,
@@ -1077,11 +1098,17 @@ def paychecks_available_for_year(pay_frequency: str, year: int,
     never be presented as a cure for the closed year. When the real date is not
     supplied (pure library callers), retain the as-of-derived count rather than
     silently reading the system clock.
+
+    Weekly and biweekly paydays are counted from `last_payday`, where a paystub was imported. The share of the year that is left
+    missed a payday of December 31 on December 25.
     """
     if today is None or today.year < year:
         return as_of_count
     if today.year > year:
         return 0
+    step = {"weekly": 7, "biweekly": 14}.get(validate_pay_frequency(pay_frequency))
+    if step and last_payday is not None:
+        return _paydays_left(step, last_payday, today)
     return paychecks_remaining(pay_frequency, elapsed_fraction(today))
 
 
@@ -2846,7 +2873,7 @@ def _report_inputs(inputs: dict, profile: dict, tax_law: dict, year: int,
         amt_projection=inputs.get("amt_projection"),
         foreign_tax_credit_projection=inputs.get("foreign_tax_credit_projection"),
         paychecks_remaining=paychecks_available_for_year(
-            pay_frequency, year, today, proj.paychecks_remaining))
+            pay_frequency, year, today, proj.paychecks_remaining, newest_payday(inputs, year)))
     # The same check one level out, because this `fs` reaches the state
     # projection and the safe harbors too and is read BEFORE the federal call
     # below would raise. Both refuse rather than one delegating to the other:

@@ -370,6 +370,9 @@ def _retirement_state_treatment(tax_law, code, year, account):
         raise RetirementError("retirement_conformity must be a per-state object")
     if code not in create_retirement_conformity_template():
         return False, f" State {code or 'unknown'} {label} treatment is unverified: no supported jurisdiction; state savings shown as $0."
+    state = tax_law.get("state")
+    if account == "hsa" and isinstance(state, dict) and state.get("code") == code and state.get("hsa_conformity") is False:
+        return False, f" State {code} does not allow the federal treatment of {label}: state savings shown as $0."
     row = matrix.get(code) if isinstance(matrix, dict) else None
     if row is not None and not isinstance(row, dict):
         raise RetirementError("retirement_conformity state row must be an object")

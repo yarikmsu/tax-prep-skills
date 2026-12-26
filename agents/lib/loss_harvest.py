@@ -2765,7 +2765,12 @@ def render_markdown(r: HarvestReport) -> str:
                  and all(a["complete"] and not a["permanent_loss"] and a["basis_increase"]
                          and l.acquired.isoformat() <= a["replacement_acquired"] <= f"{r.tax_year}-12-31"
                          and (not r.spouse_excluded or a["owner_is_taxpayer"] is not False) for a in l.wash_sale_adjustments)]
+        lost = [l.id for l in blocked if any(a["permanent_loss"] for a in l.wash_sale_adjustments)]
         lines += ["## Fully wash-sale blocked lots", "",
+                  *([f"_**Do not sell {', '.join(lost)} now: an IRA bought the replacement, so the loss would be gone for good.**_", ""]
+                    if lost else []),
+                  "_The loss can count again for a sale 31 days or more after the last purchase of these or substantially identical shares, "
+                  "in any of the accounts, with no such purchase for 30 days after the sale. In which year it counts follows that sale._", "",
                   "_These lots have replacement purchases matching at least the lot's "
                   "share count in the ±30-day §1091 window. Selling one calls for "
                   "repricing the plan with its lot ID included._", "",

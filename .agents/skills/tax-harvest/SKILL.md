@@ -379,8 +379,8 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
      report's caveats name that date for a sale on `as_of` (`window_closes`); a later
      sale moves it later by the same number of days. A buy poisons the loss. §1091's
      ±30-day window is measured from the trade date, the same date Schedule D recognizes.
-   - For wash-blocked lots, note the **unblocking date** (31 days past the blocking buy)
-     and re-run `/tax-harvest` then.
+   - For wash-blocked lots, note the **unblocking date**: 31 days after the last purchase of such shares in any account,
+     or the next trading day. Say in which year the loss then counts. Re-run `/tax-harvest` then.
    - **Blocked by new shares in a taxable account, such as an RSU vest:** ask if the user may
      sell them too this year (an employer can close trading around the end of a quarter), and
      wants to. A sale of all the shares, old and new, after the new ones came in brings the loss this
