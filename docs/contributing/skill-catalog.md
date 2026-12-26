@@ -497,8 +497,9 @@ works the return out from it. `compare` prints only the lines that differ, in fo
 
 **The short check of `/tax-verify`** uses the same papers, with `--software PDF`, and needs no
 `result.json`. This agent does see the return that it checks, because it has to name the wrong
-lines, so it works the return out first. `compare --software PDF` never calls the return right
-when a total was not worked out, or when the software does not print it. The covered years are
+lines, so it works the return out first. `compare --software PDF` calls a return right only when
+each total was compared on its own line and each paper was read whole: a scan, a cut statement or
+another state's return is NOT CHECKED. Bank numbers are masked. The covered years are
 those of `tax_law_{year}.json`, not those of the engine's state forms.
 `python -m evals.software_returns` measures it on right returns and on planted mistakes.
 

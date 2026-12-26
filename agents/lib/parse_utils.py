@@ -2546,6 +2546,20 @@ class SourceText:
         except Exception:
             return [number + 1 for number in short]
 
+    def unprinted_fields(self, name: str) -> bool:
+        """True for a PDF form with an amount in a field that its text does not hold: a reader sees that line empty."""
+        import pdfplumber
+        from pdfminer.pdftypes import resolve1
+        from pdfminer.utils import decode_text
+        printed = _printed_numbers("\n".join(self.pages(name).values()))
+        try:
+            with pdfplumber.open(_validate_file_path(str(self.workspace / name), {".pdf"}, str(self.workspace))) as pdf:
+                fields = [resolve1(annotation["data"].get("V")) for page in pdf.pages for annotation in page.annots]
+        except Exception:
+            return False
+        typed = [decode_text(value) if isinstance(value, bytes) else value for value in fields]
+        return any(_printed_numbers(value) - printed for value in typed if isinstance(value, str) and len(value) <= _AMOUNT_CHARACTERS)
+
     def readable(self, name: str) -> bool:
         """False for a file no parser opens and for a PDF with next to no text: a photo or a scan."""
         if name not in self._amounts:

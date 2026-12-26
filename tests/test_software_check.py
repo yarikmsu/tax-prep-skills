@@ -13,7 +13,13 @@ from evals.households import CASES
 from tests.test_printed_amounts import _scan
 
 RETURN = "return.pdf"
-TOTALS = {"agi": 142500, "total_tax": 13933, "state_tax": 4949}
+TOTALS = {key: {"software": amount, "right": amount} for key, amount in (
+    ("agi", 142500), ("total_tax", 13933), ("federal_payments", 16000), ("state_tax", 4949), ("state_payments", 5800))}
+CLEAN = "found no wrong line"
+
+
+def _total(key, software, right):
+    return TOTALS | {key: {"software": software, "right": right}}
 
 
 @pytest.fixture
@@ -83,6 +89,36 @@ def test_a_software_return_that_is_a_picture_stops_the_check(workspace, capsys):
     assert code == 1 and "no reader can read" in said
 
 
+def _with_field(path, value):
+    from reportlab.pdfgen import canvas
+    page = canvas.Canvas(str(path))
+    for number, line in enumerate(("Form 1040 U.S. Individual Income Tax Return for the year", "11a Adjusted gross income", "24 Total tax")):
+        page.drawString(40, 700 - 40 * number, line)
+    page.acroForm.textfield(name="total", value=value, x=300, y=610)
+    page.save()
+
+
+@pytest.mark.parametrize("value, stops", [("13,933", True), ("24", False), ("Rivera", False), ("", False)])
+def test_amounts_in_form_fields_stop_the_check(workspace, capsys, value, stops):
+    _with_field(workspace / RETURN, value)
+    code, said = _run(workspace, capsys, "papers")
+    assert code == int(stops) and ("choose Print" in said) is stops
+
+
+def test_bank_numbers_do_not_go_to_the_agent():
+    digits = "01234" + "5678"
+    given = "35a Refund 13,933. 13933\n{}\n35b Routing number {} c Type: Checking\n35d Account number {}\n36 2,067."
+    assert review_findings._without_bank_numbers(given.format(" ".join(digits), digits, " ".join(digits))) == (
+        "35a Refund 13,933. 13933\nX\n35b Routing number X c Type: Checking\n35d Account number X\n36 2,067.")
+
+
+def test_the_papers_hold_no_bank_number(workspace, capsys):
+    _document(workspace / RETURN, "Form 1040", [("24 Total tax", "13,933."), ("35d Account number", "98765" + "43210")])
+    assert _run(workspace, capsys, "papers")[0] == 0
+    text = (workspace / "reviews/2025-software-check-papers.md").read_text(encoding="utf-8")
+    assert "35d Account number X" in text and "98765" not in text
+
+
 def test_a_check_against_nothing_is_no_check(workspace, capsys):
     for path in (workspace / "documents").iterdir():
         path.unlink()
@@ -114,36 +150,80 @@ def test_a_right_return_is_called_right_with_its_totals(workspace, capsys):
 
 def test_each_wrong_line_is_shown_with_its_cause(workspace, capsys):
     code, said = _check(workspace, capsys, [_row("1a", 138000, 140000), _row("64", 4949, 5100, "540")], causes=["A W-2 is left out."],
-                        questions=["Was rent paid?"], totals=TOTALS | {"agi": 144500})
+                        questions=["Was rent paid?"], totals=_total("agi", 142500, 144500))
     assert code == 0 and "2 wrong lines" in said and "found no wrong line" not in said
     assert "Form 1040 line 1a: 138,000.00 on the software return, 140,000.00 from the check" in said
     assert "A W-2 is left out." in said and "It asks: Was rent paid?" in said
 
 
 @pytest.mark.parametrize("wrong", [[], [_row("2b", 0, 10)]])
-def test_a_total_that_was_not_worked_out_is_not_checked(workspace, capsys, wrong):
-    said = _check(workspace, capsys, wrong, TOTALS | {"state_tax": None})[1]
-    assert "NOT CHECKED, because it could not work this out: total state tax" in said
-    assert "found no wrong line" not in said
+@pytest.mark.parametrize("software, right, why", [
+    (4949, None, "could not work it out"), (None, 4949, "did not find it on the software return"), (15000, 15000, "does not print that")])
+def test_a_total_that_was_not_compared_is_not_checked(workspace, capsys, wrong, software, right, why):
+    said = _check(workspace, capsys, wrong, _total("state_tax", software, right))[1]
+    assert "NOT CHECKED: California total tax" in said and why in said and CLEAN not in said
 
 
-def test_a_total_that_the_software_does_not_print_is_no_agreement(workspace, capsys):
-    said = _check(workspace, capsys, totals=TOTALS | {"total_tax": 15000})[1]
-    assert "NOT CHECKED" in said and "15,000.00" in said and "found no wrong line" not in said
+@pytest.mark.parametrize("software, right", [(4949, 0), (0, 4949), (4949, 4955)])
+def test_a_total_that_differs_with_no_line_named_is_no_agreement(workspace, capsys, software, right):
+    said = _check(workspace, capsys, totals=_total("state_tax", software, right))[1]
+    assert "NOT CHECKED" in said and "it names no wrong line" in said and CLEAN not in said
 
 
-@pytest.mark.parametrize("total, agrees", [(13938, True), (13939, False)])
-def test_rounding_is_no_difference(workspace, capsys, total, agrees):
-    assert ("found no wrong line" in _check(workspace, capsys, totals=TOTALS | {"total_tax": total})[1]) is agrees
+def test_a_right_total_printed_on_another_line_is_no_agreement(workspace, capsys):
+    """13,933 stands on line 16 too, so a wrong line 24 must be compared on its own line."""
+    _document(workspace / RETURN, "Form 1040", [("11a Adjusted gross income", "142,500."), ("16 Tax", "13,933."), ("24 Total tax", "15,000."),
+                                                ("33 Total payments", "16,000."), ("64 Total tax", "4,949."), ("78 Total payments", "5,800.")])
+    assert CLEAN not in _check(workspace, capsys, totals=_total("total_tax", 15000, 13933))[1]
 
 
-def test_a_return_with_no_state_part_can_be_right(workspace, capsys):
-    assert "found no wrong line" in _check(workspace, capsys, totals=TOTALS | {"state_tax": 0})[1]
+@pytest.mark.parametrize("right, agrees", [(13938, True), (13939, False)])
+def test_rounding_is_no_difference(workspace, capsys, right, agrees):
+    assert (CLEAN in _check(workspace, capsys, totals=_total("total_tax", 13933, right))[1]) is agrees
 
 
-@pytest.mark.parametrize("more", [{"totals": None}, {"totals": {"agi": 1, "total_tax": 2}}, {"totals": TOTALS | {"agi": "142,500"}},
+def test_a_return_with_no_state_tax_can_be_right(workspace, capsys):
+    assert CLEAN in _check(workspace, capsys, totals=_total("state_tax", 0, 0))[1]
+
+
+@pytest.mark.parametrize("state, covered", [("NY", False), (None, False), ("TX", True)])
+def test_another_state_is_not_called_right(workspace, capsys, state, covered):
+    profile, law = workspace / "taxpayer_profile.json", workspace / "tax_law_2025.json"
+    data = json.loads(profile.read_text())
+    profile.write_text(json.dumps(data | {"address": data["address"] | {"state": state}}))
+    if covered:
+        law.write_text(json.dumps(json.loads(law.read_text()) | {"state": {"type": "none"}}))
+    code, said = _check(workspace, capsys, totals={key: TOTALS[key] for key in ("agi", "total_tax", "federal_payments")})
+    assert code == 0 and (CLEAN in said) is covered and ("NOT CHECKED" in said) is not covered
+
+
+def test_a_mistake_with_no_line_is_shown(workspace, capsys):
+    said = _check(workspace, capsys, causes=["Form 8938 is missing."])[1]
+    assert "Form 8938 is missing." in said and CLEAN not in said
+
+
+def test_a_scan_is_not_checked_until_a_person_has_read_it(workspace, capsys):
+    _scan(workspace / "documents/late.pdf")
+    _run(workspace, capsys, "papers")
+    assert "Say in the questions that you could not read it." in (workspace / "reviews/2025-software-check-papers.md").read_text()
+    said = _check(workspace, capsys)[1]
+    assert "NOT CHECKED: late.pdf: a photo or a scan" in said and CLEAN not in said
+    with (workspace / "answers.md").open("a") as answers:
+        answers.write("\n- late.pdf, Form 1099-INT, box 1: 900.00\n")
+    assert CLEAN in _check(workspace, capsys)[1]
+
+
+@pytest.mark.parametrize("limit", ["_SOFTWARE_CHARACTERS", "_DOCUMENT_CHARACTERS"])
+def test_a_paper_that_was_cut_is_not_checked(workspace, capsys, monkeypatch, limit):
+    monkeypatch.setattr(review_findings, limit, 200)
+    said = _check(workspace, capsys)[1]
+    assert "NOT CHECKED" in said and "too long to give whole" in said and CLEAN not in said
+
+
+@pytest.mark.parametrize("more", [{"totals": None}, {"totals": {"agi": TOTALS["agi"]}}, {"totals": TOTALS | {"agi": 142500}},
+                                  {"totals": TOTALS | {"agi": {"right": 142500}}}, {"totals": _total("agi", "142,500", 142500)},
                                   {"wrong_lines": None}, {"wrong_lines": ["2b"]}, {"wrong_lines": [_row("2b", None, 1)]},
-                                  {"totals": TOTALS | {"agi": float("nan")}}])
+                                  {"totals": _total("agi", 142500, float("nan"))}])
 def test_half_a_reply_is_no_check(workspace, capsys, more):
     code, said = _check(workspace, capsys, **more)
     assert code == 1 and "no block with usable lines" in said
@@ -243,7 +323,7 @@ def test_the_eval_scores_a_found_and_a_missed_mistake():
     assert software_returns.problems("investor", True, found) == []
     assert software_returns.problems("investor", False, found)
     assert "did not find" in software_returns.problems("investor", True, {"totals": TOTALS, "wrong_lines": []})[0]
-    assert software_returns.problems("investor", False, {"totals": TOTALS | {"agi": None}, "wrong_lines": []})
+    assert software_returns.problems("investor", False, {"totals": _total("agi", 142500, None), "wrong_lines": []})
 
 
 def test_every_finished_household_has_a_software_return():

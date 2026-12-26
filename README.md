@@ -181,7 +181,7 @@ tax-fbar     →  Prepare FBAR filing document (if applicable)
 | `tax-parse` | Parse all source documents (W-2, 1099s, bank statements) into structured `summaries/*.md` files | `tax-setup`, source docs in workspace |
 | `tax-compute` | Compute federal 1040 + state return line values, write to `result.json` | `tax-setup`, `tax-parse` |
 | `tax-generate` | Generate a formatted PDF summary of the return | `tax-compute` |
-| `tax-verify <software.pdf>` | Check the return that tax software made (FreeTaxUSA, TurboTax, etc.) against the documents, and name each wrong line | `tax-setup`, source docs, software PDF |
+| `tax-verify <software.pdf>` | Check the return that tax software made (FreeTaxUSA, TurboTax, etc.) against the documents, and name each wrong line (federal and California) | `tax-setup`, source docs, software PDF |
 | `tax-review` | Dual-perspective review: Enrolled Agent (missed deductions, optimization) + IRS officer (audit risk, red flags) | `tax-compute` (recommended: `tax-verify` first) |
 | `tax-fbar` | Prepare FBAR (FinCEN 114) filing document for foreign bank accounts | `tax-compute`, foreign account data |
 

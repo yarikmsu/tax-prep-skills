@@ -26,6 +26,7 @@ from evals.ca_filing_2025 import YEAR
 from evals.households import CASES, _pages
 
 NAME = "software_return.pdf"
+TOTALS = dict(review_findings._TOTALS + review_findings._CALIFORNIA_TOTALS)
 _RATES = (.10, .12, .22, .24, .32, .35, .37)
 _SINGLE = (11925, 48475, 103350, 197300, 250525, 626350)
 _JOINT = (23850, 96950, 206700, 394600, 501050, 751600)
@@ -122,7 +123,7 @@ _TITLES_1040 = {
     "3b": "Ordinary dividends", "4a": "IRA distributions", "4b": "Taxable amount", "5a": "Pensions and annuities", "5b": "Taxable amount",
     "6a": "Social security benefits", "6b": "Taxable amount", "7a": "Capital gain or (loss)", "8": "Additional income from Schedule 1, line 10",
     "9": "Total income", "10": "Adjustments to income from Schedule 1, line 26", "11a": "Adjusted gross income",
-    "12e": "Standard deduction or itemized deductions (from Schedule A)", "13a": "Qualified business income deduction",
+    "12e": "Standard or itemized deductions", "13a": "Qualified business income deduction",
     "13b": "Additional deductions from Schedule 1-A", "14": "Add lines 12e, 13a, and 13b", "15": "Taxable income", "16": "Tax",
     "17": "Amount from Schedule 2, line 3", "18": "Add lines 16 and 17", "19": "Child tax credit or credit for other dependents",
     "20": "Amount from Schedule 3, line 8", "21": "Add lines 19 and 20", "22": "Subtract line 21 from line 18", "23": "Other taxes from Schedule 2, line 21",
@@ -134,7 +135,7 @@ _TITLES_540 = {
     "13": "Federal adjusted gross income", "14": "California adjustments - subtractions", "15": "Subtract line 14 from line 13",
     "16": "California adjustments - additions", "17": "California adjusted gross income", "18": "California itemized or standard deduction",
     "19": "Taxable income", "31": "Tax", "32": "Exemption credits", "33": "Subtract line 32 from line 31", "35": "Add line 33 and line 34",
-    "40": "Nonrefundable Child and Dependent Care Expenses Credit", "46": "Nonrefundable Renter's Credit", "47": "Total credits",
+    "40": "Child and dependent care credit", "46": "Nonrefundable Renter's Credit", "47": "Total credits",
     "48": "Subtract line 47 from line 35", "61": "Alternative Minimum Tax", "62": "Behavioral Health Services Tax", "64": "Total tax",
     "71": "California income tax withheld", "78": "Total payments", "97": "Overpaid tax", "111": "Amount you owe", "115": "Refund"}
 
@@ -164,9 +165,9 @@ def papers(name: str, mistake: bool) -> tuple[str, str]:
 def problems(name: str, mistake: bool, reply: dict) -> list[str]:
     """What is wrong with the check itself. None is a pass."""
     said = [f"it calls line {row['line']} wrong: {row['software']} and not {row['right']}" for row in reply["wrong_lines"]]
-    found = [f"it did not work out {key}" for key, total in reply["totals"].items() if total is None]
+    found = [f"it did not compare {key}" for key, total in reply["totals"].items() if None in total.values()]
     if not mistake:
-        return found + said
+        return [*found, *said, *review_findings._words(reply.get("causes"))]
     line, right = RETURNS[name].line
     named = any(str(row["line"]).lower().removeprefix("line ") == line and abs(row["right"] - right) <= review_findings._ROUNDING
                 for row in reply["wrong_lines"])
@@ -189,7 +190,7 @@ def main(argv: list[str]) -> int:
             try:
                 reply, cost = job.result()
                 spent += cost
-                checked = review_findings._check_reply(reply, given[name, mistake][1])
+                checked = review_findings._check_reply(reply, given[name, mistake][1], TOTALS)
                 wrong, asked = problems(name, mistake, checked), review_findings._words(checked.get("questions"))
             except (ask.AskError, review_findings.ReviewFindingError) as e:
                 wrong, asked = [f"ERROR {e}"], []

@@ -10,7 +10,9 @@ Check the return that tax software made, before the person files it.
 
 - **The short check** (step 1) is the normal way. A fresh agent works the return out from the
   documents and names each line of the software return that is wrong. It needs no computed
-  return, so it also works for a form year that `/tax-compute` cannot make yet.
+  return, so it also works for a form year that `/tax-compute` cannot make yet. It covers
+  Form 1040 and the California Form 540. For another state it says that the state return was
+  not checked: use step 2 for New York, or a professional.
 - **The line-by-line comparison** (step 2) is only for a person who has a finished
   `result.json`, or who wants a full computed return beside the software's.
 
@@ -125,6 +127,8 @@ sh agents/lib/run.sh -m agents.lib.review_findings compare --software 'return.pd
   instructions for the year. Tell the person what is wrong, which paper shows it, and where to
   correct it in the software. If the check is wrong, say why in one sentence. If you cannot
   tell, say so: the person must settle it before they file.
+- **It found, in its words.** A mistake can have no line, such as a form that is missing. Treat
+  it like a wrong line.
 - **NOT CHECKED.** That part of the return was not checked. Say it first, and say what is
   missing. Never call such a return right.
 - **It asks.** A tax figure that `tax_law_{year}.json` lacks is yours to answer: look it up on the

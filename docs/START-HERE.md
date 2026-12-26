@@ -102,6 +102,7 @@ is too late.
    in the folder that holds `documents/`, next to it and **not inside** it.
 5. `/tax-verify <name of that PDF>`: a fresh agent works your return out from the documents and
    names each line of the software's return that is wrong, and why. It takes about a minute.
+   It checks the federal and the California return, and says what it did not check.
 
 **If you want more,** the toolkit can also work out the whole return itself: `/tax-parse`,
 `/tax-compute`, then `/tax-review`, which looks for missed deductions too. For a California

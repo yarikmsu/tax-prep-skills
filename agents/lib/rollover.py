@@ -1339,6 +1339,20 @@ def _diff_foreign_holdings(prior: PriorReturn, current: CurrentState) -> list[Ch
     )]
 
 
+def _never_computed(prior: PriorReturn) -> list[Change]:
+    """A question when the archived return is the empty template: it was checked and filed with other software."""
+    form = prior.result.get("form_1040")
+    if not isinstance(form, dict) or "line_11_agi" not in form or any(
+            isinstance(value, (int, float)) and not isinstance(value, bool) and value for value in form.values()):
+        return []
+    return [Change(
+        category="carryforwards", json_path="carryforwards", target_file="taxpayer_profile.json", prior_value=None, current_value=None,
+        action_suggested="ask",
+        reason=(f"The archived {prior.year} return was never computed here, so no unused loss or credit can come from it. Take each one from "
+                "the return that was filed: capital losses, state capital losses, charitable gifts, IRA basis on Form 8606, "
+                "minimum tax credits, and a refund applied to the next year."))]
+
+
 def compute_diff(
     prior: PriorReturn,
     current: CurrentState,
@@ -1359,7 +1373,7 @@ def compute_diff(
         # PDF is not an instruction to replace this year's reviewed identity.
         return out
     if "carryforwards" in categories:
-        out["carryforwards"] = _diff_carryforwards(prior, current)
+        out["carryforwards"] = _never_computed(prior) + _diff_carryforwards(prior, current)
     if "identity" in categories:
         out["identity"] = _diff_identity(prior, current)
     if "dependents" in categories:
