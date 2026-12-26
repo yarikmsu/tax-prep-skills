@@ -1086,8 +1086,8 @@ def _check_the_amt_income(result: dict, expected: float) -> None:
         raise Blocked("form_6251 has its tax and no `amti`. Copy `amti`, `exemption_allowed` and `tmt` too, or work Step 6.5 again.")
     if abs(income - expected) >= 5:  # each whole-dollar line may drop cents
         raise Blocked(f"form_6251 `amti` is {income:,.2f}, {abs(income - expected):,.2f} {'less' if income < expected else 'more'} than this return's "
-                      f"{expected:,.2f}. If the return changed after the form, work Step 6.5 again. If the difference is private-activity bond interest or "
-                      "another adjustment, write it in `form_6251.private_activity_bond_interest` or `form_6251.other_adjustments`.")
+                      f"{expected:,.2f}. If the return changed after the form, work Step 6.5 again. If the difference is private-activity bond interest, "
+                      "a gain that is smaller for this tax or another adjustment, write it in `form_6251.private_activity_bond_interest`, `form_6251.long_term_gain_adjustment` or `form_6251.other_adjustments`.")
 
 
 def _amt_additions(result: dict, itemized: bool) -> dict:
@@ -1103,6 +1103,7 @@ def _amt_additions(result: dict, itemized: bool) -> dict:
     return {"salt_deducted": taxes,
             "iso_bargain_element": _path_num(result, "form_6251.iso_bargain_element", "form_6251.iso_bargain_element"),
             "private_activity_bond_interest": _path_num(result, "form_6251.private_activity_bond_interest", "form_6251.private_activity_bond_interest"),
+            "long_term_gain_adjustment": _path_num(result, "form_6251.long_term_gain_adjustment", "form_6251.long_term_gain_adjustment"),
             "other_adjustments": _path_num(result, "form_6251.other_adjustments", "form_6251.other_adjustments")
             - cut - _path_num(result, "form_1040.taxable_state_refund", "form_1040.taxable_state_refund"),
             "senior_deduction": _section_151_add_back(result)}

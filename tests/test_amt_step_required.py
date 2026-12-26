@@ -73,6 +73,17 @@ def test_a_difference_that_the_form_explains_passes():
         _check({**EMPTY, "private_activity_bond_interest": 2000})
 
 
+def test_an_earlier_options_gain_is_lower_for_this_tax_too():
+    """Shares of an earlier option sold: line 2k takes 50,000 off the income and off the 100,000 of gain, so 50,000 is left at 15%.
+    Income 248,496 - 88,100 = 160,396; 26% x (160,396 - 58,788) + 15% x 58,788 = 35,236.28; less 30,400.90 = 4,835.38."""
+    form = {**EMPTY, "iso_bargain_element": 55000, "long_term_gain_adjustment": -50000}
+    with pytest.raises(RB.Blocked, match="about 4,835 of it"):
+        _check(form, nets=(0, 100000), lines={**LINES, "line_16_tax": 30400.90})
+    _check({"amti": 193496, "tmt": 20000, "amt": 0, "long_term_gain_adjustment": -50000}, nets=(0, 100000))
+    # 50,000 of depreciation is no gain: the 100,000 stays at 15%, 29,736.28 in all, and no tax is due.
+    _check({**EMPTY, "iso_bargain_element": 55000, "other_adjustments": -50000}, nets=(0, 100000), lines={**LINES, "line_16_tax": 30400.90})
+
+
 def test_without_the_years_figures_a_worked_form_is_trusted():
     law = copy.deepcopy(LAW)
     law["federal"]["amt"]["exemption"] = None

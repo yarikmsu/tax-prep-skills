@@ -253,15 +253,20 @@ the income, the deductions or the options. Copy `amti`, `exemption_allowed`,
   fails the gate instead of silently shrinking the AMT.
 - **ISO shares from a PRIOR-year exercise sold this year:** include the
   NEGATIVE line 2k basis adjustment (regular gain − AMT gain, since the
-  AMT basis is higher by the old spread) in `other_adjustments` — it
+  AMT basis is higher by the old spread) — it
   lowers this year's TMT, which is exactly what frees the Form 8801
-  credit. Ask whenever `prior_year.amt_credit_carryforward` > 0.
+  credit. A long-term gain goes in `long_term_gain_adjustment`, with `net_ltcg`
+  unreduced: Part III (lines 13-15) uses the gain as refigured for the AMT, or
+  that much pay would leave the 26% rate. A short-term one goes in
+  `other_adjustments`. Ask whenever
+  `prior_year.amt_credit_carryforward` > 0.
 - **Taxable state tax refund** (`form_1040.taxable_state_refund`, Form 6251
   line 2b) and, when itemizing, `schedule_a.obbba_70111_reduction` (it is not
   made for AMT): include both as NEGATIVE amounts in `other_adjustments`.
 - **Record what no other field holds**, or the final check cannot explain the
-  income: `form_6251.private_activity_bond_interest`, and in
-  `form_6251.other_adjustments` the rest, such as the line 2k amount. Leave the
+  income: `form_6251.private_activity_bond_interest`,
+  `form_6251.long_term_gain_adjustment`, and the rest in
+  `form_6251.other_adjustments`. Leave the
   state refund and the reduction out of that field: the check counts them itself.
 - `senior_deduction`: the OBBBA Schedule 1-A line 37 enhanced senior
   deduction (TY2025+, per eligible spouse — take the amount from the covered
@@ -552,8 +557,8 @@ for any credits claimed on this return.
    [education election comparison](#education-election-comparison).
 
 **Dependent-care credit (Form 2441, `has_dependent_care`):** run
-`compute_form_2441()` from `agents/lib/tax_computations/` (Schedule 3 line 6f
-→ nonrefundable). Pass from `dependent_care_detail`: `qualifying_persons`,
+`compute_form_2441()` from `agents/lib/tax_computations/` (Schedule 3 line 2,
+nonrefundable). Pass from `dependent_care_detail`: `qualifying_persons`,
 `qualified_expenses`, `dependent_care_benefits` (= W-2 box 10 excluded), the
 `taxpayer_student_disabled_months` / `spouse_student_disabled_months`, and
 `lived_apart_exception`; plus `taxpayer_earned_income` / `spouse_earned_income`

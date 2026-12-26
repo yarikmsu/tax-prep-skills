@@ -4056,6 +4056,20 @@ class TestForm6251:
             zero_pct_limit=48350, fifteen_pct_limit=533400, **_AMT_2025)
         assert r["tmt"] == 129960.00
 
+    def test_a_gain_that_is_smaller_for_this_tax(self):
+        """Shares of an earlier ISO: line 2k takes 50,000 off the income and off the 100,000 of gain. Lines 20 and 27 keep the regular
+        gain, so 460,000 of other income leaves 73,400 under the 15% limit, enough for the 50,000.
+        AMTI 560,000 + 15,750 - 50,000 = 525,750; base 437,650; 28% x 387,650 - 4,782 = 103,760; 15% x 50,000 = 7,500."""
+        case = dict(taxable_income=560000, filing_status="Single", regular_tax=100000, standard_deduction_taken=15750, net_ltcg=100000,
+                    zero_pct_limit=48350, fifteen_pct_limit=533400, **_AMT_2025)
+        r = compute_form_6251(long_term_gain_adjustment=-50000, **case)
+        assert (r["amti"], r["tmt"]) == (525750.00, 111260.00)
+        # A deduction of the same size is not a gain: all 100,000 stays at its rate, 26,600 of it over the limit.
+        # 28% x 337,650 - 4,782 = 89,760, and 15% x 73,400 + 20% x 26,600 = 16,330.
+        assert compute_form_6251(other_adjustments=-50000, **case)["tmt"] == 106090.00
+        with pytest.raises(ValueError, match="long_term_gain_adjustment"):
+            compute_form_6251(long_term_gain_adjustment=float("nan"), **case)
+
     def test_unfetched_amt_table_hard_errors(self):
         with pytest.raises(ValueError, match="unfetched"):
             compute_form_6251(

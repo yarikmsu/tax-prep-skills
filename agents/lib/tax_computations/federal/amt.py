@@ -79,6 +79,7 @@ def compute_form_6251(
     amt_ftc: float = 0.0,
     senior_deduction: float = 0.0,
     exemption_phaseout_rate: float | None = None,
+    long_term_gain_adjustment: float = 0.0,
 ) -> dict:
     """Form 6251 AMT (v1: the ISO-exerciser path) + the Form 8801
     deferral-item credit carryforward.
@@ -129,6 +130,11 @@ def compute_form_6251(
             dividends and net LTCG at the SAME 0/15/20 rates using the
             regular breakpoints (required when the capital amount > 0).
 
+        long_term_gain_adjustment: line 2k for a LONG-TERM gain, negative when
+            the AMT basis is higher (shares of an earlier ISO exercise). It
+            changes AMTI and the gain of Part III lines 13-15. Lines 20 and 27
+            keep the regular gain, so pass `net_ltcg` unreduced.
+
     MFS note: the §55(d)(3) MFS exemption-recapture addback (AMTI increased
     when over the phase-out ceiling) is NOT modeled — caveated.
 
@@ -174,7 +180,8 @@ def compute_form_6251(
             or not math.isfinite(float(other_adjustments)):
         raise ValueError(
             f"other_adjustments must be a finite number, got {other_adjustments!r}")
-    other = float(other_adjustments)
+    gain_change = _amount(long_term_gain_adjustment, "long_term_gain_adjustment", allow_negative=True)
+    other = float(other_adjustments) + gain_change
     ftc_amt = _amount(amt_ftc, "amt_ftc")
     senior = _amount(senior_deduction, "senior_deduction")
     qd = _amount(qualified_dividends, "qualified_dividends")
@@ -210,7 +217,7 @@ def compute_form_6251(
         exemption_allowed = max(
             0.0, ex - po_rate * max(0.0, amti - ph_start))
         base = max(0.0, amti - exemption_allowed)
-        cg = min(base, qd + ltcg)
+        cg = min(base, qd + max(0.0, ltcg + gain_change))
         # The X2 guard: the same fall-through by the AMT door.
         if qdcg_worksheet_applies(cg, zero_pct_limit, fifteen_pct_limit):
             z = _amount(zero_pct_limit, "zero_pct_limit")
