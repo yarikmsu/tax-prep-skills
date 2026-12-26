@@ -489,6 +489,8 @@ the year's figures into one file, and no line of `result.json`. A fresh agent wi
 works the return out from it. `compare` prints only the lines that differ, in form order.
 
 - It holds no tax rule of its own and blocks nothing: a difference is a question for a person.
+- The mark around each document is a digest of all the documents, and the reply must repeat it.
+  So no document can close its own marks, and a reply about older documents is not compared.
 - It compares Form 1040 and the resident Form 540. Other states are not compared.
 - The papers and the reply stay in `reviews/`, owner-only. They are archived with the return.
 - `python -m evals.second_reader` measures its false alarms on the invented households.

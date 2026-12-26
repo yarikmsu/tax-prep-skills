@@ -276,10 +276,14 @@ def test_the_skill_uses_the_pair_finalizer_in_both_export_steps():
 
 
 def test_a_return_that_no_second_reader_has_seen_is_named(return_workspace, monkeypatch, capsys):
+    from agents.lib import review_findings
     _stand_in_gates(monkeypatch)
+    (return_workspace / "reviews").mkdir(exist_ok=True)
+    reply = return_workspace / "reviews/2025-second-reader.md"
+    secure_fs.write_secure(reply, "")  # what a failed command leaves
     assert _run(return_workspace) == 0
     assert "second reader" in capsys.readouterr().out
-    (return_workspace / "reviews").mkdir(exist_ok=True)
-    secure_fs.write_secure(return_workspace / "reviews/2025-second-reader.md", "a reply")
+    block = {"papers": review_findings.papers_mark(return_workspace), "lines": {"wages": 1}}
+    secure_fs.write_secure(reply, f"```json\n{json.dumps(block)}\n```\n")
     assert _run(return_workspace) == 0
     assert "second reader" not in capsys.readouterr().out

@@ -30,7 +30,8 @@ Update `result.json` with ALL computed values:
   and the last check stops without them. `/tax-generate`
   prints it on page 1 so the taxpayer sees what this return does NOT cover.
 
-Update `answers.md` with computed results section.
+Update `answers.md` with a `## Computed Results` section. Keep the figures of the return in that
+section only: `/tax-review` leaves it out of what a second reader sees.
 
 Both files now hold the taxpayer's computed figures. Restrict them immediately
 — `secure_fs`, not a bare `chmod 600`: on Windows under a POSIX-compatible

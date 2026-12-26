@@ -69,12 +69,13 @@ REPLY="$WS/reviews/$YEAR-second-reader.md"
 
 | Agent | Command | No tools? |
 |---|---|---|
-| Claude Code | `(cd "$(mktemp -d)" && claude -p --tools "" --strict-mcp-config --setting-sources project --no-session-persistence) < "$PAPERS" > "$REPLY"` | **Enforced** |
+| Claude Code | `(cd "$(mktemp -d)" && env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_SESSION claude -p --tools "" --strict-mcp-config --setting-sources project --no-session-persistence) < "$PAPERS" > "$REPLY"` | **Enforced** |
 | Codex | `codex exec --sandbox read-only --skip-git-repo-check --ephemeral -C "$(mktemp -d)" -o "$REPLY" - < "$PAPERS"` | Not enforced: it cannot write or reach the network, but it can read files |
 | Cursor, Kimi Code, Copilot | A new chat, with the papers file and "Follow this file. Use no tools." Save the reply as `$REPLY`. | Not enforced |
 
-The Claude Code command is the one that `evals/second_reader.py` measures. The Codex command
-follows its own help text and was not measured.
+`env -u` keeps the reader out of the session that starts it. `evals/second_reader.py` calls the
+same agent with the same limits. The Codex command follows its own help text and was not measured.
+A command that fails leaves an empty reply, and `compare` and `finalize` say so.
 
 ## Two hazards that cut across every agent
 

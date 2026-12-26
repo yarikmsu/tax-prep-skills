@@ -34,8 +34,8 @@ def compared(lines: dict[str, float]) -> dict[str, float]:
             if f"{section}.{field}" in lines}
 
 
-def papers(name: str) -> str:
-    """What the second reader gets for one household. It names the lines, never a figure of a result."""
+def papers(name: str) -> tuple[str, str]:
+    """What the second reader gets for one household, and its mark. It names the lines, never a figure of a result."""
     with tempfile.TemporaryDirectory(prefix="second-reader-") as folder:
         workspace = Path(folder).resolve()
         FINISHED[name].build(workspace)
@@ -44,15 +44,16 @@ def papers(name: str) -> str:
         with contextlib.redirect_stdout(io.StringIO()):
             if review_findings._main(["--workspace", str(workspace), "papers"]):
                 raise ask.AskError(f"{name}: the papers were not written")
-        return (workspace / f"reviews/{YEAR}-second-reader-papers.md").read_text(encoding="utf-8")
+        text = (workspace / f"reviews/{YEAR}-second-reader-papers.md").read_text(encoding="utf-8")
+        return text, review_findings.papers_mark(workspace)
 
 
-def run(name: str, text: str, model: str | None) -> tuple[str, list[str], float]:
+def run(name: str, text: str, mark: str, model: str | None) -> tuple[str, list[str], float]:
     """One household: the lines on which the second reader is wrong, and what the call cost."""
     with tempfile.TemporaryDirectory(prefix="second-reader-") as empty:
         reply, cost = ask.call(text, Path(empty), "", model)
     try:
-        figures, notes = review_findings._second_reply(reply)
+        figures, notes = review_findings._second_reply(reply, mark)
     except review_findings.ReviewFindingError as e:
         raise ask.AskError(f"{name}: {e}") from None
     wrong = [f"{key}: {figures.get(key)} and not {value:,.2f}" for key, value in compared(FINISHED[name].lines).items()
@@ -68,7 +69,7 @@ def main(argv: list[str]) -> int:
     failed = spent = 0.0
     given = {name: papers(name) for name in args.case or FINISHED}
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        for job in concurrent.futures.as_completed([pool.submit(run, name, text, args.model) for name, text in given.items()]):
+        for job in concurrent.futures.as_completed([pool.submit(run, name, *given[name], args.model) for name in given]):
             try:
                 name, wrong, cost = job.result()
             except ask.AskError as e:

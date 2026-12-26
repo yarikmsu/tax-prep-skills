@@ -2,10 +2,12 @@
 """Keep advisory review findings bound to their return line and evidence, and compare the return with a second reader."""
 
 import argparse
+import csv
+import hashlib
+import io
 import json
 import math
 import re
-import secrets
 import stat
 import sys
 from pathlib import Path
@@ -13,7 +15,7 @@ from typing import Never
 from urllib.parse import urlsplit
 
 from agents.lib import material_evidence, parse_records, parse_utils, receipt
-from agents.lib.secure_fs import is_reparse_point, redact, secure_path, write_secure
+from agents.lib.secure_fs import is_reparse_point, mask_ssn, redact, secure_path, write_secure
 from agents.lib.tax_law_fetcher import _source_host_authoritative
 from agents.lib.workspace import (
     WorkspaceBusy,
@@ -21,6 +23,7 @@ from agents.lib.workspace import (
     add_workspace_argument,
     resolve_under_workspace,
     resolve_workspace,
+    source_inventory,
     workspace_lock,
 )
 
@@ -248,11 +251,14 @@ _CALIFORNIA_LINES = (
     ("ca_total_tax", "California total tax (line 64)", "line_64"),
     ("ca_payments", "California total payments (line 78)", "line_78"),
 )
-_BALANCES = (("refund", "payments", "total_tax"), ("California refund", "ca_payments", "ca_total_tax"))
+_BALANCES = (("Federal", "payments", "total_tax"), ("California", "ca_payments", "ca_total_tax"))
+# Lines that no document prints, so the answers can only have them from the first reader.
+_WORKED_OUT = {"agi", "taxable_income", "tax", "total_tax", "ca_agi", "ca_taxable_income", "ca_total_tax"}
 # Two readers who round at different steps come this close.
 _ROUNDING = 5.0
 _DOCUMENT_CHARACTERS = 60_000
 _NOTE_CHARACTERS = 300
+_CUT = "\n[cut here: the document goes on]"
 _PRIVATE_KEYS = {"ssn_last4", "street", "zip"}
 _REPLY_BLOCK = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
 _ASK = """\
@@ -273,7 +279,7 @@ below: the federal Form 1040{state}. Nobody shows you the first result, because 
 End with one block like this, with plain numbers in dollars:
 
 ```json
-{{"lines": {{{keys}}}, "notes": ["..."]}}
+{{"papers": "{mark}", "lines": {{{keys}}}, "notes": ["..."]}}
 ```
 
 The lines:
@@ -305,80 +311,126 @@ def _reviews_file(workspace: Path, name: str) -> Path:
     return path
 
 
+def papers_mark(workspace: Path) -> str:
+    """What stands around each document and comes back with the reply: a digest of all the documents.
+
+    No document can hold it, because a document that did would change it. A reply with another mark is about other papers.
+    """
+    digests = {receipt._file_digest(workspace / name) for name in source_inventory(workspace).documents}
+    return hashlib.sha256("".join(sorted(digests)).encode()).hexdigest()[:16]
+
+
 def _filled_in(value: object) -> object:
     """A profile or a law file without its empty fields, its notes and what identifies a person."""
     if isinstance(value, dict):
         return {key: _filled_in(item) for key, item in value.items()
                 if not key.startswith("_") and key not in _PRIVATE_KEYS and item not in (None, "", [], {})}
-    return [_filled_in(item) for item in value] if isinstance(value, list) else value
+    if isinstance(value, list):
+        return [_filled_in(item) for item in value]
+    return mask_ssn(value) if isinstance(value, str) else value
 
 
-def _answers(text: str) -> str:
-    """The household's answers, without what an earlier check wrote about the finished return."""
-    sections = re.split(r"(?m)^(?=## )", text)
-    return "".join(section for section in sections if not re.match(r"## .*\b(?:Verification|Review)\b", section))
+def _answers(text: str, lines: list[tuple[str, str, float]]) -> str:
+    """The household's answers, without the address and without what an earlier step wrote about the finished return."""
+    worked_out = {cents for key, _, value in lines if key in _WORKED_OUT and value
+                  for cents in (round(abs(value) * 100), round(abs(value)) * 100)}
+    sections = re.split(r"(?m)^(?=## )", mask_ssn(text))
+    kept = "".join(section for section in sections if not re.match(r"## .*(?:Verif|Review|Result|Comput)", section, re.IGNORECASE))
+    return "".join(line for line in kept.splitlines(keepends=True)
+                   if "**Address:**" not in line and not worked_out & parse_utils._printed_numbers(line))
 
 
-def _document_text(workspace: Path, name: str) -> str:
+def _table(rows: list) -> str:
+    """Rows as CSV, so that an amount with a comma stays one cell."""
+    out = io.StringIO()
+    csv.writer(out, lineterminator="\n").writerows(rows)
+    return out.getvalue()
+
+
+def _document_text(source: parse_utils.SourceText, name: str) -> str:
     """The masked text of one document, "" when no parser reads it."""
-    path, root = str(workspace / name), str(workspace)
+    path, root = str(source.workspace / name), str(source.workspace)
     kind = Path(name).suffix.lower()
     if kind == ".pdf":
-        pages = parse_utils.SourceText(workspace).pages(name)
-        return "\n".join(f"[page {number + 1}]\n{text}" for number, text in pages.items() if text.strip())
+        return "\n".join(f"[page {number + 1}]\n{text}" for number, text in source.pages(name).items() if text.strip())
     try:
-        sheets = {"": parse_utils.extract_csv(path, workspace=root)} if kind == ".csv" else parse_utils.extract_excel(
-            path, workspace=root)
-    except (ValueError, OSError, RuntimeError):
+        if kind == ".csv":
+            return _table(parse_utils.extract_csv(path, workspace=root))
+        return "\n".join(f"[sheet {sheet}]\n{_table(rows)}" for sheet, rows in parse_utils.extract_excel(path, workspace=root).items())
+    except Exception:
+        # Never pass a parser's message on: it can quote the document.
         return ""
-    return "\n".join(",".join("" if cell is None else str(cell) for cell in row) for rows in sheets.values() for row in rows)
 
 
 def _read_by_person(records: list[dict]) -> str:
-    amounts = [f"{name}: {record['key_boxes'][name]:,.2f}" for record in records for name in record.get("read_by_person", [])
-               if name in record.get("key_boxes", {})]
-    return "This document has no readable text. " + (
-        f"A person read these amounts from it: {'; '.join(amounts)}." if amounts else "Say in the notes that you could not read it.")
+    """The amounts that a person read from a photo or a scan, "" when there are none."""
+    read = []
+    for record in records:
+        boxes, costs = record.get("key_boxes") or {}, record.get("business_costs") or {}
+        for name in record.get("read_by_person", []):
+            if name in boxes:
+                read.append(f"{name}: {boxes[name]:,.2f}")
+            elif name in costs or name == "broker_sales":
+                read.append(f"{name}: {json.dumps(costs.get(name) or record.get(name))}")
+            else:
+                read.append("it holds no amount" if name == "skipped" else f"{name}: empty")
+    return f"A person read this from it: {'; '.join(read)}." if read else ""
+
+
+def _document(source: parse_utils.SourceText, names: list[str], records: list[dict]) -> str:
+    """One document for the second reader: its text, its pages without text, and what a person read there."""
+    text, photos = _document_text(source, names[0]), source.pictures(names[0]) if names[0].lower().endswith(".pdf") else []
+    if len(text) > _DOCUMENT_CHARACTERS:
+        text = text[:_DOCUMENT_CHARACTERS] + _CUT
+    read = _read_by_person([row for row in records if row["file"] in names])
+    if text and not photos:
+        return f"{text}\n{read}"
+    problem = "".join(f"Page {page} is a photo or a scan. " for page in photos) or "This document has no readable text. "
+    return f"{text}\n{problem}{read or 'Say in the notes that you could not read it.'}"
 
 
 def _papers(workspace: Path) -> None:
     """Write all that the second reader gets into one file, and none of the first reader's figures."""
     result, year, _ = _snapshot(workspace)
-    lines = _second_lines(result)
-    records = [data for _, data in parse_records.read_records(workspace)]
-    mark, seen, cut = secrets.token_hex(6), set(), []
+    lines, records = _second_lines(result), [data for _, data in parse_records.read_records(workspace)]
+    inventory = source_inventory(workspace)
+    if inventory.refused:
+        raise ReviewFindingError("Refused source entries: " + "; ".join(entry.diagnostic() for entry in inventory.refused))
+    same: dict[str, list[str]] = {}
+    for name in sorted(inventory.documents):
+        same.setdefault(receipt._file_digest(workspace / name), []).append(name)
+    mark, source, cut = papers_mark(workspace), parse_utils.SourceText(workspace), []
     parts = [_ASK.format(
         year=year, mark=mark, keys=", ".join(f'"{key}": 0' for key, _, _ in lines),
         state=" and the California Form 540" if any(key.startswith("ca_") for key, _, _ in lines) else "",
         lines="\n".join(f"- {key}: {name}" for key, name, _ in lines))]
-    for name in sorted(parse_records._documents(workspace)):
-        digest = receipt._file_digest(workspace / name)
-        if digest in seen:
-            continue
-        seen.add(digest)
-        text = _document_text(workspace, name) or _read_by_person([row for row in records if row["file"] == name])
-        if len(text) > _DOCUMENT_CHARACTERS:
-            cut.append(redact(Path(name).name))
-            text = text[:_DOCUMENT_CHARACTERS] + "\n[cut here: the document goes on]"
-        title = f"DOCUMENT {mark}: {redact(Path(name).name)} ==="
-        parts.append(f"=== BEGIN {title}\n{text}\n=== END {title}")
+    for number, names in enumerate(same.values(), 1):
+        text, title = _document(source, names, records), _one_line(Path(names[0]).name)
+        if _CUT in text:
+            cut.append(title)
+        parts.append(f"=== BEGIN DOCUMENT {mark} {number} ===\nFile: {title}\n{text}\n=== END DOCUMENT {mark} {number} ===")
     for name in ("taxpayer_profile.json", f"tax_law_{year}.json"):
         facts = _filled_in(json.loads(resolve_under_workspace(name, workspace).read_text(encoding="utf-8")))
         parts.append(f"=== {name} ===\n{json.dumps(facts, separators=(',', ':'))}")
     answers = resolve_under_workspace("answers.md", workspace)
     if answers.is_file():
-        parts.append(f"=== answers.md ===\n{_answers(answers.read_text(encoding='utf-8'))}")
+        parts.append(f"=== answers.md ===\n{_answers(answers.read_text(encoding='utf-8'), lines)}")
     path = _reviews_file(workspace, f"{year}-second-reader-papers.md")
     path.parent.mkdir(mode=0o700, exist_ok=True)
     secure_path(path.parent)
     write_secure(path, "\n\n".join(parts) + "\n")
-    print(f"wrote reviews/{path.name}. Give it to a fresh agent with no tools and save its reply as "
+    print(f"wrote reviews/{year}-second-reader-papers.md. Give it to a fresh agent with no tools and save its reply as "
           f"reviews/{year}-second-reader.md")
     if cut:
         print(f"Too long to give whole, so its end is left out: {', '.join(cut)}. Lines that rest on it can differ.")
 
 
-def _second_reply(text: str) -> tuple[dict[str, float], list[str]]:
+def _one_line(text: str) -> str:
+    """Words from a document, a file name or a reply, on one line, masked and not too long."""
+    return redact("".join(ch for ch in " ".join(text.split()) if ch.isprintable()))[:_NOTE_CHARACTERS]
+
+
+def _second_reply(text: str, mark: str) -> tuple[dict[str, float], list[str]]:
     """The figures and notes of the reply's last block. Its words come from a reader of untrusted documents."""
     blocks = _REPLY_BLOCK.findall(text)
     try:
@@ -389,14 +441,26 @@ def _second_reply(text: str) -> tuple[dict[str, float], list[str]]:
         reply.get("lines"), dict) else {}
     if not figures or not all(type(value) in (int, float) and math.isfinite(value) for value in figures.values()):
         raise ReviewFindingError("The second reader's reply has no block with usable figures. Ask it again with the same papers")
+    if reply.get("papers") != mark:
+        raise ReviewFindingError("The second reader's reply is about other documents than the ones in the folder now. Write the "
+                                 "papers again and give them to a fresh agent")
     raw_notes = reply.get("notes")
-    raw_notes = raw_notes if isinstance(raw_notes, list) else []
-    notes = ["".join(ch for ch in " ".join(note.split()) if ch.isprintable()) for note in raw_notes if isinstance(note, str)]
-    return figures, [redact(note)[:_NOTE_CHARACTERS] for note in notes[:20] if note]
+    notes = [_one_line(note) for note in raw_notes if isinstance(note, str)] if isinstance(raw_notes, list) else []
+    return figures, [note for note in notes[:20] if note]
 
 
-def _balance(name: str, amount: float) -> str:
-    return f"{name} of {amount:,.2f}" if amount >= 0 else f"{-amount:,.2f} owed"
+def second_reader_missing(workspace: Path, year: int) -> str | None:
+    """What to tell a person whose documents no second reader has seen, None when one has."""
+    try:
+        path = _reviews_file(workspace, f"{year}-second-reader.md")
+        _second_reply(path.read_text(encoding="utf-8"), papers_mark(workspace))
+    except (ReviewFindingError, OSError, ValueError):
+        return "No second reader has worked this return out from the documents in the folder now. /tax-review starts with one."
+    return None
+
+
+def _balance(amount: float) -> str:
+    return f"refund of {amount:,.2f}" if amount >= 0 else f"{-amount:,.2f} owed"
 
 
 def _compare(workspace: Path) -> None:
@@ -404,10 +468,10 @@ def _compare(workspace: Path) -> None:
     result, year, _ = _snapshot(workspace)
     path = _reviews_file(workspace, f"{year}-second-reader.md")
     if not path.is_file():
-        raise ReviewFindingError(f"There is no reviews/{path.name}. Write the papers with the papers command, give them to a "
+        raise ReviewFindingError(f"There is no reviews/{year}-second-reader.md. Write the papers with the papers command, give them to a "
                                  "fresh agent with no tools, and save the reply of this second reader there")
     secure_path(path)
-    figures, notes = _second_reply(path.read_text(encoding="utf-8"))
+    figures, notes = _second_reply(path.read_text(encoding="utf-8"), papers_mark(workspace))
     lines = _second_lines(result)
     ours = {key: value for key, _, value in lines}
     known = [(key, name) for key, name, _ in lines if key in figures]
@@ -420,12 +484,12 @@ def _compare(workspace: Path) -> None:
             print(f"  - {name}: {ours[key]:,.2f} on this return, {figures[key]:,.2f} from the second reader")
         for name, paid, tax in _BALANCES:
             if paid in ours and {paid, tax} <= figures.keys() and {paid, tax} & {key for key, _ in different}:
-                print(f"{_balance(name, ours[paid] - ours[tax])} on this return, "
-                      f"{_balance(name, figures[paid] - figures[tax])} from the second reader")
+                print(f"{name}: {_balance(ours[paid] - ours[tax])} on this return, "
+                      f"{_balance(figures[paid] - figures[tax])} from the second reader")
         print("Either one can be wrong. Find the cause in a document or in the form's instructions before you change anything.")
     else:
         print(f"The second reader agrees on all {len(known)} lines that it worked out.")
-    left_out = [name for key, name, value in lines if key not in figures and value]
+    left_out = [name for key, name, _ in lines if key not in figures]
     if left_out:
         print(f"It did not work out: {'; '.join(left_out)}.")
     for note in notes:
@@ -471,7 +535,7 @@ def _main(argv: list[str]) -> int:
                 print(json.dumps(report, allow_nan=False))
             else:
                 _print_status(report)
-    except ReviewFindingError as exc:
+    except (ReviewFindingError, parse_records.ParseRecordError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     except WorkspaceBusy:

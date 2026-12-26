@@ -14,7 +14,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from agents.lib import capabilities, filing_package, pdf_render, receipt  # noqa: E402
-from agents.lib import return_builder, secure_fs, tie_out  # noqa: E402
+from agents.lib import return_builder, review_findings, secure_fs, tie_out  # noqa: E402
 from agents.lib.rollover import RolloverError  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
     WorkspaceError, add_workspace_argument, hold_workspace, resolve_under_workspace, resolve_workspace,
@@ -137,8 +137,8 @@ def _main(argv: list[str]) -> int:
                   "sh agents/lib/run.sh -m agents.lib.return_builder --check")
         if to_check:
             print(f"The tie-out left {to_check} point(s) to check by hand before filing. Read them in summaries/_tie_out.md")
-        if not (workspace / "reviews" / f"{year}-second-reader.md").is_file():
-            print("No second reader has worked this return out again from the documents. /tax-review starts with one.")
+        if missing := review_findings.second_reader_missing(workspace, year):
+            print(missing)
         return 0
     except FinalizationRefused as exc:
         print("REFUSED: the PDF pair was not published.", file=sys.stderr)
