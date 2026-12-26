@@ -45,6 +45,21 @@ def test_a_refund_that_is_too_old_is_called_lost():
     assert "most likely lost" in _notes("2029-04-18", REFUND)[0]
 
 
+@pytest.mark.parametrize("year, last_day, extended", [
+    (2022, "2026-04-15", False), (2027, "2031-04-15", False), (2025, "2029-10-15", True), (2020, "2024-05-17", False), (2019, "2023-07-17", False)])
+def test_the_last_day_for_a_refund_counts_from_april_15(year, last_day, extended):
+    """Tax withheld counts as paid on April 15 (IRC 6513(b)), also in a year when a weekend moved the return. Notice 2023-21 for 2019 and 2020."""
+    day = datetime.date.fromisoformat(last_day)
+    assert "or the refund is lost" in _notes(last_day, year=year, filed_extension=extended)[0]
+    assert "most likely lost" in _notes((day + datetime.timedelta(1)).isoformat(), year=year, filed_extension=extended)[0]
+
+
+def test_a_person_abroad_can_still_extend_until_june_15():
+    [owed] = _notes("2026-06-15", OWES, state=None, lives_abroad=True)
+    assert "June 15, 2026" in owed and "/tax-extend" in owed and "not possible" not in owed
+    assert "not possible" in _notes("2026-06-16", OWES, state=None, lives_abroad=True)[0]
+
+
 def test_an_extension_moves_the_return_and_not_the_payment():
     assert _notes("2026-06-01", REFUND, filed_extension=True) == []
     [owed] = _notes("2026-06-01", OWES, filed_extension=True)
@@ -69,6 +84,19 @@ def test_a_california_balance_that_nobody_worked_out():
     assert len(_notes("2026-06-01", california=by_hand | {"computed_tax_year": 2025})) == 1
     part_year = {"address": {"state": "CA"}, "tax_year": 2025}, {"california_540": None, "california_540nr": OWES_CALIFORNIA}
     assert "300.00" in late_return_notes(*part_year, datetime.date(2026, 6, 1))[1]
+
+
+def test_the_return_of_another_state_can_be_late_alone():
+    """IRS's extension does not move the New York return, and a mover owes a return to the new state."""
+    assert "state of NY" in _notes("2026-06-01", REFUND, state="NY", filed_extension=True)[0]
+    assert _notes("2026-04-15", REFUND, state="NY", filed_extension=True) == []
+
+
+def test_a_mover_hears_of_the_new_state(monkeypatch):
+    monkeypatch.setattr("agents.lib.capabilities._filing_state", lambda profile: "CA")
+    plan = {"CA": {"other_state_obligations": [{"state": "OR", "return_required": True}, {"state": "TX", "return_required": False}]}}
+    notes = " ".join(_notes("2026-06-01", state="OR", plan=plan))
+    assert "state of OR" in notes and "TX" not in notes
 
 
 def test_the_state_of_the_return_and_not_of_the_address(monkeypatch):
@@ -108,3 +136,4 @@ def test_the_filing_check_prints_it_and_the_package_does_not(tmp_path, capsys):
 
 def test_the_guide_tells_the_person():
     assert "`filing_dates`" in (REPO / ".agents/skills/tax-compute/SKILL.md").read_text(encoding="utf-8")
+    assert "until June 15" in (REPO / ".agents/skills/tax-extend/SKILL.md").read_text(encoding="utf-8")
