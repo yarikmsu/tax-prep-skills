@@ -179,7 +179,9 @@ Work down this ladder and TELL the user which rung was used:
 ### 5. Record + calendar
 
 1. Set `flags.filed_extension = true` in `taxpayer_profile.json` (this is a
-   skill-set flag — the interview never asks it).
+   skill-set flag — the interview never asks it). **Only when the user says that
+   the extension went out by the April due date.** After that day there is no
+   extension: leave the flag `false`, or the filing check calls a late return in time.
 2. Regenerate the calendar so the new deadlines are subscribable:
    ```bash
    sh agents/lib/run.sh -m agents.lib.tax_calendar --profile taxpayer_profile.json \

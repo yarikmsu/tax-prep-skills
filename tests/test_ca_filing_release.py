@@ -43,8 +43,9 @@ def _assert_ready(workspace, forms=("form_1040", "schedule_d", "california_540")
     assert verified["valid"] and not verified["reasons"] and not verified["notes"]
     gates = release.read_json(workspace / receipt.RECEIPT_NAME)["gates"]
     assert {name: entry["outcome"] for name, entry in gates.items()} == dict.fromkeys(receipt.REQUIRED_GATES, "PASS")
+    assert "2025 was due April 15, 2026" in verified.pop("filing_dates")[0], "these returns are made after the date"
     package = json.loads(_package(workspace, "--json"))
-    assert package["validated"] is True and package["receipt"] == verified
+    assert package["validated"] is True and package["receipt"] == verified, "the package does not carry the late date"
     assert [row["key"] for row in package["assembly_order"]] == list(forms)
     # Each recovery ends in a fresh export of BOTH artifacts, not the package alone.
     assert _pdf_lines(workspace)
