@@ -121,7 +121,31 @@ def test_null_sdi_limit_flagged_before_2024(tmp_path):
     _write_cache(tmp_path, 2023, sdi_wage_limit=None)
     result = check_freshness(2023, str(tmp_path))
     assert any("sdi_wage_limit" in f for f in result["null_fields"])
-    assert result["status"] == "INCOMPLETE"
+    assert result["status"] == "INCOMPLETE" and "tax_law_fetcher.py needed 2023" in result["recommendation"]
+
+
+def test_a_new_california_file_has_only_empty_figures(tmp_path):
+    from agents.lib.tax_law_fetcher import create_state_template
+    data = create_empty_tax_law(2026)
+    data["state"] = create_state_template("CA", tax_year=2026)
+    (tmp_path / "tax_law_2026.json").write_text(json.dumps(data))
+    assert "wrong" not in check_freshness(2026, str(tmp_path))["recommendation"], "it would send the agent to figures that are not published"
+
+
+@pytest.mark.parametrize("field, wrong", [
+    ("federal.salt_cap", False), ("exchange_rates (no rates loaded)", False), ("federal.irmaa.tiers.single (empty list)", False),
+    ("federal.amt (expected dict/list, got None)", False), ("state.sdi_wage_limit (key absent — required)", False),
+    ("federal.brackets (expected dict/list, got str: 'x')", True), ("tax_year (cache declares 2024 but was loaded for 2025)", True),
+    ("_sources.federal (non-authoritative source 'https://blog.example')", True),
+    ("_sources.state.FL (key absent — requires a separate source pin)", True),
+    ("state.exemption_phaseout.threshold.single must be a number, got None", False),
+    ("_provenance.federal.salt_cap (applies_to 2024)", True), ("federal.salt_cap: must be 40000", True)])
+def test_an_incomplete_file_names_its_wrong_figures_apart_from_the_empty_ones(field, wrong):
+    """An empty figure can concern nobody here. A wrong one never can wait, and the `needed` list does not show it."""
+    from agents.lib.tax_law_fetcher import _incomplete_advice
+    advice = _incomplete_advice([field], 2025)
+    assert (f"Correct these first, they are wrong: {field.split(' (')[0].split(':')[0]}" in advice) == wrong
+    assert ("leave the others empty" in advice) != wrong and ("last section" in advice) != wrong
 
 
 def test_populated_sdi_limit_never_flagged(tmp_path):

@@ -521,7 +521,7 @@ def _coverage_gap(coverage: 'dict | None', lots: 'list[HoldingLot]',
                 f"after {needed_from.isoformat()}")
     if coverage["through"] < needed_through:
         return (f"transaction history ends {coverage['through'].isoformat()}, "
-                f"before {needed_through.isoformat()}")
+                f"before {needed_through.isoformat()}: download the activity of every account again, through that day")
     covered = {_account_key(a) for a in coverage["accounts"]}
     named: 'dict[str, str]' = {}
     for label in [*(l.account for l in lots), *(t.get("account") for t in txns)]:
@@ -2960,7 +2960,7 @@ def _main(argv: list) -> int:
     parser.add_argument("--name", default="harvest",
                         help="scenario name (single path segment, default: harvest)")
     parser.add_argument("--today", default=None,
-                        help="override today's date YYYY-MM-DD (testing only)")
+                        help="override today's date YYYY-MM-DD (testing only: never use it to make an old history fit)")
     parser.add_argument("--json", action="store_true", help="emit JSON instead of markdown")
     parser.add_argument("--no-save", action="store_true",
                         help="do not write scenarios/<name>.json")

@@ -133,6 +133,13 @@ def test_early_return_exception_removes_only_fourth_installment_penalty():
             'filed_date': '2026-01-30', 'fully_paid_date': '2026-01-30', 'verified': True}))
 
 
+def test_no_early_return_can_be_written_as_false():
+    assert compute_ca_5805(**inputs(early_return=False)) == compute_ca_5805(**inputs())
+    for unclear in (True, {}):  # neither says when the return was filed and paid
+        with pytest.raises(ValueError, match="early return"):
+            compute_ca_5805(**inputs(early_return=unclear))
+
+
 def test_opening_credit_is_available_in_first_period_once():
     out = compute_ca_5805(**inputs(opening_credit=900))
     assert out['total'] == 0

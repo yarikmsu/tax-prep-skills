@@ -97,6 +97,8 @@ def test_an_unfetched_credit_is_left_out_and_said(last_year):
     state = _project(_law(), last_year=last_year)
     assert (state.exemption_credit, state.tax) == (0, 5200)
     assert "reads high" in state.exemption_note and "last year's tax-law file" in state.exemption_note
+    for figure in ("personal_exemption", "dependent_exemption", "exemption_phaseout"):
+        assert f"`state.{figure}`" in state.exemption_note
 
 
 def test_a_surviving_spouse_is_not_asked_about_the_late_spouse():

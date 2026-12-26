@@ -1622,6 +1622,9 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
         hsa_note = _join_note(hsa_note, hsa_state_note)
         if hsa_extra_note:
             hsa_note = _join_note(hsa_note, hsa_extra_note)
+        if hsa_limit > hsa_ytd:
+            hsa_note = _join_note(hsa_note, "HSA money that an employer's payroll takes out before tax also saves Medicare tax, and Social Security tax "
+                                  "while your wages are under the year's Social Security wage base. A deposit that you make yourself saves neither. That saving is not in the figures here (IRC 125 and 3121(a)(5)(G)).")
         accounts.append(AccountStatus(
             name="HSA",
             ytd_contributed=hsa_ytd,

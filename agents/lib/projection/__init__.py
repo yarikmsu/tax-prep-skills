@@ -4458,8 +4458,8 @@ def _projected_ca_tax(taxable: float, federal_agi: float, filing_status: "str | 
     if lines["exemption_left_out"]:
         note = ("California's exemption credits are left out, so its tax here reads high. To count them, "
                 + (f"complete the profile: {unanswered}." if unanswered else
-                   "fetch last year's Form 540 exemption credits into last year's tax-law file: Form 540-ES "
-                   "uses them for an estimate."))
+                   "fetch last year's Form 540 exemption credits into last year's tax-law file (`state.personal_exemption`, "
+                   "`state.dependent_exemption` and all of `state.exemption_phaseout`): Form 540-ES uses them for an estimate."))
     elif lines["exemption_source"] == "form_540_es":
         note = ("California's exemption credit here is last year's, as Form 540-ES directs for an estimate. "
                 "The return uses this year's own, which can differ a little.")

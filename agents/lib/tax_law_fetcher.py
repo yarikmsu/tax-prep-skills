@@ -1464,6 +1464,25 @@ def _figure_digests(data: dict, path: str) -> dict[str, list[int]]:
             for leaf in _figure_leaves(_get_path(data, path), path)}
 
 
+# What `check_freshness` writes beside a figure that nobody fetched. Any other reason means that a figure is there, and wrong.
+_EMPTY_REASON = re.compile(r"\((?:empty list|key absent|no rates loaded|missing schedule|no state tax data configured)|, got None\b")
+
+
+def _incomplete_advice(null_fields: "list[str]", year: int) -> str:
+    """What to do about each kind of field. An unknown reason counts as wrong, so a new one is never skipped."""
+    wrong = [re.split(r" \(|: ", field)[0] for field in null_fields
+             if field.startswith("_") or " " in field and not _EMPTY_REASON.search(field)]
+    advice = [f"Tax law data has {len(null_fields)} field(s) to look at."]
+    if wrong:
+        advice.append(f"Correct these first, they are wrong: {'; '.join(wrong)}. `null_fields` gives the reasons.")
+    if len(wrong) < len(null_fields):
+        advice.append(
+            f"The rest are empty: `sh agents/lib/run.sh agents/lib/tax_law_fetcher.py needed {year}` lists those that this person's return reads, and you "
+            "re-fetch them from the web. It does not name every figure of a plan, a retirement account, Medicare or a foreign currency: fetch those "
+            "that concern this person, and leave the others empty. For a plan before the year ends, read the last section of tax-setup's tax-law-fetch.md.")
+    return " ".join(advice)
+
+
 def check_freshness(year: int, workspace: str = ".") -> dict:
     """Check whether cached tax law data is fresh enough for computation.
 
@@ -2120,10 +2139,7 @@ def check_freshness(year: int, workspace: str = ".") -> dict:
     # Determine status
     if null_fields:
         status = "INCOMPLETE"
-        recommendation = (
-            f"Tax law data has {len(null_fields)} unfilled field(s). "
-            "Re-fetch missing values from the web."
-        )
+        recommendation = _incomplete_advice(null_fields, year)
     elif age_days is None:
         status = "STALE"
         recommendation = (
