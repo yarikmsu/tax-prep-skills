@@ -3744,7 +3744,8 @@ def _cached_figure(law: dict, block: str, *keys: str) -> float:
     return float(value)
 
 
-def _typed_child_credit(lines: dict, profile: dict, law: dict, status: str, year: int, has_business: bool) -> "tuple[list[str], list[str]]":
+def _typed_child_credit(lines: dict, profile: dict, law: dict, status: str, year: int,
+                        business_income: "float | None") -> "tuple[list[str], list[str]]":
     """The credit is at least that of the children who surely count, and at most that of everyone who can."""
     from agents.lib.projection import _binary_status_key
     people = [person for person in profile.get("dependents") or [] if isinstance(person, dict) and not person.get("_template_placeholder")]
@@ -3752,8 +3753,9 @@ def _typed_child_credit(lines: dict, profile: dict, law: dict, status: str, year
     others = sum(person.get("ctc_eligible") is False for person in people)
     possible = len(people) - others
     claimed, refund = lines.get("line_19_ctc") or 0, lines.get("line_28_refundable_actc") or 0
+    notes = [f"The profile does not say if {possible - sure} dependent(s) count for the child credit. Answer `dependents[].ctc_eligible`."] if possible > sure else []
     if not sure and not claimed and not refund:
-        return [], []
+        return [], notes
     amount = _cached_figure(law, "child_tax_credit", "amount_per_child") if possible else 0.0
     start = _cached_figure(law, "child_tax_credit", "phase_out_start", _binary_status_key(status)) if people else 0.0
     each = _cached_figure(law, "child_tax_credit", "refundable_limit") if possible else 0.0
@@ -3771,23 +3773,28 @@ def _typed_child_credit(lines: dict, profile: dict, law: dict, status: str, year
     if claimed > tax + _ROUNDING:
         return [f"Line 19 holds {_to_the_cent(claimed)}, more than the tax on line 18, {_to_the_cent(tax)}. The rest can be a refund on line 28: record "
                 f"`nonrefundable_used` on line 19 and `refundable_actc` on line 28. {fix}"], []
+    other_credits = lines.get("line_20_schedule3_line8") or 0
+    if claimed and claimed + other_credits > tax + _ROUNDING:
+        notes.append(f"Lines 19 and 20 hold more credits than the tax on line 18, {_to_the_cent(tax)}. Most credits of line 20 come first: work out the Credit "
+                     "Limit Worksheet of Schedule 8812 again, because what line 19 cannot use can be a refund on line 28.")
     flags = profile.get("flags") or {}
     if flags.get("claims_foreign_earned_income_exclusion") and refund:
         return ["Line 28 must be 0: a person who files Form 2555 cannot have the refund of the child credit (IRC 24(d)(3))."], []
     if flags.get("claims_foreign_earned_income_exclusion") or flags.get("lives_abroad"):
-        return [], []  # income left out under Form 2555 lowers the credit and ends its refund
-    due = min(least, max(0, tax - (lines.get("line_20_schedule3_line8") or 0)))
+        return [], notes  # income left out under Form 2555 lowers the credit and ends its refund
+    due = min(least, max(0, tax - other_credits))
     if claimed < due - _ROUNDING:
         return [f"{who}. Line 19 must hold at least {_to_the_cent(due)} at this income and tax, and it has {_to_the_cent(claimed)}. {fix}"], []
-    earned = .15 * max(0, (lines.get("line_1z_total_wages") or 0) - 2500)
     back = min(least - claimed, sure * each)
-    if has_business and year < _FIRST_SCHEDULE_3A and refund < back - _ROUNDING:
-        return [], [f"The child credit is larger than the tax, and line 28 has {_to_the_cent(refund)}. Its refund depends on earned income, which holds the profit or "
-                    "loss of the business too. Check it with Schedule 8812."]
-    back = min(back, earned)
+    if business_income is None:
+        if year < _FIRST_SCHEDULE_3A and refund < back - _ROUNDING:
+            notes.append(f"The child credit is larger than the tax, and line 28 has {_to_the_cent(refund)}. Its refund depends on earned income, which holds the "
+                         "profit or loss of the business too. Check it with Schedule 8812.")
+        return [], notes
+    back = min(back, .15 * max(0, (lines.get("line_1z_total_wages") or 0) + business_income - 2500))
     if year < _FIRST_SCHEDULE_3A and refund < back - _ROUNDING:
         return [f"{who}. The credit is larger than the tax, so line 28 must hold at least {_to_the_cent(back)}, and it has {_to_the_cent(refund)}. {fix}"], []
-    return [], []
+    return [], notes
 
 
 def _typed_investment_tax(lines: dict, law: dict, status: str, more_income: bool) -> "float | None":
@@ -3832,12 +3839,13 @@ def _typed_other_taxes(lines: dict, law: dict, status: str, wages: float, se_tax
 
 
 def compare_typed_lines(lines: dict, profile: dict, law: dict, status: str, year: int, *, medicare_wages: float, highest_medicare_wages: float = 0.0,
-                        unread_medicare_wages: float = 0.0, se_tax: float = 0.0, computed_medicare_tax: float = 0.0, has_business: bool = False,
-                        more_investment_income: bool = False) -> "tuple[list[str], list[str]]":
+                        unread_medicare_wages: float = 0.0, se_tax: float = 0.0, computed_medicare_tax: float = 0.0,
+                        business_income: "float | None" = 0.0, more_investment_income: bool = False) -> "tuple[list[str], list[str]]":
     """What stops the return, and what the person should look at.
 
-    `highest_medicare_wages`: the largest box 5 of one W-2. `unread_medicare_wages`: box 1 above what `medicare_wages` counts, of each W-2 without a box 5."""
-    stops, notes = _typed_child_credit(lines, profile, law, status, year, has_business)
+    `highest_medicare_wages`: the largest box 5 of one W-2. `unread_medicare_wages`: box 1 above what `medicare_wages` counts, of each W-2 without a box 5.
+    `business_income`: net profit or loss less half of the self-employment tax. None: there is a business, and its result is not known."""
+    stops, notes = _typed_child_credit(lines, profile, law, status, year, business_income)
     more, others = _typed_other_taxes(lines, law, status, medicare_wages, se_tax, computed_medicare_tax, more_investment_income)
     notes += others
     from agents.lib.tax_computations.federal.schedule_c import medicare_status_key

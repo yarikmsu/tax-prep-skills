@@ -71,10 +71,24 @@ def test_a_business_moves_the_earned_income_so_the_refund_is_only_a_note():
     """Wages of 20,000 and a loss of 15,000 leave 5,000 of earned income: 375, not 1,700."""
     lines = NO_TAX | {"line_1z_total_wages": 20000, "line_28_refundable_actc": 375}
     assert _found(lines, [CHILD])[0]
-    stops, notes = _found(lines, [CHILD], has_business=True)
+    assert _found(lines, [CHILD], business_income=-15000) == ([], [])
+    assert _found(lines, [CHILD], business_income=200)[0]
+    assert "1,125.00" in _found(NO_TAX | {"line_1z_total_wages": 0}, [CHILD], business_income=10000)[0][0]
+    stops, notes = _found(lines, [CHILD], business_income=None)
     assert not stops and "line 28" in notes[0]
-    assert _found(lines | {"line_1z_total_wages": 0, "line_28_refundable_actc": 0}, [CHILD], has_business=True)[1]
-    assert _found(lines | {"line_28_refundable_actc": 1700}, [CHILD], has_business=True) == ([], [])
+    assert _found(lines | {"line_28_refundable_actc": 1700}, [CHILD], business_income=None) == ([], [])
+
+
+def test_other_credits_beside_the_child_credit_are_a_note():
+    """An education credit of 500 comes first, so 1,000 is on line 19 and 3,400 on line 28. Some other credits come after."""
+    lines = {"line_19_ctc": 1500, "line_18_tax_plus_schedule2": 1500, "line_20_schedule3_line8": 500, "line_28_refundable_actc": 2900}
+    stops, notes = _found(lines, [CHILD, CHILD])
+    assert not stops and "Credit Limit Worksheet" in notes[0]
+
+
+def test_an_open_answer_about_a_child_is_a_note():
+    assert "ctc_eligible" in _found({"line_19_ctc": 0}, [UNSURE])[1][0] and "ctc_eligible" in _found({"line_19_ctc": 2200}, [CHILD, UNSURE])[1][0]
+    assert _found({"line_19_ctc": 0}, [TEEN]) == ([], [])
 
 
 def test_the_foreign_income_exclusion_ends_the_refund():
@@ -184,7 +198,7 @@ def test_the_last_check_stops_and_the_right_figure_clears_it(tmp_path, capsys, b
 
 
 @pytest.mark.parametrize("boxes, line_4, stops, note", [
-    ({"wages": 300000}, None, False, "box 5"), ({"wages": 300000}, 300000, True, ""),
+    ({"wages": 300000}, None, False, "box 5"), ({"wages": 300000}, 100000, False, "box 5"), ({"wages": 300000}, 300000, True, ""),
     ({"wages": 90000}, None, False, ""), ({"ss_wages": 130000, "ss_tips": 80000}, None, True, ""), ({"medicare_wages": 300000}, None, True, "")])
 def test_pay_without_a_box_5_is_not_taken_as_nothing(tmp_path, capsys, boxes, line_4, stops, note):
     folder = workspace(tmp_path)
@@ -203,10 +217,38 @@ def test_pay_without_a_box_5_is_not_taken_as_nothing(tmp_path, capsys, boxes, li
 @pytest.mark.parametrize("section", [{"schedule_e_rentals": {"computed_tax_year": 2025}}, {"schedule_1_other_income": {"miscellaneous_other_income": 5}},
                                      {"form_1040": {"schedule_e_k1_income": 5}}])
 def test_the_builder_finds_the_other_investment_income(section):
-    assert return_builder._more_investment_income(section)
+    assert return_builder._more_investment_income(section, {})
     template = json.loads((REPO / "agents/templates/result_template.json").read_text(encoding="utf-8"))
-    assert not return_builder._more_investment_income(template) and not return_builder._has_business(template)
-    assert return_builder._has_business({"schedule_c": {"line_31_net": -15000}}) and return_builder._has_business({"schedule_c": {"activities": [{}]}})
+    assert not return_builder._more_investment_income(template, {"flags": {"has_k1_income": False}})
+    assert return_builder._more_investment_income(template, {"flags": {"has_k1_income": True}}), "its rent and royalties have no field"
+
+
+@pytest.mark.parametrize("section, computed, income", [
+    ({}, None, 0), ({"schedule_c": {"line_31_net": -15000}}, None, -15000), ({"schedule_c": {"activities": [{}]}}, None, None),
+    ({}, {"schedule_1_line_3_business_income": 10000, "schedule_1_line_15_deductible_se_tax": 706.5, "inputs": {"by_owner": {}}}, 9293.5),
+    ({}, {"schedule_1_line_3_business_income": 0, "schedule_1_line_15_deductible_se_tax": 706.5,
+          "inputs": {"by_owner": {"primary": {"other_net_profit": 10000}}}}, None)])
+def test_the_builder_finds_the_earned_income_of_a_business(section, computed, income):
+    template = json.loads((REPO / "agents/templates/result_template.json").read_text(encoding="utf-8"))
+    assert return_builder._business_earned_income(template | section, computed) == income
+
+
+@pytest.mark.parametrize("line_4, message", [("300000", "line 4"), (True, "line 4"), (50000, "line 4")])
+def test_a_line_4_that_cannot_be_right_stops_with_a_reason(tmp_path, capsys, line_4, message):
+    folder = workspace(tmp_path)
+    law = json.loads((folder / "tax_law_2025.json").read_text())
+    law["federal"].update(LAW["federal"])
+    (folder / "tax_law_2025.json").write_text(json.dumps(law))
+    ledger = json.loads((folder / "parse_ledger.json").read_text())
+    ledger["records"][0]["key_boxes"]["medicare_wages"] = 100000
+    (folder / "parse_ledger.json").write_text(json.dumps(ledger))
+    assert return_builder._main(["--workspace", str(folder)]) == 0
+    result = json.loads((folder / "result.json").read_text())
+    result["form_8959_additional_medicare"] = {"line_4_total_medicare_wages": line_4}
+    (folder / "result.json").write_text(json.dumps(result))
+    capsys.readouterr()
+    assert return_builder._main(["--workspace", str(folder), "--check"]) == 2
+    assert message in capsys.readouterr().err
 
 
 def test_the_template_and_the_guide_name_the_reviewed_amount():

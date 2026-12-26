@@ -1101,31 +1101,41 @@ def _medicare_pay(result: dict, ledger) -> "tuple[float, float, float]":
     pay = [row.get("medicare_wages", row.get("ss_wages", 0) + row.get("ss_tips", 0)) for row in boxes]
     reviewed = _section(result, "form_8959_additional_medicare").get("line_4_total_medicare_wages")
     unread = sum(max(0, row.get("wages", 0) - counted) for row, counted in zip(boxes, pay, strict=True) if "medicare_wages" not in row)
-    return max(sum(pay), reviewed or 0), max(pay, default=0), 0 if reviewed else unread
+    counted = round(sum(pay), 2)
+    if reviewed is None:
+        return counted, max(pay, default=0), unread
+    if isinstance(reviewed, bool) or not isinstance(reviewed, (int, float)) or not math.isfinite(reviewed) or 0 < reviewed < counted - 1:
+        raise ValueError(f"Form 8959 line 4 must be a number and at least the {counted:,.2f} of Medicare wages on the W-2s")
+    return max(counted, reviewed), max(pay, default=0), unread if reviewed < counted + unread else 0
 
 
-def _has_business(result: dict) -> bool:
+def _business_earned_income(result: dict, computed: "dict | None") -> "float | None":
+    """Net profit or loss of a business less half of its tax. None: there is one, and this does not know its whole result."""
+    if computed is not None:
+        if any(row.get("other_net_profit") for row in computed["inputs"]["by_owner"].values()):
+            return None
+        return round(computed["schedule_1_line_3_business_income"] - computed["schedule_1_line_15_deductible_se_tax"], 2)
     section = _section(result, "schedule_c")
-    return bool(section.get("line_31_net") or section.get("activities"))
+    return section.get("line_31_net") or (None if section.get("activities") else 0)
 
 
-def _more_investment_income(result: dict) -> bool:
+def _more_investment_income(result: dict, profile: dict) -> bool:
     """Income that Form 8960 can hold beside interest, dividends and the gain on line 7."""
     return bool(_section(result, "schedule_e_rentals").get("computed_tax_year")
                 or _section(result, "schedule_1_other_income").get("miscellaneous_other_income")
-                or _section(result, "form_1040").get("schedule_e_k1_income"))
+                or _section(result, "form_1040").get("schedule_e_k1_income") or (profile.get("flags") or {}).get("has_k1_income"))
 
 
 def _check_the_typed_lines(result: dict, lines: dict, ledger, profile: dict, tax_law: dict, business_tax: "dict | None",
                            medicare: "dict | None") -> None:
     """Only the final check asks: the credits and the other taxes are typed after the first build."""
     from agents.lib.tax_computations import compare_typed_lines
-    pay, highest, unread = _medicare_pay(result, ledger)
     try:
+        pay, highest, unread = _medicare_pay(result, ledger)
         stops, notes = compare_typed_lines(
             lines, profile, tax_law, _filing_status(profile, result), _tax_year(result, profile), medicare_wages=pay,
-            highest_medicare_wages=highest, unread_medicare_wages=unread, has_business=business_tax is not None or _has_business(result),
-            more_investment_income=_more_investment_income(result), se_tax=(business_tax or {}).get("schedule_2_line_4_se_tax", 0),
+            highest_medicare_wages=highest, unread_medicare_wages=unread, business_income=_business_earned_income(result, business_tax),
+            more_investment_income=_more_investment_income(result, profile), se_tax=(business_tax or {}).get("schedule_2_line_4_se_tax", 0),
             computed_medicare_tax=(medicare or {}).get("line_18_total_additional_tax", 0))
     except (ValueError, TypeError) as exc:
         raise Blocked(f"Form 1040 lines 19, 23 and 28: {redact(exc)}") from None
