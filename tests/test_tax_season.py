@@ -315,7 +315,8 @@ def test_the_parse_guide_quotes_that_pattern():
 
 
 @pytest.mark.parametrize("key, real", [("line_19_child_tax_credit", "line_19_ctc"), ("line_12_deduction", "line_12_standard_deduction"),
-                                       ("line_40_other", None)])
+                                       ("line_30_refundable_adoption_credit", None), ("line_1c_unreported_tips", None),
+                                       ("line_24a_total_tax", "line_24_total_tax")])
 def test_an_amount_on_a_line_that_the_form_does_not_have_is_named(tmp_path, capsys, key, real):
     """A live run typed `line_19_child_tax_credit`: the build went on and showed 13,386 owed in place of a 6,340 refund."""
     folder = workspace(tmp_path)
@@ -330,7 +331,18 @@ def test_an_amount_on_a_line_that_the_form_does_not_have_is_named(tmp_path, caps
             assert return_builder._main(["--workspace", str(folder), *option]) == code
             told = capsys.readouterr()
             assert (key in told.err + told.out) is bool(code)
-            assert not code or real is None or real in told.err + told.out
+            assert not code or (real or "has no field for it") in told.err + told.out
+
+
+@pytest.mark.parametrize("typed", ["line_13a_schedule_1a_deductions", "line_13b_qbi_deduction", "line_13a_other"])
+def test_a_line_that_the_2026_form_renumbered_is_not_sent_to_the_wrong_one(typed):
+    """The 2026 form prints Schedule 1-A on 13a and QBI on 13b. The fields keep the numbers of 2025."""
+    lines = json.loads((REPO / "agents/templates/result_template.json").read_text(encoding="utf-8"))["form_1040"]
+    with pytest.raises(return_builder.Blocked) as stop:
+        return_builder._check_components(lines | {typed: 6000})
+    named = {field for field in ("line_13a_qbi_deduction", "line_13b_schedule_1a_deductions") if field in str(stop.value)}
+    assert named == {"line_13a_schedule_1a_deductions": {"line_13b_schedule_1a_deductions"}, "line_13b_qbi_deduction": {"line_13a_qbi_deduction"},
+                     "line_13a_other": {"line_13a_qbi_deduction", "line_13b_schedule_1a_deductions"}}[typed]
 
 
 def test_no_guide_opens_a_taxpayer_file_in_the_toolkits_folder():

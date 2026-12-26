@@ -1141,6 +1141,17 @@ def _check_the_amt_was_worked(result: dict, lines: dict, tax_law: dict, filing_s
                       "record form_6251, and build again.")
 
 
+def _the_name_meant(typed: str) -> str:
+    """What to do with an unknown line. The fields keep the numbers of 2025, and an agent can type those of the 2026 form."""
+    from agents.lib.pdf_render import _LINES_2026
+    printed = {field: _LINES_2026["form_1040"].get(field, field) for field in SLICE_FIELDS}
+    fields = ([field for field, name in printed.items() if name == typed]
+              or sorted(field for field, name in printed.items() if form_line(typed) in (form_line(field), form_line(name))))
+    if fields:
+        return f"{typed}: the name is {' or '.join(fields)}. Move the amount there and remove this line."
+    return f"{typed}: this toolkit has no field for it. Ask the person how to go on, and never add the amount to another line."
+
+
 def _check_components(lines: dict) -> None:
     """The COMPONENTS, before anything is summed over them.
 
@@ -1163,10 +1174,8 @@ def _check_components(lines: dict) -> None:
             "initialised; run /tax-setup.")
     unknown = sorted(f for f, value in lines.items() if f.startswith("line_") and f not in SLICE_FIELDS and value not in (None, 0))
     if unknown:
-        known = {form_line(f): f for f in SLICE_FIELDS}
-        names = [f"{f} (the name is {known[form_line(f)]})" if form_line(f) in known else f for f in unknown]
-        raise Blocked(f"form_1040 has an amount on a line that nothing reads: {', '.join(names)}. It would be left out of the "
-                      "tax and the refund. Move the amount to the right line and remove this one.")
+        raise Blocked("form_1040 has an amount on a line that nothing reads, so it would be left out of the tax and the refund. "
+                      + " ".join(map(_the_name_meant, unknown)))
     for field in sorted(COMPONENT_FIELDS - MAY_BE_NEGATIVE):
         value = _num(lines[field], f"form_1040.{field}")
         if value < 0:
