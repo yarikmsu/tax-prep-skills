@@ -47,7 +47,8 @@ the shortfall.
 Returns with neither section get the federal report plus a caveat naming both.
 
 ## Prerequisites
-- `result.json` with a computed `form_1040.line_24_total_tax` (else: run `/tax-compute`).
+- `result.json` with a computed `form_1040.line_24_total_tax` (else: run `/tax-compute`). The one that
+  `/tax-setup` makes holds zeros and is refused. Before the year ends, `/tax-project` answers the same question.
 - `projection_inputs.json` (else: run `/tax-project` first, or create it from
   `agents/templates/projection_inputs_template.json` and fill YTD federal withholding,
   estimated payments, pay frequency, and as-of date).
