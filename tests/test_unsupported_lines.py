@@ -1,4 +1,6 @@
 """Four typed lines raise a refund and no document proves them: 10, 13c, 25c and 27. An outside review filed all four with no support."""
+import sys
+
 import pytest
 
 from agents.lib import material_evidence, receipt
@@ -6,14 +8,15 @@ from agents.lib.return_builder import Blocked, _check_line_13c
 from evals import ca_filing_2025 as release
 
 EIC, ADJUSTMENTS, WITHHOLDING = "input.earned_income_credit", "input.adjustments", "input.other_withholding"
-ITEMS = {EIC, ADJUSTMENTS, WITHHOLDING}
+LOSS, EARNED = "input.other_income_loss", "input.earned_income"
+ITEMS = {EIC, ADJUSTMENTS, WITHHOLDING, LOSS, EARNED}
 
 
 class _W2:
     skipped, form_type = None, "W-2"
 
-    def __init__(self, box_5):
-        self.key_boxes = (("medicare_wages", box_5),)
+    def __init__(self, box_5, box_6=None):
+        self.key_boxes = (("medicare_wages", box_5),) + ((("medicare_tax_withheld", box_6),) if box_6 is not None else ())
 
 
 def _asked(form, ledger=(), **sections):
@@ -37,10 +40,39 @@ def _business(remaining):
     ({"line_10_adjustments": 2906}, [], {"schedule_se": _business(2300)["schedule_se"] | {"schedule_1_line_16_retirement": 1000, "schedule_1_line_17_health": 1200}}, {ADJUSTMENTS}),
     ({"line_10_adjustments": 2500}, [], {"schedule_se": {"inputs": {"remaining_adjustments": None}}}, {ADJUSTMENTS}),  # the template
     ({"line_25c_other_withholding": 1500}, [], {}, {WITHHOLDING}),
-    # An employer withholds 0.9% above 200,000 (IRC 3102(f)(1)): 270 of 230,000 and 90 of 210,000.
-    ({"line_25c_other_withholding": 360}, [_W2(230000), _W2(210000)], {}, set()),
-    ({"line_25c_other_withholding": 400}, [_W2(230000), _W2(210000)], {}, {WITHHOLDING}),
-    ({"line_25c_other_withholding": 90}, [_W2(110000), _W2(100000)], {}, {WITHHOLDING}),
+    # Form 8959 Part V: box 6 above 1.45% of box 5. 230,000 and 210,000 give 3,335 and 3,045, so these two employers withheld 270 and 90.
+    ({"line_25c_other_withholding": 360}, [_W2(230000, 3605), _W2(210000, 3135)], {}, set()),
+    ({"line_25c_other_withholding": 400}, [_W2(230000, 3605), _W2(210000, 3135)], {}, {WITHHOLDING}),
+    ({"line_25c_other_withholding": 360}, [_W2(230000, 3605), _W2(210000, 3045)], {}, {WITHHOLDING}),  # one employer withheld nothing more
+    ({"line_25c_other_withholding": 270}, [_W2(230000)], {}, {WITHHOLDING}),  # box 6 was not read: what payroll should do is no proof
+    ({"line_25c_other_withholding": 7583.2}, [_W2(230000, 10918.2)], {}, {WITHHOLDING}),  # box 4 copied into box 6
+    ({"line_25c_other_withholding": 270}, [_W2(230000, 10918.2)], {}, set()),
+    ({"line_25c_other_withholding": 4750}, [_W2(100000, 6200)], {}, {WITHHOLDING}),
+    ({"line_25c_other_withholding": 90}, [_W2(110000, 1595), _W2(100000, 1450)], {}, {WITHHOLDING}),
+    # A negative amount in line 8 is a loss or an exclusion. The engine works out a business and a rental from their own documents.
+    ({"line_8_schedule1_other": -10000}, [], {}, {LOSS}),
+    ({"line_8_schedule1_other": 10000}, [], {}, set()),
+    ({"line_8_schedule1_other": -9000}, [], {"schedule_1_other_income": {"computed_tax_year": 2025, "remaining_income": 0}}, set()),
+    ({"line_8_schedule1_other": 5000}, [], {"schedule_1_other_income": {"computed_tax_year": 2025, "remaining_income": -4000}}, {LOSS}),
+    ({"line_8_schedule1_other": 5000}, [], {"schedule_1_government_benefits": {"computed_tax_year": 2025, "other_income": -4000}}, {LOSS}),
+    ({"line_8_schedule1_other": 5000, "schedule_e_k1_income": -4000}, [], {}, {LOSS}),
+    ({"line_8_schedule1_other": 12000, "schedule_e_k1_income": 12000}, [], {}, set()),
+    ({"line_8_schedule1_other": 2000, "schedule_e_k1_income": 12000}, [], {}, {LOSS}),  # 10,000 of loss is netted inside
+    ({"line_8_schedule1_other": 3000, "taxable_state_refund": 3000}, [], {}, set()),
+    ({"line_8_schedule1_other": 2999, "taxable_state_refund": 3000.4}, [], {}, set()),  # whole dollars
+    ({"line_8_schedule1_other": 1000, "taxable_state_refund": 3000}, [], {}, {LOSS}),
+    # Line 28 is 15% of the earned income over 2,500: 150 of 3,500 and 1,500 of 12,500.
+    ({"line_28_refundable_actc": 150, "line_1z_total_wages": 3500, "schedule_8812_line_18a_earned_income": 3500}, [], {}, set()),
+    ({"line_28_refundable_actc": 150, "line_1z_total_wages": 3500, "schedule_8812_line_18a_earned_income": 12500}, [], {}, set()),
+    ({"line_28_refundable_actc": 1500, "line_1z_total_wages": 3500, "schedule_8812_line_18a_earned_income": 12500}, [], {}, {EARNED}),
+    ({"line_28_refundable_actc": 1500, "line_1z_total_wages": 3500, "schedule_8812_line_18a_earned_income": 12500}, [],
+     {"schedule_c": {"line_31_net": 9500}, "schedule_se": {"schedule_1_line_15_deductible_se_tax": 500}}, set()),
+    ({"line_28_refundable_actc": 1500, "line_1z_total_wages": 12500, "schedule_8812_line_18a_earned_income": 12500}, [],
+     {"schedule_c": {"line_31_net": -9000}}, {EARNED}),
+    # Half of the self-employment tax comes off: 12,500 gives 1,500, not 1,575.
+    ({"line_28_refundable_actc": 1560, "line_1z_total_wages": 3500, "schedule_8812_line_18a_earned_income": 13000}, [],
+     {"schedule_c": {"line_31_net": 9500}, "schedule_se": {"schedule_1_line_15_deductible_se_tax": 500}}, {EARNED}),
+    ({"line_28_refundable_actc": 1500, "line_1z_total_wages": 3500, "schedule_8812_line_18a_earned_income": 3000}, [], {}, set()),  # it proves nothing more
     # A W-2G is in the ledger, and its form names the rest.
     ({"line_25c_other_withholding": 800}, [], {"other_forms_withholding": {"computed_tax_year": 2025, "w2g_withholding": 800}}, set()),
     ({"line_25c_other_withholding": 800}, [], {"other_forms_withholding": {"computed_tax_year": None, "w2g_withholding": 800}}, {WITHHOLDING}),
@@ -108,9 +140,9 @@ def test_a_gift_of_2025_stops_the_builder(workspace):
 
 
 @pytest.mark.parametrize("field, item, label", [
-    ("line_10_adjustments", ADJUSTMENTS, "line 10"), ("line_25c_other_withholding", WITHHOLDING, "line 25c"), ("line_27_eic", EIC, "line 27")])
+    ("line_10_adjustments", ADJUSTMENTS, "line 10"), ("line_8_schedule1_other", LOSS, "line 8"), ("line_25c_other_withholding", WITHHOLDING, "line 25c"), ("line_27_eic", EIC, "line 27")])
 def test_a_typed_amount_files_only_with_its_worksheet(workspace, field, item, label):
-    _type(workspace, field, 1500, answer=True)
+    _type(workspace, field, -1500 if item == LOSS else 1500, answer=True)
     assert label in _reasons(workspace)
     _review(workspace, item, sheets=["parse_ledger.json"])
     assert label in _reasons(workspace), "the return and its ledger are not their own proof"
@@ -121,8 +153,16 @@ def test_a_typed_amount_files_only_with_its_worksheet(workspace, field, item, la
     assert label not in _reasons(workspace)
 
 
+def test_a_review_of_the_earned_income_holds_only_for_the_ledger_it_read(workspace, monkeypatch):
+    monkeypatch.setattr(material_evidence, "_typed_without_a_document", lambda *_: {EARNED})
+    _review(workspace, EARNED, sheets=["reviews/sheet.md"])
+    assert "parse ledger needs fresh review" in _reasons(workspace)
+    _review(workspace, EARNED)
+    assert "line 18a" not in _reasons(workspace)
+
+
 def test_a_review_of_line_25c_holds_only_for_the_ledger_it_read(workspace):
-    """Box 5 decides how much of the line an employer withheld, and the return does not repeat box 5."""
+    """Boxes 5 and 6 decide how much of the line an employer withheld, and the return does not repeat them."""
     _type(workspace, "line_25c_other_withholding", 1500)
     _review(workspace, WITHHOLDING, sheets=["reviews/sheet.md"])
     assert "parse ledger needs fresh review" in _reasons(workspace)
@@ -137,3 +177,20 @@ def test_a_credit_that_the_profile_rules_out_is_refused(workspace):
     _type(workspace, "line_27_eic", 1500, answer=True)
     _review(workspace, EIC, outcome="computed")
     assert "line 27" in _reasons(workspace), "nothing here computes it"
+
+
+def test_the_last_check_says_that_it_left_a_note(workspace, monkeypatch, capsys):
+    """The notes hold amounts, so the finalizer names the command that prints them and not the notes."""
+    from agents.lib import finalize
+    release.record_deduction(workspace)
+
+    def gate(argv):
+        print("NOTE: line 23 holds 1,234.00 more.", file=sys.stderr)
+        return check(argv)
+    [check] = [entry for entry, _flags in finalize.GATES if entry.__module__.endswith("return_builder")]
+    gate.__module__ = check.__module__
+    monkeypatch.setattr(finalize.return_builder, "_main", gate)
+    monkeypatch.setattr(finalize, "GATES", tuple((gate if entry is check else entry, flags) for entry, flags in finalize.GATES))
+    assert finalize._main(["--workspace", str(workspace)]) == 0
+    said = capsys.readouterr()
+    assert "return_builder --check" in said.out and "1,234" not in said.out + said.err

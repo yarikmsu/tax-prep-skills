@@ -821,6 +821,22 @@ def compute_se_tax(
     return result
 
 
+_REGULAR_MEDICARE = 0.0145  # IRC 3101(b)(1): the part of Medicare tax that is no payment on Form 1040
+
+
+def additional_medicare_withheld(boxes: "list[dict]", rate: float) -> "tuple[float, float]":
+    """Form 8959 Part V: what box 6 of all W-2s holds above 1.45% of box 5, and the part of it that box 5 explains.
+
+    Box 5 alone says what payroll should do, not what it did. Box 6 alone can be a wrong box: an employer withholds `rate` of the pay
+    above 200,000 and no more, so the rest proves nothing."""
+    read = [row for row in boxes if "medicare_wages" in row and "medicare_tax_withheld" in row]
+    shown = round(max(0.0, sum(row["medicare_tax_withheld"] for row in read) - _REGULAR_MEDICARE * sum(row["medicare_wages"] for row in read)), 2)
+    # One W-2 at a time: the extra of a wrong box must not fill what another employer did not withhold.
+    explained = sum(min(max(0.0, row["medicare_tax_withheld"] - _REGULAR_MEDICARE * row["medicare_wages"]),
+                        rate * max(0.0, row["medicare_wages"] - _WITHHOLD_ABOVE)) for row in read)
+    return shown, round(min(shown, explained), 2)
+
+
 def compute_additional_medicare(
     medicare_wages: float,
     se_income: float,
@@ -876,7 +892,7 @@ def compute_additional_medicare(
     #   (SE Additional Medicare is paid with the return, not withheld).
     #   line 21 = line 19 − line 20 = Additional Medicare withheld by employer
     #   Over-withholding credit = Addl Medicare withheld − Addl Medicare owed, if positive
-    regular_medicare = medicare_wages * 0.0145
+    regular_medicare = medicare_wages * _REGULAR_MEDICARE
     withheld_addl = max(0, withheld - regular_medicare)  # employer's Addl Medicare portion
     over_withholding = max(0, withheld_addl - additional_tax)  # credit if over-withheld
 
@@ -3849,10 +3865,13 @@ def _typed_other_taxes(lines: dict, law: dict, status: str, wages: float, se_tax
 
 def compare_typed_lines(lines: dict, profile: dict, law: dict, status: str, year: int, *, medicare_wages: float, highest_medicare_wages: float = 0.0,
                         unread_medicare_wages: float = 0.0, se_tax: float = 0.0, computed_medicare_tax: float = 0.0,
-                        business_income: float = 0.0, more_investment_income: bool = False) -> "tuple[list[str], list[str]]":
+                        business_income: float = 0.0, more_investment_income: bool = False,
+                        proved_withholding: float = 0.0, box_6: str = "") -> "tuple[list[str], list[str]]":
     """What stops the return, and what the person should look at.
 
     `highest_medicare_wages`: the largest box 5 of one W-2. `unread_medicare_wages`: box 1 above what `medicare_wages` counts, of each W-2 without a box 5.
+    `proved_withholding`: what box 6 and the Forms W-2G prove on line 25c. `box_6`: "missing" when a W-2 with high pay has none in the
+    ledger, "high" when it holds more than payroll withholds.
     `business_income`: net profit or loss less half of the self-employment tax. None: there is a business, and its result is not known."""
     stops, notes = _typed_child_credit(lines, profile, law, status, year, business_income)
     more, others = _typed_other_taxes(lines, law, status, medicare_wages, se_tax, computed_medicare_tax, more_investment_income)
@@ -3861,9 +3880,16 @@ def compare_typed_lines(lines: dict, profile: dict, law: dict, status: str, year
     limit = ((((law.get("federal") or {}).get("additional_medicare_tax") or {}).get("threshold")) or {}).get(medicare_status_key(status))
     if unread_medicare_wages and limit and medicare_wages + unread_medicare_wages > limit:
         notes.append("A W-2 has no box 5 in the parse ledger, so Additional Medicare Tax cannot be checked. Read box 5 again (/tax-parse).")
-    if highest_medicare_wages > _WITHHOLD_ABOVE and not lines.get("line_25c_other_withholding"):
-        notes.append(f"One W-2 has more than {_WITHHOLD_ABOVE:,} in box 5, so its employer had to withhold Additional Medicare Tax. It is in box 6. "
-                     "Form 8959 Part V puts it on line 25c, and that line is empty.")
+    withheld = lines.get("line_25c_other_withholding") or 0
+    if box_6 == "high":
+        notes.append("Box 6 of the W-2s holds more than 1.45% of box 5 and 0.9% of the pay above 200,000. Read boxes 5 and 6 again: another box can "
+                     "stand in their place. If they are right, the rest is a payment on line 25c too, with a reviewed `input.other_withholding`.")
+    if box_6 == "missing" and withheld <= proved_withholding + _ROUNDING:
+        more.append(f"One W-2 has more than {_WITHHOLD_ABOVE:,} in box 5, so its employer had to withhold Additional Medicare Tax, and line 25c does not hold it. "
+                    "Read box 6 again (/tax-parse) and record it as `medicare_tax_withheld`.")
+    elif highest_medicare_wages > _WITHHOLD_ABOVE and withheld < proved_withholding - _ROUNDING:
+        more.append(f"line 25c holds {_to_the_cent(withheld)}, and box 6 of the W-2s with any Form W-2G shows at least {_to_the_cent(proved_withholding)}. "
+                    "Form 8959 Part V: box 6 less 1.45% of box 5 is a payment. Without it the refund is too small.")
     return stops + more, notes
 
 
