@@ -8667,6 +8667,7 @@ class TestEveryEngineEntryPointValidatesItsFilingStatus:
         "projection/__init__.py::ca_prior_year": "direct",
         "projection/__init__.py::compute_ca_safe_harbor": "direct",
         "projection/__init__.py::project_state_tax": "direct",
+        "projection/__init__.py::joint_return_key": "direct",
         "retirement_dashboard.py::compute_ira_traditional_deductible_fraction": "direct",
         "retirement_dashboard.py::compute_roth_contribution_fraction": "direct",
         "tax_computations/__init__.py::state_brackets_for_status": "direct",

@@ -239,7 +239,8 @@ def _binary_status_key(filing_status: "str | None",
 
 def joint_return_key(filing_status: "str | None", where: str = "tax computation") -> str:
     """`mfj` for a joint return alone. A surviving spouse has the brackets of a joint return, and not its limit for the child credit (Schedule 8812 line 9)."""
-    return "mfj" if _canonical_status(filing_status, where) == "MFJ" else "single"
+    status = _canonical_status(filing_status, where)
+    return "mfj" if status == "MFJ" else "single"
 
 
 def additional_medicare_threshold(tax_law: dict, filing_status: "str | None"):

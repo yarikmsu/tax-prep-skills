@@ -3788,14 +3788,16 @@ def _typed_child_credit(lines: dict, profile: dict, law: dict, status: str, year
         return [f"{who}. Line 19 must hold at least {_to_the_cent(due)} at this income and tax, and it has {_to_the_cent(claimed)}. {fix}"], []
     back = min(least - claimed, sure * each)
     reviewed, wages = lines.get(REVIEWED_EARNED), lines.get("line_1z_total_wages") or 0
+    if reviewed is not None and (isinstance(reviewed, bool) or not isinstance(reviewed, (int, float)) or not math.isfinite(reviewed) or reviewed < 0):
+        raise ValueError(f"form_1040.{REVIEWED_EARNED} must be a number, 0 or more")
     earned = reviewed if reviewed is not None else wages + (business_income or 0)
     share = .15 * max(0, earned - 2500)
     if refund > share + _ROUNDING:
         too_much = (f"Line 28 holds {_to_the_cent(refund)}, and 15% of the earned income over 2,500 is {_to_the_cent(share)} (Schedule 8812 line 20). If the "
                     f"earned income is another amount, as with nontaxable combat pay, record line 18a in `form_1040.{REVIEWED_EARNED}`.")
-        if possible < 3 and (business_income is not None or reviewed is not None):
+        if possible < 3 and flags.get("bona_fide_territory_resident") is not True and (business_income is not None or reviewed is not None):
             return [f"{too_much} {fix}"], []
-        notes.append(f"{too_much} A business, or three children (Part II-B), can allow more: check it with Schedule 8812.")
+        notes.append(f"{too_much} A business, three children, or a home in Puerto Rico (Part II-B) can allow more: check it with Schedule 8812.")
     if business_income is None and reviewed is None:
         if year < _FIRST_SCHEDULE_3A and refund < back - _ROUNDING:
             notes.append(f"The child credit is larger than the tax, and line 28 has {_to_the_cent(refund)}. Its refund depends on earned income, which holds the "

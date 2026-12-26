@@ -85,9 +85,22 @@ def test_the_refund_is_not_above_15_percent_of_the_earned_income():
     assert _found(lines | {"line_28_refundable_actc": 1500}, [CHILD], business_income=9000)[0] == []
     known = {"schedule_8812_line_18a_earned_income": 12500}
     assert "1,500.00" in _found(lines | known, [CHILD], business_income=None)[0][0], "the recorded amount answers for the business too"
+    territory = _found(lines | {"line_28_refundable_actc": 1500}, [CHILD], flags={"bona_fide_territory_resident": True})
+    assert not territory[0] and "Puerto Rico" in territory[1][0]
+    for wrong in (float("nan"), float("inf"), True, "3500", -1):
+        with pytest.raises(ValueError, match="schedule_8812_line_18a"):
+            _found(lines | {"schedule_8812_line_18a_earned_income": wrong}, [CHILD])
     for people, business in (([CHILD] * 3, 0), ([CHILD], None)):
         stops, notes = _found(lines | {"line_28_refundable_actc": 1500}, people, business_income=business)
         assert not stops and "earned income" in notes[0]
+
+
+def test_the_result_of_a_partnership_is_not_known():
+    """Schedule K-1 can hold self-employment earnings, and no line of the return names them."""
+    from agents.lib.return_builder import _business_earned_income
+    assert _business_earned_income({}, None, {}) == 0
+    assert _business_earned_income({}, None, {"flags": {"has_k1_income": True}}) is None
+    assert _business_earned_income({"form_1040": {"schedule_e_k1_income": 5}}, None, {}) is None
 
 
 def test_a_business_moves_the_earned_income_so_the_refund_is_only_a_note():
@@ -253,7 +266,7 @@ def test_the_builder_finds_the_other_investment_income(section):
           "inputs": {"by_owner": {"primary": {"other_net_profit": 10000}}}}, None)])
 def test_the_builder_finds_the_earned_income_of_a_business(section, computed, income):
     template = json.loads((REPO / "agents/templates/result_template.json").read_text(encoding="utf-8"))
-    assert return_builder._business_earned_income(template | section, computed) == income
+    assert return_builder._business_earned_income(template | section, computed, {}) == income
 
 
 @pytest.mark.parametrize("line_4, message", [("300000", "line 4"), (True, "line 4"), (50000, "line 4")])
