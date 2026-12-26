@@ -8,10 +8,12 @@ from pathlib import Path
 import pytest
 
 from agents.lib import return_builder, rollover, tie_out
+from agents.lib.secure_fs import write_secure
 from agents.lib.tax_computations.federal.amt import compute_form_6251
 from agents.lib.tax_computations.federal.ira_basis import opening_basis
 from agents.lib.tax_law_fetcher import create_state_template, load_tax_law
 from evals import ca_filing_2025
+from tests.test_ca_540_builder import workspace
 from tests.test_ca_5805_builder import priced
 
 REPO = Path(__file__).resolve().parents[1]
@@ -171,34 +173,71 @@ def test_a_list_cannot_blank_the_state_figures(cache):
     assert _fetcher("set", "state", json.dumps(template), "--source", ftb, "--year", 2025, "--workspace", cache).returncode == 0
     assert _set_many(cache, [{"path": "state.standard_deduction.single", "value": 5706, "source": ftb}]).returncode == 0
     done = _set_many(cache, [{"path": "state", "value": template, "source": ftb}])
-    assert done.returncode == 1 and "`set`" in done.stderr
+    assert done.returncode == 1 and "Leave this row out" in done.stderr
     assert load_tax_law(2025, str(cache))["state"]["standard_deduction"]["single"] == 5706
 
 
-def test_a_whole_block_cannot_replace_a_figure_written_above_it(cache):
-    block = {"single": 48350, "mfj": 96700, "mfs": 48350, "hoh": 64750}
-    done = _set_many(cache, [{"path": ZERO, "value": 48000, "source": IRS},
-                             {"path": "federal.capital_gains_rates.zero_pct_limit", "value": block, "source": IRS}])
+def test_a_whole_block_cannot_replace_a_figure_that_is_already_there(cache):
+    block = {"path": "federal.capital_gains_rates.zero_pct_limit", "value": {"single": 48350, "mfj": 96700, "mfs": 48350, "hoh": 64750}, "source": IRS}
+    done = _set_many(cache, [{"path": ZERO, "value": 48000, "source": IRS}, block])
     assert done.returncode == 1 and "row 2" in done.stderr and "replace" in done.stderr
+    alone = _set_many(cache, [block])  # the guide says to send only the refused rows again
+    assert alone.returncode == 1 and "replace" in alone.stderr
+    assert load_tax_law(2025, str(cache))["federal"]["capital_gains_rates"]["zero_pct_limit"]["single"] == 48000
 
 
-@pytest.mark.parametrize("california, federal, records, reviewed, stops", [
+def test_a_block_and_then_one_figure_of_it_from_another_page(cache):
+    block = {"path": "federal.capital_gains_rates.zero_pct_limit", "value": {"single": 48350, "mfj": 96700, "mfs": 48350, "hoh": 64750}, "source": IRS}
+    done = _set_many(cache, [block, {"path": ZERO.replace("single", "hoh"), "value": 64800, "source": IRS}])
+    assert done.returncode == 0, done.stderr
+
+
+def _option_return(california, federal, records, difference):
+    profile, result, cache = priced()
+    result["form_6251"] = {"iso_bargain_element": federal}
+    result["california_540"]["schedule_p"] = {"iso_bargain_element": california, "iso_california_difference": difference}
+    ledger = [tie_out.LedgerRecord("d1", "3921.pdf", "3921", "Acme", "primary", (("iso_bargain", records),), None)] if records else []
+    return result, cache, ledger, profile
+
+
+@pytest.mark.parametrize("california, federal, records, difference, stops", [
     (0, 200000, 200000, None, True),       # the template's zero: no California AMT, and no word about it
     (0, 200000, 0, None, True),            # the spread was given in words, with no Form 3921
     (0, 0, 200000, None, True),
     (200000, 0, 0, None, True),
+    (200000, 0, 200000, None, True),
     (200000, 200000, 200000, None, False),
-    (150000, 200000, 200000, True, False),  # a California qualified option, reviewed
-    (150000, 200000, 200000, "yes", True),
+    (150000, 200000, 200000, -50000, False),  # a California qualified option, reviewed
+    (150000, 500000, 500000, -50000, True),   # one more Form 3921 after that review
+    (0, 200000, 200000, -50000, True),
+    (150000, 200000, 200000, True, True),
+    (12346, 12346, 12345.67, None, False),    # the tie-out lets whole dollars stand beside cents
+    (12340, 12346, 12345.67, None, True),
     (0, 0, 0, None, False),
+    (0, None, 0, None, False),                # no options, and the federal field was left empty
 ])
-def test_the_california_build_needs_the_option_spread_of_the_federal_one(california, federal, records, reviewed, stops):
-    profile, result, cache = priced()
-    result["form_6251"] = {"iso_bargain_element": federal}
-    result["california_540"]["schedule_p"] = {"iso_bargain_element": california, "iso_difference_reviewed": reviewed}
-    ledger = [tie_out.LedgerRecord("d1", "3921.pdf", "3921", "Acme", "primary", (("iso_bargain", records),), None)] if records else []
+def test_the_california_check_needs_the_option_spread_of_the_federal_one(california, federal, records, difference, stops):
+    inputs = _option_return(california, federal, records, difference)
     if stops:
-        with pytest.raises(return_builder.Blocked, match="ISO spread"):
-            return_builder.build_california(result, cache, ledger, profile)
+        with pytest.raises(return_builder.Blocked, match="ISO"):
+            return_builder.build_california(*inputs)
     else:
-        assert return_builder.build_california(result, cache, ledger, profile)["schedule_p"]["iso_bargain_element"] == california
+        assert return_builder.build_california(*inputs)["schedule_p"]["iso_bargain_element"] == california
+
+
+def test_a_late_form_3921_does_not_stop_the_first_build(tmp_path, capsys):
+    """Step 6.5 needs line 15 of that build, so only the final check may stop on the spread."""
+    folder = workspace(tmp_path)
+    assert return_builder._main(["--workspace", str(folder)]) == 0
+    ledger = json.loads((folder / "parse_ledger.json").read_text())
+    write_secure(folder / "documents/3921.pdf", b"%PDF synthetic option form")
+    ledger["records"][0]["key_boxes"]["wages"] = 120000
+    ledger["records"].append({"doc_id": "option", "file": "documents/3921.pdf", "form_type": "3921", "payer": "Synthetic payer",
+                              "person": "primary", "key_boxes": {"iso_bargain": 200000}})
+    write_secure(folder / "parse_ledger.json", json.dumps(ledger))
+    capsys.readouterr()
+    assert return_builder._main(["--workspace", str(folder)]) == 0
+    assert "ISO spread" in capsys.readouterr().err
+    assert json.loads((folder / "result.json").read_text())["form_1040"]["line_1a_wages"] == 120000
+    assert return_builder._main(["--workspace", str(folder), "--check"]) == 2
+    assert "ISO spread" in capsys.readouterr().err

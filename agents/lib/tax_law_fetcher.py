@@ -3457,15 +3457,15 @@ def _set_main(argv: list) -> int:
     return 0
 
 
-def _check_list_position(paths: list, index: int) -> None:
-    """Refuse a row that would silently replace another reading."""
-    path = paths[index]
+def _refuse_a_silent_replacement(path: str, paths: list, law: dict) -> None:
+    """A list row may correct one figure, never replace several without a word."""
     if path == "state":
-        raise TaxLawSetError("write the empty state template once with `set`, before the list: here it would blank the state figures")
+        raise TaxLawSetError("Leave this row out: the empty state template blanks every state figure. It is written once, "
+                             "with `set`, and only while the cache has no state figures")
     if paths.count(path) > 1:
         raise TaxLawSetError("the list holds this path more than once: keep the right reading")
-    if any(earlier.startswith(path + ".") for earlier in paths[:index]):
-        raise TaxLawSetError("this block would replace a figure written above it: move the block first")
+    if any(written.startswith(path + ".") for written in law.get("_provenance") or {}):
+        raise TaxLawSetError("this block would replace figures that were written one by one: send the single figures")
 
 
 def _set_many_main(argv: list) -> int:
@@ -3495,7 +3495,7 @@ def _set_many_main(argv: list) -> int:
     paths = [str(row.get("path")) for row in rows]
     for number, row in enumerate(rows, 1):
         try:
-            _check_list_position(paths, number - 1)
+            _refuse_a_silent_replacement(paths[number - 1], paths, load_tax_law(args.year, str(workspace)) or {})
             if not {"path", "value", "source"} <= set(row) <= {"path", "value", "source", "applies_to"}:
                 raise TaxLawSetError("needs exactly path, value and source, with an optional applies_to")
             if not isinstance(row["path"], str) or not isinstance(row["source"], str):
