@@ -1013,6 +1013,10 @@ def _match_sales(
                     if fragment.unsettled:
                         gaps.append(OWNER_KEY_GAP)
 
+        if not any(part.cents for part in slices):
+            # A sale with no loss takes no replacement, so nothing about it needs a review.
+            available, gaps, sell_with = [], [], set()
+
         # What each purchase key has left for this sale, before it takes any.
         left_at_key: dict[tuple, Fraction | None] = {}
         for index in available:
@@ -2756,9 +2760,11 @@ def render_markdown(r: HarvestReport) -> str:
 
     blocked = [l for l in r.lots if l.wash_sale_status == "fully_blocked" and l.id not in sold_ids]
     if blocked:
-        # Only shares in a taxable account can give the loss back.
+        # The loss comes back only through newer shares that are sold this year in a taxable account, on the same return.
         freed = [l.id for l in blocked if l.wash_sale_adjustments
-                 and all(a["complete"] and not a["permanent_loss"] and a["basis_increase"] for a in l.wash_sale_adjustments)]
+                 and all(a["complete"] and not a["permanent_loss"] and a["basis_increase"]
+                         and l.acquired.isoformat() <= a["replacement_acquired"] <= f"{r.tax_year}-12-31"
+                         and (not r.spouse_excluded or a["owner_is_taxpayer"] is not False) for a in l.wash_sale_adjustments)]
         lines += ["## Fully wash-sale blocked lots", "",
                   "_These lots have replacement purchases matching at least the lot's "
                   "share count in the ±30-day §1091 window. Selling one calls for "
@@ -2773,7 +2779,8 @@ def render_markdown(r: HarvestReport) -> str:
                   "no adjustable basis to absorb it._", "",
                   *([f"_**Lots {', '.join(freed)}, if you can sell the replacement shares too:** sell all of them, old and new, this year, after "
                      "the new ones came in, and buy none for 30 days. Then the loss can count this year. To price it, list the new shares "
-                     "as a lot, set `as_of` to that sale and name both lots in `planned_sales`._", ""] if freed else []),
+                     "as a lot (one lot for the shares of one day), set `as_of` to that sale and name both lots in `planned_sales`. New shares "
+                     "at a gain cannot be named: their gain comes off the loss._", ""] if freed else []),
                   "| Lot | Ticker | Account | Loss | Blocked by |",
                   "|---|---|---|---:|---|"]
         for l in blocked:

@@ -384,7 +384,7 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    - **Blocked by new shares in a taxable account, such as an RSU vest:** ask if the user may
      sell them too this year (an employer can close trading around the end of a quarter), and
      wants to. A sale of all the shares, old and new, after the new ones came in brings the loss this
-     year. To price it, add the new shares as a lot beside their buy, at their cost while the price
+     year. To price it, add the new shares of one day as one lot beside their buy, at their cost while the price
      is not known, set `as_of` to the sale and name both lots in `planned_sales`. It holds only if
      none of the shares is kept and none comes in for 30 days after the sale. A gain on the new
      shares comes off the loss.

@@ -4146,6 +4146,55 @@ def test_the_page_says_when_the_new_shares_can_free_the_loss():
         assert "Fully wash-sale blocked" in page and "old and new" not in page, "a sale there frees nothing"
 
 
+@pytest.mark.parametrize("vest, old, separate", [
+    ({"date": "2027-01-05"}, {}, False), ({"date": "2026-12-01"}, {"acquired": "2026-12-05"}, False),
+    ({"owner_is_taxpayer": False}, {"owner": "taxpayer"}, True)], ids=["next year", "before the old ones", "the spouse on a separate return"])
+def test_no_hint_where_the_loss_cannot_come_back(vest, old, separate):
+    holdings = _after_a_vest(plan=None)
+    lot = {**holdings["lots"][0], **old}
+    bought = {**holdings["recent_transactions"][0], "account": "Other", **vest}
+    own = {**lot, "account": "A", "id": "OWN"}
+    txns = [bought] if lot["acquired"] < "2026-11-15" else [bought, {**bought, "account": "A", "date": lot["acquired"], "quantity": 60}]
+    result, profile = _load("result.json"), _load("taxpayer_profile.json")
+    if separate:
+        result["meta"]["filing_status"] = profile["filing_status"] = "MFS"
+    page = lh.render_markdown(lh.build_harvest(result, profile, _load("tax_law_2026.json"), _holdings_with([own], txns), 2026, name="n", today=TODAY))
+    assert "Fully wash-sale blocked" in page and "old and new" not in page
+
+
+@pytest.mark.parametrize("status", ["Single", "MFJ", "HOH"])
+def test_the_hint_does_not_need_an_owner(status):
+    result, profile = _load("result.json"), _load("taxpayer_profile.json")
+    result["meta"]["filing_status"] = profile["filing_status"] = status
+    law = _load("tax_law_2026.json")
+    law["federal"]["filing_statuses"].setdefault(status.lower(), law["federal"]["filing_statuses"]["single"])
+    report = lh.build_harvest(result, profile, law, _after_a_vest(plan=None), 2026, name="n", today=TODAY)
+    assert "Lots OLD, if you can sell the replacement shares too" in lh.render_markdown(report)
+
+
+def test_the_shares_without_a_loss_leave_the_new_ones_to_a_later_sale():
+    """N0 and N2 came in on one day. Which of them has the loss of OLD is not settled, so no part of it is shown as sure."""
+    rows = [("OLD", "2026-09-21", 40, 11000), ("N0", "2026-12-06", 40, 8000), ("N1", "2026-12-09", 40, 8000), ("N2", "2026-12-06", 20, 4600)]
+    lots = [{"id": name, "ticker": "ACMW", "account": name, "acquired": day, "quantity": quantity, "cost_basis": cost,
+             "current_value": 200 * quantity, "tax_advantaged": False} for name, day, quantity, cost in rows]
+    bought = [{"ticker": "ACMW", "account": name, "date": day, "kind": "buy", "quantity": quantity, "account_type": "taxable", "cost_basis": 200 * quantity}
+              for name, day, quantity, _ in rows[1:]]
+    report = _build(holdings={**_holdings_with(lots, bought), "planned_sales": [row[0] for row in rows]})
+    assert report.total_loss_harvested == 0
+
+
+def test_a_lot_with_no_loss_needs_no_review():
+    """An open question about another security does not concern a lot that has nothing to disallow."""
+    holdings = _after_a_vest(plan=["OLD"])
+    del holdings["lots"][1]
+    fund = {"ticker": "BND", "account": "A", "date": "2026-12-01", "kind": "buy", "quantity": 5, "account_type": "taxable", "cost_basis": 500}
+    flat = {"id": "FLAT", "ticker": "XYZ", "account": "A", "tax_advantaged": False, "acquired": "2025-02-03", "quantity": 10, "cost_basis": 900,
+            "current_value": 900}
+    holdings.update(lots=[*holdings["lots"], flat], recent_transactions=[fund], wash_sale_classifications=[_review_pair("ACMW", "BND", "not_identical")])
+    for plan in (["OLD"], ["OLD", "FLAT"]):
+        assert _build(holdings={**holdings, "planned_sales": plan}).total_loss_harvested == 3000
+
+
 @pytest.mark.parametrize("acquired", ["2026-08-03", "2026-09-21", "2026-10-05"], ids=["older", "same day", "newer"])
 def test_a_lot_with_no_loss_takes_no_new_shares(acquired):
     """The 60 shares that are bought and kept block the loss, whatever else is sold beside it."""
