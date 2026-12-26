@@ -1079,6 +1079,17 @@ def _recorded_amt_stands(result: dict, regular: float) -> bool:
     return True
 
 
+def _check_the_amt_income(result: dict, expected: float) -> None:
+    """A form worked before the deductions or the options changed agrees with itself, so its own `amt` cannot show it."""
+    income = _path_num(result, "form_6251.amti", "form_6251.amti")
+    if not income:
+        raise Blocked("form_6251 has its tax and no `amti`. Copy `amti`, `exemption_allowed` and `tmt` too, or work Step 6.5 again.")
+    if abs(income - expected) >= 5:  # each whole-dollar line may drop cents
+        raise Blocked(f"form_6251 `amti` is {income:,.2f}, {abs(income - expected):,.2f} {'less' if income < expected else 'more'} than this return's "
+                      f"{expected:,.2f}. If the return changed after the form, work Step 6.5 again. If the difference is private-activity bond interest, "
+                      "a gain that is smaller for this tax or another adjustment, write it in `form_6251.private_activity_bond_interest`, `form_6251.long_term_gain_adjustment` or `form_6251.other_adjustments`.")
+
+
 def _amt_additions(result: dict, itemized: bool) -> dict:
     """What Form 6251 lines 2a, 2b, 2i and 3 change in the taxable income, as `compute_form_6251` names it."""
     taxes = cut = 0.0
@@ -1091,7 +1102,10 @@ def _amt_additions(result: dict, itemized: bool) -> dict:
                          for name in ("foreign_tax_paid_usd", "foreign_tax_paid_on_statements_usd"))
     return {"salt_deducted": taxes,
             "iso_bargain_element": _path_num(result, "form_6251.iso_bargain_element", "form_6251.iso_bargain_element"),
-            "other_adjustments": -cut - _path_num(result, "form_1040.taxable_state_refund", "form_1040.taxable_state_refund"),
+            "private_activity_bond_interest": _path_num(result, "form_6251.private_activity_bond_interest", "form_6251.private_activity_bond_interest"),
+            "long_term_gain_adjustment": _path_num(result, "form_6251.long_term_gain_adjustment", "form_6251.long_term_gain_adjustment"),
+            "other_adjustments": _path_num(result, "form_6251.other_adjustments", "form_6251.other_adjustments")
+            - cut - _path_num(result, "form_1040.taxable_state_refund", "form_1040.taxable_state_refund"),
             "senior_deduction": _section_151_add_back(result)}
 
 
@@ -1150,8 +1164,7 @@ def _check_the_amt_was_worked(result: dict, lines: dict, tax_law: dict, filing_s
     credit = _path_num(result, "form_1040.schedule_3_line_1_foreign_tax_credit", "schedule_3_line_1_foreign_tax_credit")
     # Form 6251 line 10: Schedule 2 line 1z, the Form 8962 repayment here, counts as regular tax.
     regular_tax = max(0.0, lines["line_16_tax"] + lines[AMT_FIELD] - _amt(result) - credit)
-    if _recorded_amt_stands(result, regular_tax):
-        return
+    recorded = _recorded_amt_stands(result, regular_tax)
     itemized = _section(result, "schedule_a").get("use_itemized") is True
     additions = _amt_additions(result, itemized)
     federal, key = tax_law.get("federal") or {}, _full_status_key(filing_status)
@@ -1159,6 +1172,8 @@ def _check_the_amt_was_worked(result: dict, lines: dict, tax_law: dict, filing_s
     exemption, phaseout = ((figures.get(name) or {}).get(column) for name in ("exemption", "phaseout_start"))
     breakpoint_28 = figures.get("rate_28_breakpoint")
     if exemption is None or phaseout is None or breakpoint_28 is None:
+        if recorded:
+            return
         # The exemption phases out only far inside the 35% bracket, and below it the regular tax is the higher one.
         brackets = ((federal.get("filing_statuses") or {}).get(key) or {}).get("brackets") or []
         high = any(row["rate"] >= 0.35 and lines["line_15_taxable_income"] > row["min"] for row in brackets)
@@ -1167,16 +1182,21 @@ def _check_the_amt_was_worked(result: dict, lines: dict, tax_law: dict, filing_s
                           "holds exercised stock options. The tax-law file does not have `federal.amt`. Run /tax-setup, then Step 6.5.")
         return
     short, long = _schedule_d_nets(result)
-    zero, fifteen = capital_gains_limits(tax_law, filing_status, "Form 6251")
+    # The income of a worked form is compared, never its rates: the gains and their limits do not change it.
+    zero, fifteen = (None, None) if recorded else capital_gains_limits(tax_law, filing_status, "Form 6251")
+    dividends, gain = (0.0, 0.0) if recorded else (lines["line_3a_qualified_dividends"], max(0.0, min(long, short + long)))
     try:
         worked = compute_form_6251(
             round(lines["line_11_agi"] - lines["line_14_total_deductions"], 2), filing_status, year, regular_tax,
             exemption, phaseout, breakpoint_28, **additions, amt_ftc=credit,
             standard_deduction_taken=0.0 if itemized else lines["line_12_standard_deduction"],
-            qualified_dividends=lines["line_3a_qualified_dividends"], net_ltcg=max(0.0, min(long, short + long)),
+            qualified_dividends=dividends, net_ltcg=gain,
             zero_pct_limit=zero, fifteen_pct_limit=fifteen, exemption_phaseout_rate=figures.get("phaseout_rate"))
     except ValueError as exc:
         raise Blocked(f"Work Form 6251, Step 6.5: {exc}") from None
+    if recorded:
+        _check_the_amt_income(result, worked["amti"])
+        return
     # Priced above at 0%, 15% or 20%. Form 6251 taxes these gains at no more than 28%, and only what the exemption leaves.
     special = min(max(0.0, worked["amti"] - worked["exemption_allowed"]), sum(max(0.0, _path_num(result, path, path)) for path in (
         f"schedule_d.{LINE_18}", f"schedule_d.{LINE_19}", "schedule_a.form_4952_line_4g")))

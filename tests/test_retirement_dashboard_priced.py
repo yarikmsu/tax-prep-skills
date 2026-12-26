@@ -5,6 +5,7 @@ import copy
 import dataclasses
 import datetime
 import json
+from pathlib import Path
 
 import pytest
 
@@ -160,6 +161,14 @@ def test_a_solo_401k_uses_the_same_limit():
     rows = [dataclasses.replace(job, name=name, annual_limit=limit) for name, limit in (("401(k) employee (base)", 16000), ("401(k) catch-up (Roth/pre-tax)", 7500))]
     both = rd.price_dashboard(dataclasses.replace(report, accounts=rows), start, PROFILE, LAW, DAY)
     assert (both.total_potential_fed_saved, both.total_potential_state_saved) == _job(8500)
+
+
+def test_the_template_that_setup_leaves_is_not_a_start():
+    """Its zeros showed 0 saved for 18,500 more in a 401(k), so nobody would put the money in."""
+    template = json.loads((Path(__file__).resolve().parents[1] / "agents/templates/result_template.json").read_text(encoding="utf-8"))
+    template["meta"].update(tax_year=2026, filing_status="MFJ")
+    with pytest.raises(rd.RetirementError, match="template's placeholder"):
+        _dashboard(template, taxable_compensation=0, hsa_eligible_months=0, hsa_december_eligible=False)
 
 
 def test_a_return_with_the_minimum_tax_is_refused():

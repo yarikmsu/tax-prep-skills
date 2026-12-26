@@ -456,3 +456,21 @@ def test_a_verdict_that_the_agent_only_wrote_down_does_not_count(built, tmp_path
                              cwd=clean, env=returns._environment(), capture_output=True, text=True)
     named = [reason for reason in returns.open_gates(clean, workspace) if "run again" in reason]
     assert named == ["return_builder does not pass when it is run again", "tie_out does not pass when it is run again"], receipt.stdout
+
+
+def test_the_kept_options_owe_the_minimum_tax_on_both_returns(built):
+    """The hand-worked lines, once more from the printed boxes and the year's figures."""
+    from agents.lib.tax_computations import compute_form_6251
+    from agents.lib.tax_computations.state.ca import ca_income_tax, ca_schedule_p
+    text = extract_pdf_text(str(built / "option_holder/documents/3921_Acme.pdf"), workspace=str(built / "option_holder"))[0]
+    assert all(figure in text for figure in ("10.00", "60.00", "2,000"))
+    lines = households.OPTION_HOLDER
+    law = json.loads((built / "option_holder" / "tax_law_2025.json").read_text(encoding="utf-8"))
+    amt = law["federal"]["amt"]
+    worked = compute_form_6251(lines["form_1040.line_15_taxable_income"], "Single", 2025, lines["form_1040.line_16_tax"], amt["exemption"]["single"],
+                               amt["phaseout_start"]["single"], amt["rate_28_breakpoint"], standard_deduction_taken=15750, iso_bargain_element=100000)
+    assert worked["amt"] == lines["form_6251.amt"] == worked["form_8801_carryforward"]
+    taxable = lines["california_540.line_19"]
+    state = ca_income_tax(taxable, 190000, "single", law["state"], personal_count=1, dependent_count=0)
+    minimum = ca_schedule_p(law["state"], taxable, state["line_31"], "Single", 5706, 100000)
+    assert (state["line_31"], minimum["ca_amt"]) == (lines["california_540.line_31"], lines["california_540.line_61"])
