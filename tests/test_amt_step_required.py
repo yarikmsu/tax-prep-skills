@@ -41,9 +41,42 @@ def test_a_missing_minimum_tax_is_refused(form):
         _check(form)
 
 
-@pytest.mark.parametrize("form", [{"amti": 243496, "amt": 201.68}, {"amt": 201.68}, {"amt": 0, "tmt": 39000}, {"amt": 0, "tmt": 0, "amti": 80000, "exemption_allowed": 88100}], ids=str)
+@pytest.mark.parametrize("form", [{"amti": 243496, "amt": 201.68}, {"amti": 243499, "tmt": 39437, "amt": 202}, {"amti": 243496, "amt": 0, "tmt": 39000}], ids=str)
 def test_a_worked_form_passes(form):
-    _check(form)
+    _check(form, lines={**LINES, RB.AMT_FIELD: form["amt"]})
+
+
+@pytest.mark.parametrize("form, difference", [
+    ({"amti": 233496, "tmt": 36836.28, "amt": 0}, "10,000.00 less"), ({"amti": 253496, "tmt": 42036.28, "amt": 2801.68}, "10,000.00 more"),
+    ({"amti": 80000, "exemption_allowed": 88100, "tmt": 0, "amt": 0}, "163,496.00 less")], ids=str)
+def test_a_form_from_before_the_return_changed_is_refused(form, difference):
+    """Each agrees with itself, so its own `amt` looks right. The taxes of this return add up to an income of 243,496."""
+    with pytest.raises(RB.Blocked, match=f"{difference}.*243,496.00.*Step 6.5"):
+        _check(form, lines={**LINES, RB.AMT_FIELD: form["amt"]})
+
+
+@pytest.mark.parametrize("form", [{"amt": 201.68}, {"amt": 0, "tmt": 39000}], ids=str)
+def test_a_form_without_its_income_is_refused(form):
+    with pytest.raises(RB.Blocked, match="its tax and no `amti`"):
+        _check(form)
+
+
+def test_a_difference_that_the_form_explains_passes():
+    """Lines 2g and 2k are on no other form of the return: interest of 2,000 and shares of an earlier option, 12,000 less gain."""
+    known = {"private_activity_bond_interest": 2000, "other_adjustments": -12000}
+    _check({"amti": 233496, "tmt": 36836.28, "amt": 0, **known})
+    with pytest.raises(RB.Blocked, match="10,000.00 more"):
+        _check({"amti": 243496, "tmt": 39436.28, "amt": 201.68, **known}, lines={**LINES, RB.AMT_FIELD: 201.68})
+    # Written with nothing worked, they count too: 26% of the 10,000 is far more than the 201.68.
+    _check({**EMPTY, **known})
+    with pytest.raises(RB.Blocked, match="about 722 of it"):
+        _check({**EMPTY, "private_activity_bond_interest": 2000})
+
+
+def test_without_the_years_figures_a_worked_form_is_trusted():
+    law = copy.deepcopy(LAW)
+    law["federal"]["amt"]["exemption"] = None
+    _check({"amti": 243496, "tmt": 39436.28, "amt": 201.68}, law=law, lines={**LINES, RB.AMT_FIELD: 201.68})
 
 
 def test_a_form_copied_in_part_does_not_pass():
@@ -52,14 +85,14 @@ def test_a_form_copied_in_part_does_not_pass():
     with pytest.raises(RB.Blocked, match=r"39,436.28.*39,234.60, so `amt` must be 201.68, and it reads 0.00"):
         _check({"amti": 243496, "tmt": 39436.28, "amt": 0})
     with pytest.raises(RB.Blocked, match="line 10 is 38,934.60"):  # Form 6251 line 10 is after the foreign tax credit
-        _check({"tmt": 39000, "amt": 0}, form_1040={"schedule_3_line_1_foreign_tax_credit": 300})
+        _check({"amti": 243496, "tmt": 39000, "amt": 0}, form_1040={"schedule_3_line_1_foreign_tax_credit": 300})
 
 
 @pytest.mark.parametrize("amt", [20.17, 2016.8, 199])
 def test_an_amount_that_its_own_form_contradicts_is_refused(amt):
     with pytest.raises(RB.Blocked, match="must be 201.68"):
         _check({"tmt": 39436.28, "amt": amt}, lines={**LINES, RB.AMT_FIELD: amt})
-    _check({"tmt": 39437, "amt": 201}, lines={**LINES, RB.AMT_FIELD: 201})  # whole dollars
+    _check({"amti": 243496, "tmt": 39437, "amt": 201}, lines={**LINES, RB.AMT_FIELD: 201})  # whole dollars
 
 
 def test_an_insurance_credit_repayment_counts_as_regular_tax():
@@ -67,7 +100,7 @@ def test_an_insurance_credit_repayment_counts_as_regular_tax():
     with pytest.raises(RB.Blocked, match="about 102 of it"):
         _check(lines={**LINES, RB.AMT_FIELD: 100.0})
     _check(lines={**LINES, RB.AMT_FIELD: 300.0})
-    _check({"tmt": 39436.28, "amt": 101.68}, lines={**LINES, RB.AMT_FIELD: 201.68})
+    _check({"amti": 243496, "tmt": 39436.28, "amt": 101.68}, lines={**LINES, RB.AMT_FIELD: 201.68})
 
 
 def test_a_foreign_tax_credit_comes_off_both_taxes():
@@ -103,7 +136,7 @@ def test_a_gain_with_a_special_rate_needs_tax_software(section, line):
     _check(lines=lines, **{section: {line: 500}})
     with pytest.raises(RB.Blocked, match="tax software"):
         _check(lines=lines, **{section: {line: 1000}})
-    _check({"amt": 0, "tmt": 39500}, lines=lines, **{section: {line: 1000}})
+    _check({"amti": 243496, "amt": 0, "tmt": 39500}, lines=lines, **{section: {line: 1000}})
 
 
 def test_a_special_gain_inside_the_exemption_is_left_alone():

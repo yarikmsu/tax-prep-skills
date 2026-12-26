@@ -218,7 +218,10 @@ due this year). It is a cheap pure function returning $0 harmlessly — a
 "looks unlikely" judgment call is how SALT-only AMT gets silently omitted
 (post-OBBBA a $40K SALT deduction alone is a real trigger in the
 $250-450K band). `return_builder --check` works it again when `form_6251`
-was not filled, and refuses a return that owes it:
+was not filled, and refuses a return that owes it. It also refuses a form
+whose `amti` is not this return's: work this step again after any change of
+the income, the deductions or the options. Copy `amti`, `exemption_allowed`,
+`tmt` and `amt` into `form_6251`:
 
 - Inputs: `taxable_income` = line 15 — **but when line 15 is $0 because
   deductions exceeded AGI, pass line 11 AGI minus line 14 deductions (a
@@ -256,6 +259,10 @@ was not filled, and refuses a return that owes it:
 - **Taxable state tax refund** (`form_1040.taxable_state_refund`, Form 6251
   line 2b) and, when itemizing, `schedule_a.obbba_70111_reduction` (it is not
   made for AMT): include both as NEGATIVE amounts in `other_adjustments`.
+- **Record what no other field holds**, or the final check cannot explain the
+  income: `form_6251.private_activity_bond_interest`, and in
+  `form_6251.other_adjustments` the rest, such as the line 2k amount. Leave the
+  state refund and the reduction out of that field: the check counts them itself.
 - `senior_deduction`: the OBBBA Schedule 1-A line 37 enhanced senior
   deduction (TY2025+, per eligible spouse — take the amount from the covered
   year's Schedule 1-A instructions rather than from here) is NOT allowed for
