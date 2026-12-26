@@ -1667,6 +1667,11 @@ def test_a_zero_foreign_tax_needs_no_section():
         assert _evaluate_ftc(claimed, 0).failed, claim
     carried = {"filing_status": "Single", "prior_year": {"imported_ftc_baskets": [{"category": "passive"}]}}
     assert any("'form_1116_ftc' section" in issue for issue in _ftc_issues(result, 0, profile=carried))
+    # An education credit is on line 20 too. The message says how to go on, and that way works.
+    result["form_1040"]["line_20_schedule3_line8"] = 1500
+    assert any('"method": "not_claimed"' in issue for issue in _ftc_issues(result, 0))
+    assert not any("not_claimed" in issue for issue in _ftc_issues(result, 1) if "section in" in issue)
+    assert not _evaluate_ftc(result | {"form_1116_ftc": {"method": "not_claimed"}}, 0).failed
 
 
 def test_foreign_tax_paid_needs_an_explicit_treatment():

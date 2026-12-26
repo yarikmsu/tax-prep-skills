@@ -4254,7 +4254,9 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
             else:
                 missing_targets.append(
                     f"{cat} (ledger total {round(sums[cat], 2):,.2f}) — no "
-                    f"'{section_name}' section in result.json")
+                    f"'{section_name}' section in result.json"
+                    + ('. If line 20 holds no foreign tax credit and none is carried from last year, record the section with "method": "not_claimed"'
+                       if cat == "foreign_tax_paid" and sums[cat] == 0 else ""))
             continue
         delta = round(sums[cat] - result_total, 2)
         # at-least categories: only ledger > result (the under-report
