@@ -157,6 +157,7 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    | Property tax of the home, paid early | the county's bill: the half that is due next year | `property_tax`: below zero | December 31 |
    | The January mortgage payment, made in December | the lender's statement: the interest until December 31 in that payment, no principal | `mortgage_interest`: below zero | December 31 |
    | Exercise incentive stock options and keep the shares | `/tax-project`: the most that its projection shows with no alternative minimum tax | `{}`: up to that number it does not change this year's tax; `cash` is what the shares cost | December 31 |
+   | Sell shares from incentive stock options exercised this year: only where they fell since, bring alternative minimum tax, and the sale lowers federal and state tax together | `/tax-project`, its AMT reference: the sale that the user chose, and its projection as the start | `{}` for this move and for every other one: the start holds them all, because each moves that tax. Name in `later` the tax with and without the sale, and the credit that is given up | December 31 |
    | State income tax still to pay for this year (the January estimate, or the balance), paid in December by a filer who itemizes | `/tax-project`: the state balance; the command refuses more | `state_income_tax`: below zero | December 31 |
    | Any other tax payment, or a new W-4 | `/tax-withholding`, `/tax-project` | `{}`: it does not change the tax | its due date |
 

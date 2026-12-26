@@ -738,6 +738,8 @@ def render_markdown(r: ProjectionReport) -> str:
         lines += [r.stale_as_of_note, ""]
     if f.amt_note:
         lines += [f"> **{f.amt_note}**", ""]
+    for note in (f.amt_details or {}).get("notes", []):
+        lines += [f"> {note}", ""]
     for left_out in r.left_out_notes:
         lines += [f"> **{left_out}**", ""]
 

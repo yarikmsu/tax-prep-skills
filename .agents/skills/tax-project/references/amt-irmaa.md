@@ -54,6 +54,47 @@ reviewed credit, but can use the independent regular-credit path below.
 AMT and allowed credits flow into federal total tax, balance, the current-year
 safe-harbor prong, vouchers and W-4 guidance. Medicare premiums never do.
 
+## Shares from options exercised this year
+
+Where the forecast shows AMT and the user still holds shares from incentive stock options (ISO)
+exercised **this year**, a sale by December 31 takes the sold shares out of the AMT:
+[Form 6251, line 2i](https://www.irs.gov/instructions/i6251) needs no adjustment for them. In January it
+is too late. Always compare the sale, most of all when the shares fell after the exercise.
+
+1. **What a sale costs.** Such a sale is too early for the lower rates. The gain, the sale price less the
+   option price, is pay in box 1 of the W-2, up to the gain on the day of the exercise; a gain above that
+   is a capital gain. A sale below the option price is a capital loss and no pay
+   ([Pub. 525](https://www.irs.gov/publications/p525)). No income tax has to be withheld from it
+   ([26 U.S.C. 421(b)](https://www.law.cornell.edu/uscode/text/26/421)), so its tax is still to pay.
+2. **One line for each exercise.** Only shares of this year's exercises leave the AMT, and each exercise has its
+   own option price and value on that day. Price them apart and sell first where a share lowers the tax most.
+   The user must name those shares to the broker at the sale: without that, the oldest shares count as sold.
+3. **Put every other move of the year into the projection first**, such as a 401(k), a Roth conversion or a loss.
+   Each one moves the AMT, so the number of shares comes last. The planning tools refuse a start with AMT:
+   to size those moves, use a saved projection that holds the sale of all the shares.
+4. **Run the projection for each choice:** keep all, sell all, the smallest sale with no AMT, and numbers around
+   it. For the sold shares take their part out of `iso_bargain_element`, put their pay into
+   `forecast_overrides.other_income` and a capital gain or loss into `capital_gains_short`, and set
+   `federal_agi_at_review` to the new income.
+5. **Compare federal and state tax together**, because the state taxes that pay too. Where the shares fell only
+   a little, the state can take more than the sale saves. Where they did not fall, the sale saves no federal tax.
+   Above the option price, more shares than the smallest sale with no AMT only add tax, unless the report still
+   shows California AMT: then also price larger sales until that is gone too. Below the option price, each share
+   adds a capital loss, so also price larger sales until the yearly limit on losses.
+6. **Show the credit of keeping the shares.** The report says how much of the AMT is a credit against the regular
+   tax of later years (Form 8801). The tax on the pay from a sale never comes back. So give, for each choice, this
+   year's federal tax, this year's state tax and that credit, and let the user choose. Advise a sale as a
+   saving only where this year's federal and state tax fall together, and say that keeping can cost less in the end.
+7. **Say what else counts.** The price can move until the sale. California has its own minimum tax. The employer
+   can close trading at the end of a quarter.
+8. **No new shares of the company within 30 days before or after the sale:** no purchase, no exercise and no
+   vest. With one, a loss does not count, and the pay is the full gain of the day of the exercise
+   ([26 U.S.C. 422(c)(2)](https://www.law.cornell.edu/uscode/text/26/422)).
+
+Where the chosen sale leaves no AMT, save its projection (step 8 of the skill). Where the user keeps some AMT, do
+not save one: the planning tools refuse that start. Then give the moves as a list, each with its saving taken from
+two runs of `/tax-project`, with the move and without it.
+
 ## California AMT (Schedule P 540)
 
 A California resident's AMT comes from the same worksheet plus two more answers.

@@ -557,3 +557,19 @@ def test_projection_cli_reads_premium_year_cache_without_mutating_inputs(tmp_pat
         assert 'AMT NOT MODELED' in out['federal']['amt_note']
     assert out["irmaa"]["premium_year"]==2028 and out["irmaa"]["annual_household_surcharge"]==2000
     assert {name:(tmp_path/name).read_text() for name in originals}==originals
+
+
+def test_the_sale_of_option_shares_is_named_only_where_they_bring_the_tax():
+    from agents.lib.projection.exposure import ISO_SALE_NOTE
+    assert ISO_SALE_NOTE.format(year=2026) in price(*amt_case()).amt_details["notes"]
+    bonds = price(*amt_case(iso_bargain_element=0, private_activity_bond_interest=150000))
+    assert bonds.amt > 0 and ISO_SALE_NOTE.format(year=2026) not in bonds.amt_details["notes"]
+
+
+def test_the_report_says_how_much_of_the_minimum_tax_comes_back():
+    # Without the options: 200K - 50K exemption = 150K; 26% of 100K + 28% of 50K = 40K, 8K over the regular 32K. That part, from
+    # the standard deduction, never comes back: 50K - 8K = 42K.
+    assert any("$42,000 would be a credit" in note for note in price(*amt_case()).amt_details["notes"])
+    # Interest of private activity bonds is no matter of timing, so nothing comes back.
+    bonds = price(*amt_case(iso_bargain_element=0, private_activity_bond_interest=150000))
+    assert not any("would be a credit" in note for note in bonds.amt_details["notes"])
