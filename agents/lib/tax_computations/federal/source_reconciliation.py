@@ -467,7 +467,10 @@ def _review_forms(ledger: list[LedgerRecord], year: object,
 
 
 def _related(record, form, payer, other, other_form, other_payer) -> bool:
-    return (record.person == other.person and _related_forms(form, other_form)
+    # One mortgage paper names both borrowers: "joint" on one copy and "primary" on the other is still one paper.
+    owners = {record.person, other.person}
+    same_owner = len(owners) == 1 or form == other_form == "1098" and "joint" in owners
+    return (same_owner and _related_forms(form, other_form)
             and _related_payers(payer, other_payer))
 
 
