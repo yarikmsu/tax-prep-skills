@@ -9,6 +9,7 @@ import pytest
 from agents.lib import parse_records, parse_utils, receipt
 from agents.lib.workspace import ABANDONED_NAME
 from evals import ca_filing_2025 as release
+from evals.fixture import _document
 from tests.test_misc_income import source as misc_source
 
 
@@ -741,12 +742,21 @@ def test_unsupported_itemized_cash_gift_is_draft_only_until_acknowledged(workspa
     ):
         set_figure(release.YEAR, f"federal.{field}", value, source, str(workspace), applies_to=release.YEAR)
 
+    paper = workspace / "documents/form-1098.pdf"
+    _document(paper, "Form 1098", [("1 Mortgage interest received", "19,750.00")])
+    parse_records.write_record(workspace, {
+        "doc_id": "form-1098", "file": "documents/form-1098.pdf", "form_type": "Form 1098", "payer": "Example Loans",
+        "person": "primary", "key_boxes": {"mortgage_interest": 19750.0},
+        "source_sha256": sha256(paper.read_bytes()).hexdigest()})
+    release.run(workspace, "parse_records", "--build-ledger")
+
     acknowledgment = "cash-acknowledgment.json"
     result_path = workspace / "result.json"
     result = release.read_json(result_path)
     result["schedule_a"] = {"use_itemized": True, "itemized_total": 20000,
                             "mortgage_deductible": 19750, "charitable_deductible": 250,
-                            "inputs": {"charitable_cash": 250, "charitable_noncash": 0},
+                            "inputs": {"mortgage_interest": 19750, "mortgage_points": 0, "real_estate_taxes": 0,
+                                       "charitable_cash": 250, "charitable_noncash": 0},
                             "charitable_substantiation": [{"kind": "cash", "amount": 250,
                                                            "acknowledgment_ref": acknowledgment}]}
     result["form_1040"]["line_12_standard_deduction"] = 20000

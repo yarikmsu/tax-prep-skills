@@ -338,6 +338,8 @@ def _review_forms(ledger: list[LedgerRecord], year: object,
                 problems.extend(_review_1099k(record, number, personal_sources, own_form=form == "1099K"))
             if _information_return(form):
                 active.append((number, record, form, payer))
+            elif "mortgage_interest" in dict(record.key_boxes):
+                active.append((number, record, "1098", payer))  # Whatever its label says, a copy doubles the interest.
             continue
         copy_of, superseded_by = details.get("duplicate_of"), details.get("superseded_by")
         included_in = details.get("included_in")
@@ -465,7 +467,10 @@ def _review_forms(ledger: list[LedgerRecord], year: object,
 
 
 def _related(record, form, payer, other, other_form, other_payer) -> bool:
-    return (record.person == other.person and _related_forms(form, other_form)
+    # One mortgage paper names both borrowers: "joint" on one copy and "primary" on the other is still one paper.
+    owners = {record.person, other.person}
+    same_owner = len(owners) == 1 or form == other_form == "1098" and "joint" in owners
+    return (same_owner and _related_forms(form, other_form)
             and _related_payers(payer, other_payer))
 
 
