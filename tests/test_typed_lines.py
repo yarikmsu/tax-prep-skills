@@ -216,6 +216,8 @@ HIGH = {"medicare_wages": 245000, "medicare_tax_withheld": 3957.5}  # 1.45% is 3
     ([HIGH, {"medicare_wages": 50000, "medicare_tax_withheld": 700}], None, 380, ""),  # one sum for both
     ([{"medicare_tax_withheld": 700}], None, 0, ""),  # without box 5 nothing says how much of it is regular
     ([{**HIGH, "medicare_tax_withheld": 11439}], None, 405, "high"), ([{"medicare_wages": 100000, "medicare_tax_withheld": 6200}], None, 0, "high"),
+    # Nothing extra was withheld on the first, and box 4 of the second stands in its box 6.
+    ([{**HIGH, "medicare_tax_withheld": 3552.5}, {"medicare_wages": 100000, "medicare_tax_withheld": 6200}], None, 0, "high"),
     ([HIGH], 800, 1205, ""), ([], 800, 800, "")])
 def test_box_6_is_the_proof_of_the_tax_withheld(boxes, w2g, proved, box_6):
     """Form 8959 Part V: all of box 6 less 1.45% of all of box 5, and no more than an employer withholds. A W-2G has its own document."""

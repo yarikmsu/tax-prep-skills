@@ -55,6 +55,7 @@ def _business(remaining):
     ({"line_8_schedule1_other": -9000}, [], {"schedule_1_other_income": {"computed_tax_year": 2025, "remaining_income": 0}}, set()),
     ({"line_8_schedule1_other": 5000}, [], {"schedule_1_other_income": {"computed_tax_year": 2025, "remaining_income": -4000}}, {LOSS}),
     ({"line_8_schedule1_other": 5000}, [], {"schedule_1_government_benefits": {"computed_tax_year": 2025, "other_income": -4000}}, {LOSS}),
+    ({"line_8_schedule1_other": 5000, "schedule_e_k1_income": -4000}, [], {}, {LOSS}),
     ({"line_8_schedule1_other": 12000, "schedule_e_k1_income": 12000}, [], {}, set()),
     ({"line_8_schedule1_other": 2000, "schedule_e_k1_income": 12000}, [], {}, {LOSS}),  # 10,000 of loss is netted inside
     ({"line_8_schedule1_other": 3000, "taxable_state_refund": 3000}, [], {}, set()),

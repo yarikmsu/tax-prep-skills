@@ -300,7 +300,8 @@ def _typed_without_a_document(result: dict, law: dict, ledger: list | None) -> s
         if _get_path(result, f"{section}.computed_tax_year"):
             typed_income = _get_path(result, f"{section}.{field}")
     # A recorded refund or partnership profit inside it must not hide a loss of the same size.
-    loss = number(typed_income) - sum(max(0.0, number(form.get(name))) for name in ("taxable_state_refund", "schedule_e_k1_income")) < -_ROUNDING
+    parts = [number(form.get(name)) for name in ("taxable_state_refund", "schedule_e_k1_income")]
+    loss = min(parts) < 0 or number(typed_income) - sum(parts) < -_ROUNDING
     # The recorded earned income asks for proof only where the refund of line 28 is not there without it.
     known = number(form.get("line_1z_total_wages")) + number(_get_path(result, "schedule_c.line_31_net")) - number(
         sheet.get("schedule_1_line_15_deductible_se_tax"))

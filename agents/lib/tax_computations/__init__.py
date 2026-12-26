@@ -831,8 +831,10 @@ def additional_medicare_withheld(boxes: "list[dict]", rate: float) -> "tuple[flo
     above 200,000 and no more, so the rest proves nothing."""
     read = [row for row in boxes if "medicare_wages" in row and "medicare_tax_withheld" in row]
     shown = round(max(0.0, sum(row["medicare_tax_withheld"] for row in read) - _REGULAR_MEDICARE * sum(row["medicare_wages"] for row in read)), 2)
-    due = rate * sum(max(0.0, row["medicare_wages"] - _WITHHOLD_ABOVE) for row in read)
-    return shown, round(min(shown, due), 2)
+    # One W-2 at a time: the extra of a wrong box must not fill what another employer did not withhold.
+    explained = sum(min(max(0.0, row["medicare_tax_withheld"] - _REGULAR_MEDICARE * row["medicare_wages"]),
+                        rate * max(0.0, row["medicare_wages"] - _WITHHOLD_ABOVE)) for row in read)
+    return shown, round(min(shown, explained), 2)
 
 
 def compute_additional_medicare(
