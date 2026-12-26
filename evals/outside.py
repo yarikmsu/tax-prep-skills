@@ -24,6 +24,8 @@ MANAGER, FAMILY = {"age": 42, "employment_income": 255500}, [{"age": 41, "employ
 ALEX, ROBIN = {"age": 41}, {"age": 39}
 # What a plan brings beside its own figures. The planners name the credit for savers and never price it.
 CREDITS = {"savers": -200}
+# Below $100,000 a return takes its tax from the printed Tax Table, the middle of a $50 row. PolicyEngine prices the exact dollar.
+TABLE = {"young_family": 3}
 
 # Whole returns: the people, and what belongs to the return. The $1,500 of an employer's HSA money is pay in California only.
 RETURNS: "dict[str, tuple[list[dict], dict]]" = {
@@ -44,6 +46,8 @@ RETURNS: "dict[str, tuple[list[dict], dict]]" = {
                        {"state_and_local_sales_or_income_tax": 15280}),
     # It has no line for the options, so it gets the income of the minimum tax: 190,000 and the 100,000. It works out both taxes from there.
     # Its California adjustments hold the standard deduction of 5,706 too.
+    "young_family": ([{"age": 35, "employment_income": 48000}, {"age": 33, "employment_income": 28000}, {"age": 6}, {"age": 3}],
+                     {"tax_unit_childcare_expenses": 11000}),
     "option_holder": ([ALEX | {"employment_income": 190000}], {"amt_income": 290000, "ca_amti_adjustments": 105706}),
 }
 # Year-end plans: the year as it stands, and the year after every move.
@@ -91,7 +95,9 @@ def expected() -> "dict[str, dict[str, float]]":
     """The totals that the evals hold an agent to."""
     from evals import returns
     found = {name: {"agi": lines["form_1040.line_11_agi"], "taxable": lines["form_1040.line_15_taxable_income"],
-                    "federal": lines["form_1040.line_24_total_tax"], "california": lines["california_540.line_64"]}
+                    # Its federal total is after the part of the child credit that is paid out, line 28.
+                    "federal": lines["form_1040.line_24_total_tax"] - lines.get("form_1040.line_28_refundable_actc", 0) - TABLE.get(name, 0),
+                    "california": lines["california_540.line_64"]}
              for name in RETURNS for lines in [returns.CASES[name].lines]}
     return found | {name: {"federal at the start": plan["start_federal_tax"], "federal change": plan["together.federal"] + CREDITS.get(name, 0),
                            "california change": plan["together.state"]} for name in PLANS for plan in [returns.CASES[name].plan]}

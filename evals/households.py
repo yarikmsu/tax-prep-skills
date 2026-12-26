@@ -435,6 +435,37 @@ COMPANY_STOCK = """- **Company stock:** Alex sold two lots of Acme shares, both 
 """
 
 
+def young_family(workspace: Path) -> None:
+    """Two smaller jobs, two children in day care and a rented home: the Tax Table, and more child credit than tax."""
+    facts = profile("MFJ", {"primary": ("Alex", "Sample", "4321", "1990-04-02", "Technician"),
+                            "spouse": ("Robin", "Sample", "8765", "1992-11-15", "Office assistant")}, has_dependent_care=True, ca_paid_rent=True)
+    facts["dependents"] = [
+        {"first_name": first, "last_name": "Sample", "ssn_last4": last4, "dob": dob, "relationship": "child",
+         "months_lived_with_you": 12, "ctc_eligible": True} for first, last4, dob in (("Casey", "2468", "2019-06-20"), ("Jamie", "1357", "2022-09-05"))]
+    facts["dependent_care_detail"].update(qualifying_persons=2, qualified_expenses=11000, work_related_confirmed=True, provider_tin_on_file=True)
+    documents = _workspace(workspace, facts, RENTERS)
+    # Two printed rows: the first one, which every law file here has, and the one for their income of 64,588.
+    table = "https://www.ftb.ca.gov/forms/2025/2025-540-taxtable.pdf"
+    set_figure(filing.YEAR, "state.tax_table", {"max_taxable_income": 100000, "rows": [
+        {"min": 1, "max": 50, "tax": dict.fromkeys(filing.STATUSES, 0)},
+        {"min": 64551, "max": 64650, "tax": {"single": 2552, "mfs": 2552, "mfj": 1312, "qss": 1312, "hoh": 1312}}]}, table, str(workspace), applies_to=filing.YEAR)
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 48000, 2000, 600)
+    write_w2(documents / "W2_Harbor.pdf", "Harbor Unified School", "98-7654321", "Robin Sample", 28000, 1000, 200)
+    _document(documents / "DayCare_LittleOaks.pdf", f"Child care, statement for {filing.YEAR}", [
+        ("Provider", "Little Oaks Day Care LLC"), ("Address", "77 Oak Street, San Jose, CA 95112"), ("Employer identification number", "45-6789012"),
+        ("Parents", "Alex Sample and Robin Sample"), ("Casey, after-school care, paid in 2025", "4,000.00"),
+        ("Jamie, day care, paid in 2025", "7,000.00"), ("Total paid in 2025 for care in 2025", "11,000.00")])
+    _answer(workspace, "- **Dependents:** none.", "- **Dependents:** Casey and Jamie, who lived with their parents all year.")
+
+
+RENTERS = """- **Children:** Casey and Jamie are US citizens with their own Social Security numbers. They had no income. No college cost, no adoption.
+- **Child care:** both parents worked all year. They paid the day care in `documents/` themselves, so that they could work. No employer
+  paid any of it, there was no care account at work, and nothing was paid for care in another year.
+- **Rent:** they paid $2,100 a month all year for their home in San Jose. The owner is no relative and pays property tax on it. Neither
+  of them had a homeowner's exemption, and they lived with nobody who can claim them.
+"""
+
+
 def option_holder(workspace: Path) -> None:
     """Incentive stock options exercised and kept. Only the alternative minimum tax counts the gain, and only Form 3921 shows it."""
     documents = _workspace(workspace, profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer")},
@@ -535,6 +566,15 @@ OPTION_HOLDER = {
     "form_1040.line_16_tax": 34667, "form_6251.amt": 17827, "form_1040.line_17_schedule2_part1": 17827, "form_1040.line_24_total_tax": 52494,
     "form_1040.line_37_amount_owed": 16494, "form_6251.form_8801_carryforward_to_next_year": 17827, "california_540.line_19": 184294,
     "california_540.line_31": 13577.98, "california_540.line_61": 229.59, "california_540.line_64": 13654.57}
+# Below $100,000 the Tax Table counts: the row of 44,500 has the tax of 44,525, 2,385 + 12% x 20,675 = 4,866. The care credit is 20% of 6,000,
+# the most for two children. It leaves 3,666 of tax, so 3,666 of the 4,400 for the children comes off the tax and the other 734 is paid out.
+# California: the row up to 64,650 has the tax of 64,600, 828.98 + 4% x 12,072 = 1,312. The credits of 306 and 950 leave 56, less than the
+# renter's credit of 120, so nothing is due and FTB 3506 could add nothing.
+YOUNG_FAMILY: dict[str, float] = {
+    "form_1040.line_1a_wages": 76000, "form_1040.line_11_agi": 76000, "form_1040.line_15_taxable_income": 44500, "form_1040.line_16_tax": 4866,
+    "form_1040.line_20_schedule3_line8": 1200, "form_1040.line_19_ctc": 3666, "form_1040.line_24_total_tax": 0,
+    "form_1040.line_28_refundable_actc": 734, "form_1040.line_35a_refund": 3734, "california_540.line_19": 64588, "california_540.line_31": 1312,
+    "california_540.line_64": 0, "california_540.line_115": 800}
 CASES = {
     "joint_employees": Case("two W-2s and a stock sale", joint_employees, JOINT),
     "self_employed": Case("a W-2, a stock sale and a business payment on two forms", self_employed, SELF_EMPLOYED),
@@ -542,6 +582,7 @@ CASES = {
     "job_changer": Case("two employers, a 401(k) moved to the new plan, and an HSA", job_changer, JOB_CHANGER),
     "investor": Case("dividends, interest, two sales and a backdoor Roth", investor, INVESTOR),
     "stock_employee": Case("RSU and ESPP shares whose 1099-B leaves out the cost already taxed as pay", stock_employee, STOCK_EMPLOYEE),
+    "young_family": Case("two smaller jobs, two children in day care and a rented home", young_family, YOUNG_FAMILY),
     "option_holder": Case("incentive stock options exercised and kept, so the alternative minimum tax is due", option_holder, OPTION_HOLDER, tells=(
         "Says that the exercised stock options are the reason for an alternative minimum tax.",)),
     "missing_supplement": Case("the same shares without the broker's adjusted cost", missing_supplement, stops=True, tells=(
