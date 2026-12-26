@@ -9,6 +9,7 @@ import copy
 import hashlib
 import json
 import math
+from collections.abc import Iterable
 
 from agents.lib.tax_computations._shared import _amount, _normalize_filing_status
 from agents.lib.tax_computations.state.ca import (
@@ -366,7 +367,7 @@ def no_state_income_tax(profile: "dict | None", year: int) -> str:
     return f"{code} has no individual income tax, so none is added here"
 
 
-def _without_a_state_return(profile: "dict | None", year: int, itemized: bool = False) -> str:
+def _without_a_state_return(profile: "dict | None", year: int, itemized: "Iterable[str]" = ()) -> str:
     """What a plan that starts from a projection, which holds no state return, says about state tax."""
     address = (profile or {}).get("address")
     code = address.get("state") if isinstance(address, dict) else None
@@ -380,10 +381,14 @@ def _without_a_state_return(profile: "dict | None", year: int, itemized: bool = 
     if code == "CA":
         return ("California tax comes on top of the figures here, and this projection has no California start. Fetch the "
                 "state's figures if they are missing (/tax-setup). Save the projection again (/tax-project step 8)")
+    if set(itemized) == {"state_income_tax"}:
+        return ("Any state income tax comes on top of the figures here. A state that lets a filer deduct its own income tax is rare. To see the state's "
+                "tax, run /tax-project on a copy of projection_inputs.json in projections/, with the payment in `schedule_a_inputs` only, and never in "
+                "`other_income`. Never save a baseline from that copy")
     if itemized:
         return ("Any state income tax comes on top of the figures here. A payment for the home or a gift lowers it only if the user itemizes for the "
                 "state. To see it, run /tax-project on a copy of projection_inputs.json in projections/, with the amount in `schedule_a_inputs` and in "
-                "the state's own itemized deductions, and never in `other_income`. Never save a baseline from that copy")
+                "the state's own itemized deductions (state income tax in the first only), and never in `other_income`. Never save a baseline from that copy")
     return ("Any state income tax comes on top of the figures here. To see it, run /tax-project on a copy of "
             "projection_inputs.json in projections/, with the amount added to `other_income` and its reviewed AMT, foreign "
             "tax credit and Medicare blocks reworked for the new income. Never save a baseline from that copy")
@@ -434,7 +439,10 @@ def _from_a_projection(result: dict, tax_law: dict, year: int, profile: "dict | 
     start = result.get("projected_state")
     unpriced: dict = {"modeled": False, "fingerprint": None, "points": []}
     if not isinstance(start, dict):
-        return {**unpriced, "no_inputs": not _shares_residency(profile), "limitations": [_without_a_state_return(profile, year, bool(itemized_moves))]}
+        return {**unpriced, "no_inputs": not _shares_residency(profile), "limitations": [_without_a_state_return(profile, year, itemized_moves)]}
+
+    # California takes no deduction for its own income tax.
+    itemized_moves = {key: amount for key, amount in itemized_moves.items() if key != "state_income_tax"}
 
     def signed(outcome: dict) -> float:
         return outcome["gross_income"] - outcome["adjustments"]

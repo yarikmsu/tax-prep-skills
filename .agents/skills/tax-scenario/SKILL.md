@@ -43,7 +43,7 @@ model that does not reproduce every credit/schedule of the filed return.
 `KEY=AMOUNT` (signed; a leading `+` on the key or value is allowed). Repeated keys sum.
 Recognized keys: `wages`, `taxable_interest`, `ordinary_dividends`, `qualified_dividends`,
 `capital_gains` (net LTCG), `short_term_gain` (gain or loss; not with `--base`), `ira_distribution`, `roth_conversion` (alias → `ira_distribution`),
-`self_employment_net`, `sep_ira`, `solo_deferral` and `solo_employer` (contributions, below zero; not with `--base`), `cash_gift`, `property_tax` and `mortgage_interest` (below zero; not with `--base`), `other_income`. (Withholding/estimated-payment deltas are out of scope
+`self_employment_net`, `sep_ira`, `solo_deferral` and `solo_employer` (contributions, below zero; not with `--base`), `cash_gift`, `property_tax`, `mortgage_interest` and `state_income_tax` (below zero; not with `--base`), `other_income`. (Withholding/estimated-payment deltas are out of scope
 in v1 — this skill reports the tax effect, not the balance due.)
 
 `qualified_dividends` is the qualified SPLIT of `ordinary_dividends` (1040 line 3a ⊆ 3b): it
@@ -157,11 +157,12 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    | Property tax of the home, paid early | the county's bill: the half that is due next year | `property_tax`: below zero | December 31 |
    | The January mortgage payment, made in December | the lender's statement: the interest until December 31 in that payment, no principal | `mortgage_interest`: below zero | December 31 |
    | Exercise incentive stock options and keep the shares | `/tax-project`: the most that its projection shows with no alternative minimum tax | `{}`: up to that number it does not change this year's tax; `cash` is what the shares cost | December 31 |
-   | A tax payment, or a new W-4 | `/tax-withholding`, `/tax-project` | `{}`: it does not change the tax | its due date |
+   | State income tax still to pay for this year (the January estimate, or the balance), paid in December by a filer who itemizes | `/tax-project`: the state balance; the command refuses more | `state_income_tax`: below zero | December 31 |
+   | Any other tax payment, or a new W-4 | `/tax-withholding`, `/tax-project` | `{}`: it does not change the tax | its due date |
 
    Every `deduction`, `sep_ira`, solo 401(k) and business cost needs `state_follows`, from the state's covered-year instructions: `false`
    where the state does not allow it. California does not allow an HSA, and it allows a SEP-IRA and a solo 401(k). A Schedule A item is not a `deduction` here.
-   For a filer who itemizes, a `cash_gift`, a `property_tax` and a `mortgage_interest` need a projection with `schedule_a_inputs` (`/tax-project`), so that every limit is
+   For a filer who itemizes, a `cash_gift`, a `property_tax`, a `mortgage_interest` and a `state_income_tax` need a projection with `schedule_a_inputs` (`/tax-project`), so that every limit is
    worked again. California counts them only when the projection holds its itemized total (`state_itemized_deductions`).
    That can help a user who takes the federal standard deduction too: California's is much lower, and it has no limit on property tax.
    A property tax payment only moves a deduction from next year to this one. Offer it when this year's saving is larger, and say
@@ -170,6 +171,9 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    A mortgage payment of January 1 pays for December, so its interest counts this year if the lender books it by December 31. Interest for January
    never does (Pub. 936). Ask what the page asks, add `"mortgage_interest_confirmed": true` only when all of it is so, and say in `later` that next
    year holds one payment less.
+   State income tax is deductible in the year it is paid, under the same federal limit as property tax. California gives nothing for it. So check it for every
+   filer who itemizes and still owes the state for this year. Only tax that is really owed counts (Pub. 17). Where another move adds that tax, such as a
+   conversion, put both changes in one move. Add `"state_income_tax_confirmed": true` only when all that the page asks is so, and say in `later` that next year's deduction is smaller.
    A `cash_gift` never pays for itself, so offer it only to a user who wants to give, and say what it costs after the tax.
    Only money is priced here, paid by December 31 straight to a public charity: no goods, no donor-advised fund, no supporting
    organization. A gift that the projection already holds (`charitable_cash_gifts`, `schedule_a_inputs`, `state_itemized_deductions`) is not entered again. Where it holds other
