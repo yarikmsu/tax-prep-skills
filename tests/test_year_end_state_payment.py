@@ -2,6 +2,8 @@
 
 The expected saving is always two whole projections, before and after the payment. Publication 17: an estimated payment is deductible in
 the year it is made, and only with a reasonable basis for it."""
+import math
+
 import pytest
 
 from agents.lib import scenario
@@ -89,29 +91,37 @@ def test_other_changes_of_the_run_move_what_is_still_to_pay():
         _price({"state_income_tax": -less, "ira_distribution": -10000}, start)
 
 
-@pytest.mark.parametrize("wages", [-10000, 20000])
-def test_a_change_of_pay_moves_its_withholding_too(wages):
-    """The employer withholds on the new pay, so the change leaves what is still to pay as it is."""
+def test_a_raise_brings_its_withholding():
+    """The employer withholds on the new pay, so the raise leaves what is still to pay as it is."""
     start = _start()
     most = int(_left(start)) + 1
-    assert _price({"state_income_tax": -most, "wages": wages}, start).state_effect["modeled"]
-    with pytest.raises(scenario.ScenarioError, match="still to pay"):
-        _price({"state_income_tax": -(most + 1), "wages": wages}, start)
+    assert _price({"state_income_tax": -most, "wages": 20000}, start).state_effect["modeled"]
+    with pytest.raises(scenario.ScenarioError, match="still to pay") as stop:
+        _price({"state_income_tax": -(most + 1), "wages": 20000}, start)
+    assert "pay cut" not in str(stop.value)
 
 
-def test_new_income_beside_a_pay_cut_is_taxed_at_the_lower_pay():
-    """The deferral and the conversion take each other's place, so California's tax stays, and only withholding falls."""
+def test_a_pay_cut_does_not_count_on_less_withholding():
+    """An employer can withhold the same on the last paycheck. Then the tax falls and the withholding does not."""
+    start = _start()
+    saved = -_price({"wages": -10000}, start).state_effect["delta_total_tax"]
+    most = math.ceil(_left(start) - saved)
+    assert saved > 500 and most > 0
+    _price({"state_income_tax": -most, "wages": -10000}, start)
+    with pytest.raises(scenario.ScenarioError, match="still to pay") as stop:
+        _price({"state_income_tax": -(most + 1), "wages": -10000}, start)
+    assert "pay cut" in str(stop.value) and "save it again" in str(stop.value)
+
+
+def test_new_income_beside_a_pay_cut_leaves_the_tax_as_it_is():
+    """The deferral and the conversion take each other's place, so California's tax stays, and so does the withholding."""
     start = _start(wages=140000)
     tax = start["projected_state"]["tax"]
     cut = {"wages": -24500}
-    less = tax - _price(cut, start).state_effect["points"][-1]["total_tax"]
     start["projected_state"]["inputs"]["state_withholding"] = tax - 1000
-    most = round(1000 + less)
-    assert most == 2225
+    most = 1000
     whole = {**cut, "ira_distribution": 24500}
     assert _price(whole, start).state_effect["delta_total_tax"] == 0
-    alone = _price({"ira_distribution": 24500}, start).state_effect["delta_total_tax"]
-    assert alone > less + 300, "the conversion on top of the full pay is in a higher bracket"
     _price({**whole, "state_income_tax": -most}, start)
     with pytest.raises(scenario.ScenarioError, match="still to pay"):
         _price({**whole, "state_income_tax": -(most + 1)}, start)
@@ -306,6 +316,15 @@ def test_a_move_that_makes_the_tax_can_hold_its_payment():
     assert alone["total"] is None and "one move" in alone["problem"] and page["together"]["total"] is not None
     whole = _page({**convert, "changes": {**convert["changes"], **pay["changes"]}, "state_income_tax_confirmed": True})
     assert whole["moves"][0]["ready"] and whole["together"]["total"] == page["together"]["total"]
+
+
+def test_the_page_says_each_thing_once():
+    """A note of the page and the same note of one move, or of all moves together, are one paragraph."""
+    more = int(_left(_start())) + 1500
+    for moves in ([PAY], [PAY, {"name": "Convert to Roth", "changes": {"roth_conversion": 3000}, "by": "2026-12-31", "cash": 0, "later": "No tax later."}],
+                  [PAY, {**PAY, "name": "Pay too much", "changes": {"state_income_tax": -more}}]):
+        lines = [line.strip() for line in scenario.render_year_end(_page(*moves)).splitlines() if line.strip().startswith("- ")]
+        assert len(lines) == len(set(lines)) and scenario.STATE_TAX_NOTE in lines
 
 
 def test_the_page_says_what_the_payment_does():
