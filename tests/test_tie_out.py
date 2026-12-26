@@ -827,6 +827,21 @@ def test_a_skip_beside_an_active_form_must_name_its_disposition():
     assert any("no matching evidence" in issue for issue in _issues(kept, second)[0])
 
 
+@pytest.mark.parametrize("form", ["W-2", "1099-K"])
+def test_a_form_for_another_year_is_left_out_and_named(form):
+    """Last year's W-2 stays in many folders. No answer was accepted beside this year's, so a person had to move it."""
+    kept = _form("kept", "W-2", "Acme", "a" * 64, wages=100)
+    old = dict(_form("old", form, "Acme", "b" * 64), skipped="a 2024 form", key_boxes={}, source_form={"tax_year": 2024})
+    issues, disclosures = _issues(kept, old)
+    assert issues == () and any("Document #2 is left out as a form for 2024" in line for line in disclosures)
+    for year in (None, 2025):
+        assert _issues(kept, dict(old, source_form={"tax_year": year} if year else {}))[0], "the year is what sets it apart"
+    counted = dict(old, skipped=None, key_boxes={"wages": 5}, form_type="W-2")
+    assert any("different filing year" in issue for issue in _issues(kept, counted)[0])
+    linked = dict(old, source_form={"tax_year": 2024, "superseded_by": "kept"})
+    assert any("different filing year" in issue for issue in _issues(kept, linked)[0])
+
+
 def test_a_standalone_form_inside_a_consolidated_one_is_included_once():
     consolidated = _form("consolidated", "Consolidated 1099", "Broker", "a" * 64,
                          ordinary_dividends=40, capital_proceeds=1000)

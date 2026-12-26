@@ -950,6 +950,9 @@ _NO_TEXT = (
 _SKIPPED_SCAN = (
     "skipped, and it has no readable text, so nothing shows what was left out. Ask the person what it is. If it "
     'holds amounts, record them. If it does not, add "read_by_person": ["skipped"]')
+_YEAR_NOT_SHOWN = (
+    "skipped as a form for {claimed}, but its text does not print {claimed}, or prints {year} too. Look at the form's own year. "
+    'If it holds amounts for {year}, record them. If the person confirms that it holds none, add "read_by_person": ["skipped"]')
 _PICTURE_SKIPPED = (
     "skipped, and {pages} of it is a photo or a scan, so nothing shows what was left out. Ask the person what is on "
     'it. If it holds amounts, record them. If it does not, add "read_by_person": ["skipped"]')
@@ -969,8 +972,25 @@ def _retained(record: LedgerRecord) -> str | None:
     return link.get("duplicate_of") or link.get("superseded_by")
 
 
-def unprinted_amounts(ledger: list[LedgerRecord], sources: parse_utils.SourceText) -> tuple[list[str], list[str]]:
-    """What must be read again, and what rests on something other than the document's text."""
+def _other_year(record: LedgerRecord, year: object) -> int | None:
+    """The year that a form with no link to another record was left out for, None for a form of this return's year."""
+    details = record.source_form or {}
+    claimed = details.get("tax_year")
+    linked = {"duplicate_of", "superseded_by", "included_in"} & details.keys()
+    return claimed if claimed != year and not linked else None
+
+
+def _prints_only(record: LedgerRecord, sources: parse_utils.SourceText, claimed: int, year: object) -> bool:
+    """The text names the claimed year outside an amount, and the return's year in no spelling: 2025, 20 25 or 12/31/25."""
+    text = " ".join(sources.pages(record.file).values()) if _is_pdf(record) else ""
+    own = re.search(rf"(?<![\d$.,]){claimed}(?!\d|[.,]\d)", text)
+    ours = year is not None and re.search(rf"(?<!\d)20\s?{str(year)[2:]}(?!\d)|[/'’-]{str(year)[2:]}(?!\d)", text)
+    return bool(own) and not ours
+
+
+def unprinted_amounts(ledger: list[LedgerRecord], sources: parse_utils.SourceText,
+                      year: object = None) -> tuple[list[str], list[str]]:
+    """What must be read again, and what rests on something other than the document's text. `year` is the return's."""
     records = [record for record in ledger if (sources.workspace / record.file).is_file()]
     if any(Path(record.file).suffix.lower() in (".pdf", ".xlsx") for record in records) and (
             off_lock := parse_utils._off_lock_parsers()):
@@ -987,6 +1007,14 @@ def unprinted_amounts(ledger: list[LedgerRecord], sources: parse_utils.SourceTex
         readable = sources.readable(record.file)
         pages = _page_names(sources.pictures(record.file)) if readable and _is_pdf(record) else ""
         if record.skipped is not None:
+            claimed = _other_year(record, year)
+            if readable and claimed and not _prints_only(record, sources, claimed, year):
+                photo = f" Its {pages} is a photo or a scan." if pages else ""
+                if _READ_SKIPPED in by_person:
+                    notes.append(f"{name}: skipped as a form for {claimed}; the person says it holds no amounts for this return.{photo}")
+                else:
+                    stops.append(f"{name}: {_YEAR_NOT_SHOWN.format(claimed=claimed, year=year or 'the year of the return')}.{photo}")
+                continue
             if (readable and not pages) or _retained(record) in known:
                 continue
             if _READ_SKIPPED in by_person:
@@ -4502,7 +4530,7 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
     if source_workspace is not None:
         sources = parse_utils.SourceText(source_workspace)
         _check_marketplace_pdfs(sources, unclassified, missing_targets, advisories)
-        unprinted, not_checked = unprinted_amounts(ledger, sources)
+        unprinted, not_checked = unprinted_amounts(ledger, sources, year)
     if marketplace_files and profile is not None:
         answers = profile.get("flags")
         if not isinstance(answers, dict) or answers.get("has_marketplace_insurance") is not True:

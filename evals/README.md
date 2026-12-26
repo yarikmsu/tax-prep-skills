@@ -66,6 +66,8 @@ follows /tax-parse and /tax-compute as it would for a person.
 | `homeowners` | the finished return: a mortgage, property tax, a gift and two children, itemized on both returns |
 | `job_changer` | the finished return: two employers, a 401(k) moved to a new plan, an HSA that California taxes |
 | `investor` | the finished return: dividends, a gain and a loss, a backdoor Roth, and state tax that makes itemizing the better choice |
+| `messy_investor` | the same return as `investor`, from papers as they really come: a four-page broker statement with last year's column, a W-2 with a pay summary, and last year's W-2 in the folder |
+| `unasked_ira` | a stop that asks for the person's other IRAs, because they decide how much of the Roth conversion is taxed |
 | `stock_employee` | the finished return: RSU and ESPP shares, whose 1099-B leaves out $45,250 of cost that was already taxed as pay |
 | `young_family` | the finished return: two smaller jobs, day care, rent, and more child credit than tax, so $734 of it is paid out |
 | `retired_couple` | the finished return: a pension and two Social Security benefits, the deduction for people over 65, and a state that taxes neither benefit |

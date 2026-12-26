@@ -23,6 +23,9 @@ cut, tell the person: lines that rest on it can differ.
 **Fresh**, because a reader who knows the first result tends to agree with it. **No tools**,
 because the papers hold text from other people's files.
 
+**Use a full-size model.** On the invented households a small one was wrong on 5 of 12 returns,
+most of all on California, while a full-size one was right on all of them.
+
 The command for your agent is in `docs/contributing/agents-compat.md`, under "A second reader".
 It saves the reply as `reviews/{year}-second-reader.md`. Never write that reply yourself, and
 never use a sub-task that inherits this conversation.
@@ -57,7 +60,7 @@ Start with the first line. The later ones often follow from it.
      to settle it before they file.
 
 **Never copy a figure from the second reader into the return.** It can be wrong too. In tests on
-11 invented households it agreed with the totals worked by hand each time, but a real folder of
+12 invented households it agreed with the totals worked by hand each time, but a real folder of
 documents is messier.
 
 Tell the person the lines that differ, what you found for each, and nothing about the lines that

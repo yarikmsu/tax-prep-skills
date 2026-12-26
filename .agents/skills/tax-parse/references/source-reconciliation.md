@@ -20,6 +20,12 @@ record and `source_sha256`, including copies and replaced versions.
 - Name the correction in `form_type` too: "Form W-2c", or the 1099 with
   "Corrected". A W-2 is corrected only by a W-2c, so a plain W-2 cannot
   supersede another.
+- For a form for another year, such as last year's W-2, leave the file where it is. Mark it
+  `skipped` with its reason, keep its real `form_type`, and set `source_form.tax_year` to the
+  year it prints. Tie-out lists the document for a check. Where the PDF does not print that year,
+  or prints this return's year too, ask the person whether it holds amounts for this return. If it
+  holds none, add `"read_by_person": ["skipped"]`. Never add that without their answer, and do not
+  move, rename or relabel the file to get past a check.
 - When two or more active forms share the recipient, the form and an issuer
   name (one name's words contained in the other's), give each a distinct
   reviewed `series_id`, such as the account or control number's lineage. A
