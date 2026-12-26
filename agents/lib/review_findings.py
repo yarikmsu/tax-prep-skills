@@ -307,6 +307,8 @@ Check it against the papers of the household: work the return out yourself from 
   the federal rules.
 - Software rounds to whole dollars. A line is wrong only when it differs by more than $5.
 - Where the right amount rests on a fact that the papers do not give, do not guess. Put the question in the questions.
+- An entry on the software return that no paper and no answer supports goes in no_paper. Keep it in your figures, and do not call it wrong.
+  An entry that a paper or an answer contradicts is a wrong line.
 - Leave out any penalty for late payment or for low estimated payments.
 
 Say which lines of the software return are wrong and why. End with one block like this, with plain numbers in dollars:
@@ -314,7 +316,7 @@ Say which lines of the software return are wrong and why. End with one block lik
 ```json
 {{"papers": "{mark}", "totals": {{{totals}}},
  "wrong_lines": [{{"form": "1040", "line": "2b", "software": 0, "right": 0}}],
- "causes": ["..."], "unread": ["..."], "questions": ["..."]}}
+ "causes": ["..."], "no_paper": ["..."], "unread": ["..."], "questions": ["..."]}}
 ```
 
 - totals: {titles}. "right" is what you worked out yourself, or null when you could not. "software" is what the software return prints on
@@ -322,6 +324,8 @@ Say which lines of the software return are wrong and why. End with one block lik
 - wrong_lines: each wrong line, in the order of the forms, with 0 for an empty one. An empty list when the return is right.
 - causes: what went wrong, one short sentence for each mistake, also for one that has no line, such as a form that is missing.
   Empty when nothing is wrong.
+- no_paper: each entry that no paper and no answer supports, with its amount and nothing else, such as "1,200 of taxable interest".
+  Empty when each entry has its paper or answer.
 - unread: the file name of each paper, or part of the software return, that you could not read. Empty when you read them all.
 - questions: what the person must answer or bring before this return can be trusted, one short sentence each. Empty when there is nothing.
 """
@@ -697,7 +701,7 @@ def _check_reply(text: str, mark: str, totals: dict[str, str]) -> dict:
 
 
 def _unchecked(workspace: Path, name: str, reply: dict, totals: dict[str, str], state: str) -> list[str]:
-    """Why "no wrong line" would say more than the check knows: a total that nobody compared, or a paper that nobody read."""
+    """Why "no wrong line" would say more than the check knows: a total nobody compared, an entry with no paper, a paper nobody read."""
     source, open_points = parse_utils.SourceText(workspace), [f"the {state} return: this check covers Form 1040 and California Form 540"] if state else []
     text = _software_text(source, name)
     named = [(row["software"], row["right"]) for row in reply["wrong_lines"]]
@@ -722,6 +726,7 @@ def _unchecked(workspace: Path, name: str, reply: dict, totals: dict[str, str], 
             open_points.append(f"{_one_line(file)}: {problem}")
     if _CUT in text:
         open_points.append("the end of the software return: too long to give whole")
+    open_points += [f"{entry}: no paper and no answer supports it" for entry in _words(reply.get("no_paper"))]
     return open_points + [f"{paper}: the check could not read it" for paper in _words(reply.get("unread"))]
 
 

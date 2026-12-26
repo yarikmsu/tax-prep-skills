@@ -131,7 +131,8 @@ sh agents/lib/run.sh -m agents.lib.review_findings compare --software 'return.pd
 - **It found, in its words.** A mistake can have no line, such as a form that is missing. Treat
   it like a wrong line.
 - **NOT CHECKED.** That part of the return was not checked. Say it first, and say what is
-  missing. Never call such a return right.
+  missing. Never call such a return right. For an entry that no paper supports, ask for the
+  paper, or for the person's own record of the amount in `answers.md`, and check again from 2.
 - **It asks.** A tax figure that `tax_law_{year}.json` lacks is yours to answer: look it up on the
   IRS or state site, name the year it is for, and say if it changes a line. When the state has
   not published it yet, that part is not checked. Put each other question to the person. An answer that can change a line goes into

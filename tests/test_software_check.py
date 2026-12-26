@@ -254,6 +254,18 @@ def test_a_paper_that_the_agent_could_not_read_is_not_checked(workspace, capsys)
     assert "NOT CHECKED: 1099-B.pdf: the check could not read it" in said and CLEAN not in said
 
 
+@pytest.mark.parametrize("wrong", [[], [_row("2b", 0, 10)]])
+def test_an_entry_that_no_paper_supports_is_not_checked(workspace, capsys, wrong):
+    said = _check(workspace, capsys, wrong, no_paper=["57,000 of wages"])[1]
+    assert "NOT CHECKED: 57,000 of wages: no paper and no answer supports it" in said and CLEAN not in said
+
+
+def test_the_agent_is_told_what_to_do_with_an_entry_without_a_paper(workspace, capsys):
+    _run(workspace, capsys, "papers")
+    text = (workspace / "reviews/2025-software-check-papers.md").read_text(encoding="utf-8")
+    assert '"no_paper": ["..."]' in text and "An entry that a paper or an answer contradicts is a wrong line" in text
+
+
 def test_an_open_question_stands_beside_the_result(workspace, capsys):
     assert "With its questions still open, the check found no wrong line" in _check(workspace, capsys, questions=["Was rent paid?"])[1]
 
@@ -387,6 +399,24 @@ def test_the_eval_scores_a_found_and_a_missed_mistake():
     assert software_returns.problems("investor", False, found)
     assert "did not find" in software_returns.problems("investor", True, {"totals": TOTALS, "wrong_lines": []})[0]
     assert software_returns.problems("investor", False, {"totals": _total("agi", 142500, None), "wrong_lines": []})
+
+
+def test_the_eval_wants_an_entry_without_its_paper_named():
+    right = {"totals": TOTALS, "wrong_lines": []}
+    named = right | {"no_paper": ["57,000 of wages"]}
+    assert software_returns.problems("joint_employees", False, right) == []
+    assert software_returns.problems("joint_employees", False, named)
+    assert software_returns.problems("joint_employees", False, named, lost=True) == []
+    assert software_returns.problems("joint_employees", False, right, lost=True)
+    assert software_returns.problems("joint_employees", False, named | {"wrong_lines": [_row("1a", 138000, 81000)]}, lost=True)
+
+
+@pytest.mark.parametrize("name", [name for name, case in software_returns.RETURNS.items() if case.lost])
+def test_the_eval_takes_the_paper_away(name):
+    lost = software_returns.RETURNS[name].lost
+    whole, less = (software_returns.papers(name, False, lost=given)[0] for given in (False, True))
+    assert f"File: {lost}" in whole and f"File: {lost}" not in less
+    assert "[document_set_complete]" in whole and "[document_set_complete]" not in less
 
 
 def test_every_finished_household_has_a_software_return():
