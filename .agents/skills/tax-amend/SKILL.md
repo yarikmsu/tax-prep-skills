@@ -60,19 +60,21 @@ Create and restrict the snapshot directory BEFORE copying anything into it —
 discloses them even when every file inside is owner-only:
 
 ```bash
-mkdir -p archive/{year}/as_filed
+WS="$(sh agents/lib/run.sh -m agents.lib.workspace --path)" && mkdir -p "$WS/archive/{year}/as_filed" || exit 1
 sh agents/lib/run.sh -m agents.lib.secure_fs archive archive/{year} archive/{year}/as_filed || exit 1
 ```
 
 Copy `result.json`, `taxpayer_profile.json`, `parse_ledger.json`,
-`answers.md`, and `summaries/` into `archive/{year}/as_filed/`. Then restrict
+`answers.md`, and `summaries/` from the workspace into its
+`archive/{year}/as_filed/`. Then restrict
 every copy — `secure_fs`, not a bare `chmod -R`: under a POSIX-compatible shell
 on Windows `chmod` only flips the read-only DOS attribute and leaves the whole
 as-filed snapshot readable by every other local account. It applies owner-only
 to each path, files and directories alike, so no separate mode split is needed:
 
 ```bash
-find archive/{year}/as_filed -print0 \
+WS="$(sh agents/lib/run.sh -m agents.lib.workspace --path)" || exit 1
+find "$WS/archive/{year}/as_filed" -print0 \
   | xargs -0 sh agents/lib/run.sh -m agents.lib.secure_fs || exit 1
 ```
 
