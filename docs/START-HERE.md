@@ -104,7 +104,8 @@ is too late.
 5. Prepare the return in your tax software and save its PDF, but do not file yet. Save it
    in the folder that holds `documents/`, next to it and **not inside** it.
 6. `/tax-verify <name of that PDF>`: compares the two, line by line.
-7. `/tax-review`: looks for mistakes and missed deductions.
+7. `/tax-review`: a second agent works the return out again from your documents, and you see
+   only the lines that differ. Then it looks for mistakes and missed deductions.
 
 When the two do not agree, find out why before you file. Either one can be wrong.
 

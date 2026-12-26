@@ -273,3 +273,13 @@ def test_the_skill_uses_the_pair_finalizer_in_both_export_steps():
     summary = text[text.index("### 2."):text.index("### 3.")]
     package = text[text.index("### 4.5."):text.index("### 5.")]
     assert command in summary and command in package
+
+
+def test_a_return_that_no_second_reader_has_seen_is_named(return_workspace, monkeypatch, capsys):
+    _stand_in_gates(monkeypatch)
+    assert _run(return_workspace) == 0
+    assert "second reader" in capsys.readouterr().out
+    (return_workspace / "reviews").mkdir(exist_ok=True)
+    secure_fs.write_secure(return_workspace / "reviews/2025-second-reader.md", "a reply")
+    assert _run(return_workspace) == 0
+    assert "second reader" not in capsys.readouterr().out

@@ -137,6 +137,8 @@ def _main(argv: list[str]) -> int:
                   "sh agents/lib/run.sh -m agents.lib.return_builder --check")
         if to_check:
             print(f"The tie-out left {to_check} point(s) to check by hand before filing. Read them in summaries/_tie_out.md")
+        if not (workspace / "reviews" / f"{year}-second-reader.md").is_file():
+            print("No second reader has worked this return out again from the documents. /tax-review starts with one.")
         return 0
     except FinalizationRefused as exc:
         print("REFUSED: the PDF pair was not published.", file=sys.stderr)
