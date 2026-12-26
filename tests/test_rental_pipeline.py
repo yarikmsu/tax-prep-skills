@@ -125,6 +125,12 @@ def test_rental_omissions_fail_independently_even_with_federal_scope_waiver(tmp_
         assert B._main(['--workspace', str(ws), '--check']) == 2
 
 
+def reread(ws, ledger):
+    for row in ledger['records']:
+        P.write_record(ws, row)
+    P.write_ledger(ws)
+
+
 def test_remaining_aggregate_and_stale_related_review_cannot_survive_input_changes(tmp_path):
     ws = rental_workspace(tmp_path)
     result = read(ws, 'result.json')
@@ -138,7 +144,7 @@ def test_remaining_aggregate_and_stale_related_review_cannot_survive_input_chang
     assert B._main(['--workspace', str(ws), '--check']) == 0
     ledger = read(ws, 'parse_ledger.json')
     next(r for r in ledger['records'] if 'wages' in r['key_boxes'])['key_boxes']['wages'] += 1
-    save(ws, 'parse_ledger.json', ledger)
+    reread(ws, ledger)
     assert not receipt.verify(ws, required=(B.GATE,)).valid
     assert B._main(['--workspace', str(ws)]) == 0
     assert B._main(['--workspace', str(ws), '--check']) == 2
@@ -264,7 +270,7 @@ def test_official_attachment_sequences_and_zero_net_rental_workpapers_survive_pa
     ws = rental_workspace(tmp_path)
     ledger = read(ws, 'parse_ledger.json')
     next(r for r in ledger['records'] if 'wages' in r['key_boxes'])['key_boxes']['wages'] = 200000
-    save(ws, 'parse_ledger.json', ledger)
+    reread(ws, ledger)
     assert B._main(['--workspace', str(ws)]) == 0
     with pytest.raises(F.FilingPackageError, match='review'):
         F.assembly_order(read(ws, 'result.json'))

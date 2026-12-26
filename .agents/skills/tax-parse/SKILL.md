@@ -340,9 +340,9 @@ sh agents/lib/run.sh -m agents.lib.parse_records --build-ledger
 - **Exit 0** means the ledger is written and secured. **Exit 2 — STOP** when a
   record is missing, phantom or duplicated, or a source is refused. Step 12.7
   checks the same inventory. **Exit 1** means the command could not run and blocks.
-- A record is checked against the GATE'S OWN rules when it is written, so an
-  unknown category or a skip carrying amounts is refused there rather than an
-  hour later.
+- **After you correct a record, build the ledger again.** The return is not built
+  or filed while the two differ. A record is checked against the GATE'S OWN rules
+  when it is written: an unknown category or a skip with amounts is refused there.
 
 Rules:
 - **Every inventoried source document gets exactly one record** — parsed with

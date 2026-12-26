@@ -585,6 +585,7 @@ def verify(workspace, required: "tuple[str, ...]" = REQUIRED_GATES, *, material:
     filing_law: dict = {}
     if for_filing:
         from agents.lib.material_evidence import filing_input_issues
+        from agents.lib.parse_records import ledger_drift
         from agents.lib.tie_out import TieOutError, load_ledger
         ledger = []
         try:
@@ -597,6 +598,8 @@ def verify(workspace, required: "tuple[str, ...]" = REQUIRED_GATES, *, material:
             if ledger_path.is_file():
                 captured["parse_ledger.json"] = raw_ledger = ledger_path.read_bytes()
                 ledger = load_ledger(json.loads(raw_ledger))
+                if drift := ledger_drift(workspace, ledger):
+                    material_reasons.append(drift)
         except (OSError, ValueError, RolloverError, TieOutError):
             material_reasons.append("Could not validate parse_ledger.json for filing evidence.")
         law_issues, filing_law = _applicable_law_checks(workspace, captured, result_bytes, ledger)

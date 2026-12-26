@@ -252,8 +252,7 @@ def test_derived_workpaper_year_and_writer_cannot_be_bypassed(tmp_path):
 
 def test_withholding_change_invalidates_receipt_without_changing_income(tmp_path):
     import json
-    from agents.lib import return_builder as B, receipt
-    from agents.lib.secure_fs import write_secure
+    from agents.lib import parse_records, return_builder as B, receipt
     ws=misc_workspace(tmp_path)
     assert B._main(['--workspace',str(ws)])==0
     assert B._main(['--workspace',str(ws),'--check'])==0
@@ -261,7 +260,8 @@ def test_withholding_change_invalidates_receipt_without_changing_income(tmp_path
     row=next(r for r in ledger['records'] if r['doc_id']=='misc')
     row['misc_income']['box_4']=400
     row['key_boxes']['federal_withholding_1099']=400
-    write_secure(ws/'parse_ledger.json',json.dumps(ledger))
+    parse_records.write_record(ws,row)
+    parse_records.write_ledger(ws)
     assert not receipt.verify(ws,required=(B.GATE,)).valid
     assert B._main(['--workspace',str(ws),'--check'])==2
     assert B._main(['--workspace',str(ws)])==0

@@ -35,7 +35,7 @@ _ROOT = str(Path(__file__).resolve().parent.parent.parent)
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 from agents.lib.secure_fs import atomic_path, redact, secure_path  # noqa: E402
-from agents.lib.tie_out import TieOutError, load_ledger  # noqa: E402
+from agents.lib.tie_out import LedgerRecord, TieOutError, load_ledger  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
     SourceInventory,
     WorkspaceError,
@@ -200,6 +200,27 @@ def build_ledger(workspace: Path) -> dict:
     except TieOutError as e:
         raise ParseRecordError(f"the derived ledger is not valid: {redact(e)}") from None
     return ledger
+
+
+def ledger_drift(workspace: Path, ledger: "list[LedgerRecord]") -> str:
+    """Why the saved ledger is older than the records, or "".
+
+    Every gate reads the ledger alone, so a box corrected in its record left the old
+    refund ready to file. A ledger row without a record is not a difference: a small
+    ledger can be written by hand.
+    """
+    def figures(row: LedgerRecord) -> dict:
+        return vars(row) | {"key_boxes": dict(row.key_boxes)}
+    saved = {row.file: figures(row) for row in ledger}
+    try:
+        rows = [load_ledger({"records": [_ledger_view(data)]})[0] for _, data in read_records(workspace)]
+    except ParseRecordError as exc:
+        return str(exc)
+    changed = [source_display_name(row.file) for row in rows if saved.get(row.file) != figures(row)]
+    if not changed:
+        return ""
+    return (f"The parse record of {', '.join(changed)} changed after {LEDGER_NAME} was written. Run "
+            "`sh agents/lib/run.sh -m agents.lib.parse_records --build-ledger`, then compute the return again.")
 
 
 def write_ledger(workspace: Path) -> Path:

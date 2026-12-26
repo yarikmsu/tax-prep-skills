@@ -275,3 +275,22 @@ class TestItDerivesTheEvalFixturesLedger:
                                  "person": "joint", "key_boxes": key_boxes})
         path = PR.write_ledger(ws)
         assert len(T.load_ledger(json.loads(path.read_text(encoding="utf-8")))) == 4
+
+
+def test_the_saved_ledger_repeats_the_records(tmp_path):
+    def drift(rows=None):
+        return PR.ledger_drift(ws, T.load_ledger({"records": saved if rows is None else rows}))
+    ws = _workspace(tmp_path, "W2.pdf", "INT.pdf")
+    assert PR.ledger_drift(ws, []) == "", "a ledger written by hand, with no records"
+    w2 = _record(key_boxes={"wages": 100000.0, "federal_withholding_w2": 12000})
+    PR.write_record(ws, w2 | {"notes": "read twice"})
+    saved = [w2]
+    assert drift() == ""
+    boxes = saved[0]["key_boxes"]
+    assert drift([saved[0] | {"key_boxes": dict(reversed(boxes.items())), "foreign": False}]) == "", "the same row in another form"
+    assert "--build-ledger" in drift([saved[0] | {"key_boxes": boxes | {"wages": 1}}])
+    assert "documents/W2.pdf" in drift([])
+    PR.write_record(ws, _record("int-bank", "documents/INT.pdf", form_type="1099-INT", key_boxes={"taxable_interest": 5}))
+    assert "documents/INT.pdf" in drift() and "W2.pdf" not in drift()
+    (ws / "summaries" / "bad.record.json").write_text("{", encoding="utf-8")
+    assert "could not be read" in drift()
