@@ -315,7 +315,8 @@ def test_the_parse_guide_quotes_that_pattern():
 
 
 @pytest.mark.parametrize("key, real", [("line_19_child_tax_credit", "line_19_ctc"), ("line_12_deduction", "line_12_standard_deduction"),
-                                       ("line_30_refundable_adoption_credit", None), ("line_1c_unreported_tips", None),
+                                       ("line_30_refundable_adoption_credit", None), ("line_1c_unreported_tips", None), ("line_13_qbi_deduction", "line_13a_qbi_deduction"),
+                                       ("line_35_refund", "line_35a_refund"), ("line_12a_standard_deduction", "line_12_standard_deduction"),
                                        ("line_24a_total_tax", "line_24_total_tax")])
 def test_an_amount_on_a_line_that_the_form_does_not_have_is_named(tmp_path, capsys, key, real):
     """A live run typed `line_19_child_tax_credit`: the build went on and showed 13,386 owed in place of a 6,340 refund."""
@@ -343,6 +344,15 @@ def test_a_line_that_the_2026_form_renumbered_is_not_sent_to_the_wrong_one(typed
     named = {field for field in ("line_13a_qbi_deduction", "line_13b_schedule_1a_deductions") if field in str(stop.value)}
     assert named == {"line_13a_schedule_1a_deductions": {"line_13b_schedule_1a_deductions"}, "line_13b_qbi_deduction": {"line_13a_qbi_deduction"},
                      "line_13a_other": {"line_13a_qbi_deduction", "line_13b_schedule_1a_deductions"}}[typed]
+
+
+def test_every_guide_to_unreported_tips_says_where_the_return_is_finished():
+    """Form 4137 puts them on line 1c, which has no field here: the build stops on it."""
+    from agents.lib.capabilities import RULES
+    texts = [_words(REPO / ".agents/skills" / name) for name in ("tax-compute/references/income-and-agi.md",
+             "tax-parse/references/tips-overtime.md", "tax-setup/references/interview.md")]
+    texts.append(next(rule.note for rule in RULES if rule.rule_id == "unreported_allocated_tips"))
+    assert all("no field for line 1c, so finish this return in tax software" in text for text in texts)
 
 
 def test_no_guide_opens_a_taxpayer_file_in_the_toolkits_folder():

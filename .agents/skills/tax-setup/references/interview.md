@@ -912,6 +912,7 @@ federal credit is computed by the engine.
     paired Form 4137 income + FICA are hand-entered they CAN feed
     `qualified_tips` (set `has_qualified_tips` too) — exclude them only while
     that paired treatment is unhandled; don't permanently drop the deduction.
+    The toolkit has no field for line 1c, so finish this return in tax software.
   - Any **overtime pay**? → sets `has_qualified_overtime`. Capture the **FLSA
     premium portion ONLY** (the "half" of time-and-a-half). TY2026 W-2 box12
     TT / NEC1d / MISC14 already report that premium; do not divide it again.

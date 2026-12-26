@@ -1147,9 +1147,13 @@ def _the_name_meant(typed: str) -> str:
     printed = {field: _LINES_2026["form_1040"].get(field, field) for field in SLICE_FIELDS}
     fields = ([field for field, name in printed.items() if name == typed]
               or sorted(field for field, name in printed.items() if form_line(typed) in (form_line(field), form_line(name))))
+    if not fields:  # `line_13` for 13a, or `line_12a` for 12; `line_1c` is neither
+        number, letter = re.fullmatch(r"(\d*)(.*)", form_line(typed)).groups()  # type: ignore[union-attr]
+        fields = sorted(f for f in SLICE_FIELDS if number and (form_line(f) == number if letter else re.fullmatch(number + "[a-z]", form_line(f))))
     if fields:
         return f"{typed}: the name is {' or '.join(fields)}. Move the amount there and remove this line."
-    return f"{typed}: this toolkit has no field for it. Ask the person how to go on, and never add the amount to another line."
+    return (f"{typed}: this toolkit has no field for it. Never add the amount to another line. Remove it here, and tell the "
+            "person to finish the return in tax software, because the totals here leave the amount out.")
 
 
 def _check_components(lines: dict) -> None:
