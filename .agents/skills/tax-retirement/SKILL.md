@@ -193,7 +193,8 @@ Print the rendered markdown. Then summarize for the user:
   windows. The flag is load-bearing — hard-error if missing for MFS.
 - **Income decides the Roth IRA room and the IRA deduction.** A loss or an HSA payment that the user makes after this
   report changes both. A Roth conversion changes only the deduction: its income does not count for the Roth limit
-  (Pub. 590-A, Worksheet 2-1), so never put it in the MAGI for that. Where the room is less than the full limit, run it again with those moves in
+  (Pub. 590-A, Worksheet 2-1). The command takes one `--magi` for both, so with a conversion run it twice: read the Roth IRA
+  row from the run without that income, and every other row from the run with it. Where the room is less than the full limit, run it again with those moves in
   the projection, and tell the user which moves the larger room needs.
 - **State conformity is per account and per year** — fetch the current DOR
   treatment in the matrix above. No state deduction is assumed from a state's

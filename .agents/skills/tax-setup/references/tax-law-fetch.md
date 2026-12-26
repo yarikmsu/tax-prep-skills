@@ -702,7 +702,8 @@ plan reads, and go on:
 
 - **Federal:** brackets, standard deduction, capital gain breakpoints, the child credit, and `salt_cap`,
   `qbi_threshold`, `charitable_non_itemizer` or `savers_credit` where they can concern the user. IRS publishes these
-  the autumn before the year.
+  the autumn before the year. For any business income also `social_security.wage_base`: without it all of the profit
+  is taxed as if no limit existed, with no error. For a filer who is 65 or blind, `additional_standard_deduction`.
 - **Retirement limits** (IRS Notice for the year) and the HSA limits (IRS Rev. Proc. of the spring before).
 - **California:** FTB publishes the year's brackets, standard deduction and exemption credits in the autumn, first in
   Tax News (`https://www.ftb.ca.gov/about-ftb/newsroom/tax-news/index.html` and its past issues). The Form 540

@@ -1067,18 +1067,16 @@ def paychecks_remaining(pay_frequency: str, fraction: float) -> int:
 
 
 def newest_payday(inputs: dict, year: int) -> "datetime.date | None":
-    """The pay date of the newest imported paystub, or None. The as-of date is no pay date: with none stored it is today."""
+    """The pay date of the newest imported paystub, or None. The as-of date is no pay date: with none stored it is today.
+
+    `pay_frequency` is that of one job, and the import does not record which. So several jobs count only when all were paid on one day."""
     provenance = inputs.get("paystub_provenance")
     jobs = provenance.get("jobs") if isinstance(provenance, dict) else None
-    found = []
-    for job in jobs if isinstance(jobs, list) else []:
-        selected = job.get("selected") if isinstance(job, dict) else None
-        try:
-            found.append(datetime.date.fromisoformat(selected["pay_date"]))  # type: ignore[index]
-        except (TypeError, KeyError, ValueError):
-            continue
-    newest = max(found, default=None)
-    return newest if newest is not None and newest.year == year else None
+    try:
+        [newest] = {datetime.date.fromisoformat(job["selected"]["pay_date"]) for job in jobs or []}
+    except (TypeError, KeyError, ValueError):
+        return None
+    return newest if newest.year == year else None
 
 
 def _paydays_left(step: int, last_payday: datetime.date, today: datetime.date) -> int:

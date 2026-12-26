@@ -44,10 +44,12 @@ def test_both_reports_see_the_payday_of_december_31(monkeypatch):
     last, now = datetime.date(YEAR, 12, 17), datetime.date(YEAR, 12, 25)
     inputs = _bonus(0, 24400) | {"tax_year": YEAR, "pay_frequency": "biweekly"}
     assert withholding.build_report(_ca_result(), inputs, None, YEAR, last, today=now).inputs.paychecks_remaining == 0, "no paystub"
-    inputs["paystub_provenance"] = {"jobs": [{"selected": {"pay_date": day}} for day in ("2026-06-01", "2026-12-17")]}
+    inputs["paystub_provenance"] = {"jobs": [{"selected": {"pay_date": "2026-12-17"}}] * 2}
     assert withholding.build_report(_ca_result(), inputs, None, YEAR, last, today=now).inputs.paychecks_remaining == 1
     assert projection.newest_payday(inputs, YEAR) == last and projection.newest_payday(inputs, YEAR + 1) is None
-    assert projection.newest_payday({"paystub_provenance": {"jobs": [None, {}, {"selected": {"pay_date": "soon"}}]}}, YEAR) is None
+    assert projection.newest_payday({"paystub_provenance": {"jobs": [{"selected": {"pay_date": "soon"}}]}}, YEAR) is None
+    other_job = {"paystub_provenance": {"jobs": [*inputs["paystub_provenance"]["jobs"], {"selected": {"pay_date": "2026-12-22"}}]}}
+    assert projection.newest_payday(other_job, YEAR) is None, "the payday of another job starts another count"
     monkeypatch.setattr("agents.lib.paystub.validate_projection_provenance", lambda *_: None)  # the import has its own tests
     report = projection.build_report(_declared_standard(inputs), {"tax_year": YEAR, "filing_status": "Single", "dependents": []},
                                      _tax_law_2026(), None, YEAR, last, today=now)

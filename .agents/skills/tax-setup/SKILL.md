@@ -238,8 +238,8 @@ STOP rule above binds every fetch in it.
 
 - Copy `agents/templates/answers_template.md` → `answers.md`. **Where `answers.md` exists for {year}, never copy over it:**
   it holds answers the user already gave. Add the template's missing sections below them. Where it is for another
-  year, or names none and the user cannot say, move it to `summaries/answers_before_{year}.md`
-  first: an old answer would pass as this year's.
+  year, or names none and the user cannot say, move it to `summaries/answers_before_{year}.txt`
+  first (the later skills read every `.md` there): an old answer would pass as this year's.
   - Replace all `{{PLACEHOLDER}}` values with actual taxpayer data
 
 After creating both files, set restrictive permissions:
