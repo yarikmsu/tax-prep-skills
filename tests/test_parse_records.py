@@ -315,9 +315,18 @@ def test_two_records_of_one_document_name_the_files(tmp_path):
     assert "pending.record.json" in PR.ledger_drift(ws, [])
 
 
-def test_a_bad_record_does_not_print_an_identifier(tmp_path):
-    ws, number = _workspace(tmp_path, "W2.pdf"), "-".join(("900", "12", "3456"))
+def test_building_the_ledger_restricts_a_record_that_an_editor_replaced(tmp_path):
+    ws = _workspace(tmp_path, "W2.pdf")
+    path = PR.write_record(ws, _record())
+    path.chmod(0o644)
+    PR.write_ledger(ws)
+    assert path.stat().st_mode & 0o077 == 0
+
+
+@pytest.mark.parametrize("mark", ["-", "\u00a0", "\t", "\u00ad"])
+def test_a_bad_record_does_not_print_an_identifier(tmp_path, mark):
+    ws, number = _workspace(tmp_path, "W2.pdf"), mark.join(("900", "12", "3456"))
     path = PR.write_record(ws, _record())
     path.write_text(json.dumps(_record() | {number: 1}), encoding="utf-8")
     message = PR.ledger_drift(ws, [])
-    assert "unknown field" in message and number not in message
+    assert "unknown field" in message and "3456" not in message.replace("XXX-XX-3456", "")

@@ -108,7 +108,7 @@ def validate(record: dict, *, where: str = "record") -> dict:
     unknown = sorted(set(record) - ALLOWED_FIELDS)
     if unknown:
         raise ParseRecordError(
-            f"{where} carries unknown field(s) {redact(unknown)}. Known fields are "
+            f"{where} carries unknown field(s) {[redact(key) for key in unknown]}. Known fields are "
             f"{sorted(ALLOWED_FIELDS)} — a misspelt one is silently no amounts "
             "at all, which reads as an empty parse")
     for field in ("boxes", "notes"):
@@ -237,6 +237,8 @@ def ledger_drift(workspace: Path, ledger: "list[LedgerRecord]") -> str:
 def write_ledger(workspace: Path) -> Path:
     workspace = Path(workspace)
     ledger = build_ledger(workspace)
+    for record, _ in read_records(workspace):
+        secure_path(record)  # an editor that replaces the file gives it the default mode
     path = workspace / LEDGER_NAME
     with atomic_path(path) as temp:
         Path(temp).write_text(json.dumps(ledger, indent=2) + "\n", encoding="utf-8")
