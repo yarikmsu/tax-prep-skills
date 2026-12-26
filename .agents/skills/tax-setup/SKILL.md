@@ -181,9 +181,9 @@ sh agents/lib/run.sh -m agents.lib.capabilities --coverage
 ```
 
 Show the coverage row to the user. Exit 2 means the selected form year is
-unreviewed: the return cannot be made yet, so stop before `/tax-parse`. For a
-plan before the year ends, go on with step 4 and then `/tax-project`, whatever
-the row says. Exit 1 means setup needs a corrected profile or a working engine.
+unreviewed: this toolkit cannot make the return yet, so do not go on to `/tax-parse`.
+Go on with step 4 all the same: `/tax-verify` can check the return that tax software
+makes, and before the year ends `/tax-project` can plan it, whatever the row says. Exit 1 means setup needs a corrected profile or a working engine.
 
 ### 4. Fetch Current Tax Law
 

@@ -495,6 +495,13 @@ works the return out from it. `compare` prints only the lines that differ, in fo
 - The papers and the reply stay in `reviews/`, owner-only. They are archived with the return.
 - `python -m evals.second_reader` measures its false alarms on the invented households.
 
+**The short check of `/tax-verify`** uses the same papers, with `--software PDF`, and needs no
+`result.json`. This agent does see the return that it checks, because it has to name the wrong
+lines, so it works the return out first. `compare --software PDF` never calls the return right
+when a total was not worked out, or when the software does not print it. The covered years are
+those of `tax_law_{year}.json`, not those of the engine's state forms.
+`python -m evals.software_returns` measures it on right returns and on planted mistakes.
+
 ### One federal tax computation
 
 `federal_tax` in `agents/lib/tax_computations` works out Form 1040 lines 11 to 24 for every

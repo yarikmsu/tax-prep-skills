@@ -164,7 +164,7 @@ tax-compute  →  Compute all form values from parsed data
       ↓
 tax-generate →  Generate PDF summary from computed results
       ↓
-tax-verify   →  Cross-reference against tax software return
+tax-verify   →  Check the return that tax software made (needs only tax-setup and the documents)
       ↓
 tax-review   →  EA + IRS officer perspective review
       ↓
@@ -181,7 +181,7 @@ tax-fbar     →  Prepare FBAR filing document (if applicable)
 | `tax-parse` | Parse all source documents (W-2, 1099s, bank statements) into structured `summaries/*.md` files | `tax-setup`, source docs in workspace |
 | `tax-compute` | Compute federal 1040 + state return line values, write to `result.json` | `tax-setup`, `tax-parse` |
 | `tax-generate` | Generate a formatted PDF summary of the return | `tax-compute` |
-| `tax-verify <software.pdf>` | Compare computed values against a tax software return (FreeTaxUSA, TurboTax, etc.) line by line | `tax-compute`, software PDF |
+| `tax-verify <software.pdf>` | Check the return that tax software made (FreeTaxUSA, TurboTax, etc.) against the documents, and name each wrong line | `tax-setup`, source docs, software PDF |
 | `tax-review` | Dual-perspective review: Enrolled Agent (missed deductions, optimization) + IRS officer (audit risk, red flags) | `tax-compute` (recommended: `tax-verify` first) |
 | `tax-fbar` | Prepare FBAR (FinCEN 114) filing document for foreign bank accounts | `tax-compute`, foreign account data |
 

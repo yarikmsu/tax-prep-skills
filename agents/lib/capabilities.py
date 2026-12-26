@@ -1600,14 +1600,16 @@ def render_markdown(report: CapabilityReport) -> str:
             "or drop mandatory forms. Options:",
             "",
             "1. Prepare this return in tax software / with a professional, and "
-            "use this toolkit as a checker (`/tax-verify`) and planner.",
-            "2. Proceed WITHOUT these items, understanding the return is "
-            "incomplete: record your explicit acceptance in answers.md and add "
-            "the rule id(s) to `acknowledged_limitations` in "
-            "taxpayer_profile.json — they will be carried on the return's "
-            "limitations manifest.",
-            "",
+            "use this toolkit as a checker (`/tax-verify`, which needs no "
+            "computed return) and planner.",
         ]
+        fixed = [f.rule_id for f in report.blocking if f.rule_id not in _RULES_BY_ID.keys() | _DERIVED_ACKNOWLEDGEABLE]
+        lines += [f"2. No acceptance opens this gate: {', '.join(f'`{rule}`' for rule in fixed)} cannot be acknowledged." if fixed else
+                  "2. Proceed WITHOUT these items, understanding the return is "
+                  "incomplete: record your explicit acceptance in answers.md and add "
+                  "the rule id(s) to `acknowledged_limitations` in "
+                  "taxpayer_profile.json — they will be carried on the return's "
+                  "limitations manifest.", ""]
     else:
         lines += ["No blocking situations — compute may proceed.", ""]
     if report.acknowledged:
@@ -1687,7 +1689,8 @@ def _main(argv: list) -> int:
                 print(" · ".join(fields))
                 if selected.reviewed is False:
                     print(_unreviewed_form_note(selected))
-                    print("The return for this year cannot be made yet. A plan for the year can: /tax-project and the skills after it.")
+                    print("This toolkit cannot make the return for this year yet. It can check the one that tax software makes: go on with the "
+                          "year's tax figures, then /tax-verify. It can also plan the year: /tax-project and the skills after it.")
             return 2 if selected.reviewed is False else 0
         # Captured before the evaluation, for the reason receipt.record's
         # docstring gives: the verdict is bound to the profile this gate read.
