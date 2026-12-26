@@ -386,6 +386,13 @@ def read_liability(result: dict, year: int) -> float:
     liability = _num(raw, "line_24_total_tax")
     if liability < 0:
         raise WithholdingError(f"line_24_total_tax must not be negative, got {liability}.")
+    if liability == 0:
+        # /tax-setup copies a template of zeros with this year in it. Every computed return has a deduction.
+        from agents.lib.scenario import ScenarioError, return_deduction
+        try:
+            return_deduction(result)
+        except ScenarioError as exc:
+            raise WithholdingError(f"The tax on line 24 is 0, and this return was not computed yet. {exc} Before the year ends, use /tax-project.") from None
     return round(liability, 2)
 
 

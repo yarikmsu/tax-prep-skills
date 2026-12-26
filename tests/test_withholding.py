@@ -38,9 +38,20 @@ def test_read_liability_negative_raises():
 
 def test_read_liability_zero_is_valid():
     # A genuine $0-tax return (e.g. liability fully offset) is valid, not an error.
-    # The tax_year guard already rejects uncomputed/blank templates (tax_year is null).
-    result = {"meta": {"tax_year": 2026}, "form_1040": {"line_24_total_tax": 0}}
+    result = {"meta": {"tax_year": 2026}, "form_1040": {"line_12_standard_deduction": 15750, "line_24_total_tax": 0}}
     assert wh.read_liability(result, 2026) == 0.0
+    forced = {"meta": {"tax_year": 2026}, "form_1040": {"line_12_standard_deduction": 0, "line_24_total_tax": 0},
+              "schedule_a": {"use_itemized": True, "itemized_total": 0}}
+    assert wh.read_liability(forced, 2026) == 0.0
+
+
+def test_the_template_that_setup_leaves_is_not_a_return_without_tax():
+    """/tax-setup fills in the year and the status. In December the report then told a person with 200,000 of pay
+    that the tax was $0 and every payment was covered."""
+    template = json.loads((Path(__file__).resolve().parents[1] / "agents/templates/result_template.json").read_text(encoding="utf-8"))
+    template["meta"].update(tax_year=2026, filing_status="Single")
+    with pytest.raises(wh.WithholdingError, match="/tax-compute first"):
+        wh.read_liability(template, 2026)
 
 
 def test_build_inputs_projects_at_current_pace():

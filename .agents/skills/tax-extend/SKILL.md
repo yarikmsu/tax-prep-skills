@@ -68,7 +68,9 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
 Work down this ladder and TELL the user which rung was used:
 
 1. **Computed return** — `result.json` has a computed
-   `form_1040.line_24_total_tax` (and the meta.tax_year matches):
+   `form_1040.line_24_total_tax` (and the meta.tax_year matches). A file whose
+   lines 12 and 24 are both 0 is the template that `/tax-setup` left, not a
+   return without tax: use the projection below. For a computed one:
    - Federal extension payment = line 37 amount owed (line 24 total tax −
      line 33 total payments), floored at $0.
    - CA payment for a checked Form 540 (`computed_tax_year` present) is
