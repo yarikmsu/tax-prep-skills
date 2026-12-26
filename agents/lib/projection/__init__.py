@@ -481,10 +481,11 @@ def _medicare_withholding_note(proj, tax_law: dict) -> "str | None":
 
 def _no_medicare_wages_note(proj, tax_law: dict, filing_status: str) -> "str | None":
     limit = additional_medicare_threshold(tax_law, filing_status)
-    if limit is None or proj.medicare_wages or not proj.wages or proj.wages + max(0.0, proj.self_employment_net) <= limit:
+    if limit is None or proj.wages - proj.medicare_wages <= limit:
         return None
-    return (f"The Medicare wages are entered as 0, so the 0.9% Medicare tax on pay over ${limit:,.0f} is not counted, and the tax can read too low. "
-            "Railroad pay owes the same tax (Form 8959 Part III) and is not in those wages: for railroad pay enter it in `ytd.medicare_wages`.")
+    return (f"More than ${limit:,.0f} of the wages is entered as pay without Medicare wages, so no 0.9% Medicare tax is counted on it. If it is "
+            "railroad pay, the tax reads too low: Form 8959 Part III takes 0.9% of the railroad pay above that limit, apart from other pay and a "
+            "business. Add it to the tax by hand, and what the employer withheld of it to the payments.")
 
 
 def _itemized_deduction_note(federal, state) -> "str | None":
@@ -1431,11 +1432,12 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
     if exempt and (ytd.get("ss_wages") is None or _nonneg_num(ytd["ss_wages"], "ytd.ss_wages")):
         raise ProjectionError("ytd.medicare_wages is 0, and there are wages. Read it from the last paystub, or enter null if it is not known. "
                               "If no Medicare tax is due on this pay, enter 0 in ytd.ss_wages too.")
-    if exempt and (_nonneg_num(ytd.get("medicare_withheld"), "ytd.medicare_withheld") or _declared_answer(overrides, "medicare_wages_over_200k")):
+    later = round(extra_pay - already_paid, 2)  # a bonus or stock still to come: the paystub's zero says nothing about it
+    if exempt and (_nonneg_num(ytd.get("medicare_withheld"), "ytd.medicare_withheld")
+                   or (not later and _declared_answer(overrides, "medicare_wages_over_200k"))):
         raise ProjectionError("ytd.medicare_wages is 0, and ytd.medicare_withheld or forecast_overrides.medicare_wages_over_200k says that there are "
                               "Medicare wages. Read them from the last paystub, or enter null if they are not known.")
-    # As for Social Security: a job that pays none of this tax pays none on its bonus either.
-    medicare_wages = wages if unanswered else 0.0 if exempt else round(max(0.0, ytd_medicare - already_paid) / frac + extra_pay, 2)
+    medicare_wages = wages if unanswered else later if exempt else round(max(0.0, ytd_medicare - already_paid) / frac + extra_pay, 2)
 
     # This tax is on the whole bonus, so the part still to be withheld counts too.
     withheld_federal, withheld_state = (round(sum(full_year_withholding(ytd, overrides, frac, key)), 2)
