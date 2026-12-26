@@ -503,3 +503,10 @@ def test_the_retired_couples_lines_hold_in_the_engine(built):
     assert compute_regular_tax(56900, federal["filing_statuses"]["mfj"]["brackets"], federal["tax_table"]) == lines["form_1040.line_16_tax"]
     state = ca_income_tax(lines["california_540.line_19"], 103600, "mfj", law["state"], personal_count=4, dependent_count=0)
     assert state["line_31"] == 1192 and state["line_31"] - 4 * 153 == lines["california_540.line_64"]
+
+
+@pytest.mark.parametrize("name", [name for name, case in returns.CASES.items() if case.lines and not case.live])
+def test_a_household_with_a_1099r_says_so(built, name):
+    """The retired couple's profile denied the pension that its own document showed."""
+    flags = json.loads((built / name / "taxpayer_profile.json").read_text(encoding="utf-8"))["flags"]
+    assert flags["has_1099r"] is any((built / name / "documents").glob("1099R_*"))

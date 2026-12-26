@@ -178,7 +178,7 @@ def write_1099r(path: Path, payer: str, recipient: str, gross: float, taxable: s
         ("PAYER'S name", payer), ("RECIPIENT'S name", recipient), ("1 Gross distribution", f"{gross:,.2f}"),
         ("2a Taxable amount", taxable), ("2b Taxable amount not determined", "X" if ira == "X" else ""),
         ("4 Federal income tax withheld", f"{federal:,.2f}"), ("7 Distribution code", code), ("IRA/SEP/SIMPLE", ira),
-        ("14 State tax withheld", f"{california:,.2f}")])
+        ("14 State tax withheld", f"{california:,.2f}"), *([("15 State", "CA")] if california else [])])
 
 
 def _workspace(workspace: Path, facts: dict, more: str = "") -> Path:
@@ -476,7 +476,7 @@ def retired_couple(workspace: Path) -> None:
     """A pension, two Social Security benefits and some interest. California taxes no Social Security, and each is over 65."""
     documents = _workspace(workspace, profile(
         "MFJ", {"primary": ("Alex", "Sample", "4321", "1958-04-02", "Retired"), "spouse": ("Robin", "Sample", "8765", "1959-03-15", "Retired")},
-        age_65_plus_primary=True, age_65_plus_spouse=True), RETIRED)
+        age_65_plus_primary=True, age_65_plus_spouse=True, has_1099r=True), RETIRED)
     schedule_1a = "https://www.irs.gov/pub/irs-prior/f1040s1a--2025.pdf"
     for path, value, source in (
             ("federal.additional_standard_deduction", {"married": 1600, "unmarried": 2000}, RP_2024_40),

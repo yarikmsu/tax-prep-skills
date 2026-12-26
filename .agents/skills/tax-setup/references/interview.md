@@ -642,7 +642,8 @@ Set the existing flag true on a yes or maybe; never copy the federal credit.
 `has_dependent_care` also requires a separate FTB 3506 worksheet; only the
 federal credit is computed by the engine, and the tax-law file has no figures
 for the state's. Read `https://www.ftb.ca.gov/forms/{year}/{year}-3506-instructions.html`
-and write in `answers.md`: the most expenses that count, the decimals of lines 7
-and 9 for this income, the income limit and the link.
+and write in `answers.md`: the most expenses that count, the whole tables of
+lines 7 and 9, the income limit and the link. `/tax-compute` picks the decimals
+when the federal AGI is known.
 
 **The interview goes on with Group 3 in `interview-income.md`,** and ends with Group 10 in `../SKILL.md`.
