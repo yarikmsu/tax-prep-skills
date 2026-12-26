@@ -138,6 +138,9 @@ def test_a_bank_number_is_hidden_under_each_label(label, between):
     ("35d Account number\n36 123456", "35d Account number\n36 123456"),
     ("Account number 12345678 Maximum value 150000", "Account number X Maximum value 150000"),
     ("Routing number Account number\n{} 1234567", "Routing number Account number\nX X"),
+    ("{} Routing number", "X Routing number"),
+    ("Account number for 13933 is {}", "Account number for X is X"),
+    ("Account number\n4455 6677 8899", "Account number\nX"),
     ("116 Direct deposit amount 13933", "116 Direct deposit amount 13933")])
 def test_an_amount_beside_a_bank_number_stays(given, left):
     assert review_findings._without_bank_numbers(given.format("01234" + "5678")) == left

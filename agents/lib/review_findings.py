@@ -336,7 +336,7 @@ _CALIFORNIA_TOTALS = (("state_tax", "California total tax (Form 540 line 64)"),
 _SOFTWARE_CHARACTERS = 200_000
 _BANK_LABEL = re.compile(r"\b(?:routing|account|acct|rtn)\b[\s.]*(?:transit\s+)?(?:numbers?\b|no\b|num\b|nbr\b|#|:)", re.IGNORECASE)
 _BANK_NUMBER = re.compile(r"(?<![\d,.])\d(?:[ \xa0-]?\d){4,}(?![\d,.]*\d)")
-_LONG_NUMBER = re.compile(r"(?<![\d,.-])(?:\d(?:-?\d){6,}|\d(?:[ \xa0]\d(?!\d)){6,})(?![\d,.-]*\d)")
+_LONG_NUMBER = re.compile(r"(?<![\d,.-])(?:\d(?:-?\d){6,}|\d(?:[ \xa0]\d(?!\d)){6,}|\d{3,6}(?:[ \xa0]\d{3,6}){2,})(?![\d,.-]*\d)")
 # An amount as a form prints it, and not a line number, a year or a page.
 _FORM_AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})+|\d+\.\d\d\b|\b(?!20\d\d\b)\d{4,}\b")
 
@@ -531,7 +531,7 @@ def _without_bank_numbers(text: str) -> str:
             continue
         start = labels[0].end()
         after, hidden = _BANK_NUMBER.subn("X", line[start:], count=len(labels))
-        lines[number] = line[:start] + after
+        lines[number] = _LONG_NUMBER.sub("X", line[:start] + after)
         if hidden < len(labels):  # The numbers of a form can stand on the line above or below their labels.
             for beside in {number - 1, number + 1} & set(range(len(lines))):
                 lines[beside] = _LONG_NUMBER.sub("X", lines[beside])
