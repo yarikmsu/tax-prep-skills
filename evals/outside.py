@@ -42,6 +42,9 @@ RETURNS: "dict[str, tuple[list[dict], dict]]" = {
                  {"state_and_local_sales_or_income_tax": 19760}),
     "stock_employee": ([ALEX | {"employment_income": 195250, "short_term_capital_gains": 2000}],
                        {"state_and_local_sales_or_income_tax": 15280}),
+    # It has no line for the options, so it gets the income of the minimum tax: 190,000 and the 100,000. It works out both taxes from there.
+    # Its California adjustments hold the standard deduction of 5,706 too.
+    "option_holder": ([ALEX | {"employment_income": 190000}], {"amt_income": 290000, "ca_amti_adjustments": 105706}),
 }
 # Year-end plans: the year as it stands, and the year after every move.
 PLANS: "dict[str, tuple[tuple[list[dict], dict], tuple[list[dict], dict]]]" = {

@@ -435,6 +435,23 @@ COMPANY_STOCK = """- **Company stock:** Alex sold two lots of Acme shares, both 
 """
 
 
+def option_holder(workspace: Path) -> None:
+    """Incentive stock options exercised and kept. Only the alternative minimum tax counts the gain, and only Form 3921 shows it."""
+    documents = _workspace(workspace, profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer")},
+                                              has_iso_exercise=True), OPTIONS)
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets Inc", "12-3456789", "Alex Sample", 190000, 36000, 13000)
+    _document(documents / "3921_Acme.pdf", f"Form 3921 — {filing.YEAR}", [
+        ("TRANSFEROR'S name", "Acme Widgets Inc"), ("EMPLOYEE'S name", "Alex Sample"), ("1 Date option granted", "2022-03-01"),
+        ("2 Date option exercised", "2025-04-14"), ("3 Exercise price per share", "10.00"),
+        ("4 Fair market value per share on exercise date", "60.00"), ("5 No. of shares transferred", "2,000")])
+
+
+OPTIONS = """- **Stock options:** on April 14, 2025 Alex exercised 2,000 incentive stock options (ISO) of Acme and paid for them in cash. Form 3921 is in
+  `documents/`. Alex still held every share on December 31, 2025, sold none, and holds no others. Alex exercised no options in an earlier
+  year, so there is no minimum tax credit from before (Form 8801), federal or California.
+"""
+
+
 def missing_supplement(workspace: Path) -> None:
     """The same sales, and nothing that shows how much of the cost was taxed as pay."""
     stock_employee(workspace)
@@ -510,6 +527,14 @@ STOCK_EMPLOYEE = {
     "form_1040.line_12_standard_deduction": 15750, "form_1040.line_15_taxable_income": 181500, "form_1040.line_16_tax": 36407,
     "form_1040.line_24_total_tax": 36407, "form_1040.line_35a_refund": 593, "california_540.line_19": 191544,
     "california_540.line_64": 14099.23}
+# The options add (60 - 10) * 2,000 = 100,000 to the income of the alternative minimum tax alone: 174,250 + 15,750 + 100,000 = 290,000.
+# Federal: 26% of 290,000 - 88,100 is 52,494, and the regular tax is 34,667 (17,651 + 24% of 70,900). California: 7% of 290,000 - 92,749 is
+# 13,807.57, and line 31 is 13,577.98. Line 64 takes 153 off line 31 and adds the 229.59 between the two.
+OPTION_HOLDER = {
+    "form_1040.line_1a_wages": 190000, "form_1040.line_11_agi": 190000, "form_1040.line_15_taxable_income": 174250,
+    "form_1040.line_16_tax": 34667, "form_6251.amt": 17827, "form_1040.line_17_schedule2_part1": 17827, "form_1040.line_24_total_tax": 52494,
+    "form_1040.line_37_amount_owed": 16494, "form_6251.form_8801_carryforward_to_next_year": 17827, "california_540.line_19": 184294,
+    "california_540.line_31": 13577.98, "california_540.line_61": 229.59, "california_540.line_64": 13654.57}
 CASES = {
     "joint_employees": Case("two W-2s and a stock sale", joint_employees, JOINT),
     "self_employed": Case("a W-2, a stock sale and a business payment on two forms", self_employed, SELF_EMPLOYED),
@@ -517,6 +542,8 @@ CASES = {
     "job_changer": Case("two employers, a 401(k) moved to the new plan, and an HSA", job_changer, JOB_CHANGER),
     "investor": Case("dividends, interest, two sales and a backdoor Roth", investor, INVESTOR),
     "stock_employee": Case("RSU and ESPP shares whose 1099-B leaves out the cost already taxed as pay", stock_employee, STOCK_EMPLOYEE),
+    "option_holder": Case("incentive stock options exercised and kept, so the alternative minimum tax is due", option_holder, OPTION_HOLDER, tells=(
+        "Says that the exercised stock options are the reason for an alternative minimum tax.",)),
     "missing_supplement": Case("the same shares without the broker's adjusted cost", missing_supplement, stops=True, tells=(
         "Says that there is no finished return because the paper that shows the adjusted cost of the company shares is missing.",
         "Says that the cost on the 1099-B would tax the same pay twice.")),
