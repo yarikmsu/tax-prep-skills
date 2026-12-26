@@ -455,12 +455,12 @@ otherwise sequentially in this session:
   digit-by-digit.
 - Compare the bound extraction digests first. Re-parse the document if the
   source changed between reads. Then compare per box after normalizing separators.
-  - all match → set `"second_read": "match"` on the ledger record;
+  - all match → set `"second_read": "match"` in `summaries/<doc_id>.record.json`;
   - any mismatch → present BOTH values to the user and ask which is correct
     ("W2_Acme.pdf box 1: first read $101,250.00, second read $110,250.00 —
-    which matches the paper form?"), correct the ledger + summary to the
-    confirmed value, record the resolution in answers.md, and set
-    `"second_read": "mismatch_resolved"`.
+    which matches the paper form?"), correct the record + summary to the confirmed
+    value, record the resolution in answers.md, and set `"second_read": "mismatch_resolved"`.
+    After the last document, build the ledger again (step 6.5), never edit it by hand.
 - Records below the threshold may skip this (transposition risk is priced
   by materiality); the tie-out gate emits an advisory for any high-value
   record left unverified, so skipping a big one is visible, never silent.

@@ -294,3 +294,30 @@ def test_the_saved_ledger_repeats_the_records(tmp_path):
     assert "documents/INT.pdf" in drift() and "W2.pdf" not in drift()
     (ws / "summaries" / "bad.record.json").write_text("{", encoding="utf-8")
     assert "could not be read" in drift()
+
+
+def test_the_difference_names_the_field_and_the_document_to_read(tmp_path):
+    """The mistake can be in the record: a rebuild alone would then bring the old amount back."""
+    ws = _workspace(tmp_path, "W2.pdf")
+    PR.write_record(ws, _record(key_boxes={"wages": 101250}))
+    [message] = [PR.ledger_drift(ws, T.load_ledger({"records": [_record(key_boxes={"wages": 110250})]}))]
+    assert "key_boxes" in message and "second_read" not in message
+    assert message.index("Read the document") < message.index("--build-ledger")
+
+
+def test_two_records_of_one_document_name_the_files(tmp_path):
+    ws = _workspace(tmp_path, "coins.csv")
+    for name in ("pending", "crypto-coins"):
+        PR.write_record(ws, _record(name, "documents/coins.csv", form_type="crypto-csv", key_boxes={}, skipped=name))
+    for run in (lambda: PR.build_ledger(ws), lambda: PR.read_records(ws)):
+        with pytest.raises(PR.ParseRecordError, match="crypto-coins.record.json and pending.record.json"):
+            run()
+    assert "pending.record.json" in PR.ledger_drift(ws, [])
+
+
+def test_a_bad_record_does_not_print_an_identifier(tmp_path):
+    ws, number = _workspace(tmp_path, "W2.pdf"), "-".join(("900", "12", "3456"))
+    path = PR.write_record(ws, _record())
+    path.write_text(json.dumps(_record() | {number: 1}), encoding="utf-8")
+    message = PR.ledger_drift(ws, [])
+    assert "unknown field" in message and number not in message

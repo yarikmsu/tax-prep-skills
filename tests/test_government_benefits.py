@@ -243,7 +243,8 @@ def test_source_changes_invalidate_receipts_and_rebuild_income_not_just_gross_ta
     raw=json.loads((ws/'parse_ledger.json').read_text())
     row=next(r for r in raw['records'] if r['doc_id']=='benefits')
     row['government_benefits']['unemployment_repaid']=200
-    write_secure(ws/'parse_ledger.json',json.dumps(raw))
+    P.write_record(ws,row)
+    P.write_ledger(ws)
     assert not receipt.verify(ws,required=(B.GATE,)).valid
     assert B._main(['--workspace',str(ws),'--check'])==2
     assert B._main(['--workspace',str(ws)])==0

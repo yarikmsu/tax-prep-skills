@@ -108,7 +108,7 @@ def validate(record: dict, *, where: str = "record") -> dict:
     unknown = sorted(set(record) - ALLOWED_FIELDS)
     if unknown:
         raise ParseRecordError(
-            f"{where} carries unknown field(s) {unknown}. Known fields are "
+            f"{where} carries unknown field(s) {redact(unknown)}. Known fields are "
             f"{sorted(ALLOWED_FIELDS)} — a misspelt one is silently no amounts "
             "at all, which reads as an empty parse")
     for field in ("boxes", "notes"):
@@ -144,7 +144,8 @@ def write_record(workspace: Path, record: dict) -> Path:
 def read_records(workspace: Path) -> "list[tuple[Path, dict]]":
     """Every record file, in a stable order, each parsed and validated."""
     summaries = Path(workspace) / "summaries"
-    out = []
+    out: list[tuple[Path, dict]] = []
+    names: dict[str, str] = {}
     for path in sorted(summaries.glob(f"*{SUFFIX}")) if summaries.is_dir() else []:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -152,6 +153,11 @@ def read_records(workspace: Path) -> "list[tuple[Path, dict]]":
             raise ParseRecordError(
                 f"{redact(path.name)} could not be read: {redact(e)}") from None
         view = validate(data, where=redact(path.name))
+        if first := names.get(view["file"]):
+            raise ParseRecordError(
+                f"{redact(first)} and {redact(path.name)} in summaries/ are both the record of {source_display_name(view['file'])}, a duplicate file: "
+                "its amounts would count twice. Remove the one that is out of date")
+        names[view["file"]] = path.name
         out.append((path, {**data, "file": view["file"]}))
     return out
 
@@ -203,7 +209,7 @@ def build_ledger(workspace: Path) -> dict:
 
 
 def ledger_drift(workspace: Path, ledger: "list[LedgerRecord]") -> str:
-    """Why the saved ledger is older than the records, or "".
+    """Where the saved ledger and the records differ, or "".
 
     Every gate reads the ledger alone, so a box corrected in its record left the old
     refund ready to file. A ledger row without a record is not a difference: a small
@@ -216,11 +222,16 @@ def ledger_drift(workspace: Path, ledger: "list[LedgerRecord]") -> str:
         rows = [load_ledger({"records": [_ledger_view(data)]})[0] for _, data in read_records(workspace)]
     except ParseRecordError as exc:
         return str(exc)
-    changed = [source_display_name(row.file) for row in rows if saved.get(row.file) != figures(row)]
+    changed = []
+    for row in rows:
+        old, new = saved.get(row.file), figures(row)
+        if old != new:
+            fields = ", ".join(key for key in new if old and old[key] != new[key]) or "no row in the ledger"
+            changed.append(f"{source_display_name(row.file)} ({fields})")
     if not changed:
         return ""
-    return (f"The parse record of {', '.join(changed)} changed after {LEDGER_NAME} was written. Run "
-            "`sh agents/lib/run.sh -m agents.lib.parse_records --build-ledger`, then compute the return again.")
+    return (f"The record in summaries/ and {LEDGER_NAME} differ for {'; '.join(changed)}. Read the document again and correct the record if it is wrong. "
+            "Then run `sh agents/lib/run.sh -m agents.lib.parse_records --build-ledger` and compute the return again.")
 
 
 def write_ledger(workspace: Path) -> Path:

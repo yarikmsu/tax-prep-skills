@@ -369,7 +369,8 @@ Prove every parsed document landed on the return — the CP2000 killer:
      and recompute from the new amounts before re-running tie-out.
      For source reconciliation failures, review the expected forms, retained
      versions or business receipts using the source reconciliation reference in `/tax-parse`.
-     Otherwise fix the aggregation (or the ledger, if the parse was wrong) and re-run. NEVER
+     Otherwise fix the aggregation (or, if the parse was wrong, the record in
+     `summaries/`, and build the ledger again) and re-run. NEVER
      proceed to `/tax-generate` past a failed tie-out, and never "fix" a
      mismatch by editing the ledger to match the return without re-checking
      the source document.
