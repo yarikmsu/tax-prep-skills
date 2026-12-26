@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from agents.lib.tax_computations.federal.applicable_law import figures_to_fetch, filing_issues
-from agents.lib.tax_law_fetcher import create_empty_tax_law, create_state_template, set_figure
+from agents.lib.tax_law_fetcher import _get_path, create_empty_tax_law, create_state_template, save_tax_law, set_figure
 from evals import ca_filing_2025 as filing
 from evals import households
 
@@ -63,7 +63,7 @@ def test_a_finished_cache_has_an_empty_list(tmp_path):
 
 def test_only_figures_of_this_person_are_listed():
     listed, notes = _paths(households.profile("MFJ", ALEX))
-    assert not any(word in path for path in listed for word in ("hsa_limits", "irmaa", "qbi", "se_tax", "exchange_rates", "child_tax_credit"))
+    assert not any(word in path for path in listed for word in ("hsa_limits", "irmaa", "qbi_minimum", "se_tax", "exchange_rates", "child_tax_credit"))
     assert "federal.filing_statuses.mfj.standard_deduction" in listed and "federal.filing_statuses.hoh.standard_deduction" not in listed
     assert not any(path.endswith((".amt.exemption.single", ".amt.exemption.mfs")) for path in listed)
     assert any("state template" in note for note in notes), "the cache has no state block yet"
@@ -72,7 +72,7 @@ def test_only_figures_of_this_person_are_listed():
 @pytest.mark.parametrize("year, status, figure", [(2025, "MFJ", None), (2026, "MFJ", "joint_amount"), (2026, "Single", "amount")])
 def test_a_person_who_gives_needs_the_limits_of_a_gift(year, status, figure):
     listed, _ = _paths(households.profile(status, ALEX, has_charitable_giving=True) | {"tax_year": year})
-    assert "federal.charitable_substantiation.acknowledgment_minimum" in listed
+    assert {f"federal.charitable_substantiation.{name}" for name in ("acknowledgment_minimum", "vehicle_acknowledgment_threshold")} <= set(listed)
     assert [path for path in listed if "non_itemizer" in path] == ([f"federal.charitable_non_itemizer.{figure}"] if figure else [])
 
 
@@ -107,9 +107,80 @@ def test_the_order_and_the_shape_fit_the_list_command(tmp_path):
     assert done.returncode == 1 and f"0 of {len(rows)} figures written" in done.stdout, "an empty row is refused"
 
 
+def test_a_half_filled_california_block_keeps_its_rows():
+    """The rate schedules and their map stand or fall together: one schedule alone made the reader refuse the block."""
+    person, law = households.profile("Single", ALEX), create_empty_tax_law(2025) | {"state": create_state_template("CA", 2025)}
+    before = {path for path in _paths(person, law)[0] if path.startswith("state.")}
+    assert {"state.brackets.x", "state.brackets.y", "state.brackets.z", "state.bracket_schedule_by_status", "state.caleitc.income_limit"} <= before
+    law["state"]["brackets"]["x"] = [{"min": 0, "max": None, "rate": .01}]
+    assert before - {path for path in _paths(person, law)[0]} == {"state.brackets.x"}
+    law["state"]["bracket_schedule_by_status"]["single"] = "x"
+    assert {"state.bracket_schedule_by_status.mfj", "state.standard_deduction.single", "state.tax_table"} <= set(_paths(person, law)[0])
+
+
+def test_the_income_limits_of_an_ira_stay_when_one_figure_is_written():
+    law = create_empty_tax_law(2025)
+    law["federal"]["ira_limits"]["contribution_limit"] = 7000
+    listed, _ = _paths(households.profile("Single", ALEX, has_ira_contributions=True), law)
+    assert "federal.ira_limits.roth_income_phaseout.single.start" in listed and "federal.ira_limits" not in listed
+
+
+@pytest.mark.parametrize("code", ["NY", "NC", "WA", "OR"])
+def test_another_state_is_named_as_not_listed(code):
+    person = households.profile("Single", ALEX) | {"address": {"state": code}, "residency": {}}
+    law = create_empty_tax_law(2025) | {"state": create_state_template(code, 2025)}
+    listed, notes = _paths(person, law)
+    assert not any(path.startswith("state.") for path in listed)
+    assert [note for note in notes if f"NO figures for the state of {code}" in note], notes
+
+
+@pytest.mark.parametrize("flag, figure", [("claims_premium_tax_credit", "premium_tax_credit"), ("has_rental_income", "federal.rental"),
+                                          ("has_pfic_taxable_event", "historical_top_rate"), ("has_foreign_accounts", "form_8938_thresholds")])
+def test_a_case_that_is_not_listed_is_named(flag, figure):
+    assert flag in json.loads((REPO / "agents/templates/taxpayer_profile_template.json").read_text(encoding="utf-8"))["flags"]
+    assert any(figure in note for note in _paths(households.profile("Single", ALEX, **{flag: True}))[1])
+    assert not any(figure in note for note in _paths(households.profile("Single", ALEX))[1])
+
+
+def test_the_minimum_deduction_of_an_active_business():
+    flags = {"has_self_employment": True, "qbi_active_trade": True}
+    for year, expected in ((2025, False), (2026, True)):
+        listed, _ = _paths(households.profile("Single", ALEX, **flags) | {"tax_year": year})
+        assert ("federal.qbi_minimum.amount" in listed) is expected
+
+
+def test_a_profile_without_a_state_is_refused():
+    person = households.profile("Single", ALEX) | {"address": {"state": None}, "residency": {}}
+    with pytest.raises(ValueError, match="address.state"):
+        figures_to_fetch(person, create_empty_tax_law(2025))
+    person["flags"]["lives_abroad"] = True
+    assert figures_to_fetch(person, create_empty_tax_law(2025))[0]
+
+
+@pytest.mark.parametrize("status", ["Single", "MFJ", "HoH", "QSS"])
+def test_the_filled_list_goes_in_at_once_and_the_next_one_is_empty(tmp_path, status):
+    full, new = tmp_path / "full", tmp_path / "new"
+    full.mkdir()
+    new.mkdir()
+    households.complete_law(full)
+    law = json.loads((full / "tax_law_2025.json").read_text())
+    flags = {"has_ira_contributions": True, "has_charitable_giving": True, "has_hsa": True, "has_self_employment": True}
+    (new / "taxpayer_profile.json").write_text(json.dumps(households.profile(status, ALEX, **flags)))
+    save_tax_law(2025, create_empty_tax_law(2025) | {"state": create_state_template("CA", 2025)}, str(new))
+    rows = json.loads(_run_cli("needed", "2025", str(new)).stdout)
+    for row in rows:
+        row.update(value=_get_path(law, row["path"]), source=filing.FTB if row["path"].startswith("state.") else filing.IRS)
+    assert len(rows) > 25 and all(row["value"] not in (None, [], {}) for row in rows)
+    (tmp_path / "figures.json").write_text(json.dumps(rows))
+    done = _run_cli("set-many", str(tmp_path / "figures.json"), "--year", "2025", "--workspace", str(new))
+    assert done.returncode == 0, done.stderr
+    assert json.loads(_run_cli("needed", "2025", str(new)).stdout) == []
+
+
 def test_a_state_without_an_income_tax_and_a_profile_with_no_status():
     texas = households.profile("Single", ALEX) | {"address": {"state": "TX"}, "residency": {}}
-    assert not any(path.startswith("state.") for path in _paths(texas)[0])
+    listed, notes = _paths(texas)
+    assert not any(path.startswith("state.") for path in listed) and not any("NO figures" in note for note in notes)
     with pytest.raises(ValueError, match="same covered year"):
         figures_to_fetch(texas, create_empty_tax_law(2026))
     with pytest.raises(ValueError, match="filing_status"):

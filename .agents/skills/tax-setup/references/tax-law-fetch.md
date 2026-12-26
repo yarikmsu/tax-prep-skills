@@ -28,13 +28,18 @@ covered year; part-year deductions, tax and AMT use these annual inputs.
 sh agents/lib/run.sh agents/lib/tax_law_fetcher.py needed {year}
 ```
 
-It prints every figure that the last check of the return can ask for and the cache does not have, with an empty
-`value` and `source`. Fill both from the official page of the covered year and send the file with `set-many` (below).
-Run it again until it prints `[]`. The entries below say where each figure stands and how to read it. A few concern
-only some people and are not on the list: Medicare surcharges (`irmaa`), contribution limits for a plan, the credit
-for savers, exchange rates of a currency that the profile does not name, and California's penalty figures. The SDI
-rate is one too: it matters for a person with two jobs or an SDI deduction. Skip those
-that do not concern this person, also where `freshness` calls them empty.
+It prints the federal and California figures that this person's return can ask for and the cache does not have, with an
+empty `value` and `source`. Fill both from the official page of the covered year and send the file with `set-many`
+(below). Run it again until it prints `[]`. The entries below say where each figure stands and how to read it.
+
+**Read its notes: they name what is not on the list.** It has no figures for the income tax of a state other than
+California, for rented property, for Form 8962, 8621 or 8938. Nor does it have figures that concern only some people:
+- `federal.underpayment_rates` and California's penalty figures, when too little was paid during the year;
+- Medicare surcharges (`irmaa`), workplace plan limits and the credit for savers;
+- the rate of a currency that the profile does not name;
+- `state.sdi_rate`, for a person with two jobs or an SDI deduction.
+
+Skip those that do not concern this person, also where `freshness` calls them empty.
 **For a plan before the year ends** use the last section of this file instead: several figures of the list are not
 published yet, and the plan reads others.
 
