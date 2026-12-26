@@ -25,14 +25,14 @@ LINES = {"line_3a_qualified_dividends": 8788.0, "line_11_agi": 268133.0, "line_1
 EMPTY = {"iso_bargain_element": 0, "amti": 0, "amt": 0}
 
 
-def _check(form=EMPTY, law=LAW, status="HoH", itemized=True, lines=LINES, nets=(43147, 0), salt=39673, senior=0, abroad=False, **more):
+def _check(form=EMPTY, law=LAW, status="HoH", itemized=True, lines=LINES, nets=(43147, 0), salt=39673, senior=0, elsewhere=False, **more):
     result = {"schedule_1a": {"senior": {"allowed": senior}}, "form_1040": {"line_13b_schedule_1a_deductions": senior}, "schedule_a": {"use_itemized": itemized, "salt_deductible": salt}, "schedule_d": {
         "part_i_short_term": {"line_7_net_short_term": nets[0]}, "part_ii_long_term": {"line_15_net_long_term": nets[1]}}}
     if form is not None:
         result["form_6251"] = form
     for section, values in more.items():
         result[section] = {**result.get(section, {}), **values}
-    RB._check_the_amt_was_worked(result, lines, law, status, 2025, excluded_income=abroad)
+    RB._check_the_amt_was_worked(result, lines, law, status, 2025, worked_elsewhere=elsewhere)
 
 
 @pytest.mark.parametrize("form", [EMPTY, None, {"amt": 0}], ids=["the template's zeros", "no form", "a typed zero"])
@@ -148,7 +148,7 @@ def test_a_gain_with_a_special_rate_needs_tax_software(section, line):
     _check(lines=lines, **{section: {line: 500}})
     with pytest.raises(RB.Blocked, match="tax software"):
         _check(lines=lines, **{section: {line: 1000}})
-    _check({"amti": 243496, "amt": 0, "tmt": 39500}, lines=lines, **{section: {line: 1000}})
+    _check({"amti": 243496, "exemption_allowed": 88100, "amt": 0, "tmt": 39500}, lines=lines, **{section: {line: 1000}})
 
 
 def test_a_special_gain_inside_the_exemption_is_left_alone():
@@ -245,7 +245,7 @@ def test_a_form_worked_at_a_wrong_rate_is_refused():
         _check({"amti": 243496, "exemption_allowed": 88100, "tmt": 40402.96, "amt": 1168.36}, lines={**LINES, RB.AMT_FIELD: 1168.36})
 
 
-@pytest.mark.parametrize("more", [{"schedule_d": {RB.LINE_19: 1000}}, {"abroad": True},
+@pytest.mark.parametrize("more", [{"schedule_d": {RB.LINE_19: 1000}}, {"elsewhere": True}, {"form_1116_ftc": {"method": "form_1116"}},
                                   {"form_1040": {"schedule_3_line_1_foreign_tax_credit": 300}, "form_1116_ftc": {"method": "form_1116"}}])
 def test_a_form_of_tax_software_keeps_the_tax_that_is_not_worked_here(more):
     """Gains with a special rate, the worksheet for excluded foreign income, and a foreign tax credit with its own limit for this tax. The exemption is still the one of the year."""
@@ -256,3 +256,17 @@ def test_a_form_of_tax_software_keeps_the_tax_that_is_not_worked_here(more):
     _check(form, lines=lines, **more)
     with pytest.raises(RB.Blocked, match="137,000.00.*88,100.00"):
         _check({**form, "exemption_allowed": 137000}, lines=lines, **more)
+    with pytest.raises(RB.Blocked, match="`exemption_allowed` is 0.00.*88,100.00"):  # nothing else looks at its tax
+        _check({**form, "exemption_allowed": 0}, lines=lines, **more)
+
+
+@pytest.mark.parametrize("abroad, rates, elsewhere", [(False, False, False), (True, False, True), (False, True, True)])
+def test_the_final_check_knows_a_form_that_is_worked_elsewhere(tmp_path, monkeypatch, abroad, rates, elsewhere):
+    """Blank Schedule D lines 18 and 19 beside a source that can hold such a gain count as a special rate, as for the evidence."""
+    seen = []
+    monkeypatch.setattr(RB, "_claims_form_2555", lambda _profile: abroad)
+    monkeypatch.setattr("agents.lib.material_evidence._special_rates_apply", lambda *_: rates)
+    monkeypatch.setattr(RB, "_check_the_amt_was_worked", lambda *_, worked_elsewhere: seen.append(worked_elsewhere))
+    ws = _workspace(tmp_path, records=[{"wages": 100000.0}])
+    assert RB._main(["--workspace", str(ws)]) == 0
+    assert RB._main(["--workspace", str(ws), "--check"]) == 0 and seen == [elsewhere]

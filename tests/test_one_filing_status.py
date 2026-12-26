@@ -26,6 +26,13 @@ def test_the_two_files_name_one_status(result, profile, status):
     assert result.upper() in str(said.value) and profile.upper() in str(said.value)
 
 
+@pytest.mark.parametrize("result, profile, named", [("Single", "Head of Household", "taxpayer_profile.json"), ("Married", "Single", "result.json")])
+def test_a_status_spelled_out_is_not_skipped(result, profile, named):
+    """The reader took the good one of the two and never looked at the corrected one."""
+    with pytest.raises(Blocked, match=f"{named}.*Single/MFJ/MFS/HoH/QSS"):
+        _filing_status({"filing_status": profile}, {"meta": {"filing_status": result}})
+
+
 @pytest.fixture(scope="module")
 def filed(tmp_path_factory):
     folder = tmp_path_factory.mktemp("filed")
@@ -93,6 +100,28 @@ def test_an_income_from_before_the_return_changed_does_not_raise_the_deduction()
     _sheet(100000, PRIMARY, magi=142500, senior=(6000, 1950))
     with pytest.raises(Blocked, match="1,950.00"):
         _sheet(142500, PRIMARY, magi=60000, senior=(6000, 6000))
+
+
+def test_excluded_foreign_income_needs_its_own_income_figure(capsys):
+    """60,000 of AGI and 120,000 excluded are 180,000, and nothing is left of the 6,000 there."""
+    abroad = {**PRIMARY, "claims_foreign_earned_income_exclusion": True}
+    for magi in (0, 60000):
+        with pytest.raises(Blocked, match="schedule_1a.magi.*Form 2555"):
+            _sheet(60000, abroad, magi=magi, senior=(6000, 6000))
+        _sheet(60000, abroad, magi=magi)
+    with pytest.raises(Blocked, match="at most 0.00"):
+        _sheet(60000, abroad, magi=180000, senior=(6000, 6000))
+    assert "NOTE" not in capsys.readouterr().err
+    _sheet(60000, abroad, magi=80000, senior=(6000, 5700))
+
+
+def test_whole_dollars_and_cents_are_both_right_at_a_step(capsys):
+    """The form rounds 100,000.40 to 100,000, and the car loan interest loses 200 for any part of the next 1,000."""
+    for allowed in (2800, 3000):
+        _sheet(100000.40, car_loan=(3000, allowed))
+    assert "NOTE" not in capsys.readouterr().err
+    with pytest.raises(Blocked, match="car_loan"):
+        _sheet(100000.60, car_loan=(3000, 3000))
 
 
 def test_a_deduction_left_out_is_a_note(capsys):

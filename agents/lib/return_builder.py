@@ -1161,7 +1161,8 @@ def _check_the_amt_figures(result: dict, worked: dict, priced_here: bool) -> Non
 
     A form of tax software keeps its own tax where this module does not price it; its exemption is the year's all the same."""
     exemption = _path_num(result, "form_6251.exemption_allowed", "form_6251.exemption_allowed")
-    if exemption and abs(exemption - worked["exemption_allowed"]) >= 5:
+    # Priced here, a form without this line has its tax compared below. Elsewhere nothing else would look at it.
+    if (exemption or not priced_here) and abs(exemption - worked["exemption_allowed"]) >= 5:
         raise Blocked(f"form_6251 `exemption_allowed` is {exemption:,.2f}, and for this filing status, year and income it is "
                       f"{worked['exemption_allowed']:,.2f}. Work Step 6.5 again with `federal.amt` of this filing status.")
     if priced_here and abs(_amt(result) - worked["amt"]) >= 5:
@@ -1175,18 +1176,29 @@ def _check_schedule_1a(result: dict, lines: dict, profile: dict, tax_law: dict, 
     sheet, flags = _section(result, "schedule_1a"), profile.get("flags") or {}
     held = {part: _path_num(result, f"schedule_1a.{part}.allowed", f"schedule_1a.{part}.allowed") for part in ("tips", "overtime", "car_loan", "senior")}
     raw = {part: _path_num(result, f"schedule_1a.{part}.raw", f"schedule_1a.{part}.raw") for part in ("tips", "overtime", "car_loan")}
-    try:
-        # The excluded foreign income only adds to AGI, so a smaller recorded MAGI is from before a change.
-        worked = compute_schedule_1a(
-            filing_status, year, max(lines["line_11_agi"], _maybe_num(sheet.get("magi")) or 0.0),
-            (tax_law.get("federal") or {}).get("schedule_1a") or {}, qualified_tips=raw["tips"], overtime_premium=raw["overtime"],
-            car_loan_interest=raw["car_loan"], primary_age_65=flags.get("age_65_plus_primary") is True,
+    recorded = _maybe_num(sheet.get("magi")) or 0.0
+    if _claims_form_2555(profile) and recorded <= lines["line_11_agi"]:
+        if not any(held.values()):
+            return  # the excluded income is not known here, so neither is a deduction left out
+        raise Blocked("schedule_1a.magi must be the income of line 11 plus the income that Form 2555 excludes (its lines 45 and 50). "
+                      "Without that income the Schedule 1-A deductions are too large. Record it and run compute_schedule_1a again.")
+    # The excluded foreign income only adds to AGI, so a smaller recorded MAGI is from before a change.
+    magi = max(lines["line_11_agi"], recorded)
+
+    def work(income: float) -> dict:
+        return compute_schedule_1a(
+            filing_status, year, income, (tax_law.get("federal") or {}).get("schedule_1a") or {}, qualified_tips=raw["tips"],
+            overtime_premium=raw["overtime"], car_loan_interest=raw["car_loan"], primary_age_65=flags.get("age_65_plus_primary") is True,
             spouse_age_65=flags.get("age_65_plus_spouse") is True)
+
+    try:
+        # A form in whole dollars can stand one step of 1,000 below the income with its cents.
+        worked, most = work(magi), work(min(magi, math.floor(magi + 0.5)))
     except ValueError as exc:
         if not any(held.values()):
             return  # nothing is claimed, and the filing check asks for the figures of an older person
         raise Blocked(f"Schedule 1-A: {redact(exc)}") from None
-    over = [f"{part} {held[part]:,.2f}, at most {worked[part]['allowed']:,.2f}" for part in held if held[part] > worked[part]["allowed"] + _ROUNDING]
+    over = [f"{part} {held[part]:,.2f}, at most {most[part]['allowed']:,.2f}" for part in held if held[part] > most[part]["allowed"] + _ROUNDING]
     if over:
         raise Blocked("Schedule 1-A (line 13b) claims more than this return allows: " + "; ".join(over) + ". `senior` needs a true "
                       "`flags.age_65_plus_primary`, or `age_65_plus_spouse` on a joint return; each other part needs its own amount in `raw`. "
@@ -1196,10 +1208,10 @@ def _check_schedule_1a(result: dict, lines: dict, profile: dict, tax_law: dict, 
               "Social Security number that is valid for work.", file=sys.stderr)
 
 
-def _check_the_amt_was_worked(result: dict, lines: dict, tax_law: dict, filing_status: str, year: int, *, excluded_income: bool = False) -> None:
+def _check_the_amt_was_worked(result: dict, lines: dict, tax_law: dict, filing_status: str, year: int, *, worked_elsewhere: bool = False) -> None:
     """The template's Form 6251 reads 0, so a return that never ran Step 6.5 looked finished with its AMT missing.
 
-    Only the final check asks: the first build runs before that step."""
+    Only the final check asks: the first build runs before that step. `worked_elsewhere`: Form 2555 or a special-rate gain is on the return."""
     from agents.lib.tax_computations import compute_form_6251
     credit = _path_num(result, "form_1040.schedule_3_line_1_foreign_tax_credit", "schedule_3_line_1_foreign_tax_credit")
     # Form 6251 line 10: Schedule 2 line 1z, the Form 8962 repayment here, counts as regular tax.
@@ -1237,9 +1249,9 @@ def _check_the_amt_was_worked(result: dict, lines: dict, tax_law: dict, filing_s
         f"schedule_d.{LINE_18}", f"schedule_d.{LINE_19}", "schedule_a.form_4952_line_4g"))
     if recorded:
         _check_the_amt_income(result, worked["amti"])
-        # Form 1116 has a second limit for this tax, and Form 2555 a second worksheet.
-        own_credit = credit and _section(result, "form_1116_ftc").get("method") == "form_1116"
-        _check_the_amt_figures(result, worked, not (special or own_credit or excluded_income))
+        # Form 1116 has a second limit for this tax: it can give a credit here and none against the regular tax. Form 2555 has a second worksheet.
+        own_credit = _section(result, "form_1116_ftc").get("method") == "form_1116"
+        _check_the_amt_figures(result, worked, not (special or own_credit or worked_elsewhere))
         return
     # Priced above at 0%, 15% or 20%. Form 6251 taxes these gains at no more than 28%, and only what the exemption leaves.
     special = min(max(0.0, worked["amti"] - worked["exemption_allowed"]), special)
@@ -3519,10 +3531,12 @@ def _main(argv: list) -> int:
                       f"disagree with the components they are computed from:\n"
                       f"{_report(changes)}", file=sys.stderr)
                 return _record_the_check(workspace, inputs, "FAILED", 2)
+            from agents.lib.material_evidence import _special_rates_apply
             lines = {**result["form_1040"], **derived}
             status, year = _filing_status(profile, result), _tax_year(result, profile)
             _check_schedule_1a(result, lines, profile, tax_law, status, year)
-            _check_the_amt_was_worked(result, lines, tax_law, status, year, excluded_income=_claims_form_2555(profile))
+            _check_the_amt_was_worked(result, lines, tax_law, status, year,
+                                      worked_elsewhere=_claims_form_2555(profile) or _special_rates_apply(result, profile, ledger))
             _check_the_typed_lines(result, lines, ledger, profile, tax_law, business_tax, medicare)
             print(f"All {len(derived)} derived lines of Form 1040 lines 1-38 "
                   "agree with their components.")
