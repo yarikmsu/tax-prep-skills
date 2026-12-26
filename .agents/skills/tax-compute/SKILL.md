@@ -67,8 +67,8 @@ already started believing them.
 
 **Your own files stay in the workspace.** Put a worksheet, a helper script or a
 printed result in `reviews/`, never in the system's temporary folder, where the
-figures would stay. Make the folder owner-only first, then each file in it:
-`mkdir -p reviews && sh agents/lib/run.sh -m agents.lib.secure_fs reviews`.
+figures would stay. Make the workspace's folder owner-only first, then each file in it:
+`WS="$(sh agents/lib/run.sh -m agents.lib.workspace --path)" && mkdir -p "$WS/reviews" && sh agents/lib/run.sh -m agents.lib.secure_fs "$WS/reviews"`
 
 ### Step 0.5: Tax Law Freshness Verification
 

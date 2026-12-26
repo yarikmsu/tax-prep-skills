@@ -99,18 +99,18 @@ SENSITIVE_SKILL_SECURITY_CALLS = {
     ),
     "tax-review": (
         "-m agents.lib.secure_fs answers.md",
-        "mkdir -p reviews && sh agents/lib/run.sh -m agents.lib.secure_fs reviews",
+        'WS="$(sh agents/lib/run.sh -m agents.lib.workspace --path)" && mkdir -p "$WS/reviews" && sh agents/lib/run.sh -m agents.lib.secure_fs "$WS/reviews"',
         "-m agents.lib.secure_fs reviews/{year}-review.md",
     ),
     "tax-project": (
         "-m agents.lib.secure_fs projection_inputs.json",
-        "mkdir -p projections && sh agents/lib/run.sh -m agents.lib.secure_fs projections",
+        'WS="$(sh agents/lib/run.sh -m agents.lib.workspace --path)" && mkdir -p "$WS/projections" && sh agents/lib/run.sh -m agents.lib.secure_fs "$WS/projections"',
         "-m agents.lib.secure_fs projections/TY{year}_asof_{MM-DD}.md",
         "-m agents.lib.secure_fs answers.md",
     ),
     "tax-withholding": (
         "-m agents.lib.secure_fs projection_inputs.json",
-        "mkdir -p withholding && sh agents/lib/run.sh -m agents.lib.secure_fs withholding",
+        'WS="$(sh agents/lib/run.sh -m agents.lib.workspace --path)" && mkdir -p "$WS/withholding" && sh agents/lib/run.sh -m agents.lib.secure_fs "$WS/withholding"',
         "-m agents.lib.secure_fs withholding/TY{year}_asof_{MM-DD}.md",
         "-m agents.lib.secure_fs answers.md",
     ),

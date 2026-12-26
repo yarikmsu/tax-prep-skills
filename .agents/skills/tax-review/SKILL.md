@@ -440,10 +440,10 @@ Write the FULL Step 4 report to `reviews/{year}-review.md` — the review is a
 workpaper that belongs with the return, not scrollback that vanishes:
 
 ```bash
-mkdir -p reviews && sh agents/lib/run.sh -m agents.lib.secure_fs reviews
+WS="$(sh agents/lib/run.sh -m agents.lib.workspace --path)" && mkdir -p "$WS/reviews" && sh agents/lib/run.sh -m agents.lib.secure_fs "$WS/reviews"
 ```
 
-Now write the report. Only once the file exists, restrict it — the two commands
+Now write the report in that folder of the workspace. Only once the file exists, restrict it — the two commands
 are in separate blocks because running them as one would call `secure_fs` on a
 path that does not exist yet, which exits 1:
 

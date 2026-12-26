@@ -451,9 +451,9 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    Before writing, create and restrict its directory; then restrict the report immediately
    after saving it and print the report:
    ```bash
-   mkdir -p projections && sh agents/lib/run.sh -m agents.lib.secure_fs projections
+   WS="$(sh agents/lib/run.sh -m agents.lib.workspace --path)" && mkdir -p "$WS/projections" && sh agents/lib/run.sh -m agents.lib.secure_fs "$WS/projections"
    ```
-   Now save the report. Only once the file exists, restrict it — the two
+   Now save the report in that folder of the workspace. Only once the file exists, restrict it — the two
    commands are in separate blocks because running them as one would call
    `secure_fs` on a path that does not exist yet, which exits 1:
    ```bash
