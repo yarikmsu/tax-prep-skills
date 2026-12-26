@@ -561,9 +561,9 @@ def test_projection_cli_reads_premium_year_cache_without_mutating_inputs(tmp_pat
 
 def test_the_sale_of_option_shares_is_named_only_where_they_bring_the_tax():
     from agents.lib.projection.exposure import ISO_SALE_NOTE
-    assert ISO_SALE_NOTE in price(*amt_case()).amt_details["notes"]
+    assert ISO_SALE_NOTE.format(year=2026) in price(*amt_case()).amt_details["notes"]
     bonds = price(*amt_case(iso_bargain_element=0, private_activity_bond_interest=150000))
-    assert bonds.amt > 0 and ISO_SALE_NOTE not in bonds.amt_details["notes"]
+    assert bonds.amt > 0 and ISO_SALE_NOTE.format(year=2026) not in bonds.amt_details["notes"]
 
 
 def test_the_report_says_how_much_of_the_minimum_tax_comes_back():

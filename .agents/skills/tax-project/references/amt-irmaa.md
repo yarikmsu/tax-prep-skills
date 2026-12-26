@@ -70,15 +70,17 @@ is too late. Always compare the sale, most of all when the shares fell after the
    own option price and value on that day. Price them apart and sell first where a share lowers the tax most.
    The user must name those shares to the broker at the sale: without that, the oldest shares count as sold.
 3. **Put every other move of the year into the projection first**, such as a 401(k), a Roth conversion or a loss.
-   Each one moves the AMT, so the number of shares comes last.
+   Each one moves the AMT, so the number of shares comes last. The planning tools refuse a start with AMT:
+   to size those moves, use a saved projection that holds the sale of all the shares.
 4. **Run the projection for each choice:** keep all, sell all, the smallest sale with no AMT, and numbers around
    it. For the sold shares take their part out of `iso_bargain_element`, put their pay into
    `forecast_overrides.other_income` and a capital gain or loss into `capital_gains_short`, and set
    `federal_agi_at_review` to the new income.
 5. **Compare federal and state tax together**, because the state taxes that pay too. Where the shares fell only
    a little, the state can take more than the sale saves. Where they did not fall, the sale saves no federal tax.
-   Above the option price, more shares than the smallest sale with no AMT only add tax. Below it, each one adds
-   a capital loss, so also price larger sales until the yearly limit on losses.
+   Above the option price, more shares than the smallest sale with no AMT only add tax, unless the report still
+   shows California AMT: then also price larger sales until that is gone too. Below the option price, each share
+   adds a capital loss, so also price larger sales until the yearly limit on losses.
 6. **Show the credit of keeping the shares.** The report says how much of the AMT is a credit against the regular
    tax of later years (Form 8801). The tax on the pay from a sale never comes back. So give, for each choice, this
    year's federal tax, this year's state tax and that credit, and let the user choose. Advise a sale as a
@@ -89,7 +91,9 @@ is too late. Always compare the sale, most of all when the shares fell after the
    vest. With one, a loss does not count, and the pay is the full gain of the day of the exercise
    ([26 U.S.C. 422(c)(2)](https://www.law.cornell.edu/uscode/text/26/422)).
 
-Then save the projection that holds the chosen sale (step 8 of the skill). The planning tools refuse a start with AMT.
+Where the chosen sale leaves no AMT, save its projection (step 8 of the skill). Where the user keeps some AMT, do
+not save one: the planning tools refuse that start. Then give the moves as a list, each with its saving taken from
+two runs of `/tax-project`, with the move and without it.
 
 ## California AMT (Schedule P 540)
 

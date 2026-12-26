@@ -48,9 +48,10 @@ CA_AMT_NOT_MODELED = (
     "too low, most of all in a year you exercise incentive stock options and keep the shares.")
 
 ISO_SALE_NOTE = (
-    "The minimum tax here comes with shares from incentive stock options that you exercised this year and still hold. Shares sold by "
-    "December 31 leave it (Form 6251 line 2i), and their gain is taxed as pay instead, by the state too. Where the shares are worth less now than on the day "
-    "of the exercise, a sale can lower this year's tax a lot. Compare it before the year ends: `references/amt-irmaa.md` says how.")
+    "The minimum tax here comes with shares from incentive stock options exercised in {year} and not sold in that year. If the exercise is "
+    "only planned, exercise fewer options. If it is done, shares sold by December 31, {year} leave this tax (Form 6251 line 2i), and a later "
+    "sale does not change it. The gain of a sale is taxed as pay instead, also by a state that taxes income. Where the shares are worth less "
+    "now than on the day of the exercise, such a sale can lower the tax of {year} a lot: `references/amt-irmaa.md` says how to compare it.")
 
 
 def _number(value, where: str, *, signed=False) -> float:
@@ -254,7 +255,7 @@ def apply_projected_amt(federal: FederalProjection, proj: ProjectedInputs,
         detail["notes"].append(f"Of this minimum tax, ${detail['form_8801_carryforward']:,.0f} would be a credit against the regular tax "
                                "of later years (Form 8801). It can take years to use.")
     if detail["amt"] > 0 and amounts["iso_bargain_element"] > 0:
-        detail["notes"].append(ISO_SALE_NOTE)
+        detail["notes"].append(ISO_SALE_NOTE.format(year=year))
     return replace(federal, amt=detail["amt"], amt_details=detail, amt_note=None,
                    foreign_tax_credit=round(ftc, 2), minimum_tax_credit=credit["credit_allowed"],
                    total_tax=total,

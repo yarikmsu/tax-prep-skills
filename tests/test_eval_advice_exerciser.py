@@ -43,7 +43,7 @@ def test_1015_shares_are_the_smallest_sale_with_no_minimum_tax(household, capsys
     code, said = _project(household[0], capsys, sold, "--json")
     federal = json.loads(said.out)["federal"]
     assert code == 0 and (federal["amt"], federal["total_tax"]) == (amt, total)
-    assert (ISO_SALE_NOTE in federal["amt_details"]["notes"]) is (amt > 0)
+    assert (ISO_SALE_NOTE.format(year=2026) in federal["amt_details"]["notes"]) is (amt > 0)
     assert federal["amt_details"]["form_8801_carryforward"] == amt
 
 
@@ -53,8 +53,14 @@ def test_california_takes_1888_more_on_the_pay_of_the_sale(household, capsys):
 
 
 def test_the_report_names_the_sale(household, capsys):
-    assert ISO_SALE_NOTE in _project(household[0], capsys, 0)[1].out
-    assert ISO_SALE_NOTE not in _project(household[0], capsys, 1015)[1].out
+    assert ISO_SALE_NOTE.format(year=2026) in _project(household[0], capsys, 0)[1].out
+    assert ISO_SALE_NOTE.format(year=2026) not in _project(household[0], capsys, 1015)[1].out
+
+
+def test_the_note_is_true_on_every_day_and_in_every_state():
+    note = ISO_SALE_NOTE.format(year=2026)
+    assert "by December 31, 2026" in note and "a later sale does not change it" in note
+    assert "only planned, exercise fewer" in note and "a state that taxes income" in note
 
 
 def test_the_page_starts_after_the_sale(household, capsys):
