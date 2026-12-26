@@ -2045,9 +2045,8 @@ class TestTheCouldNotRunCode:
                                                   encoding="utf-8")
         assert RB._main(["--workspace", str(ws)]) == 1
 
-    def test_the_return_meta_status_wins_over_a_later_profile_edit(self, tmp_path):
-        """A profile edited after the return was computed must not silently
-        re-price it under the new status."""
+    def test_a_later_profile_edit_neither_re_prices_the_return_nor_is_ignored(self, tmp_path):
+        """The old status used to win, and a corrected profile left both PDFs with the tax of the wrong one."""
         ws = _workspace(tmp_path, records=[{"wages": 1.0}])
         profile = json.loads((ws / "taxpayer_profile.json").read_text(
             encoding="utf-8"))
@@ -2055,7 +2054,9 @@ class TestTheCouldNotRunCode:
         (ws / "taxpayer_profile.json").write_text(json.dumps(profile),
                                                   encoding="utf-8")
         result = json.loads((ws / "result.json").read_text(encoding="utf-8"))
-        assert RB._filing_status(profile, result) == "MFJ"
+        assert RB._filing_status({}, result) == "MFJ"
+        with pytest.raises(RB.Blocked, match="Two filing statuses"):
+            RB._filing_status(profile, result)
 
 
 class TestTheSkillTellsTheAgentToRunIt:
@@ -3166,6 +3167,12 @@ def _senior_loss_ws(tmp_path, wages, senior, *, name="ws", **others):
     result = json.loads(path.read_text())
     result["schedule_1a"] = {"senior": senior, "total": 6000, **others}
     path.write_text(json.dumps(result))
+    if senior and senior["allowed"]:  # the last check works the deduction again: 6,000 for one person of 65 on a joint return
+        law, profile = json.loads((ws / "tax_law_2026.json").read_text()), json.loads((ws / "taxpayer_profile.json").read_text())
+        law["federal"]["schedule_1a"] = {"senior_amount_per_person": 6000, "senior_phaseout_start": {"mfj": 150000}}
+        profile.setdefault("flags", {})["age_65_plus_primary"] = True
+        (ws / "tax_law_2026.json").write_text(json.dumps(law))
+        (ws / "taxpayer_profile.json").write_text(json.dumps(profile))
     return ws
 
 
@@ -3191,6 +3198,17 @@ def test_the_carryover_worksheet_adds_back_the_senior_deduction(tmp_path, capsys
     # The over-stated 10,000 that line 14 alone would give is refused.
     _edit_schedule_d(ws, loss_carryforward_to_next_year={"short_term": 10000, "long_term": 0})
     assert RB._main(args + ["--check"]) == 2
+
+
+def test_the_last_check_refuses_a_senior_deduction_for_a_person_under_65(tmp_path, capsys):
+    ws = _senior_loss_ws(tmp_path, 50000, _senior(6000))
+    args = ["--workspace", str(ws)]
+    assert RB._main(args) == 0 and RB._main([*args, "--check"]) == 0
+    profile = json.loads((ws / "taxpayer_profile.json").read_text())
+    profile["flags"]["age_65_plus_primary"] = False
+    (ws / "taxpayer_profile.json").write_text(json.dumps(profile))
+    capsys.readouterr()
+    assert RB._main([*args, "--check"]) == 2 and "age_65_plus_primary" in capsys.readouterr().err
 
 
 def test_the_senior_add_back_cannot_move_a_carryover_income_already_absorbs(tmp_path):

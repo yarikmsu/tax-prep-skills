@@ -38,7 +38,8 @@ def baseline(other=40000, *, exempt=0, status="MFJ", apart=None):
 
 
 def report(result=None, delta=None, base=None):
-    return scenario.build_report(result or baseline(), PROFILE, LAW, 2026, "ss-test",
+    result = result or baseline()
+    return scenario.build_report(result, {**PROFILE, "filing_status": result["meta"]["filing_status"]}, LAW, 2026, "ss-test",
                                  delta or {"ira_distribution": 1000}, base, TODAY)
 
 

@@ -58,7 +58,7 @@ from agents.lib.tax_computations import (  # noqa: E402
     net_capital_gains,
     rerun_schedule_a,
 )
-from agents.lib.tax_computations._shared import _normalize_filing_status, qbi_status_key  # noqa: E402
+from agents.lib.tax_computations._shared import _normalize_filing_status, filing_status_conflict, qbi_status_key  # noqa: E402
 from agents.lib.tax_computations.federal import government_benefits, misc_income, salt  # noqa: E402
 from agents.lib.tax_computations.federal.business_deductions import EMPLOYER_SHARE, owner_plan_room  # noqa: E402
 from agents.lib.tax_computations.federal.gambling_income import WORKSHEET_NOTE  # noqa: E402
@@ -851,6 +851,8 @@ def _rate_kwargs(profile: dict, tax_law: dict, filing_status: "str | None",
     """The compute_scenario kwargs: the cache's rates for this filing status,
     and the return's own deduction (`return_deduction`), read last so a
     missing status or rate refuses first."""
+    if conflict := filing_status_conflict(result, profile):
+        raise ScenarioError(conflict)
     full_key = _full_status_key(filing_status)
     ss = result.get("social_security_worksheet")
     if isinstance(ss, dict) and ss.get("regular_worksheet_confirmed") is True:

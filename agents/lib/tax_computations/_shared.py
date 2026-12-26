@@ -229,6 +229,24 @@ def _normalize_filing_status(filing_status) -> str:
     return fs
 
 
+def filing_status_conflict(result: dict, profile: dict) -> str:
+    """Why the return and the profile cannot both be right, or "". Neither file wins: the status is the taxpayer's election.
+
+    QSS and MFJ differ too: they share the brackets, but not the limits of the child credit or the Additional Medicare Tax.
+    A missing or misspelled status is left to the reader that needs it."""
+    statuses = []
+    for status in ((result.get("meta") or {}).get("filing_status"), profile.get("filing_status")):
+        try:
+            statuses.append(_normalize_filing_status(status))
+        except ValueError:
+            return ""
+    if statuses[0] == statuses[1]:
+        return ""
+    return (f"Two filing statuses: result.json was worked as {statuses[0]}, and taxpayer_profile.json says {statuses[1]}. Ask the taxpayer which "
+            "one is right and correct the other file. If the return had the wrong one, run /tax-compute again from its first step: the deduction, "
+            "the credits, the taxes and the state return all depend on the filing status.")
+
+
 def qbi_status_key(filing_status) -> str:
     """Form 8995 instructions reserve the joint threshold for joint returns."""
     status = _normalize_filing_status(filing_status)

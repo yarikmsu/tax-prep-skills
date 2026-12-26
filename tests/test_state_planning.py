@@ -83,7 +83,8 @@ def case(code="NC", agi=60000, status="MFJ"):
 
 
 def report(result, law, delta=None, base=None):
-    return scenario.build_report(result, PROFILE, law, 2025, "state", delta or {"ira_distribution": 1000}, base, TODAY)
+    profile = {**PROFILE, "filing_status": result["meta"]["filing_status"]}
+    return scenario.build_report(result, profile, law, 2025, "state", delta or {"ira_distribution": 1000}, base, TODAY)
 
 
 def test_nc_child_cliff_is_repriced_not_delta_times_rate():
