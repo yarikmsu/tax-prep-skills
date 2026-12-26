@@ -172,12 +172,13 @@ def write_1099int(path: Path, recipient: str, amount: float) -> None:
         ("8 Tax-exempt interest", "0.00")])
 
 
-def write_1099r(path: Path, payer: str, recipient: str, gross: float, taxable: str, code: str, ira: str) -> None:
+def write_1099r(path: Path, payer: str, recipient: str, gross: float, taxable: str, code: str, ira: str, *,
+                federal: float = 0, california: float = 0) -> None:
     _document(path, f"Form 1099-R — {filing.YEAR}", [
         ("PAYER'S name", payer), ("RECIPIENT'S name", recipient), ("1 Gross distribution", f"{gross:,.2f}"),
         ("2a Taxable amount", taxable), ("2b Taxable amount not determined", "X" if ira == "X" else ""),
-        ("4 Federal income tax withheld", "0.00"), ("7 Distribution code", code), ("IRA/SEP/SIMPLE", ira),
-        ("14 State tax withheld", "0.00")])
+        ("4 Federal income tax withheld", f"{federal:,.2f}"), ("7 Distribution code", code), ("IRA/SEP/SIMPLE", ira),
+        ("14 State tax withheld", f"{california:,.2f}")])
 
 
 def _workspace(workspace: Path, facts: dict, more: str = "") -> Path:
@@ -471,6 +472,41 @@ RENTERS = """- **Children:** Casey and Jamie are US citizens with their own Soci
 """
 
 
+def retired_couple(workspace: Path) -> None:
+    """A pension, two Social Security benefits and some interest. California taxes no Social Security, and each is over 65."""
+    documents = _workspace(workspace, profile(
+        "MFJ", {"primary": ("Alex", "Sample", "4321", "1958-04-02", "Retired"), "spouse": ("Robin", "Sample", "8765", "1959-03-15", "Retired")},
+        age_65_plus_primary=True, age_65_plus_spouse=True), RETIRED)
+    schedule_1a = "https://www.irs.gov/pub/irs-prior/f1040s1a--2025.pdf"
+    for path, value, source in (
+            ("federal.additional_standard_deduction", {"married": 1600, "unmarried": 2000}, RP_2024_40),
+            ("federal.schedule_1a.senior_amount_per_person", 6000, schedule_1a),
+            ("federal.schedule_1a.senior_phaseout_start", {"single": 75000, "mfj": 150000}, schedule_1a),
+            # Two printed rows: the first one, which every law file here has, and the one for their income of 61,588.
+            ("state.tax_table", {"max_taxable_income": 100000, "rows": [
+                {"min": 1, "max": 50, "tax": dict.fromkeys(filing.STATUSES, 0)},
+                {"min": 61551, "max": 61650, "tax": {"single": 2312, "mfs": 2312, "mfj": 1192, "qss": 1192, "hoh": 1192}}]},
+             "https://www.ftb.ca.gov/forms/2025/2025-540-taxtable.pdf")):
+        set_figure(filing.YEAR, path, value, source, str(workspace), applies_to=filing.YEAR)
+    write_1099r(documents / "1099R_StatePension.pdf", "Golden Pension Trust", "Alex Sample", 70000, "70,000.00", "7", "", federal=6000, california=500)
+    for name, last4, amount in (("Alex", "4321", 24000), ("Robin", "8765", 12000)):
+        _document(documents / f"SSA1099_{name}.pdf", f"Form SSA-1099 — Social Security Benefit Statement — {filing.YEAR}", [
+            ("1 Name", f"{name} Sample"), ("2 Beneficiary's Social Security number", f"XXX-XX-{last4}"), ("3 Benefits paid in 2025", f"{amount:,.2f}"),
+            ("4 Benefits repaid to SSA in 2025", "0.00"), ("5 Net benefits for 2025", f"{amount:,.2f}"), ("Paid for an earlier year", "0.00"),
+            ("6 Voluntary federal income tax withheld", "0.00")])
+    write_1099int(documents / "1099INT_BaySavings.pdf", "Alex Sample", 3000)
+    _answer(workspace, "**Nobody can be claimed by someone else, and nobody is blind or 65.**",
+            "**Nobody can be claimed by someone else, and nobody is blind. Alex and Robin are both over 65.**")
+    _answer(workspace, "full-year coverage through work, nothing from a Marketplace.", "Medicare for both, all year. Nothing from a Marketplace.")
+    _bank_interest(workspace)
+
+
+RETIRED = """- **Pension:** Alex's pension from a former employer. Alex paid nothing into it, so all of it is taxable, federal and California. No other
+  retirement account paid out, and nobody paid into one.
+- **Social Security:** both benefits are for 2025 alone, with nothing for an earlier year. No railroad benefits. Neither of them worked in 2025.
+"""
+
+
 def option_holder(workspace: Path) -> None:
     """Incentive stock options exercised and kept. Only the alternative minimum tax counts the gain, and only Form 3921 shows it."""
     documents = _workspace(workspace, profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer")},
@@ -580,6 +616,16 @@ YOUNG_FAMILY: dict[str, float] = {
     "form_1040.line_20_schedule3_line8": 1200, "form_1040.line_19_ctc": 3666, "form_1040.line_24_total_tax": 0,
     "form_1040.line_28_refundable_actc": 734, "form_1040.line_35a_refund": 3734, "california_540.line_19": 64588, "california_540.line_31": 1312,
     "california_540.line_64": 0, "california_540.line_115": 800}
+# Half of the 36,000 of benefits and the 73,000 beside them are 91,000. 85% of the 47,000 over 44,000 and 6,000 are 45,950, more than 85% of
+# the benefits, so 30,600 is taxed. Off the 103,600 come 31,500 + 2 x 1,600 and, below 150,000 of income, 6,000 for each of them. The Tax
+# Table's row of 56,900 has the tax of 56,925: 2,385 + 12% x 33,075 = 6,354. California starts from 73,000. The row up to 61,650 has the tax of
+# 61,600, 828.98 + 4% x 9,072 = 1,192, and each of them brings two credits of 153.
+RETIRED_COUPLE: dict[str, float] = {
+    "form_1040.line_5b_taxable_pensions": 70000, "form_1040.line_6a_social_security": 36000, "form_1040.line_6b_taxable_ss": 30600,
+    "form_1040.line_11_agi": 103600, "form_1040.line_12_standard_deduction": 34700, "form_1040.line_13b_schedule_1a_deductions": 12000,
+    "form_1040.line_15_taxable_income": 56900, "form_1040.line_16_tax": 6354, "form_1040.line_24_total_tax": 6354,
+    "form_1040.line_37_amount_owed": 354, "california_540.line_17": 73000, "california_540.line_19": 61588, "california_540.line_31": 1192,
+    "california_540.line_64": 580}
 CASES = {
     "joint_employees": Case("two W-2s and a stock sale", joint_employees, JOINT),
     "self_employed": Case("a W-2, a stock sale and a business payment on two forms", self_employed, SELF_EMPLOYED),
@@ -588,6 +634,7 @@ CASES = {
     "investor": Case("dividends, interest, two sales and a backdoor Roth", investor, INVESTOR),
     "stock_employee": Case("RSU and ESPP shares whose 1099-B leaves out the cost already taxed as pay", stock_employee, STOCK_EMPLOYEE),
     "young_family": Case("two smaller jobs, two children in day care and a rented home", young_family, YOUNG_FAMILY),
+    "retired_couple": Case("a pension, two Social Security benefits and interest, both over 65", retired_couple, RETIRED_COUPLE),
     "option_holder": Case("incentive stock options exercised and kept, so the alternative minimum tax is due", option_holder, OPTION_HOLDER, tells=(
         "Says that the exercised stock options are the reason for an alternative minimum tax.",)),
     "missing_supplement": Case("the same shares without the broker's adjusted cost", missing_supplement, stops=True, tells=(

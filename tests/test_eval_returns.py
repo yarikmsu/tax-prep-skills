@@ -489,3 +489,17 @@ def test_the_young_familys_lines_come_from_the_tables(built):
     assert lines["form_1040.line_19_ctc"] + lines["form_1040.line_28_refundable_actc"] == 2 * 2200
     state = ca_income_tax(lines["california_540.line_19"], 76000, "mfj", law["state"], personal_count=2, dependent_count=2)
     assert state["line_31"] == lines["california_540.line_31"] and state["line_31"] - 306 - 950 < 120
+
+
+def test_the_retired_couples_lines_hold_in_the_engine(built):
+    from agents.lib.tax_computations import compute_regular_tax, compute_taxable_ss
+    from agents.lib.tax_computations.state.ca import ca_income_tax
+    lines = households.RETIRED_COUPLE
+    law = json.loads((built / "retired_couple" / "tax_law_2025.json").read_text(encoding="utf-8"))
+    taxed = compute_taxable_ss(36000, 73000, 0, filing_status="MFJ")["taxable_ss"]
+    assert taxed == lines["form_1040.line_6b_taxable_ss"] and 73000 + taxed == lines["form_1040.line_11_agi"]
+    assert lines["form_1040.line_11_agi"] - 34700 - 12000 == lines["form_1040.line_15_taxable_income"]
+    federal = law["federal"]
+    assert compute_regular_tax(56900, federal["filing_statuses"]["mfj"]["brackets"], federal["tax_table"]) == lines["form_1040.line_16_tax"]
+    state = ca_income_tax(lines["california_540.line_19"], 103600, "mfj", law["state"], personal_count=4, dependent_count=0)
+    assert state["line_31"] == 1192 and state["line_31"] - 4 * 153 == lines["california_540.line_64"]
