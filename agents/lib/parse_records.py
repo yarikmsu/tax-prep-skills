@@ -34,8 +34,9 @@ from pathlib import Path
 _ROOT = str(Path(__file__).resolve().parent.parent.parent)
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
+from agents.lib.parse_utils import SourceText  # noqa: E402
 from agents.lib.secure_fs import atomic_path, redact, secure_path  # noqa: E402
-from agents.lib.tie_out import LedgerRecord, TieOutError, load_ledger  # noqa: E402
+from agents.lib.tie_out import LedgerRecord, TieOutError, load_ledger, unprinted_amounts  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
     SourceInventory,
     WorkspaceError,
@@ -68,6 +69,7 @@ LEDGER_FIELDS = frozenset({
     "source_sha256", "broker_sales", "digital_proceeds",
     "source_form",
     "business_receipts", "business_activity_id", "business_costs",
+    "amount_parts", "read_by_person",
 })
 RECORD_ONLY_FIELDS = frozenset({
     # The boxes AS READ, label by label, before any category judgement. This is
@@ -208,6 +210,14 @@ def build_ledger(workspace: Path) -> dict:
     return ledger
 
 
+def _require_printed_amounts(workspace: Path) -> None:
+    """The tie-out asks this again. Here the document is still open."""
+    ledger = load_ledger(build_ledger(workspace))
+    unprinted, _ = unprinted_amounts(ledger, SourceText(workspace))
+    if unprinted:
+        raise ParseRecordError("\n  ".join(unprinted))
+
+
 def ledger_drift(workspace: Path, ledger: "list[LedgerRecord]") -> str:
     """Where the saved ledger and the records differ, or "".
 
@@ -273,6 +283,7 @@ def _main(argv: list) -> int:
         parser.print_usage()
         return 1
     try:
+        _require_printed_amounts(workspace)
         if args.check:
             ledger = build_ledger(workspace)
             print(f"{len(ledger['records'])} record(s) derive a valid ledger.")

@@ -86,7 +86,7 @@ def test_the_gate_order_and_check_only_mode_are_fixed():
     assert finalize.GATES == (
         (capabilities._main, ()),
         (return_builder._main, ("--check",)),
-        (tie_out._main, ()),
+        (tie_out._main, ("--json",)),
     )
 
 

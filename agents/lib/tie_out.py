@@ -67,12 +67,14 @@ import json
 import math
 import re
 import sys
+from collections import defaultdict
 from dataclasses import dataclass, replace
 from itertools import combinations
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
-from agents.lib import material_evidence, receipt  # noqa: E402
+from agents.lib import material_evidence, parse_utils, receipt  # noqa: E402
+from agents.lib.parse_utils import printed_cents  # noqa: E402
 from agents.lib.tax_computations.federal import payments as federal_payments  # noqa: E402
 from agents.lib.tax_computations.federal import schedule_c  # noqa: E402
 from agents.lib.tax_computations.federal import source_reconciliation  # noqa: E402
@@ -664,6 +666,8 @@ class LedgerRecord:
     business_receipts: "list[dict] | None" = None
     broker_sales: list[dict] | None = None
     digital_proceeds: float = 0
+    amount_parts: dict[str, list[float]] | None = None
+    read_by_person: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -694,6 +698,7 @@ class TieOutReport:
     source_issues: "tuple[str, ...]" = ()
     source_disclosures: "tuple[str, ...]" = ()
     refused_documents: "tuple[str, ...]" = ()
+    unprinted_amounts: "tuple[str, ...]" = ()
 
 
 def _num(value, where: str) -> float:
@@ -807,11 +812,9 @@ def _names_form_1095a(filename: str) -> bool:
 _FORM_1095A_LABELS = ("1095A", "RECIPIENTINFORMATION", "MARKETPLACEASSIGNEDPOLICYNUMBER", "COVEREDINDIVIDUALS")
 
 
-def _check_marketplace_pdfs(workspace: Path, files: set[str], missing: list[str],
+def _check_marketplace_pdfs(sources: parse_utils.SourceText, files: set[str], missing: list[str],
                             advisories: list[str]) -> None:
     """Look for the printed form even in a misclassified or skipped PDF."""
-    from agents.lib import parse_utils
-
     pdfs = [name for name in sorted(files) if Path(name).suffix.lower() == ".pdf"]
     # Extraction refuses every PDF off the lock, which would read below as a
     # folder of unreadable documents and pass.
@@ -822,12 +825,7 @@ def _check_marketplace_pdfs(workspace: Path, files: set[str], missing: list[str]
         return
     unread = []
     for name in pdfs:
-        path = workspace / name
-        try:
-            pages = parse_utils.extract_pdf_text(str(path), workspace=str(workspace))
-        except Exception:
-            # Never include a parser's message: it can quote the document.
-            pages = {}
+        pages = sources.pages(name)
         if not pages or any(not page.strip() for page in pages.values()):
             unread.append(source_display_name(name))
         for page in pages.values():
@@ -839,6 +837,136 @@ def _check_marketplace_pdfs(workspace: Path, files: set[str], missing: list[str]
     if unread:
         advisories.append("Not screened for Form 1095-A, because the PDF or a page of it could not be read. Open each and "
                           f"check that it is not one: {', '.join(unread)}.")
+
+
+_READ_LOTS = "broker_sales"
+_READ_SKIPPED = "skipped"
+
+# Categories the parse works out from other figures (shares times a price, a count,
+# a share of overtime pay). No document has to print them, so they are only named.
+_WORKED_OUT = frozenset({
+    "iso_bargain", "espp_purchase_info", "employer_stock_basis_adjustment", "collectibles_transactions",
+    "collectibles_long_term_gain", "qualified_overtime_premium",
+})
+
+
+def _breakdown(record: LedgerRecord, category: str) -> list[float]:
+    """The printed amounts a record already lists behind one category."""
+    if category in (record.amount_parts or {}):
+        return (record.amount_parts or {})[category]
+    if category == "other_state_withholding":
+        return [amount for _, amount in record.other_state_withholding_by_state]
+    if category == "other_local_withholding":
+        return [amount for _, amount in record.other_local_withholding_by_locality]
+    if category == "self_employment_book_gross":
+        return [row["amount"] for row in record.business_receipts or []]
+    if category in ("rental_gross_rents", "rental_reported_rents"):
+        return [row["rents"] for row in (record.rental_source or {}).get("entries", [])]
+    if category == "rental_operating_expenses":
+        return [amount for row in (record.rental_source or {}).get("entries", []) for amount in row["expenses"].values()]
+    return []
+
+
+def _figure(value) -> float:
+    """The amount, or 0 for what is not one: the check that owns the field refuses it there."""
+    return value if type(value) in (int, float) and math.isfinite(value) else 0
+
+
+def _lots_are_printed(sales: list[dict], printed: set[int]) -> bool:
+    """Each lot's columns, where one lot of a box may be the printed subtotal less the others."""
+    for column in ("proceeds", "reported_basis", "wash_sale"):
+        boxes = defaultdict(list)
+        for sale in sales:
+            boxes[str(sale["box"])].append(_figure(sale.get(column)))
+        for values in boxes.values():
+            unprinted = [value for value in values if value and printed_cents(value) not in printed]
+            if len(unprinted) > 1 or unprinted and printed_cents(sum(values)) not in printed:
+                return False
+    return True
+
+
+def _unprinted(record: LedgerRecord, sources: parse_utils.SourceText, everywhere: set[int]) -> list[str]:
+    """The record's amounts, by category or cost reference, that its document does not print."""
+    printed = sources.amounts(record.file)
+    boxes = dict(record.key_boxes)
+    routes = source_reconciliation._K_ROUTES
+    gross = boxes.get(source_reconciliation.K_REPORTED_GROSS)
+    split_of_gross = gross is not None and printed_cents(sum(boxes.get(route, 0) for route in routes)) == printed_cents(gross)
+
+    def explained(category: str, value: float) -> bool:
+        if not value or printed_cents(value) in printed:
+            return True
+        if category == "capital_proceeds" and record.broker_sales is not None:
+            # Its lots and its digital part add up to it, and the lots are held to the document below.
+            return not record.digital_proceeds or printed_cents(record.digital_proceeds) in printed
+        if category in routes and split_of_gross:
+            return True  # how much was business is the person's answer; the gross is printed
+        parts = [part for part in _breakdown(record, category) if part]
+        return bool(parts) and all(printed_cents(part) in (everywhere if part < 0 else printed) for part in parts)
+
+    names = [category for category, value in boxes.items() if not explained(category, value)]
+    names += [reference for reference, cost in (record.business_costs or {}).items()
+              if not explained(reference, _figure(cost.get("amount")))]
+    return names if _lots_are_printed(record.broker_sales or [], printed) else [*names, _READ_LOTS]
+
+
+_READ_AGAIN = (
+    "Read the document again and correct the record. If the amount is a sum, list the printed amounts it adds up "
+    "from in amount_parts. If the text does not show it, ask the person to read it from the document, then name it "
+    "in read_by_person")
+_NO_TEXT = (
+    "this document has no readable text (a photo, a scan or an .xls file), so nothing holds these amounts to it: "
+    "{names}. Ask the person for the PDF from the payroll, bank or broker site, or save an .xls as .xlsx. If there "
+    "is none, ask them to read each amount from the document, then name it in read_by_person")
+_SKIPPED_SCAN = (
+    "skipped, and it has no readable text, so nothing shows what was left out. Ask the person what it is. If it "
+    'holds amounts, record them. If it does not, add "read_by_person": ["skipped"]')
+
+
+def unprinted_amounts(ledger: list[LedgerRecord], sources: parse_utils.SourceText) -> tuple[list[str], list[str]]:
+    """What must be read again, and what rests on something other than the document's text."""
+    records = [record for record in ledger if (sources.workspace / record.file).is_file()]
+    if any(Path(record.file).suffix.lower() == ".pdf" for record in records) and (
+            off_lock := parse_utils._off_lock_parsers()):
+        return [f"No PDF could be read to check its amounts: {off_lock}. Restore the pinned tree: "
+                "sh agents/lib/run.sh -m pip install -r requirements.txt"], []
+    stops, notes = [], []
+    subtracted = any(part < 0 for record in records for parts in (record.amount_parts or {}).values() for part in parts)
+    everywhere = set().union(*(sources.amounts(record.file) for record in records)) if subtracted else set()
+    for record in records:
+        name, by_person = source_display_name(record.file), record.read_by_person
+        readable = sources.readable(record.file)
+        if record.skipped is not None:
+            if not readable and _READ_SKIPPED in by_person:
+                notes.append(f"{name}: skipped with no readable text; the person says it holds no amounts for this return.")
+            elif not readable:
+                stops.append(f"{name}: {_SKIPPED_SCAN}.")
+            continue
+        unprinted = _unprinted(record, sources, everywhere)
+        read = [item for item in unprinted if item in by_person]
+        worked_out = [item for item in unprinted if item not in read and (item in _WORKED_OUT or record.foreign)]
+        wrong = [item for item in unprinted if item not in read and item not in worked_out]
+        if read:
+            notes.append(f"{name}: read from the document by the person, not checked against its text: {', '.join(read)}.")
+        if worked_out:
+            notes.append(f"{name}: worked out or converted, not printed in the document: {', '.join(worked_out)}.")
+        if wrong and readable:
+            stops.append(f"{name}: the document does not print the recorded {', '.join(wrong)}. {_READ_AGAIN}.")
+        elif wrong:
+            stops.append(f"{name}: {_NO_TEXT.format(names=', '.join(wrong))}.")
+    return stops, notes + _corrected_basis_notes(records, sources)
+
+
+def _corrected_basis_notes(records: list[LedgerRecord], sources: parse_utils.SourceText) -> list[str]:
+    files = {record.doc_id: record.file for record in records}
+    notes = []
+    for record in records:
+        for sale in record.broker_sales or []:
+            source = files.get(str((sale.get("basis_evidence") or {}).get("doc_id")))
+            if source and printed_cents(_figure(sale["corrected_basis"])) not in sources.amounts(source):
+                notes.append(f"{source_display_name(source)}: does not print a corrected basis recorded from it for "
+                             f"{source_display_name(record.file)}; check how it was worked out.")
+    return list(dict.fromkeys(notes))
 
 
 _NEGATIONS = {"NOT", "NO", "UNCHECKED", "UNMARKED", "UNTICKED", "BLANK", "EMPTY", "FALSE"}
@@ -1119,6 +1247,7 @@ def load_ledger(raw: dict) -> "list[LedgerRecord]":
                 raise TieOutError(f"{where}: {exc}") from None
         try:
             _validate_broker_sales(rec.get("broker_sales"), rec.get("digital_proceeds", 0))
+            amount_parts, read_by_person = _amount_fields(rec, boxes)
         except ValueError as exc:
             raise TieOutError(f"{where}: {exc}") from None
         w2g_income = None
@@ -1140,7 +1269,8 @@ def load_ledger(raw: dict) -> "list[LedgerRecord]":
             government_benefits=government_benefits, misc_income=misc_income, w2g_income=w2g_income,
             rental_source=rental_source, w2_box_status=w2_status, source_sha256=source_sha256,
             digital_proceeds=rec.get("digital_proceeds", 0),
-            source_form=source_form, broker_sales=rec.get("broker_sales"), business_receipts=business_receipts))
+            source_form=source_form, broker_sales=rec.get("broker_sales"), business_receipts=business_receipts,
+            amount_parts=amount_parts, read_by_person=read_by_person))
     return records
 
 
@@ -1612,6 +1742,32 @@ def _validate_broker_sales(sales, digital) -> None:
                 raise ValueError(f"broker_sales entry {number}: {name} needs exactly {sorted(keys)}")
         if ("corrected_basis" in sale) != ("basis_evidence" in sale):
             raise ValueError(f"broker_sales entry {number}: a corrected basis and its evidence go together")
+
+
+def _amount_fields(record: dict, boxes: dict) -> tuple[dict[str, list[float]], tuple[str, ...]]:
+    """amount_parts and read_by_person of one record, refused where it is written."""
+    known = {**boxes, **{reference: cost.get("amount") for reference, cost in (record.get("business_costs") or {}).items()}}
+    parts = record.get("amount_parts", {})
+    if not isinstance(parts, dict):
+        raise ValueError("amount_parts must be an object of lists")
+    for name, amounts in parts.items():
+        if name not in known:
+            raise ValueError("amount_parts may only name a category in key_boxes or a business cost")
+        if not isinstance(amounts, list) or len(amounts) < 2:
+            raise ValueError("amount_parts needs at least two printed amounts for each sum")
+        if not all(type(amount) in (int, float) and math.isfinite(amount) for amount in amounts):
+            raise ValueError("amount_parts must be finite numbers")
+        if round(sum(amounts) * 100) != round(_figure(known[name]) * 100):
+            raise ValueError("amount_parts must add up to the recorded amount")
+    names = record.get("read_by_person", [])
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        raise ValueError("read_by_person must be a list of names")
+    skipped = record.get("skipped") is not None
+    if skipped != (_READ_SKIPPED in names) and names:
+        raise ValueError('read_by_person is ["skipped"] on a skipped record and nowhere else')
+    if not skipped and any(name not in known and not (name == _READ_LOTS and record.get(_READ_LOTS)) for name in names):
+        raise ValueError("read_by_person may only name a category in key_boxes, a business cost or broker_sales")
+    return parts, tuple(names)
 
 
 def _sale_cents(value) -> int:
@@ -4275,8 +4431,12 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
     unclassified = doc_set - marketplace_files
     missing_targets.extend(f"{source_display_name(name)}: the filename says Form 1095-A, and no Form 1095-A "
                            "ledger record names the file." for name in sorted(unclassified) if _names_form_1095a(name))
+    unprinted: list[str] = []
+    not_checked: list[str] = []
     if source_workspace is not None:
-        _check_marketplace_pdfs(source_workspace, unclassified, missing_targets, advisories)
+        sources = parse_utils.SourceText(source_workspace)
+        _check_marketplace_pdfs(sources, unclassified, missing_targets, advisories)
+        unprinted, not_checked = unprinted_amounts(ledger, sources)
     if marketplace_files and profile is not None:
         answers = profile.get("flags")
         if not isinstance(answers, dict) or answers.get("has_marketplace_insurance") is not True:
@@ -4815,7 +4975,7 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
         result, profile_flags, tolerance)
     failed = bool(missing_records or phantom_files or pending_skips or refused_documents
                   or missing_targets or pfic_incomplete
-                  or ny_city_and_yonkers or source_issues
+                  or ny_city_and_yonkers or source_issues or unprinted
                   or any(not c.ok and not c.advisory for c in sum_checks))
     return TieOutReport(
         records=len(ledger), skipped=sum(1 for r in ledger if r.skipped is not None),
@@ -4827,8 +4987,8 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
         ny_city_and_yonkers=ny_city_and_yonkers,
         unverifiable=tuple(unverifiable),
         advisories=tuple(advisories),
-        failed=failed, source_issues=source_issues, source_disclosures=source_review.disclosures,
-        refused_documents=refused_documents)
+        failed=failed, source_issues=source_issues, source_disclosures=source_review.disclosures + tuple(not_checked),
+        refused_documents=refused_documents, unprinted_amounts=tuple(unprinted))
 
 
 # What a mismatch in a category can mean beyond a dropped amount.
@@ -4858,6 +5018,9 @@ def render_markdown(report: TieOutReport) -> str:
         lines += ["## ⛔ Source documents changed since intake", ""]
         lines += [f"- {item}" for item in report.changed_sources]
         lines += ["", "Re-parse these documents and rebuild the ledger before computing again.", ""]
+    if report.unprinted_amounts:
+        lines += ["## ⛔ Recorded amounts their document does not print", "", *[f"- {item}" for item in report.unprinted_amounts],
+                  "", "After a correction build the ledger again and compute the return again.", ""]
     if report.source_issues:
         lines += ["## ⛔ Unresolved source forms", "", *[f"- {item}" for item in report.source_issues], ""]
     if report.source_disclosures:
@@ -5213,6 +5376,7 @@ def _main(argv: list) -> int:
             "phantom_files": list(report.phantom_files),
             "refused_documents": list(report.refused_documents),
             "changed_sources": list(report.changed_sources),
+            "unprinted_amounts": list(report.unprinted_amounts),
             "source_issues": list(report.source_issues),
             "source_disclosures": list(report.source_disclosures),
             "pending_skips": list(report.pending_skips),

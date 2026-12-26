@@ -24,7 +24,7 @@ from agents.lib.workspace import (  # noqa: E402
 GATES = (
     (capabilities._main, ()),
     (return_builder._main, ("--check",)),
-    (tie_out._main, ()),
+    (tie_out._main, ("--json",)),
 )
 
 
@@ -74,16 +74,18 @@ def _main(argv: list[str]) -> int:
         if not isinstance(result, dict) or not isinstance(result.get("meta"), dict):
             raise ValueError("result.json needs its computed return metadata")
 
-        open_notes = 0
+        open_notes = to_check = 0
         for gate, flags in GATES:
             # The tie-out's full report already lives in the secured
             # workspace. The derived-lines check also prints amounts.
             # The capability report contains form names and rule IDs only.
             findings = io.StringIO() if gate is capabilities._main else None
+            tied = io.StringIO()
             builder_said = io.StringIO()
             with open(os.devnull, "w", encoding="utf-8") as quiet:
                 stderr = redirect_stderr(builder_said) if gate is return_builder._main else nullcontext()
-                with redirect_stdout(findings if findings is not None else quiet), stderr:
+                stdout = findings or (tied if gate is tie_out._main else quiet)
+                with redirect_stdout(stdout), stderr:
                     status = gate(["--workspace", str(workspace), *flags])
             open_notes += sum(line.startswith("NOTE:") for line in builder_said.getvalue().splitlines())
             if status != 0:
@@ -96,6 +98,9 @@ def _main(argv: list[str]) -> int:
                 if gate is return_builder._main:
                     print("Re-run /tax-compute to check the derived lines and refresh the return.", file=sys.stderr)
                 return status
+            if gate is tie_out._main:
+                report = json.loads(tied.getvalue())
+                to_check = len(report["advisories"]) + len(report["unverifiable"])
 
         checked = _verified_return(workspace, result_path, raw)
         _require_current_result(result_path, original)
@@ -130,6 +135,8 @@ def _main(argv: list[str]) -> int:
         if open_notes:  # they hold amounts, so only their number is printed here
             print(f"The last check of the return left {open_notes} note(s) to look at before filing. Read them with: "
                   "sh agents/lib/run.sh -m agents.lib.return_builder --check")
+        if to_check:
+            print(f"The tie-out left {to_check} point(s) to check by hand before filing. Read them in summaries/_tie_out.md")
         return 0
     except FinalizationRefused as exc:
         print("REFUSED: the PDF pair was not published.", file=sys.stderr)

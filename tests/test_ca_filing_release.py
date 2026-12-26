@@ -38,6 +38,12 @@ def _package(workspace, *args, expected=0):
     return release.run(workspace, "filing_package", "--result", "result.json", *args, expected=expected)
 
 
+def _told_by_the_person(record, **boxes):
+    """Amounts a test adds to a record, which its synthetic document does not print."""
+    record["key_boxes"].update(boxes)
+    record["read_by_person"] = [*record.get("read_by_person", []), *boxes]
+
+
 def _save_ledger(workspace, ledger):
     """Through the records, as the parse guide wants. A ledger edited by hand beside other records is refused."""
     for record in ledger["records"]:
@@ -194,7 +200,7 @@ def _add_box_2b(workspace):
     ledger_path = workspace / "parse_ledger.json"
     ledger = release.read_json(ledger_path)
     broker = next(record for record in ledger["records"] if record["doc_id"] == "broker")
-    broker["key_boxes"].update(capital_gain_distributions=125, unrecaptured_section_1250_gain=125)
+    _told_by_the_person(broker, capital_gain_distributions=125, unrecaptured_section_1250_gain=125)
     _save_ledger(workspace, ledger)
     result_path = workspace / "result.json"
     result = release.read_json(result_path)
@@ -534,7 +540,7 @@ def test_box_5_wages_trigger_other_tax_review_for_final_export(workspace):
     w2 = next(record for record in ledger["records"] if record["form_type"] == "W-2")
     assert w2["key_boxes"]["wages"] == 138000
     # 0.90 of tax, inside the rounding that `--check` allows. More stops there first (tests/test_typed_lines.py).
-    w2["key_boxes"].update(medicare_wages=200100, medicare_tax_withheld=2901.45)
+    _told_by_the_person(w2, medicare_wages=200100, medicare_tax_withheld=2901.45)
     _save_ledger(workspace, ledger)
     release.validate(workspace)
     _assert_refused(workspace, "Open material item: Schedule 2 Part II other-tax worksheets")
@@ -637,7 +643,7 @@ def test_included_misc_missing_from_consolidated_statement_blocks_release(worksp
     _assert_refused(workspace, "the tie_out gate recorded")
 
     retained["misc_income"] = included["misc_income"]
-    retained["key_boxes"]["miscellaneous_other_income"] = 125
+    _told_by_the_person(retained, miscellaneous_other_income=125)
     parse_records.write_record(workspace, retained)
     release.run(workspace, "parse_records", "--build-ledger")
     result_path = workspace / "result.json"
@@ -951,7 +957,7 @@ def test_dropped_excess_social_security_credit_blocks_release(workspace):
     ledger = release.read_json(ledger_path)
     for index, record in enumerate(ledger["records"]):
         if record["form_type"] == "W-2":
-            record["key_boxes"].update(ss_wages=100000, ss_tax_withheld=6200)
+            _told_by_the_person(record, ss_wages=100000, ss_tax_withheld=6200)
             record["payer"] = record["doc_id"]  # Distinct synthetic employers.
             record["source_form"]["employer_ein"] = f"12-{index:07d}"
     _save_ledger(workspace, ledger)
@@ -970,7 +976,7 @@ def test_employer_name_variants_cannot_turn_one_employers_excess_into_a_credit(w
     for index, (record, payer) in enumerate(zip(wages, ("Acme Corp", "Acme Corporation"), strict=True)):
         record["payer"] = payer
         record["source_form"].update(employer_ein="12-0000001", series_id=f"statement-{index}")
-        record["key_boxes"].update(ss_wages=100000, ss_tax_withheld=6200)
+        _told_by_the_person(record, ss_wages=100000, ss_tax_withheld=6200)
     _save_ledger(workspace, ledger)
 
     result_path = workspace / "result.json"
@@ -992,7 +998,7 @@ def test_related_w2_employers_with_distinct_eins_require_review_before_release(w
     for index, (record, payer) in enumerate(zip(wages, ("Acme", "Acme Inc"), strict=True), 1):
         record["payer"] = payer
         record["source_form"].update(employer_ein=f"12-{index:07d}", series_id=f"statement-{index}")
-        record["key_boxes"].update(ss_wages=100000, ss_tax_withheld=6200)
+        _told_by_the_person(record, ss_wages=100000, ss_tax_withheld=6200)
     _save_ledger(workspace, ledger)
 
     result_path = workspace / "result.json"
@@ -1034,7 +1040,7 @@ def test_misread_w2_employer_name_and_ein_cannot_support_filing(workspace):
     second["payer"] = "N0rthw1nd United States"
     for index, record in enumerate((first, second), 1):
         record["source_form"].update(employer_ein=f"12-{index:07d}", series_id=f"statement-{index}")
-        record["key_boxes"].update(ss_wages=100000, ss_tax_withheld=6200)
+        _told_by_the_person(record, ss_wages=100000, ss_tax_withheld=6200)
     _save_ledger(workspace, ledger)
 
     result_path = workspace / "result.json"
@@ -1134,7 +1140,7 @@ def test_a_corrected_record_stops_the_old_refund(workspace):
     release.compute(workspace)
     _reread_w2(workspace, notes="read twice")
     _assert_ready(workspace)
-    _reread_w2(workspace, key_boxes={"federal_withholding_w2": 19000})
+    _reread_w2(workspace, key_boxes={"federal_withholding_w2": 19000}, read_by_person=["federal_withholding_w2"])
     report = receipt.verify(workspace, for_filing=True)
     assert not report.valid and any("--build-ledger" in reason for reason in report.reasons)
     release.run(workspace, "return_builder", "--check", expected=2)

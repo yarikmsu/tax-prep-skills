@@ -212,7 +212,7 @@ class TestTheCli:
 
     def test_a_complete_set_builds_clean(self, tmp_path):
         ws = _workspace(tmp_path, "W2.pdf")
-        PR.write_record(ws, _record())
+        PR.write_record(ws, _record(read_by_person=["wages"]))
         code, out = self._run(ws, "--build-ledger")
         assert code == 0
         assert "parse_ledger.json" in out
@@ -230,7 +230,7 @@ class TestTheCli:
 
     def test_check_writes_nothing(self, tmp_path):
         ws = _workspace(tmp_path, "W2.pdf")
-        PR.write_record(ws, _record())
+        PR.write_record(ws, _record(read_by_person=["wages"]))
         assert self._run(ws, "--check")[0] == 0
         assert not (ws / "parse_ledger.json").exists()
 

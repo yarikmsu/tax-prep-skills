@@ -337,9 +337,9 @@ Then derive and validate in one step:
 sh agents/lib/run.sh -m agents.lib.parse_records --build-ledger
 ```
 
-- **Exit 0** means the ledger is written and secured. **Exit 2 — STOP** when a
-  record is missing, phantom or duplicated, or a source is refused. Step 12.7
-  checks the same inventory. **Exit 1** means the command could not run and blocks.
+- **Exit 0** means the ledger is written and secured. **Exit 2 — STOP**: a record is missing,
+  phantom or duplicated, a source is refused, or [an amount is not printed in its document](references/amount-check.md):
+  a misread box, a sum or a scan. Step 12.7 checks again. **Exit 1** means it could not run and blocks.
 - **After you correct a record, build the ledger again.** The return is not built
   or filed while the two differ. A record is checked against the GATE'S OWN rules
   when it is written: an unknown category or a skip with amounts is refused there.
@@ -357,8 +357,8 @@ Rules:
 - When another filing-relevant amount is masked or unreadable, name the form,
   field and owner in the local summary. In the main session, register an open
   material outcome as described in [tax-compute Step 12.65](../tax-compute/SKILL.md#step-1265-record-material-filing-outcomes).
-  Review the original locally, confirm the field and owner, and transcribe the
-  verified amount into its existing source record. Rebuild the ledger and retain
+  Ask the person to read the amount, confirm the field and owner, and put it in its
+  record with [`read_by_person`](references/amount-check.md). Rebuild the ledger and retain
   the open outcome until the corrected amount has been reconciled to the return.
   Use a generic form-and-box label in the draft and keep full identifiers out of
   the record.

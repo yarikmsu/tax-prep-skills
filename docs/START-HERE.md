@@ -98,7 +98,8 @@ is too late.
    and put it there. Then `/tax-rollover 2025`: brings in its unused losses and credits. It
    shows you each figure that it read, and uses them only after you confirm them.
 3. Put the forms in `documents/`: W-2, 1099, 1098 and broker statements. Then `/tax-parse`:
-   reads them.
+   reads them. **Use the PDF from the payroll, bank or broker website, not a photo or a scan.**
+   The toolkit cannot read a picture. It stops there and asks you to read the amounts to it.
 4. `/tax-compute`: works out the return.
 5. Prepare the return in your tax software and save its PDF, but do not file yet. Save it
    in the folder that holds `documents/`, next to it and **not inside** it.

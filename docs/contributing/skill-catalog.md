@@ -208,6 +208,15 @@ compares as zero, except a Box 1 blank beside Box 2, 3 or 5 amounts, which
 stays open. An unread or missing amount stays open. The ledger inputs preserve the source record and owner, and the
 items stay draft-only until the ledger is repaired and checked again.
 
+The tie-out and `parse_records --build-ledger` hold each recorded amount except 0 to the
+text of its own document (`tie_out.unprinted_amounts`). Every other gate starts from the
+ledger, so a digit misread at intake used to agree with itself all the way to the filing
+package. A miss fails with the document and the category. `amount_parts` lists the printed
+amounts behind a sum. `read_by_person` names an amount that a person read from a scan, and
+both PDFs repeat it. Worked-out categories (`_WORKED_OUT`) and converted foreign amounts are
+disclosed, not refused. A number taken from the wrong box is printed too, so it passes: that
+one is for the second read.
+
 Bound extraction records a SHA-256 digest from the same bounded in-memory
 input that the parser used. The intake record and ledger preserve it through
 ordinary and crypto rebuilds. Tie-out compares it with the source digest it
