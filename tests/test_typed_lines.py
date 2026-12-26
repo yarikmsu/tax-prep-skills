@@ -196,8 +196,26 @@ def test_more_than_the_known_taxes_is_only_a_note():
 def test_the_tax_withheld_on_high_pay_is_not_forgotten():
     """The employer withholds 0.9% of one person's pay over 200,000. Form 8959 puts it on line 25c."""
     high = {"line_11_agi": 230000, "line_23_other_taxes": 270}
-    assert "line 25c" in _found(high, wages=230000, status="Single", highest_medicare_wages=230000)[1][0]
-    assert _found(high | {"line_25c_other_withholding": 270}, wages=230000, status="Single", highest_medicare_wages=230000) == ([], [])
+    def found(line_25c, proved, highest=230000):
+        return _found(high | {"line_25c_other_withholding": line_25c}, wages=230000, status="Single", highest_medicare_wages=highest, proved_withholding=proved)
+    assert "270.00" in found(0, 270)[0][0] and "line 25c" in found(0, 270)[0][0]
+    assert found(270, 270) == found(500, 270) == found(269, 270) == ([], []), "more than box 6 shows asks for its own proof elsewhere"
+    assert found(0, 0) == ([], []), "box 6 was read, and the employer withheld nothing more"
+    assert "box 6" in found(0, None)[0][0] and found(270, None) == ([], [])
+    assert found(0, 270, highest=190000) == ([], []), "below 200,000 the employer gives a mistake back"
+
+
+@pytest.mark.parametrize("boxes, w2g, proved", [
+    ([{"medicare_wages": 245000, "medicare_tax_withheld": 3957.5}], None, 405), ([{"medicare_wages": 245000, "medicare_tax_withheld": 3552.5}], None, 0),
+    ([{"medicare_wages": 245000}], None, None), ([{"medicare_wages": 245000, "medicare_tax_withheld": 3957.5}, {"medicare_wages": 50000}], None, 405),
+    ([{"medicare_wages": 245000, "medicare_tax_withheld": 3957.5}, {"medicare_wages": 50000, "medicare_tax_withheld": 700}], None, 380),  # one sum for both
+    ([{"medicare_tax_withheld": 700}], None, 0),  # without box 5 nothing says how much of it is regular
+    ([{"medicare_wages": 245000, "medicare_tax_withheld": 3957.5}], 800, 1205), ([], 800, 800)])
+def test_box_6_is_the_proof_of_the_tax_withheld(boxes, w2g, proved):
+    """Form 8959 Part V: all of box 6 less 1.45% of all of box 5. A W-2G is proved by its own document."""
+    records = [type("Row", (), {"skipped": None, "key_boxes": tuple(row.items())}) for row in boxes]
+    result = {"other_forms_withholding": {"computed_tax_year": 2025, "w2g_withholding": w2g}} if w2g else {}
+    assert return_builder._proved_withholding(result, records) == proved
 
 
 @pytest.mark.parametrize("path", ["child_tax_credit", "additional_medicare_tax", "niit"])
@@ -222,7 +240,8 @@ def test_the_last_check_stops_and_the_right_figure_clears_it(tmp_path, capsys, b
         (folder / name).write_text(json.dumps(data))
     change("tax_law_2025.json", lambda law: law["federal"].update(LAW["federal"]))
     change("taxpayer_profile.json", lambda profile: profile.update(dependents=dependents))
-    change("parse_ledger.json", lambda ledger: ledger["records"][0]["key_boxes"].update(medicare_wages=box_5))
+    change("parse_ledger.json", lambda ledger: ledger["records"][0]["key_boxes"].update(
+        medicare_wages=box_5, medicare_tax_withheld=round(box_5 * .0145, 2)))
     assert return_builder._main(["--workspace", str(folder)]) == 0, "the credit and the taxes come after the first build"
     capsys.readouterr()
     assert return_builder._main(["--workspace", str(folder), "--check"]) == 2
@@ -230,6 +249,21 @@ def test_the_last_check_stops_and_the_right_figure_clears_it(tmp_path, capsys, b
     change("result.json", lambda result: result["form_1040"].update({line: amount}))
     assert return_builder._main(["--workspace", str(folder)]) == 0
     assert return_builder._main(["--workspace", str(folder), "--check"]) == 0, capsys.readouterr().err
+
+
+def test_the_last_check_finds_the_payment_in_box_6(tmp_path, capsys):
+    """230,000 x 1.45% is 3,335, so 3,605 holds 270 more. The tax on line 23 is right, and its payment is missing."""
+    folder = workspace(tmp_path)
+    for name, edit in (("tax_law_2025.json", lambda law: law["federal"].update(LAW["federal"])),
+                       ("parse_ledger.json", lambda ledger: ledger["records"][0]["key_boxes"].update(medicare_wages=230000, medicare_tax_withheld=3605)),
+                       ("result.json", lambda result: result["form_1040"].update(line_23_other_taxes=270))):
+        data = json.loads((folder / name).read_text())
+        edit(data)
+        (folder / name).write_text(json.dumps(data))
+    assert return_builder._main(["--workspace", str(folder)]) == 0
+    capsys.readouterr()
+    assert return_builder._main(["--workspace", str(folder), "--check"]) == 2
+    assert "line 25c holds 0.00" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("boxes, line_4, stops, note", [

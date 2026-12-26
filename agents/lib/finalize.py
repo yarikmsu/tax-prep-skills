@@ -74,15 +74,18 @@ def _main(argv: list[str]) -> int:
         if not isinstance(result, dict) or not isinstance(result.get("meta"), dict):
             raise ValueError("result.json needs its computed return metadata")
 
+        open_notes = 0
         for gate, flags in GATES:
             # The tie-out's full report already lives in the secured
             # workspace. The derived-lines check also prints amounts.
             # The capability report contains form names and rule IDs only.
             findings = io.StringIO() if gate is capabilities._main else None
+            builder_said = io.StringIO()
             with open(os.devnull, "w", encoding="utf-8") as quiet:
-                stderr = redirect_stderr(quiet) if gate is return_builder._main else nullcontext()
+                stderr = redirect_stderr(builder_said) if gate is return_builder._main else nullcontext()
                 with redirect_stdout(findings if findings is not None else quiet), stderr:
                     status = gate(["--workspace", str(workspace), *flags])
+            open_notes += sum(line.startswith("NOTE:") for line in builder_said.getvalue().splitlines())
             if status != 0:
                 name = gate.__module__.rsplit(".", 1)[-1]
                 print(f"The {name} gate stopped finalization.", file=sys.stderr)
@@ -124,6 +127,9 @@ def _main(argv: list[str]) -> int:
                 raise FinalizationRefused("The filing verification changed during rendering.", *latest.reasons)
 
         print(f"wrote {summary.name} and {package.name}")
+        if open_notes:  # they hold amounts, so only their number is printed here
+            print(f"The last check of the return left {open_notes} note(s) to look at before filing. Read them with: "
+                  "sh agents/lib/run.sh -m agents.lib.return_builder --check")
         return 0
     except FinalizationRefused as exc:
         print("REFUSED: the PDF pair was not published.", file=sys.stderr)

@@ -1123,6 +1123,16 @@ def _medicare_pay(result: dict, ledger) -> "tuple[float, float, float]":
     return max(counted, reviewed), max(pay, default=0), unread if reviewed < counted + unread else 0
 
 
+def _proved_withholding(result: dict, ledger) -> "float | None":
+    """What the W-2s and the Forms W-2G prove on line 25c. None: box 6 of a W-2 that needs it was not read."""
+    from agents.lib.tax_computations import _WITHHOLD_ABOVE, additional_medicare_withheld
+    boxes = [dict(record.key_boxes) for record in ledger if record.skipped is None]
+    if any(row.get("medicare_wages", 0) > _WITHHOLD_ABOVE and "medicare_tax_withheld" not in row for row in boxes):
+        return None
+    other = _section(result, "other_forms_withholding")
+    return round(additional_medicare_withheld(boxes) + ((other.get("w2g_withholding") or 0) if other.get("computed_tax_year") else 0), 2)
+
+
 def _business_earned_income(result: dict, computed: "dict | None") -> float:
     """The known net profit or loss of a business less half of its tax. A Schedule K-1 can hold more, and no line names it."""
     if computed is not None:
@@ -1147,9 +1157,9 @@ def _check_the_typed_lines(result: dict, lines: dict, ledger, profile: dict, tax
             lines, profile, tax_law, _filing_status(profile, result), _tax_year(result, profile), medicare_wages=pay,
             highest_medicare_wages=highest, unread_medicare_wages=unread, business_income=_business_earned_income(result, business_tax),
             more_investment_income=_more_investment_income(result, profile), se_tax=(business_tax or {}).get("schedule_2_line_4_se_tax", 0),
-            computed_medicare_tax=(medicare or {}).get("line_18_total_additional_tax", 0))
+            computed_medicare_tax=(medicare or {}).get("line_18_total_additional_tax", 0), proved_withholding=_proved_withholding(result, ledger))
     except (ValueError, TypeError) as exc:
-        raise Blocked(f"Form 1040 lines 19, 23 and 28: {redact(exc)}") from None
+        raise Blocked(f"Form 1040 lines 19, 23, 25c and 28: {redact(exc)}") from None
     for note in notes:
         print(f"NOTE: {note}", file=sys.stderr)
     if stops:

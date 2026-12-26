@@ -311,6 +311,12 @@ Record these outcomes when the corresponding worksheets apply:
   the worksheet or the source, for example Form 1098-E.
 - `input.other_withholding` for line 25c above what W-2Gs and the Additional
   Medicare withholding of box 6 explain, with `parse_ledger.json` as one more input.
+- `input.other_income_loss` for a negative amount in line 8 that no tracked
+  workpaper gives: a K-1 loss, a net operating loss, the Form 2555 exclusion.
+  Attach the worksheet or the source.
+- `input.earned_income` for a line 28 that needs more earned income than the
+  W-2s and the business show (combat pay, a partnership K-1): the worked
+  Schedule 8812 line 18a, with `parse_ledger.json` as one more input.
 - `input.earned_income_credit` for a claimed line 27: `reviewed`, with the
   worksheet of the 1040 instructions or of tax software.
 - `input.payments` for Schedule 3 payments, excess Social Security withholding
