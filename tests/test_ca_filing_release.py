@@ -525,7 +525,8 @@ def test_box_5_wages_trigger_other_tax_review_for_final_export(workspace):
     ledger = release.read_json(ledger_path)
     w2 = next(record for record in ledger["records"] if record["form_type"] == "W-2")
     assert w2["key_boxes"]["wages"] == 138000
-    w2["key_boxes"]["medicare_wages"] = 205000
+    # 0.90 of tax, inside the rounding that `--check` allows. More stops there first (tests/test_typed_lines.py).
+    w2["key_boxes"]["medicare_wages"] = 200100
     release.write_json(ledger_path, ledger)
     release.validate(workspace)
     _assert_refused(workspace, "Open material item: Schedule 2 Part II other-tax worksheets")

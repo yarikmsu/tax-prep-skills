@@ -86,6 +86,8 @@
     "line_21_total_credits": 0,
     "line_22_tax_minus_credits": 0,
     "line_23_other_taxes": 0,
+    "form_8960_line_12_net_investment_income": null,
+    "_note_form_8960": "Only when Form 8960 line 12 is not simply interest + dividends + line 7: reviewed investment expenses, or a gain of an active business. The final check works the 3.8% tax on this amount; null means the simple sum.",
     "line_24_total_tax": 0,
     "line_25a_w2_withholding": 0,
     "line_25b_1099_withholding": 0,

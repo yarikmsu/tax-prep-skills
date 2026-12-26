@@ -1095,6 +1095,24 @@ def _amt_additions(result: dict, itemized: bool) -> dict:
             "senior_deduction": _section_151_add_back(result)}
 
 
+def _check_the_typed_lines(result: dict, lines: dict, ledger, profile: dict, tax_law: dict, business_tax: "dict | None",
+                           medicare: "dict | None") -> None:
+    """Only the final check asks: the credits and the other taxes are typed after the first build."""
+    from agents.lib.tax_computations import compare_typed_lines
+    pay = [dict(record.key_boxes).get("medicare_wages", 0) for record in ledger if record.skipped is None]
+    try:
+        stops, notes = compare_typed_lines(
+            lines, profile, tax_law, _filing_status(profile, result), _tax_year(result, profile), medicare_wages=sum(pay),
+            highest_medicare_wages=max(pay, default=0), se_tax=(business_tax or {}).get("schedule_2_line_4_se_tax", 0),
+            computed_medicare_tax=(medicare or {}).get("line_18_total_additional_tax", 0))
+    except (ValueError, TypeError) as exc:
+        raise Blocked(f"Form 1040 lines 19, 23 and 28: {redact(exc)}") from None
+    for note in notes:
+        print(f"NOTE: {note}", file=sys.stderr)
+    if stops:
+        raise Blocked(" ".join(stops))
+
+
 def _check_the_amt_was_worked(result: dict, lines: dict, tax_law: dict, filing_status: str, year: int) -> None:
     """The template's Form 6251 reads 0, so a return that never ran Step 6.5 looked finished with its AMT missing.
 
@@ -3382,8 +3400,9 @@ def _main(argv: list) -> int:
                       f"disagree with the components they are computed from:\n"
                       f"{_report(changes)}", file=sys.stderr)
                 return _record_the_check(workspace, inputs, "FAILED", 2)
-            _check_the_amt_was_worked(result, {**result["form_1040"], **derived}, tax_law, _filing_status(profile, result),
-                                      _tax_year(result, profile))
+            lines = {**result["form_1040"], **derived}
+            _check_the_amt_was_worked(result, lines, tax_law, _filing_status(profile, result), _tax_year(result, profile))
+            _check_the_typed_lines(result, lines, ledger, profile, tax_law, business_tax, medicare)
             print(f"All {len(derived)} derived lines of Form 1040 lines 1-38 "
                   "agree with their components.")
             return _record_the_check(workspace, inputs, receipt.PASS, 0)

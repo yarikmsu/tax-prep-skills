@@ -610,6 +610,11 @@ NII input (Form8960 line7 under the [TY2025 instructions](https://www.irs.gov/in
 they are already ordinary Schedule1 income and must not be added to AGI again.
 Do not include all MISC income, active business income or UI/PFL indiscriminately.
 Confirm the covered year's Form8960 worksheet and deductible investment expenses.
+Where they make line 12 differ from interest, dividends and line 7 added together, record line 12 in
+`form_1040.form_8960_line_12_net_investment_income`.
+
+The final `--check` compares lines 19, 23 and 28 with the profile's dependents, W-2 box 5 and the investment income, and
+stops when a credit or a tax is missing or a credit is too large.
 
 
 ### Step 9: Compute Payments and Result (Form 1040 Lines 25-38)

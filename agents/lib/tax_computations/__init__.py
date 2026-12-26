@@ -3723,6 +3723,108 @@ def federal_tax(facts: FederalFacts, law: FederalLaw) -> dict:
     }
 
 
+# Form 1040 lines 19, 23 and 28 are typed by the agent. A forgotten credit or tax left a finished-looking return, so the last check compares them
+# with the profile and the documents. It stops only where those leave no doubt.
+REVIEWED_NII = "form_8960_line_12_net_investment_income"
+_WITHHOLD_ABOVE = 200000  # IRC 3102(f)(1): an employer withholds from what it pays one person above this, whatever the status
+_FIRST_SCHEDULE_3A = 2026  # it can lower the refund of the child credit
+_ROUNDING = 2.0  # each form can be filled in whole dollars
+
+
+def _to_the_cent(amount: float) -> str:
+    return f"{amount:,.2f}"
+
+
+def _cached_figure(law: dict, block: str, *keys: str) -> float:
+    value = (law.get("federal") or {}).get(block)
+    for key in keys:
+        value = value.get(key) if isinstance(value, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        raise ValueError(f"federal.{block}.{'.'.join(keys)} is not in the tax-law file. Fetch it with /tax-setup")
+    return float(value)
+
+
+def _typed_child_credit(lines: dict, profile: dict, law: dict, status: str, year: int) -> "list[str]":
+    """The credit is at least that of the children who surely count, and at most that of everyone who can."""
+    from agents.lib.projection import _binary_status_key
+    people = [person for person in profile.get("dependents") or [] if isinstance(person, dict) and not person.get("_template_placeholder")]
+    sure = sum(person.get("ctc_eligible") is True for person in people)
+    others = sum(person.get("ctc_eligible") is False for person in people)
+    possible = len(people) - others
+    claimed, refund = lines.get("line_19_ctc") or 0, lines.get("line_28_refundable_actc") or 0
+    if not sure and not claimed and not refund:
+        return []
+    amount = _cached_figure(law, "child_tax_credit", "amount_per_child") if possible else 0.0
+    start = _cached_figure(law, "child_tax_credit", "phase_out_start", _binary_status_key(status)) if people else 0.0
+    each = _cached_figure(law, "child_tax_credit", "refundable_limit") if possible else 0.0
+
+    def worth(children: int, rest: int) -> float:
+        return compute_child_tax_credit(children, amount, max(0, lines.get("line_11_agi") or 0), start, num_other_dependents=rest)["credit_allowed"]
+    most, least = worth(possible, others), worth(sure, 0)
+    who = f"The profile lists {possible} for the child credit and {others} other dependent(s)"
+    fix = ("Work out Step 7 (compute_child_tax_credit) again. If the profile is wrong, correct `dependents[].ctc_eligible`: true only for a child under 17 "
+           "at the end of the year with a Social Security number who meets the other rules of Schedule 8812.")
+    if claimed + refund > most + _ROUNDING or refund > possible * each + _ROUNDING:
+        return [f"{who}. That gives at most {_to_the_cent(most)} on lines 19 and 28 together at this income, and at most {_to_the_cent(possible * each)} "
+                f"on line 28. The return has {_to_the_cent(claimed)} and {_to_the_cent(refund)}. {fix}"]
+    if (profile.get("flags") or {}).get("lives_abroad"):
+        return []  # income left out under Form 2555 lowers the credit and ends its refund
+    tax = lines.get("line_18_tax_plus_schedule2") or 0
+    due = min(least, max(0, tax - (lines.get("line_20_schedule3_line8") or 0)))
+    if claimed < due - _ROUNDING:
+        return [f"{who}. Line 19 must hold at least {_to_the_cent(due)} at this income and tax, and it has {_to_the_cent(claimed)}. {fix}"]
+    earned = .15 * max(0, (lines.get("line_1z_total_wages") or 0) - 2500)
+    back = min(least - claimed, sure * each, earned)
+    if year < _FIRST_SCHEDULE_3A and refund < back - _ROUNDING:
+        return [f"{who}. The credit is larger than the tax, so line 28 must hold at least {_to_the_cent(back)}, and it has {_to_the_cent(refund)}. {fix}"]
+    return []
+
+
+def _typed_investment_tax(lines: dict, law: dict, status: str) -> float:
+    """Form 8960 on interest, dividends and the gain, or on the reviewed line 12."""
+    from agents.lib.projection import _binary_status_key, _full_status_key
+    reviewed = lines.get(REVIEWED_NII)
+    income = sum(lines.get(line) or 0 for line in ("line_2b_taxable_interest", "line_3b_ordinary_dividends", "line_7_capital_gain")
+                 ) if reviewed is None else reviewed
+    if income <= 0 or (lines.get("line_11_agi") or 0) <= 0:
+        return 0.0
+    key = "mfs" if _full_status_key(status) == "mfs" else _binary_status_key(status)
+    return compute_niit(lines["line_11_agi"], income, _cached_figure(law, "niit", "threshold", key), rate=_cached_figure(law, "niit", "rate"))
+
+
+def _typed_other_taxes(lines: dict, law: dict, status: str, wages: float, se_tax: float, computed_medicare_tax: float) -> "tuple[list[str], list[str]]":
+    """Line 23 holds at least the taxes that the documents show. It can hold others, so more is only a note."""
+    from agents.lib.tax_computations.federal.schedule_c import medicare_status_key
+    medicare = computed_medicare_tax
+    if wages > 0:
+        medicare = max(medicare, compute_additional_medicare(
+            wages, 0, _cached_figure(law, "additional_medicare_tax", "threshold", medicare_status_key(status)), 0,
+            rate=_cached_figure(law, "additional_medicare_tax", "rate"))["additional_tax"])
+    investment = _typed_investment_tax(lines, law, status)
+    known, held = round(se_tax + medicare + investment, 2), lines.get("line_23_other_taxes") or 0
+    parts = "; ".join(f"{name} {_to_the_cent(tax)}" for name, tax in (
+        ("self-employment tax", se_tax), ("Additional Medicare Tax (Form 8959)", medicare), ("Net Investment Income Tax (Form 8960)", investment)) if tax)
+    if held < known - _ROUNDING:
+        less = (f" The last one is worked on interest, dividends and the capital gain. If expenses or a business gain make Form 8960 line 12 smaller, "
+                f"record that line in `form_1040.{REVIEWED_NII}`." if investment and lines.get(REVIEWED_NII) is None else "")
+        return [f"Line 23 holds {_to_the_cent(held)}, and the documents show at least {_to_the_cent(known)}: {parts}.{less}"], []
+    if held > known + _ROUNDING:
+        return [], [f"Line 23 holds {_to_the_cent(held - known)} more than the taxes that the documents show ({parts or 'none'}). Say which form it is from, such as "
+                    "Form 5329 or Schedule H."]
+    return [], []
+
+
+def compare_typed_lines(lines: dict, profile: dict, law: dict, status: str, year: int, *, medicare_wages: float, highest_medicare_wages: float = 0.0,
+                        se_tax: float = 0.0, computed_medicare_tax: float = 0.0) -> "tuple[list[str], list[str]]":
+    """What stops the return, and what the person should look at. `highest_medicare_wages`: the largest box 5 of one W-2."""
+    stops = _typed_child_credit(lines, profile, law, status, year)
+    more, notes = _typed_other_taxes(lines, law, status, medicare_wages, se_tax, computed_medicare_tax)
+    if highest_medicare_wages > _WITHHOLD_ABOVE and not lines.get("line_25c_other_withholding"):
+        notes.append(f"One W-2 has more than {_WITHHOLD_ABOVE:,} in box 5, so its employer had to withhold Additional Medicare Tax. It is in box 6. "
+                     "Form 8959 Part V puts it on line 25c, and that line is empty.")
+    return stops + more, notes
+
+
 # Normalized income inputs a scenario operates on. Keys map 1:1 to baseline
 # extraction in scenario.py. "capital_gains" is net LTCG (preferential); the
 # qualified-dividend portion is also preferential. Everything else is ordinary.

@@ -61,6 +61,7 @@ def _law():
                 "fifteen_pct_limit": {"mfj": 550000},
             },
             "tax_table": json.loads(json.dumps(TABLE_ENDING_AT_FIVE)),
+            "niit": {"rate": 0.038, "threshold": {"single": 200000, "mfj": 250000, "mfs": 125000}},
         },
     }
 
