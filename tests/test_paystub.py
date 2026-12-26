@@ -132,6 +132,15 @@ def test_two_sources_of_one_payday_keep_the_note(first):
     assert combine([job(records=pair)])["jobs"][0]["selected"]["ss_tips_listed"] is True
 
 
+@pytest.mark.parametrize("tips,noted", [((2000, 0), True), ((0, 2000), True), ((0, 0), False)])
+def test_tips_of_an_earlier_payday_keep_the_note(tips, noted):
+    """The import takes the year-to-date wages of the last payday, and a month without tips has no such row."""
+    paydays = [{**record("2026-05-31", source="a"), "ss_tips_listed": bool(tips[0])},
+               {**record(source="b"), "ss_tips_listed": bool(tips[1])}]
+    [got] = combine([job(records=paydays)])["jobs"]
+    assert got["selected"].get("ss_tips_listed", False) is noted and got["selected"]["source_ref"] == paydays[1]["source_ref"]
+
+
 def test_latest_per_job_is_not_sum_of_cumulative_statements():
     early = record("2026-03-31", .5, "b")
     later = record()

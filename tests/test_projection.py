@@ -338,15 +338,36 @@ def test_the_medicare_tax_an_employer_withholds_over_200000_is_counted():
     assert _credit(5000, wages=150000)[1] == 0.0
 
 
+def test_a_reported_zero_of_medicare_wages_is_kept():
+    """Pay such as a disqualifying sale of statutory option stock is in box 1 and not in boxes 3 and 5 (Publication 15-B). A missing
+    figure still takes the wages. Medicare wages hold all Social Security wages, so a zero beside those is a mistake."""
+    def project(**ytd):
+        overrides = {"itemized_deductions": 0, "charitable_cash_gifts": 0, "medicare_wages_over_200k": 100000}
+        return P.annualize({"wages": 300000, **ytd}, datetime.date(2026, 12, 31), "monthly", overrides, {}, {})
+
+    law, single = _tax_law_2026(), {"filing_status": "Single"}
+    exempt, unsaid = project(medicare_wages=0, ss_wages=0), project(ss_wages=0)
+    assert (exempt.medicare_wages, unsaid.medicare_wages) == (0, 300000)
+    fed = P.project_federal_tax(exempt, single, law)
+    assert (fed.additional_medicare, P._medicare_withholding(exempt, law), P._medicare_withholding_note(exempt, law)) == (0, 0, None)
+    assert P.project_federal_tax(unsaid, single, law).additional_medicare == 900 and P._medicare_withholding(unsaid, law) == 900
+    with pytest.raises(P.ProjectionError, match="ytd.medicare_wages"):
+        project(medicare_wages=0, ss_wages=184500)
+    with pytest.raises(P.ProjectionError, match="ytd.ss_wages"):  # a zero typed for "not known" would lose the tax
+        project(medicare_wages=0)
+    assert project(wages=0, medicare_wages=0).medicare_wages == 0
+
+
 def test_unanswered_medicare_withholding_is_named():
-    def note(wages, **answers):
-        return _build_report({"pay_frequency": "biweekly", "ytd": {"wages": wages}, "forecast_overrides": answers},
+    def note(wages, ytd=None, **answers):
+        return _build_report({"pay_frequency": "biweekly", "ytd": {"wages": wages, **(ytd or {})}, "forecast_overrides": answers},
                              _profile_mfj(), _tax_law_2026(), None, 2026, datetime.date(2026, 12, 31))
     report = note(220000)
     assert "medicare_wages_over_200k" in report.medicare_withholding_note
     assert "too high" in report.medicare_withholding_note
     assert report.medicare_withholding_note in P.render_markdown(report)
     assert note(200000).medicare_withholding_note is None
+    assert note(220000, {"medicare_wages": 0, "ss_wages": 0}).medicare_withholding_note is None
     assert note(220000, medicare_wages_over_200k=0).medicare_withholding_note is None
 
 

@@ -665,8 +665,11 @@ def _held_from_return(result: dict, inputs: dict) -> dict:
     lines = medicare if isinstance(medicare, dict) else {}
     # Not `w2_summary`: it can describe one employer of several. Box 1 stands in
     # for a Form 8959 with no wages, and a cut still does not lower it.
-    held: dict = {"wages": inputs["wages"], "medicare_wages": (
-        _known_non_negative(lines.get("line_4_total_medicare_wages"))
+    known = _known_non_negative(lines.get("line_4_total_medicare_wages"))
+    # The projection writes its own zero. In a return a zero can be a line that nobody filled in.
+    projected = known is not None and (result.get("meta") or {}).get("projected_as_of")
+    held: dict = {"wages": inputs["wages"], "medicare_wages": known if projected else (
+        known
         or sum(_known_non_negative(lines.get(key)) or 0.0 for key in (
             "line_1_medicare_wages", "line_2_unreported_tips", "line_3_form_8919_wages"))
         or max(0.0, inputs["wages"]))}

@@ -165,6 +165,21 @@ def _workspace(tmp_path, **overrides):
     return ["--workspace", str(tmp_path), "--year", "2026", "--today", "2026-12-15"]
 
 
+def test_the_saved_projection_keeps_a_zero_of_medicare_wages():
+    profile = _profile_mfj([])
+    report = _build_report({"pay_frequency": "biweekly", "ytd": {"wages": 300000, "ss_wages": 0, "medicare_wages": 0}},
+                           profile, _salt_law(), None, 2026, DAY)
+    assert projected_result(report, profile)["form_8959_additional_medicare"]["line_4_total_medicare_wages"] == 0
+
+
+def test_pay_without_medicare_wages_stays_so_in_a_plan():
+    """The plan took the 300,000 of wages for a recorded zero, and its return owed 900 that the projection did not."""
+    result = {"meta": {"projected_as_of": "2026-12-31"}, "form_1040": {}, "form_8959_additional_medicare": {"line_4_total_medicare_wages": 0}}
+    income = {"wages": 300000, "self_employment_net": 0}
+    assert scenario._held_from_return(result, income)["medicare_wages"] == 0
+    assert scenario._held_from_return({**result, "meta": {}}, income)["medicare_wages"] == 300000, "a return can hold a zero nobody filled in"
+
+
 TOOLS = [(loss_harvest, ["--holdings", "holdings.json"]), (roth_ladder, ["--max", "20000"]),
          (scenario, ["wages=10000"])]
 

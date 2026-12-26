@@ -465,13 +465,13 @@ def _medicare_withholding(proj, tax_law: dict) -> float:
         return 0.0
     rate = (tax_law["federal"]["additional_medicare_tax"] or {}).get("rate", 0.009)
     # Never on more than the wages this projection prices.
-    over = min(proj.medicare_wages_over_200k, max(0.0, (proj.medicare_wages or proj.wages) - limit))
+    over = min(proj.medicare_wages_over_200k, max(0.0, proj.medicare_wages - limit))
     return round(over * rate, 2)
 
 
 def _medicare_withholding_note(proj, tax_law: dict) -> "str | None":
     limit = _employer_medicare_limit(tax_law)
-    if proj.medicare_wages_over_200k is not None or limit is None or (proj.medicare_wages or proj.wages) <= limit:
+    if proj.medicare_wages_over_200k is not None or limit is None or proj.medicare_wages <= limit:
         return None
     return ("An employer also withholds a 0.9% Medicare tax from what it pays one person over $200,000. That is not "
             "counted here, so the balance and the payments can read too high. Enter "
@@ -1417,7 +1417,12 @@ def annualize(ytd: dict, as_of: datetime.date, pay_frequency: str,
 
     wages = round(ann("wages", already_paid) + extra_pay, 2)
     ytd_medicare = _nonneg_num(ytd.get("medicare_wages"), "ytd.medicare_wages")
-    medicare_wages = round(max(0.0, ytd_medicare - already_paid) / frac + extra_pay, 2) if ytd_medicare else wages
+    unanswered = ytd.get("medicare_wages") is None
+    # Box 5 holds all of box 3, so a zero counts only beside a zero there: typed for "not known", it would lose the 0.9% tax.
+    if not unanswered and not ytd_medicare and ytd.get("wages") and (ytd.get("ss_wages") is None or _nonneg_num(ytd["ss_wages"], "ytd.ss_wages")):
+        raise ProjectionError("ytd.medicare_wages is 0, and there are wages. Read it from the last paystub, or enter null if it is not known. "
+                              "If no Medicare tax is due on this pay, enter 0 in ytd.ss_wages too.")
+    medicare_wages = wages if unanswered else round(max(0.0, ytd_medicare - already_paid) / frac + extra_pay, 2)
 
     # This tax is on the whole bonus, so the part still to be withheld counts too.
     withheld_federal, withheld_state = (round(sum(full_year_withholding(ytd, overrides, frac, key)), 2)
@@ -1779,7 +1784,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
             qbi_income=qbi_base, half_se_tax=se["deductible_half"], ctc_children=children,
             other_dependents=num_other_dependents(profile),
             qbi_trade=proj.qbi_trade,
-            se_tax=se["se_tax"], se_earnings=se["se_earnings"], medicare_wages=proj.medicare_wages or proj.wages,
+            se_tax=se["se_tax"], se_earnings=se["se_earnings"], medicare_wages=proj.medicare_wages,
             # Form 8960 line 5a is the net gain/loss AS INCLUDED IN AGI — a net capital
             # loss reduces NII by the capped allowed amount (-$3K/-$1.5K-MFS), it is not
             # floored at zero. cap_gain_in_gross + ordinary_short is exactly that figure
