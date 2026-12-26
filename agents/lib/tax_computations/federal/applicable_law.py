@@ -373,3 +373,59 @@ def filing_issues(result: dict, profile: dict, law: dict, *, now: datetime | Non
         if provenance_issue:
             issues.append(provenance_issue)
     return issues
+
+
+# Lines that make `_federal_figures` ask for the figures of pay, interest, dividends and gains, and of both deductions.
+_ANY_RETURN = {
+    "form_1040": {"line_1a_wages": 1, "line_2b_taxable_interest": 1, "line_3a_qualified_dividends": 1, "line_3b_ordinary_dividends": 1,
+                  "line_7_capital_gain": 1, "schedule_3_line_11_excess_ss": 1},
+    "schedule_a": {"use_itemized": True}, "schedule_ca_itemized": {"use_itemized": True},
+}
+_ANY_BUSINESS = {"line_1_gross_receipts": 1, "line_7_gross_income": 1, "line_28_total_expenses": 0, "line_29_tentative_profit": 1, "line_31_net": 1}
+
+
+def _with_whole_blocks(paths: set[str], law: dict) -> set[str]:
+    """A tax table is one figure to write: its rows are checked against its ceiling. Not where a part of it is written."""
+    for block in ("federal.tax_table", "state.tax_table"):
+        parts = {path for path in paths if path.startswith(block + ".")}
+        if parts and not any(value not in (None, [], {}) for value in (cache._get_path(law, block) or {}).values()):
+            paths = paths - parts | {block}
+    return paths
+
+
+def figures_to_fetch(profile: dict, law: dict) -> tuple[list[dict], list[str]]:
+    """The empty figures that a return of this person can need, as rows for `set-many`, and notes.
+
+    The last check (`filing_issues`) reads the finished return. This reads the interview, before anything is fetched, and takes
+    pay, interest, dividends, a gain and itemized deductions as present."""
+    year = law["tax_year"]
+    if profile.get("tax_year") != year:
+        raise ValueError("The profile and the tax-law cache need the same covered year")
+    if not profile.get("filing_status"):
+        raise ValueError("Set filing_status in the profile")
+    status = "qss" if str(profile["filing_status"]).strip().upper() == "QSS" else _full_status_key(profile["filing_status"], "list of figures")
+    flags = profile.get("flags") or {}
+    notes = []
+    code = capabilities._filing_state(profile)
+    if code and cache.declared_state_code(law) != code:
+        law = law | {"state": cache.create_state_template(code, tax_year=year)}
+        notes.append(f"Write the empty state template of {code} first, with `set state`.")
+    result = _ANY_RETURN | {"meta": {"filing_status": profile["filing_status"]}}
+    if flags.get("has_self_employment") is True:
+        result["schedule_c"] = _ANY_BUSINESS
+    state_fields, _ = _state_figures(result, profile, law, year, status)
+    fields = _federal_figures(result, profile, law, year, status) | state_fields
+    if flags.get("has_charitable_giving") is True:
+        from agents.lib.tax_computations.charitable import SUBSTANTIATION_LIMITS
+        fields |= {f"federal.charitable_substantiation.{key}" for key in SUBSTANTIATION_LIMITS}
+        if year >= 2026:  # the deduction for a person who does not itemize
+            fields.add("federal.charitable_non_itemizer.joint_amount" if status == "mfj" else "federal.charitable_non_itemizer.amount")
+    paths = {path for path in fields if cache._get_path(law, path) in (None, [], {})}
+    if "federal.ira_limits.contribution_limit" in paths:  # the return also needs the income limits of a deduction and of a Roth
+        paths = paths - {"federal.ira_limits.contribution_limit"} | {"federal.ira_limits"}
+    paths = _with_whole_blocks(paths, law)
+    if any(path.startswith("federal.tax_table") for path in paths):  # its rows are checked against the brackets of all four columns
+        brackets = {f"federal.filing_statuses.{column}.brackets" for column in ("single", "mfj", "mfs", "hoh")}
+        paths |= {path for path in brackets if not cache._get_path(law, path)}
+    # In this order the brackets stand before the tax table, whose rows are checked against them.
+    return [{"path": path, "value": cache._reference_for(path, law, None, year), "source": ""} for path in sorted(paths)], notes
