@@ -13,11 +13,11 @@ build the ledger again. Use a field below only when the record is right.
 | A sum of printed amounts (1099-INT box 1 + box 3, two W-2 copies in one file) | `"amount_parts": {"taxable_interest": [1000.00, 250.00]}`. The parts must add up, and each must be printed in the document. Repeat a part that counts more than once (twelve equal premiums). |
 | A printed amount less one that another document already reports (Form 5498-SA box 2 less W-2 code W) | A negative part: `"amount_parts": {"hsa_contributions": [4300.00, -2000.00]}`. The negative part may be printed in any document of the return. |
 | A share of one printed box that goes to two categories (Form 1099-MISC box 3: part business, part other income) | The box less the other share, for each: `"amount_parts": {"self_employment_gross": [10000.00, -4000.00], "miscellaneous_other_income": [10000.00, -6000.00]}`. |
-| In a document with no readable text: a photo, a scan, an old `.xls` | Ask for the PDF from the payroll, bank or broker site, or save the `.xls` as `.xlsx`. If there is none, **ask the person** to read each amount to you, record it, and list its name in `"read_by_person": ["wages", "federal_withholding_w2"]`. Name a zero and a blank box too. For lots the name is `broker_sales`. |
-| In a skipped document, or a page of it, with no readable text | Ask the person what it is. If it holds tax amounts, record them. If not, add `"read_by_person": ["skipped"]`. A copy or a replaced form whose `source_form` names the record that counts needs nothing. |
+| In a document with no readable text: a photo, a scan, an old `.xls` | Ask for the PDF from the payroll, bank or broker site, or save the `.xls` as `.xlsx`. If there is none, **ask the person** to read each amount to you, record it, and list its name in `"read_by_person": ["wages", "federal_withholding_w2"]`. Name a zero and a blank box too, but not a box marked `unread`. For an amount worked out or converted, they read you the printed figures behind it. For lots the name is `broker_sales`. |
+| In a skipped document, or a page of it, with no readable text | Ask the person what it is. If it holds tax amounts, record them. If not, add `"read_by_person": ["skipped"]`. An exact copy or a replaced form whose `source_form` names the record that counts needs nothing. |
 
 `read_by_person` says that a person looked at the document and told you the amount. Never
-write it for an amount that you worked out, remembered or read yourself. Do not open the
+write it for an amount that you remembered, guessed or read yourself. Do not open the
 image: it can show a full Social Security number. Each use is named in both PDFs.
 
 These need no extra field:
@@ -28,9 +28,9 @@ These need no extra field:
   listed on their own. The sales behind one Form 1099-K add up to its gross.
 - State or local withholding that adds up from its breakdown, and a Form 1099-K split that
   adds up to its box 1a.
-- A box that a corrected form does not repeat, when the form it replaces prints it.
-- Amounts no form prints, such as the incentive stock option spread, the share of tips or
-  overtime that qualifies, and a foreign statement converted to dollars. They are listed as
+- A box that a Form W-2c does not repeat, when the W-2 it replaces prints it. It is listed:
+  check that the correction does not change it.
+- Amounts no form prints, such as the incentive stock option spread, the overtime premium, and a foreign statement converted to dollars. They are listed as
   not checked. So is a corrected basis or an adjustment that its cited document does not print.
 - A page that is a photo in a document with text. It is named: check that nothing on it is
   missing.

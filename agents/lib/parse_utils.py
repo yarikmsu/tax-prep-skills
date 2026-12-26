@@ -15,7 +15,7 @@ import re
 import sys
 import time
 import zipfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable
 from hashlib import sha256
 from itertools import accumulate, combinations, product
@@ -2397,14 +2397,14 @@ def scan_workspace(workspace_dir: str) -> list[dict]:
 
 
 # "138,000.00", "138000", and the cents in a column of their own: "138,000 37".
-_PRINTED_NUMBER = re.compile(r"(\d[\d,]*(?:\.\d+)?|\.\d+)(?:(?= +(\d\d)(?![\d.,])))?")
-_PRINTED_CELL = re.compile(r"([-(]?)\s?\$?\s?(-?(?:\d[\d,]*(?:\.\d+)?|\.\d+))\s?\)?")
+_PRINTED_NUMBER = re.compile(r"(\d[\d,]*(?:\.\d+)?|(?<![.\d])\.\d+)(?:(?= +(\d\d)(?![\d.,])))?")
+_PRINTED_CELL = re.compile(r"([-(]?)\s*\$?\s*(-?(?:\d[\d,]*(?:\.\d+)?|\.\d+))\s*\)?")
 # Longer than any amount: a hostile file must not crash the gate or keep it busy.
 _AMOUNT_CHARACTERS = 24
 _LABELLED_COLUMNS = 60
-_LABEL_TOTALS = 100_000
+_LABEL_TOTALS = 200_000
 _TOTAL_LABEL = re.compile(r"\b(?:sub-?)?totals?\b", re.IGNORECASE)
-_HEADING_YEARS = range(1990, 2100)
+_HEADING_YEARS = re.compile(r"20[1-4]\d")
 PAGES_AT_ONCE = 200
 _FEW_WORDS = 10
 _PICTURE_SHARE = 0.25
@@ -2450,44 +2450,56 @@ class _ColumnSum:
     def __init__(self) -> None:
         self.total = self.group = 0.0
         self.count = 0
+        self.all_named = True
 
-    def add(self, value: float, needed: int | None) -> bool:
-        """False for a row that repeats the sum above it, which is not one more amount. `needed` is how
-        many amounts such a sum has, None for a row that cannot be one."""
-        if needed and self.count >= needed and printed_cents(value) in (printed_cents(self.total), printed_cents(self.group)):
+    def add(self, value: float, named: bool, called_total: bool) -> bool:
+        """False for a row that repeats the sum above it, which is not one more amount: a row called a
+        total, or one with no name under two or more that have one."""
+        may_be_total = self.count >= 1 if called_total else self.count >= 2 and self.all_named and not named
+        if may_be_total and printed_cents(value) in (printed_cents(self.total), printed_cents(self.group)):
             self.group = 0.0
             return False
         self.total, self.group, self.count = self.total + value, self.group + value, self.count + 1
+        self.all_named = self.all_named and named
         return True
+
+
+def _row_labels(row) -> dict[int, str]:
+    """The words of a row by column."""
+    return {beside: cell.strip().casefold() for beside, cell in enumerate(row[:_LABELLED_COLUMNS])
+            if isinstance(cell, str) and cell.strip() and _cell_value(cell) is None}
 
 
 def _table_amounts(rows: Iterable) -> set[int]:
     """The cells of a table, each column's total, and its total for each label beside it."""
+    rows = list(rows)
+    # A label that stands once has no sum of its own, and an export has thousands of them.
+    seen = Counter((beside, name) for row in rows for beside, name in _row_labels(row).items())
     found: set[int] = set()
     sums: dict[int, _ColumnSum] = defaultdict(_ColumnSum)
     totals: dict[tuple, float] = defaultdict(float)
     for number, row in enumerate(rows):
         values = [_cell_value(cell) for cell in row]
-        labels = [cell for cell, value in zip(row, values) if value is None and isinstance(cell, str) and cell.strip()]
-        # A row called a total, or one with no name at all under two amounts or more.
-        needed = 1 if any(map(_TOTAL_LABEL.search, labels)) else None if labels else 2
+        named = any(value is None and str(cell or "").strip() for cell, value in zip(row, values))
+        called_total = any(isinstance(cell, str) and _TOTAL_LABEL.search(cell) for cell in row)
+        repeated = [key for key in _row_labels(row).items() if seen[key] > 1]
         for cell in row:
             found |= _printed_numbers(cell) if isinstance(cell, str) else set()
         for column, value in enumerate(values):
             if value is None:
                 continue
             found.add(printed_cents(value))
-            if number == 0 and value in _HEADING_YEARS or not sums[column].add(value, needed):
+            heading = number == 0 and _HEADING_YEARS.fullmatch(str(row[column]).strip())
+            if heading or not sums[column].add(value, named, called_total):
                 continue
-            for beside, label in enumerate(row[:_LABELLED_COLUMNS]):
-                if (isinstance(label, str) and values[beside] is None and label.strip()
-                        and len(totals) < _LABEL_TOTALS):
-                    totals[column, beside, label.strip().casefold()] += value
+            for key in repeated:
+                if (column, *key) in totals or len(totals) < _LABEL_TOTALS:
+                    totals[(column, *key)] += value
     return found | {printed_cents(total) for total in (*totals.values(), *(one.total for one in sums.values()))}
 
 
 def _is_picture(page) -> bool:
-    """A page that is a photo or a scan: next to no text, and pictures over a good part of it."""
+    """Pictures over a good part of the page: with next to no text on it, a photo or a scan."""
     covered = sum(abs(image["width"] * image["height"]) for image in page.images)
     return covered >= _PICTURE_SHARE * float(page.width * page.height)
 
@@ -2521,7 +2533,8 @@ class SourceText:
     def pictures(self, name: str) -> list[int]:
         """The pages of a PDF that are a photo or a scan, counted from 1. Its other pages may have text."""
         if name not in self._pictures:
-            short = [number for number, text in self.pages(name).items() if len(text.split()) < _FEW_WORDS]
+            short = [number for number, text in self.pages(name).items()
+                     if len(text.split()) < _FEW_WORDS or not _printed_numbers(text)]
             self._pictures[name] = self._find_pictures(name, short) if short else []
         return self._pictures[name]
 
