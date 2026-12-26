@@ -628,7 +628,9 @@ work the federal tax-benefit worksheet before subtracting the taxable part.
   acknowledgements for them after migrating and confirming these inputs.
 - Any California use tax due on untaxed purchases? Work the covered-year use-tax instructions to determine the answer → `ca_owes_use_tax`.
 - Any health-coverage penalty after working FTB 3853's coverage and exemption rules? → `ca_has_coverage_penalty`.
-- Rent paid for a California residence? → `ca_paid_rent`; check the year's renter's-credit worksheet.
+- Rent paid for a California residence? → `ca_paid_rent`. The tax-law file has no figures for this credit. Work the Nonrefundable
+  Renter's Credit Qualification Record in `https://www.ftb.ca.gov/forms/{year}/{year}-540-booklet.html` (a Form 540NR filer:
+  `{year}-540nr-booklet.html`), and write the answers, the income limit, the amount and the link in `answers.md`.
 - Any other California special credit claimed from its own worksheet? → `ca_claims_special_credits`; carryovers, PTET and the AMT credit have separate blocking questions above.
 
 For `may_qualify_for_eic`, also screen California's CalEITC, Young Child Tax
@@ -638,6 +640,10 @@ CalEITC need not involve a child, and the young-child credit can allow zero
 earned income. Check the year's foster-youth age/eligibility rules separately.
 Set the existing flag true on a yes or maybe; never copy the federal credit.
 `has_dependent_care` also requires a separate FTB 3506 worksheet; only the
-federal credit is computed by the engine.
+federal credit is computed by the engine, and the tax-law file has no figures
+for the state's. Read `https://www.ftb.ca.gov/forms/{year}/{year}-3506-instructions.html`
+and write in `answers.md`: the most expenses that count, the whole tables of
+lines 7 and 9, the income limit and the link. `/tax-compute` picks the decimals
+when the federal AGI is known.
 
 **The interview goes on with Group 3 in `interview-income.md`,** and ends with Group 10 in `../SKILL.md`.

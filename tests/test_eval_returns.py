@@ -474,3 +474,39 @@ def test_the_kept_options_owe_the_minimum_tax_on_both_returns(built):
     state = ca_income_tax(taxable, 190000, "single", law["state"], personal_count=1, dependent_count=0)
     minimum = ca_schedule_p(law["state"], taxable, state["line_31"], "Single", 5706, 100000)
     assert (state["line_31"], minimum["ca_amt"]) == (lines["california_540.line_31"], lines["california_540.line_61"])
+
+
+def test_the_young_familys_lines_come_from_the_tables(built):
+    """The hand-worked lines, once more with the engine and the year's figures."""
+    from agents.lib.tax_computations import compute_form_2441, compute_regular_tax
+    from agents.lib.tax_computations.state.ca import ca_income_tax
+    lines = households.YOUNG_FAMILY
+    law = json.loads((built / "young_family" / "tax_law_2025.json").read_text(encoding="utf-8"))
+    tax = compute_regular_tax(lines["form_1040.line_15_taxable_income"], law["federal"]["filing_statuses"]["mfj"]["brackets"], law["federal"]["tax_table"])
+    care = compute_form_2441(2, 11000, 48000, 76000, "MFJ", spouse_earned_income=28000, tax_liability=tax)["credit"]
+    assert (tax, care) == (lines["form_1040.line_16_tax"], lines["form_1040.line_20_schedule3_line8"])
+    assert lines["form_1040.line_19_ctc"] == tax - care
+    assert lines["form_1040.line_19_ctc"] + lines["form_1040.line_28_refundable_actc"] == 2 * 2200
+    state = ca_income_tax(lines["california_540.line_19"], 76000, "mfj", law["state"], personal_count=2, dependent_count=2)
+    assert state["line_31"] == lines["california_540.line_31"] and state["line_31"] - 306 - 950 < 120
+
+
+def test_the_retired_couples_lines_hold_in_the_engine(built):
+    from agents.lib.tax_computations import compute_regular_tax, compute_taxable_ss
+    from agents.lib.tax_computations.state.ca import ca_income_tax
+    lines = households.RETIRED_COUPLE
+    law = json.loads((built / "retired_couple" / "tax_law_2025.json").read_text(encoding="utf-8"))
+    taxed = compute_taxable_ss(36000, 73000, 0, filing_status="MFJ")["taxable_ss"]
+    assert taxed == lines["form_1040.line_6b_taxable_ss"] and 73000 + taxed == lines["form_1040.line_11_agi"]
+    assert lines["form_1040.line_11_agi"] - 34700 - 12000 == lines["form_1040.line_15_taxable_income"]
+    federal = law["federal"]
+    assert compute_regular_tax(56900, federal["filing_statuses"]["mfj"]["brackets"], federal["tax_table"]) == lines["form_1040.line_16_tax"]
+    state = ca_income_tax(lines["california_540.line_19"], 103600, "mfj", law["state"], personal_count=4, dependent_count=0)
+    assert state["line_31"] == 1192 and state["line_31"] - 4 * 153 == lines["california_540.line_64"]
+
+
+@pytest.mark.parametrize("name", [name for name, case in returns.CASES.items() if case.lines and not case.live])
+def test_a_household_with_a_1099r_says_so(built, name):
+    """The retired couple's profile denied the pension that its own document showed."""
+    flags = json.loads((built / name / "taxpayer_profile.json").read_text(encoding="utf-8"))["flags"]
+    assert flags["has_1099r"] is any((built / name / "documents").glob("1099R_*"))

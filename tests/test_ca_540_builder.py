@@ -115,7 +115,7 @@ def test_mfs_schedule_p_recapture_worksheet():
 
 def test_credits_floor_and_payment_waterfall_with_penalties():
     data = inputs()
-    data["components"].update(line_40=10000, line_74=50, line_91=100, line_92=200,
+    data["components"].update(line_40=4490, line_74=50, line_91=100, line_92=200,
         line_98=300, line_110=100, line_112=10, line_113=20)
     # 5,050 payments -100 use tax -200 ISR=4,750; zero tax;
     # 300 applied leaves4,450;100 contribution+30 penalties ->4,320 refund.
@@ -130,6 +130,21 @@ def test_credits_floor_and_payment_waterfall_with_penalties():
     assert out["line_96"] == 200
     assert out["line_114"] == 430
     assert out["line_115"] == 0
+
+
+@pytest.mark.parametrize("preference,care,rent,message", [
+    (0, 4490, 0, None), (0, 4490.01, 0, "line 40"), (0, 4000, 490, None), (0, 4000, 490.01, "line 46"),
+    # Schedule P's tentative minimum tax is 7% of (100,000 + 60,000 - 100,000) = 4,200, so of line 35's 4,490 only 290 is free for line 40.
+    (60000, 290, 4200, None), (60000, 290.01, 0, "line 40")])
+def test_a_hand_worked_credit_stops_at_the_tax_it_can_use(preference, care, rent, message):
+    """Without a list of other credits, a line 40 above Schedule P's limit passed and the tax came out too low."""
+    data = inputs(ca_preference_adjustments=preference)
+    data["components"].update(line_40=care, line_46=rent)
+    if message:
+        with pytest.raises(ValueError, match=message):
+            compute_ca_540(**data)
+    else:
+        assert compute_ca_540(**data)["line_48"] == round(4490 - care - rent, 2)
 
 
 def test_form_constructor_cannot_attest_a_penalty_without_the_checked_workpaper():
