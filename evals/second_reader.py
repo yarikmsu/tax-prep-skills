@@ -45,7 +45,7 @@ def papers(name: str) -> tuple[str, str]:
             if review_findings._main(["--workspace", str(workspace), "papers"]):
                 raise ask.AskError(f"{name}: the papers were not written")
         text = (workspace / f"reviews/{YEAR}-second-reader-papers.md").read_text(encoding="utf-8")
-        return text, review_findings.papers_mark(workspace)
+        return text, review_findings.papers_mark(workspace, YEAR)
 
 
 def run(name: str, text: str, mark: str, model: str | None) -> tuple[str, list[str], float]:

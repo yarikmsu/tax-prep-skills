@@ -283,7 +283,7 @@ def test_a_return_that_no_second_reader_has_seen_is_named(return_workspace, monk
     secure_fs.write_secure(reply, "")  # what a failed command leaves
     assert _run(return_workspace) == 0
     assert "second reader" in capsys.readouterr().out
-    block = {"papers": review_findings.papers_mark(return_workspace), "lines": {"wages": 1}}
+    block = {"papers": review_findings.papers_mark(return_workspace, 2025), "lines": {"wages": 1}}
     secure_fs.write_secure(reply, f"```json\n{json.dumps(block)}\n```\n")
     assert _run(return_workspace) == 0
     assert "second reader" not in capsys.readouterr().out
