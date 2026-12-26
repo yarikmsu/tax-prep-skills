@@ -1662,8 +1662,11 @@ def test_a_zero_foreign_tax_needs_no_section():
     del result["form_1116_ftc"]
     assert not _evaluate_ftc(result, 0).failed
     assert any("'form_1116_ftc' section" in issue for issue in _ftc_issues(result, 1))
-    result["form_1040"]["schedule_3_line_1_foreign_tax_credit"] = 100
-    assert _evaluate_ftc(result, 0).failed
+    for claim in ({"schedule_3_line_1_foreign_tax_credit": 100}, {"line_20_schedule3_line8": 450}):
+        claimed = result | {"form_1040": result["form_1040"] | claim}
+        assert _evaluate_ftc(claimed, 0).failed, claim
+    carried = {"filing_status": "Single", "prior_year": {"imported_ftc_baskets": [{"category": "passive"}]}}
+    assert any("'form_1116_ftc' section" in issue for issue in _ftc_issues(result, 0, profile=carried))
 
 
 def test_foreign_tax_paid_needs_an_explicit_treatment():

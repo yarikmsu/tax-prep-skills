@@ -60,8 +60,9 @@ _EXCLUDED_INPUTS = {FILENAME, receipt.RECEIPT_NAME, "answers.md"}
 # Compared case-folded: on a case-insensitive volume (macOS, Windows)
 # `ANSWERS.md` IS answers.md, and an exact match let it through.
 _EXCLUDED_FOLDED = {name.casefold() for name in _EXCLUDED_INPUTS}
-_NOT_EVIDENCE = ("each evidence reference must name a canonical workspace input: a path from the taxpayer's folder, such as a file in summaries/ or "
-                 "reviews/. answers.md and the toolkit's own files change later, so they are no evidence: write the facts to a file in reviews/")
+_NOT_EVIDENCE = ("each evidence reference must name a canonical workspace input: a path from the taxpayer's folder, such as result.json, "
+                 "taxpayer_profile.json, the tax-law file, or a file in summaries/ or reviews/. Only answers.md, material_evidence.json and "
+                 "validation_receipt.json do not count, because they change later: write such facts to a file in reviews/")
 _ID = re.compile(r"[a-z][a-z0-9_.-]{0,95}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 # Ids the tie-out derives from a digest. A hex digest holds a run of nine

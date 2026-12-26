@@ -1259,7 +1259,7 @@ def _require_tax_still_to_pay(result: dict, profile: dict, year: int, changes: d
                             f"the year. A larger payment has no reasonable basis, and it is not deductible (Publication 17). "
                             f"{'Enter that or less. ' if most else ''}If another move adds the tax, put both in one move."
                             + (" The pay cut is taken as leaving the state withholding as it is. If the employer will withhold less, put the cut and the new "
-                               "withholding into the projection and save it again (/tax-project)." if changes.get("wages", 0) < 0 else "")
+                               "withholding into the projection, save it again (/tax-project), and take it off this list, or it counts twice." if changes.get("wages", 0) < 0 else "")
                             + ("" if _state_itemized_total(result) or not set(SCHEDULE_A_MOVES) & set(changes) else
                                " The projection holds no California itemized total, so the other payments and gifts here are taken as saving "
                                "California tax in full. To see what they save, enter it (`forecast_overrides.state_itemized_deductions`)."))

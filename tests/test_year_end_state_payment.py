@@ -110,7 +110,7 @@ def test_a_pay_cut_does_not_count_on_less_withholding():
     _price({"state_income_tax": -most, "wages": -10000}, start)
     with pytest.raises(scenario.ScenarioError, match="still to pay") as stop:
         _price({"state_income_tax": -(most + 1), "wages": -10000}, start)
-    assert "pay cut" in str(stop.value) and "save it again" in str(stop.value)
+    assert "pay cut" in str(stop.value) and "take it off this list" in str(stop.value)
 
 
 def test_new_income_beside_a_pay_cut_leaves_the_tax_as_it_is():

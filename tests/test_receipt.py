@@ -372,13 +372,13 @@ class TestTheInvalidationSetIsTheInputSetAndNothingWider:
                            match="canonical workspace input"):
             material_evidence.read(tmp_path)
 
-    @pytest.mark.parametrize("name, said", [("answers.md", "own file"), ("reviews/../w2.md", "summaries/"), ("/tmp/w2.md", "summaries/")])
+    @pytest.mark.parametrize("name, said", [("answers.md", "answers.md, material_evidence.json and validation_receipt.json"), ("reviews/../w2.md", "summaries/"), ("/tmp/w2.md", "summaries/")])
     def test_a_refused_evidence_file_says_what_to_name(self, tmp_path, name, said):
         _workspace(tmp_path)
         (tmp_path / "answers.md").write_text("## Resolved\n")
         with pytest.raises(material_evidence.MaterialEvidenceError, match=said) as stop:
             material_evidence.record(tmp_path, "item", "Form 1040 line 1", "reviewed", [name])
-        assert "reviews/" in str(stop.value) and "/tmp" not in str(stop.value)
+        assert "reviews/" in str(stop.value) and "result.json" in str(stop.value) and "/tmp" not in str(stop.value)
 
     def test_a_new_summary_or_review_file_leaves_the_receipt_valid(self, tmp_path):
         _passing(_workspace(tmp_path))
