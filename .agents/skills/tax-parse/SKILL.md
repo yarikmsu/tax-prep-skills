@@ -289,9 +289,9 @@ Step 5. `answers.md` is in the list for the opposite reason: Step 5.4 rewrites i
 by hand, and an editor that REPLACES a file rather than editing it in place leaves
 the replacement at the default mode — owner-only is not inherited from the file it
 overwrote. Uses the same cross-platform helper as Step 3, not a bare `chmod`, for the
-same reason:
+same reason. Keep the quotes: the command itself finds the files in the workspace.
 ```bash
-sh agents/lib/run.sh -m agents.lib.secure_fs summaries/*.md result.json answers.md
+sh agents/lib/run.sh -m agents.lib.secure_fs 'summaries/*.md' result.json answers.md
 ```
 
 ### 6.5. Emit the parse ledger (parse_ledger.json)

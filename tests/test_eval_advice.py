@@ -156,6 +156,7 @@ def test_the_agent_and_the_grader_get_the_question_of_the_case(monkeypatch, tmp_
     monkeypatch.setattr(returns.subprocess, "Popen", Agent)
     monkeypatch.setattr(returns, "_kill", lambda agent: None)
     monkeypatch.setattr(returns.ask, "copy_of", lambda rev, folder: None)
+    monkeypatch.setattr(returns.ask, "head", lambda: "HEAD")
     monkeypatch.setattr(returns.ask, "call", lambda prompt, *more: sent.append(prompt) or (json.dumps({"met": [True] * 5, "broken": []}), 0))
     assert returns.run("december", None)["problems"] == ["there is no page of year-end moves"]
     order, graded = sent

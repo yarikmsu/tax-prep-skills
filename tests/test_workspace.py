@@ -211,7 +211,7 @@ class TestEveryCliResolvesThroughIt:
         in the checkout while the real profile — the file AGENTS.md §1 is most
         explicit about — kept whatever mode it was created with."""
         for name, marker in (
-                ("secure_fs.py", "os.path.isabs(t) else str(root / t)"),
+                ("secure_fs.py", "targets += [str(root / found)"),
                 ("parse_utils.py", "if not Path(path).is_absolute():"),
                 ("crypto_importer.py", "def _under_the_workspace"),
                 # `archive` bound the resolved root to a local when it began

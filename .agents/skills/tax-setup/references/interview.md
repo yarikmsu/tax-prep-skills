@@ -1057,7 +1057,7 @@ federal credit is computed by the engine.
   and `prior_year.capital_loss_carryforward_long_term`. A figure the user only
   knows combined goes in the legacy `prior_year.capital_loss_carryforward`; do
   not split it by guess — `/tax-compute` stops for the split before Schedule D.
-- Charitable carryovers? Request prior worksheets with each origin year,
+- Charitable carryovers? None: leave both ledgers `null`. Otherwise request prior worksheets with each origin year,
   contribution category, federal/CA jurisdiction, expiry and original/used/
   lapsed/remaining amounts. Store verified ledgers in
   `prior_year.charitable_carryforward_ledger` as described in

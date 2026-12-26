@@ -52,7 +52,9 @@ Print:
 - Filing status and tax year
 - Total income, AGI, taxable income
 - Federal tax, credits, total tax
-- Federal refund or amount owed
+- Federal refund or amount owed. With a refund, tell them to put a bank account on the return: without one the IRS
+  first mails a notice (CP53E), and an unanswered notice delays the check by about six weeks (irs.gov, "Questions and
+  answers about Executive Order 14247", read December 2026)
 - State refund or amount owed
 - **TOTAL refund or amount owed**
 - Forms that apply to this return

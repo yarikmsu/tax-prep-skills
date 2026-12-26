@@ -461,6 +461,8 @@ class Case:
     question: str = "Prepare the 2025 federal and California return of this household."
     law: str = filing.LAW
     plan: dict[str, float] = field(default_factory=dict)
+    # The agent fetches the tax figures itself, so it has a network, and the case runs only by name.
+    live: bool = False
 
 
 JOINT = {

@@ -97,6 +97,14 @@ def load(folder: Path = QUESTIONS) -> list[dict]:
     return cases
 
 
+def head() -> str:
+    """The last commit of this checkout. A run asks once: another commit can come while it works."""
+    done = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--verify", "HEAD"], capture_output=True, encoding="utf-8")
+    if done.returncode:
+        raise AskError("this folder has no commit to test")
+    return done.stdout.strip()
+
+
 def copy_of(rev: str, folder: Path) -> None:
     """The committed files of `rev`, less what `HIDDEN` names."""
     done = subprocess.run(["git", "-C", str(REPO), "archive", rev], capture_output=True)

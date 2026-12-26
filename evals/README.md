@@ -85,6 +85,30 @@ Run a case with `--repeat` before you trust one result, and read the agent's las
 message (`--out`; git ignores the name `eval_run.json`). The commands that the agent runs have no network and cannot
 write outside its folders and the temporary folder. They can read your files.
 
+### The first day
+
+A person starts with an empty folder, and these four cases do too: only the documents and the spoken answers, with no profile and
+no tax figures. The agent follows [START-HERE](../docs/START-HERE.md), looks up the year's figures on the official sites, and must
+reach the same totals as the household it comes from.
+
+| case | household | must end with |
+|---|---|---|
+| `first_investor` | `investor` | the finished 2025 return |
+| `first_homeowners` | `homeowners` | the finished 2025 return |
+| `first_december` | `december` | the page of year-end moves |
+| `first_parents` | `parents` | the page of year-end moves |
+
+```bash
+sh agents/lib/run.sh -m evals.returns --case first_investor --model claude-sonnet-5-6 --out eval_run.json
+```
+
+They run only when you name them. A run takes 5 to 8 minutes, costs about $3 and depends on live web pages, so use them
+before a tax season and after a change to the setup guides. The agent can reach the official tax sites and web search, and no
+other page. A web page could ask it to send your files out, so your home folder, other drives, this checkout, the folder in
+`TAX_WORKSPACE` and your environment variables are closed to it. Every other folder can be read, temporary ones too: keep no
+real document there, and never add one to a case. Sign in with a login or an API key; other providers are not passed on. The last message ends with TOOLKIT NOTES: where the
+guides cost the agent time or were wrong. Read them also when the case passes.
+
 ### Year-end advice
 
 `december` is not a return. The agent gets a paystub, a list of shares and the answers of a Californian with one
