@@ -279,14 +279,19 @@ def test_the_last_check_asks_for_no_figure_that_only_the_planners_read():
     assert "state.amt.exemption.mfj" in fields and not any(field.startswith("state.amt_screening") for field in fields)
 
 
-def test_an_unfinished_step_10_is_named_and_not_skipped(tmp_path, capsys):
+@pytest.mark.parametrize("filled, named", [
+    ({"ca_deduction_method": "standard"}, "Schedule P Part I"), ({"ca_deduction": 5706}, "Schedule P Part I"),
+    ({"ca_preference_adjustments": 0}, "Schedule P Part I"), ({"ca_preference_adjustments_confirmed": True}, "deduction"),
+    ({"schedule_ca_adjustments": {"additions": 0, "subtractions": 100}}, "Schedule P Part I"),
+    ({"ca_filing_status": "MFJ"}, "different CA filing status")])
+def test_an_unfinished_step_10_is_named_and_not_skipped(tmp_path, capsys, filled, named):
     folder = workspace(tmp_path)
     result = json.loads((folder / "result.json").read_text())
     template = json.loads((REPO / "agents/templates/result_template.json").read_text(encoding="utf-8"))
-    result["california_540"] = template["california_540"] | {"ca_filing_status": "Single", "ca_deduction_method": "standard"}
+    result["california_540"] = template["california_540"] | {"ca_filing_status": "Single"} | filled
     write_secure(folder / "result.json", json.dumps(result))
     assert return_builder._main(["--workspace", str(folder)]) == 2
-    assert "Schedule P Part I" in capsys.readouterr().err
+    assert named in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("names, code", [(("summaries/*.md", "answers.md"), 0), (("summaries/*.csv",), 1)])

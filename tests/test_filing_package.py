@@ -503,7 +503,7 @@ def test_checklist_refund_direct_deposit():
     r = _result()
     r["form_1040"]["line_35a_refund"] = 900
     lines = "\n".join(FP.attachment_checklist(r))
-    assert "35b-35d" in lines
+    assert "35b-35d" in lines and "CP53E" in lines
     assert "1040-V" not in lines
 
 

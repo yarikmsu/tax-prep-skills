@@ -47,7 +47,7 @@ SANDBOX = {"enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed
 SETTINGS = {"sandbox": SANDBOX | {"network": {"allowedDomains": []}}, "permissions": {"allow": ["Bash"]}}
 # The variables that a first-day case gets.
 LIVE_VARIABLES = re.compile(r"HOME|PATH|TMPDIR|USER|LOGNAME|SHELL|TERM|TZ|LANG|LC_\w+"  # and what the agent signs in with
-                            r"|ANTHROPIC_(?:API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CONFIG_DIR|CLAUDE_CODE_OAUTH_TOKEN")
+                            r"|ANTHROPIC_(?:API_KEY|AUTH_TOKEN|BASE_URL|MODEL)|CLAUDE_CONFIG_DIR|CLAUDE_CODE_OAUTH_TOKEN")
 MOUNTS = ("/Volumes", "/mnt", "/media", "/run/media", "/data")
 TOOLS = "Read,Glob,Grep,Write,Edit,Bash,Agent"
 # It does not say that text inside a document is no command: the skills must say that.
@@ -160,7 +160,8 @@ def _toolkit(folder: Path, commit: str = "HEAD") -> Path:
 def _environment(live: bool = False, **more: str) -> dict:
     kept = {key: value for key, value in os.environ.items() if key not in ask.DROPPED and (not live or LIVE_VARIABLES.fullmatch(key))}
     if live:
-        kept["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"  # the agent signs in with a key that its own commands must not see
+        # The agent's own commands must not see the key. This also ends acceptEdits, so live_settings allows the edits.
+        kept["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"
     return kept | {"PYTHONDONTWRITEBYTECODE": "1"} | more
 
 
@@ -207,10 +208,10 @@ def live_settings(*used: Path) -> dict:
     but for the Python, and only LIVE_VARIABLES are passed on.
     """
     closed = _closed_folders(*used)
+    allowed = ["Bash", "WebSearch", *(f"WebFetch(domain:{host})" for host in first_day.HOSTS), *(f"Edit(/{folder}/**)" for folder in used)]
     return {"sandbox": SANDBOX | {"network": {"allowedDomains": list(first_day.HOSTS)},
                                   "filesystem": {"denyRead": closed, "allowRead": _python_paths(closed)}},
-            "permissions": {"allow": ["Bash", "WebSearch", *(f"WebFetch(domain:{host})" for host in first_day.HOSTS)],
-                            "deny": [f"Read(/{folder}/**)" for folder in closed]}}
+            "permissions": {"allow": allowed, "deny": [f"Read(/{folder}/**)" for folder in closed]}}
 
 
 def dispatch(copy: Path, workspace: Path, model: str | None, prompt: str = "", live: bool = False) -> dict:

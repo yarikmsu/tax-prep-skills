@@ -579,8 +579,9 @@ def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[lis
     if refund > 0:
         lines.append(
             "Refund: complete Form 1040 lines 35b-35d (routing number, "
-            "account number, account type) for direct deposit — a blank "
-            "35b-d means a paper check.")
+            "account number, account type) for direct deposit. With a blank "
+            "35b-d the IRS first mails a notice (CP53E), and an unanswered "
+            "notice delays the paper check by about six weeks.")
     if _section_present(result, "form_8606"):
         lines.append(
             "Form 8606 is PER INDIVIDUAL — on a joint return, each spouse "

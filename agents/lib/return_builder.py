@@ -2854,6 +2854,19 @@ def _ca_iso_spread(result: dict, sums: dict, final: bool) -> float:
     return spread
 
 
+def _ca_not_started(result: dict, ca: dict, profile: dict) -> bool:
+    """No Step 10 input is there yet. Setup may already have recorded the filing status, which must then be the federal one."""
+    from agents.lib.projection import _ca_section_computed
+    from agents.lib.tax_computations._shared import _normalize_filing_status
+    status = ca.get("ca_filing_status")
+    if status is not None and _normalize_filing_status(status).lower() != _full_status_key(_filing_status(profile, result)):
+        return False
+    adjustments = ca.get("schedule_ca_adjustments")
+    return not (_ca_section_computed(result) or ca.get("ca_preference_adjustments_confirmed") is True
+                or any(ca.get(name) is not None for name in ("ca_deduction_method", "ca_deduction", "ca_preference_adjustments"))
+                or any((adjustments if isinstance(adjustments, dict) else {}).values()))
+
+
 def build_california(result: dict, tax_law: dict, ledger, profile: dict, *, final: bool = True) -> dict:
     """The CA half of the receipted check, independently of federal scope."""
     from agents.lib.capabilities import _profile_state
@@ -2880,9 +2893,7 @@ def build_california(result: dict, tax_law: dict, ledger, profile: dict, *, fina
         ca = result.get("california_540")
         if not isinstance(ca, dict):
             raise ValueError("selected CA return is missing california_540")
-        # Setup may already have recorded the filing status, so the status does not say that Step 10 began.
-        if (not final and ca.get("ca_deduction_method") is None and ca.get("ca_preference_adjustments_confirmed") is not True
-                and not _ca_section_computed(result)):
+        if not final and _ca_not_started(result, ca, profile):
             print("Form 540 is not built yet: only the federal lines are written. Fill the California inputs "
                   "(Step 10 of tax-compute) and run the builder again. The final check stops until then.", file=sys.stderr)
             return {}

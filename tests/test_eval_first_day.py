@@ -69,12 +69,17 @@ def test_only_a_first_day_case_reaches_the_web_and_only_official_hosts(monkeypat
     monkeypatch.setenv("TAX_WORKSPACE", str(own))
     monkeypatch.setenv("SOME_SERVICE_TOKEN", "x")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+    monkeypatch.setenv("ANTHROPIC_MODEL", "chosen")
     row = returns.run("first_investor", "m")
     assert row["passed"], row
     given = json.loads(seen["command"][seen["command"].index("--settings") + 1])
     assert given["sandbox"]["enabled"] and given["sandbox"]["failIfUnavailable"] and not given["sandbox"]["allowUnsandboxedCommands"]
     assert given["sandbox"]["network"] == {"allowedDomains": list(first_day.HOSTS)}
     allowed = given["permissions"]["allow"]
+    # Hiding the key makes each edit a question that nobody can answer.
+    edits = {rule for rule in allowed if rule.startswith("Edit(")}
+    assert edits == {f"Edit(/{folder}/**)" for folder in (seen["env"]["TAX_WORKSPACE"], seen["cwd"])}
+    allowed = [rule for rule in allowed if rule not in edits]
     assert "WebFetch" not in allowed and all(rule in ("Bash", "WebSearch") or rule[16:-1] in first_day.HOSTS for rule in allowed)
     assert all(host.endswith(".gov") or host == "www.law.cornell.edu" for host in first_day.HOSTS)
     assert seen["command"][seen["command"].index("--tools") + 1].endswith(",WebSearch,WebFetch")
@@ -83,7 +88,7 @@ def test_only_a_first_day_case_reaches_the_web_and_only_official_hosts(monkeypat
     assert {str(returns.Path.home()), str(own), str(returns.Path(returns.__file__).parents[1])} <= set(closed)
     assert given["permissions"]["deny"] == [f"Read(/{folder}/**)" for folder in closed] and all(folder[0] == "/" for folder in closed)
     assert "SOME_SERVICE_TOKEN" not in seen["env"] and seen["env"]["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] == "1"
-    assert seen["env"]["TAX_WORKSPACE"] != str(own) and {"ANTHROPIC_API_KEY", "HOME", "PATH", "TAX_WORKSPACE"} <= set(seen["env"])
+    assert seen["env"]["TAX_WORKSPACE"] != str(own) and {"ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "HOME", "PATH", "TAX_WORKSPACE"} <= set(seen["env"])
 
 
 def test_only_the_python_stays_open_in_the_home_folder(monkeypatch, tmp_path):
