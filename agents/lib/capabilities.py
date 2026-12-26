@@ -1687,6 +1687,7 @@ def _main(argv: list) -> int:
                 print(" · ".join(fields))
                 if selected.reviewed is False:
                     print(_unreviewed_form_note(selected))
+                    print("The return for this year cannot be made yet. A plan for the year can: /tax-project and the skills after it.")
             return 2 if selected.reviewed is False else 0
         # Captured before the evaluation, for the reason receipt.record's
         # docstring gives: the verdict is bound to the profile this gate read.

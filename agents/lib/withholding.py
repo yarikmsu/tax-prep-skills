@@ -855,7 +855,7 @@ def build_report(result: dict, proj_inputs: dict, prior, year: int,
     inputs = replace(
         inputs,
         paychecks_remaining=paychecks_available_for_year(
-            pay_frequency, year, today, inputs.paychecks_remaining))
+            pay_frequency, year, today, inputs.paychecks_remaining, as_of))
 
     # Validated eagerly, regardless of degraded state — mirrors
     # projection.build_report's own pattern. compute_safe_harbor itself only

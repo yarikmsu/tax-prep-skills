@@ -191,6 +191,9 @@ Print the rendered markdown. Then summarize for the user:
   $0-$10K phase-out window for both Traditional IRA deduction (when
   covered) and Roth IRA contribution; lived-apart uses Single's wider
   windows. The flag is load-bearing — hard-error if missing for MFS.
+- **Income decides the Roth IRA room and the IRA deduction.** A loss, an HSA payment or a Roth conversion that the user
+  takes after this report changes both. Where the room is less than the full limit, run it again with those moves in
+  the projection, and tell the user which moves the larger room needs.
 - **State conformity is per account and per year** — fetch the current DOR
   treatment in the matrix above. No state deduction is assumed from a state's
   general federal conformity or its absence from a historical exception list.

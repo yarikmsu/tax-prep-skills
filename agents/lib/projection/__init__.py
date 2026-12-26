@@ -1066,9 +1066,15 @@ def paychecks_remaining(pay_frequency: str, fraction: float) -> int:
     return max(0, round(total * (1 - fraction)))
 
 
+def _paydays_left(step: int, last_payday: datetime.date, today: datetime.date) -> int:
+    """Paydays after today in the year of the last one, counted `step` days apart."""
+    year_end = datetime.date(last_payday.year, 12, 31)
+    return (year_end - last_payday).days // step - (max(today, last_payday) - last_payday).days // step
+
+
 def paychecks_available_for_year(pay_frequency: str, year: int,
                                   today: "datetime.date | None",
-                                  as_of_count: int) -> int:
+                                  as_of_count: int, as_of: "datetime.date | None" = None) -> int:
     """Paychecks on which a covered-year withholding change can still land.
 
     The stored/as-of date remains the provenance used to annualize YTD inputs,
@@ -1077,11 +1083,17 @@ def paychecks_available_for_year(pay_frequency: str, year: int,
     never be presented as a cure for the closed year. When the real date is not
     supplied (pure library callers), retain the as-of-derived count rather than
     silently reading the system clock.
+
+    Weekly and biweekly paydays are counted from `as_of`, the pay date of the newest paystub. The share of the year that is left
+    missed a payday of December 31 on December 25, and saw one more on December 18 where the next one was January 1.
     """
     if today is None or today.year < year:
         return as_of_count
     if today.year > year:
         return 0
+    step = {"weekly": 7, "biweekly": 14}.get(validate_pay_frequency(pay_frequency))
+    if step and as_of is not None and as_of.year == year:
+        return _paydays_left(step, as_of, today)
     return paychecks_remaining(pay_frequency, elapsed_fraction(today))
 
 
@@ -2846,7 +2858,7 @@ def _report_inputs(inputs: dict, profile: dict, tax_law: dict, year: int,
         amt_projection=inputs.get("amt_projection"),
         foreign_tax_credit_projection=inputs.get("foreign_tax_credit_projection"),
         paychecks_remaining=paychecks_available_for_year(
-            pay_frequency, year, today, proj.paychecks_remaining))
+            pay_frequency, year, today, proj.paychecks_remaining, as_of))
     # The same check one level out, because this `fs` reaches the state
     # projection and the safe harbors too and is read BEFORE the federal call
     # below would raise. Both refuse rather than one delegating to the other:

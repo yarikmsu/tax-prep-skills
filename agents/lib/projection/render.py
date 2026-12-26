@@ -566,8 +566,8 @@ def _de_minimis_cell(floor: _DeMinimisFloor, harbor,
     reader learns to read past, including on the runs where it was right.
     """
     m = _de_minimis_margin(harbor.de_minimis_margin)
-    cell = (f"covered — {floor.subject} minus withholding is {m} under the "
-            f"{floor.floor} de minimis ({floor.statute}): no "
+    cell = (f"covered — {floor.subject} minus withholding is below the "
+            f"{floor.floor} de minimis ({floor.statute}), with {m} to spare: no "
             f"{floor.jurisdiction} underpayment penalty applies. ")
     # Before any cliff talk: a second exemption makes the whole cliff moot.
     # It is checked first rather than folded into the branches below because
