@@ -24,8 +24,9 @@ Check the return that tax software made, before the person files it.
 ## Prerequisites
 - `taxpayer_profile.json` and `tax_law_{year}.json`, from `/tax-setup {year}`
 - The source documents in `documents/`: W-2, 1099, 1098, broker statements
-- The software's return as a PDF, saved from the software. It stands next to `documents/`,
-  **not inside** it
+- The software's return as a PDF, saved from the software **with every form and schedule**:
+  without Schedule D, a loss from an earlier year reads as a typing mistake. It stands next
+  to `documents/`, **not inside** it
 - `result.json` only for step 2
 - Python package: pdfplumber
 

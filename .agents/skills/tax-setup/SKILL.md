@@ -57,6 +57,14 @@ the engine's venv lives there. The variable moves the data, never the code.
 Unset, everything behaves as it always did and the workspace is the current
 directory.
 
+**Documents can already be there.** Read one only with the toolkit's own reader, which
+hides all but the last four digits of a Social Security number. Any other PDF reader
+sends the whole number to the company that runs your model:
+
+```bash
+sh agents/lib/run.sh agents/lib/parse_utils.py extract FILE    # csv or excel in place of extract for those files
+```
+
 ### 0.1. Refuse if prior-year files exist at root
 
 Before doing anything else, check if there's an existing `result.json` at the workspace root. If yes, read its `meta.tax_year`:

@@ -16,8 +16,10 @@ convenience, never a safeguard.
 These rules are absolute. Violating one is worse than failing the task.
 
 - **NEVER store or emit a full SSN.** Record only the last four digits, in
-  `ssn_last4` fields, formatted `XXX-XX-{last4}`. This applies when parsing
-  source documents too: never extract a full SSN, even into an intermediate file.
+  `ssn_last4` fields, formatted `XXX-XX-{last4}`, and never extract a full one, even
+  into an intermediate file. **Open every document with**
+  `sh agents/lib/run.sh agents/lib/parse_utils.py extract FILE` (or `csv`, `excel`): it
+  masks the number. `pdfplumber`, `cat` or a page viewer sends it to your model's provider.
 - **Restrict every file holding PII or financial data** immediately after
   writing it — `taxpayer_profile.json`, `result.json`, `answers.md`, `FBAR_*.md`,
   generated PDFs, anything under `reviews/`. Runtime DIRECTORIES get it as you
@@ -53,8 +55,7 @@ These rules are absolute. Violating one is worse than failing the task.
   `docs/contributing/parse-boundary.md`
 - **Encryption at rest** assumed: FileVault or BitLocker.
 - **`scripts/pre-commit-pii-scan.sh` is the single PII gate**, and rules go in
-  that script and nowhere else — they were previously hand-mirrored into
-  `.github/workflows/ci.yml`, and four bypasses shipped to both copies at once.
+  that script and nowhere else — a copy in `ci.yml` once shipped four bypasses.
   It blocks sensitive file types, sensitive filenames, every runtime workspace
   directory named above, and full SSNs or credentials in the ADDED lines; the
   same SSN patterns run against the PATHNAME before any exemption. It fails
@@ -298,9 +299,8 @@ python3 -m venv .venv && sh agents/lib/run.sh -m pip install -r requirements.txt
 
 **A green local suite is not a green CI.** That `venv` follows whatever `python3`
 is, while the locks are compiled for the FLOOR, and the interpreter alone decides some
-results. Reinstall from the lock rather than letting the venv drift off it: an
-installed version that is not the pinned one tests what nobody ships. Which results,
-and why CI reports two Pythons: `docs/contributing/ci-and-locks.md`.
+results. Reinstall from the lock: a version that is not pinned tests what nobody
+ships. Why CI reports two Pythons: `docs/contributing/ci-and-locks.md`.
 
 **The locks are GENERATED — edit the `.in`, never the `.txt`**, and pinning only
 the DIRECT dependencies is not pinning. Regeneration flags, the three locks, and

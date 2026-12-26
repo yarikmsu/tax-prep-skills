@@ -38,7 +38,10 @@ ready for tax year **2025** only.
   training on your data.
 - Run it only on your own computer, never in a cloud or background agent.
 - Never put your documents, or this folder after you have used it, on GitHub.
-- It keeps only the last four digits of a Social Security number.
+- It keeps only the last four digits of a Social Security number, and its own reader hides
+  the rest before the agent sees the page. **An agent must open each document with that reader:**
+  `sh agents/lib/run.sh agents/lib/parse_utils.py extract FILE`. Another way of opening it
+  shows the whole number, so black the number out first if you can.
 
 ## Install
 
@@ -98,7 +101,7 @@ is too late.
    shows you each figure that it read, and uses them only after you confirm them.
 3. Put the forms in `documents/`: W-2, 1099, 1098 and broker statements. **Use the PDF from the
    payroll, bank or broker website, not a photo or a scan.** The toolkit cannot read a picture.
-4. Prepare the return in your tax software and save its PDF, but do not file yet. Save it
+4. Prepare the return in your tax software and save its PDF, with all forms and schedules, but do not file yet. Save it
    in the folder that holds `documents/`, next to it and **not inside** it.
 5. `/tax-verify <name of that PDF>`: a fresh agent works your return out from the documents and
    names each line of the software's return that is wrong, and why. It takes about a minute.

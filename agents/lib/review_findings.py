@@ -259,7 +259,7 @@ _WORKED_OUT = {"taxable_social_security", "agi", "qbi_deduction", "taxable_incom
 _RESULTS_SECTION = re.compile(r"(?ms)^## (?:Computed|Verification|Review) Results\b.*?(?=^## |\Z)")
 # Two readers who round at different steps come this close.
 _ROUNDING = 5.0
-_DOCUMENT_CHARACTERS = 60_000
+_DOCUMENT_CHARACTERS = 200_000  # about 2,000 sales on one broker statement
 _NOTE_CHARACTERS = 300
 _CUT = "\n[cut here: the document goes on]"
 _LEFT_OUT = "[a line is left out here: it held a total of the first result]\n"
