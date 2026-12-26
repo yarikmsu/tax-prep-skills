@@ -131,6 +131,82 @@ def _state_due(year: int, month: int, day: int, state: str) -> datetime.date:
     return next_business_day_state(datetime.date(year, month, day), state)
 
 
+def _long_date(day: datetime.date) -> str:
+    return f"{day:%B} {day.day}, {day.year}"
+
+
+def _late_federal(year: int, form: dict, extended: bool, abroad: bool, today: datetime.date) -> list[str]:
+    from agents.lib.tax_computations.federal.international import _return_due_date
+
+    owed, paid_by = form.get("line_37_amount_owed") or 0, _return_due_date(year)
+    filed_by = _fed_due(year + 1, 10, 15) if extended else paid_by
+    if today <= filed_by:
+        if owed <= 0 or today <= paid_by:
+            return []
+        return [f"The federal payment was due {_long_date(paid_by)}. If the {owed:,.2f} is not paid yet, pay it now: interest and a penalty grow until "
+                f"then. The return itself has until {_long_date(filed_by)}."]
+    late = f"The federal return for {year} was due {_long_date(filed_by)}."
+    if owed > 0:
+        june = _fed_due(year + 1, 6, 15)
+        extension = (f"Only a person who lived and worked outside the United States on the due date can still file, or ask for an extension, until {_long_date(june)}"
+                     if abroad and today <= june else "An extension is not possible any more")
+        return [f"{late} If it is not filed yet, file it now and pay the {owed:,.2f}: penalties and interest grow until then. {extension}; "
+                "the part of /tax-extend about penalties can price them."]
+    if (form.get("line_34_overpayment") or form.get("line_35a_refund") or 0) <= 0:
+        return [f"{late} If it is not filed yet, file it now."]
+    # Tax withheld counts as paid on April 15 (IRC 6513(b)), whatever weekend moved the return. Notice 2023-21 keeps the later dates of 2019 and 2020.
+    month, day = (10, 15) if extended else (paid_by.month, paid_by.day) if paid_by.month > 4 else (4, 15)
+    claim_by = _fed_due(year + 4, month, day)
+    if today > claim_by:
+        return [f"{late} The last day to claim its refund was {_long_date(claim_by)}. If it was not filed by then, the refund is most likely lost: ask a tax "
+                "professional about the exceptions."]
+    return [f"{late} If it is not filed yet, file it by {_long_date(claim_by)}, or the refund is lost. A refund has no penalty for late filing."]
+
+
+def _late_california(year: int, result: dict, today: datetime.date) -> list[str]:
+    from agents.lib.tax_computations.federal.international import _return_due_date
+    from agents.lib.tax_computations.state.registry import STATE_SECTIONS
+
+    sections = [result.get(entry.section) or {} for entry in STATE_SECTIONS if entry.code == "CA"]
+    owed = sum(section.get("ca_amount_owed") or 0 for section in sections)
+    # A return made by hand has its tax and not its balance.
+    unknown = owed <= 0 and any((section.get("ca_total_tax") or 0) > 0 and not section.get("computed_tax_year") for section in sections)
+    balance = f"the {owed:,.2f}" if owed > 0 else "any balance"
+    paid_by, filed_by = _return_due_date(year), _state_due(year + 1, 10, 15, "CA")  # FTB moved the dates of 2019 and 2020 with the IRS
+    if today > filed_by:
+        pay = f" and pay {balance}: payment was due {_long_date(paid_by)}, and penalties and interest grow from then" if owed > 0 or unknown else ""
+        return [f"The last day to file the California return for {year} was {_long_date(filed_by)}. If it is not filed yet, file it now{pay}."]
+    if (owed > 0 or unknown) and today > paid_by:
+        return [f"The California payment was due {_long_date(paid_by)}. If {balance} is not paid yet, pay it now: interest and a penalty grow until then."]
+    return []
+
+
+def late_return_notes(profile: dict, result: dict, today: datetime.date) -> list[str]:
+    """What a person must hear who makes the return after its due date. Usual dates only: the last line names who has more time."""
+    from agents.lib.capabilities import _NO_INCOME_TAX_STATES, CapabilityError, _filing_state
+    from agents.lib.tax_computations.federal.international import _return_due_date
+
+    year, flags = (result.get("meta") or {}).get("tax_year") or profile["tax_year"], profile.get("flags") or {}
+    notes = _late_federal(year, result.get("form_1040") or {}, flags.get("filed_extension") is True, flags.get("lives_abroad") is True, today)
+    others = []
+    try:
+        state = _filing_state(profile)
+        others = [row["state"] for plan in (profile.get("state_filings") or {}).values() for row in (plan or {}).get("other_state_obligations") or []
+                  if row["return_required"]]
+    except CapabilityError:
+        state = None  # the capability gate names what is wrong with the plan
+    if state == "CA":
+        notes += _late_california(year, result, today)
+    elif state and state not in _NO_INCOME_TAX_STATES:
+        others.insert(0, state)
+    if others and today > _return_due_date(year):
+        notes.append(f"If you file a return with the state of {' or '.join(others)}, check its due date. A federal extension does not move it in every state.")
+    if notes:
+        abroad = ", and to a person who lived and worked outside the United States on the due date" if flags.get("lives_abroad") is True else ""
+        notes.append(f"These are the usual dates. IRS and the state give more time after a disaster in the person's county{abroad}. Ask before you call it late.")
+    return notes
+
+
 def _observed_note(statutory: datetime.date, observed: datetime.date,
                    *, state: "str | None" = None) -> str:
     """A description suffix naming the observed shift, empty when none.
