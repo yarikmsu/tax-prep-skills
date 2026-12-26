@@ -73,7 +73,7 @@ SENSITIVE_SKILL_SECURITY_CALLS = {
         "-m agents.lib.secure_fs 'summaries/{group_name}.md'",
         # answers.md is in the sweep because Step 5.4 rewrites it by hand; the
         # sweep listed only what the sub-tasks and the library had produced.
-        "-m agents.lib.secure_fs summaries/*.md result.json answers.md",
+        "-m agents.lib.secure_fs 'summaries/*.md' result.json answers.md",
         # parse_ledger.json is NOT in this list any more, and its absence is the
         # point: V2 stopped the agent writing that file. `parse_records` derives
         # it from the per-document records and secures it as it writes, which is

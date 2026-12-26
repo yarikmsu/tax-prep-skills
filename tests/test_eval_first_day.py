@@ -53,7 +53,7 @@ def test_the_totals_are_those_of_the_same_household():
         assert "{hosts}" not in case.prompt and "{report}" not in case.prompt and "/f/" in case.prompt.format(workspace="/f/")
 
 
-def test_only_a_first_day_case_reaches_the_web_and_only_official_hosts(monkeypatch, killed):  # noqa: F811
+def test_only_a_first_day_case_reaches_the_web_and_only_official_hosts(monkeypatch, killed, tmp_path):  # noqa: F811
     monkeypatch.setattr(returns, "open_gates", lambda *a: [])
 
     def act(kwargs):
@@ -62,6 +62,9 @@ def test_only_a_first_day_case_reaches_the_web_and_only_official_hosts(monkeypat
         (workspace / "result.json").write_text(json.dumps(_result(CASES["first_investor"].lines)), encoding="utf-8")
     seen = _agent(monkeypatch, act)
     monkeypatch.setattr(ask, "call", lambda *a: pytest.fail("this case has nothing to tell"))
+    own = tmp_path / "own"
+    own.mkdir()
+    monkeypatch.setenv("TAX_WORKSPACE", str(own))
     monkeypatch.setenv("SOME_SERVICE_TOKEN", "x")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
     row = returns.run("first_investor", "m")
@@ -74,21 +77,40 @@ def test_only_a_first_day_case_reaches_the_web_and_only_official_hosts(monkeypat
     assert all(host.endswith(".gov") or host == "www.law.cornell.edu" for host in first_day.HOSTS)
     assert seen["command"][seen["command"].index("--tools") + 1].endswith(",WebSearch,WebFetch")
     # What a web page could ask it to send out: the home folder for commands and for the file tools, and the variables.
-    assert given["sandbox"]["filesystem"]["denyRead"] == ["~/"] and given["permissions"]["deny"] == ["Read(~/**)"]
-    assert "SOME_SERVICE_TOKEN" not in seen["env"] and {"ANTHROPIC_API_KEY", "HOME", "PATH", "TAX_WORKSPACE"} <= set(seen["env"])
+    closed = given["sandbox"]["filesystem"]["denyRead"]
+    assert {str(returns.Path.home()), str(own), str(returns.Path(returns.__file__).parents[1])} <= set(closed)
+    assert given["permissions"]["deny"] == [f"Read(/{folder}/**)" for folder in closed] and all(folder[0] == "/" for folder in closed)
+    assert "SOME_SERVICE_TOKEN" not in seen["env"] and seen["env"]["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] == "1"
+    assert seen["env"]["TAX_WORKSPACE"] != str(own) and {"ANTHROPIC_API_KEY", "HOME", "PATH", "TAX_WORKSPACE"} <= set(seen["env"])
 
 
 def test_only_the_python_stays_open_in_the_home_folder(monkeypatch, tmp_path):
-    """Each link on the way to the interpreter is a path that the sandbox checks by itself."""
+    """Each link on the way to the interpreter is a path that the sandbox checks by itself. The folder that holds a link stays closed."""
     real, short, env = tmp_path / "cpython-3.13.15", tmp_path / "cpython-3.13", tmp_path / "env"
     (real / "bin").mkdir(parents=True)
     (real / "bin/python3.13").touch()
     short.symlink_to(real)
     (env / "bin").mkdir(parents=True)
-    (env / "bin/python").symlink_to(short / "bin/python3.13")
+    shared = tmp_path / "local/bin/python3.13"
+    shared.parent.mkdir(parents=True)
+    shared.symlink_to(short / "bin/python3.13")
+    (env / "bin/python").symlink_to(shared)
+    monkeypatch.setattr(returns.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(returns.sys, "prefix", str(env))
     monkeypatch.setattr(returns.sys, "base_prefix", str(real))
-    assert set(returns._python_folders()) == {str(path) for path in (real, short, env)} | {str(path.resolve()) for path in (real, env)}
+    opened = set(returns._python_paths())
+    assert opened == {str(path) for path in (real, env, short, shared, env / "bin/python")} | {str(path.resolve()) for path in (real, env)}
+
+
+@pytest.mark.parametrize("prefix", ["", "Downloads/..", ".local", "link/python"])
+def test_a_python_whose_folder_holds_the_home_folder_gives_no_live_run(monkeypatch, killed, tmp_path, prefix):  # noqa: F811
+    monkeypatch.setattr(returns.Path, "home", lambda: tmp_path)
+    (tmp_path / "private/python").mkdir(parents=True)
+    (tmp_path / "link").symlink_to(tmp_path / "private")
+    monkeypatch.setattr(returns.sys, "base_prefix", str(tmp_path / prefix))
+    seen = _agent(monkeypatch, lambda kwargs: None)
+    row = returns.run("first_investor", "m")
+    assert row["passed"] is None and "home folder" in row["error"] and not seen
 
 
 def test_a_wrong_line_fails_a_first_day_return(monkeypatch, killed):  # noqa: F811
@@ -108,3 +130,11 @@ def test_a_run_of_everything_leaves_the_first_day_out(monkeypatch, capsys):
     assert ran and not set(ran) & set(CASES) and set(ran) | set(CASES) == set(returns.CASES)
     ran.clear()
     assert returns.main(["--case", "first_parents"]) == 0 and ran == ["first_parents"]
+
+
+def test_a_temporary_folder_that_the_case_closes_gives_no_live_run(monkeypatch, killed, tmp_path):  # noqa: F811
+    monkeypatch.setattr(returns.tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setenv("TAX_WORKSPACE", str(tmp_path))
+    seen = _agent(monkeypatch, lambda kwargs: None)
+    row = returns.run("first_investor", "m")
+    assert row["passed"] is None and "TMPDIR" in row["error"] and not seen

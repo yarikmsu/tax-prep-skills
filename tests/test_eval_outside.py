@@ -8,10 +8,10 @@ from evals import outside, returns
 
 
 def test_every_household_with_totals_is_priced():
-    """The W-2c and the planted text end in the joint return, so its totals cover them."""
+    """The W-2c and the planted text end in the joint return, so its totals cover them. A first-day case has another's totals."""
     named = [name for name, case in returns.CASES.items() if case.plan or case.lines]
-    covered = [returns.CASES[name].lines for name in outside.RETURNS]
-    assert [name for name in named if name not in outside.PLANS and returns.CASES[name].lines not in covered] == []
+    covered = [(case.lines, case.plan) for case in (returns.CASES[name] for name in (*outside.RETURNS, *outside.PLANS))]
+    assert [name for name in named if (returns.CASES[name].lines, returns.CASES[name].plan) not in covered] == []
     ours = outside.expected()
     assert set(ours) == set(outside.RETURNS) | set(outside.PLANS)
     assert ours["joint_employees"] == {"agi": 142500, "taxable": 111000, "federal": 13933, "california": 4949.14}

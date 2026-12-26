@@ -245,26 +245,29 @@ def test_a_late_form_3921_does_not_stop_the_first_build(tmp_path, capsys):
     assert "ISO spread" in capsys.readouterr().err
 
 
-def test_the_federal_lines_come_out_before_california_is_started(tmp_path, capsys):
+@pytest.mark.parametrize("status", [None, "Single"])  # setup records California's status when it asks for it
+def test_the_federal_lines_come_out_before_california_is_started(tmp_path, capsys, status):
     """Step 10 works out California from lines that the build after Step 5 writes."""
     folder = workspace(tmp_path)
     result = json.loads((folder / "result.json").read_text())
     template = json.loads((REPO / "agents/templates/result_template.json").read_text(encoding="utf-8"))
-    result["california_540"] = template["california_540"]
+    result["california_540"] = template["california_540"] | {"ca_filing_status": status}
     write_secure(folder / "result.json", json.dumps(result))
     assert return_builder._main(["--workspace", str(folder)]) == 0
     built = json.loads((folder / "result.json").read_text())
     assert built["form_1040"]["line_1a_wages"] == 100000 and built["form_1040"]["line_16_tax"] > 0
-    assert built["california_540"] == template["california_540"]
+    assert built["california_540"] == result["california_540"]
     assert "Form 540 is not built yet" in capsys.readouterr().err
     assert return_builder._main(["--workspace", str(folder), "--check"]) == 2, "an unbuilt California return is never finished"
 
 
-def test_a_california_return_with_work_in_it_is_never_skipped(tmp_path):
+@pytest.mark.parametrize("fields", [{"ca_filing_status": None, "ca_deduction_method": None, "ca_preference_adjustments_confirmed": False},
+                                    {"line_40": 0, "ca_filing_status": "MFJ"}])
+def test_a_california_return_with_work_in_it_is_never_skipped(tmp_path, fields):
     folder = workspace(tmp_path)
     assert return_builder._main(["--workspace", str(folder)]) == 0
     result = json.loads((folder / "result.json").read_text())
-    result["california_540"]["ca_filing_status"] = None
+    result["california_540"] |= fields
     write_secure(folder / "result.json", json.dumps(result))
     assert return_builder._main(["--workspace", str(folder)]) == 2
 
@@ -276,10 +279,21 @@ def test_the_last_check_asks_for_no_figure_that_only_the_planners_read():
     assert "state.amt.exemption.mfj" in fields and not any(field.startswith("state.amt_screening") for field in fields)
 
 
+def test_an_unfinished_step_10_is_named_and_not_skipped(tmp_path, capsys):
+    folder = workspace(tmp_path)
+    result = json.loads((folder / "result.json").read_text())
+    template = json.loads((REPO / "agents/templates/result_template.json").read_text(encoding="utf-8"))
+    result["california_540"] = template["california_540"] | {"ca_filing_status": "Single", "ca_deduction_method": "standard"}
+    write_secure(folder / "result.json", json.dumps(result))
+    assert return_builder._main(["--workspace", str(folder)]) == 2
+    assert "Schedule P Part I" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("names, code", [(("summaries/*.md", "answers.md"), 0), (("summaries/*.csv",), 1)])
 def test_a_quoted_pattern_means_files_of_the_workspace(tmp_path, names, code):
     """The shell looks for `summaries/*.md` in the toolkit's folder, where there is none."""
-    (tmp_path / "summaries").mkdir()
+    tmp_path /= "Taxes [2025]"
+    (tmp_path / "summaries").mkdir(parents=True)
     files = [tmp_path / "summaries/a.md", tmp_path / "summaries/b.md", tmp_path / "answers.md"]
     for file in files:
         file.write_text("x", encoding="utf-8")

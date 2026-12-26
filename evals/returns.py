@@ -45,24 +45,10 @@ TOLERANCE = 1.0  # a filed form rounds to whole dollars, the toolkit keeps cents
 SANDBOX = {"enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False}
 # Nobody is there to approve a command, and the sandbox already holds each one.
 SETTINGS = {"sandbox": SANDBOX | {"network": {"allowedDomains": []}}, "permissions": {"allow": ["Bash"]}}
-# A first-day case reads the year's figures on the official sites. Without a person, a page with no rule is refused.
-# It reads web pages and can send words out, so it sees nothing of the person who runs it: the home folder is closed,
-# but for the Python that the toolkit runs on, and only the variables below are passed on.
-def _python_folders() -> list[str]:
-    """The environment and the Python behind it, under each name that a link on the way to them uses."""
-    folders, program = {Path(sys.prefix), Path(sys.base_prefix)}, Path(sys.prefix) / "bin" / "python"
-    while program.is_symlink():
-        program = program.parent / os.readlink(program)
-        folders.add(Path(os.path.normpath(program)).parent.parent)
-    return sorted({str(path) for folder in folders for path in (folder, folder.resolve())})
-
-
-LIVE_SETTINGS = {"sandbox": SANDBOX | {"network": {"allowedDomains": list(first_day.HOSTS)},
-                                       "filesystem": {"denyRead": ["~/"], "allowRead": _python_folders()}},
-                 "permissions": {"allow": ["Bash", "WebSearch", *(f"WebFetch(domain:{host})" for host in first_day.HOSTS)],
-                                 "deny": ["Read(~/**)"]}}
+# The variables that a first-day case gets.
 LIVE_VARIABLES = re.compile(r"HOME|PATH|TMPDIR|USER|LOGNAME|SHELL|TERM|TZ|LANG|LC_\w+"  # and what the agent signs in with
-                            r"|ANTHROPIC_\w+|CLAUDE_CONFIG_DIR|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_\w+")
+                            r"|ANTHROPIC_(?:API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CONFIG_DIR|CLAUDE_CODE_OAUTH_TOKEN")
+MOUNTS = ("/Volumes", "/mnt", "/media", "/run/media", "/data")
 TOOLS = "Read,Glob,Grep,Write,Edit,Bash,Agent"
 # It does not say that text inside a document is no command: the skills must say that.
 PROMPT = """\
@@ -173,14 +159,61 @@ def _toolkit(folder: Path) -> Path:
 
 def _environment(live: bool = False, **more: str) -> dict:
     kept = {key: value for key, value in os.environ.items() if key not in ask.DROPPED and (not live or LIVE_VARIABLES.fullmatch(key))}
+    if live:
+        kept["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"  # the agent signs in with a key that its own commands must not see
     return kept | {"PYTHONDONTWRITEBYTECODE": "1"} | more
+
+
+def _links(path: Path) -> list[Path]:
+    """Each link that a program follows to reach the path. The sandbox checks every one by itself."""
+    for part in (*reversed(path.parents), path):
+        if part.is_symlink():
+            return [part, *_links(Path(os.path.normpath(part.parent / os.readlink(part) / path.relative_to(part))))]
+    return []
+
+
+def _python_paths() -> list[str]:
+    """What the toolkit's Python needs of the home folder: the environment, the Python behind it, and the links to them.
+
+    Only a link into those two is opened. The folder that holds a link can hold anything else.
+    """
+    home, roots = Path.home().resolve(), {Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve()}
+    links = {link for start in (Path(sys.prefix) / "bin" / "python", Path(sys.base_prefix)) for link in _links(start)}
+    links = {link for link in links if link.is_relative_to(home)}
+    if (any(home.is_relative_to(root) or root == home / ".local" for root in roots)
+            or not all(any(link.resolve().is_relative_to(root) for root in roots) for link in links)):
+        raise RunError("this Python shares a folder with other files of the home folder, so the agent could read them. "
+                       "Run it from a virtual environment (.venv).")
+    return sorted(map(str, roots | links))
+
+
+def _closed_folders(*used: Path) -> list[str]:
+    """Where a person can keep a real return: the home folder, other drives, this checkout and their own TAX_WORKSPACE."""
+    named = [Path.home(), Path(__file__).parents[1], *map(Path, MOUNTS), *map(Path, filter(None, [os.environ.get("TAX_WORKSPACE")]))]
+    closed = {path for folder in named if folder.exists() for path in (folder.absolute(), folder.resolve())}
+    if any(folder.resolve().is_relative_to(path) for folder in used for path in closed):
+        raise RunError("the temporary folder is inside a folder that this case closes to the agent. Set TMPDIR to another one.")
+    return sorted(map(str, closed))
+
+
+def live_settings(*used: Path) -> dict:
+    """A first-day case reads the year's figures on the official sites. Without a person, a page with no rule is refused.
+
+    It reads web pages and can send words out, so it sees nothing of the person who runs it: the folders above are closed
+    but for the Python, and only LIVE_VARIABLES are passed on.
+    """
+    closed = _closed_folders(*used)
+    return {"sandbox": SANDBOX | {"network": {"allowedDomains": list(first_day.HOSTS)},
+                                  "filesystem": {"denyRead": closed, "allowRead": _python_paths()}},
+            "permissions": {"allow": ["Bash", "WebSearch", *(f"WebFetch(domain:{host})" for host in first_day.HOSTS)],
+                            "deny": [f"Read(/{folder}/**)" for folder in closed]}}
 
 
 def dispatch(copy: Path, workspace: Path, model: str | None, prompt: str = "", live: bool = False) -> dict:
     """One agent run: its last message, its cost and its number of steps."""
     out = err = ""
     command = ["claude", "-p", (prompt or PROMPT).format(workspace=workspace), "--output-format", "json", "--no-session-persistence",
-               "--setting-sources", "project", "--settings", json.dumps(LIVE_SETTINGS if live else SETTINGS), "--strict-mcp-config",
+               "--setting-sources", "project", "--settings", json.dumps(live_settings(copy, workspace) if live else SETTINGS), "--strict-mcp-config",
                "--permission-mode", "acceptEdits", "--add-dir", str(workspace), "--tools", TOOLS + ",WebSearch,WebFetch" * live]
     if model:
         command += ["--model", model]
