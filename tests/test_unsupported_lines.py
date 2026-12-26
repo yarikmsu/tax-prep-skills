@@ -43,6 +43,7 @@ def _business(remaining):
     ({"line_25c_other_withholding": 90}, [_W2(110000), _W2(100000)], {}, {WITHHOLDING}),
     # A W-2G is in the ledger, and its form names the rest.
     ({"line_25c_other_withholding": 800}, [], {"other_forms_withholding": {"computed_tax_year": 2025, "w2g_withholding": 800}}, set()),
+    ({"line_25c_other_withholding": 800}, [], {"other_forms_withholding": {"computed_tax_year": None, "w2g_withholding": 800}}, {WITHHOLDING}),
     ({"line_25c_other_withholding": 900}, [], {"other_forms_withholding": {"computed_tax_year": 2025, "w2g_withholding": 800}}, {WITHHOLDING})])
 def test_an_amount_that_no_document_proves_asks_for_its_worksheet(form, ledger, sections, asked):
     assert _asked(form, ledger, **sections) == asked
@@ -89,11 +90,11 @@ def _type(workspace, field, amount, answer=None):
     release.run(workspace, "return_builder")
 
 
-def _review(workspace, item, outcome="reviewed", sheet="reviews/sheet.md"):
+def _review(workspace, item, outcome="reviewed", sheets=("reviews/sheet.md", "parse_ledger.json")):
     release.record_deduction(workspace)
     (workspace / "reviews").mkdir(exist_ok=True)
     (workspace / "reviews/sheet.md").write_text("The worked sheet.", encoding="utf-8")
-    inputs = ["result.json", "taxpayer_profile.json", release.LAW, *([sheet] if sheet else [])]
+    inputs = ["result.json", "taxpayer_profile.json", release.LAW, *sheets]
     release.run(workspace, "material_evidence", "--id", item, "--label", "Worksheet", "--outcome", outcome,
                 *(part for name in inputs for part in ("--input", name)))
     release.validate(workspace)
@@ -111,10 +112,19 @@ def test_a_gift_of_2025_stops_the_builder(workspace):
 def test_a_typed_amount_files_only_with_its_worksheet(workspace, field, item, label):
     _type(workspace, field, 1500, answer=True)
     assert label in _reasons(workspace)
-    _review(workspace, item, sheet=None)
-    assert label in _reasons(workspace), "the return is not its own proof"
+    _review(workspace, item, sheets=["parse_ledger.json"])
+    assert label in _reasons(workspace), "the return and its ledger are not their own proof"
     _review(workspace, item)
     assert label not in _reasons(workspace)
+
+
+def test_a_review_of_line_25c_holds_only_for_the_ledger_it_read(workspace):
+    """Box 5 decides how much of the line an employer withheld, and the return does not repeat box 5."""
+    _type(workspace, "line_25c_other_withholding", 1500)
+    _review(workspace, WITHHOLDING, sheets=["reviews/sheet.md"])
+    assert "parse ledger needs fresh review" in _reasons(workspace)
+    _review(workspace, WITHHOLDING)
+    assert "line 25c" not in _reasons(workspace)
 
 
 def test_a_credit_that_the_profile_rules_out_is_refused(workspace):

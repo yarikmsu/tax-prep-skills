@@ -543,8 +543,9 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
                 continue
             # The worksheet reads box 2b and 2d amounts the return does not
             # restate, so a re-read source changes only the ledger; the
-            # Form 8962 reads each Form 1095-A's column C total there.
-            bound = mandatory | ({"parse_ledger.json"} if item_id in (SCHEDULE_D_WORKSHEET_ITEM, FORM_8962_ITEM)
+            # Form 8962 reads each Form 1095-A's column C total there, and
+            # line 25c each W-2's box 5.
+            bound = mandatory | ({"parse_ledger.json"} if item_id in (SCHEDULE_D_WORKSHEET_ITEM, FORM_8962_ITEM, OTHER_WITHHOLDING_ITEM)
                                  else set())
             if not bound <= inputs.keys() or any(not captured.get(name) or
                     inputs[name] != receipt._sha256(captured[name] or b"") for name in bound):
@@ -605,7 +606,7 @@ def _worksheet_attached(item_id, method, inputs, mandatory, outcome=None) -> boo
     # The engine's own Schedule D Tax Worksheet is in the bound result.
     return bool(item_id == DEDUCTION_ITEM and method == "standard"
                 or item_id == SCHEDULE_D_WORKSHEET_ITEM and outcome == "computed"
-                or inputs.keys() - mandatory)
+                or any(not _RETURN_INPUT.fullmatch(name) for name in inputs.keys() - mandatory))
 
 
 def _special_rates_apply(result: dict, profile: dict, ledger) -> bool:

@@ -303,7 +303,7 @@ Record these outcomes when the corresponding worksheets apply:
   self-employment tax: an IRA or HSA deduction, student loan interest. Attach
   the worksheet or the source, for example Form 1098-E.
 - `input.other_withholding` for line 25c above what W-2Gs and the Additional
-  Medicare withholding of box 6 explain.
+  Medicare withholding of box 6 explain, with `parse_ledger.json` as one more input.
 - `input.earned_income_credit` for a claimed line 27: `reviewed`, with the
   worksheet of the 1040 instructions or of tax software.
 - `input.payments` for Schedule 3 payments, excess Social Security withholding
