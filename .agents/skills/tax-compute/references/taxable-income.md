@@ -234,8 +234,8 @@ persona SALT usually exceeds the OBBBA cap by itself):
   an amount, work line 8d by hand from the year's instructions, even when the standard
   deduction won without it. Tell the person the amount, that this return leaves it out,
   so its federal tax can be too high, and that their software must have it. Write the same
-  in `answers.md`, and add it to `meta.limitations` after Step 12 fills that list, so that
-  the PDF says it.
+  under `## Computed Results` in `answers.md`, and add it to `meta.limitations` after Step 12
+  fills that list, so that the PDF says it.
 - Charitable: ask for the cash and noncash amounts even when the taxpayer
   takes the standard deduction, since cash gifts can feed §170(p) line 13c.
   For a return that itemizes on Schedule A or on Schedule CA (540) alone,
