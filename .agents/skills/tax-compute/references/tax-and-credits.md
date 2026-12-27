@@ -411,7 +411,8 @@ and covered-year tax-law file to `input.form_1116_review` as `reviewed`.
 
 **Education credits (Form 8863 → Schedule 3 line 3 + 1040 line 29):**
 When `flags.has_education_expenses` is true or the ledger has Form 1099-Q,
-review the students' expenses and distributions. Use `compute_education_credits()`
+review the students' expenses and distributions. For a 1099-Q, record
+**[qtp_use_and_recipient]** in the person's words: never choose the use, the recipient or the expenses yourself. Use `compute_education_credits()`
 for any credits claimed on this return.
 0. **WHO may claim (the biggest Pub 970 trap — check FIRST):** qualified
    expenses count only for the taxpayer, spouse, or a dependent the taxpayer

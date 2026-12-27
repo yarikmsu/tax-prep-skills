@@ -239,6 +239,10 @@ def _misc_income_needed(inputs: _Inputs) -> bool:
             or _amount(_get_path(inputs.result, "schedule_1_other_income.miscellaneous_other_income")) > 0)
 
 
+def _qtp_needed(inputs: _Inputs) -> bool:
+    return _ledger_has(inputs, "qtp_gross_distribution")
+
+
 def _rental_needed(inputs: _Inputs) -> bool:
     from agents.lib.tax_computations.federal.rentals import rental_planning_block
     return rental_planning_block(inputs.profile, inputs.result)
@@ -339,6 +343,16 @@ REQUIRED_ANSWERS: "tuple[RequiredAnswer, ...]" = (
                  "Schedule F payments rather than defaulting them to Schedule C.",
         asked_by="tax-compute income-and-agi.md", required_when="a 1099-MISC is present",
         when=_misc_income_needed,
+    ),
+    RequiredAnswer(
+        id="qtp_use_and_recipient", kind=FACT,
+        question="For each 1099-Q: what was the money spent on (college, school before college, a student loan, "
+                 "a move to another plan), and who received it: the student, the student's school or the account "
+                 "owner? For each student: does this return claim the student, what were the year's expenses by "
+                 "kind, the scholarships and the refunds, and has the student claimed the American Opportunity "
+                 "Credit in four earlier years?",
+        asked_by="tax-compute tax-and-credits.md", required_when="a 1099-Q is in the intake ledger",
+        when=_qtp_needed,
     ),
     RequiredAnswer(
         id="rental_sources_and_scope", kind=FACT,

@@ -53,7 +53,7 @@ _ALL_FACTS_ANSWERED = ("- **[document_set_complete]** yes\n"
                        "- **[state_local_taxes_paid_outside_withholding]** none\n")
 
 
-def _workspace(tmp_path, *, profile=None, result=None, tax_law=None, answers=None):
+def _workspace(tmp_path, *, profile=None, result=None, tax_law=None, answers=None, ledger=None):
     """A fresh workspace directory holding exactly the files named."""
     ws = tmp_path / f"ws{next(_COUNTER)}"
     ws.mkdir(parents=True)
@@ -66,6 +66,8 @@ def _workspace(tmp_path, *, profile=None, result=None, tax_law=None, answers=Non
         (ws / "taxpayer_profile.json").write_text(json.dumps(profile))
     if result is not None:
         (ws / "result.json").write_text(json.dumps(result))
+    if ledger is not None:
+        (ws / "parse_ledger.json").write_text(json.dumps(ledger))
     if tax_law is not None:
         (ws / "tax_law_2026.json").write_text(json.dumps(tax_law))
     if answers is not None:
@@ -78,6 +80,7 @@ def _workspace(tmp_path, *, profile=None, result=None, tax_law=None, answers=Non
 # fails rather than becoming a question nothing ever asks.
 _TRIGGERS = {
     "rental_sources_and_scope": dict(profile={"flags": {"has_rental_income": True}}),
+    "qtp_use_and_recipient": dict(ledger={"records": [{"key_boxes": {"qtp_gross_distribution": 12000, "qtp_earnings": 0}}]}),
     "rental_related_forms_review": dict(result={"schedule_e_rentals": {"computed_tax_year": 2025}}),
     "tips_source_review": dict(profile={"flags":{"has_qualified_tips":True}}),
     "overtime_source_review": dict(profile={"flags":{"has_qualified_overtime":True}}),
