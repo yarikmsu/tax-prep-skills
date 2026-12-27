@@ -293,15 +293,11 @@ skip it.
 
 **A Florida resident** gets the Florida questions of `interview-states.md`: the county, the sales tax and the homestead.
 
-**Section pruning for no-income-tax states:** remove `california_540`,
-`ira_contribution.ca_savings`, and `balance_due_summary.california_refund`
-(see their `_note`s); KEEP `florida_state` for FL.
-
 **California Form 540 screening — CA filers only:**
 Ask each question and record an explicit yes/no; an unknown is not no.
 Confirm California's own filing status, including registered domestic
-partnership and any exception to the federal filing status. Record it in
-`california_540.ca_filing_status`; do not assume it matches. The checked
+partnership and any exception to the federal filing status. Give it to step 5's
+command with `--ca-status`; do not assume it matches. The checked
 builder refuses differing statuses/pro-forma federal returns rather than
 using a single federal AGI for a joint California return.
 Re-use the existing senior answers `age_65_plus_primary` / `age_65_plus_spouse`;
