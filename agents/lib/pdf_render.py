@@ -229,9 +229,9 @@ _LINES_2026 = {"form_1040": {
 def printed_lines(fields: dict, section: str, year: "int | None") -> dict:
     """`fields` with the line numbers that the return year's own form prints, for a page only."""
     printed_year = year if type(year) is int else 0
-    table = (_LINES_2026 if printed_year >= 2026 else _LINES_2025 if printed_year == 2025 else {}).get(section, {})
+    table = (_LINES_2026 if printed_year >= 2026 else _LINES_2025 if printed_year >= 2025 else {}).get(section, {})
     total = fields.get("line_18_total_additional_tax")
-    if table and printed_year >= 2026 and isinstance(total, (int, float)):
+    if table and isinstance(total, (int, float)):
         # The 2026 Form 8959 has no line for the total: line 12 leaves out the self-employment tax.
         fields = {**fields, "line_18_total_additional_tax": round(total - (fields.get("line_13_se_additional_tax") or 0), 2)}
     moved = iter([(new, fields[old]) for old, new in table.items() if old in fields])
