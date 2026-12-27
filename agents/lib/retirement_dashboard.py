@@ -1472,8 +1472,13 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
         and _binary_status_key(filing_status) == "mfj"
     )
     trad_note = ""
-    instead = (" (use a Roth IRA directly where its own row has room, and a backdoor Roth only where the income leaves none)."
-               if ira_pool_remaining > 0 else ". Nothing more can go into any IRA for this year, a backdoor Roth included.")
+    if ira_pool_remaining > 0:
+        instead = (f" (first use the room on the Roth IRA row, if any; a backdoor Roth can take the rest of the "
+                   f"${ira_pool_remaining:,.0f} that both share).")
+    elif ytd_ira_trad + ytd_ira_roth >= ira_statutory_limit:
+        instead = ". Nothing more can go into any IRA for this year, a backdoor Roth included."
+    else:
+        instead = ". The pay entered leaves no more room in any IRA, a backdoor Roth included."
     if 0 < trad_frac < 1:
         if is_spouse_covered_case:
             trad_note = (
