@@ -84,6 +84,10 @@ Read taxpayer's state from `taxpayer_profile.json`. Compute state return:
      The builder also adds back the federal HSA deduction from Form 8889
      line 13 (Section C line 13, column B) and puts HSA earnings in line 2
      column C; never type either.
+   - Day care money from a job (W-2 box 10): where the federal exclusion (Form 2441 Part III)
+     is larger than California's limit for the year, the part above that limit is California
+     income. Add it to `other_additions`, with `ca_has_other_schedule_ca_adjustments` yes. The
+     limit is in `answers.md`, or in the year's FTB 3506 instructions. No gate notices it left out.
    - California lottery winnings on a W-2G (`w2g_income.ca_lottery_income`) are
      derived as `ca_lottery_subtraction` (Section B line 8b, column B).
    - Subtract the federally taxable Social Security on Form 1040 line 6b,

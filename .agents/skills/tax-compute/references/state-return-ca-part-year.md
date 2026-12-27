@@ -38,6 +38,13 @@ Methods are `actual`, `payroll_workdays`, `entity_statement`,
 amounts are disjoint and sum to federal minus law subtractions plus additions.
 Keep raw cents; the builder retains form-rounding differences separately.
 
+Day care money from a job (W-2 box 10) that the federal return excludes above
+California's limit for the year (FTB 3506 instructions) is an addition to wages.
+Enter the excess in `additions` of the income row on line `A1z`, split by where
+that pay was earned, in `conformity_manual_rows` for `A1z`, and in
+`schedule_ca_adjustments.other_additions`, with
+`ca_has_other_schedule_ca_adjustments` yes. The builder refuses one without the others.
+
 Allocate actual compensation using service/source evidence and review stock,
 entity, capital-loss, special-accrual and adjustment worksheets. Do not divide
 annual income by residence days. A move is not a columnB law subtraction.

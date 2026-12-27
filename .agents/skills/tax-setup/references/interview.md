@@ -565,7 +565,7 @@ work the federal tax-benefit worksheet before subtracting the taxable part.
   treated as zero. Capture issuer jurisdictions for direct municipal interest;
   the broker's address is not the bond issuer. The parse skill's California
   investment reference defines the per-record fields and federal total rules.
-- Any other Schedule CA Part I difference: section 1202, federal/CA basis or depreciation, CA K-1 amounts, moving expenses, IRA basis, California lottery winnings not reported on a W-2G (a W-2G's are derived), educator expenses, or the foreign earned income exclusion add-back? Ask about each category, recording the applicable lines → `ca_has_other_schedule_ca_adjustments`. Record their acknowledged worksheets separately as `other_additions`/`other_subtractions` and confirm them, including a worked zero. HSA add-backs retain their existing components; federally taxable Social Security, the confirmed federally taxable state refund, net UI and eligible governmental PFL are derived subtractions. UI/PFL alone does not set this flag; re-answer an older true flag if these benefits alone set it. Do not include them again in other_subtractions.
+- Any other Schedule CA Part I difference: section 1202, federal/CA basis or depreciation, CA K-1 amounts, moving expenses, IRA basis, California lottery winnings not reported on a W-2G (a W-2G's are derived), educator expenses, day care money from a job above California's limit (FTB 3506 instructions), or the foreign earned income exclusion add-back? Ask about each category, recording the applicable lines → `ca_has_other_schedule_ca_adjustments`. Record their acknowledged worksheets separately as `other_additions`/`other_subtractions` and confirm them, including a worked zero. HSA add-backs retain their existing components; federally taxable Social Security, the confirmed federally taxable state refund, net UI and eligible governmental PFL are derived subtractions. UI/PFL alone does not set this flag; re-answer an older true flag if these benefits alone set it. Do not include them again in other_subtractions.
 - Any Schedule P Box A preferences/adjustments after applying the filing year's trade/business gross-receipts carve-out, or Box B investment-interest expense/installment-sale income? Any mortgage interest on debt not used to buy or improve the home? → `ca_has_noniso_amt_items`. Read the covered-year booklet's carve-out; do not block an exempt business item merely because it appears in Box A. ISO income keeps its existing `has_iso_exercise` question. Standard/itemized-deduction AMT adjustments are return figures, not another yes/no question.
 - A lump-sum distribution requiring Schedule G-1 or an accumulation distribution requiring FTB 5870A? → `ca_has_special_distribution_tax`.
 - California early-distribution or other additional taxes, including FTB 3805P? → `ca_has_other_taxes`.
@@ -644,6 +644,10 @@ federal credit is computed by the engine, and the tax-law file has no figures
 for the state's. Read `https://www.ftb.ca.gov/forms/{year}/{year}-3506-instructions.html`
 and write in `answers.md`: the most expenses that count, the whole tables of
 lines 7 and 9, the income limit and the link. `/tax-compute` picks the decimals
-when the federal AGI is known.
+when the federal AGI is known. With day care money from a job (W-2 box 10), write
+down California's limit for that exclusion too. If it is lower than the federal one and
+the money is above it, answer `ca_has_other_schedule_ca_adjustments` yes, and tell
+the person why: the return then stops until they acknowledge that this amount is
+worked by hand.
 
 **The interview goes on with Group 3 in `interview-income.md`,** and ends with Group 10 in `../SKILL.md`.

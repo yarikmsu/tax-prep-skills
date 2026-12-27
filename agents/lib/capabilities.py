@@ -121,7 +121,8 @@ RULES: "tuple[Rule, ...]" = (
     Rule("ca_other_schedule_ca", "ca_has_other_schedule_ca_adjustments", UNSUPPORTED,
          "Other California/federal income differences", "Schedule CA (540) Part I",
          "Section 1202, basis/depreciation, K-1, moving expenses, IRA basis, "
-         "California lottery winnings not on a W-2G, educator expenses and FEIE adjustments are not computed; prepare each applicable line.", state="CA"),
+         "California lottery winnings not on a W-2G, educator expenses, day care money from a job (W-2 box 10) above "
+         "California's limit, and FEIE adjustments are not computed; prepare each applicable line.", state="CA"),
     Rule("ca_state_refund", "has_1099g_state_refund", MANUAL,
          "State refund requiring the federal tax-benefit worksheet", "Schedule 1 line 1 / Schedule CA (540)",
          "Confirm the federal tax-benefit worksheet and its taxable amount, including a worked zero. The checked CA builder subtracts that amount; gross 1099-G refund is not the subtraction.", state="CA"),
