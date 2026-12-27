@@ -9,7 +9,9 @@ import pytest
 from agents.lib import parse_utils
 from agents.lib import tie_out as T
 from agents.lib.tax_computations import compute_schedule_a
+from agents.lib.tax_computations.state.ca import compute_ca_itemized
 from evals.fixture import _document
+from tests.test_charitable_ledger import opening, worksheet
 
 PAPERS = {"mortgage_interest": 26000.0, "real_estate_taxes": 14000.0, "charitable_gifts": 5000.0}
 INPUTS = {"mortgage_interest": 26000.0, "mortgage_points": 0.0, "real_estate_taxes": 14000.0,
@@ -319,3 +321,97 @@ def test_a_separate_filer_whose_spouse_does_not_itemize_hears_the_condition():
     assert "better than the standard deduction" in note and "head of household" not in note
     # That spouse itemizes, so a small itemized deduction is right.
     assert _at_the_end(75000, status="MFS", worked_as="MFS", mortgage_interest=2000, mfs_spouse_itemizes=True) == ([], [])
+
+
+STATE = {"state": {"standard_deduction": {"single": 5706, "mfj": 11412}, "itemized_phaseout": {"single": 252203, "mfj": 504411}}}
+
+
+def _california(agi=200000, worked_at=None, status="Single", method="itemized", change=None, form=None, papers=None, **expenses):
+    """What the last check says of a California worksheet made at `worked_at` on a return whose federal income is `agi`."""
+    worked_at, key = agi if worked_at is None else worked_at, "mfj" if status in ("MFJ", "QSS") else "single"
+    law, separate = STATE["state"], {"married_filing_separately": True, "mfs_spouse_itemizes": True} if status == "MFS" else {}
+    section = compute_ca_itemized(worked_at, worked_at, 2025, ca_standard_deduction=law["standard_deduction"][key],
+                                  phaseout_threshold=law["itemized_phaseout"][key], **separate | expenses)
+    filed = {"ca_filing_status": status, "ca_deduction_method": method, "ca_deduction": section["itemized_total"] if method == "itemized" else 5706}
+    result = {"meta": {"tax_year": 2025, "filing_status": status}, "form_1040": {"line_11_agi": agi},
+              "schedule_ca_itemized": section | (change or {}), "california_540": filed | (form or {})}
+    papers = {name: expenses[name] for name in PAPERS if name in expenses} if papers is None else papers
+    ledger = T.load_ledger({"records": [_record(*paper) for paper in papers.items()]})
+    report = T.evaluate(ledger, result, [record.file for record in ledger], tax_law=STATE)
+    return [[line for line in lines if "alifornia" in line or "_ca_" in line] for lines in (report.missing_result_targets, report.advisories)]
+
+
+HOME = {"mortgage_interest": 35000.0, "real_estate_taxes": 50000.0}
+
+
+@pytest.mark.parametrize("agi, status", [(200000, "Single"), (400000, "Single"), (600000, "MFJ"), (600000, "QSS"), (400000, "MFS")])
+def test_california_at_the_final_income_says_nothing(agi, status):
+    assert _california(agi, status=status, average_mortgage_balance=1200000, medical_expenses=40000, **HOME) == [[], []]
+
+
+def test_california_of_an_earlier_income_stops():
+    """California cuts 6% of the income above 252,203: 8,867.82 at 400,000 and nothing at 200,000."""
+    stops, _ = _california(400000, 200000, **HOME)
+    assert ["85,000.00) is not the 76,132.18" in stop for stop in stops] == [True, True]
+    # Too small a deduction is the same mistake: the person pays too much.
+    assert ["76,132.18) is not the 85,000.00" in stop for stop in _california(200000, 400000, **HOME)[0]] == [True, True]
+
+
+@pytest.mark.parametrize("where", [{"change": {"itemized_total": 90000}}, {"form": {"ca_deduction": 90000}}])
+def test_an_amount_that_the_worksheet_does_not_give_stops(where):
+    [stop], notes = _california(**where, **HOME)
+    assert "(90,000.00) is not the 85,000.00" in stop and not notes
+
+
+def test_california_against_the_papers():
+    [stop], _ = _california(papers=PAPERS | {"mortgage_interest": 35000}, **HOME)
+    assert "real_estate_taxes: California's Schedule CA uses 50,000.00, more than the papers show" in stop
+
+
+@pytest.mark.parametrize("change, form, why", [
+    ({"inputs": None}, {}, "schedule_ca_itemized.inputs is not recorded"),
+    ({"inputs": {"tax_year": 2025}}, {}, "filing status than the return's"),
+    ({}, {"ca_filing_status": "MFS"}, "filing status than the return's")])
+def test_a_california_worksheet_that_cannot_be_worked_again_stops(change, form, why):
+    [stop], _ = _california(change=change, form=form, **HOME)
+    assert why in stop
+
+
+def test_a_worksheet_of_gifts_from_several_years_is_bound_to_its_income():
+    gifts = {"charitable_prior_ledger": opening("CA"), "charitable_worksheet": worksheet("CA"), "charitable_cash": 3000.0}
+    home = {"papers": {"mortgage_interest": 35000.0, "real_estate_taxes": 50000.0, "charitable_gifts": 3000.0}} | HOME | gifts
+    assert _california(100000.4, 100000, **home) == [[], []]
+    [stop], _ = _california(120000, 100000, **home)
+    assert "must be reviewed for this year, AGI" in stop
+
+
+def test_california_figures_of_another_year_stop():
+    inputs = compute_ca_itemized(200000, 200000, 2025, ca_standard_deduction=5540, phaseout_threshold=244857, **HOME)["inputs"]
+    [stop], _ = _california(change={"inputs": inputs}, **HOME)
+    assert "is not the one of the tax-law file" in stop
+
+
+def test_a_california_standard_deduction_that_became_the_smaller_is_named():
+    """Medical costs of 12,000 less 7.5% of the income: nothing at 200,000 and 7,500 at 60,000."""
+    assert _california(200000, method="standard", medical_expenses=12000) == [[], []]
+    stops, [note] = _california(60000, 200000, method="standard", medical_expenses=12000)
+    assert not stops and "itemizing for California is 1,794.00 better" in note
+    stops, [note] = _california(method="standard", change={"inputs": None}, **HOME)
+    assert not stops and "85,000.00 of mortgage interest" in note
+    # A worksheet that was made without the papers of the home does not hide them.
+    stops, notes = _california(method="standard", papers=HOME)
+    assert not stops and ["less than the papers show" in note for note in notes] == [True, True]
+
+
+@pytest.mark.parametrize("method, itemizes, home, right", [
+    ("itemized", False, 12000, False), ("standard", False, 12000, True), ("standard", True, 2000, False), ("itemized", True, 2000, True)])
+def test_a_separate_california_return_follows_the_spouse(method, itemizes, home, right):
+    """FTB: "either both itemize your deductions ... or both take the standard deduction"."""
+    stops, _ = _california(status="MFS", method=method, mortgage_interest=home, mfs_spouse_itemizes=itemizes, mfs_spouse_is_a_separate_filer=True)
+    assert ["both itemize or both" in stop for stop in stops] == ([] if right else [True])
+
+
+def test_investment_interest_of_another_income_needs_its_limit_again():
+    assert _california(200000.4, 200000, investment_interest=20000, **HOME) == [[], []]
+    [stop], _ = _california(185000, 200000, investment_interest=20000, **HOME)
+    assert "Form 4952's limit" in stop

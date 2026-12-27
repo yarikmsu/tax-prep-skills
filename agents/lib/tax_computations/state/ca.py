@@ -16,6 +16,7 @@ Tax law comes from covered-year fetched parameters. Statutory-fixed amounts
 are not exempt from fetching unless AGENTS.md §2 explicitly enumerates them.
 """
 
+import inspect
 import math
 import calendar
 import datetime as dt
@@ -880,6 +881,9 @@ def compute_ca_itemized(
     testing for truth reads as "do not itemize", under-stating the
     deduction for anyone whose CA standard deduction is the larger.
     """
+    # Recorded as they came, so that the last check can work this again at the final income.
+    given = locals()
+    inputs = {name: given[name] for name in _ca_itemized_inputs()} | {"agi_at_compute": federal_agi}
     if isinstance(tax_year, bool) or not isinstance(tax_year, int):
         raise ValueError(f"tax_year must be an int, got {tax_year!r}")
     for name, v in (("federal_agi", federal_agi), ("ca_agi", ca_agi)):
@@ -1248,8 +1252,25 @@ def compute_ca_itemized(
         "itemized_total": itemized_total,
         "use_itemized": use_itemized,
         "election_margin": round(itemized_total - std, 2),
+        "inputs": inputs,
         "notes": notes,
     }
+
+
+def _ca_itemized_inputs() -> list[str]:
+    return [name for name in inspect.signature(compute_ca_itemized).parameters if name not in ("federal_agi", "ca_agi")]
+
+
+def rerun_ca_itemized(inputs: dict, federal_agi: float) -> dict:
+    """`compute_ca_itemized` again from the inputs that a return recorded, at the return's own federal AGI."""
+    expected = {*_ca_itemized_inputs(), "agi_at_compute"}
+    missing, extra = sorted(expected - set(inputs)), sorted(set(inputs) - expected)
+    if missing or extra:
+        raise ValueError(f"schedule_ca_itemized.inputs is not what compute_ca_itemized records (missing {missing}, unexpected {extra})")
+    if inputs["investment_interest"] and inputs["agi_at_compute"] != federal_agi:
+        raise ValueError("the investment interest is the amount after Form 4952's limit, which moves with the investment income")
+    args = {name: value for name, value in inputs.items() if name != "agi_at_compute"}
+    return compute_ca_itemized(federal_agi, federal_agi, **args)  # no line reads the California AGI
 
 
 def compute_ca_schedule_p(

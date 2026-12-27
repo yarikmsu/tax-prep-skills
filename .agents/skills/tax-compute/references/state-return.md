@@ -151,8 +151,9 @@ Read taxpayer's state from `taxpayer_profile.json`. Compute state return:
    JSON CA section; if it is not there, STOP and re-run `/tax-setup`. The
    function makes the election: **the CA election is independent of the
    federal one** — with CA's small standard deduction, itemizing CA-only
-   is the norm for the persona. Write the `schedule_ca_itemized` section
-   when itemizing. A California-only itemizer with gifts still keeps
+   is the norm for the persona. Write its whole output, with `inputs`, into
+   `schedule_ca_itemized`: the last check works it again at the final income
+   and compares `ca_deduction` with it. A California-only itemizer with gifts still keeps
    `schedule_a.inputs` and the `schedule_a.charitable_substantiation`
    inventory that `income-and-agi.md` describes; the final package holds
    until `input.charitable_substantiation` is reviewed.

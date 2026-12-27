@@ -106,7 +106,7 @@ from agents.lib.tax_computations import (  # noqa: E402
     rerun_schedule_a,
     _LLC_EXPENSE_CAP,
 )
-from agents.lib.tax_computations.state.ca import CA_INVESTMENT_COMPONENTS, _ca_input  # noqa: E402
+from agents.lib.tax_computations.state.ca import CA_INVESTMENT_COMPONENTS, _ca_input, rerun_ca_itemized  # noqa: E402
 from agents.lib.tax_computations.federal.business_deductions import HEALTH_BOXES, PLAN_BOXES, W2_DEFERRAL  # noqa: E402
 from agents.lib.tax_computations.federal.government_benefits import (  # noqa: E402
     BENEFIT_CATEGORIES, compute_government_benefits, validate_government_benefits,
@@ -1127,25 +1127,77 @@ def _deduction_papers(ledger: list[LedgerRecord], sums: dict[str, float], result
     if not stops:
         stops, limits = _schedule_a_again(section, inputs, result, profile, tax_law, tolerance)
         notes += limits
+    if inputs:
+        above, below = _inputs_against_papers("Schedule A", "schedule_a", inputs, sums, tolerance)
+        return stops + above, notes + below
+    if not stops:
+        notes += [f"{category} ({sums[category]:,.2f}): Schedule A was not worked with compute_schedule_a, so nothing "
+                  "shows whether these papers give a larger deduction, federal or state." for category in _DEDUCTION_PAPERS if sums.get(category)]
+    return stops, notes
+
+
+def _inputs_against_papers(title: str, section: str, inputs: dict, sums: dict[str, float], tolerance: float) -> tuple[list[str], list[str]]:
+    """What a worksheet of deductions was given, against the papers in the folder."""
+    stops, notes = [], []
     for category, names in _DEDUCTION_PAPERS.items():
-        papers = sums.get(category)
-        if not inputs:
-            if papers and not stops:
-                notes.append(f"{category} ({papers:,.2f}): Schedule A was not worked with compute_schedule_a, so nothing "
-                             "shows whether these papers give a larger deduction, federal or state.")
-            continue
-        used = _schedule_a_total(inputs, names)
+        papers, used = sums.get(category), _schedule_a_total(inputs, names)
         if used is None:
-            stops.append(f"{category}: schedule_a.inputs holds a value that is not an amount.")
+            stops.append(f"{category}: {section}.inputs holds a value that is not an amount.")
         elif used - (papers or 0) > tolerance:
-            line = f"{category}: Schedule A uses {used:,.2f}, more than the papers show ({papers or 0:,.2f})."
+            line = f"{category}: {title} uses {used:,.2f}, more than the papers show ({papers or 0:,.2f})."
             if category == "charitable_gifts":
                 notes.append(f"{line} Check what the person keeps as proof of the rest.")
             else:
                 stops.append(f"{line} Read the papers again. If a paper is missing, add it to documents/ and record it.")
         elif papers and papers - used > tolerance:
-            notes.append(f"{category}: Schedule A uses {used:,.2f}, less than the papers show ({papers:,.2f}). Check that the "
+            notes.append(f"{category}: {title} uses {used:,.2f}, less than the papers show ({papers:,.2f}). Check that the "
                          "rest is not deductible here, or belongs to another form or person.")
+    return stops, notes
+
+
+def _california_deduction(sums: dict[str, float], result: dict, tolerance: float, profile: dict, tax_law: dict) -> tuple[list[str], list[str]]:
+    """Form 540 line 18 against the worksheet behind it, worked again at the return's own income, and against the papers."""
+    form, section = result.get("california_540") or {}, result.get("schedule_ca_itemized") or {}
+    inputs, agi = section.get("inputs"), (result.get("form_1040") or {}).get("line_11_agi")
+    method, state = form.get("ca_deduction_method"), tax_law.get("state") or {}
+    if method not in ("itemized", "standard") or type(agi) not in (int, float) or not math.isfinite(agi):
+        return [], []  # no Form 540, or none that the builder finishes
+    again = "Work it again with compute_ca_itemized at the final income and record its whole output in schedule_ca_itemized."
+    from agents.lib.projection import ProjectionError, _full_status_key
+    try:
+        status = _full_status_key(form.get("ca_filing_status"), "California return")
+    except ProjectionError:
+        return [], []  # the builder of Form 540 stops there
+    key = {"mfs": "single", "qss": "mfj"}.get(status, status)
+    standard, limit = ((state.get(name) or {}).get(key) for name in ("standard_deduction", "itemized_phaseout"))
+    if not isinstance(inputs, dict) or not inputs:
+        papers = sum(sums.get(category) or 0 for category in _DEDUCTION_PAPERS)
+        if method == "itemized":
+            return [f"California itemizes, and schedule_ca_itemized.inputs is not recorded, so line 18 is compared with nothing. {again}"], []
+        return [], [f"The papers show {papers:,.2f} of mortgage interest, property tax and gifts, and California takes its standard deduction of "
+                    f"{_figure(standard):,.2f}. {again}"] if papers > _figure(standard) else []
+    meta = result.get("meta") or {}
+    try:
+        if inputs.get("tax_year") != (meta.get("tax_year") or profile.get("tax_year")) or inputs.get("married_filing_separately") is not (status == "mfs"):
+            raise ValueError("it was worked for another tax year or filing status than the return's")
+        if inputs.get("ca_standard_deduction") != standard or inputs.get("phaseout_threshold") != limit:
+            raise ValueError("its standard deduction or its income limit is not the one of the tax-law file")
+        at = inputs.get("agi_at_compute")  # it can lack the cents, and a worksheet of gifts from several years is bound to it
+        out = rerun_ca_itemized(inputs, at if type(at) in (int, float) and abs(at - agi) <= tolerance else agi)
+    except (ValueError, TypeError) as exc:
+        said = f"schedule_ca_itemized.inputs: {redact(str(exc))}. {again}"
+        return ([said], []) if method == "itemized" else ([], [said])
+    if status == "mfs" and out["use_itemized"] is not (method == "itemized"):
+        return [f"california_540.ca_deduction_method is {method}, and the spouse's choice allows only the other one: both itemize or both "
+                f"take the standard deduction. {again}"], []
+    stops, notes = _inputs_against_papers("California's Schedule CA", "schedule_ca_itemized", inputs, sums, tolerance)
+    if method == "standard":
+        if out["use_itemized"] and out["election_margin"] > tolerance:
+            notes.append(f"At the final income itemizing for California is {out['election_margin']:,.2f} better than its standard deduction. {again}")
+        return [], notes
+    for name, recorded in (("schedule_ca_itemized.itemized_total", section.get("itemized_total")), ("california_540.ca_deduction", form.get("ca_deduction"))):
+        if abs(_figure(recorded) - out["itemized_total"]) > tolerance:
+            stops.append(f"{name} ({_figure(recorded):,.2f}) is not the {out['itemized_total']:,.2f} that its own inputs give at this income. {again}")
     return stops, notes
 
 
@@ -4698,8 +4750,9 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
             ok=ok, advisory=cat in _ADVISORY_MISMATCH_CATEGORIES))
 
     deduction_stops, deduction_notes = _deduction_papers(ledger, sums, result, tolerance, profile or {}, tax_law or {})
-    missing_targets += deduction_stops
-    advisories += deduction_notes
+    california_stops, california_notes = _california_deduction(sums, result, tolerance, profile or {}, tax_law or {})
+    missing_targets += deduction_stops + california_stops
+    advisories += deduction_notes + california_notes
 
     records_by_id = {rec.doc_id: rec for rec in ledger}
     marketplace_files = {rec.file for rec in ledger if is_form_1095a(rec)}
