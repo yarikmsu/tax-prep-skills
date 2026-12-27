@@ -499,9 +499,10 @@ _ES_DUE = [
 ]
 
 
-# Most people with a paycheck owe no estimate. A bare "due" on their phone reads as a bill.
-_ONLY_IF_OWED = ("Only for a person who pays estimates: when paychecks already withhold enough to reach the safe harbor, there is "
-                 "nothing to pay on this day. ")
+def _only_if_short(tax: str) -> str:
+    """Most people with a paycheck owe no estimate, and a bare "due" on their phone reads as a bill. A new business owner owes one."""
+    return (f"Nothing is due on this day when the {tax} tax withheld from your pay reaches the {tax} safe harbor. Income with nothing "
+            "withheld, such as a business, a partnership, rent or a large gain, usually needs this payment, also in its first year. ")
 
 
 def events_1040es(tax_year: int) -> list[CalendarEvent]:
@@ -513,10 +514,10 @@ def events_1040es(tax_year: int) -> list[CalendarEvent]:
         date = _fed_due(tax_year + year_offset, m, d)
         out.append(CalendarEvent(
             uid=f"1040es-{label.lower()}-{tax_year}@{_UID_NAMESPACE}",
-            summary=f"If you pay estimates: 1040-ES {label} due (TY{tax_year})",
+            summary=f"If your withholding falls short: 1040-ES {label} due (TY{tax_year})",
             date=date,
             description=(
-                f"{_ONLY_IF_OWED}Quarterly federal estimated tax payment for tax year {tax_year}. "
+                f"{_only_if_short('federal')}Quarterly federal estimated tax payment for tax year {tax_year}. "
                 f"Pay via IRS Direct Pay, EFTPS, or Form 1040-ES voucher. Even if "
                 f"you rely on W-2 withholding, use these checkpoints to confirm "
                 f"you remain inside the safe harbor (90% of current year or "
@@ -579,10 +580,10 @@ def events_ny_es(tax_year: int) -> list[CalendarEvent]:
         date = _state_due(tax_year + year_offset, m, d, "NY")
         out.append(CalendarEvent(
             uid=f"ny2105-{label.lower()}-{tax_year}@{_UID_NAMESPACE}",
-            summary=f"If you pay estimates: NY IT-2105 {label} due — 25% (TY{tax_year})",
+            summary=f"If your withholding falls short: NY IT-2105 {label} due — 25% (TY{tax_year})",
             date=date,
             description=(
-                f"{_ONLY_IF_OWED}New York estimated tax installment for tax year "
+                f"{_only_if_short('New York')}New York estimated tax installment for tax year "
                 f"{tax_year}: 25% of the required annual payment. Four EQUAL "
                 f"quarters — April, June, SEPTEMBER and the following "
                 f"January — unlike California's 30%/40%/0%/30%. ONE VOUCHER "
@@ -617,10 +618,10 @@ def events_nc_es(tax_year: int) -> list[CalendarEvent]:
         date = _state_due(tax_year + offset, m, d, "NC")
         out.append(CalendarEvent(
             uid=f"nc40-{label.lower()}-{tax_year}@{_UID_NAMESPACE}",
-            summary=f"If you pay estimates: NC-40 {label} due — equal quarter (TY{tax_year})",
+            summary=f"If your withholding falls short: NC-40 {label} due — equal quarter (TY{tax_year})",
             date=date,
             description=(
-                f"{_ONLY_IF_OWED}North Carolina Form NC-40 for TY{tax_year}: four equal "
+                f"{_only_if_short('North Carolina')}North Carolina Form NC-40 for TY{tax_year}: four equal "
                 "quarterly installments under G.S. 105-163.15. Run "
                 "/tax-withholding using the year's fetched NC shares and "
                 "threshold; federal high-income percentages do not apply. "
@@ -650,10 +651,10 @@ def events_ca_es(tax_year: int) -> list[CalendarEvent]:
         date = _state_due(tax_year + year_offset, m, d, "CA")
         out.append(CalendarEvent(
             uid=f"ca540es-{label.lower()}-{tax_year}@{_UID_NAMESPACE}",
-            summary=f"If you pay estimates: CA 540-ES {label} due — {pct} (TY{tax_year})",
+            summary=f"If your withholding falls short: CA 540-ES {label} due — {pct} (TY{tax_year})",
             date=date,
             description=(
-                f"{_ONLY_IF_OWED}California estimated tax installment for tax year "
+                f"{_only_if_short('California')}California estimated tax installment for tax year "
                 f"{tax_year}: {pct} of the required annual payment. CA "
                 f"weighting is 30%/40%/0%/30% — there is NO September "
                 f"installment, unlike federal. Safe harbor is 90% of "
