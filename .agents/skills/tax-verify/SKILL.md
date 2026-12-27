@@ -98,7 +98,8 @@ Write the answers to `answers.md`, then run:
 sh agents/lib/run.sh -m agents.lib.secure_fs answers.md || exit 1
 ```
 
-**2. Write the papers.** Quote the name of the PDF:
+**2. Write the papers.** Quote the name of the PDF. When the software saved the federal and the state
+return as two files, give both names, here and in 4: `--software 'federal.pdf' 'state.pdf'`
 
 ```bash
 sh agents/lib/run.sh -m agents.lib.review_findings papers --software 'return.pdf'
@@ -124,13 +125,15 @@ with the words "Follow this file. Use no tools.", and save the reply under that 
 sh agents/lib/run.sh -m agents.lib.review_findings compare --software 'return.pdf'
 ```
 
-- **Wrong lines.** Start with the first. Read the box again in the document, through
+- **It found, in its words.** These are the mistakes, and most wrong lines follow from them: one
+  mistake can change dozens of lines. Take them one by one, as below. A mistake can also have no line,
+  such as a form that is missing.
+- **Wrong lines.** Start with the first: the later ones can follow from it. When the check names its
+  mistakes, a line that none of them explains is one more: never pass over it. Read the box again in the document, through
   `sh agents/lib/run.sh agents/lib/parse_utils.py extract`, then look at the rule in the form's
   instructions for the year. Tell the person what is wrong, which paper shows it, and where to
   correct it in the software. If the check is wrong, say why in one sentence. If you cannot
   tell, say so: the person must settle it before they file.
-- **It found, in its words.** A mistake can have no line, such as a form that is missing. Treat
-  it like a wrong line.
 - **NOT CHECKED.** That part of the return was not checked. Say it first, and say what is
   missing. Never call such a return right. For an entry that no paper supports, ask for the
   paper, or write the person's own record of the amount into `answers.md`, and check again.

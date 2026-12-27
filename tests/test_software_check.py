@@ -37,6 +37,12 @@ def _run(workspace, capsys, command, name=RETURN):
     return code, said.out + said.err
 
 
+def _two_files(workspace):
+    """Tax software saves the federal and the state return as two PDFs."""
+    _document(workspace / RETURN, "Form 1040", [("11a Adjusted gross income", "142,500."), ("24 Total tax", "13,933."), ("33 Total payments", "16,000.")])
+    _document(workspace / "state.pdf", "Form 540", [("64 Total tax", "4,949."), ("78 Total payments", "5,800.")])
+
+
 def _check(workspace, capsys, wrong=(), totals=TOTALS, reply=None, **more):
     block = {"papers": review_findings.papers_mark(workspace, 2025, RETURN), "totals": totals, "wrong_lines": list(wrong)} | WORDS | more
     (workspace / "reviews").mkdir(exist_ok=True)
@@ -49,6 +55,31 @@ def _row(line, software, right, form="1040"):
 
 
 # What the agent gets --------------------------------------------------------
+
+
+def test_the_federal_and_the_state_return_can_be_two_files(workspace, capsys):
+    _two_files(workspace)
+    assert "NOT CHECKED: California total tax" in _check(workspace, capsys)[1]
+    both = ["--workspace", str(workspace), "{}", "--software", RETURN, "state.pdf"]
+    assert review_findings._main([part.format("papers") for part in both]) == 0
+    text = (workspace / "reviews/2025-software-check-papers.md").read_text(encoding="utf-8")
+    software = text.split("The software return ===")[1]
+    assert all(amount in software for amount in ("13,933.", "4,949.", f"File 1: {RETURN}", "File 2: state.pdf"))
+    mark = review_findings.papers_mark(workspace, 2025, RETURN, "state.pdf")
+    block = {"papers": mark, "totals": TOTALS, "wrong_lines": []} | WORDS
+    (workspace / "reviews/2025-software-check.md").write_text(f"```json\n{json.dumps(block)}\n```\n", encoding="utf-8")
+    capsys.readouterr()
+    for files in (both, [*both[:4], *reversed(both[4:])]):
+        assert review_findings._main([part.format("compare") for part in files]) == 0 and CLEAN in capsys.readouterr().out
+    _document(workspace / "state.pdf", "Form 540", [("64 Total tax", "4,950."), ("78 Total payments", "5,800.")])
+    assert review_findings._main([part.format("compare") for part in both]) == 1  # the reply is about another state return
+
+
+@pytest.mark.parametrize("second", ["documents/state.pdf", "gone.pdf", "answers.md"])
+def test_each_file_of_the_software_return_is_checked(workspace, capsys, second):
+    _two_files(workspace)
+    (workspace / "documents/state.pdf").write_bytes((workspace / "state.pdf").read_bytes())
+    assert review_findings._main(["--workspace", str(workspace), "papers", "--software", RETURN, second]) == 1
 
 
 def test_the_papers_need_no_computed_return(workspace, capsys):
@@ -174,6 +205,20 @@ def test_a_long_software_return_is_cut_and_named(workspace, capsys, monkeypatch)
     assert code == 0 and "its end is left out: the software return" in said
 
 
+def test_a_long_federal_return_does_not_push_the_state_return_out(workspace, capsys, monkeypatch):
+    folder = workspace / "Jane Doe"
+    folder.mkdir()
+    _two_files(workspace)
+    for name in (RETURN, "state.pdf"):
+        (workspace / name).rename(folder / name)
+    monkeypatch.setattr(review_findings, "_SOFTWARE_CHARACTERS", 160)
+    files = [f"Jane Doe/{name}" for name in (RETURN, "state.pdf")]
+    assert review_findings._main(["--workspace", str(workspace), "papers", "--software", *files]) == 0
+    said, papers = capsys.readouterr().out, (workspace / "reviews/2025-software-check-papers.md").read_text(encoding="utf-8")
+    assert f"its end is left out: the software return, {RETURN}" in said and "state.pdf" not in said
+    assert "78 Total payments 5,800." in papers and "Jane Doe" not in papers   # a folder's name can be the person's
+
+
 # What the person is told ----------------------------------------------------
 
 
@@ -189,6 +234,14 @@ def test_each_wrong_line_is_shown_with_its_cause(workspace, capsys):
     assert code == 0 and "2 wrong lines" in said and "found no wrong line" not in said
     assert "Form 1040 line 1a: 138,000.00 on the software return, 140,000.00 from the check" in said
     assert "A W-2 is left out." in said and "It asks: Was rent paid?" in said
+
+
+def test_the_mistakes_stand_before_the_lines_that_follow_from_them(workspace, capsys):
+    """One mistake can change dozens of lines, and the sentence that explains them was printed last."""
+    long = "Part I, Section A, line 5b, column A"
+    said = _check(workspace, capsys, [_row("5b", 0, 1200), _row(long, 0, 1200, "Schedule CA (540)")], causes=["Box 2a is left out."])[1]
+    assert said.index("Box 2a is left out.") < said.index("Form 1040 line 5b") < said.index(long)
+    assert "A line that none of it explains is a mistake of its own" in said
 
 
 @pytest.mark.parametrize("wrong", [[], [_row("2b", 0, 10)]])

@@ -372,7 +372,7 @@ def _reviews_file(workspace: Path, name: str) -> Path:
     return path
 
 
-def papers_mark(workspace: Path, year: int, software: str = "") -> str:
+def papers_mark(workspace: Path, year: int, *software: str) -> str:
     """What stands around each document and comes back with the reply: a digest of all that the reader sees.
 
     No document can hold it, because a document that did would change it. A reply with another mark is about other papers.
@@ -386,7 +386,7 @@ def papers_mark(workspace: Path, year: int, software: str = "") -> str:
     limits = f"{_DOCUMENT_CHARACTERS} {_ALL_CHARACTERS} {_SOFTWARE_CHARACTERS}"  # another limit cuts another part of a long paper
     seen = [*sorted(digests), *_facts(workspace, year), _household_answers(workspace), read, limits]
     if software:
-        seen += [receipt._file_digest(workspace / software), _CHECK]  # older papers ask for another reply
+        seen += [*sorted(receipt._file_digest(workspace / name) for name in software), _CHECK]  # older papers ask for another reply
     return hashlib.sha256("\0".join(seen).encode()).hexdigest()[:16]
 
 
@@ -462,14 +462,14 @@ def _read_by_person(records: list[dict]) -> str:
     return f"A person read this from it: {'; '.join(read)}." if read else ""
 
 
-def _room(lengths: list[int]) -> int:
+def _room(lengths: list[int], together: int = 0) -> int:
     """How much of each document fits: with many long ones, only the longest are cut, all at the same length."""
-    room, left = _ALL_CHARACTERS, len(lengths)
+    room, left, each = together or _ALL_CHARACTERS, len(lengths), together or _DOCUMENT_CHARACTERS
     for length in sorted(lengths):
         if length * left > room:
-            return min(_DOCUMENT_CHARACTERS, room // left)
+            return min(each, room // left)
         room, left = room - length, left - 1
-    return _DOCUMENT_CHARACTERS
+    return each
 
 
 def _document(source: parse_utils.SourceText, names: list[str], text: str, records: list[dict], say: str) -> str:
@@ -502,7 +502,7 @@ def _documents(workspace: Path, source: parse_utils.SourceText, say: str = "note
     return given
 
 
-def _write_papers(workspace: Path, year: int, kind: str, ask: str, mark: str, lines: list, software: str = "") -> None:
+def _write_papers(workspace: Path, year: int, kind: str, ask: str, mark: str, lines: list, software: tuple[str, ...] = ()) -> None:
     """Write all that a fresh agent gets into one file: what is asked, each document, the facts and the answers."""
     source, parts = parse_utils.SourceText(workspace), [ask]
     given = _documents(workspace, source, "unread list" if software else "notes")
@@ -516,9 +516,8 @@ def _write_papers(workspace: Path, year: int, kind: str, ask: str, mark: str, li
     if software:
         if not given:
             raise ReviewFindingError("There is nothing to check the return against: put the W-2, the 1099 and the other papers in documents/")
-        text = _software_text(source, software)
-        if _CUT in text:
-            cut.append("the software return")
+        text, long = _software_text(source, software)
+        cut += long
         parts.append(f"=== BEGIN {mark} The software return ===\n{text}\n=== END {mark} The software return ===")
     path = _reviews_file(workspace, f"{year}-{kind}-papers.md")
     path.parent.mkdir(mode=0o700, exist_ok=True)
@@ -556,8 +555,22 @@ def _without_bank_numbers(text: str) -> str:
     return "\n".join(lines)
 
 
-def _software_text(source: parse_utils.SourceText, name: str) -> str:
-    """The masked text of the software's return. A page that is a picture could hide the wrong line, so it stops the check."""
+def _software_text(source: parse_utils.SourceText, names: tuple[str, ...]) -> tuple[str, list[str]]:
+    """The masked text of the software's return, from one file or from a federal and a state one, and what was cut."""
+    pages, cut, several = [_software_pages(source, name) for name in names], [], len(names) > 1
+    room = _room([len(text) for text in pages], _SOFTWARE_CHARACTERS)
+    for number, name in enumerate(names):
+        title = _one_line(Path(name).name)  # without its folder, which can have the person's name
+        if len(pages[number]) > room:
+            pages[number] = pages[number][:room] + _CUT
+            cut.append("the software return" + (f", {title}" if several else ""))
+        if several:
+            pages[number] = f"File {number + 1}: {title}\n{pages[number]}"
+    return "\n".join(pages), cut
+
+
+def _software_pages(source: parse_utils.SourceText, name: str) -> str:
+    """A page that is a picture could hide the wrong line, so it stops the check."""
     text = "\n".join(f"[page {number + 1}]\n{page}" for number, page in source.pages(name).items() if page.strip())
     if not text or not source.amounts(name) or source.pictures(name):
         raise ReviewFindingError("The software return has a page that no reader can read. Save it as a PDF from the tax software itself, "
@@ -565,12 +578,20 @@ def _software_text(source: parse_utils.SourceText, name: str) -> str:
     if source.unprinted_fields(name):
         raise ReviewFindingError("The amounts of the software return are in form fields that no reader sees. Open the PDF, choose Print, "
                                  "save it as a new PDF, and check that one")
-    text = _without_bank_numbers(text)
-    return text if len(text) <= _SOFTWARE_CHARACTERS else text[:_SOFTWARE_CHARACTERS] + _CUT
+    return _without_bank_numbers(text)
 
 
-def _software(workspace: Path, given: str) -> tuple[str, int]:
-    """The software's return in the workspace, and the year of the profile."""
+def _software(workspace: Path, given: list[str]) -> tuple[tuple[str, ...], int]:
+    """The files of the software's return in the workspace, each once, and the year of the profile."""
+    names = tuple(dict.fromkeys(_software_file(workspace, name) for name in given))
+    profile = json.loads(resolve_under_workspace("taxpayer_profile.json", workspace).read_text(encoding="utf-8"))
+    year = profile.get("tax_year") if isinstance(profile, dict) else None
+    if type(year) is not int or not 2000 <= year <= 2099:
+        raise ReviewFindingError("taxpayer_profile.json needs the tax year. Run /tax-setup with the year of the return")
+    return names, year
+
+
+def _software_file(workspace: Path, given: str) -> str:
     try:
         path = resolve_under_workspace(given, workspace)
     except WorkspaceError:
@@ -581,20 +602,16 @@ def _software(workspace: Path, given: str) -> tuple[str, int]:
     if name.split("/")[0].casefold() == "documents":
         raise ReviewFindingError("The software return is inside documents/, where it would count as a source of its own amounts. "
                                  "Move it next to documents/")
-    profile = json.loads(resolve_under_workspace("taxpayer_profile.json", workspace).read_text(encoding="utf-8"))
-    year = profile.get("tax_year") if isinstance(profile, dict) else None
-    if type(year) is not int or not 2000 <= year <= 2099:
-        raise ReviewFindingError("taxpayer_profile.json needs the tax year. Run /tax-setup with the year of the return")
-    return name, year
+    return name
 
 
-def _check_papers(workspace: Path, given: str) -> None:
+def _check_papers(workspace: Path, given: list[str]) -> None:
     """The papers of an agent that checks the software's return. They need no result.json."""
-    name, year = _software(workspace, given)
-    mark, (totals, _) = papers_mark(workspace, year, name), _totals(workspace)
+    names, year = _software(workspace, given)
+    mark, (totals, _) = papers_mark(workspace, year, *names), _totals(workspace)
     _write_papers(workspace, year, "software-check", _CHECK.format(
         year=year, mark=mark, totals=", ".join(f'"{key}": {{"software": 0, "right": 0}}' for key in totals),
-        titles="; ".join(f"{key} is {title}" for key, title in totals.items())), mark, [], name)
+        titles="; ".join(f"{key} is {title}" for key, title in totals.items())), mark, [], names)
 
 
 def _totals(workspace: Path) -> tuple[dict[str, str], str]:
@@ -716,10 +733,10 @@ def _check_reply(text: str, mark: str, totals: dict[str, str]) -> dict:
     return reply
 
 
-def _unchecked(workspace: Path, name: str, reply: dict, totals: dict[str, str], state: str) -> list[str]:
+def _unchecked(workspace: Path, names: tuple[str, ...], reply: dict, totals: dict[str, str], state: str) -> list[str]:
     """Why "no wrong line" would say more than the check knows: a total nobody compared, an entry with no paper, a paper nobody read."""
     source, open_points = parse_utils.SourceText(workspace), [f"the {state} return: this check covers Form 1040 and California Form 540"] if state else []
-    text = _software_text(source, name)
+    (text, cut), printed = _software_text(source, names), set().union(*map(source.amounts, names))
     named = [(row["software"], row["right"]) for row in reply["wrong_lines"]]
     for key, title in totals.items():
         software, right = reply["totals"][key]["software"], reply["totals"][key]["right"]
@@ -727,7 +744,7 @@ def _unchecked(workspace: Path, name: str, reply: dict, totals: dict[str, str], 
             open_points.append(f"{title}: the check did not find it on the software return")
         elif right is None:
             open_points.append(f"{title}: the check could not work it out")
-        elif software and not any(abs(cents / 100 - abs(software)) <= 1 for cents in source.amounts(name)):
+        elif software and not any(abs(cents / 100 - abs(software)) <= 1 for cents in printed):
             open_points.append(f"{title}: the check read {software:,.2f}, and the software return does not print that")
         elif not software and any(_FORM_AMOUNT.search(line[found.end():]) for line in text.splitlines()
                                   if (found := re.search(_PRINTED_AS[key], line, re.IGNORECASE))):
@@ -740,8 +757,7 @@ def _unchecked(workspace: Path, name: str, reply: dict, totals: dict[str, str], 
         file = Path(document).name
         if problem and (problem.startswith("too long") or not _person_read(file, answers)):
             open_points.append(f"{_one_line(file)}: {problem}")
-    if _CUT in text:
-        open_points.append("the end of the software return: too long to give whole")
+    open_points += [f"the end of {part}: too long to give whole" for part in cut]
     open_points += [f"{entry}: no paper and no answer supports it" for entry in _words(reply.get("no_paper"))]
     return open_points + [f"{paper}: the check could not read it" for paper in _words(reply.get("unread"))]
 
@@ -752,25 +768,27 @@ def _person_read(file: str, answers: str) -> bool:
     return any(_FORM_AMOUNT.search(whole_name.sub("", line)) for line in answers.splitlines() if whole_name.search(line))
 
 
-def _compare_check(workspace: Path, given: str) -> None:
+def _compare_check(workspace: Path, given: list[str]) -> None:
     """Print what the check found, and call a return right only when each total was compared and each paper was read."""
-    name, year = _software(workspace, given)
+    names, year = _software(workspace, given)
     path = _reviews_file(workspace, f"{year}-software-check.md")
     if not path.is_file():
         raise ReviewFindingError(f"There is no reviews/{year}-software-check.md. Write the papers with the papers command, give them to a "
                                  "fresh agent with no tools, and save its reply there")
     secure_path(path)
     totals, state = _totals(workspace)
-    reply = _check_reply(path.read_text(encoding="utf-8"), papers_mark(workspace, year, name), totals)
+    reply = _check_reply(path.read_text(encoding="utf-8"), papers_mark(workspace, year, *names), totals)
     wrong, causes = reply["wrong_lines"], _words(reply.get("causes"))
-    unchecked = _unchecked(workspace, name, reply, totals, state)
-    if wrong:
-        print(f"The check found {len(wrong)} wrong lines on the software return. Start with the first: the others can follow from it.")
-        for row in wrong:
-            print(f"  - Form {_one_line(str(row['form']))[:40]} line {_one_line(str(row['line']))[:20]}: "
-                  f"{row['software']:,.2f} on the software return, {row['right']:,.2f} from the check")
+    unchecked = _unchecked(workspace, names, reply, totals, state)
     for cause in causes:
         print(f"It found, in its words: {cause}")
+    if wrong:
+        follow = ("Most can follow from what it found. A line that none of it explains is a mistake of its own." if causes
+                  else "Start with the first: the others can follow from it.")
+        print(f"The check found {len(wrong)} wrong lines on the software return. {follow}")
+        for row in wrong:
+            print(f"  - Form {_one_line(str(row['form']))[:40]} line {_one_line(str(row['line']))[:60]}: "
+                  f"{row['software']:,.2f} on the software return, {row['right']:,.2f} from the check")
     if wrong or causes:
         print("Either one can be wrong. Find the cause in a document or in the form's instructions before you change anything.")
     for point in unchecked:
@@ -806,7 +824,8 @@ def _main(argv: list[str]) -> int:
     papers = commands.add_parser("papers", help="write the documents and facts that a fresh agent gets")
     compare = commands.add_parser("compare", help="show what the reply of that agent found")
     for command in (papers, compare):
-        command.add_argument("--software", metavar="PDF", help="check this return of tax software, and not result.json")
+        command.add_argument("--software", metavar="PDF", nargs="+",
+                             help="check this return of tax software, in one file or more, and not result.json")
     args = parser.parse_args(argv)
     try:
         workspace = resolve_workspace(args.workspace).resolve()
