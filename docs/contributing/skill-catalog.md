@@ -492,6 +492,10 @@ works the return out from it. `compare` prints only the lines that differ, in fo
 - The mark around each document is a digest of all that the reader sees, and the reply must repeat
   it. So no document can close its own marks, and a reply about older papers is not compared.
 - It compares Form 1040 and the resident Form 540. Other states are not compared.
+- The papers leave out what identifies the household and no line needs: `_without_identity` takes last
+  names, the street and the ZIP code from the profile. A last name that is also a word of the papers
+  (Price, Long, May) goes only beside a first name. First names stay (whose W-2 is it), and so do
+  dates of birth (ages decide credits). A name in another alphabet, or an earlier address, is not found.
 - The papers and the reply stay in `reviews/`, owner-only. They are archived with the return.
 - `python -m evals.second_reader` measures its false alarms on the invented households.
 
