@@ -232,7 +232,7 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    ```
    With a finished return, pass `--result result.json`. Save the page as `scenarios/year-end.md` and secure it as in step 4 above.
 5. **Show the page as it is.** Do not add the rows: the last row is worked out on its own, because one move changes what another
-   saves. When it has no figure, or no state tax, say why. A move that is "not yet" ready is not a recommendation until its open points are closed.
+   saves. When it has no figure, or no state tax, say why. When one move saves $0 of a tax, name the rule in the answer: California gives no deduction for an HSA. A move that is "not yet" ready is not a recommendation until its open points are closed.
    Say first what has the nearest last day: a sign-up at work of step 6, where one fits, and then the moves.
 6. **Add "For January" under the page.** These choices do not change this year's tax, so they never go into `moves.json` or its
    sum. Nobody asks about them, and the first two can have the nearest last day of all. Write only the lines that fit the household:

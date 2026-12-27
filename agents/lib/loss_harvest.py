@@ -2779,7 +2779,7 @@ def render_markdown(r: HarvestReport) -> str:
                   "period tacks on (§1223), so the tax benefit is recovered when those "
                   "replacement shares are later sold in a non-wash transaction. This "
                   "basis plan above records the adjustment where its inputs are known. "
-                  "Future-year tax savings depend on later trades. **Exception:** if the replacement was bought inside an "
+                  "Future-year tax savings depend on later trades. **Exception:** if the replacement was bought inside the "
                   "seller's own IRA/Roth (Rev. Rul. 2008-5), the loss is PERMANENTLY lost — an IRA has "
                   "no adjustable basis to absorb it._", "",
                   *([f"_**Lots {', '.join(freed)}, if you can sell the replacement shares too:** sell all of them, old and new, this year, after "

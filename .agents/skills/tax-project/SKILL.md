@@ -120,6 +120,7 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    priced; where both have a business, say that the tax can be too low or too high.
    For a Schedule A forecast, collect the year's full expense inputs and run
    `compute_schedule_a` with this year's fetched standard deduction and SALT cap.
+   `state_local_income_taxes` holds the year's state and local income tax withheld or paid, and what pay stubs take for a state's own disability, unemployment or paid family leave fund (CA SDI is one, a private plan is not).
    Store its complete `inputs` in `forecast_overrides.schedule_a_inputs`; confirm
    each forecast expense rather than copying a prior year's figures. The engine
    rebuilds MAGI from the recorded add-back, prices the AGI floors and phasedown,

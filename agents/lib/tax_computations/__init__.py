@@ -2641,7 +2641,7 @@ def compute_schedule_a(
             this docstring's until AA34, under-applied the haircut by up to
             the whole itemized total and over-stated line 12. The deductions
             cancel, so the base is AGI less the QBI deduction, line 13b and
-            the 37% threshold, unfloored and 0 when not positive — with the
+            the 37% threshold. Pass 0 when it is negative — with the
             QBI deduction PROVISIONAL, computed against the un-reduced line
             12, since §68(a)(2) measures taxable income "without regard to
             this section". None for a 2026+ year emits a
