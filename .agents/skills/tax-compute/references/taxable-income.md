@@ -227,12 +227,15 @@ persona SALT usually exceeds the OBBBA cap by itself):
   overstatement risk — surface that note.
 - Mortgage insurance premiums (1098 box 5): deductible again from TY2026, on Schedule A
   line 8d, less 10% for each $1,000 of AGI, or part of it, above $100,000 (MFS: $500 and
-  $50,000; §163(h)(3)(E) and (F)(i)(III)). `compute_schedule_a` has NO input for them. Never
-  add them to `mortgage_interest`: the state would get them too, and the tie-out refuses.
-  With an amount in box 5 for such a year, work line 8d by hand from the year's
-  instructions, even when the standard deduction won without it. Tell the person the
-  amount, that this return leaves it out, so its federal tax can be too high, and
-  that their software must have it. Write the same in `answers.md`.
+  $50,000; §163(h)(3)(E) and (F)(i)(III)). Only for a loan that bought, built or improved
+  the person's own main or second home: premiums on a rental or business property are an
+  expense of that activity. `compute_schedule_a` has NO input for them. Never add them to
+  `mortgage_interest`: the state would get them too, and the tie-out refuses. With such
+  an amount, work line 8d by hand from the year's instructions, even when the standard
+  deduction won without it. Tell the person the amount, that this return leaves it out,
+  so its federal tax can be too high, and that their software must have it. Write the same
+  in `answers.md`, and add it to `meta.limitations` after Step 12 fills that list, so that
+  the PDF says it.
 - Charitable: ask for the cash and noncash amounts even when the taxpayer
   takes the standard deduction, since cash gifts can feed §170(p) line 13c.
   For a return that itemizes on Schedule A or on Schedule CA (540) alone,
