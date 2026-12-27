@@ -223,7 +223,7 @@ def test_an_unmapped_pdf_glyph_extracts_as_cid_and_masks(tmp_path, variant_font,
 
 
 def _cid_pdf(path, *, mapped, shared_name=False, isolated_marks=False, symbols=(), items=None, widths=None,
-             horizontal_scales=None, alternate_items=(), alternate_cids=None, in_forms=False):
+             horizontal_scales=None, alternate_items=(), alternate_cids=None, in_forms=False, matrices=None):
     """A Type0 Identity-H font: missing mappings have no WinAnsi fallback.
     Every glyph is 600 units wide unless `widths` maps a character to another.
 
@@ -246,7 +246,8 @@ def _cid_pdf(path, *, mapped, shared_name=False, isolated_marks=False, symbols=(
         font = "F3" if index in alternate_items else "F1"
         if index in alternate_items:
             text = "".join(chr((alternate_cids or {}).get(c, ord(c))) for c in text)
-        segment = f"BT /{font} 9 Tf {scale} Tz {x} {y} Td <{text.encode('utf-16be').hex()}> Tj ET\n".encode()
+        place = f"{(matrices or {}).get(index, '1 0 0 1')} {x} {y} Tm"
+        segment = f"BT /{font} 9 Tf {scale} Tz {place} <{text.encode('utf-16be').hex()}> Tj ET\n".encode()
         if in_forms:
             form_contents.append(segment)
             content += f"/X{index} Do\n".encode()

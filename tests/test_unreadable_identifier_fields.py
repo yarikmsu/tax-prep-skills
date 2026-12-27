@@ -226,3 +226,46 @@ def test_one_readable_digit_does_not_set_the_fonts_digit_width(tmp_path, route):
     path = _cid_pdf(tmp_path / "one.pdf", mapped=mapped, items=items, widths={"1": 300})
     with pytest.raises(ValueError, match="unmapped font"):
         _read(route, path, tmp_path)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("layout", ["Form 540", "two fonts of one name", "slanted"])
+def test_an_unreadable_form_number_and_code_at_the_foot_are_hidden(tmp_path, route, layout):
+    """Each page of a FreeTaxUSA Form 540 prints a form number and a code in a font without a map, and no page was read."""
+    items = [(36, 700, "Taxable income"), (280, 700, "AGI"), (160, 40, "Form"), (200, 40, "540"), (244, 40, "3101256")]
+    path = _cid_pdf(tmp_path / "form.pdf", mapped=set("Taxable incomeAGIForm"), items=items,
+                    alternate_items={3, 4} if "fonts" in layout else (),
+                    matrices={3: "1 0 0.2 1", 4: "1 0 0.2 1"} if layout == "slanted" else None)
+    out = str(_read(route, path, tmp_path))
+    assert "AGI" in out and "(cid:" not in out
+    assert "?" in out or route == "extract_tables"   # the footer stands outside the table
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("layout", ["words below", "a tight line below", "amounts below", "last above the margin", "turned", "a whole identifier"])
+def test_unreadable_groups_far_apart_still_refuse_when_they_are_more_than_a_foot(tmp_path, route, layout):
+    """A statement with amounts in a font without a map must not read as a page that was seen whole."""
+    y = 100 if "margin" in layout else 50
+    items = [(36, 700, "Total income"), (280, y, "48210"), (360, y, "75394")]
+    if "below" in layout:
+        items.append((280, y - (8 if "tight" in layout else 20), "162" if layout == "amounts below" else "Total income"))
+    if layout == "a whole identifier":
+        items[1:] = [(200, 40, "540"), (280, 40, _ssn(""))]
+    turned = {1: "0 1 -1 0", 2: "0 1 -1 0"} if layout == "turned" else None
+    if turned:
+        items[1:] = [(40, 100, "48210"), (40, 180, "75394")]
+    path = _cid_pdf(tmp_path / "statement.pdf", mapped=set("Total income"), items=items, matrices=turned)
+    with pytest.raises(ValueError, match="unmapped font"):
+        _read(route, path, tmp_path)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("gap", [0, 8, 17, 40])
+def test_unreadable_groups_as_close_as_an_identifier_prints_them_still_refuse(tmp_path, route, gap):
+    digits, x, items = _ssn(""), 280, [(36, 700, "Wages")]
+    for group in (digits[:3], digits[3:5], digits[5:]):
+        items.append((x, 700, group))
+        x += 5.4 * len(group) + gap
+    path = _cid_pdf(tmp_path / "groups.pdf", mapped=set("Wages"), items=items)
+    with pytest.raises(ValueError, match="unmapped font"):
+        _read(route, path, tmp_path)
