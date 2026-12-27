@@ -38,7 +38,10 @@ ready for tax year **2025** only.
   training on your data.
 - Run it only on your own computer, never in a cloud or background agent.
 - Never put your documents, or this folder after you have used it, on GitHub.
-- It keeps only the last four digits of a Social Security number.
+- It keeps only the last four digits of a Social Security number, and its own reader hides
+  the rest before the agent sees the page. **An agent must open each document with that reader:**
+  `sh agents/lib/run.sh agents/lib/parse_utils.py extract 'FILE'`. Another way of opening it
+  shows the whole number.
 
 ## Install
 
@@ -68,8 +71,8 @@ the name, write "follow `.agents/skills/tax-setup/SKILL.md`" with the right name
 
 1. `/tax-setup 2026`: answers about you, and the year's tax figures. **Write the year.**
    Without it, the command takes last year.
-2. `/tax-project 2026`: your tax for the whole year. Have your latest pay stub and last
-   year's return ready. Ask it to save the projection for year-end planning.
+2. `/tax-project 2026`: your tax for the whole year. Put your latest pay stub in `documents/`
+   and last year's return in `documents/prior_return/` first. Ask it to save the projection for year-end planning.
 3. `/tax-harvest`: which losing investments are worth selling. Export your lots
    ("unrealized gain/loss by lot") from your broker first.
 4. `/tax-roth-convert`: what it costs to move money from an IRA to a Roth IRA now.
@@ -98,7 +101,7 @@ is too late.
    shows you each figure that it read, and uses them only after you confirm them.
 3. Put the forms in `documents/`: W-2, 1099, 1098 and broker statements. **Use the PDF from the
    payroll, bank or broker website, not a photo or a scan.** The toolkit cannot read a picture.
-4. Prepare the return in your tax software and save its PDF, but do not file yet. Save it
+4. Prepare the return in your tax software and save its PDF, with all forms and schedules, but do not file yet. Save it
    in the folder that holds `documents/`, next to it and **not inside** it.
 5. `/tax-verify <name of that PDF>`: a fresh agent works your return out from the documents and
    names each line of the software's return that is wrong, and why. It takes about a minute.

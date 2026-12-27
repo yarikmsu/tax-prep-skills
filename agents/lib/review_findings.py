@@ -259,7 +259,8 @@ _WORKED_OUT = {"taxable_social_security", "agi", "qbi_deduction", "taxable_incom
 _RESULTS_SECTION = re.compile(r"(?ms)^## (?:Computed|Verification|Review) Results\b.*?(?=^## |\Z)")
 # Two readers who round at different steps come this close.
 _ROUNDING = 5.0
-_DOCUMENT_CHARACTERS = 60_000
+_DOCUMENT_CHARACTERS = 200_000  # about 2,000 sales on one broker statement
+_ALL_CHARACTERS = 600_000  # of all documents: about 400,000 tokens, measured at 1.5 characters each
 _NOTE_CHARACTERS = 300
 _CUT = "\n[cut here: the document goes on]"
 _LEFT_OUT = "[a line is left out here: it held a total of the first result]\n"
@@ -382,7 +383,8 @@ def papers_mark(workspace: Path, year: int, software: str = "") -> str:
         raise ReviewFindingError("Refused source entries: " + "; ".join(entry.diagnostic() for entry in inventory.refused))
     digests = {receipt._file_digest(workspace / name) for name in inventory.documents}
     read = _read_by_person([data for _, data in parse_records.read_records(workspace)])
-    seen = [*sorted(digests), *_facts(workspace, year), _household_answers(workspace), read]
+    limits = f"{_DOCUMENT_CHARACTERS} {_ALL_CHARACTERS} {_SOFTWARE_CHARACTERS}"  # another limit cuts another part of a long paper
+    seen = [*sorted(digests), *_facts(workspace, year), _household_answers(workspace), read, limits]
     if software:
         seen += [receipt._file_digest(workspace / software), _CHECK]  # older papers ask for another reply
     return hashlib.sha256("\0".join(seen).encode()).hexdigest()[:16]
@@ -460,11 +462,19 @@ def _read_by_person(records: list[dict]) -> str:
     return f"A person read this from it: {'; '.join(read)}." if read else ""
 
 
-def _document(source: parse_utils.SourceText, names: list[str], records: list[dict], say: str) -> str:
+def _room(lengths: list[int]) -> int:
+    """How much of each document fits: with many long ones, only the longest are cut, all at the same length."""
+    room, left = _ALL_CHARACTERS, len(lengths)
+    for length in sorted(lengths):
+        if length * left > room:
+            return min(_DOCUMENT_CHARACTERS, room // left)
+        room, left = room - length, left - 1
+    return _DOCUMENT_CHARACTERS
+
+
+def _document(source: parse_utils.SourceText, names: list[str], text: str, records: list[dict], say: str) -> str:
     """One document for the second reader: its text, its pages without text, and what a person read there."""
-    text, photos = _document_text(source, names[0]), source.pictures(names[0]) if names[0].lower().endswith(".pdf") else []
-    if len(text) > _DOCUMENT_CHARACTERS:
-        text = text[:_DOCUMENT_CHARACTERS] + _CUT
+    photos = source.pictures(names[0]) if names[0].lower().endswith(".pdf") else []
     read = _read_by_person([row for row in records if row["file"] in names])
     if text and not photos:
         return f"{text}\n{read}"
@@ -478,9 +488,11 @@ def _documents(workspace: Path, source: parse_utils.SourceText, say: str = "note
     same: dict[str, list[str]] = {}
     for name in sorted(source_inventory(workspace).documents):
         same.setdefault(receipt._file_digest(workspace / name), []).append(name)
-    given = []
+    texts = {names[0]: _document_text(source, names[0]) for names in same.values()}
+    room, given = _room([len(text) for text in texts.values()]), []
     for names in same.values():
-        text = _document(source, names, records, say)
+        whole = texts[names[0]]
+        text = _document(source, names, whole if len(whole) <= room else whole[:room] + _CUT, records, say)
         unread, read = f"Say in the {say} that you could not read it." in text, _read_by_person([row for row in records if row["file"] in names])
         problem = "too long to give whole" if _CUT in text else "a photo or a scan" if unread else ""
         if not problem and not read and names[0].lower().endswith(".pdf") and source.unprinted_fields(names[0]):

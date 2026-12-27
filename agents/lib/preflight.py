@@ -595,7 +595,7 @@ def drift_remedy(layout: str = "bin", has_venv: bool = True,
         f"{_install_steps(layout, has_venv, workspace)}\n\n"
         "A version the lock does not name is one the test suite never ran "
         "against, and the packages under these pins are the document parsers — "
-        "so /tax-parse, /tax-verify and /tax-parse-crypto refuse to open a "
+        f"so {', '.join(PDF_SKILLS)} refuse to open a "
         "document until this is restored, while the skills that open none are "
         "unaffected. That split is why the gate warns and the parse refuses. "
         "If the newer version is deliberate, mirror it into `requirements.in` "
@@ -1873,6 +1873,10 @@ def _activate_target(activate):
 # verdict then says "present and computing correctly" about an engine that
 # cannot open a PDF. `tax-setup` has its own probe, but `tax-parse` and
 # `tax-generate` are reachable without ever running it.
+# Every skill that opens a taxpayer's PDF: the remedy text names them too.
+PDF_SKILLS = ("/tax-parse", "/tax-parse-crypto", "/tax-project",
+              "/tax-rollover", "/tax-setup", "/tax-verify")
+
 RUNTIME_DEPENDENCIES = (
     # (distribution, import name, what is lost, the skills that lose it). The
     # skills are NAMED rather than parsed back out of the role: deriving them by
@@ -1895,13 +1899,13 @@ RUNTIME_DEPENDENCIES = (
     # were told they were unaffected by a missing `pdfplumber` and both die on
     # the first call. `test_the_affected_skills_include_every_caller` derives
     # the list from the skills rather than trusting this tuple.
-    ("pdfplumber", "pdfplumber", "PDF parsing",
-     ("/tax-parse", "/tax-parse-crypto", "/tax-verify")),
-    ("openpyxl", "openpyxl", "Excel parsing", ("/tax-parse", "/tax-setup")),
+    ("pdfplumber", "pdfplumber", "PDF parsing", PDF_SKILLS),
+    ("openpyxl", "openpyxl", "Excel parsing",
+     ("/tax-parse", "/tax-project", "/tax-setup")),
     ("reportlab", "reportlab", "PDF generation",
      ("/tax-generate", "/tax-setup")),
     ("defusedxml", "defusedxml", "the XXE guard openpyxl parses behind",
-     ("/tax-parse", "/tax-setup")),
+     ("/tax-parse", "/tax-project", "/tax-setup")),
 )
 
 
