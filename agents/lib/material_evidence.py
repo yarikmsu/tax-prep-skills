@@ -40,6 +40,7 @@ ADJUSTMENTS_ITEM = "input.adjustments"
 OTHER_WITHHOLDING_ITEM = "input.other_withholding"
 OTHER_LOSS_ITEM = "input.other_income_loss"
 EARNED_INCOME_ITEM = "input.earned_income"
+OTHER_CA_SUBTRACTIONS_ITEM = "input.ca_other_subtractions"
 # A required form with a reviewed route closes when its route item is
 # reviewed and current; `filing_input_issues` holds that item to the form.
 FORM_ROUTES = {"form.marketplace_insurance": FORM_8962_ITEM}
@@ -59,6 +60,7 @@ _FILING_INPUT_LABELS = {
     OTHER_WITHHOLDING_ITEM: "Form 1040 line 25c withholding of other forms",
     OTHER_LOSS_ITEM: "Form 1040 line 8 loss, exclusion or other negative amount of Schedule 1 Part I",
     EARNED_INCOME_ITEM: "Schedule 8812 line 18a earned income above the W-2s and the business",
+    OTHER_CA_SUBTRACTIONS_ITEM: "Schedule CA other subtractions",
     "input.nonrefundable_credits": "Form 1040 lines 19–20 nonrefundable credit worksheets",
     "input.amt": "Form 6251 alternative minimum tax worksheet",
     "input.other_taxes": "Schedule 2 Part II other-tax worksheets",
@@ -278,6 +280,7 @@ def _ca_family_credit_status(result: dict, profile: dict, law: dict) -> tuple[bo
 def _typed_without_a_document(result: dict, law: dict, ledger: list | None) -> set[str]:
     """Items for amounts that raise a refund and that neither a document nor the engine proves."""
     from agents.lib.tax_computations import _ROUNDING, REVIEWED_EARNED, additional_medicare_withheld
+    from agents.lib.tax_computations.state.registry import CA_FAMILY_CREDIT_LINES, ca_section_key
     from agents.lib.tax_law_fetcher import _get_path, _is_number
 
     def number(value) -> float:
@@ -307,9 +310,13 @@ def _typed_without_a_document(result: dict, law: dict, ledger: list | None) -> s
         sheet.get("schedule_1_line_15_deductible_se_tax"))
     more_earned = number(form.get(REVIEWED_EARNED)) > known and (
         number(form.get("line_28_refundable_actc")) > .15 * max(0, known - 2500) + _ROUNDING)
+    # The builder derives every other California subtraction from a document or a checked federal line.
+    ca_less = any(_positive(_get_path(result, f"{ca_section_key(variant)}.schedule_ca_adjustments.other_subtractions"))
+                  for variant in CA_FAMILY_CREDIT_LINES)
     return ({EIC_ITEM} if _positive(form.get("line_27_eic")) else set()) | ({ADJUSTMENTS_ITEM} if _positive(adjustments) else set()) | (
         {OTHER_WITHHOLDING_ITEM} if _positive(withheld) and withheld > proved + _ROUNDING else set()) | (
-        {OTHER_LOSS_ITEM} if loss else set()) | ({EARNED_INCOME_ITEM} if more_earned else set())
+        {OTHER_LOSS_ITEM} if loss else set()) | ({EARNED_INCOME_ITEM} if more_earned else set()) | (
+        {OTHER_CA_SUBTRACTIONS_ITEM} if ca_less else set())
 
 
 def _required_filing_inputs(result: dict, profile: dict, law: dict | None = None, *,
