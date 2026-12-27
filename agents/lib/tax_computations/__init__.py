@@ -2168,6 +2168,11 @@ _DCC_DEEMED_MONTHLY_ONE = 250.0      # §21(d)(2) — student/disabled spouse, 1
 _DCC_DEEMED_MONTHLY_MULTI = 500.0    # two or more
 
 
+def care_money_limit(tax_year: int) -> float:
+    """§129(a)(2)(A), Form 2441 line 21: the care money from a job that stays tax-free. Half on a separate return."""
+    return 5000.0 if _dcc_reviewed_year(tax_year) < 2026 else 7500.0
+
+
 def _dcc_reviewed_year(tax_year) -> int:
     if type(tax_year) is not int or tax_year not in _DCC_REVIEWED_YEARS:
         raise ValueError(
@@ -2336,7 +2341,7 @@ def compute_form_2441(
     earned_income_limit = round(earned_income_limit, 2)
 
     if dcb > 0:
-        exclusion = "$5,000/$2,500-MFS" if tax_year < 2026 else "$7,500/$3,750-MFS"  # §129(a)(2)(A)
+        exclusion = f"${care_money_limit(tax_year):,.0f}/${care_money_limit(tax_year) / 2:,.0f}-MFS"
         notes.append(
             "Employer dependent-care benefits (W-2 box 10) reduce the expense "
             f"cap and leave no credit for what they paid (Form 2441 lines 27-31). The {exclusion} "

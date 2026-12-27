@@ -168,6 +168,13 @@ def test_a_figure_from_a_draft_is_named_until_the_final_form_replaces_it(tmp_pat
     assert "These come from an IRS draft: federal.salt_cap.amount." in check_freshness(2026, str(tmp_path))["recommendation"]
     set_figure(2026, "federal.salt_cap.amount", 40400, final, str(tmp_path), applies_to=2026)
     assert "draft" not in check_freshness(2026, str(tmp_path))["recommendation"]
+    block = json.loads((tmp_path / "tax_law_2026.json").read_text())["federal"]["salt_cap"]
+    set_figure(2026, "federal.salt_cap", block, draft, str(tmp_path), applies_to=2026)
+    parts = [key for key, value in block.items() if value is not None and not key.startswith("_")]
+    for part in parts:
+        assert "IRS draft: federal.salt_cap." in check_freshness(2026, str(tmp_path))["recommendation"]
+        set_figure(2026, f"federal.salt_cap.{part}", block[part], final, str(tmp_path), applies_to=2026)
+    assert "IRS draft" not in check_freshness(2026, str(tmp_path))["recommendation"]
 
 
 @pytest.mark.parametrize("field, wrong", [
@@ -3187,9 +3194,9 @@ class TestTheNorthCarolinaBlock:
         path — the generic fallback fetches brackets and a standard deduction
         only, and every other field would then nag INCOMPLETE for ever."""
         fetch = (REPO / ".agents" / "skills" / "tax-setup" / "references"
-                 / "tax-law-state.md").read_text()
+                 / "tax-law-ny-nc.md").read_text()
         nc = fetch[fetch.index("**For NC"):]
-        nc = nc[:nc.index("\n- **", 1)]
+        nc = nc[:nc.index("\n**Go back")]
         import re
 
         def named(path):

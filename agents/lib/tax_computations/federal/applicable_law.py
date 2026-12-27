@@ -5,7 +5,7 @@ import re
 
 from agents.lib import capabilities, tax_law_fetcher as cache
 from agents.lib.projection import _full_status_key, _section_computed
-from agents.lib.tax_computations._shared import filing_status_conflict, qbi_status_key  # noqa: E402
+from agents.lib.tax_computations._shared import _normalize_filing_status, filing_status_conflict, qbi_status_key  # noqa: E402
 from agents.lib.tax_computations.state.registry import CA_FAMILY_CREDIT_LINES, STATE_SECTIONS, ca_section_key
 from agents.lib.yoy_diff import _section_present
 
@@ -292,6 +292,8 @@ def _provenance_problem(path: str, law: dict, year: int, now: datetime, pin_path
             retrieved = cache._naive(datetime.fromisoformat(stamp))
         except (TypeError, ValueError, cache.TaxLawSetError):
             return f"{leaf}: verify the authoritative source, covered year and retrieval date in _provenance.{key}."
+        if cache.is_draft(entry):
+            return f"{leaf}: the source is an IRS draft. Find the final form and `set` the figure again from it."
         # A retrieval stamp says when `set` ran, not that anything was fetched,
         # so a window on it was cleared by re-running `set` on an unchanged
         # value. What a figure can prove is its pin, its covered year and its
@@ -433,7 +435,35 @@ def _state_rows(profile: dict, law: dict, result: dict, year: int, status: str) 
     seed = cache.create_state_template("CA", tax_year=year)
     fields = {path for path in fields if not path.startswith("state.brackets")} | {f"state.brackets.{schedule}" for schedule in "xyz"}
     fields = fields.union(*(_leaves(seed[name], f"state.{name}") for name in _CA_BUILDER_BLOCKS))
-    return law, fields | {"state.dependent_exemption.amount", "state.caleitc.income_limit", "state.caleitc.investment_income_limit"}, notes
+    return law, fields | {"state.sdi_rate", "state.dependent_exemption.amount", "state.caleitc.income_limit", "state.caleitc.investment_income_limit"}, notes
+
+
+def figures_fixed_by_law(year: int, filing_status: str) -> list[str]:
+    """Federal amounts that a statute names and the engine holds as constants, in words, for an agent that may not use what it remembers.
+
+    The cache has no place for them. Only for years whose Form 2441 rates were read, from the first year of today's state tax cap."""
+    status = _normalize_filing_status(filing_status)
+    from agents.lib import tax_computations as engine
+    from agents.lib.tax_computations.federal import salt
+
+    if not salt.phasedown_applies(year) or year not in engine._DCC_REVIEWED_YEARS:
+        return []
+    half = 2 if status == "MFS" else 1
+    rate, phases = engine._DCC_TO_2025 if year < 2026 else engine._DCC_2026_JOINT if status == "MFJ" else engine._DCC_2026_OTHER
+    steps = "; ".join(f"one point less for each {step:,.0f} of AGI, or part of it, over {start:,.0f}, but not below {floor:.0%}"
+                      for start, step, floor in phases)
+    lines = [
+        f"State and local tax cap: it falls by {salt.SALT_PHASEDOWN_RATE / half:.0%} of the modified AGI over "
+        f"{salt.magi_threshold(year, status == 'MFS'):,.0f}, but not below {salt.SALT_PHASEDOWN_FLOOR / half:,.0f}.",
+        f"Mortgage interest counts on {engine._MORTGAGE_LIMIT_TCJA / half:,.0f} of debt, or on {engine._MORTGAGE_LIMIT_GRANDFATHERED / half:,.0f} "
+        "for a loan from before December 16, 2017.",
+        f"Form 2441: expenses up to {engine._DCC_EXPENSE_CAP_ONE:,.0f} for one person and {engine._DCC_EXPENSE_CAP_MULTI:,.0f} for more, less the "
+        f"tax-free care money from a job. The rate is {rate:.0%}; {steps}.",
+        f"Care money from a job is tax-free up to {engine.care_money_limit(year) / half:,.0f}.",
+    ]
+    if year >= engine._CHARITY_OBBBA_FLOOR_FROM:
+        lines.append(f"Schedule A counts only the gifts over {engine._CHARITY_OBBBA_FLOOR_RATE:.1%} of AGI.")
+    return lines
 
 
 def figures_to_fetch(profile: dict, law: dict) -> tuple[list[dict], list[str]]:

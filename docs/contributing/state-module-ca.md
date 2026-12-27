@@ -319,8 +319,8 @@ The additional annual block is `state.estimated_tax_safe_harbor`:
 `prior_year_share`, `prior_year_share_high_income`, five-status
 `prior_agi_threshold` and `current_agi_override`, four `installment_shares`,
 four effective ISO `due_dates`, `penalty_end` and `early_filing_deadline`.
-The latter is the effective, legally rolled filing/payment deadline, not an
-unadjusted nominal date. `underpayment_screen.minimum_balance` and
+The latter is January 31 as FTB prints it, also on a weekend: the 2025 pages keep
+January 31, 2026, a Saturday. `underpayment_screen.minimum_balance` and
 `underpayment_screen.tax_fraction` remain the shared floor/current-year share.
 Rate rows carry `effective_from` (January1 or July1) and `annual_rate`; each row
 expires at the end of its own half-year even if the next row is absent.

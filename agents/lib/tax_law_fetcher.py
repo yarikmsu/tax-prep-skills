@@ -1486,8 +1486,25 @@ def _incomplete_advice(null_fields: "list[str]", year: int) -> str:
 def _draft_figures(data: dict) -> list[str]:
     """The figures that were read in an IRS draft, by the source of each figure: `_sources` keeps one source for a whole block."""
     entries = data.get("_provenance")
-    return sorted(key for key, entry in (entries.items() if isinstance(entries, dict) else ())
-                  if isinstance(entry, dict) and "/irs-dft/" in str(entry.get("source")))
+    entries = entries if isinstance(entries, dict) else {}
+    pins = source_pins(data)
+    paths = {key: pins.get(key, key) for key in entries if isinstance(key, str)}
+    found = []
+    for key, path in paths.items():
+        if is_draft(entries[key]):
+            parts = [other for other in paths.values() if other.startswith(path + ".")]  # written again since, one by one
+            if any(not _under(leaf, parts) for leaf in _figure_leaves(_get_path(data, path), path)):
+                found.append(key)
+    return sorted(found)
+
+
+def is_draft(entry) -> bool:
+    """Whether a `_provenance` entry names a draft form of the IRS."""
+    return isinstance(entry, dict) and "/irs-dft/" in str(entry.get("source"))
+
+
+def _under(path: str, parents: list[str]) -> bool:
+    return any(path == parent or path.startswith(parent + ".") for parent in parents)
 
 
 def check_freshness(year: int, workspace: str = ".") -> dict:

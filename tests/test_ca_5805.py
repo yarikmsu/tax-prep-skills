@@ -22,7 +22,7 @@ def law():
             'current_agi_override': dict.fromkeys(statuses, 100000),
             'installment_shares': [.3, .4, 0, .3],
             'due_dates': ['2025-04-15', '2025-06-16', '2025-09-15', '2026-01-15'],
-            'penalty_end': '2026-04-15', 'early_filing_deadline': '2026-02-02'},
+            'penalty_end': '2026-04-15', 'early_filing_deadline': '2026-01-31'},
         'underpayment_rates': [
             {'effective_from': '2025-01-01', 'annual_rate': .08},
             {'effective_from': '2025-07-01', 'annual_rate': .07},
