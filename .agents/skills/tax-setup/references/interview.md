@@ -203,98 +203,24 @@ interview never captures is invisible to every downstream check.
   line in it and no honest boolean answer near that line; the numbers are what
   the taxpayer can actually answer, they go in `answers.md`, and the engine
   applies the threshold so nobody has to do it in their head.
-- **Then state the test — it is NEW YORK's, and only New York's** → sets
-  `flags.statutory_resident_of_another_state`. **New York taxes you as a
-  resident on ALL of your income, wherever it arose, if you spent 184 days or
-  more in the state AND kept a permanent place of abode there for substantially
-  all of the taxable year — more than 10 months from tax year 2022 (more than 11
-  months before it). Any part of a calendar day counts as a day, and you do not
-  have to have been at the home for the day to count. This applies WHATEVER your
-  domicile is**, which is how somebody who moved to Florida and kept the
-  Manhattan apartment stays a New York resident. Both prongs are required: days
-  in hotels is not it, and an empty apartment is not it. Tell them what does NOT
-  count — travel through the state, days confined to a medical institution,
-  active service in the armed forces — and that an undergraduate's term-time
-  residence is not a permanent place of abode. The New York CITY and Yonkers
-  tests are the same tests applied at that level, so ask the NYC question below
-  whenever NY appears in these counts, not only when the address is NY.
-  **Do NOT transplant these numbers to another state** — Massachusetts has no
-  abode-duration prong at all, Connecticut requires the whole year, and
-  California has no mechanical test whatsoever. For any state other than New
-  York, record the counts and hand it off; do not conclude.
-  Only set the flag when that other state actually TAXES INCOME — screen against
-  `capabilities._NO_INCOME_TAX_STATES`, or a snowbird with a Florida condo gets
-  blocked over a tax that does not exist. Two resident states tax the same income
-  and the credit between them is NOT modeled here, so this BLOCKS at
-  `/tax-compute` — tell the user now, not at compute time. Figures and sources:
-  `docs/contributing/residency-guardrails.md`.
-- If they work remotely for an employer whose office is in another state → sets
-  `residency.telecommutes_for_out_of_state_employer`. This changes the
-  NONRESIDENT allocation, not the residency test. **Wages are sourced where the
-  work is physically performed**; only Connecticut, Delaware, Nebraska, New York
-  and Pennsylvania (plus New Jersey's reciprocal version) apply a
-  convenience-of-the-employer rule, and New York's needs the employee's PRIMARY
-  OFFICE to be in New York before a home day counts as a New York work day.
-  Feed that into the source-income question below only when the employer's state
-  is one of those; treating every out-of-state employer as source income would
-  block the ordinary remote worker on correct data.
-- Do you have ANY income SOURCED to a state other than your resident state
-  (even if your resident state has no income tax)? **Ask broadly — do not
-  stop at W-2/K-1/rental** (Codex round-15 P1): those three are EXAMPLES,
-  not an exhaustive list. Also prompt specifically for (1) self-employment
-  / Schedule C work actually PERFORMED in another state (a consultant who
-  lives in FL but does client work on-site in another state sources that
-  income there) and (2) the SALE of real property LOCATED in another state
-  (a nonresident capital-gain filing trigger, separate from rental
-  income). **Capture WHICH state the income is sourced to and gate the
-  flag on that state (Codex round-16 P2)** — set
-  `flags.has_nonresident_source_income` ONLY when the source state is NOT
-  on the no-income-tax allowlist
-  (`capabilities._NO_INCOME_TAX_STATES`: AK, FL, NV, SD, TX, WY, plus TN
-  for `tax_year >= 2021`). A source state with NO individual income tax at
-  all cannot impose a nonresident filing obligation on any of these income
-  types, regardless of amount — setting the flag anyway would false-block
-  `/tax-compute` on an unmodeled return that was never actually owed (e.g.
-  a CA resident's NV consulting gig, or an FL resident's TX K-1). Every
-  OTHER source state — including WA, which is deliberately NOT on that
-  allowlist despite taxing no wages (its capital-gains excise is a
-  separate, narrower tax) — keeps the flag set: fail-closed for anything
-  not affirmatively no-tax, since an unmodeled real income-tax state's
-  filing obligation is the dangerous direction to miss. This is DISTINCT
-  from `moved_states_this_year` (which only fires on a mid-year move): a
-  full-year resident of a no-tax state like FL can still owe a nonresident
-  return on out-of-state income, with no resident-state credit mechanism
-  to offset it. Nonresident state returns are NOT prepared — the source
-  state's tax on that income is unmodeled (`/tax-compute` capability gate
-  will block; tell the user now, not at compute time).
-- **Ask EVERY taxpayer, regardless of resident state:** "Do you own tangible
-  personal property (equipment, furniture, fixtures, etc.) used in any
-  business OR rental activity, and where is that property physically
-  LOCATED as of January 1?" — DR-405 tangible personal property tax follows
-  property SITUS, not the taxpayer's residence, and covers property used in
-  RENTAL activity (furnishings/appliances/equipment in a rental unit) just
-  as much as a sole proprietorship's business equipment — narrowing the
-  question to "sole proprietorship" would silently miss a landlord's rental
-  furnishings. This is NOT a Florida-resident-only question — a Georgia
-  resident with Florida business or rental equipment still owes DR-405 and
-  would never be asked if this stood among the questions for Florida residents.
-  Ask where the assets sit, not just whether they exist. Property located in
-  a DIFFERENT state (not Florida) → do NOT set the flag; record that other
-  state as a limitations note in `answers.md` (that state's own
-  tangible-property tax, if any, is unmodeled — v1's calendar covers FL
-  DR-405 only, out of scope for every other state).
+- **If they name another state there,** read "A second state" in `interview-states.md` before you set
+  `flags.statutory_resident_of_another_state`: New York taxes a person with a home there and 184 days or more as a resident,
+  whatever their address. With no other state, set it to `false`.
+- **If they work from home for an employer whose office is in another state** → sets
+  `residency.telecommutes_for_out_of_state_employer`. Read "Work from home for an office in another state" in
+  `interview-states.md` first.
+- Do you have ANY income SOURCED to a state other than your resident state? **Ask broadly, do not stop at
+  W-2/K-1/rental:** ask also for (1) self-employment work actually PERFORMED in another state and (2) the SALE of real
+  property LOCATED in another state. If yes, read "Income from another state" in `interview-states.md` before you set
+  `flags.has_nonresident_source_income`: it depends on which state. If no, set it to `false`.
+- **Ask EVERY taxpayer, regardless of resident state:** "Do you own tangible personal property (equipment, furniture,
+  fixtures, etc.) used in any business OR rental activity, and where is that property physically LOCATED as of January 1?"
+  A rental's furniture counts. For a state other than Florida, do not set the flag: record that state in `answers.md`, since
+  its own tangible-property tax, if any, is not covered.
   - **If the property is located in Florida,** ask the DR-405 questions in `interview-states.md`.
 
-**For NON-Florida residents, first ask (Codex round-26 P2):** "Do you own
-any residential real property located in Florida?" — nothing else in this
-interview elicits non-business FL residential ownership from a
-non-resident, so without this question the F.S. 196.031
-dependent-residence homestead path below is UNREACHABLE (a GA resident
-whose otherwise-unreported FL home is a dependent's permanent residence
-would never be screened, both homestead flags would stay false, and the
-DR-501 reminder would be suppressed). If YES, run the homestead question
-of `interview-states.md` for them (the dependent-residence screening in its note); if NO,
-skip it.
+**A person who lives outside Florida** gets one question: "Do you own any residential real property located in Florida?" If
+yes, run the homestead question of `interview-states.md` for them. If no, skip it.
 
 **A Florida resident** gets the Florida questions of `interview-states.md`: the county, the sales tax and the homestead.
 
