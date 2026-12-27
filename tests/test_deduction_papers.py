@@ -178,11 +178,12 @@ def test_a_misread_paper_stops_and_two_installments_do_not(tmp_path):
 TOP = {"federal": {"filing_statuses": {"single": {"brackets": [{"rate": .35, "min": 300000}, {"rate": .37, "min": 600000}]}}}}
 
 
-def _at_the_end(agi=165000, worked_at=None, year=2025, status="Single", law=TOP, form=None, change=None, above=None, profile=None, **expenses):
+def _at_the_end(agi=165000, worked_at=None, year=2025, status="Single", law=TOP, form=None, change=None, above=None, profile=None, worked_as="Single", **expenses):
     """What the last check says of a Schedule A worked at `worked_at` on a return whose income is `agi`."""
     worked_at = agi if worked_at is None else worked_at
     cut = {"top_bracket_income": max(0, worked_at - 600000) if above is None else above, "non_itemizer_charitable": 0} if year == 2026 else {}
-    section = compute_schedule_a(worked_at, "Single", year, 15750 if year == 2025 else 16100, 40000 if year == 2025 else 40400,
+    cap = (40000 if year == 2025 else 40400) / (2 if worked_as == "MFS" else 1)
+    section = compute_schedule_a(worked_at, worked_as, year, 15750 if year == 2025 else 16100, cap,
                                  modified_agi=worked_at, **cut, **expenses) | (change or {})
     meta = {"tax_year": year, "filing_status": status} if profile is None else {"tax_year": None, "filing_status": None}
     result = {"meta": meta, "form_1040": {"line_11_agi": agi} | (form or {}), "schedule_a": section}
@@ -241,10 +242,18 @@ def test_the_cut_of_the_highest_bracket_is_worked_at_the_final_income():
     # A smaller deduction than the law allows has a smaller cut too. It is only named.
     stops, [note] = _at_the_end(900000, 1000000, year=2026, **gifts)
     assert not stops and "charitable_deductible (95,000.00) is less" in note
-    # 650,000 less 30,000 of business and Schedule 1-A deductions is 20,000 above the start. A larger one only makes the cut smaller.
-    for business, stopped in ((20000, 0), (25000, 0), (10000, 1)):
+    # 650,000 less 30,000 of business and Schedule 1-A deductions is 20,000 above the start. The cut comes before the final
+    # business deduction, which can end smaller or larger, so that difference is only named.
+    for business, named in ((20000, 0), (25000, 1), (10000, 1)):
         form = {"line_13a_qbi_deduction": business, "line_13b_schedule_1a_deductions": 10000}
-        assert len(_at_the_end(650000, year=2026, form=form, above=20000, **gifts)[0]) == stopped
+        stops, notes = _at_the_end(650000, year=2026, form=form, above=20000, **gifts)
+        assert not stops and len(notes) == named
+
+
+def test_a_cut_of_a_higher_income_is_named():
+    """All of the interest is left at 590,000, below the start of the bracket. At 800,000 the cut was 2/37 of 100,000."""
+    stops, [note] = _at_the_end(590000, 800000, year=2026, mortgage_interest=100000)
+    assert not stops and "itemized_total (94,594.59) is less" in note and "100,000.00, after a cut of 0.00" in note
 
 
 def test_the_year_and_status_can_stand_in_the_profile():
@@ -259,3 +268,14 @@ def test_an_unused_schedule_a_that_cannot_be_worked_again_is_named():
 def test_itemizing_that_became_better_is_named():
     stops, [note] = _at_the_end(75000, 300000, medical_expenses=32000)
     assert not stops and "10,625.00 better" in note  # 32,000 - 5,625 - 15,750
+    # With the amount for age on line 12, and a gift that a person who does not itemize can take.
+    stops, [note] = _at_the_end(75000, 300000, medical_expenses=32000, form={"line_12_standard_deduction": 17750, "line_13c_charitable_non_itemizer": 1000})
+    assert not stops and "7,625.00 better" in note
+    assert _at_the_end(75000, 300000, medical_expenses=32000, form={"line_12_standard_deduction": 26375}) == ([], [])
+
+
+def test_a_separate_filer_whose_spouse_does_not_itemize_is_not_told_to():
+    """Section 63(c)(6): both itemize or neither does."""
+    assert _at_the_end(75000, 300000, status="MFS", worked_as="MFS", medical_expenses=32000) == ([], [])
+    _, [note] = _at_the_end(75000, 300000, status="MFS", worked_as="MFS", medical_expenses=32000, mfs_spouse_itemizes=True, change={"use_itemized": False})
+    assert "better than the standard deduction" in note

@@ -1037,9 +1037,12 @@ def _schedule_a_again(section: dict, inputs: dict, result: dict, profile: dict, 
         said = f"schedule_a.inputs: {redact(str(exc))}. {again}"
         return ([said], []) if used else ([], [f"Nothing shows whether itemizing is better now. {said}"])
     if not used:
-        better = out["use_itemized"] and out["election_margin"] > tolerance
-        return [], [f"schedule_a: at the final income itemizing is {out['election_margin']:,.2f} better than the standard deduction, and "
-                    f"the return does not itemize. {again}"] if better else []
+        # Line 12 has the amounts for age and blindness, which the inputs can lack. A spouse who does not itemize bars it here.
+        standard = max(_figure(form.get("line_12_standard_deduction")), _figure(inputs.get("standard_deduction")))
+        better = out["itemized_total"] - standard - _figure(form.get("line_13c_charitable_non_itemizer"))
+        barred = _normalize_filing_status(status) == "MFS" and inputs.get("mfs_spouse_itemizes") is not True
+        return [], [f"schedule_a: at the final income itemizing is {better:,.2f} better than the standard deduction, and "
+                    f"the return does not itemize. {again}"] if better > tolerance and not barred else []
     stops, notes = [], []
     for name in ("medical_deductible", "salt_before_cap", "salt_deductible", "mortgage_deductible", "investment_interest", "charitable_deductible"):
         recorded, limit = _figure(section.get(name)), out[name]
@@ -1047,11 +1050,14 @@ def _schedule_a_again(section: dict, inputs: dict, result: dict, profile: dict, 
             stops.append(f"schedule_a.{name} ({recorded:,.2f}) is more than the law allows at this income ({limit:,.2f}). {again}")
         elif limit - recorded > tolerance:
             notes.append(f"schedule_a.{name} ({recorded:,.2f}) is less than the law allows at this income ({limit:,.2f}). {again}")
-    # What is left is the cut for the highest bracket. It was worked before the final QBI deduction, which can only make it smaller.
+    # What is left is the cut for the highest bracket. It is worked before the final QBI deduction, which can move it a little either way.
     total = _figure(section.get("itemized_total"))
-    if not stops and total - out["itemized_total"] > tolerance:
-        stops.append(f"schedule_a.itemized_total ({total:,.2f}) is more than the law allows at this income ({out['itemized_total']:,.2f}, after a "
-                     f"cut of {out['obbba_70111_reduction']:,.2f} for the highest bracket). {again}")
+    business = result.get("qbi_inputs") or _figure(form.get("line_13a_qbi_deduction")) or _figure((result.get("form_8995_qbi") or {}).get("line_2_total_qbi"))
+    if not stops and not notes and abs(total - out["itemized_total"]) > tolerance:
+        more = total > out["itemized_total"]
+        (stops if more and not business else notes).append(
+            f"schedule_a.itemized_total ({total:,.2f}) is {'more' if more else 'less'} than the law allows at this income "
+            f"({out['itemized_total']:,.2f}, after a cut of {out['obbba_70111_reduction']:,.2f} for the highest bracket). {again}")
     return stops, notes
 
 
