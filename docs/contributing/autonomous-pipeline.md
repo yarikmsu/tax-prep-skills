@@ -91,15 +91,18 @@ EOF
 ```
 
 Go on only when it prints `checked`. Anything else, silence included, is a stop, and the owner
-reads that PR by hand: every step has to succeed to reach the last line. It runs `main`'s copy of the PII gate, because a PR can weaken its own and CI runs the PR's. It
-looks at every commit for `.pii-allowlist`, because an entry added and later removed still
-exempts the commit that needed it and does not show in the PR's diff.
+reads that PR by hand: every step has to succeed to reach the last line. It runs `main`'s
+copy of the PII gate, because a PR can weaken its own and CI runs the PR's. It looks at every
+commit for `.pii-allowlist`, because an entry added and later removed still exempts the commit
+that needed it and does not show in the PR's diff.
 
 Then review from that same checkout of `main`, reading the PR through `git diff` and
 `git show`. `bias-direction-reviewer` has no git and would read `main`'s files, so give it the
-diff and the changed functions from `git show <head>:<path>` in its prompt. **Never start a session inside the PR's files:** it would load the PR's
-`CLAUDE.md`, `AGENTS.md` and agents as instructions and run the hooks in its
-`.claude/settings.json` as the owner.
+diff and the changed functions from `git show <head>:<path>` in its prompt.
+
+**Never start a session inside the PR's files:** it would load the PR's `CLAUDE.md`,
+`AGENTS.md` and agents as instructions and run the hooks in its `.claude/settings.json` as the
+owner.
 
 ## Merging
 
