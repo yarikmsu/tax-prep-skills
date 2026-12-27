@@ -126,10 +126,15 @@ interview never captures is invisible to every downstream check.
     applies the TCJA repeal — read the modification, not just the decree
     date)
   - POST-2018 decree → sets `has_post2018_alimony` (federally NEITHER
-    income nor deduction — but CA does NOT conform to the TCJA repeal:
-    post-2018-decree alimony stays CA-taxable to the recipient /
-    CA-deductible by the payer via Schedule CA adjustments, not
-    auto-computed; other states' conformity varies)
+    income nor deduction; other states' conformity varies)
+  - California, for BOTH branches → every agreement signed before 2026 stays
+    taxed to the recipient and deductible by the payer, unless it was modified
+    in 2026 or later with words that apply the state's new law (SB 711): then
+    California neither taxes nor deducts it. Whenever the federal return
+    differs, in either direction, a Schedule CA adjustment is due, not
+    auto-computed. Signed in 2026 or later → as federal. Record the date of
+    the agreement and of each modification, and which law its words apply.
+    Source: https://www.ftb.ca.gov/file/personal/income-types/alimony.html
 - Did your spouse pass away this year (or in the prior two years)? Year of
   death → MFJ with the deceased spouse is available ONLY if you did NOT
   remarry by Dec 31 (if you remarried, you file MFJ/MFS with the NEW

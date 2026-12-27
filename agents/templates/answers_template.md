@@ -62,6 +62,12 @@ Last updated: {{DATE}}
 
 - **[misc_income_sources]**
 
+### For each 1099-Q: what was the money spent on (college, school before college, a student loan, a move to another plan), and who received it: the student, the student's school or the account owner? For each student: does this return claim the student, what were the year's expenses by kind, the scholarships and the refunds, and has the student claimed the American Opportunity Credit in four earlier years?
+
+*Asked by tax-compute tax-and-credits.md; required when a 1099-Q is in the intake ledger.*
+
+- **[qtp_use_and_recipient]**
+
 ### Confirm residential rental scope, every property/book and overlapping information return, ownership/active-participation history, separate federal/CA basis, depreciation method and suspended-loss origins. Confirm basis/at-risk and other loss limits, MAGI components and remaining Schedule1 income excluding rentals, including zero; unresolved facts block computation.
 
 *Asked by tax-compute rental-income.md; required when rental income, a plan or prior rental balances are present.*

@@ -828,8 +828,7 @@ def return_deduction(result: dict) -> float:
             "result.json has no form_1040.line_12_standard_deduction: the "
             "planning tools price from the deduction the return took. Run "
             "/tax-compute first.")
-    if (isinstance(value, bool) or not isinstance(value, (int, float))
-            or not math.isfinite(value) or value < 0):
+    if _known_non_negative(value) is None:
         raise ScenarioError(
             "result.json form_1040.line_12_standard_deduction must be a finite, "
             f"non-negative number, got {type(value).__name__}")

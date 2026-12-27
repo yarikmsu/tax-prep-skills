@@ -1110,7 +1110,7 @@ def test_return_deduction_is_the_returns_line_12():
             sc.return_deduction({"form_1040": form})
     with pytest.raises(sc.ScenarioError, match=f"has no form_1040.{line}"):
         sc.return_deduction({})
-    for bad in ("30000", True, float("nan"), float("inf"), -1):
+    for bad in (10**400, "30000", True, float("nan"), float("inf"), -1):
         with pytest.raises(sc.ScenarioError, match="finite, non-negative"):
             sc.return_deduction({"form_1040": {line: bad}})
     forced = {"use_itemized": True, "itemized_total": 0}
