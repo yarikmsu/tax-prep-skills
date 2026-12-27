@@ -334,7 +334,8 @@ def test_a_plan_is_not_sent_to_look_for_figures_that_are_not_out(tmp_path):
     law = create_empty_tax_law(2026) | {"state": create_state_template("CA", 2026)}
     (tmp_path / "taxpayer_profile.json").write_text(json.dumps(person))
     (tmp_path / "tax_law_2026.json").write_text(json.dumps(law))
-    late = {"federal.tax_table", "state.tax_table", "state.amt", "state.exemption_phaseout", "state.underpayment_screen"}
+    late = {"federal.tax_table", "state.tax_table", "state.amt", "state.exemption_phaseout", "state.underpayment_screen",
+            "state.estimated_tax_safe_harbor"}
     whole, plan = _run_cli("needed", "2026", str(tmp_path)), _run_cli("needed", "2026", "--plan", str(tmp_path))
     assert plan.returncode == 0, plan.stderr
     whole_paths, plan_paths = ({row["path"] for row in json.loads(done.stdout)} for done in (whole, plan))

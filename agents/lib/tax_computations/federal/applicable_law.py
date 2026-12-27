@@ -394,8 +394,8 @@ _NOT_LISTED = {
 }
 # The builder of Form 540 checks these for every filing status, and the safe harbor also where no penalty is due.
 _CA_BUILDER_BLOCKS = ("amt", "exemption_phaseout", "underpayment_screen", "estimated_tax_safe_harbor", "bracket_schedule_by_status")
-# In the Form 540 booklet, which comes out after the year ends. A plan goes on without them.
-_CA_AFTER_THE_YEAR = ("amt", "exemption_phaseout", "itemized_phaseout", "underpayment_screen", "caleitc", "schedule_ca")
+# In the papers of the year's return, which come out after the year ends. A plan goes on without them.
+_CA_AFTER_THE_YEAR = ("amt", "exemption_phaseout", "itemized_phaseout", "underpayment_screen", "estimated_tax_safe_harbor", "caleitc", "schedule_ca")
 _WHOLE_BLOCKS = ("federal.tax_table", "federal.ira_limits", "state.tax_table", *(f"state.{name}" for name in _CA_BUILDER_BLOCKS))
 
 
@@ -516,7 +516,7 @@ def figures_to_fetch(profile: dict, law: dict, *, plan: bool = False) -> tuple[l
         fields, late = _fields_of_a_plan(fields, year)
         if _missing_rows(late, law):
             notes.append(f"A plan goes on without {', '.join(f'`state.{name}`' for name in _CA_AFTER_THE_YEAR)}, so do not search for them: California "
-                         "puts them in the Form 540 booklet, after the year ends. Where one matters, the plan reads last year's or says what it left out.")
+                         "puts them in the papers of the year's return, after the year ends. Where one matters, the plan reads last year's or says what it left out.")
     paths = _missing_rows(fields, law)
     if any(path.startswith("federal.tax_table") for path in paths):  # its rows are checked against the brackets of all four columns
         paths |= _missing_rows({f"federal.filing_statuses.{column}.brackets" for column in ("single", "mfj", "mfs", "hoh")}, law)
