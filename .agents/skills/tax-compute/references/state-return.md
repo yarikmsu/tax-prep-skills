@@ -84,6 +84,10 @@ Read taxpayer's state from `taxpayer_profile.json`. Compute state return:
      The builder also adds back the federal HSA deduction from Form 8889
      line 13 (Section C line 13, column B) and puts HSA earnings in line 2
      column C; never type either.
+   - Day care money from a job (W-2 box 10): where the federal exclusion (Form 2441 Part III)
+     is larger than California's limit for the year, the part above that limit is California
+     income. Add it to `other_additions`, with `ca_has_other_schedule_ca_adjustments` yes. The
+     limit is in `answers.md`, or in the year's FTB 3506 instructions. No gate notices it left out.
    - California lottery winnings on a W-2G (`w2g_income.ca_lottery_income`) are
      derived as `ca_lottery_subtraction` (Section B line 8b, column B).
    - Subtract the federally taxable Social Security on Form 1040 line 6b,
@@ -202,9 +206,7 @@ Read taxpayer's state from `taxpayer_profile.json`. Compute state return:
    worked by hand when `has_dependent_care` or `ca_paid_rent` is true, and no
    gate notices one left out. Take the year's tables from `answers.md` and the
    decimals for the computed federal AGI. If they are not there, read the FTB
-   pages that `/tax-setup` names, or ask: never leave a silent 0. Those pages also say
-   when California's exclusion for day care money from a job (W-2 box 10) is lower than
-   the federal one: the part above it is California income. Write in each
+   pages that `/tax-setup` names, or ask: never leave a silent 0. Write in each
    line only what is used, because the builder refuses more: `line_40` up to
    line 35 less Schedule P's tentative minimum tax, then `line_46` up to the
    tax left after line 40, the other Section A credits and the AMT credit. The

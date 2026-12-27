@@ -66,6 +66,9 @@ in its template; null is unanswered, never a worked zero:
   `/tax-setup` saved in `answers.md` and the decimals for the computed federal
   AGI. If they are not there, read the FTB pages that it names, or ask: never
   leave a silent 0. Enter only the credit used, because the builder refuses more.
+  Day care money from a job (W-2 box 10) that the federal return excludes above
+  California's limit for the year is a Schedule CA (540NR) addition: the whole
+  excess in column C, and in column E the part earned as a resident or in California.
   Use FTB 3514 for the family credits on lines85, 86 and 87. Record the reviewed
   `input.ca_family_credits` outcome in Step 12.65 when eligibility remains open.
   General credit codes enter `profile.ca_credits.other_credits`; do not repeat

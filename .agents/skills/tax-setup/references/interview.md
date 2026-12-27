@@ -644,6 +644,8 @@ federal credit is computed by the engine, and the tax-law file has no figures
 for the state's. Read `https://www.ftb.ca.gov/forms/{year}/{year}-3506-instructions.html`
 and write in `answers.md`: the most expenses that count, the whole tables of
 lines 7 and 9, the income limit and the link. `/tax-compute` picks the decimals
-when the federal AGI is known.
+when the federal AGI is known. With day care money from a job (W-2 box 10), write
+down California's limit for that exclusion too. If it is lower than the federal one and
+the money is above it, answer `ca_has_other_schedule_ca_adjustments` yes.
 
 **The interview goes on with Group 3 in `interview-income.md`,** and ends with Group 10 in `../SKILL.md`.
