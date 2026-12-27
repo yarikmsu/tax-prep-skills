@@ -33,7 +33,7 @@ Primary sources, read live on 2026-10-19:
 | 9 | Extension | Automatic filing extension, payment via FTB 3519; a filing extension does not defer payment. |
 | 10 | PTET | FTB3804-CR is a derived nonrefundable owner credit with vintage carryovers, subject to AA72's scope and eligibility facts below. It is never a payment. |
 | 11 | Community property | CA is already in the global community-property/MFS gate. |
-| 12 | Itemized deduction | Schedule CA Part II, with its own mortgage, charitable, miscellaneous and high-AGI rules. The builder takes the reviewed deduction and method, respecting separate-filer/dependent worksheets. |
+| 12 | Itemized deduction | Schedule CA Part II, with its own mortgage, charitable, miscellaneous and high-AGI rules. The builder takes the reviewed deduction and method, respecting separate-filer/dependent worksheets; the last check works the itemized amount again at the final income, and takes casualty and gambling losses only from `other_by_hand`. |
 | 13 | Table versus rates | Published Tax Table at/below its fetched ceiling, rate schedule above. No inferred midpoint replaces a published row. |
 
 The answers above refer to the named sections/lines of the TY2025 instructions;
