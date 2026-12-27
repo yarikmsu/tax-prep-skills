@@ -132,11 +132,12 @@ sh agents/lib/run.sh -m agents.lib.review_findings compare --software 'return.pd
 mistake without calling it wrong. Offer a second run, for the same cost again, when the return has pay
 from another country, relocation pay or stock pay, or when the reply asks about an amount on a paper.
 - Until it ends, change nothing that the papers hold: the documents, the software's PDF, `answers.md`,
-  the profile, `tax_law_{year}.json`. If one of them changed, go on from 2 instead.
+  the profile, `tax_law_{year}.json`, and the records in `summaries/` (so no `/tax-parse`). If one of
+  them changed, go on from 2 instead.
 - Keep the first reply under another name, `reviews/{year}-software-check-first.md`, by moving it. Then
   do 3 and 4 again. If the second run fails, move the first reply back.
-- Then take the list below for both results. A wrong line, a part NOT CHECKED or a question that only
-  one of them names stays open until the paper and the form's instructions settle it.
+- Then take the list below for both results. What only one of them names, a wrong line, a part NOT
+  CHECKED or a question, counts like the rest, until it is settled the way its point below says.
 
 - **It found, in its words.** These are the mistakes, and most wrong lines follow from them: one
   mistake can change dozens of lines. Take them one by one, as below. A mistake can also have no line,
