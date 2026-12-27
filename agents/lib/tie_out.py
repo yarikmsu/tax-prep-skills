@@ -1032,7 +1032,8 @@ def _schedule_a_again(section: dict, inputs: dict, result: dict, profile: dict, 
             raise ValueError("it was worked for another tax year or filing status than the return's")
         at = inputs.get("agi_at_compute")
         near = type(at) in (int, float) and abs(at - agi) <= tolerance
-        out = rerun_schedule_a(inputs, at if near else agi, top_bracket_income=_above_the_top_bracket(form, agi, status, tax_law))
+        out, most, least = (rerun_schedule_a(inputs, at if near else agi, top_bracket_income=base)
+                            for base in _above_the_top_bracket(result, agi, status, tax_law))
     except (ValueError, TypeError, KeyError) as exc:
         said = f"schedule_a.inputs: {redact(str(exc))}. {again}"
         return ([said], []) if used else ([], [f"Nothing shows whether itemizing is better now. {said}"])
@@ -1050,26 +1051,49 @@ def _schedule_a_again(section: dict, inputs: dict, result: dict, profile: dict, 
             stops.append(f"schedule_a.{name} ({recorded:,.2f}) is more than the law allows at this income ({limit:,.2f}). {again}")
         elif limit - recorded > tolerance:
             notes.append(f"schedule_a.{name} ({recorded:,.2f}) is less than the law allows at this income ({limit:,.2f}). {again}")
-    # What is left is the cut for the highest bracket. It is worked before the final QBI deduction, which can move it a little either way.
+    # What is left is the cut for the highest bracket.
     total = _figure(section.get("itemized_total"))
-    business = result.get("qbi_inputs") or _figure(form.get("line_13a_qbi_deduction")) or _figure((result.get("form_8995_qbi") or {}).get("line_2_total_qbi"))
-    if not stops and not notes and abs(total - out["itemized_total"]) > tolerance:
-        more = total > out["itemized_total"]
-        (stops if more and not business else notes).append(
-            f"schedule_a.itemized_total ({total:,.2f}) is {'more' if more else 'less'} than the law allows at this income "
-            f"({out['itemized_total']:,.2f}, after a cut of {out['obbba_70111_reduction']:,.2f} for the highest bracket). {again}")
+    line = (f"schedule_a.itemized_total ({total:,.2f}) is {{}} than the law allows at this income ({out['itemized_total']:,.2f}, after a cut of "
+            f"{out['obbba_70111_reduction']:,.2f} for the highest bracket). {again}")
+    if not stops and total - most["itemized_total"] > tolerance:
+        stops.append(line.format("more"))
+    elif not stops and not notes and least["itemized_total"] - total > tolerance:
+        notes.append(line.format("less"))
+    standard = _full_standard_deduction(inputs, status, profile, tax_law)
+    if not stops and standard - total > tolerance:
+        notes.append(f"schedule_a: the standard deduction ({standard:,.2f}, with what age 65 and blindness add) is larger than the itemized "
+                     f"{total:,.2f}, and the return itemizes. {again}")
     return stops, notes
 
 
-def _above_the_top_bracket(form: dict, agi: float, status: "str | None", tax_law: dict) -> float:
-    """The income of section 68(a)(2): taxable income before itemized deductions, above the start of the highest bracket."""
+def _full_standard_deduction(inputs: dict, status: "str | None", profile: dict, tax_law: dict) -> float:
+    """What a person who itemizes gives up, or 0 where the law bars it or it needs its own worksheet: a separate return or a dependent."""
     from agents.lib.projection import _full_status_key
-    statuses = (tax_law.get("federal") or {}).get("filing_statuses") or {}
-    brackets = (statuses.get(_full_status_key(status, "return")) or {}).get("brackets") or []
+    from agents.lib.tax_computations import additional_standard_deduction, age_and_blind_boxes
+    key, federal = _full_status_key(status, "return"), tax_law.get("federal") or {}
+    if key == "mfs" or any((profile.get("ca_exemptions") or {}).get(f"{who}_can_be_claimed") is True for who in ("primary", "spouse")):
+        return 0.0
+    basic = _figure(((federal.get("filing_statuses") or {}).get(key) or {}).get("standard_deduction"))
+    try:
+        added = additional_standard_deduction(str(status), age_and_blind_boxes(profile, str(status)), federal.get("additional_standard_deduction"))
+    except ValueError:
+        added = 0.0  # the check of a standard deduction asks for the figure
+    return basic + added if basic else _figure(inputs.get("standard_deduction"))
+
+
+def _above_the_top_bracket(result: dict, agi: float, status: "str | None", tax_law: dict) -> tuple[float, float, float]:
+    """The income of section 68(a)(2), taxable income before itemized deductions above the start of the highest bracket: with the
+    final QBI deduction, with the largest and with none. The cut was worked before that deduction was final. For a trade in the
+    phase-in range the deduction then falls, by at most the rate times the trade's income; an income limit can only raise it."""
+    from agents.lib.projection import _full_status_key
+    federal, form = tax_law.get("federal") or {}, result.get("form_1040") or {}
+    brackets = ((federal.get("filing_statuses") or {}).get(_full_status_key(status, "return")) or {}).get("brackets") or []
     if not brackets:
-        return 0.0  # the builder refuses a return without brackets
-    start = max(brackets, key=lambda row: row["rate"])["min"]
-    return max(0.0, agi - _figure(form.get("line_13a_qbi_deduction")) - _figure(form.get("line_13b_schedule_1a_deductions")) - start)
+        return 0.0, 0.0, 0.0  # the builder refuses a return without brackets
+    income = agi - _figure(form.get("line_13b_schedule_1a_deductions")) - max(brackets, key=lambda row: row["rate"])["min"]
+    final, trades = _figure(form.get("line_13a_qbi_deduction")), (result.get("form_8995_qbi") or {}).get("trades") or {}
+    largest = _figure(federal.get("qbi_deduction_rate")) * sum(max(0, _figure(trade.get("net"))) for trade in trades.values())
+    return tuple(max(0.0, income - deduction) for deduction in (final, max(final, largest), 0))  # type: ignore[return-value]
 
 
 def _papers_with_one_amount(ledger: list[LedgerRecord]) -> list[str]:
