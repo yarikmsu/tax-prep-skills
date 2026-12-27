@@ -1472,7 +1472,8 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
         and _binary_status_key(filing_status) == "mfj"
     )
     trad_note = ""
-    instead = " (use a Roth IRA directly where its own row has room, and a backdoor Roth only where it has none)."
+    instead = (" (use a Roth IRA directly where its own row has room, and a backdoor Roth only where the income leaves none)."
+               if ira_pool_remaining > 0 else ". Nothing more can go into any IRA for this year, a backdoor Roth included.")
     if 0 < trad_frac < 1:
         if is_spouse_covered_case:
             trad_note = (
@@ -1520,6 +1521,7 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
         )
     elif (
         _status(filing_status) == "MFJ"
+        and taxable_compensation is not None  # not entered, and the IRA is full: there is no room to warn about
         and spouse_taxable_compensation is None
         and taxable_compensation < ira_statutory_limit
     ):

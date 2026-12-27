@@ -340,6 +340,7 @@ Fetch these, and go on:
   540-ES directs. Without them its California tax reads high. Where `tax_law_{year-1}.json` does not exist
   in the workspace or its archive, run `create {year-1}`, then `set state` with what
   `sh agents/lib/run.sh agents/lib/tax_law_fetcher.py state {year-1} CA` prints, and then `set` for
-  `state.personal_exemption.amount`, `state.dependent_exemption.amount` and `state.exemption_phaseout`, each with
+  `state.personal_exemption.amount`, `state.dependent_exemption.amount`, `state.exemption_phaseout` and, for a person who
+  itemizes, `state.itemized_phaseout` (the plan uses last year's income limit and says so), each with
   `--year {year-1}` and last year's Form 540 booklet as the source. `create` replaces a whole file, so never run it on one that
   exists.

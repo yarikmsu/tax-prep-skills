@@ -518,9 +518,10 @@ def figures_to_fetch(profile: dict, law: dict, *, plan: bool = False) -> tuple[l
         fields, late = _fields_of_a_plan(fields, year)
         if _missing_rows(late, law):
             notes.append(f"A plan goes on without {', '.join(f'`state.{name}`' for name in _CA_AFTER_THE_YEAR)}, so do not search for them: California "
-                         "puts them in the papers of the year's return, after the year ends. Where one matters, the plan says what it left out.")
-            notes.append(f"A plan reads California's exemption credit from tax_law_{year - 1}.json. Where that file has none, California's tax reads too "
-                         "high: tax-law-fetch.md, \"Before the year ends\", says how to add it.")
+                         "puts them in the papers of the year's return, after the year ends. Where one matters, the plan reads last year's or says what it left out.")
+            notes.append(f"A plan reads two things from tax_law_{year - 1}.json: California's exemption credit, without which its tax reads too high, "
+                         "and for a person who itemizes `state.itemized_phaseout`, the income over which it cuts deductions. "
+                         "tax-law-fetch.md, \"Before the year ends\", says how to add them.")
     paths = _missing_rows(fields, law)
     if any(path.startswith("federal.tax_table") for path in paths):  # its rows are checked against the brackets of all four columns
         paths |= _missing_rows({f"federal.filing_statuses.{column}.brackets" for column in ("single", "mfj", "mfs", "hoh")}, law)

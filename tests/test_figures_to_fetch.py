@@ -341,7 +341,7 @@ def test_a_plan_is_not_sent_to_look_for_figures_that_are_not_out(tmp_path):
     assert plan.returncode == 0, plan.stderr
     whole_paths, plan_paths = ({row["path"] for row in json.loads(done.stdout)} for done in (whole, plan))
     assert late <= whole_paths and not late & plan_paths
-    assert "exemption credit from tax_law_2025.json" in plan.stderr and "exemption credit" not in whole.stderr
+    assert "two things from tax_law_2025.json" in plan.stderr and "tax_law_2025.json" not in whole.stderr
     assert "do not search for them" in plan.stderr and "do not search for them" not in whole.stderr
     assert "federal.savers_credit" in plan_paths, "2026 is its last year"
     later, _ = figures_to_fetch(person | {"tax_year": 2027}, create_empty_tax_law(2027), plan=True)
