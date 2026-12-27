@@ -154,6 +154,7 @@ SKILL_MODULES = (
     ("agents.lib.education_plan", "/tax-compute's household education election comparison", "_main"),
     ("agents.lib.filing_package", "/tax-generate's filing-package assembly", "assembly_order"),
     ("agents.lib.finalize", "/tax-generate's validated PDF pair publication", "_main"),
+    ("agents.lib.household_identity", "what hides the household from a checking agent", "without_identity"),
     ("agents.lib.irs_dates", "the §7503 next-business-day deadline arithmetic", "next_business_day"),
     ("agents.lib.loss_harvest", "/tax-harvest's wash-sale scanner", "derive_holding_period"),
     ("agents.lib.material_evidence", "the material filing outcomes bound to the receipt", "read"),

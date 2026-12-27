@@ -14,8 +14,8 @@ sh agents/lib/run.sh -m agents.lib.review_findings papers
 ```
 
 This writes `reviews/{year}-second-reader-papers.md`: the masked text of each document, the
-answers, the profile and the year's figures. It leaves out Social Security numbers, last names, the
-street, the ZIP code, contacts and passport numbers; first names, dates of birth and the city stay. No line of `result.json` is in it, and an answer that
+answers, the profile and the year's figures. It hides Social Security numbers, and as
+well as it can also last names, the home address, contacts and passport numbers. First names, dates of birth and the city stay. No line of `result.json` is in it, and an answer that
 names a total of this return is left out, unless a document prints that amount too. If the command says that a document was too long and was
 cut, tell the person: lines that rest on it can differ.
 

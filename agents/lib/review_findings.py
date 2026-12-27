@@ -2,7 +2,6 @@
 """Keep advisory review findings bound to their return line and evidence, and let a fresh agent check a return from its documents."""
 
 import argparse
-import calendar
 import csv
 import hashlib
 import io
@@ -11,12 +10,11 @@ import math
 import re
 import stat
 import sys
-import unicodedata
 from pathlib import Path
 from typing import Never
 from urllib.parse import urlsplit
 
-from agents.lib import material_evidence, parse_records, parse_utils, receipt
+from agents.lib import household_identity, material_evidence, parse_records, parse_utils, receipt
 from agents.lib.secure_fs import is_reparse_point, mask_ssn, redact, secure_path, write_secure
 from agents.lib.tax_law_fetcher import _source_host_authoritative
 from agents.lib.workspace import (
@@ -346,19 +344,6 @@ _SOFTWARE_CHARACTERS = 200_000
 _BANK_LABEL = re.compile(r"\b(?:routing|account|acct|rtn)\b[\s.]*(?:transit\s+)?(?:numbers?\b|no\b|num\b|nbr\b|#|:)", re.IGNORECASE)
 _BANK_NUMBER = re.compile(r"(?<![\d,.])\d(?:[ \xa0-]?\d){4,}(?![\d,.]*\d)")
 _LONG_NUMBER = re.compile(r"(?<![\d,.-])(?:\d(?:-?\d){6,}|\d(?:[ \xa0]\d(?!\d)){6,}|\d{3,6}(?:[ \xa0]\d{3,6}){2,})(?![\d,.-]*\d)")
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b")
-_PHONE = re.compile(r"(?<![\w.-])(?:\+1[ .-]?|1-)?(?:\(\d{3}\) ?|\d{3}[-.])\d{3}[-.]\d{4}(?!\w|[.-]\d)")
-_IDENTITY_DOCUMENT = re.compile(r"((?:passport|паспорт|driver.?s?\s+licen[cs]e)[^\n\d]{0,40}?)[A-Z]{0,2}\d(?:[ №-]*\d){5,}", re.IGNORECASE)
-_STREET_KIND = ("st|street|ave|avenue|blvd|boulevard|dr|drive|rd|road|ln|lane|ct|court|cir|circle|pl|place|way|ter|terrace|pkwy|parkway|"
-                "hwy|highway|sq|square|trl|trail")
-_DIRECTION = "n|s|e|w|ne|nw|se|sw|north|south|east|west"
-_UNIT = "apt|apartment|unit|ste|suite|fl|floor|rm|room|no"
-# Names of months and states, which forms print with a capital letter only. A bond of Virginia is not a person's.
-_CAPITAL_WORDS = {name.casefold() for name in calendar.month_name if name} | set((
-    "alabama alaska arizona arkansas california colorado connecticut delaware florida georgia hawaii idaho illinois indiana iowa kansas "
-    "kentucky louisiana maine maryland massachusetts michigan minnesota mississippi missouri montana nebraska nevada new hampshire jersey "
-    "mexico york north south west carolina dakota ohio oklahoma oregon pennsylvania rhode island tennessee texas utah vermont virginia "
-    "washington wisconsin wyoming columbia").split())
 # An amount as a form prints it, and not a line number, a year or a page.
 _FORM_AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})+|\d+\.\d\d\b|\b(?!20\d\d\b)\d{4,}\b")
 
@@ -408,7 +393,7 @@ def papers_mark(workspace: Path, year: int, *software: str) -> str:
 def _facts(workspace: Path, year: int) -> list[str]:
     """The profile and the year's figures, as the second reader gets them."""
     return [f"=== {name} ===\n" + json.dumps(_filled_in(json.loads(
-        resolve_under_workspace(name, workspace).read_text(encoding="utf-8"))), separators=(",", ":"))
+        resolve_under_workspace(name, workspace).read_text(encoding="utf-8"))), separators=(",", ":"), ensure_ascii=False)
         for name in ("taxpayer_profile.json", f"tax_law_{year}.json")]
 
 
@@ -538,7 +523,7 @@ def _write_papers(workspace: Path, year: int, kind: str, ask: str, mark: str, li
     path.parent.mkdir(mode=0o700, exist_ok=True)
     secure_path(path.parent)
     profile = json.loads(resolve_under_workspace("taxpayer_profile.json", workspace).read_text(encoding="utf-8"))
-    write_secure(path, _without_identity("\n\n".join(parts), profile) + "\n")
+    write_secure(path, household_identity.without_identity("\n\n".join(parts), profile) + "\n")
     print(f"wrote reviews/{year}-{kind}-papers.md. Give it to a fresh agent with no tools and save its reply as "
           f"reviews/{year}-{kind}.md")
     if cut:
@@ -569,56 +554,6 @@ def _without_bank_numbers(text: str) -> str:
             for beside in {number - 1, number + 1} & set(range(len(lines))):
                 lines[beside] = _LONG_NUMBER.sub("X", lines[beside])
     return "\n".join(lines)
-
-
-def _profile_words(value: object, key: str) -> list[str]:
-    """Each filled text field of this name, wherever it stands in the profile."""
-    if isinstance(value, list):
-        return [word for item in value for word in _profile_words(item, key)]
-    if not isinstance(value, dict):
-        return []
-    here = [item.strip() for name, item in value.items() if name == key and isinstance(item, str)]
-    return here + [word for item in value.values() for word in _profile_words(item, key)]
-
-
-def _any_name(names: list[str]) -> str:
-    """A pattern for one of these names as a form prints it: without accents too, and with a space for a hyphen."""
-    plain = ["".join(ch for ch in unicodedata.normalize("NFKD", name) if not unicodedata.combining(ch)) for name in names]
-    each = {tuple(re.findall(r"[^\W\d_]+", name)) for name in [*names, *plain]}
-    found = sorted((r"[ \t'’-]*".join(map(re.escape, words)) for words in each if len("".join(words)) > 1), key=len, reverse=True)
-    return rf"(?<![^\W_])(?:{'|'.join(found)})(?![^\W_])" if found else r"(?!)"
-
-
-def _street_pattern(street: str) -> str:
-    """The number and the name of a street, "" when it has only one of them. An apartment alone identifies nobody."""
-    number, *words = re.findall(r"[^\W_]+", street) or [""]
-    if not words:
-        return ""
-    if not any(ch.isdigit() for ch in number):  # P.O. Box 310
-        return r"(?<!\w)" + r"[\W_]*".join(map(re.escape, [number, *words])) + r"\b"
-    named = [word for word in words if not re.fullmatch(_DIRECTION, word, re.IGNORECASE)] or words
-    end = next((place for place, word in enumerate(named) if place and re.fullmatch(rf"{_UNIT}|\d+", word, re.IGNORECASE)), len(named))
-    first, *others = [_STREET_KIND if re.fullmatch(_STREET_KIND, word, re.IGNORECASE) else re.escape(word) for word in named[:end]]
-    return (rf"(?<![\w.,-]){re.escape(number)}(?:[ ,]+(?:{_DIRECTION})\b)?[ ,.]+(?:{first})\b"
-            + "".join(rf"(?:[ .]+(?:{word})\b)?" for word in others))
-
-
-def _without_identity(text: str, profile: dict) -> str:
-    """The papers without last names, the street, the ZIP code, contacts and passport numbers, which no line of a return needs.
-
-    First names stay, because a check must know whose Form W-2 it reads. So do dates of birth: ages decide credits.
-    """
-    text = _IDENTITY_DOCUMENT.sub(r"\1X", _PHONE.sub("[phone]", _EMAIL.sub("[e-mail]", text)))
-    for street in filter(None, map(_street_pattern, _profile_words(profile, "street"))):
-        text = re.sub(street, "[street]", text, flags=re.IGNORECASE)
-    for code in re.findall(r"\b\d{5}\b", " ".join(_profile_words(profile, "zip"))):
-        text = re.sub(rf"(?<=\b[A-Z]{{2}})([ ,]+){code}(?:-\d{{4}})?(?![\d.,-]*\d)", r"\1[ZIP]", text)
-    first, middle, last = (_any_name(_profile_words(profile, key)) for key in ("first_name", "middle_name", "last_name"))
-    text = re.sub(rf"({first})(?:[ \t,.\"]{{1,3}}(?:{middle}|[A-Z]\b))*[ \t,.\"]{{1,3}}{last}", r"\1 [name]", text, flags=re.IGNORECASE)
-    text = re.sub(rf"{last}([ \t,]+)(?={first})", r"[name]\1", text, flags=re.IGNORECASE)
-    # Alone, a last name can be a word of the papers: Price, Long, May. A word stands there in small letters too, or it is a month or a state.
-    words = {found.casefold() for found in re.findall(last, re.sub(r"(?m)^File: .*", "", text), re.IGNORECASE) if found.islower()} | _CAPITAL_WORDS
-    return re.sub(last, lambda found: found[0] if found[0].casefold() in words else "[name]", text, flags=re.IGNORECASE)
 
 
 def _software_text(source: parse_utils.SourceText, names: tuple[str, ...]) -> tuple[str, list[str]]:
