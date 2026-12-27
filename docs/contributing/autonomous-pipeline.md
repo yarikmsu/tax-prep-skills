@@ -41,7 +41,8 @@ holds for Codex here: it reviews in a read-only sandbox and the implementer fixe
 
 1. **Pick** the first task of the owner's list that waits for nobody. One that needs a
    ruling is a question for the owner; take the next.
-2. **Implement** on a feature branch in its own worktree: a failing test first, then the
+2. **Implement** once `agent_pipeline.py decide --step implement` answers `claude`
+   (otherwise wait), on a feature branch in its own worktree: a failing test first, then the
    change, then the suite, ruff and mypy. Commit after each green step.
 3. **Review** once in full. Run the BASE's copy of `agent_pipeline.py review --base
    origin/main`, never the PR's, and do what it prints (see "Commands"): Codex reviews, or
@@ -52,8 +53,8 @@ holds for Codex here: it reviews in a read-only sandbox and the implementer fixe
    in the 2026-12-20 replay, a setting that found both known bugs rated both P2.
    Reproduce a finding before believing it, sweep its siblings, and refute what does
    not hold by citing the code.
-5. **Fix** what blocks, with a mutation check for each fix, and record the rest. Then one
-   more round over the fixes alone.
+5. **Fix** what blocks, once `decide --step fix` answers `claude`, with a mutation
+   check for each fix, and record the rest. Then one more round over the fixes alone.
 6. **Merge** as below. File the shipped narrative in `docs/changelog/` where it teaches
    something, and take the next task.
 
@@ -72,9 +73,11 @@ Check these yourself, on the exact head commit:
 
 - CI is green in the PR's own run: `gh run list --commit <full SHA> --event pull_request
   --workflow CI`. No run is a stop, never "nothing pending".
+- The PR is open, is not a draft and targets `main`.
 - The head contains `main`'s tip, and no review thread is open.
-- The ruleset on `main` still requires CI with branches up to date:
-  `gh api repos/{owner}/{repo}/rules/branches/main`.
+- The ruleset on `main` is active, requires CI with branches up to date, has no merge queue
+  and lists nobody in `bypass_actors`: `gh api repos/{owner}/{repo}/rulesets`, then the same
+  path with `/<id>`. Every agent merges as the owner, so a bypass would bind nobody.
 - Author AND committer of every commit is the owner's no-reply identity (Q29).
 
 Then `gh pr merge <n> --squash --match-head-commit <full SHA>`. GitHub refuses it if the head
