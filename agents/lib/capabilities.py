@@ -111,6 +111,13 @@ class Coverage:
     depth: str
 
 
+# SB 711; ftb.ca.gov/file/personal/income-types/alimony.html
+_CA_ALIMONY = (
+    "California taxes the recipient and lets the payer deduct for every agreement signed before 2026, unless it was MODIFIED in 2026 "
+    "or later with words that apply the state's new law (SB 711). Where the federal return does not do the same, for example for an "
+    "agreement signed from 2019 to 2025, a Schedule CA adjustment is due, and it is NOT auto-computed. For an agreement signed in 2026 "
+    "or later California follows the federal rule: no adjustment.")
+
 # The registry. Flags must exist in taxpayer_profile_template.json — the
 # /tax-setup interview is what sets them, so a rule keyed on a flag the
 # interview never asks is dead (the D1 lesson from expected_sources).
@@ -598,21 +605,14 @@ RULES: "tuple[Rule, ...]" = (
          "Pre-2019-decree alimony is taxable to the recipient and deductible "
          "by the payer (post-TCJA decrees are neither) — but a pre-2019 "
          "decree MODIFIED after 2018 keeps that treatment ONLY if the "
-         "modification does not expressly apply the TCJA repeal. California "
-         "has its own date: a decree MODIFIED in 2026 or later loses the old "
-         "treatment there only if the modification expressly applies SB 711. The "
+         "modification does not expressly apply the TCJA repeal. The "
          "Schedule 1 entries and the instrument-by-instrument determination "
-         "are hand-entered."),
+         "are hand-entered. " + _CA_ALIMONY),
     Rule("alimony_post2018_state", "has_post2018_alimony", MANUAL,
          "Alimony under a post-2018 decree (state rules differ by date)",
          "Schedule CA alimony adjustments",
-         "Federally neither income nor deduction (TCJA §11051). California: "
-         "for an agreement signed from 2019 to 2025 the state still taxes the "
-         "recipient and lets the payer deduct, via Schedule CA adjustments "
-         "that are NOT auto-computed. For one signed in 2026 or later, or "
-         "modified then with words that apply the new state law (SB 711), "
-         "California follows the federal rule: no adjustment. Other states' "
-         "conformity varies — check the resident state."),
+         "Federally neither income nor deduction (TCJA §11051). " + _CA_ALIMONY
+         + " Other states' conformity varies — check the resident state."),
     Rule("adoption_credit", "has_adoption_expenses", MANUAL,
          "Adoption expenses", "Form 8839",
          "The adoption credit, its MAGI phase-out, and the employer-"
