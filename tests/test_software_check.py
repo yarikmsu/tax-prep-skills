@@ -29,7 +29,7 @@ def _total(key, software, right):
 @pytest.fixture
 def workspace(tmp_path):
     CASES["joint_employees"].build(tmp_path)
-    software_returns.write_software_return(tmp_path / RETURN, "joint_employees", False)
+    software_returns.write_software_return(tmp_path / RETURN, "joint_employees")
     assert not (tmp_path / "result.json").exists()
     return tmp_path
 
@@ -590,7 +590,7 @@ def test_a_reply_without_a_block_is_no_check(workspace, capsys):
 def test_a_reply_about_other_papers_is_no_check(workspace, capsys, change):
     mark = review_findings.papers_mark(workspace, 2025, RETURN)
     if change == "software":
-        software_returns.write_software_return(workspace / RETURN, "joint_employees", True)
+        software_returns.write_software_return(workspace / RETURN, "joint_employees", 0)
     elif change == "answers":
         with (workspace / "answers.md").open("a") as answers:
             answers.write("\n- We paid rent.\n")
@@ -669,41 +669,40 @@ def test_a_right_software_return_has_the_lines_worked_by_hand(name):
     assert compared >= 7
 
 
-@pytest.mark.parametrize("name", software_returns.RETURNS)
-def test_the_planted_mistake_changes_its_line_and_a_result(name):
-    case = software_returns.RETURNS[name]
-    right = software_returns.software_lines(**case.typed)
-    wrong = software_returns.software_lines(**case.typed | case.mistake)
-    line, amount = case.line
-    form = 1 if line in right[1] and line not in {"17"} or name == "job_changer" else 0
-    assert right[form][line] == amount != wrong[form][line]
+@pytest.mark.parametrize("name, which", [(name, which) for name in software_returns.RETURNS for which in range(len(software_returns.mistakes(name)))])
+def test_the_planted_mistake_changes_its_line_and_a_result(name, which):
+    change, (line, amount), _ = software_returns.mistakes(name)[which]
+    right = software_returns.software_lines(**software_returns.RETURNS[name].typed)
+    wrong = software_returns.software_lines(**software_returns.RETURNS[name].typed | change)
+    assert any(form.get(line) == pytest.approx(amount) and abs(other[line] - amount) > 100 for form, other in zip(right, wrong, strict=True))
     assert any(abs(right[part][key] - wrong[part][key]) > 100 for part, keys in ((0, ("35a", "37")), (1, ("115", "111"))) for key in keys)
 
 
 def test_the_eval_scores_a_found_and_a_missed_mistake():
     found = {"totals": TOTALS, "wrong_lines": [_row("4b", 7000, 0)]}
-    assert software_returns.problems("investor", True, found) == []
-    assert software_returns.problems("investor", False, found)
-    assert "did not find" in software_returns.problems("investor", True, {"totals": TOTALS, "wrong_lines": []})[0]
-    assert software_returns.problems("investor", False, {"totals": _total("agi", 142500, None), "wrong_lines": []})
+    assert software_returns.problems("investor", 0, found) == []
+    assert software_returns.problems("investor", None, found)
+    assert "did not find" in software_returns.problems("investor", 0, {"totals": TOTALS, "wrong_lines": []})[0]
+    assert software_returns.problems("investor", 1, found) and software_returns.problems("investor", 1, found | {"wrong_lines": [_row("7a", 12000, 10000)]}) == []
+    assert software_returns.problems("investor", None, {"totals": _total("agi", 142500, None), "wrong_lines": []})
 
 
 def test_the_eval_wants_an_entry_without_its_paper_named():
     right = {"totals": TOTALS, "wrong_lines": []}
     named = right | {"no_paper": ["57,000 of wages"]}
-    assert software_returns.problems("joint_employees", False, right) == []
-    assert software_returns.problems("joint_employees", False, named)
-    assert software_returns.problems("joint_employees", False, named, lost=True) == []
-    assert software_returns.problems("joint_employees", False, right, lost=True)
+    assert software_returns.problems("joint_employees", None, right) == []
+    assert software_returns.problems("joint_employees", None, named)
+    assert software_returns.problems("joint_employees", None, named, lost=True) == []
+    assert software_returns.problems("joint_employees", None, right, lost=True)
     for other in (["4,500 of capital gain"], ["57,000 of wages", "4,500 of capital gain"], ["wages"], ["6,000 of withholding"]):
-        assert software_returns.problems("joint_employees", False, right | {"no_paper": other}, lost=True), other
-    assert software_returns.problems("joint_employees", False, named | {"wrong_lines": [_row("1a", 138000, 81000)]}, lost=True)
+        assert software_returns.problems("joint_employees", None, right | {"no_paper": other}, lost=True), other
+    assert software_returns.problems("joint_employees", None, named | {"wrong_lines": [_row("1a", 138000, 81000)]}, lost=True)
 
 
 @pytest.mark.parametrize("name", [name for name, case in software_returns.RETURNS.items() if case.lost])
 def test_the_eval_takes_the_paper_away(name):
     lost, *_ = software_returns.RETURNS[name].lost
-    whole, less = (software_returns.papers(name, False, lost=given)[0] for given in (False, True))
+    whole, less = (software_returns.papers(name, lost=given)[0] for given in (False, True))
     assert f"File: {lost}" in whole and f"File: {lost}" not in less
     assert "[document_set_complete]" in whole and "[document_set_complete]" not in less
 

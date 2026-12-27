@@ -5,7 +5,7 @@
     sh agents/lib/run.sh -m evals.software_returns --case investor --repeat 3
 
 For each invented household of `households.py` it prints the return as software would, once right and once
-with a mistake that people really make. An agent with no tools gets the same papers as /tax-verify gives.
+with each mistake of `RETURNS` and `MORE`, which people really make. An agent with no tools gets the same papers as /tax-verify gives.
 A mistake that it does not name, and a line that it calls wrong on a right return, fail. Three households
 get a third run: the right return with one paper gone, which the check must name and must not call wrong.
 About half a minute and $0.15 for each return.
@@ -74,6 +74,33 @@ RETURNS = {
 }
 
 
+# More mistakes of the same households: the changed entries, the first line that they make wrong with its right amount, and what it is.
+MORE: dict[str, tuple[tuple[dict, tuple[str, float], str], ...]] = {
+    "homeowners": (
+        ({"ca_itemized": 60500}, ("18", 45000), "California deducts its own income tax"),
+        ({"children": 0}, ("19", 4400), "the credit for two children is left out")),
+    "investor": (
+        ({"short": 0}, ("7a", 10000), "the sale with a loss is left out"),
+        ({"qualified": 0}, ("3a", 4000), "qualified dividends are typed as ordinary ones"),
+        ({"itemized": 0}, ("12e", 19760), "the standard deduction is taken where the state tax makes itemizing better"),
+        ({"on_investments": 0}, ("23", 885.60), "the 3.8% tax on investment income is left out")),
+    "job_changer": (
+        ({"pensions": (60000, 60000)}, ("5b", 0), "a 401(k) moved to a new plan is taxed"),
+        ({"excess_ss": 0}, ("31", 1791.80), "the Social Security tax that two employers withheld above the limit is not claimed"),
+        ({"adjustments": 0, "ca_changes": 1500}, ("10", 2000), "the person's own HSA money is not deducted")),
+    "young_family": (({"children": 1}, ("19", 3666), "one of two children is left out"),),
+    "retired_couple": (
+        ({"ca_changes": 0}, ("14", 30600), "California taxes Social Security"),
+        ({"older": 0}, ("12e", 34700), "the larger standard deduction from age 65 is left out")),
+    "option_holder": (({"ca_amt": 0}, ("61", 229.59), "the minimum tax is left out in California only"),),
+}
+
+
+def mistakes(name: str) -> tuple[tuple[dict, tuple[str, float], str], ...]:
+    case = RETURNS[name]
+    return ((case.mistake, case.line, case.about), *MORE.get(name, ()))
+
+
 def _steps(income: float, edges: tuple, rates: tuple) -> float:
     tax = low = 0.0
     for edge, rate in zip((*edges, float("inf")), rates, strict=True):
@@ -84,7 +111,7 @@ def _steps(income: float, edges: tuple, rates: tuple) -> float:
 def software_lines(*, joint=False, wages=0, interest=0, dividends=0, qualified=0, long=0, short=0, ira=(0, 0), pensions=(0, 0),
                    benefits=(0, 0), adjustments=0, itemized=0, older=0, senior=0, children=0, care=0, amt=0, medicare=0, withheld=0,
                    withheld_1099=0, withheld_8959=0, excess_ss=0, ca_changes=0, ca_itemized=0, ca_seniors=0, ca_care=0, renter=0,
-                   ca_amt=0, ca_withheld=0) -> tuple[dict[str, float], dict[str, float]]:
+                   ca_amt=0, ca_withheld=0, on_investments=.038) -> tuple[dict[str, float], dict[str, float]]:
     """Form 1040 and Form 540 of 2025 as tax software fills them in, for the households here and no others."""
     gain = long + short
     agi = wages + interest + dividends + ira[1] + pensions[1] + benefits[1] + gain - adjustments
@@ -95,7 +122,7 @@ def software_lines(*, joint=False, wages=0, interest=0, dividends=0, qualified=0
     tax = (round(_steps(ordinary // 50 * 50 + 25, edges, _RATES)) if ordinary < 100000 else _steps(ordinary, edges, _RATES)) + .15 * at_15
     child = min(2200 * children, tax - min(care, tax))
     over = 250000 if joint else 200000
-    other = .009 * max(0, medicare - over) + .038 * min(max(0, interest + dividends + gain), max(0, agi - over))
+    other = .009 * max(0, medicare - over) + on_investments * min(max(0, interest + dividends + gain), max(0, agi - over))
     total = tax + amt - care - child + other
     refundable = min(2200 * children - child, 1700 * children)
     paid = withheld + withheld_1099 + withheld_8959 + refundable + excess_ss
@@ -145,17 +172,16 @@ _TITLES_540 = {
     "71": "California income tax withheld", "78": "Total payments", "97": "Overpaid tax", "111": "Amount you owe", "115": "Refund"}
 
 
-def write_software_return(path: Path, name: str, mistake: bool) -> None:
+def write_software_return(path: Path, name: str, mistake: "int | None" = None) -> None:
     """The return that the software prints: the main two forms, in whole dollars."""
-    case = RETURNS[name]
-    federal, california = software_lines(**case.typed | (case.mistake if mistake else {}))
+    federal, california = software_lines(**RETURNS[name].typed | ({} if mistake is None else mistakes(name)[mistake][0]))
     rows: dict[str, list[tuple[str, ...]]] = {title: [(f"{line} {titles[line]}", f"{lines[line]:,.0f}.") for line in titles] for title, titles, lines in (
         (f"Form 1040 ({YEAR}) U.S. Individual Income Tax Return", _TITLES_1040, federal),
         (f"Form 540 ({YEAR}) California Resident Income Tax Return", _TITLES_540, california))}
     _pages(path, *rows.items())
 
 
-def papers(name: str, mistake: bool, lost: bool = False) -> tuple[str, str]:
+def papers(name: str, mistake: "int | None" = None, lost: bool = False) -> tuple[str, str]:
     """What the agent gets, and the mark of these papers."""
     with tempfile.TemporaryDirectory(prefix="software-check-") as folder, contextlib.redirect_stdout(io.StringIO()):
         workspace = Path(folder).resolve()
@@ -172,11 +198,11 @@ def papers(name: str, mistake: bool, lost: bool = False) -> tuple[str, str]:
         return text, review_findings.papers_mark(workspace, YEAR, NAME)
 
 
-def problems(name: str, mistake: bool, reply: dict, lost: bool = False) -> list[str]:
+def problems(name: str, mistake: "int | None", reply: dict, lost: bool = False) -> list[str]:
     """What is wrong with the check itself. None is a pass."""
     said = [f"it calls line {row['line']} wrong: {row['software']} and not {row['right']}" for row in reply["wrong_lines"]]
     found = [f"it did not compare {key}" for key, total in reply["totals"].items() if None in total.values()]
-    if not mistake:
+    if mistake is None:
         bare = review_findings._words(reply.get("no_paper"))
         paper, *amounts = RETURNS[name].lost if lost else ("",)
         given = [{float(amount.replace(",", "")) for amount in re.findall(r"\d[\d,]*(?:\.\d+)?", entry)} for entry in bare]
@@ -184,10 +210,10 @@ def problems(name: str, mistake: bool, reply: dict, lost: bool = False) -> list[
         if lost and not any(amounts[0] in has for has in given):
             found.append(f"it did not say that {amounts[0]:,} has no paper: {paper}")
         return [*found, *said, *review_findings._words(reply.get("causes"))]
-    line, right = RETURNS[name].line
+    _, (line, right), about = mistakes(name)[mistake]
     named = any(str(row["line"]).lower().removeprefix("line ") == line and abs(row["right"] - right) <= review_findings._ROUNDING
                 for row in reply["wrong_lines"])
-    return found if named else [*found, f"it did not find the mistake: {RETURNS[name].about}", *said]
+    return found if named else [*found, f"it did not find the mistake: {about}", *said]
 
 
 def main(argv: list[str]) -> int:
@@ -196,15 +222,15 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--model")
     parser.add_argument("--repeat", type=int, default=1, help="check each return this many times: one run can be luck")
     args = parser.parse_args(argv)
-    kinds = {(False, False): "a right return", (True, False): "", (False, True): "a right return without "}
-    given = {(name, *kind): papers(name, *kind) for name in args.case or RETURNS for kind in kinds if RETURNS[name].lost or not kind[1]}
+    given = {(name, *kind): papers(name, *kind) for name in args.case or RETURNS
+             for kind in ((None, False), *((which, False) for which in range(len(mistakes(name)))), *([(None, True)] if RETURNS[name].lost else []))}
     failed = spent = 0.0
     with tempfile.TemporaryDirectory(prefix="software-check-") as empty, concurrent.futures.ThreadPoolExecutor(6) as pool:
         jobs = {pool.submit(ask.call, text, Path(empty), "", args.model): key
                 for key, (text, _) in given.items() for _ in range(max(1, args.repeat))}
         for job in concurrent.futures.as_completed(jobs):
             name, mistake, lost = jobs[job]
-            about = kinds[mistake, lost] + (RETURNS[name].about if mistake else RETURNS[name].lost[0] if lost else "")
+            about = mistakes(name)[mistake][2] if mistake is not None else "a right return" + (f" without {RETURNS[name].lost[0]}" if lost else "")
             try:
                 reply, cost = job.result()
                 spent += cost

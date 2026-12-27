@@ -183,7 +183,7 @@ def test_a_profile_without_a_name_or_a_street_hides_nothing_else(profile):
 @pytest.fixture
 def workspace(tmp_path):
     CASES["joint_employees"].build(tmp_path)
-    software_returns.write_software_return(tmp_path / "return.pdf", "joint_employees", False)
+    software_returns.write_software_return(tmp_path / "return.pdf", "joint_employees")
     profile = json.loads((tmp_path / "taxpayer_profile.json").read_text(encoding="utf-8"))
     profile["primary"] |= PROFILE["primary"]
     profile["address"] |= PROFILE["address"]
