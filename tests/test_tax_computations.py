@@ -5426,6 +5426,13 @@ class TestForm2441DependentCare:
         assert care(3000, 6, expenses=3000) == 1050.0
         assert care(8000, 6) == care(500, 12) == 2100.0
 
+    @pytest.mark.parametrize("both", [True, False])
+    def test_a_month_that_both_studied_counts_for_one_of_them(self, both):
+        with pytest.raises(ValueError, match="month by month") as refusal:
+            compute_form_2441(2, 6000, 4000, 100000, "MFJ", spouse_earned_income=3000, spouse_student_disabled_months=6,
+                              taxpayer_student_disabled_months=6 if both else 0, tax_year=2026)
+        assert ("only one of them may use" in str(refusal.value)) is both
+
     def test_nonrefundable_capped_at_tax(self):
         r = compute_form_2441(1, 3000, 50000, 20000, "HoH", tax_liability=500, tax_year=2025)
         assert r["credit"] == 500.0

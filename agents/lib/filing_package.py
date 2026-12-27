@@ -508,6 +508,7 @@ def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[lis
         "Attach each W-2, Copy B, to the front of Form 1040.",
         "Attach a 1099 ONLY when it shows federal income tax withheld "
         "(e.g. 1099-R with withholding).",
+        "Attach Form 2441 when box 10 of a W-2 shows dependent care benefits, even with no credit: without its Part III they are taxed as wages.",
     ]
     if other := _credits_of_other_forms(result):
         lines.append(f"Schedule 3 line 8 holds ${other:,.2f} from its lines 2 and 4 to 7. Attach the form that each of those lines names: "
@@ -964,7 +965,7 @@ def _derived_page_values(entry: dict, result: dict, year: int | None) -> dict:
         return {
             "line_1_foreign_tax_credit": form.get("schedule_3_line_1_foreign_tax_credit"),
             "line_3_education_credits": _section_data(result, "form_8863").get("nonrefundable_credit_schedule3_line3"),
-            "line_2_child_care_and_lines_4_to_7_other_credits": _credits_of_other_forms(result),
+            "credits_of_lines_2_and_4_to_7": _credits_of_other_forms(result),
             "line_8_nonrefundable_credits_to_form_1040_line_20": form.get("line_20_schedule3_line8"),
             "line_9_net_premium_tax_credit": _section_data(result, "form_8962").get("line_26_net_ptc"),
             "line_10_extension_payment": form.get("schedule_3_line_10_extension_payment"),

@@ -2190,7 +2190,7 @@ def _dcc_applicable_percentage(agi: float, filing_status: str, tax_year: int) ->
     return rate
 
 
-def _dcc_income_with_deemed(earned: float, monthly: float, months: int, enough: float, who: str) -> float:
+def _dcc_income_with_deemed(earned: float, monthly: float, months: int, enough: float, who: str, both: bool = False) -> float:
     """Form 2441 line 4 or 5 of a person who was a student or disabled for some months.
 
     Each such month counts as `monthly`, or as the pay of that month where it is higher. Two totals of a year bound the sum;
@@ -2202,7 +2202,9 @@ def _dcc_income_with_deemed(earned: float, monthly: float, months: int, enough: 
             f"The {who} was a student or disabled for {months} months and also earned {earned:,.2f}, and the credit depends on the months of "
             f"that pay. Add it up month by month (Form 2441 instructions, lines 4 and 5): the higher of {monthly:,.0f} and the pay for a "
             f"month as a student or disabled, and the pay for every other month. Pass the sum as {who}_earned_income with "
-            f"{who}_student_disabled_months=0")
+            f"{who}_student_disabled_months=0" + (
+                ". For a month when both spouses were students or disabled only one of them may use that amount: pass as "
+                "taxpayer_student_disabled_months only the months that the spouse's sum does not use it for" if both else ""))
     return least
 
 
@@ -2320,7 +2322,8 @@ def compute_form_2441(
     if fs == "MFJ":
         eff_tp, eff_sp = tp_ei, sp_ei or 0.0
         if spouse_student_disabled_months > 0:
-            eff_sp = _dcc_income_with_deemed(eff_sp, deemed_monthly, spouse_student_disabled_months, min(most, eff_tp), "spouse")
+            eff_sp = _dcc_income_with_deemed(eff_sp, deemed_monthly, spouse_student_disabled_months, min(most, eff_tp), "spouse",
+                                             taxpayer_student_disabled_months > 0)
             if taxpayer_student_disabled_months > 0:
                 notes.append(
                     "Both spouses flagged as student/disabled: §21(d)(2) allows "
