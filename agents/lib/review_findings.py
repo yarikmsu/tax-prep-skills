@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 from agents.lib import material_evidence, parse_records, parse_utils, receipt
 from agents.lib.secure_fs import is_reparse_point, mask_ssn, redact, secure_path, write_secure
+from agents.lib.tax_computations.federal.applicable_law import figures_fixed_by_law
 from agents.lib.tax_law_fetcher import _source_host_authoritative
 from agents.lib.workspace import (
     WorkspaceBusy,
@@ -304,9 +305,8 @@ Check it against the papers of the household: work the return out yourself from 
 - Read each box by its printed label. Watch for boxes that look alike, for corrected forms, for last year's column and for amounts
   printed twice.
 - Compare the itemized deductions with the standard deduction. State income tax and state disability insurance count.
-- Take the figures that change each year (brackets, limits, standard deductions, credit amounts) from tax_law_{year}.json, or from a line of
-  answers.md that names the year and the official page. When one that you need is in neither, do not use one that you remember: name it in
-  the questions. Below the ceiling of the Tax Table, use the table's row.
+- Take the figures that change each year (brackets, limits, standard deductions, credit amounts) from tax_law_{year}.json. When one that
+  you need is not there or in the list below, do not use one that you remember: name it in the questions. Below the ceiling of the Tax Table, use the table's row.
 - Look for what the software return leaves out too: a document, a deduction, a credit, a tax, or a difference between the state and
   the federal rules.
 - Software rounds to whole dollars. A line is wrong only when it differs by more than $5.
@@ -317,7 +317,7 @@ Check it against the papers of the household: work the return out yourself from 
 - When the papers add up to less than a line, look for a misread, mistyped or doubled box first: such a line is wrong. When a whole paper is
   lost, as one of two Forms W-2, only the difference goes in no_paper.
 - Leave out any penalty for late payment or for low estimated payments.
-
+{fixed}
 Say which lines of the software return are wrong and why. End with one block like this, with plain numbers in dollars:
 
 ```json
@@ -727,9 +727,11 @@ def _software_file(workspace: Path, given: str) -> str:
 def _check_papers(workspace: Path, given: list[str]) -> None:
     """The papers of an agent that checks the software's return. They need no result.json."""
     names, year = _software(workspace, given)
+    profile = json.loads(resolve_under_workspace("taxpayer_profile.json", workspace).read_text(encoding="utf-8"))
+    fixed = "\n".join(f"  - {line}" for line in figures_fixed_by_law(year, profile.get("filing_status")))
     mark, (totals, _) = papers_mark(workspace, year, *names), _totals(workspace)
     _write_papers(workspace, year, "software-check", _CHECK.format(
-        year=year, mark=mark, totals=", ".join(f'"{key}": {{"software": 0, "right": 0}}' for key in totals),
+        year=year, mark=mark, fixed=f"- Federal amounts that the law fixes for {year}. California has its own rules.\n{fixed}\n" if fixed else "", totals=", ".join(f'"{key}": {{"software": 0, "right": 0}}' for key in totals),
         titles="; ".join(f"{key} is {title}" for key, title in totals.items())), mark, [], names)
 
 

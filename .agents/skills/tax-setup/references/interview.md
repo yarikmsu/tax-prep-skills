@@ -69,8 +69,6 @@ a rule keyed on a flag nothing sets is dead code, and a test enforces it.
   ```
 
 **Group 1.5 — Life events THIS tax year (H1):**
-A resident of Washington or North Carolina first gets the questions of that state in `interview-states.md`.
-
 Most yes answers set a profile flag the `/tax-compute` capability gate (C1)
 turns into a limitations-manifest line — ask ALL of these; a life event the
 interview never captures is invisible to every downstream check.
@@ -147,7 +145,7 @@ interview never captures is invisible to every downstream check.
 
 **Group 2 — Address & state:**
 - Street address, city, state, ZIP
-- State of residence (for state return)
+- State of residence (for state return). **Washington or North Carolina:** ask the questions of that state in `interview-states.md` now.
 - Did you move states during THIS tax year? → sets `moved_states_this_year`
   (part-year returns are NOT modeled — the `/tax-compute` capability gate will
   block; tell the user now, not at compute time)

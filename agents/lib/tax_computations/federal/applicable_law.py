@@ -292,6 +292,8 @@ def _provenance_problem(path: str, law: dict, year: int, now: datetime, pin_path
             retrieved = cache._naive(datetime.fromisoformat(stamp))
         except (TypeError, ValueError, cache.TaxLawSetError):
             return f"{leaf}: verify the authoritative source, covered year and retrieval date in _provenance.{key}."
+        if cache.is_draft(entry):
+            return f"{leaf}: the source is an IRS draft. Find the final form and `set` the figure again from it."
         # A retrieval stamp says when `set` ran, not that anything was fetched,
         # so a window on it was cleared by re-running `set` on an unchanged
         # value. What a figure can prove is its pin, its covered year and its
@@ -390,11 +392,6 @@ _NOT_LISTED = {
     ("has_pfic_taxable_event",): "`federal.historical_top_rate` and `federal.underpayment_rates` for Form 8621",
     ("has_foreign_accounts", "has_foreign_financial_account"): "`federal.form_8938_thresholds`: write the row again with its source, although the file holds it",
 }
-# No engine function reads these from the cache, but the check of a software return may not use a remembered figure.
-_FOR_ANSWERS = (
-    ("has_dependent_care", 0, "the limits and the rate of Form 2441 and FTB 3506, and the federal and California limits on care money through work"),
-    ("has_charitable_giving", 2026, "the share of income that comes off the gifts of a person who itemizes"),
-)
 # The builder of Form 540 checks these for every filing status, and the safe harbor also where no penalty is due.
 _CA_BUILDER_BLOCKS = ("amt", "exemption_phaseout", "underpayment_screen", "estimated_tax_safe_harbor", "bracket_schedule_by_status")
 _WHOLE_BLOCKS = ("federal.tax_table", "federal.ira_limits", "state.tax_table", *(f"state.{name}" for name in _CA_BUILDER_BLOCKS))
@@ -438,7 +435,35 @@ def _state_rows(profile: dict, law: dict, result: dict, year: int, status: str) 
     seed = cache.create_state_template("CA", tax_year=year)
     fields = {path for path in fields if not path.startswith("state.brackets")} | {f"state.brackets.{schedule}" for schedule in "xyz"}
     fields = fields.union(*(_leaves(seed[name], f"state.{name}") for name in _CA_BUILDER_BLOCKS))
-    return law, fields | {"state.dependent_exemption.amount", "state.caleitc.income_limit", "state.caleitc.investment_income_limit"}, notes
+    return law, fields | {"state.sdi_rate", "state.dependent_exemption.amount", "state.caleitc.income_limit", "state.caleitc.investment_income_limit"}, notes
+
+
+def figures_fixed_by_law(year: int, filing_status: str) -> list[str]:
+    """Federal amounts that a statute names and the engine holds as constants, in words, for an agent that may not use what it remembers.
+
+    The cache has no place for them. Only for years whose Form 2441 rates were read, from the first year of today's state tax cap."""
+    from agents.lib import tax_computations as engine
+    from agents.lib.tax_computations.federal import salt
+
+    if not salt.phasedown_applies(year) or year not in engine._DCC_REVIEWED_YEARS:
+        return []
+    status = str(filing_status).strip().upper()
+    half = 2 if status == "MFS" else 1
+    rate, phases = engine._DCC_TO_2025 if year < 2026 else engine._DCC_2026_JOINT if status == "MFJ" else engine._DCC_2026_OTHER
+    steps = "; ".join(f"one point less for each {step:,.0f} of AGI, or part of it, over {start:,.0f}, but not below {floor:.0%}"
+                      for start, step, floor in phases)
+    lines = [
+        f"State and local tax cap: it falls by {salt.SALT_PHASEDOWN_RATE / half:.0%} of the modified AGI over "
+        f"{salt.magi_threshold(year, status == 'MFS'):,.0f}, but not below {salt.SALT_PHASEDOWN_FLOOR / half:,.0f}.",
+        f"Mortgage interest counts on {engine._MORTGAGE_LIMIT_TCJA / half:,.0f} of debt, or on {engine._MORTGAGE_LIMIT_GRANDFATHERED / half:,.0f} "
+        "for a loan from before December 16, 2017.",
+        f"Form 2441: expenses up to {engine._DCC_EXPENSE_CAP_ONE:,.0f} for one person and {engine._DCC_EXPENSE_CAP_MULTI:,.0f} for more, less the "
+        f"tax-free care money from a job. The rate is {rate:.0%}; {steps}.",
+        f"Care money from a job is tax-free up to {engine.care_money_limit(year) / half:,.0f}.",
+    ]
+    if year >= engine._CHARITY_OBBBA_FLOOR_FROM:
+        lines.append(f"Schedule A counts only the gifts over {engine._CHARITY_OBBBA_FLOOR_RATE:.1%} of AGI.")
+    return lines
 
 
 def figures_to_fetch(profile: dict, law: dict) -> tuple[list[dict], list[str]]:
@@ -473,8 +498,6 @@ def figures_to_fetch(profile: dict, law: dict) -> tuple[list[dict], list[str]]:
     if any(path.startswith("federal.tax_table") for path in paths):  # its rows are checked against the brackets of all four columns
         paths |= _missing_rows({f"federal.filing_statuses.{column}.brackets" for column in ("single", "mfj", "mfs", "hoh")}, law)
     notes += [f"Not on this list, and the profile says it can matter: {what}." for names, what in _NOT_LISTED.items() if flags & set(names)]
-    notes += [f"The law file has no place for {what}. Write them in `answers.md`, each with its year and its official page."
-              for flag, first_year, what in _FOR_ANSWERS if flag in flags and year >= first_year]
     if capabilities._form_8962_required(profile.get("flags") or {}):  # also while its two questions are open
         notes.append("Not on this list, and the profile says it can matter: `federal.premium_tax_credit` for Form 8962.")
     # In this order the brackets stand before the tax table, whose rows are checked against them.

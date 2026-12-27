@@ -23,7 +23,9 @@ the ingest command.
   lists from the source. A shared URL alone cannot identify a schedule, so
   `set` refuses a Schedule Y that is not twice X, or a Z that is X or Y.
 - For CA: Search `"FTB California {year} tax brackets"`, `"California {year} standard deduction"`,
-  and `"California SDI rate {year}"` → populate `state.sdi_rate`. Populate
+  and the EDD page `https://edd.ca.gov/en/payroll_taxes/rates_and_withholding/`
+  → populate `state.sdi_rate` from the sentence that names `{year}`: the page
+  begins with the newest year and lists the earlier ones below. Populate
   `state.sdi_wage_limit` ONLY for pre-2024 years (SB 951 removed the SDI wage
   ceiling from TY2024 — leave it null for 2024+, which correctly disables the
   excess-SDI credit in `/tax-compute`)
@@ -107,8 +109,10 @@ the ingest command.
   both. Pin this schedule independently as `state.CA.underpayment_rates`;
   `--applies-to` accepts a calendar year or `YYYY-H1`/`YYYY-H2` for this pin.
   Keep the ordinary `state.CA` pin annual, including brackets and exemptions.
-  Verify weekend/holiday treatment for the early-filing deadline rather than
-  copying an unadjusted nominal date. Empty rates are permissible only when
+  Take the early-filing deadline as FTB prints it, January 31, also on a weekend:
+  its pages for 2025 keep January 31, 2026, a Saturday, and Form 5805 says
+  "before February 1". Only the installment dates move to the next business
+  day. Empty rates are permissible only when
   computation independently proves no priced days. Sources: the covered-year
   FTB5805/540-ES instructions and FTB interest/estimate-penalty rate schedule.
 - **For every CA return:** fetch the Schedule CA/Publication 1001 fund asset

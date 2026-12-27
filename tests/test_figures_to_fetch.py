@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from agents.lib.tax_computations.federal.applicable_law import figures_to_fetch, filing_issues
+from agents.lib.tax_computations.federal.applicable_law import figures_fixed_by_law, figures_to_fetch, filing_issues
 from agents.lib.tax_law_fetcher import _get_path, create_empty_tax_law, create_state_template, save_tax_law, set_figure
 from evals import ca_filing_2025 as filing
 from evals import households
@@ -256,11 +256,18 @@ def test_the_guide_names_the_command():
         assert "tax_law_fetcher.py needed" in (REPO / ".agents/skills/tax-setup" / name).read_text(encoding="utf-8")
 
 
-def test_figures_without_a_place_in_the_file_go_to_the_answers():
-    """A January run had no limit for care money: the check of the software return may not use a remembered figure, so it could only ask."""
-    def said(year, **flags):
-        person = households.profile("MFJ", ALEX, **flags) | {"tax_year": year}
-        return " ".join(note for note in figures_to_fetch(person, create_empty_tax_law(year))[1] if "`answers.md`" in note)
-    assert said(2026) == ""
-    assert "Form 2441 and FTB 3506" in said(2025, has_dependent_care=True) and "its official page" in said(2025, has_dependent_care=True)
-    assert "gifts" in said(2026, has_charitable_giving=True) and said(2025, has_charitable_giving=True) == ""
+def test_the_amounts_that_the_law_fixes_stand_in_words():
+    """The reader of the check papers may not use a remembered figure, and the cache has no place for these.
+
+    Section 164(b)(7): 505,000 and 30% for 2026, 500,000 for 2025, both halved on a separate return. Section 129(a)(2): 7,500 from 2026, 5,000
+    before. Section 21(a)(2) from 2026: 50% down to 35% from 15,000 of AGI, then down to 20% from 150,000 (joint) or 75,000. Section 170(b)(1)(I): 0.5%."""
+    joint, apart, old = (" ".join(figures_fixed_by_law(*key)) for key in ((2026, "MFJ"), (2026, "MFS"), (2025, "Single")))
+    for part in ("30% of the modified AGI over 505,000, but not below 10,000", "750,000 of debt", "1,000,000 for a loan from before December 16, 2017",
+                 "up to 3,000 for one person and 6,000 for more", "The rate is 50%", "each 4,000 of AGI, or part of it, over 150,000, but not below 20%",
+                 "tax-free up to 7,500", "gifts over 0.5% of AGI"):
+        assert part in joint, part
+    for part in ("15% of the modified AGI over 252,500, but not below 5,000", "375,000 of debt", "over 75,000, but not below 20%", "tax-free up to 3,750"):
+        assert part in apart, part
+    for part in ("over 500,000, but not below 10,000", "The rate is 35%; one point less for each 2,000 of AGI, or part of it, over 15,000", "tax-free up to 5,000"):
+        assert part in old, part
+    assert "gifts" not in old and figures_fixed_by_law(2027, "MFJ") == [] == figures_fixed_by_law(2024, "MFJ")

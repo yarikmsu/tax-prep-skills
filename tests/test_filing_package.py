@@ -1080,6 +1080,20 @@ def test_a_leaf_keeps_its_own_provenance_but_cannot_verify_its_sibling(tmp_path)
                       "with tax_law_fetcher.py set."]
 
 
+def test_a_figure_from_a_draft_form_keeps_the_return_a_draft(tmp_path):
+    from agents.lib.tax_computations.federal.applicable_law import filing_issues
+
+    result_path = tmp_path / "result.json"
+    result_path.write_text(json.dumps(_result()), encoding="utf-8")
+    law, now = write_synthetic_filing_law(tmp_path), datetime.now()
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    assert filing_issues(result, {}, law, now=now) == []
+    entry = law["_provenance"]["federal.filing_statuses"]
+    law["_provenance"]["federal.filing_statuses"] = entry | {"source": "https://www.irs.gov/pub/irs-dft/f1040--dft.pdf"}
+    issues = filing_issues(result, {}, law, now=now)
+    assert issues and all("the source is an IRS draft" in issue for issue in issues)
+
+
 def test_a_retrieval_date_is_not_a_freshness_window(tmp_path):
     """The stamp says when `set` ran. A 14-day window on it was cleared by
     re-running `set` on an unchanged value, with no fetch at all."""

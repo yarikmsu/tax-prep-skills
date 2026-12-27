@@ -666,14 +666,22 @@ def events_ca_es(tax_year: int) -> list[CalendarEvent]:
     return out
 
 
+_STATE_FILING = {
+    "CA": " California: the state return (Form 540, or 540NR) and its payment are due the same day. The state gives until October 15 to "
+          "file, with no form, and no more time to pay.",
+    "NY": " New York: the state return and its payment are due the same day, and Form 4868 does not extend them. To file later, send "
+          "Form IT-370 with the payment by then.",
+    "NC": " North Carolina: Form D-400 and its payment are due the same day. To file later, fill in the Federal Extension circle on "
+          "Form D-400, or file Form D-410 by then. Neither gives more time to pay.",
+    "WA": " Washington: a capital gains excise return is due the same day, and Form 4868 does not extend it. Ask for more time in My DOR.",
+}
+
+
 def event_filing(tax_year: int, state: "str | None") -> CalendarEvent:
     """The day to file, for a taxpayer with no extension: `events_extension` gives the days of one."""
     _validate_tax_year(tax_year)
     statutory, observed = datetime.date(tax_year + 1, 4, 15), _fed_due(tax_year + 1, 4, 15)
-    own = (" California: the state return (Form 540, or 540NR) and its payment are due the same day. The state gives until October 15 "
-           "to file, with no form, and no more time to pay." if state == "CA" else "")
-    own += (" Any other state's return can have another day, and Form 4868 does not extend each of them: New York, North Carolina and "
-            "Washington have steps of their own.")
+    own = _STATE_FILING.get(state or "", "") + (" Look up the day of any other state's return. Form 4868 does not extend each of them.")
     return CalendarEvent(
         uid=f"filing-{tax_year}@{_UID_NAMESPACE}", summary=f"File the {tax_year} tax return and pay the balance", date=observed,
         description=f"Form 1040 for tax year {tax_year} and the tax still owed are due. Form 4868, filed by this day, gives until "

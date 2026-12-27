@@ -110,6 +110,13 @@ def test_a_figure_that_the_law_file_lacks_must_not_come_from_memory(workspace, c
     assert "do not use one that you remember" in text
 
 
+def test_the_papers_hold_the_amounts_that_the_law_fixes(workspace, capsys):
+    """Two January readers had to ask where the state tax cap begins to fall: the figure is in the engine, and no paper had it."""
+    _run(workspace, capsys, "papers")
+    text = (workspace / "reviews/2025-software-check-papers.md").read_text(encoding="utf-8")
+    assert "Federal amounts that the law fixes for 2025" in text and "of the modified AGI over 500,000" in text
+
+
 @pytest.mark.parametrize("name", ["documents/return.pdf", "missing.pdf", "answers.md", "../return.pdf"])
 def test_only_a_pdf_beside_the_documents_is_a_software_return(workspace, capsys, name):
     (workspace / "documents/return.pdf").write_bytes((workspace / RETURN).read_bytes())
