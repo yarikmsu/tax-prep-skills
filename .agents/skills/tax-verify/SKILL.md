@@ -128,6 +128,16 @@ with the words "Follow this file. Use no tools.", and save the reply under that 
 sh agents/lib/run.sh -m agents.lib.review_findings compare --software 'return.pdf'
 ```
 
+**One run or two: decide this first,** before you do anything on the list below. One run can ask about a
+mistake without calling it wrong. Offer a second run, for the same cost again, when the return has pay
+from another country, relocation pay or stock pay, or when the reply asks about an amount on a paper.
+- Until it ends, change nothing that the papers hold: the documents, the software's PDF, `answers.md`,
+  the profile, `tax_law_{year}.json`. If one of them changed, go on from 2 instead.
+- Keep the first reply under another name, `reviews/{year}-software-check-first.md`, by moving it. Then
+  do 3 and 4 again. If the second run fails, move the first reply back.
+- Then take the list below for both results. A wrong line, a part NOT CHECKED or a question that only
+  one of them names stays open until the paper and the form's instructions settle it.
+
 - **It found, in its words.** These are the mistakes, and most wrong lines follow from them: one
   mistake can change dozens of lines. Take them one by one, as below. A mistake can also have no line,
   such as a form that is missing.
