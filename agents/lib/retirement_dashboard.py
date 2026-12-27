@@ -1158,7 +1158,7 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
         raise RetirementError("WA has no individual wage income tax; marginal_state_rate must be zero. The separate capital-gains excise is not a retirement deduction rate.")
     # Require a real 2-letter USPS postal code (or "" for no state). A full
     # name like "California" uppercases to "CALIFORNIA", misses
-    # _HSA_NON_CONFORMING_STATES, and would silently report CA/NJ HSA
+    # the state conformity rows, and would silently report CA/NJ HSA
     # contributions as state-deductible — overstating state savings.
     # Reject non-two-letter values rather than guess (Codex PR #20).
     #

@@ -3,8 +3,8 @@
 Contributor tooling, not part of the tax engine: it reads the rate-limit lines of
 Codex session files, the Claude status-line snapshot, and the names of changed
 files. It never reads a workspace. The contract and the reasons behind each number
-are in docs/contributing/autonomous-pipeline.md; the owner's rulings are BACKLOG
-Q26-Q29.
+are in docs/contributing/autonomous-pipeline.md; the owner's rulings are
+Q26-Q30 in docs/contributing/decisions.md.
 
     python3 scripts/agent_pipeline.py budget
     python3 scripts/agent_pipeline.py decide --step review --tier 2 --final
@@ -67,7 +67,7 @@ STEPS = ("review", "implement", "fix")
 # The prose is an ALLOWLIST of the names these files actually use: a denylist of
 # instruction files (AGENTS.md, CLAUDE.md, each agent's override) misses a spelling.
 TIER_ONE_PROSE = re.compile(
-    r"docs/roadmap/BACKLOG\.md|docs/changelog/(README|pre-epic|epic-[A-Z]+(-[A-Z]+)?)\.md")
+    r"docs/changelog/(README|pre-epic|epic-[A-Z]+(-[A-Z]+)?)\.md")
 NEW_TEST_FIXTURES = "tests/fixtures/"
 # Fixture DATA formats; anything else (a .md an agent loads, a script) is tier two.
 FIXTURE_DATA = (".json", ".csv", ".txt", ".pdf", ".xlsx")
@@ -356,7 +356,7 @@ def parse_raw(text: str) -> list[tuple[str, str]]:
 
 
 def _prose(path: str) -> bool:
-    """The backlog or a changelog file, by exact name and case."""
+    """A changelog file, by exact name and case."""
     return TIER_ONE_PROSE.fullmatch(path) is not None
 
 
@@ -372,7 +372,7 @@ def _new_test(status: str, path: str) -> bool:
 
 
 def classify(entries: list[tuple[str, str]]) -> tuple[int, list[str]]:
-    """Tier 1 only when every path is history, backlog or a NEW test; the reasons name
+    """Tier 1 only when every path is history or a NEW test; the reasons name
     the rest.
 
     Changing or removing an existing test is tier two: an edited expectation can

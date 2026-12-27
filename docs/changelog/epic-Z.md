@@ -1,6 +1,6 @@
 # Epic Z — State coverage for the named next users
 
-Backlog: `docs/roadmap/BACKLOG.md`. Epic Z was adopted 2026-09-05 as part of the
+Epic Z was adopted 2026-09-05 as part of the
 staff agent-developer review and re-cut the state-support roadmap against the
 next users the owner named that day: CA first, FL and NYC at P2, NC and WA at P3.
 

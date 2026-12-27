@@ -141,13 +141,13 @@ Add a state entry to `create_state_template(state)` next to `"CA"`:
   compute or nag forever).
 - **New input facts**: if an addition/subtraction needs something the
   pipeline never collects (a 529 deduction, a W-2 box-14 pickup code, an
-  age-linked exclusion), extend the `tax-setup.md` interview groups and
-  the `tax-parse.md` extraction notes in the same PR — CA's add-backs
+  age-linked exclusion), extend the `/tax-setup` interview groups and
+  the `/tax-parse` extraction notes in the same PR — CA's add-backs
   ride existing flags/documents; yours may not.
 
 ## Step 2 — Result section (`agents/templates/result_template.json`)
 
-Model on `california_540`: a `<state>_<form>` section (e.g. `ny_it201`)
+Model on `california_540`: a `<state>_<form>` section (e.g. `new_york_it201`)
 with `_include_if`, the computed lines, withholding, and a `note`. Two
 conventions are load-bearing:
 
@@ -211,7 +211,7 @@ one-line wrapper that delegates to the same validator and lower-cases the result
 because New York keys its own tables and its cache blocks in lowercase. Either
 shape is fine; validating nothing is not. `ny.py` used to compare lowercase
 literals and never validate, so the very string `_normalize_filing_status`
-returns took the SINGLE branch rather than raising — Q9 in the 09-05 backlog,
+returns took the SINGLE branch rather than raising — Q9 in `docs/contributing/decisions.md`,
 ruled and converted 2026-09-13. `TestEveryStateEntryPointValidatesItsFilingStatus`
 asks the tree which public functions take a `filing_status` and requires each to
 normalise it, so a new one cannot arrive unvalidated. Bias rule: **never silently understate
@@ -239,7 +239,7 @@ Grep-verify each of these — they are the places "state" is enumerated:
 | `.agents/skills/tax-setup/SKILL.md` step 4 | per-field WebSearch fetch bullets for your block (see step 1 — the generic fallback fetches brackets + standard deduction only) |
 | `filing_package.attachment_checklist` | your state's paper-filing lines — envelope and address rule, what attaches and what does not, how a balance due is paid — read from the form's own instructions (CA and NY precedents) |
 | `capabilities._state_note` | upgrade your state from the bracket-estimate note to a depth note — **do this LAST (step 7)** |
-| `retirement_dashboard` sets | `_HSA_NON_CONFORMING_STATES`, `_IRA_DEDUCTION_NONCONFORMING_STATES`, `_RETIREMENT_DEFERRAL_NONCONFORMING_STATES` if your state belongs |
+| `tax_law_fetcher.create_retirement_conformity_template` | a row for your state if it does not follow the federal rules for retirement or HSA contributions; `/tax-setup` fetches its answers, and `retirement_dashboard` reads them |
 | `tax_calendar.py` **and** `agents/lib/ptet.py` | weighted estimated-payment events if not equal quarters (CA-ES precedent); PTET: one `PTET_WINDOWS` entry in the state registry, which both modules read (W10) |
 | `withholding.py` / `projection/` | projection has a generic bracket path (`project_state_tax`); **withholding has NO generic state path** — it is federal plus a `build_<xx>_true_up` per computed income-tax state (CA, NY, NC). Wire the true-up and document any projection skip; excise and no-income-tax regimes explicitly explain why neither wage true-up nor a generic bracket forecast applies. |
 | `/tax-extend` and `tax_calendar.events_extension` | your state's extension mechanics (CA's automatic extension with FTB 3519 and NY's required IT-370 are the precedents) |

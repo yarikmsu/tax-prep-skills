@@ -1,6 +1,6 @@
 # Epic Y — Distribution and operations
 
-Backlog: `docs/roadmap/BACKLOG.md`. Epic Y was adopted 2026-09-05 as part of
+Epic Y was adopted 2026-09-05 as part of
 the staff agent-developer review.
 Step 9 of that file's sequencing: takeable at any point after step 5.
 

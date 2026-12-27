@@ -130,6 +130,15 @@ written into the code alongside its R&TC §17043 citation.
 
 ## What a real run looks like
 
+Most people file with tax software and use this to check that return before they file:
+
+```
+tax-setup → tax-verify
+```
+
+`docs/START-HERE.md` walks through that check and through the year-end plan. Working the
+whole return out here is optional, for the tax years and states that the README lists:
+
 ```
 tax-setup → tax-parse → tax-compute → tax-generate → tax-verify → tax-review
 ```

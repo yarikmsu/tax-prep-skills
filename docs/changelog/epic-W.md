@@ -1,6 +1,6 @@
 # Epic W — Engineering hygiene and maintainability
 
-Backlog: `docs/roadmap/BACKLOG.md`. Epic W was adopted 2026-09-05 as part of
+Epic W was adopted 2026-09-05 as part of
 the staff agent-developer review.
 Step 9 of that file's sequencing: W1, W4 and W5 as a single hygiene PR, takeable
 at any point. Taken ahead of step 4, which is blocked on the Part 5 rulings.

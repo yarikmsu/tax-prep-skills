@@ -80,11 +80,13 @@ before the season-open runbook.
 
 ## Feature workflow
 
-Substantial features start from a scoped entry in `docs/roadmap/BACKLOG.md`.
-Record the design and implementation plan in the PR, and keep durable contracts
-in contributor or skill references. Implement, review locally, then ship after
-green CI. State modules use `docs/contributing/state-module-template.md`.
-Shipped history belongs in `docs/changelog/`; trivial edits can go inline.
+Open work is in ONE list, the owner's `FOLLOW-UPS.md`: untracked, in the root of the main
+checkout, never committed. Rulings, declined ideas and shipped work are in
+`docs/contributing/decisions.md`. New tax code needs a measured reason (Q31). Record the
+design in the PR, and keep durable contracts in contributor or skill references. Implement,
+review locally, then ship after green CI. State modules use
+`docs/contributing/state-module-template.md`. Shipped history belongs in
+`docs/changelog/`; trivial edits can go inline.
 
 ## Git conventions for an assistant session
 
@@ -104,14 +106,15 @@ AGENTS.md gives the push command; this is the per-agent convention it defers to.
 
 ## Reviewing a PR
 
-**The GitHub bot review stays OFF** (owner, 2026-09-07); **local Codex reviews again**
-(Q27). Before each round, the base's copy of `agent_pipeline.py review` picks Codex or Claude
-within the owner's reserve — never past 90% of a 5-hour window or 80% of a week, on
-either tool — and the pipeline doc above gives the loop, including Claude's review when
-Codex is at the reserve. `/simplify` — four review agents over the diff in parallel, one
-angle each, plus a fourth chosen for the change (a PRIVACY pass over anything that spawns
-a process or writes a file) — spends Claude's reserve too: run it only when `decide --step
-fix` answers `claude`, and read your own diff before its results land.
+**At most TWO review rounds: one full review, one check of the fixes. Then merge on green CI,
+with no final Codex round** (Q30). Only wrong tax or advice for a supported household, a leak,
+a broken check or a regression blocks; the rest goes in `FOLLOW-UPS.md`. **The GitHub bot
+review stays OFF** (owner, 2026-09-07). Before each round, the base's `agent_pipeline.py
+review` picks Codex or Claude within the owner's reserve (Q27); the pipeline doc above has
+the loop. `/simplify` — four review agents over the diff in parallel, one angle each, plus a
+fourth chosen for the change (a PRIVACY pass over anything that spawns a process or writes a
+file) — spends that reserve too: run it only when `decide --step fix` answers `claude`, and
+read your own diff first.
 
 - **Never take a reuse recommendation on faith.** "Same code" is not "same question":
   importing `pdf_render._is_amount` into the eval comparator was recommended, plausible

@@ -249,8 +249,7 @@ _ARM_SNAPSHOT = (
     (('.github/workflows/ci.yml',), ('AGENTS',)),
     (('LICENSE', '.gitignore', '.pii-allowlist',
       '.vscode/settings.json', 'docs/contributing',
-      'docs/contributing/*.md', 'docs/ops', 'docs/ops/*.md',
-      'docs/roadmap', 'docs/roadmap/*.md',),
+      'docs/contributing/*.md', 'docs/ops', 'docs/ops/*.md',),
      ('PORTABILITY',)),
     (('tests/test_portability.py',),
      ('HOOKSDEPS', 'HOSTGUARD', 'PORTABILITY',)),
@@ -2618,9 +2617,7 @@ class TestSkillInvariantsHook:
         invariant test loads, and a per-epic changelog. `result_template.json`
         was the template here until `test_portability.py` began building a
         prior-year return out of it, and it moved to the watched side in the
-        same edit; `docs/roadmap/` was the second path here until
-        `TestTheBacklogSaysWhatIsOpen` began reading the 09-05 backlog, and it
-        moved for the same reason. The two lists are one claim seen from both
+        same edit. The two lists are one claim seen from both
         directions, so a path leaves this one by JOINING that one, never by
         being quietly dropped — and this docstring records each departure
         because the alternative is a shrinking control nobody notices.

@@ -339,8 +339,7 @@ CLAUDE.md             # Claude Code specifics; imports AGENTS.md
 docs/
 ├── contributing/     # agents-compat, skill-catalog, test-invariants,
 │                     # tax-gotchas, state-module-playbook
-├── changelog/        # Per-epic implementation history
-└── roadmap/          # BACKLOG.md — the one backlog
+└── changelog/        # Per-epic implementation history
 scripts/
 └── pre-commit-pii-scan.sh   # File-type blocker + content scanner
 tests/

@@ -248,8 +248,7 @@ agents/
 └── install.sh                   # Claude Code global install + gitignore + git hooks
 docs/
 ├── contributing/                # One file per topic; §9 is the index
-├── changelog/                   # Per-epic implementation history
-└── roadmap/                     # BACKLOG.md — the one backlog
+└── changelog/                   # Per-epic implementation history
 scripts/                         # pre-commit-pii-scan.sh
 tests/                           # pytest suite
 ```
@@ -432,13 +431,12 @@ in full, so a new file in either goes in this table.
 | Residency: asserted, not inferred | `docs/contributing/residency-guardrails.md` |
 | CI triggers and the three locks | `docs/contributing/ci-and-locks.md` |
 | Claude Code hooks and subagents, in depth | `docs/contributing/claude-automation.md` |
+| Rulings, declined ideas, shipped index | `docs/contributing/decisions.md` |
 | Autonomous develop, review and merge | `docs/contributing/autonomous-pipeline.md` |
 | Review subagent acceptance | `docs/ops/review-subagent-acceptance.md` |
 | Opening a filing season | `docs/ops/season-open-runbook.md` |
 | Per-epic implementation history | `docs/changelog/` |
 
-**Roadmap status** — `docs/roadmap/BACKLOG.md` is the ONE backlog; a second
-file there is a second place for an item's status. It holds what is open, who
-each blocked item waits on, what was declined and why, and an index of what
-shipped. A shipped item's narrative LEAVES it for `docs/changelog/`, indexed in
-that directory's own README.
+**No file here lists open work**: the owner keeps the ONE list, untracked. What
+was ruled, declined or shipped is in `decisions.md`; the narrative of shipped
+work is in `docs/changelog/`, indexed in its own README.

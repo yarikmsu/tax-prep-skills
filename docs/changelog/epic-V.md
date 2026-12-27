@@ -1,6 +1,6 @@
 # Epic V — Agent reliability and determinism
 
-Backlog: `docs/roadmap/BACKLOG.md`. Epic V was adopted 2026-09-05 as part of
+Epic V was adopted 2026-09-05 as part of
 the staff agent-developer review.
 One task per PR; each entry records what shipped and the review findings folded
 in, so the decisions are not re-litigated.
@@ -546,7 +546,7 @@ carrying a parameter that passes either way.
 ## The six open questions, ruled — 2026-09-07
 
 Part 5 of the staff agent review recorded six questions rather
-than guessing at them. All six are now ruled. `docs/roadmap/BACKLOG.md` keeps a one-line
+than guessing at them. All six are now ruled. `docs/contributing/decisions.md` keeps a one-line
 ruling per row; the question each answered, and what the other answer would have
 cost, is here and in git history:
 

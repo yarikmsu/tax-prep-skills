@@ -180,7 +180,7 @@ statutes and are unchanged, and the §6651(a) floor for returns filed in 2027 is
 $535 (Rev. Proc. 2025-32 §4.52). The state block follows the taxpayer's state and
 filing status, so it is not recorded here.
 
-Three things were not yet published, tracked as Y8 in `docs/roadmap/BACKLOG.md`. The
+Three things were not yet published (Y8 in the owner's list). The
 gate reads INCOMPLETE on the last two, and each is fetched when it appears:
 
 - the 2027 §6621 quarters, which Form 2210's window and an extension's interest
@@ -232,8 +232,8 @@ which has a row for every box and a column for every reviewed year. A
 re-read year's column cites that year's instructions and form, its boxes join
 `_1099DA_BOXES` in `tests/test_crypto_reporting.py`, and a box its form adds
 gets a row. A reviewed 1099-DA year does not unblock that
-year's disposals, only its Form 8949 entry does. TY2026's entry is AA48 in
-`docs/roadmap/BACKLOG.md`.
+year's disposals, only its Form 8949 entry does. TY2026's entry waits
+for the IRS to publish those instructions (AA48).
 
 ## 2. Pin every source (K2)
 
