@@ -227,6 +227,7 @@ def test_the_mistakes_stand_before_the_lines_that_follow_from_them(workspace, ca
     long = "Part I, Section A, line 5b, column A"
     said = _check(workspace, capsys, [_row("5b", 0, 1200), _row(long, 0, 1200, "Schedule CA (540)")], causes=["Box 2a is left out."])[1]
     assert said.index("Box 2a is left out.") < said.index("Form 1040 line 5b") < said.index(long)
+    assert "A line that none of it explains is a mistake of its own" in said
 
 
 @pytest.mark.parametrize("wrong", [[], [_row("2b", 0, 10)]])

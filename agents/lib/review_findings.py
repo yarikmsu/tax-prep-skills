@@ -777,8 +777,9 @@ def _compare_check(workspace: Path, given: list[str]) -> None:
     for cause in causes:
         print(f"It found, in its words: {cause}")
     if wrong:
-        follow = "They follow from what it found" if causes else "Start with the first: the others can follow from it"
-        print(f"The check found {len(wrong)} wrong lines on the software return. {follow}.")
+        follow = ("Most can follow from what it found. A line that none of it explains is a mistake of its own." if causes
+                  else "Start with the first: the others can follow from it.")
+        print(f"The check found {len(wrong)} wrong lines on the software return. {follow}")
         for row in wrong:
             print(f"  - Form {_one_line(str(row['form']))[:40]} line {_one_line(str(row['line']))[:60]}: "
                   f"{row['software']:,.2f} on the software return, {row['right']:,.2f} from the check")
