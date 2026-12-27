@@ -279,6 +279,11 @@ treatment is unavailable. Pin the source and year with the normal setter:
 sh agents/lib/run.sh -m agents.lib.tax_law_fetcher set retirement_conformity.{STATE} '{"tax_year": {year}, "employee_401k": true, "traditional_ira": false, "hsa": null}' --source {verified_DOR_URL} --year {year}
 ```
 
+For **California** the return instructions come out in January. Before that, EDD's table of pay types names both payroll
+moves, `https://edd.ca.gov/siteassets/files/pdf_pub_ctr/de231tp.pdf`: read the column "Personal Income Tax (PIT)
+Withholding" of "Retirement and Pension Plans" for a 401(k) and of "Health Savings Accounts", and check the revision date
+at the foot of the page. Without this row the dashboard shows $0 of California saving for a 401(k).
+
 The example is a shape, not a state's legal treatment: replace every value
 from live current-year primary guidance, and confirm the page names the year.
 If live access is unavailable, stop the fetch and ask the user to paste the
