@@ -484,7 +484,8 @@ def _credits_of_other_forms(result: dict) -> float:
     form, education = result.get("form_1040") or {}, result.get("form_8863") or {}
     known = (_field_num(form, "schedule_3_line_1_foreign_tax_credit", "Schedule 3 line 1")
              + _field_num(education, "nonrefundable_credit_schedule3_line3", "Schedule 3 line 3"))
-    return round(max(0.0, _field_num(form, "line_20_schedule3_line8", "Schedule 3 line 8") - known), 2)
+    other = round(_field_num(form, "line_20_schedule3_line8", "Schedule 3 line 8") - known, 2)
+    return other if other > 1 else 0.0  # a line in whole dollars beside credits in cents is no other credit
 
 
 def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[list[str], list[str]]:

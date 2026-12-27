@@ -805,7 +805,7 @@ def test_both_pdfs_print_the_lines_of_that_years_form(year, numbers):
     assert pdf_render.printed_lines(form, "form_1040", 2024) == form
 
 
-@pytest.mark.parametrize("credits, education, other", [(600, 0, 600), (600, 100, 500), (150, 100, 50), (100, 100, 0), (0, 0, 0)])
+@pytest.mark.parametrize("credits, education, other", [(600, 0, 600), (600, 100, 500), (150, 100, 50), (100, 100, 0), (667, 666.66, 0), (0, 0, 0)])
 def test_a_credit_with_a_form_of_its_own_is_named(credits, education, other):
     """Schedule 3 lines 2 and 4 to 7 say "Attach Form": the package listed Schedule 3 and never named Form 2441."""
     result = {"form_1040": {"line_20_schedule3_line8": credits}, "form_8863": {"nonrefundable_credit_schedule3_line3": education}}
