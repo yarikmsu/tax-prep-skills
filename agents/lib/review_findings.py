@@ -807,13 +807,13 @@ def _compare_check(workspace: Path, given: list[str]) -> None:
 # Who the household is, which a checking agent does not need to know.
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b")
 _PHONE = re.compile(r"(?<![\w.-])(?:\+1[ .-]?\(?\d{3}\)?[ .-]?\d{3}[ .-]?|(?:1-)?(?:\(\d{3}\)[ -]?|\d{3}[-.])\d{3}[-.])\d{4}(?!\w|[.-]\d)")
-# With spaces only, "(408) 555 1200" can also be a loss and two amounts, so it needs "phone no." or "phone:" before it.
+# With spaces, three amounts can look the same: "Net (408) 555 1200", "Telephone: 100 200 1000". So a label must say more.
 _PHONE_LABEL = r"(?:phone|mobile|cell|fax|\btel)"
-_LABELLED_PHONE = re.compile(rf"({_PHONE_LABEL}(?: ?(?:no|num|number)\b\.?| ?[:#]|(?<=tel)\.)[ :.]*)\(?\d{{3}}\)?[ .-]?\d{{3}}[ .-]?\d{{4}}(?!\d)"
-                             rf"|({_PHONE_LABEL} ?)\d{{10}}(?!\d)", re.IGNORECASE)
+_LABELLED_PHONE = re.compile(rf"({_PHONE_LABEL} ?(?:no|num|number)\b[ :.]*|\btel\.[ :]*)\(?\d{{3}}\)?[ .-]?\d{{3}}[ .-]?\d{{4}}(?!\d|[.,]\d)"
+                             rf"|({_PHONE_LABEL} ?[:#]? *)(?:\(\d{{3}}\)[ .-]?\d{{3}}[ .-]?\d{{4}}|\d{{10}})(?!\d|[.,]\d)", re.IGNORECASE)
 _IDENTITY_PAPER = re.compile(r"((?:passport|паспорт|driver.?s?\s+licen[cs]e)\w*)([^\n]*)", re.IGNORECASE)
 _PAPER_NUMBER = re.compile(r"(?<![\w,/-])(?<!\d\.)(?!\d\d-\d\d-\d{4}\b|\d{4}-\d\d-\d\d\b)(?:\d\d ?\d\d (?:№ ?)?\d{6}|[A-Z]?\d{2,4}(?:-\d{1,4}){2,5}"
-                           r"|(?=(?:[A-Z]*\d){2})[A-Z\d]{6,14})(?![\w/-]|[.,]\d)", re.IGNORECASE)
+                           r"|(?=(?:[A-Z]*\d){2})(?=\d*[A-Z])[A-Z\d]{6,14}|\d{7,14})(?![\w/-]|[.,]\d)", re.IGNORECASE)
 
 _STREET_KIND = ("st|street|ave|avenue|blvd|boulevard|dr|drive|rd|road|ln|lane|ct|court|cir|circle|pl|place|way|ter|terrace|pkwy|parkway|"
                 "hwy|highway|sq|square|trl|trail")
@@ -825,11 +825,11 @@ _NAME_SUFFIXES = {"jr", "sr", "ii", "iii", "iv"}
 # Words that a form prints with a capital letter only, so that no small letters show that they are words. A bond of Virginia
 # and a Roth IRA are not a person's.
 _CAPITAL_WORDS = {name.casefold() for name in (*calendar.month_name, *calendar.month_abbr) if name} | set((
-    "roth keogh coverdell cash sales local bill case alabama alaska arizona arkansas california colorado connecticut delaware florida georgia hawaii idaho illinois "
+    "roth keogh coverdell cash sales local bill case long short stock bond alabama alaska arizona arkansas california colorado connecticut delaware florida georgia hawaii idaho illinois "
     "indiana iowa kansas kentucky louisiana maine maryland massachusetts michigan minnesota mississippi missouri montana nebraska nevada "
     "new hampshire jersey mexico york north south west carolina dakota ohio oklahoma oregon pennsylvania rhode island tennessee texas utah "
     "vermont virginia washington wisconsin wyoming columbia").split())
-_TYPED_BY_A_PERSON = re.compile(r"(?ms)^File(?: \d+)?: [^\n]*|^=== answers\.md ===.*?(?=^=== BEGIN |\Z)")
+_TYPED_BY_A_PERSON = re.compile(r"(?ms)^(?:File(?: \d+)?: |\[sheet |=== taxpayer_profile\.json ===\n)[^\n]*|^=== answers\.md ===.*?(?=^=== BEGIN |\Z)")
 _NOTHING = r"(?!)"
 
 
@@ -840,10 +840,10 @@ def _without_identity(text: str, profile: dict) -> str:
     because the agent must know whose Form W-2 it reads. The rest is best effort: a rare spelling, an earlier address or a name
     in another alphabet stays visible, and the skills say so.
     """
-    text = _EMAIL.sub("[e-mail]", text)
+    text = _EMAIL.sub("[e-mail]", unicodedata.normalize("NFC", text))
     text = _PHONE.sub("[phone]", text)
     text = _LABELLED_PHONE.sub(lambda found: (found[1] or found[2]) + "[phone]", text)
-    text = _IDENTITY_PAPER.sub(lambda found: found[1] + _PAPER_NUMBER.sub("X", found[2]), text)
+    text = _IDENTITY_PAPER.sub(lambda found: found[1] + _PAPER_NUMBER.sub("X", found[2], count=1), text)
     return _without_names(_without_address(text, profile.get("address")), profile)
 
 
@@ -881,21 +881,24 @@ def _street_pattern(street: str) -> str:
 def _without_names(text: str, profile: dict) -> str:
     """The last names, each with its own mark, and the middle names beside a first name."""
     first, middle = (_any_of([_printed(name) for name in _names(profile, key)]) for key in ("first_name", "middle_name"))
-    calls = {name.casefold() for name in _names(profile, "first_name")}
-    text = re.sub(rf"({first})[ \t]+(?!{first}){middle}", r"\1", text, flags=re.IGNORECASE)
     # A form prints a word in small letters too: Price, Long, May. What a person typed shows nothing, because an answer or a file
-    # name can have the name itself in small letters.
-    printed = _TYPED_BY_A_PERSON.sub("", text)
-    for last, mark in _last_names(profile):
-        text = re.sub(rf"({first})(?:[ \t,.\"]{{1,3}}[A-Z]\b)?[ \t,.\"]{{1,3}}{last}", rf"\1 {mark}", text, flags=re.IGNORECASE)
+    # name can have the name itself in small letters. The names of the profile's fields are words.
+    printed, address = _TYPED_BY_A_PERSON.sub(lambda typed: " ".join(re.findall(r'"(\w+)":', typed[0])), text), profile.get("address")
+    city = str(address.get("city") or "") if isinstance(address, dict) else ""
+    kept = _CAPITAL_WORDS | {name.casefold() for name in (*_names(profile, "first_name"), *city.split())}
+
+    def hide(name: str, mark: str, before: str = "") -> str:
+        words = kept | {found.casefold() for found in re.findall(name, printed, re.IGNORECASE) if found.islower() or len(found) < 3}
+        return re.sub(rf"({before})({name})", lambda found: found[0] if found[2].casefold() in words else mark or found[1].rstrip(),
+                      text, flags=re.IGNORECASE)
+
+    last_names, gap = _last_names(profile), r"[ \t,.\"_-]{1,3}"
+    for last, mark, _ in last_names:
+        text = re.sub(rf"({first})(?:{gap}(?:{middle}|[A-Z]\b)){{0,3}}{gap}{last}", rf"\1 {mark}", text, flags=re.IGNORECASE)
         text = re.sub(rf"{last}([ \t,]+)(?={first})", rf"{mark}\1", text, flags=re.IGNORECASE)
-        words = {found.casefold() for found in re.findall(last, printed, re.IGNORECASE) if found.islower() or len(found) < 3}
-        text = re.sub(last, _mark_unless(words | calls | _CAPITAL_WORDS, mark), text, flags=re.IGNORECASE)
-    return text
-
-
-def _mark_unless(words: set[str], mark: str):
-    return lambda found: found[0] if found[0].casefold() in words else mark
+    for last, mark, _ in filter(lambda name: name[2], last_names):
+        text = hide(last, mark)
+    return hide(middle, "", rf"{first}[ \t]+")
 
 
 def _names(profile: dict, key: str) -> list[str]:
@@ -906,12 +909,12 @@ def _names(profile: dict, key: str) -> list[str]:
     return list(dict.fromkeys(name.strip() for name in names if isinstance(name, str) and re.search(r"[^\W\d_]{2}", name)))
 
 
-def _last_names(profile: dict) -> list[tuple[str, str]]:
-    """A pattern and a mark for each last name, the longest first, and then for each main part of a double one."""
+def _last_names(profile: dict) -> list[tuple[str, str, bool]]:
+    """A pattern and a mark for each last name, the longest first. A part of a double one never goes alone: Santa Cruz is a city."""
     names = _names(profile, "last_name")
     marks = {name.casefold(): "[name]" if number == 1 else f"[name {number}]" for number, name in enumerate(names, 1)}
-    whole = [(_any_of([_printed(name)]), marks[name.casefold()]) for name in sorted(names, key=len, reverse=True)]
-    parts = [(_any_of([_printed(part)]), marks[name.casefold()]) for name in names for part in re.findall(r"[^\W\d_]{4,}", name)
+    whole = [(_any_of([_printed(name)]), marks[name.casefold()], True) for name in sorted(names, key=len, reverse=True)]
+    parts = [(_any_of([_printed(part)]), marks[name.casefold()], False) for name in names for part in re.findall(r"[^\W\d_]{4,}", name)
              if part.casefold() not in marks]
     return whole + parts
 

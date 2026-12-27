@@ -37,6 +37,7 @@ def _named(last, first="Alex"):
     ("The Rivera Family Trust", "The [name] Family Trust"),
     ("File: w2_Rivera_2025.pdf", "File: w2_[name]_2025.pdf"),
     ("File: W2Rivera2025.pdf", "File: W2[name]2025.pdf"),
+    ("File: w2_Alex_Rivera.pdf", "File: w2_Alex [name].pdf"),
     ("alex rivera", "alex [name]"),
     ("Riverahouse Inc", "Riverahouse Inc"),
 ])
@@ -47,12 +48,13 @@ def test_a_last_name_is_hidden_and_a_first_name_stays(given, left):
 @pytest.mark.parametrize("last, line", [
     ("Price", "Price 1,250.00 sale price"), ("Long", "Long-term gain, net long-term"), ("May", "Paid on May 5, which may be late"),
     ("March", "Paid on March 5"), ("Virginia", "Virginia municipal bond 40.00"), ("West", "West Virginia bond 40.00"),
-    ("Roth", "Roth IRA 7,000.00"), ("Local", "18 Local wages 900.00"), ("Jan", "Paid on Jan 5"), ("Ma", "15 State MA 85,000.00"), ("Li", "LI 40.00")])
+    ("Roth", "Roth IRA 7,000.00"), ("Local", "18 Local wages 900.00"), ("Long", "Long-term gain 40.00"),
+    ("Interest", '=== taxpayer_profile.json ===\n{"interest_payers":["Bay"]}\nInterest 40.00'), ("Jan", "Paid on Jan 5"), ("Ma", "15 State MA 85,000.00"), ("Li", "LI 40.00")])
 def test_a_last_name_that_is_a_word_of_the_papers_is_hidden_only_beside_its_first_name(last, line):
     assert _hidden(f"{line}\nAlex {last}\n{last}, Alex", _named(last)) == f"{line}\nAlex [name]\n[name], Alex"
 
 
-@pytest.mark.parametrize("typed", ["File: w2_rivera.pdf", "File 2: rivera state.pdf",
+@pytest.mark.parametrize("typed", ["File: w2_rivera.pdf", "[sheet rivera]", '=== taxpayer_profile.json ===\n{"w2_employers":["rivera consulting"]}', "File 2: rivera state.pdf",
                                    "=== answers.md ===\n- rivera w2.pdf, W-2: box 1 85,000.00\n- mr. rivera has no other income\n\n=== BEGIN x The software return ==="])
 def test_a_name_that_a_person_typed_in_small_letters_is_no_word_of_the_papers(typed):
     hidden = _hidden(f"{typed}\nThe Rivera Family Trust")
@@ -61,10 +63,25 @@ def test_a_name_that_a_person_typed_in_small_letters_is_no_word_of_the_papers(ty
 
 
 @pytest.mark.parametrize("last, printed", [
-    ("Núñez", "NUNEZ"), ("Núñez", "Núñez"), ("Đặng", "DANG"), ("Sørensen", "SORENSEN"), ("Weiß", "WEISS"), ("Garcia Lopez", "GARCIA"),
-    ("Garcia Lopez", "GARCIA-LOPEZ"), ("Rivera Jr.", "RIVERA"), ("Kim Jr.", "KIM"), ("O'Brien", "OBRIEN"), ("O'Brien", "O’BRIEN")])
+    ("Núñez", "NUNEZ"), ("Núñez", "Núñez"), ("Núñez", "Nu\u0301n\u0303ez"), ("Đặng", "DANG"), ("Sørensen", "SORENSEN"), ("Weiß", "WEISS"), ("Garcia Lopez", "GARCIA-LOPEZ"), ("Rivera Jr.", "RIVERA"), ("Kim Jr.", "KIM"), ("O'Brien", "OBRIEN"), ("O'Brien", "O’BRIEN")])
 def test_a_last_name_is_hidden_as_a_form_prints_it(last, printed):
     assert _hidden(f"ALEX {printed} and {printed} TRUST", _named(last)) == "ALEX [name] and [name] TRUST"
+
+
+def test_a_part_of_a_double_last_name_is_hidden_only_beside_a_first_name():
+    assert _hidden("ALEX CRUZ, Santa Cruz, CA", _named("de la Cruz")) == "ALEX [name], Santa Cruz, CA"
+
+
+def test_the_city_stays_when_it_has_the_last_name():
+    profile = _named("Cruz") | {"address": {"city": "Santa Cruz", "state": "CA"}}
+    assert _hidden("ALEX CRUZ, Santa Cruz, CA", profile) == "ALEX [name], Santa Cruz, CA"
+
+
+@pytest.mark.parametrize("middle, given, left", [
+    ("May", "April May 5, April May Rivera", "April May 5, April [name]"), ("Price", "April Price 5.00 sale price", "April Price 5.00 sale price"),
+    ("Lee", "April Lee 5, April L. E. Rivera", "April 5, April [name]")])
+def test_a_middle_name_that_is_a_word_or_a_month_stays_alone(middle, given, left):
+    assert _hidden(given, {"primary": {"first_name": "April", "middle_name": middle, "last_name": "Rivera"}}) == left
 
 
 def test_a_first_name_that_another_person_has_as_a_last_name_stays():
@@ -103,7 +120,7 @@ def test_the_street_and_the_zip_code_are_hidden_and_amounts_stay(given, left):
     ("88 O'Farrell St", "88 O’FARRELL STREET"), ("88 O'Farrell St", "88 OFARRELL ST"), ("12-34 40th Ave", "12-34 40TH AVENUE"),
     ("5 Winston-Salem Rd", "5 WINSTON SALEM RD"), ("77 5th Ave", "77 5TH AVENUE"), ("41-25 Kissena Blvd", "41-25 KISSENA BLVD"),
     ("123 1/2 Elm St", "123 1/2 ELM ST"), ("100 Broadway", "100 BROADWAY"), ("PO Box 310", "P.O. BOX 310"),
-    ("One Market Street, Suite 300", "ONE MARKET ST"), ("N6W23001 Bluemound Rd", "N6W23001 BLUEMOUND ROAD"), ("Via Roma 5", "VIA ROMA 5"), ("One St. Mark's Place", "ONE ST MARKS PL"), ("P.O. Box 310", "PO BOX 310"), ("12B Elm Rd", "12B ELM ROAD"), ("9 West St", "9 WEST ST")])
+    ("One Market Street, Suite 300", "ONE MARKET ST"), ("N6W23001 Bluemound Rd", "N6W23001 BLUEMOUND ROAD"), ("Via Roma 5", "VIA ROMA 5"), ("350 W 45 St", "350 W 45 ST"), ("RR 2 Box 310", "RR 2 BOX 310"), ("One St. Mark's Place", "ONE ST MARKS PL"), ("P.O. Box 310", "PO BOX 310"), ("12B Elm Rd", "12B ELM ROAD"), ("9 West St", "9 WEST ST")])
 def test_other_kinds_of_streets_are_hidden(street, printed):
     assert _hidden(f"{printed} 25,000.00", {"address": {"street": street}}) == "[street] 25,000.00"
 
@@ -117,6 +134,11 @@ def test_other_kinds_of_streets_are_hidden(street, printed):
     ("Phone no. 408 555 0123 Email", "Phone no. [phone] Email"),
     ("Tel. " + "408555" + "0123", "Tel. [phone]"),
     ("Cell: (408) 555 0123", "Cell: [phone]"),
+    ("Telephone: 100 200 1000", "Telephone: 100 200 1000"),
+    ("Fax: 100 200 3000.00", "Fax: 100 200 3000.00"),
+    ("Fax (408) 555 1200.50", "Fax (408) 555 1200.50"),
+    ("Driver license 1234567", "Driver license X"),
+    ("Phone no. 100 200 3000.00", "Phone no. 100 200 3000.00"),
     ("Telephone 100 200 1000", "Telephone 100 200 1000"),
     ("Net (408) 555 1200", "Net (408) 555 1200"),
     ("Sold 10@12.50 and 100 @ 1.25", "Sold 10@12.50 and 100 @ 1.25"),
@@ -137,6 +159,8 @@ def test_other_kinds_of_streets_are_hidden(street, printed):
     ("паспорт серия 4508 № 123456", "паспорт серия X"),
     ("Driver's license no. D1234567", "Driver's license no. X"),
     ("Passport fee 130.00", "Passport fee 130.00"),
+    ("Passport fee 130.00 Wages 125000", "Passport fee 130.00 Wages 125000"),
+    ("Passport C01234567 Wages 1250000", "Passport X Wages 1250000"),
     ("Passport fees 12,345.00 in 2025", "Passport fees 12,345.00 in 2025"),
 ])
 def test_contacts_and_document_numbers_are_hidden(given, left):
