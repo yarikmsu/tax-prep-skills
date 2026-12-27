@@ -786,7 +786,7 @@ def test_pdf_shows_new_deduction_labels_and_charitable_detail(tmp_path):
 
 
 @pytest.mark.parametrize("year,numbers", [
-    (2025, ["7", "11", "12", "13a", "13b", "24", "27", "33"]),
+    (2025, ["7a", "11a", "12e", "13a", "13b", "24", "27a", "33"]),
     (2026, ["7a", "11a", "12e", "12f", "13a", "13b", "24a", "27a", "33"]),
 ])
 def test_both_pdfs_print_the_lines_of_that_years_form(year, numbers):
@@ -799,6 +799,17 @@ def test_both_pdfs_print_the_lines_of_that_years_form(year, numbers):
     assert printed == numbers and not detail
     assert [row for row in summary if row[1] != "$0.00"] == package
     assert dict(package)[f"Line {'13b' if year == 2026 else '13a'} — qbi deduction"] == "$4.00"
+    # An itemized amount must not be called the standard deduction.
+    assert dict(package)["Line 12e — standard or itemized deduction"] == "$3.00"
+    assert pdf_render.printed_lines(form, "form_1040", 2024) == form
+
+
+@pytest.mark.parametrize("credits, education, other", [(600, 0, 600), (600, 100, 500), (150, 100, 50), (100, 100, 0), (0, 0, 0)])
+def test_a_credit_with_a_form_of_its_own_is_named(credits, education, other):
+    """Schedule 3 lines 2 and 4 to 7 say "Attach Form": the package listed Schedule 3 and never named Form 2441."""
+    result = {"form_1040": {"line_20_schedule3_line8": credits}, "form_8863": {"nonrefundable_credit_schedule3_line3": education}}
+    named = [line for line in FP._paper_checklists(result)[0] if "Form 2441" in line]
+    assert len(named) == bool(other) and all(f"${other:,.2f}" in line for line in named)
 
 
 def test_the_2026_form_8959_puts_the_railroad_part_first():

@@ -559,15 +559,19 @@ for any credits claimed on this return.
 **Dependent-care credit (Form 2441, `has_dependent_care`):** run
 `compute_form_2441()` from `agents/lib/tax_computations/` (Schedule 3 line 2,
 nonrefundable). Pass from `dependent_care_detail`: `qualifying_persons`,
-`qualified_expenses`, `dependent_care_benefits` (= W-2 box 10 excluded), the
+`qualified_expenses` (ALL the care paid, with what the employer's benefits paid or
+paid back: the function takes that part out, Form 2441 line 30), `employer_dcb`
+as `dependent_care_benefits` (the part of W-2 box 10 that is excluded), the
 `taxpayer_student_disabled_months` / `spouse_student_disabled_months`, and
-`lived_apart_exception`; plus `taxpayer_earned_income` / `spouse_earned_income`
+`mfs_lived_apart_exception` as `lived_apart_exception`; plus `taxpayer_earned_income` / `spouse_earned_income`
 (computed earned income), `agi`, `filing_status`, `tax_year` (the rates changed in
 2026, and a year that nobody reviewed is refused), and `tax_liability` (the
 Credit Limit Worksheet amount — it is NONREFUNDABLE). The GATES stay step 0:
 only run it when `work_related_confirmed` and a qualifying person exist, and
 confirm the provider name/TIN is on file (due diligence). MFS gets $0 unless
-`lived_apart_exception`. Surface the notes (deemed-income both-spouses caveat,
+`lived_apart_exception`. When a person had pay beside months as a student or
+disabled, the function can refuse and say which sum by month it needs: ask for it.
+Surface the notes (deemed-income both-spouses caveat,
 DCB Part III, nonrefundable limit).
 
 **Other credits:** energy/EV/etc. as applicable (manual worksheets — see the limitations manifest).

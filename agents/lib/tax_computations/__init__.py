@@ -2190,6 +2190,22 @@ def _dcc_applicable_percentage(agi: float, filing_status: str, tax_year: int) ->
     return rate
 
 
+def _dcc_income_with_deemed(earned: float, monthly: float, months: int, enough: float, who: str) -> float:
+    """Form 2441 line 4 or 5 of a person who was a student or disabled for some months.
+
+    Each such month counts as `monthly`, or as the pay of that month where it is higher. Two totals of a year bound the sum;
+    it is refused only where the difference can change the credit.
+    """
+    least, highest = max(earned, monthly * months), earned + monthly * months
+    if least < min(enough, highest):
+        raise ValueError(
+            f"The {who} was a student or disabled for {months} months and also earned {earned:,.2f}, and the credit depends on the months of "
+            f"that pay. Add it up month by month (Form 2441 instructions, lines 4 and 5): the higher of {monthly:,.0f} and the pay for a "
+            f"month as a student or disabled, and the pay for every other month. Pass the sum as {who}_earned_income with "
+            f"{who}_student_disabled_months=0")
+    return least
+
+
 def compute_form_2441(
     qualifying_persons: int,
     qualified_expenses: float,
@@ -2207,10 +2223,10 @@ def compute_form_2441(
 ) -> dict:
     """Form 2441 child- and dependent-care credit (§21, N3b). NONREFUNDABLE.
 
-    Credit = applicable_percentage × the SMALLEST of: qualified care expenses,
-    the §21(c) expense cap ($3,000 one qualifying person / $6,000 two+) reduced
-    by excluded employer dependent-care benefits (W-2 box 10, Part III before
-    Part II), and the earned income of the taxpayer AND (if married) the spouse.
+    Credit = applicable_percentage × the SMALLEST of: the qualified care expenses
+    that no excluded employer benefit paid (line 30), the §21(c) expense cap
+    ($3,000 one qualifying person / $6,000 two+) reduced by those benefits
+    (line 29), and the earned income of the taxpayer AND (joint return) the spouse.
 
     The eligibility GATES are the caller's step-0 (collected by /tax-setup, per
     the capability-registry invariant): a qualifying person (§21(b)(1) — under
@@ -2222,20 +2238,24 @@ def compute_form_2441(
     Args:
         qualifying_persons: count of qualifying persons (drives the expense cap
             and the deemed-income amount). 0 → no credit.
-        qualified_expenses: work-related care expenses PAID (already limited to
-            expenses for qualifying persons).
+        qualified_expenses: ALL work-related care expenses paid for qualifying
+            persons, with those that the employer's benefits paid or paid back.
         taxpayer_earned_income / spouse_earned_income: §21(d) earned income.
-            spouse_earned_income None for an unmarried filer (no spouse limit).
+            spouse_earned_income None for an unmarried filer (no spouse limit);
+            on a separate return it limits nothing (line 5 repeats line 4).
         agi: AGI for the §21(a)(2) applicable percentage.
         dependent_care_benefits: the EXCLUDED employer DCB (Form 2441 Part III
-            result) — reduces the expense cap. The year's exclusion limit and
-            any taxable excess are the caller's Part III (caveated).
+            result) — reduces the expense cap and the expenses. The year's
+            exclusion limit and any taxable excess are the caller's Part III
+            (caveated).
         taxpayer_student_disabled_months / spouse_student_disabled_months:
             §21(d)(2) — a spouse who is a full-time student or incapable of
             self-care is deemed to have $250/mo (1 person) or $500/mo (2+) of
             earned income. Only ONE spouse may use deemed income for a month
             both qualify, so when BOTH are flagged the deemed amount is applied
-            to the SPOUSE only (never overstates).
+            to the SPOUSE only (never overstates). The rule works month by month:
+            pay beside such months is refused where the year's total cannot give
+            the credit.
         lived_apart_exception: §21(e)(2)/(e)(4) — an MFS filer is denied the
             credit UNLESS legally separated or living apart from the spouse the
             last 6 months while maintaining the household. Default False → an
@@ -2245,7 +2265,7 @@ def compute_form_2441(
             reviewed ones is refused.
 
     Returns dict: credit, applicable_percentage, expense_cap_after_dcb,
-    earned_income_limit, qualified_expenses_used, disallowed_mfs, notes.
+    expenses_after_dcb, earned_income_limit, qualified_expenses_used, disallowed_mfs, notes.
     """
     fs = _normalize_filing_status(filing_status)
     _dcc_reviewed_year(tax_year)
@@ -2263,7 +2283,6 @@ def compute_form_2441(
     tp_ei = _sched_a_amount(taxpayer_earned_income, "taxpayer_earned_income")
     agi_v = _sched_a_amount(agi, "agi")
     dcb = _sched_a_amount(dependent_care_benefits, "dependent_care_benefits")
-    is_married = fs in ("MFJ", "MFS")
     sp_ei = None
     if spouse_earned_income is not None:
         sp_ei = _sched_a_amount(spouse_earned_income, "spouse_earned_income")
@@ -2271,30 +2290,37 @@ def compute_form_2441(
     notes = []
     if qualifying_persons == 0:
         return {"credit": 0.0, "applicable_percentage": 0.0,
-                "expense_cap_after_dcb": 0.0, "earned_income_limit": 0.0,
+                "expense_cap_after_dcb": 0.0, "expenses_after_dcb": 0.0, "earned_income_limit": 0.0,
                 "qualified_expenses_used": 0.0, "disallowed_mfs": False,
                 "notes": ["No qualifying person — no §21 credit."]}
 
     # §21(e)(2): an MFS filer is generally denied the credit.
     if fs == "MFS" and not lived_apart_exception:
         return {"credit": 0.0, "applicable_percentage": 0.0,
-                "expense_cap_after_dcb": 0.0, "earned_income_limit": 0.0,
+                "expense_cap_after_dcb": 0.0, "expenses_after_dcb": 0.0, "earned_income_limit": 0.0,
                 "qualified_expenses_used": 0.0, "disallowed_mfs": True,
                 "notes": ["MFS filers are DENIED the §21 credit (§21(e)(2)) "
                           "unless legally separated or living apart from the "
                           "spouse the last 6 months while maintaining the "
                           "household — pass lived_apart_exception=True if so."]}
 
+    cap = _DCC_EXPENSE_CAP_ONE if qualifying_persons == 1 else _DCC_EXPENSE_CAP_MULTI
+    expense_cap_after_dcb = round(max(0.0, cap - dcb), 2)  # line 29
+    expenses_after_dcb = round(max(0.0, exp - dcb), 2)  # line 30
+    most = min(expense_cap_after_dcb, expenses_after_dcb)  # line 31
+
     deemed_monthly = (_DCC_DEEMED_MONTHLY_ONE if qualifying_persons == 1
                       else _DCC_DEEMED_MONTHLY_MULTI)
     # §21(d)(2) deemed earned income for a student/disabled spouse. Only ONE
     # spouse may use it for a shared month, so when BOTH are flagged apply it to
     # the SPOUSE only (the common non-working-student case; never overstates).
-    eff_tp = tp_ei
-    eff_sp = sp_ei
-    if is_married:
+    # Line 5: only a joint return has a spouse's income; all others repeat line 4.
+    # A person treated as unmarried must actually work or look for work.
+    earned_income_limit = tp_ei
+    if fs == "MFJ":
+        eff_tp, eff_sp = tp_ei, sp_ei or 0.0
         if spouse_student_disabled_months > 0:
-            eff_sp = max(sp_ei or 0.0, deemed_monthly * spouse_student_disabled_months)
+            eff_sp = _dcc_income_with_deemed(eff_sp, deemed_monthly, spouse_student_disabled_months, min(most, eff_tp), "spouse")
             if taxpayer_student_disabled_months > 0:
                 notes.append(
                     "Both spouses flagged as student/disabled: §21(d)(2) allows "
@@ -2302,23 +2328,18 @@ def compute_form_2441(
                     "to the spouse only (may understate if the student months do "
                     "not overlap; verify Form 2441 line 5).")
         elif taxpayer_student_disabled_months > 0:
-            eff_tp = max(tp_ei, deemed_monthly * taxpayer_student_disabled_months)
-        earned_income_limit = round(min(eff_tp, eff_sp if eff_sp is not None else 0.0), 2)
-    else:
-        # Unmarried: only the taxpayer's earned income limits (deemed income is a
-        # spouse concept; a single filer must actually work/look for work).
-        earned_income_limit = round(eff_tp, 2)
+            eff_tp = _dcc_income_with_deemed(tp_ei, deemed_monthly, taxpayer_student_disabled_months, min(most, eff_sp), "taxpayer")
+        earned_income_limit = min(eff_tp, eff_sp)
+    earned_income_limit = round(earned_income_limit, 2)
 
-    cap = _DCC_EXPENSE_CAP_ONE if qualifying_persons == 1 else _DCC_EXPENSE_CAP_MULTI
-    expense_cap_after_dcb = round(max(0.0, cap - dcb), 2)
     if dcb > 0:
         exclusion = "$5,000/$2,500-MFS" if tax_year < 2026 else "$7,500/$3,750-MFS"  # §129(a)(2)(A)
         notes.append(
             "Employer dependent-care benefits (W-2 box 10) reduce the expense "
-            f"cap (Form 2441 Part III before Part II). The {exclusion} "
+            f"cap and leave no credit for what they paid (Form 2441 lines 27-31). The {exclusion} "
             "exclusion limit and any taxable excess DCB are the caller's Part III.")
 
-    qualified_used = round(min(exp, expense_cap_after_dcb, earned_income_limit), 2)
+    qualified_used = round(min(most, earned_income_limit), 2)
     pct = _dcc_applicable_percentage(agi_v, fs, tax_year)
     credit = round(pct * qualified_used, 2)
 
@@ -2339,6 +2360,7 @@ def compute_form_2441(
         "credit": credit,
         "applicable_percentage": pct,
         "expense_cap_after_dcb": expense_cap_after_dcb,
+        "expenses_after_dcb": expenses_after_dcb,
         "earned_income_limit": earned_income_limit,
         "qualified_expenses_used": qualified_used,
         "disallowed_mfs": False,

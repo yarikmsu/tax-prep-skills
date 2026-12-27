@@ -479,6 +479,14 @@ def assembly_order(result: dict, *, tax_law: dict | None = None) -> list:
     return order
 
 
+def _credits_of_other_forms(result: dict) -> float:
+    """What Schedule 3 line 8 holds beside the foreign tax and education credits, which have their own forms here."""
+    form, education = result.get("form_1040") or {}, result.get("form_8863") or {}
+    known = (_field_num(form, "schedule_3_line_1_foreign_tax_credit", "Schedule 3 line 1")
+             + _field_num(education, "nonrefundable_credit_schedule3_line3", "Schedule 3 line 3"))
+    return round(max(0.0, _field_num(form, "line_20_schedule3_line8", "Schedule 3 line 8") - known), 2)
+
+
 def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[list[str], list[str]]:
     """Build the attachment checklist and its signing and submission instructions."""
     _refuse_uncomputed_states(result)
@@ -501,6 +509,9 @@ def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[lis
         "Attach a 1099 ONLY when it shows federal income tax withheld "
         "(e.g. 1099-R with withholding).",
     ]
+    if other := _credits_of_other_forms(result):
+        lines.append(f"Schedule 3 line 8 holds ${other:,.2f} from its lines 2 and 4 to 7. Attach the form that each of those lines names: "
+                     "Form 2441 for child and dependent care (line 2), Form 8880 for retirement savings (line 4).")
     if form_8283_required(result, tax_law or {}):
         lines.append("Complete and attach the covered-year Form 8283. Attach appraisal copies when its instructions "
                      "require them and retain the written acknowledgments with the tax records.")
@@ -953,6 +964,7 @@ def _derived_page_values(entry: dict, result: dict, year: int | None) -> dict:
         return {
             "line_1_foreign_tax_credit": form.get("schedule_3_line_1_foreign_tax_credit"),
             "line_3_education_credits": _section_data(result, "form_8863").get("nonrefundable_credit_schedule3_line3"),
+            "line_2_child_care_and_lines_4_to_7_other_credits": _credits_of_other_forms(result),
             "line_8_nonrefundable_credits_to_form_1040_line_20": form.get("line_20_schedule3_line8"),
             "line_9_net_premium_tax_credit": _section_data(result, "form_8962").get("line_26_net_ptc"),
             "line_10_extension_payment": form.get("schedule_3_line_10_extension_payment"),

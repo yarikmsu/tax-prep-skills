@@ -357,11 +357,12 @@ hard-stop on a missing REQUIRED answer, never guess.
 - Child/dependent care expenses? (Form 2441) → sets `has_dependent_care`.
   **If yes**, collect `dependent_care_detail` for the §21 credit: how many
   QUALIFYING persons (under 13, or a spouse/dependent incapable of self-care who
-  lived with you more than half the year)? How much did you pay in work-related
-  care? Did BOTH spouses (if married) work, look for work, or attend school
+  lived with you more than half the year)? How much did the work-related care cost
+  in all, with what a day care FSA paid or paid back? Did BOTH spouses (if married) work, look for work, or attend school
   full-time (the §21(d) work-related rule — confirm)? Was any of it paid through
   an employer dependent-care FSA (W-2 box 10)? For a non-working spouse who was
-  a full-time student or disabled, how many months? Do you have the care
+  a full-time student or disabled, how many months, and what did they earn in
+  those months and in the others? Do you have the care
   provider's name and TIN (required — due diligence)? If MFS, did you live apart
   from your spouse the last 6 months (the §21(e)(2) exception — otherwise MFS
   gets no credit)? The credit is now COMPUTED from these facts.

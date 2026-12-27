@@ -188,13 +188,22 @@ _NOT_THE_OFFICIAL_LINE = {
         "1099-B Box D (Schedule D line 8a, or 8b via Form 8949 if adjusted)",
 }
 
-# The recorded names carry the 2025 numbers. These lines moved on the 2026 forms
+# The recorded names carry the numbers of the 2024 forms, where these lines had no letter yet
+# (irs.gov/pub/irs-prior, f1040--2025.pdf, read 2026-12-27).
+_LINES_2025 = {"form_1040": {
+    "line_7_capital_gain": "line_7a_capital_gain",
+    "line_11_agi": "line_11a_agi",
+    "line_12_standard_deduction": "line_12e_standard_or_itemized_deduction",
+    "line_27_eic": "line_27a_eic",
+}, "form_8621_pfic": {"line_11_regular_agi": "line_11a_regular_agi"}}
+
+# These lines moved again on the 2026 forms
 # (irs.gov/pub/irs-pdf, f1040.pdf and f8959.pdf, read 2026-12-25). Each table is
 # in the order of its 2026 form.
 _LINES_2026 = {"form_1040": {
     "line_7_capital_gain": "line_7a_capital_gain",
     "line_11_agi": "line_11a_agi",
-    "line_12_standard_deduction": "line_12e_standard_deduction",
+    "line_12_standard_deduction": "line_12e_standard_or_itemized_deduction",
     "line_13c_charitable_non_itemizer": "line_12f_charitable_non_itemizer",
     "line_13b_schedule_1a_deductions": "line_13a_schedule_1a_deductions",
     "line_13a_qbi_deduction": "line_13b_qbi_deduction",
@@ -219,9 +228,10 @@ _LINES_2026 = {"form_1040": {
 
 def printed_lines(fields: dict, section: str, year: "int | None") -> dict:
     """`fields` with the line numbers that the return year's own form prints, for a page only."""
-    table = _LINES_2026.get(section, {}) if type(year) is int and year >= 2026 else {}
+    printed_year = year if type(year) is int else 0
+    table = (_LINES_2026 if printed_year >= 2026 else _LINES_2025 if printed_year == 2025 else {}).get(section, {})
     total = fields.get("line_18_total_additional_tax")
-    if table and isinstance(total, (int, float)):
+    if table and printed_year >= 2026 and isinstance(total, (int, float)):
         # The 2026 Form 8959 has no line for the total: line 12 leaves out the self-employment tax.
         fields = {**fields, "line_18_total_additional_tax": round(total - (fields.get("line_13_se_additional_tax") or 0), 2)}
     moved = iter([(new, fields[old]) for old, new in table.items() if old in fields])

@@ -5370,6 +5370,14 @@ class TestForm2441DependentCare:
         assert r["expense_cap_after_dcb"] == 1000.0
         assert r["credit"] == 200.0
 
+    @pytest.mark.parametrize("year, rate", [(2025, .20), (2026, .35)])
+    @pytest.mark.parametrize("paid, benefits, used", [(6000, 3000, 3000), (4000, 3000, 1000), (3000, 3000, 0), (2000, 3000, 0), (9000, 5000, 1000)])
+    def test_what_the_benefits_paid_earns_no_credit(self, year, rate, paid, benefits, used):
+        """Form 2441 lines 27-31: the smaller of $6,000 less the benefits and the costs that the benefits did not pay."""
+        r = compute_form_2441(2, paid, 70000, 100000, "MFJ", spouse_earned_income=30000, dependent_care_benefits=benefits, tax_year=year)
+        assert (r["qualified_expenses_used"], r["credit"]) == (used, round(rate * used, 2))
+        assert r["expenses_after_dcb"] == max(0, paid - benefits)
+
     def test_earned_income_limit(self):
         """Spouse earns only $2,000 → limit $2,000; 22% × 2,000 = $440."""
         r = compute_form_2441(2, 6000, 90000, 40000, "MFJ", spouse_earned_income=2000, tax_year=2025)
@@ -5394,6 +5402,29 @@ class TestForm2441DependentCare:
                               spouse_earned_income=40000, lived_apart_exception=True, tax_year=2025)
         assert r["disallowed_mfs"] is False
         assert r["credit"] == 810.0  # 27% × 3,000
+
+    @pytest.mark.parametrize("spouse", [None, 0, 1000, 60000])
+    def test_the_income_of_a_spouse_who_lives_apart_is_no_limit(self, spouse):
+        """Form 2441 line 5: only a joint return enters the spouse's income, all others repeat line 4."""
+        r = compute_form_2441(2, 6000, 60000, 60000, "MFS", spouse_earned_income=spouse, spouse_student_disabled_months=3,
+                              lived_apart_exception=True, tax_year=2026)
+        assert (r["earned_income_limit"], r["credit"]) == (60000, 2100.0)
+
+    @pytest.mark.parametrize("who", ["spouse", "taxpayer"])
+    def test_pay_beside_student_months_needs_the_sum_by_month(self, who):
+        """Six student months ($500 each) and $3,000 in the other six are $6,000 (Form 2441 instructions, lines 4 and 5), but
+        pay in the student months themselves would add nothing. The year's total cannot tell."""
+        def care(earned, months, expenses=6000):
+            pay = {"spouse": (97000, earned), "taxpayer": (earned, 97000)}[who]
+            return compute_form_2441(2, expenses, pay[0], 100000, "MFJ", spouse_earned_income=pay[1], tax_year=2026,
+                                     **{f"{who}_student_disabled_months": months})["credit"]
+        with pytest.raises(ValueError, match=f"month by month.*{who}_student_disabled_months=0"):
+            care(3000, 6)
+        assert care(6000, 0) == 2100.0
+        assert care(0, 6) == 1050.0
+        # Nothing to ask where the smaller sum already covers the costs.
+        assert care(3000, 6, expenses=3000) == 1050.0
+        assert care(8000, 6) == care(500, 12) == 2100.0
 
     def test_nonrefundable_capped_at_tax(self):
         r = compute_form_2441(1, 3000, 50000, 20000, "HoH", tax_liability=500, tax_year=2025)

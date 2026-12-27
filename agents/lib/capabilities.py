@@ -371,8 +371,8 @@ RULES: "tuple[Rule, ...]" = (
     Rule("dependent_care", "has_dependent_care", MANUAL,
          "Dependent care expenses", "Form 2441",
          "The §21 credit IS computed by /tax-compute (compute_form_2441 — the "
-         "AGI applicable percentage, the $3,000/$6,000 expense cap reduced by "
-         "W-2 box 10 employer benefits, the earned-income limit with §21(d)(2) "
+         "AGI applicable percentage, the $3,000/$6,000 expense cap and the "
+         "expenses, both reduced by W-2 box 10 employer benefits, the earned-income limit with §21(d)(2) "
          "deemed income for a student/disabled spouse, the MFS disallowance, "
          "and the nonrefundable tax limit) GIVEN the attested eligibility "
          "facts. The GATES stay the caller's step 0: a qualifying person "
