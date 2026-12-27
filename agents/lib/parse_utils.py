@@ -757,7 +757,7 @@ _UNMAPPED_GLYPH = re.compile(r"\(cid:[0-9]+\)")
 _IDENTIFIER_DIGITS = 9
 
 
-def _refuse_unreadable_identifier(chars: list[dict], tick) -> None:
+def _refuse_unreadable_identifier(chars: list[dict], tick) -> set[tuple]:
     """Refuse a row printing nine unreadable glyphs in a row, of at least two
     kinds: whole digits a mask cannot find, since a `(cid:N)` number names a
     glyph and not a character. Only a letter or digit it can read ends the run,
@@ -767,24 +767,46 @@ def _refuse_unreadable_identifier(chars: list[dict], tick) -> None:
     the read, and an unmapped symbol is ordinary. Nine unreadable glyphs of two
     kinds cannot be told from digits, so a heading in such a font, or a row of
     mixed checkboxes, refuses too. Also probe partially readable identifier
-    fields, without interpreting glyph numbers as character values."""
+    fields, without interpreting glyph numbers as character values.
+
+    Groups further apart than `_run_on` allows are most often two numbers: each
+    page of a FreeTaxUSA Form 540 prints a form number and a code that way. They
+    do not refuse the page. Their places are returned, and the caller prints "?"
+    there, so that no glyph number leaves the page either way."""
     unknown = {id(c) for c in chars if _UNMAPPED_GLYPH.fullmatch(c["text"])}
     if not unknown:
-        return
+        return set()
+    apart: set[tuple] = set()
     for row in _overlay_rows(chars, tick) if len(unknown) >= _IDENTIFIER_DIGITS else ():
-        run, kinds = 0, set()
+        run: list[dict] = []   # all since the last letter or digit it can read
+        close = 0              # where the group begins that no wide gap splits
+        last = None
         for char in row:
             tick()
+            if last and not _run_on([last], [char]):
+                close = len(run)
+            last = char
             if _UNMAPPED_GLYPH.fullmatch(char["text"]):
-                run += 1
-                kinds.add(char["text"])
-                if run >= _IDENTIFIER_DIGITS and len(kinds) > 1:
+                run.append(char)
+                if _identifier_size(run[close:]):
                     raise ValueError("PDF prints a run of unreadable glyphs the size of an identifier (an unmapped "
                                      "font). Refusing extraction: re-export with searchable text or use a local "
                                      "OCR copy.")
+                if _identifier_size(run):
+                    apart.update(map(_place, run))
             elif any(c.isalnum() for c in char["text"]):
-                run, kinds = 0, set()
+                run, close = [], 0
     _refuse_unreadable_field(chars, unknown, tick)
+    return apart
+
+
+def _identifier_size(run: list[dict]) -> bool:
+    return len(run) >= _IDENTIFIER_DIGITS and len({c["text"] for c in run}) > 1
+
+
+def _place(char: dict) -> tuple:
+    """One glyph of the page, also where it was read a second time with its font."""
+    return round(char["x0"], 3), round(char["top"], 3), char["text"]
 
 
 def _readable_identifier_glyphs(words: list[dict], tick, *, positional=True) -> set[int]:
@@ -1222,7 +1244,10 @@ def _safe_pdf_page(page, tick):
     chars = page.chars
     if any(_UNMAPPED_GLYPH.fullmatch(c["text"]) for c in chars) and not _pdf_font_names_unique(page, chars, tick):
         chars = _font_resource_chars(page, tick)
-    _refuse_unreadable_identifier(chars, tick)
+    apart = _refuse_unreadable_identifier(chars, tick)
+    for char in page.chars if apart else ():
+        if _place(char) in apart:
+            char["text"] = "?"
     hidden = _overlaid_digits(page.chars, tick)
     if not hidden:
         return page, set()

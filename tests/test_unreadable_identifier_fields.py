@@ -226,3 +226,29 @@ def test_one_readable_digit_does_not_set_the_fonts_digit_width(tmp_path, route):
     path = _cid_pdf(tmp_path / "one.pdf", mapped=mapped, items=items, widths={"1": 300})
     with pytest.raises(ValueError, match="unmapped font"):
         _read(route, path, tmp_path)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("layout", ["Form 540", "identifier", "labelled identifier", "two fonts of one name"])
+def test_unreadable_groups_far_apart_are_hidden_and_the_page_is_read(tmp_path, route, layout):
+    """Each page of a real FreeTaxUSA Form 540 prints a form number and a code in a font without a map: 0 of 18 pages were read."""
+    digits = _ssn("")
+    groups = [(200, 40, "540"), (244, 40, "3101256")] if "identifier" not in layout else [(200, 40, digits[:3]), (240, 40, digits[3:])]
+    items = [(36, 700, "Taxable income"), (280, 700, "AGI"), (160, 40, "SSN" if "labelled" in layout else "Form"), *groups]
+    path = _cid_pdf(tmp_path / "form.pdf", mapped=set("Taxable incomeAGIFormSSN"), items=items,
+                    alternate_items={3, 4} if "fonts" in layout else ())
+    out = str(_read(route, path, tmp_path))
+    assert "AGI" in out and "(cid:" not in out
+    assert "?" in out or route == "extract_tables"   # the footer stands outside the table
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("gap", [0, 8, 17])
+def test_unreadable_groups_as_close_as_an_identifier_prints_them_still_refuse(tmp_path, route, gap):
+    digits, x, items = _ssn(""), 280, [(36, 700, "Wages")]
+    for group in (digits[:3], digits[3:5], digits[5:]):
+        items.append((x, 700, group))
+        x += 5.4 * len(group) + gap
+    path = _cid_pdf(tmp_path / "groups.pdf", mapped=set("Wages"), items=items)
+    with pytest.raises(ValueError, match="unmapped font"):
+        _read(route, path, tmp_path)
