@@ -78,7 +78,8 @@ the ingest command.
   `5805-instructions` or `3514-booklet`. The tax table is
   `{year}-540-taxtable.pdf`. The forms are PDFs in the same folder: `{year}-540.pdf`
   prints the exemption credits (lines 7 to 10), and `{year}-540-p.pdf` the AMT rate
-  (tentative minimum tax line). When a page refuses the agent's web reader, `curl`
+  (tentative minimum tax line). `{year}-540-tax-rate-schedules.pdf` prints the brackets of every filing
+  status, and is out before the booklet. When a page refuses the agent's web reader, `curl`
   with a browser's user agent can get it.
 - **For every CA return:** fetch Form 540's tax-table ceiling and published
   rows into `state.tax_table`. Include the actual row for the return's taxable

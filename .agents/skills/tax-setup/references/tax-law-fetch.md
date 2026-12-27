@@ -325,9 +325,12 @@ plan reads, and go on:
   is taxed as if no limit existed, with no error. For a filer who is 65 or blind, `additional_standard_deduction`.
 - **Retirement limits** (IRS Notice for the year) and the HSA limits (IRS Rev. Proc. of the spring before).
 - **California:** FTB publishes the year's brackets, standard deduction and exemption credits in the autumn, first in
-  Tax News (`https://www.ftb.ca.gov/about-ftb/newsroom/tax-news/index.html` and its past issues). The Form 540
+  Tax News (`https://www.ftb.ca.gov/about-ftb/newsroom/tax-news/index.html` and its past issues), and the brackets in
+  `https://www.ftb.ca.gov/forms/{year}/{year}-540-tax-rate-schedules.pdf`. The Form 540
   booklet comes around the new year. The Form 540-ES page of the year can still show last year's amounts:
   check the year beside each one.
+- **California's alternative minimum tax:** the rate is on Schedule P. While the year's form is not out, leave
+  `state.amt.tmt_rate` empty: the report then says that this tax is not worked out. Say it too.
 - **California exemption credit:** without the year's booklet the projection needs **last year's** credits, as Form
   540-ES directs. Without them its California tax reads high. Where `tax_law_{year-1}.json` does not exist
   in the workspace or its archive, run `create {year-1}`, then `set state` with the value of
