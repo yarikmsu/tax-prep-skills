@@ -64,7 +64,7 @@ def test_the_federal_and_the_state_return_can_be_two_files(workspace, capsys):
     assert review_findings._main([part.format("papers") for part in both]) == 0
     text = (workspace / "reviews/2025-software-check-papers.md").read_text(encoding="utf-8")
     software = text.split("The software return ===")[1]
-    assert all(amount in software for amount in ("13,933.", "4,949.", f"File: {RETURN}", "File: state.pdf"))
+    assert all(amount in software for amount in ("13,933.", "4,949.", f"File 1: {RETURN}", "File 2: state.pdf"))
     mark = review_findings.papers_mark(workspace, 2025, RETURN, "state.pdf")
     block = {"papers": mark, "totals": TOTALS, "wrong_lines": []} | WORDS
     (workspace / "reviews/2025-software-check.md").write_text(f"```json\n{json.dumps(block)}\n```\n", encoding="utf-8")
@@ -203,6 +203,20 @@ def test_a_long_software_return_is_cut_and_named(workspace, capsys, monkeypatch)
     monkeypatch.setattr(review_findings, "_SOFTWARE_CHARACTERS", 200)
     code, said = _run(workspace, capsys, "papers")
     assert code == 0 and "its end is left out: the software return" in said
+
+
+def test_a_long_federal_return_does_not_push_the_state_return_out(workspace, capsys, monkeypatch):
+    folder = workspace / "Jane Doe"
+    folder.mkdir()
+    _two_files(workspace)
+    for name in (RETURN, "state.pdf"):
+        (workspace / name).rename(folder / name)
+    monkeypatch.setattr(review_findings, "_SOFTWARE_CHARACTERS", 160)
+    files = [f"Jane Doe/{name}" for name in (RETURN, "state.pdf")]
+    assert review_findings._main(["--workspace", str(workspace), "papers", "--software", *files]) == 0
+    said, papers = capsys.readouterr().out, (workspace / "reviews/2025-software-check-papers.md").read_text(encoding="utf-8")
+    assert f"its end is left out: the software return, {RETURN}" in said and "state.pdf" not in said
+    assert "78 Total payments 5,800." in papers and "Jane Doe" not in papers   # a folder's name can be the person's
 
 
 # What the person is told ----------------------------------------------------

@@ -462,14 +462,14 @@ def _read_by_person(records: list[dict]) -> str:
     return f"A person read this from it: {'; '.join(read)}." if read else ""
 
 
-def _room(lengths: list[int]) -> int:
+def _room(lengths: list[int], together: int = 0) -> int:
     """How much of each document fits: with many long ones, only the longest are cut, all at the same length."""
-    room, left = _ALL_CHARACTERS, len(lengths)
+    room, left, each = together or _ALL_CHARACTERS, len(lengths), together or _DOCUMENT_CHARACTERS
     for length in sorted(lengths):
         if length * left > room:
-            return min(_DOCUMENT_CHARACTERS, room // left)
+            return min(each, room // left)
         room, left = room - length, left - 1
-    return _DOCUMENT_CHARACTERS
+    return each
 
 
 def _document(source: parse_utils.SourceText, names: list[str], text: str, records: list[dict], say: str) -> str:
@@ -516,9 +516,8 @@ def _write_papers(workspace: Path, year: int, kind: str, ask: str, mark: str, li
     if software:
         if not given:
             raise ReviewFindingError("There is nothing to check the return against: put the W-2, the 1099 and the other papers in documents/")
-        text = _software_text(source, software)
-        if _CUT in text:
-            cut.append("the software return")
+        text, long = _software_text(source, software)
+        cut += long
         parts.append(f"=== BEGIN {mark} The software return ===\n{text}\n=== END {mark} The software return ===")
     path = _reviews_file(workspace, f"{year}-{kind}-papers.md")
     path.parent.mkdir(mode=0o700, exist_ok=True)
@@ -556,10 +555,18 @@ def _without_bank_numbers(text: str) -> str:
     return "\n".join(lines)
 
 
-def _software_text(source: parse_utils.SourceText, names: tuple[str, ...]) -> str:
-    """The masked text of the software's return, from one file or from a federal and a state one."""
-    text = "\n".join((f"File: {_one_line(name)}\n" if len(names) > 1 else "") + _software_pages(source, name) for name in names)
-    return text if len(text) <= _SOFTWARE_CHARACTERS else text[:_SOFTWARE_CHARACTERS] + _CUT
+def _software_text(source: parse_utils.SourceText, names: tuple[str, ...]) -> tuple[str, list[str]]:
+    """The masked text of the software's return, from one file or from a federal and a state one, and what was cut."""
+    pages, cut, several = [_software_pages(source, name) for name in names], [], len(names) > 1
+    room = _room([len(text) for text in pages], _SOFTWARE_CHARACTERS)
+    for number, name in enumerate(names):
+        title = _one_line(Path(name).name)  # without its folder, which can have the person's name
+        if len(pages[number]) > room:
+            pages[number] = pages[number][:room] + _CUT
+            cut.append("the software return" + (f", {title}" if several else ""))
+        if several:
+            pages[number] = f"File {number + 1}: {title}\n{pages[number]}"
+    return "\n".join(pages), cut
 
 
 def _software_pages(source: parse_utils.SourceText, name: str) -> str:
@@ -729,7 +736,7 @@ def _check_reply(text: str, mark: str, totals: dict[str, str]) -> dict:
 def _unchecked(workspace: Path, names: tuple[str, ...], reply: dict, totals: dict[str, str], state: str) -> list[str]:
     """Why "no wrong line" would say more than the check knows: a total nobody compared, an entry with no paper, a paper nobody read."""
     source, open_points = parse_utils.SourceText(workspace), [f"the {state} return: this check covers Form 1040 and California Form 540"] if state else []
-    text, printed = _software_text(source, names), set().union(*map(source.amounts, names))
+    (text, cut), printed = _software_text(source, names), set().union(*map(source.amounts, names))
     named = [(row["software"], row["right"]) for row in reply["wrong_lines"]]
     for key, title in totals.items():
         software, right = reply["totals"][key]["software"], reply["totals"][key]["right"]
@@ -750,8 +757,7 @@ def _unchecked(workspace: Path, names: tuple[str, ...], reply: dict, totals: dic
         file = Path(document).name
         if problem and (problem.startswith("too long") or not _person_read(file, answers)):
             open_points.append(f"{_one_line(file)}: {problem}")
-    if _CUT in text:
-        open_points.append("the end of the software return: too long to give whole")
+    open_points += [f"the end of {part}: too long to give whole" for part in cut]
     open_points += [f"{entry}: no paper and no answer supports it" for entry in _words(reply.get("no_paper"))]
     return open_points + [f"{paper}: the check could not read it" for paper in _words(reply.get("unread"))]
 
