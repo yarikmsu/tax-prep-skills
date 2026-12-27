@@ -683,7 +683,7 @@ def event_filing(tax_year: int, state: "str | None") -> CalendarEvent:
     _validate_tax_year(tax_year)
     statutory, observed = datetime.date(tax_year + 1, 4, 15), _fed_due(tax_year + 1, 4, 15)
     own, first = "", observed
-    if state in _STATE_FILING:
+    if state in _STATE_FILING and (state != "WA" or tax_year >= 2022):  # the first year of that tax
         day = _state_due(tax_year + 1, 4, 15, state)
         first = min(day, observed)  # a reminder on the federal day can come after the state's
         own = _STATE_FILING[state].format(day=f"{day:%B} {day.day}, {day.year}")
