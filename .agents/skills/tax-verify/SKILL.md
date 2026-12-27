@@ -89,8 +89,9 @@ a time, and skip what `answers.md` or the profile already answers:
 
 A document that is a photo or a scan has no text for the check. Ask the person to read its boxes
 to you, and write them in `answers.md`, one line for each document that starts with its file
-name: `- w2_scan.pdf, W-2: box 1 85,000.00, box 2 9,400.00`. Never open the picture: it can show
-a full Social Security number.
+name: `- w2_scan.pdf, W-2: box 1 85,000.00, box 2 9,400.00`. An empty box is `box 2 0`. When two
+documents have the same file name, write the folder too: `- spouse/w2_scan.pdf, ...`. Never open the
+picture: it can show a full Social Security number.
 
 Write the answers to `answers.md`, then run:
 
@@ -151,6 +152,8 @@ from another country, relocation pay or stock pay, or when the reply asks about 
 - **NOT CHECKED.** That part of the return was not checked. Say it first, and say what is
   missing. Never call such a return right. For an entry that no paper supports, ask for the
   paper, or write the person's own record of the amount into `answers.md`, and check again.
+  When it says to look at a line in the PDF, do that with the person: if that line shows the amount that
+  the check read, this total is checked.
 - **It asks.** A tax figure that `tax_law_{year}.json` lacks is yours to answer: look it up on the
   IRS or state site, name the year it is for, and say if it changes a line. When the state has
   not published it yet, that part is not checked. Put each other question to the person. An answer that can change a
