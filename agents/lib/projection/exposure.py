@@ -17,7 +17,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from agents.lib.projection.types import (
-    SCHEDULE_1A_UNFETCHED_NOTE, FederalProjection, ProjectedInputs, ProjectionError, ProjectionReport, StateProjection)
+    SCHEDULE_1A_UNFETCHED_NOTE, FederalProjection, ProjectedInputs, ProjectionError, ProjectionReport, StateProjection, is_status)
 from agents.lib.secure_fs import atomic_write, redact, secure_path
 from agents.lib.tax_computations import line_22_tax
 from agents.lib.tax_computations.federal.amt import compute_form_6251, compute_form_8801_credit
@@ -123,7 +123,7 @@ def _regular_foreign_tax_credit(raw, federal: FederalProjection,
         raise ProjectionError("A reviewed regular foreign tax credit requires a covered tax year")
     _year(raw.get("tax_year"), year, f"{name}.tax_year")
     _year(profile.get("tax_year"), year, "taxpayer profile tax_year")
-    if raw.get("filing_status") != fs or raw.get("full_year_inputs_confirmed") is not True:
+    if not is_status(raw.get("filing_status"), fs) or raw.get("full_year_inputs_confirmed") is not True:
         raise ProjectionError("Confirm the regular FTC worksheet's filing status and full-year inputs")
     for key, expected in review_frame(federal).items():
         value = _number(raw.get(key), f"{name}.{key}", signed=key == "federal_agi_at_review")
@@ -163,8 +163,8 @@ def apply_projected_amt(federal: FederalProjection, proj: ProjectedInputs,
         raise ProjectionError("AMT requires covered-year fetched federal.amt law")
     _year(raw.get("tax_year"), year, "amt_projection.tax_year")
     _year(profile.get("tax_year"), year, "taxpayer profile tax_year")
-    if raw.get("filing_status") != fs:
-        raise ProjectionError(f"amt_projection.filing_status must be \"{fs}\", the household's own filing status in this spelling")
+    if not is_status(raw.get("filing_status"), fs):
+        raise ProjectionError(f"amt_projection.filing_status must be \"{fs}\", the filing status of the profile")
     if raw.get("full_year_inputs_confirmed") is not True:
         raise ProjectionError("Review the AMT worksheet for the full year, then set amt_projection.full_year_inputs_confirmed to true")
     unsupported = raw.get("unsupported_items")
@@ -333,7 +333,7 @@ def project_irmaa(raw, federal: FederalProjection, fs: str, year: int,
     if not isinstance(raw, dict) or set(raw) - keys:
         raise ProjectionError("irmaa_projection must be the documented MAGI and beneficiary worksheet object")
     _year(raw.get("tax_year"), year, "irmaa_projection.tax_year")
-    if raw.get("filing_status") != fs or raw.get("full_year_inputs_confirmed") is not True:
+    if not is_status(raw.get("filing_status"), fs) or raw.get("full_year_inputs_confirmed") is not True:
         raise ProjectionError("Confirm the IRMAA filing status and full-year MAGI inputs")
     reviewed_agi = _number(raw.get("federal_agi_at_review"), "IRMAA federal_agi_at_review", signed=True)
     agi = round(federal.gross_income - federal.adjustments, 2)

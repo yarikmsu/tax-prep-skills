@@ -503,6 +503,23 @@ def test_amt_status_mapping_and_mfs_breakpoint(fs,tmt):
     assert f.amt_details["tmt"]==tmt and f.total_tax==tmt
 
 
+@pytest.mark.parametrize("written", ["Single", "single", "SINGLE"])
+def test_a_worksheet_takes_the_status_as_the_profile_writes_it(written):
+    """The profile says "Single", and a worksheet that copied it was refused."""
+    proj, profile, law = amt_case(filing_status=written)
+    profile["filing_status"] = "Single"
+    assert price(proj, profile, law).amt_details["tmt"] == 87600
+    assert project_irmaa(irmaa_inputs(filing_status=written, beneficiaries=1), price(proj, profile, law), "SINGLE", 2026, premium_law())
+
+
+@pytest.mark.parametrize("written", ["MFJ", "", None, 1])
+def test_a_worksheet_of_another_status_is_still_refused(written):
+    proj, profile, law = amt_case(filing_status=written)
+    profile["filing_status"] = "Single"
+    with pytest.raises(P.ProjectionError, match="filing_status must be"):
+        price(proj, profile, law)
+
+
 @pytest.mark.parametrize("year,tmt",[(2025,85500),(2026,89000)])
 def test_amt_covered_year_phaseout_changes(year,tmt):
     proj,profile,law=amt_case(tax_year=year)
@@ -576,7 +593,7 @@ def test_the_report_says_how_much_of_the_minimum_tax_comes_back():
 
 
 @pytest.mark.parametrize("change, said", [
-    ({"filing_status": "mfj"}, 'must be "MFJ"'),
+    ({"filing_status": "HoH"}, 'must be "MFJ"'),
     ({"full_year_inputs_confirmed": False}, "full_year_inputs_confirmed to true"),
     ({"federal_agi_at_review": 1}, "--review-frame"),
 ])
