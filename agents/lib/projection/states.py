@@ -8,7 +8,7 @@ adjustments. Form engines own the math; this module owns forecast boundaries.
 import copy
 import math
 
-from agents.lib.projection.types import ProjectionError, StatePaymentSchedule, StateProjection
+from agents.lib.projection.types import ProjectionError, StatePaymentSchedule, StateProjection, is_status
 from agents.lib.tax_computations.state import planning
 from agents.lib.tax_computations.state.ny import (
     _NY_ADDITION_LINES,
@@ -196,7 +196,7 @@ def project_resident_state(plan, proj, federal, inputs, profile, law, status, ye
         raise ProjectionError("State forecast form year has not been reviewed; fetched rates alone are insufficient")
     if cfg.get("code") != code or cfg.get("type") != "graduated_income":
         raise ProjectionError("Declared state forecast jurisdiction and fetched law must agree")
-    if plan.get("filing_status") != status or status not in {"SINGLE", "MFJ", "MFS", "HOH", "QSS"}:
+    if not is_status(plan.get("filing_status"), status) or status not in {"SINGLE", "MFJ", "MFS", "HOH", "QSS"}:
         raise ProjectionError("State forecast filing_status must match the canonical profile status")
     status_key = status.lower()
     if (plan.get("residency") != "full_year" or plan.get("scope_confirmed") is not True

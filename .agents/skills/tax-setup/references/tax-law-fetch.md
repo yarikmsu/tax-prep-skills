@@ -37,7 +37,7 @@ so. In the first weeks of the year the last section names where California's fig
 **Read its notes: they name what is not on the list.** It has no figures for the income tax of a state other than
 California, for rented property, for Form 8962, 8621 or 8938. Nor does it have figures that concern only some people:
 - `federal.underpayment_rates` and California's `underpayment_rates`, when too little was paid during the year;
-- Medicare surcharges (`irmaa`), workplace plan limits and the credit for savers;
+- Medicare surcharges (`irmaa`), the total limit of a workplace plan and the credit for savers;
 - the rate of a currency that the profile does not name;
 
 Skip those that do not concern this person, also where `freshness` calls them empty.
@@ -131,6 +131,8 @@ published yet, and the plan reads others.
   the covered-year Tax Computation Worksheet and pin it as
   `worksheet_min_income`. Never fill it by copying the ceiling. Stop and
   re-read both sources if they disagree, even when no table rows are needed.
+  Read the PDF with `sh agents/lib/run.sh agents/lib/parse_utils.py extract 'FILE'`:
+  `pdftotext` mixes up the first rows and columns.
   To correct one already written, `set` the whole `federal.tax_table` block:
   a single key would disagree with the other.
   Record `row_segments` exactly as printed: each run of

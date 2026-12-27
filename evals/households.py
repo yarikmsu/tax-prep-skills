@@ -165,10 +165,10 @@ def write_1099(path: Path, form: str, payer: str, recipient: str, label: str, am
         ("4 Federal income tax withheld", "0.00"), ("State income tax withheld", "0.00")])
 
 
-def write_1099int(path: Path, recipient: str, amount: float) -> None:
+def write_1099int(path: Path, recipient: str, amount: float, treasury: float = 0) -> None:
     _document(path, f"Form 1099-INT — {filing.YEAR}", [
         ("PAYER'S name", "Bay Savings Bank"), ("RECIPIENT'S name", recipient), ("1 Interest income", f"{amount:,.2f}"),
-        ("3 Interest on U.S. Savings Bonds and Treasury obligations", "0.00"), ("4 Federal income tax withheld", "0.00"),
+        ("3 Interest on U.S. Savings Bonds and Treasury obligations", f"{treasury:,.2f}"), ("4 Federal income tax withheld", "0.00"),
         ("8 Tax-exempt interest", "0.00")])
 
 
@@ -334,13 +334,16 @@ def _bank_interest(workspace: Path) -> None:
             "One bank account with ordinary interest. No dividends, no fund and no US or municipal bonds.")
 
 
-def job_changer(workspace: Path) -> None:
-    """Two employers in one year, an old 401(k) moved to a new plan, and an HSA."""
-    facts = profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer")}, has_hsa=True, has_1099r=True)
+def job_changer(workspace: Path, *, deferrals: tuple[float, float] = (0, 0)) -> None:
+    """Two employers in one year, an old 401(k) moved to a new plan, and an HSA. `deferrals` is the pay that went into each plan."""
+    both = {"has_employer_retirement_plan": True} if any(deferrals) else {}
+    facts = profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer")}, has_hsa=True, has_1099r=True, **both)
     facts["hsa_detail"].update(coverage_type="self_only", eligible_months=12, last_month_rule=False)
-    documents = _workspace(workspace, facts, NEW_JOB)
-    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 110000, 20000, 7000, hsa=1500)
-    write_w2(documents / "W2_Bayline.pdf", "Bayline Systems Inc", "45-6789012", "Alex Sample", 95000, 17000, 6000)
+    documents = _workspace(workspace, facts, NEW_JOB + (TWO_PLANS if both else ""))
+    if both:  # the state tax and the disability insurance of two jobs are more than the standard deduction
+        _answer(workspace, "- **Deduction:** the standard deduction.", "- **Deduction:** whichever is larger, federal and California each.")
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 110000, 20000, 7000, hsa=1500, deferral=deferrals[0])
+    write_w2(documents / "W2_Bayline.pdf", "Bayline Systems Inc", "45-6789012", "Alex Sample", 95000, 17000, 6000, deferral=deferrals[1])
     write_1099r(documents / "1099R_AcmePlan.pdf", "Acme Widgets 401(k) Plan", "Alex Sample", 60000, "0.00", "G", "")
     _document(documents / "5498SA_HealthTrust.pdf", f"Form 5498-SA — {filing.YEAR}", [
         ("TRUSTEE'S name", "Health Trust Bank"), ("PARTICIPANT'S name", "Alex Sample"),
@@ -353,6 +356,36 @@ NEW_JOB = """- **Jobs:** Alex worked for Acme until June and for Bayline from Ju
   $1,500 from Acme (W-2 box 12, code W) and $2,000 that Alex paid from a bank account. The account is new this year. It
   earned nothing, and nothing was taken out.
 - **401(k):** the $60,000 went straight from Acme's plan to Bayline's plan. It was all pre-tax money. Alex has no IRA.
+"""
+TWO_PLANS = "- **Pay into the plans:** Alex paid into the 401(k) of both employers, all pre-tax. Neither plan has paid anything back.\n"
+
+
+def saver(workspace: Path) -> None:
+    """One job, Treasury interest, a loss of last year, estimated payments, and a Roth IRA above its income limit."""
+    facts = profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer")}, has_capital_gains=True, has_ira_contributions=True,
+                    has_employer_retirement_plan=True, has_estimated_payments=True, ca_has_us_obligation_income=True, ca_has_nonw2_payments=True)
+    facts["prior_year"].update(capital_loss_carryforward_long_term=8000)
+    documents = _workspace(workspace, facts, SAVINGS)
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 190000, 34000, 12000)
+    write_1099int(documents / "1099INT_BaySavings.pdf", "Alex Sample", 500, treasury=3000)
+    write_1099b(documents / "1099B_Northgate.pdf", "Alex Sample")
+    _document(documents / "5498_NorthgateIRA.pdf", f"Form 5498 — {filing.YEAR}", [
+        ("TRUSTEE'S name", "Northgate Securities"), ("PARTICIPANT'S name", "Alex Sample"),
+        ("1 IRA contributions (traditional)", "0.00"), ("3 Roth IRA conversion amount", "0.00"),
+        ("5 Fair market value on December 31", "7,300.00"), ("7 Roth IRA", "X"), ("10 Roth IRA contributions", "7,000.00")])
+    _answer(workspace, "None: no interest, no dividends, no fund and no US or municipal bonds.",
+            "One bank account, with ordinary interest and interest of US Treasury bills. No dividends, no fund and no municipal bonds.")
+    _answer(workspace, "None: no California estimate, extension payment, K-1 payment or credit from last year.",
+            "Two California estimates for 2025: $500 on 2025-06-16 and $500 on 2025-12-29. No extension payment, K-1 payment or credit from last year.")
+    _answer(workspace, "- **[state_local_taxes_paid_outside_withholding]** None.",
+            "- **[state_local_taxes_paid_outside_withholding]** The two California estimates, $1,000, both paid in 2025.")
+    _answer(workspace, "- **Federal estimated payments:** none.", "- **Federal estimated payments:** $1,000 on 2025-06-16 and $1,000 on 2025-09-15, both for 2025.")
+
+
+SAVINGS = """- **Last year's loss:** the 2024 return, federal and California, left a long-term capital loss of $8,000 to carry to 2025.
+- **Roth IRA:** Alex put $7,000 into a Roth IRA for 2025, in March 2025. The money is still there, and Alex will leave it there: no part
+  of it is taken out or moved to another IRA. Alex has no other IRA and never had one.
+- **401(k):** Alex has a plan at Acme and paid nothing into it in 2025.
 """
 
 

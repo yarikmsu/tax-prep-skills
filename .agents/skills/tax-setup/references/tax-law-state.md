@@ -115,8 +115,8 @@ the ingest command.
   day. Empty rates are permissible only when
   computation independently proves no priced days. Sources: the covered-year
   FTB5805/540-ES instructions and FTB interest/estimate-penalty rate schedule.
-- **For every CA return:** fetch the Schedule CA/Publication 1001 fund asset
-  qualification threshold into `state.schedule_ca.fund_asset_minimum` (a
+- **For every CA return:** fetch the share of a fund's assets that must be in
+  exempt bonds, from the Schedule CA (540) instructions (`{year}-540-ca-instructions.html`), into `state.schedule_ca.fund_asset_minimum` (a
   fraction). Verify the covered year and pin it under `state.CA`. The engine
   compares each quarter's qualifying assets against it; do not substitute an
   income allocation percentage or carry a prior year's rule forward.

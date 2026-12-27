@@ -21,6 +21,11 @@ class ProjectionError(Exception):
     """Raised when /tax-project cannot safely proceed."""
 
 
+def is_status(written: object, status: str) -> bool:
+    """Whether a worksheet is for this filing status, in the spelling of the profile ("Single") or of this module ("SINGLE")."""
+    return isinstance(written, str) and written.upper() == status
+
+
 # CA 540-ES installments are NOT four equal quarters: 30% / 40% / 0% / 30%
 # per R&TC §19136.1 (FTB Form 540-ES instructions) — there is NO September
 # (Q3) installment. Q4 is due Jan 15 of the following year, like federal.
