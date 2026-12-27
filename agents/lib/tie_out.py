@@ -1038,12 +1038,13 @@ def _schedule_a_again(section: dict, inputs: dict, result: dict, profile: dict, 
         said = f"schedule_a.inputs: {redact(str(exc))}. {again}"
         return ([said], []) if used else ([], [f"Nothing shows whether itemizing is better now. {said}"])
     if not used:
-        # Line 12 has the amounts for age and blindness, which the inputs can lack. A spouse who does not itemize bars it here.
+        # Line 12 has the amounts for age and blindness, which the inputs can lack. A spouse who does not itemize can bar it.
         standard = max(_figure(form.get("line_12_standard_deduction")), _figure(inputs.get("standard_deduction")))
         better = out["itemized_total"] - standard - _figure(form.get("line_13c_charitable_non_itemizer"))
         barred = _normalize_filing_status(status) == "MFS" and inputs.get("mfs_spouse_itemizes") is not True
+        only = " On a separate return this is possible only if the spouse itemizes too, or files as head of household." if barred else ""
         return [], [f"schedule_a: at the final income itemizing is {better:,.2f} better than the standard deduction, and "
-                    f"the return does not itemize. {again}"] if better > tolerance and not barred else []
+                    f"the return does not itemize.{only} {again}"] if better > tolerance else []
     stops, notes = [], []
     for name in ("medical_deductible", "salt_before_cap", "salt_deductible", "mortgage_deductible", "investment_interest", "charitable_deductible"):
         recorded, limit = _figure(section.get(name)), out[name]
@@ -1061,7 +1062,7 @@ def _schedule_a_again(section: dict, inputs: dict, result: dict, profile: dict, 
         notes.append(line.format("less"))
     standard = _full_standard_deduction(inputs, status, profile, tax_law)
     if not stops and standard - total > tolerance:
-        notes.append(f"schedule_a: the standard deduction ({standard:,.2f}, with what age 65 and blindness add) is larger than the itemized "
+        notes.append(f"schedule_a: the standard deduction ({standard:,.2f}, with what age 65, blindness and gifts add) is larger than the itemized "
                      f"{total:,.2f}, and the return itemizes. {again}")
     return stops, notes
 
@@ -1073,12 +1074,13 @@ def _full_standard_deduction(inputs: dict, status: "str | None", profile: dict, 
     key, federal = _full_status_key(status, "return"), tax_law.get("federal") or {}
     if key == "mfs" or any((profile.get("ca_exemptions") or {}).get(f"{who}_can_be_claimed") is True for who in ("primary", "spouse")):
         return 0.0
+    gifts = _figure(inputs.get("non_itemizer_charitable"))  # deducted beside the standard deduction, and never beside Schedule A
     basic = _figure(((federal.get("filing_statuses") or {}).get(key) or {}).get("standard_deduction"))
     try:
         added = additional_standard_deduction(str(status), age_and_blind_boxes(profile, str(status)), federal.get("additional_standard_deduction"))
     except ValueError:
         added = 0.0  # the check of a standard deduction asks for the figure
-    return basic + added if basic else _figure(inputs.get("standard_deduction"))
+    return gifts + (basic + added if basic else _figure(inputs.get("standard_deduction")))
 
 
 def _above_the_top_bracket(result: dict, agi: float, status: "str | None", tax_law: dict) -> tuple[float, float, float]:
@@ -1091,8 +1093,13 @@ def _above_the_top_bracket(result: dict, agi: float, status: "str | None", tax_l
     if not brackets:
         return 0.0, 0.0, 0.0  # the builder refuses a return without brackets
     income = agi - _figure(form.get("line_13b_schedule_1a_deductions")) - max(brackets, key=lambda row: row["rate"])["min"]
-    final, trades = _figure(form.get("line_13a_qbi_deduction")), (result.get("form_8995_qbi") or {}).get("trades") or {}
-    largest = _figure(federal.get("qbi_deduction_rate")) * sum(max(0, _figure(trade.get("net"))) for trade in trades.values())
+    final, rate, paper = _figure(form.get("line_13a_qbi_deduction")), _figure(federal.get("qbi_deduction_rate")), result.get("form_8995_qbi") or {}
+    trades = paper.get("trades")
+    if isinstance(trades, dict):
+        largest = rate * sum(max(0, _figure(trade.get("net"))) for trade in trades.values())
+        largest += max(_figure(paper.get(line)) for line in ("line_9_reit_component", "line_31_reit_component"))
+    else:  # a form worked by hand names no trades: no deduction is above the rate times the income
+        largest = rate * max(0, agi) if any(_figure(value) for value in paper.values()) else 0
     return tuple(max(0.0, income - deduction) for deduction in (final, max(final, largest), 0))  # type: ignore[return-value]
 
 
