@@ -178,16 +178,17 @@ def test_a_misread_paper_stops_and_two_installments_do_not(tmp_path):
 TOP = {"federal": {"filing_statuses": {"single": {"brackets": [{"rate": .35, "min": 300000}, {"rate": .37, "min": 600000}]}}}}
 
 
-def _at_the_end(agi=165000, worked_at=None, year=2025, status="Single", law=TOP, form=None, change=None, above=None, **expenses):
+def _at_the_end(agi=165000, worked_at=None, year=2025, status="Single", law=TOP, form=None, change=None, above=None, profile=None, **expenses):
     """What the last check says of a Schedule A worked at `worked_at` on a return whose income is `agi`."""
     worked_at = agi if worked_at is None else worked_at
     cut = {"top_bracket_income": max(0, worked_at - 600000) if above is None else above, "non_itemizer_charitable": 0} if year == 2026 else {}
     section = compute_schedule_a(worked_at, "Single", year, 15750 if year == 2025 else 16100, 40000 if year == 2025 else 40400,
                                  modified_agi=worked_at, **cut, **expenses) | (change or {})
-    result = {"meta": {"tax_year": year, "filing_status": status}, "form_1040": {"line_11_agi": agi} | (form or {}), "schedule_a": section}
+    meta = {"tax_year": year, "filing_status": status} if profile is None else {"tax_year": None, "filing_status": None}
+    result = {"meta": meta, "form_1040": {"line_11_agi": agi} | (form or {}), "schedule_a": section}
     papers = {name: expenses[name] for name in PAPERS if name in expenses}
     ledger = T.load_ledger({"records": [_record(*paper) for paper in papers.items()]})
-    report = T.evaluate(ledger, result, [record.file for record in ledger], tax_law=law)
+    report = T.evaluate(ledger, result, [record.file for record in ledger], tax_law=law, profile=profile)
     return _about(report.missing_result_targets, "schedule_a"), _about(report.advisories, "schedule_a")
 
 
@@ -234,12 +235,25 @@ def test_the_cut_of_the_highest_bracket_is_worked_at_the_final_income():
     """Section 68: 2/37 of the smaller of the itemized deductions and the income above the start of the 37% bracket."""
     gifts = {"charitable_cash": 100000}
     assert _at_the_end(1000000, year=2026, **gifts) == ([], [])
-    stops, _ = _at_the_end(1000000, year=2026, change={"obbba_70111_reduction": 0}, **gifts)
-    assert any("obbba_70111_reduction (0.00) is less" in stop for stop in stops)
+    # 0.5% of 1,000,000 is no deduction, and 2/37 of the other 95,000 is 5,135.14.
+    [stop], _ = _at_the_end(1000000, year=2026, change={"obbba_70111_reduction": 0, "itemized_total": 95000}, **gifts)
+    assert "itemized_total (95,000.00)" in stop and "89,864.86, after a cut of 5,135.14" in stop
+    # A smaller deduction than the law allows has a smaller cut too. It is only named.
+    stops, [note] = _at_the_end(900000, 1000000, year=2026, **gifts)
+    assert not stops and "charitable_deductible (95,000.00) is less" in note
     # 650,000 less 30,000 of business and Schedule 1-A deductions is 20,000 above the start. A larger one only makes the cut smaller.
     for business, stopped in ((20000, 0), (25000, 0), (10000, 1)):
         form = {"line_13a_qbi_deduction": business, "line_13b_schedule_1a_deductions": 10000}
         assert len(_at_the_end(650000, year=2026, form=form, above=20000, **gifts)[0]) == stopped
+
+
+def test_the_year_and_status_can_stand_in_the_profile():
+    assert _at_the_end(profile={"tax_year": 2025, "filing_status": "Single"}, medical_expenses=32000) == ([], [])
+
+
+def test_an_unused_schedule_a_that_cannot_be_worked_again_is_named():
+    stops, [note] = _at_the_end(75000, 300000, medical_expenses=32000, investment_interest=100)
+    assert not stops and "Nothing shows whether itemizing is better" in note
 
 
 def test_itemizing_that_became_better_is_named():

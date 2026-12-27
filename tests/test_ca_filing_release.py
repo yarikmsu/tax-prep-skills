@@ -7,6 +7,7 @@ from hashlib import sha256
 import pytest
 
 from agents.lib import parse_records, parse_utils, receipt
+from agents.lib.tax_computations import compute_schedule_a
 from agents.lib.workspace import ABANDONED_NAME
 from evals import ca_filing_2025 as release
 from evals.fixture import _document
@@ -753,12 +754,10 @@ def test_unsupported_itemized_cash_gift_is_draft_only_until_acknowledged(workspa
     acknowledgment = "cash-acknowledgment.json"
     result_path = workspace / "result.json"
     result = release.read_json(result_path)
-    result["schedule_a"] = {"use_itemized": True, "itemized_total": 20000,
-                            "mortgage_deductible": 19750, "charitable_deductible": 250,
-                            "inputs": {"mortgage_interest": 19750, "mortgage_points": 0, "real_estate_taxes": 0,
-                                       "charitable_cash": 250, "charitable_noncash": 0},
-                            "charitable_substantiation": [{"kind": "cash", "amount": 250,
-                                                           "acknowledgment_ref": acknowledgment}]}
+    result["schedule_a"] = compute_schedule_a(
+        142500, "Single", release.YEAR, 15750, 40000, modified_agi=142500, mortgage_interest=19750, charitable_cash=250,
+    ) | {"charitable_substantiation": [{"kind": "cash", "amount": 250, "acknowledgment_ref": acknowledgment}]}
+    assert result["schedule_a"]["itemized_total"] == 20000
     result["form_1040"]["line_12_standard_deduction"] = 20000
     release.write_json(result_path, result)
     release.run(workspace, "return_builder")
