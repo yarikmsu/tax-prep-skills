@@ -363,7 +363,7 @@ TWO_PLANS = "- **Pay into the plans:** Alex paid into the 401(k) of both employe
 def saver(workspace: Path) -> None:
     """One job, Treasury interest, a loss of last year, estimated payments, and a Roth IRA above its income limit."""
     facts = profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer")}, has_capital_gains=True, has_ira_contributions=True,
-                    has_employer_retirement_plan=True)
+                    has_employer_retirement_plan=True, has_estimated_payments=True, ca_has_us_obligation_income=True, ca_has_nonw2_payments=True)
     facts["prior_year"].update(capital_loss_carryforward_long_term=8000)
     documents = _workspace(workspace, facts, SAVINGS)
     write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 190000, 34000, 12000)
