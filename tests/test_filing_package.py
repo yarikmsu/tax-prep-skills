@@ -753,7 +753,8 @@ def test_pdf_derived_schedule_rows_and_year_caveats(tmp_path):
     FP.render_pdf(result, path, checked=receipt.VerifyReport(True, []), result_sha256="a" * 64)
     pages, _ = _package_pdf_pages(path)
     forms = {page.splitlines()[0]: page for page in pages}
-    assert "Line 13 — qbi deduction" in pages[1] and "Line 13a" not in pages[1]
+    main_form = next(page for page in pages if "Line 9 — total income" in page)
+    assert "Line 13 — qbi deduction" in main_form and "Line 13a" not in main_form
     assert "Line 3 — schedule c profit or loss" in forms[FP._SCHEDULE_1]
     assert "Line 2 — alternative minimum tax $400.00" in forms["Schedule 2 (Additional Taxes)"]
     assert "Line 3 — education credits $100.00" in forms["Schedule 3 (Additional Credits and Payments)"]
@@ -786,7 +787,7 @@ def test_pdf_shows_new_deduction_labels_and_charitable_detail(tmp_path):
 
 
 @pytest.mark.parametrize("year,numbers", [
-    (2025, ["7", "11", "12", "13a", "13b", "24", "27", "33"]),
+    (2025, ["7a", "11a", "12e", "13a", "13b", "24", "27a", "33"]),
     (2026, ["7a", "11a", "12e", "12f", "13a", "13b", "24a", "27a", "33"]),
 ])
 def test_both_pdfs_print_the_lines_of_that_years_form(year, numbers):
@@ -799,6 +800,23 @@ def test_both_pdfs_print_the_lines_of_that_years_form(year, numbers):
     assert printed == numbers and not detail
     assert [row for row in summary if row[1] != "$0.00"] == package
     assert dict(package)[f"Line {'13b' if year == 2026 else '13a'} — qbi deduction"] == "$4.00"
+    # An itemized amount must not be called the standard deduction.
+    assert dict(package)["Line 12e — standard or itemized deduction"] == "$3.00"
+    assert pdf_render.printed_lines(form, "form_1040", 2024) == form
+
+
+@pytest.mark.parametrize("credits, education, other", [(600, 0, 600), (600, 100, 500), (150, 100, 50), (100, 100, 0), (667, 666.66, 0), (0, 0, 0)])
+def test_a_credit_with_a_form_of_its_own_is_named(credits, education, other):
+    """Schedule 3 lines 2 and 4 to 7 say "Attach Form": the package listed Schedule 3 and never named Form 2441."""
+    result = {"form_1040": {"line_20_schedule3_line8": credits}, "form_8863": {"nonrefundable_credit_schedule3_line3": education}}
+    lines = FP._paper_checklists(result)[0]
+    named = [line for line in lines if "Form 2441 for child" in line]
+    assert len(named) == bool(other) and all(f"${other:,.2f}" in line for line in named)
+    # Benefits that paid for all the care leave no credit, and still need the form.
+    assert any("Form 2441 when box 10" in line for line in lines)
+    # The sum of several lines must not stand as the amount of one line.
+    rows, detail = FP._form_rows({"credits_of_lines_2_and_4_to_7": other}, "form_1040", 2025)
+    assert not rows and [value for _, value in detail] == [f"${other:,.2f}"]
 
 
 def test_the_2026_form_8959_puts_the_railroad_part_first():
