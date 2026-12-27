@@ -3557,7 +3557,7 @@ def _set_many_main(argv: list) -> int:
     return 0 if written == len(rows) else 1
 
 
-def _needed_figures(workspace: str, year: int) -> tuple[list[dict], list[str]]:
+def _needed_figures(workspace: str, year: int, *, plan: bool = False) -> tuple[list[dict], list[str]]:
     """What the return of the person in the workspace can need and the cache does not have. ValueError when that cannot be told."""
     from agents.lib.capabilities import CapabilityError
     from agents.lib.projection.types import ProjectionError
@@ -3567,7 +3567,7 @@ def _needed_figures(workspace: str, year: int) -> tuple[list[dict], list[str]]:
         if law is None:
             raise ValueError(f"no tax law file for {year}: run `create {year}` first")
         profile = json.loads((Path(workspace) / "taxpayer_profile.json").read_text(encoding="utf-8"))
-        return figures_to_fetch(profile, law)
+        return figures_to_fetch(profile, law, plan=plan)
     except (TypeError, AttributeError, KeyError, OSError, CapabilityError, ProjectionError) as e:
         raise ValueError(str(e)) from None
 
@@ -3593,10 +3593,10 @@ def _for_this_person(result: dict, workspace: str, year: int) -> dict:
     return {"status": result["status"], "this_return": " ".join([said, *notes])} | result
 
 
-def _needed_main(workspace: str, year: int) -> int:
+def _needed_main(workspace: str, year: int, *, plan: bool) -> int:
     """Print the figures that this person's return can need and the cache does not have, as the list that `set-many` reads."""
     try:
-        rows, notes = _needed_figures(workspace, year)
+        rows, notes = _needed_figures(workspace, year, plan=plan)
     except ValueError as e:
         print(f"Error: cannot list the figures from taxpayer_profile.json and the tax law file: {redact(e)}", file=sys.stderr)
         return 2
@@ -3608,6 +3608,7 @@ def _needed_main(workspace: str, year: int) -> int:
 
 _USAGE = (
     "Usage: python tax_law_fetcher.py <create|needed|load|freshness|state|fbar> <year> [state|workspace] [workspace]\n"
+    "       python tax_law_fetcher.py needed <year> [workspace] [--plan]   (--plan: for a plan of a year that is still open)\n"
     "       python tax_law_fetcher.py set <dotted.path> <value> --source <url> --year <y> [--workspace .] [--applies-to <period>]\n"
     "       python tax_law_fetcher.py set-many <figures.json> --year <y> [--workspace .]")
 
@@ -3653,7 +3654,9 @@ if __name__ == "__main__":
         path = save_tax_law(year, data, workspace)
         print(f"Created empty tax law template: {redact(path)}")
     elif cmd == "needed":
-        sys.exit(_needed_main(_cli_workspace(3), year))
+        plan = "--plan" in sys.argv
+        sys.argv = [word for word in sys.argv if word != "--plan"]
+        sys.exit(_needed_main(_cli_workspace(3), year, plan=plan))
     elif cmd == "load":
         workspace = _cli_workspace(3)
         data = load_tax_law(year, workspace)

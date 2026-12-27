@@ -394,6 +394,8 @@ _NOT_LISTED = {
 }
 # The builder of Form 540 checks these for every filing status, and the safe harbor also where no penalty is due.
 _CA_BUILDER_BLOCKS = ("amt", "exemption_phaseout", "underpayment_screen", "estimated_tax_safe_harbor", "bracket_schedule_by_status")
+# In the Form 540 booklet, which comes out after the year ends. A plan goes on without them.
+_CA_AFTER_THE_YEAR = ("amt", "exemption_phaseout", "itemized_phaseout", "underpayment_screen", "caleitc", "schedule_ca")
 _WHOLE_BLOCKS = ("federal.tax_table", "federal.ira_limits", "state.tax_table", *(f"state.{name}" for name in _CA_BUILDER_BLOCKS))
 
 
@@ -466,11 +468,21 @@ def figures_fixed_by_law(year: int, filing_status: str) -> list[str]:
     return lines
 
 
-def figures_to_fetch(profile: dict, law: dict) -> tuple[list[dict], list[str]]:
+def _fields_of_a_plan(fields: set[str], year: int) -> tuple[set[str], set[str]]:
+    """The figures of a return, turned into those of a plan, and California's that are not out yet."""
+    late = {path for path in fields if path.startswith(tuple(f"state.{name}" for name in _CA_AFTER_THE_YEAR))}
+    savings = _leaves(cache.create_empty_tax_law(year)["federal"]["retirement_401k"], "federal.retirement_401k")
+    if year <= cache.SAVERS_CREDIT_LAST_YEAR:
+        savings.add("federal.savers_credit")
+    return {path for path in fields - late if not path.startswith(("federal.tax_table", "state.tax_table"))} | savings, late
+
+
+def figures_to_fetch(profile: dict, law: dict, *, plan: bool = False) -> tuple[list[dict], list[str]]:
     """The empty figures that a return of this person can need, as rows for `set-many`, and notes on what is not listed.
 
     The last check (`filing_issues`) reads the finished return. This reads the interview, before anything is fetched, and takes
-    pay, interest, dividends, a gain and itemized deductions as present."""
+    pay, interest, dividends, a gain and itemized deductions as present. `plan` is for a year that is still open: it adds what the
+    pages of a plan read, and leaves out what is published after the year ends."""
     from agents.lib.tax_computations.charitable import PROPERTY_LIMITS, SUBSTANTIATION_LIMITS
 
     year = law["tax_year"]
@@ -488,7 +500,7 @@ def figures_to_fetch(profile: dict, law: dict) -> tuple[list[dict], list[str]]:
     fields.add(f"federal.qbi_threshold.{qbi_status_key(status)}")  # any fund can pay the dividends of Form 8995
     if "qbi_active_trade" in flags and year >= 2026:
         fields |= {"federal.qbi_minimum.amount", "federal.qbi_minimum.income_threshold"}
-    if "has_ira_contributions" in flags:  # the last check asks for the first limit, the return also for those of the income
+    if plan or "has_ira_contributions" in flags:  # the last check asks for the first limit, the return also for those of the income
         fields |= _leaves(cache.create_empty_tax_law(year)["federal"]["ira_limits"], "federal.ira_limits")
     answers = profile.get("flags") or {}
     if any(answers.get(f"has_employer_retirement_plan{who}") is not False for who in (("", "_spouse") if status == "mfj" else ("",))):
@@ -500,6 +512,11 @@ def figures_to_fetch(profile: dict, law: dict) -> tuple[list[dict], list[str]]:
         fields |= {f"federal.charitable_substantiation.{key}" for key in (*SUBSTANTIATION_LIMITS, *PROPERTY_LIMITS.values())}
         if year >= 2026:  # the deduction for a person who does not itemize
             fields.add("federal.charitable_non_itemizer.joint_amount" if status == "mfj" else "federal.charitable_non_itemizer.amount")
+    if plan:
+        fields, late = _fields_of_a_plan(fields, year)
+        if _missing_rows(late, law):
+            notes.append(f"A plan goes on without {', '.join(f'`state.{name}`' for name in _CA_AFTER_THE_YEAR)}, so do not search for them: California "
+                         "puts them in the Form 540 booklet, after the year ends. Where one matters, the plan reads last year's or says what it left out.")
     paths = _missing_rows(fields, law)
     if any(path.startswith("federal.tax_table") for path in paths):  # its rows are checked against the brackets of all four columns
         paths |= _missing_rows({f"federal.filing_statuses.{column}.brackets" for column in ("single", "mfj", "mfs", "hoh")}, law)
