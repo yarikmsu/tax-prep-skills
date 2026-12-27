@@ -75,7 +75,7 @@ sh agents/lib/run.sh -m agents.lib.tax_calendar \
 ```
 
 The generator:
-- **Always** emits 4 events for 1040-ES quarterly deadlines (Q1: Apr 15,
+- **Always** emits 4 events, "If you pay estimates: …", for 1040-ES quarterly deadlines (Q1: Apr 15,
   Q2: Jun 15, Q3: Sep 15, Q4: Jan 15 of the next year — Q4 lands in
   `{year}+1` per statute, not a typo)
 - Emits 3 **CA 540-ES** events when `address.state` is `CA` — California's

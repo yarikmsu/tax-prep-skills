@@ -4482,7 +4482,8 @@ def _projected_ca_tax(taxable: float, federal_agi: float, filing_status: "str | 
                    "`state.dependent_exemption` and all of `state.exemption_phaseout`): Form 540-ES uses them for an estimate."))
     elif lines["exemption_source"] == "form_540_es":
         note = ("California's exemption credit here is last year's, as Form 540-ES directs for an estimate. "
-                "The return uses this year's own, which can differ a little.")
+                "The return uses this year's own, which can differ a little. This year's count here only when all of "
+                "`state.personal_exemption`, `state.dependent_exemption` and `state.exemption_phaseout` are in this year's tax-law file.")
     return lines, note
 
 

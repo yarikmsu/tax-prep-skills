@@ -21,6 +21,13 @@ def test_events_1040es_returns_four_quarters():
     assert [e.quarter_label for e in events] == ["Q1", "Q2", "Q3", "Q4"]
 
 
+@pytest.mark.parametrize("reminders", [cal.events_1040es, cal.events_ca_es, cal.events_ny_es, cal.events_nc_es])
+def test_a_payment_reminder_is_no_bill_for_a_person_with_enough_withheld(reminders):
+    for event in reminders(2026):
+        assert event.summary.startswith("If you pay estimates: ")
+        assert "there is nothing to pay on this day" in event.description
+
+
 def test_events_1040es_uses_statutory_dates():
     events = cal.events_1040es(2026)
     dates = [e.date for e in events]

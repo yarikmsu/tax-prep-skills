@@ -869,7 +869,7 @@ def test_wash_sale_basis_plan_separates_taxable_and_ira_replacements():
     md = lh.render_markdown(r)
     assert "replacement basis plan" in md
     assert "| Wash-sale loss deferred into replacement basis | $150 |" in md
-    assert "| Wash-sale loss permanently disallowed | $100 |" in md
+    assert "| Loss this plan loses for good (an IRA bought the replacement) | $100 |" in md
     assert r.effects["replacement_basis"] == {
         "deferred": 150, "permanent": 100, "unresolved": 0,
     }

@@ -338,7 +338,8 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    - **Bottom-line table** — eligible loss and current-year federal and state tax savings.
      "Wash-sale exposure" is the loss §1091 disallows, deferred or lost, counted once
      when it passes into a later planned sale; "Losses on lots kept" is the loss on
-     taxable lots outside the plan.
+     taxable lots outside the plan, and the row is missing when there is none. A lot that must not be sold now stands
+     in its own section below the table, not in the row of what this plan loses for good.
      The report shows how much short-term and long-term loss the plan adds to next
      year's federal carryforward and how much loss it defers to replacement basis,
      permanently disallows or leaves unresolved. The saved `effects` also records
