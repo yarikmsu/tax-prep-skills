@@ -3080,8 +3080,45 @@ def test_the_sale_order_and_no_lot_message_are_stated_together():
 
 
 def test_the_caveats_explain_the_own_purchase_quantity_hold():
-    md = lh.render_markdown(_scan([_losing_lot("A", "VTI", "2024-01-01", 10)], [])[0])
-    assert "holds the sale of each lot there its owner may hold" in md
+    held = _scan([_losing_lot("A", "VTI", "2024-01-01", 10)], [_in_window_buy("VTI", None)])[0]
+    assert "holds the sale of each lot there its owner may hold" in lh.render_markdown(held)
+
+
+def _cautions(report):
+    return lh.render_markdown(report).split("## Caveats")[1]
+
+
+def test_a_caution_stands_only_where_it_can_matter():
+    """One sale with nothing in its way brought about 25 cautions, most about other people's cases."""
+    one = _scan([_losing_lot("A", "VTI", "2024-01-01", 10)], [])[0]
+    bought = _scan([_losing_lot("A", "VTI", "2024-01-01", 10)], [_in_window_buy("VTI", 4)])[0]
+    a_year = _scan([_losing_lot("A", "VTI", "2025-12-14", 10)], [])[0]
+    in_a_401k = _scan([_losing_lot("A", "VTI", "2024-01-01", 10),  # at a gain, so it is in no table
+                       _losing_lot("I", "BND", "2024-01-01", 10, "401(k)") | {"tax_advantaged": True, "current_value": 5000}], [])[0]
+    for text, shown in (("Wash-sale matching uses the plan's sale order", bought), ("Basis can follow a later sale", bought),
+                        ("Holding period uses fixed 365-day comparison", a_year), ("Holding period uses", bought), ("lots are excluded from harvest", in_a_401k)):
+        assert text in _cautions(shown) and text not in _cautions(one), text
+    # What every seller must still know, whatever the plan.
+    for text in ("A purchase inside an IRA, a 401(k) or an HSA counts too", "Different tickers require", "Accounts are pooled", "do not buy VTI", "TRADE dates",
+                 "earned income credit", "planning estimate"):
+        assert text in _cautions(one), text
+
+
+def test_the_yearly_limit_and_the_investment_tax_are_explained_only_when_they_count():
+    small, large = (dataclasses.replace(_build(), capital_loss_carryforward=left, niit_relief=relief, baseline_niit=relief)
+                    for left, relief in ((0.0, 0.0), (900.0, 40.0)))
+    assert "moves to next year's Schedule D" in _cautions(large) and "moves to next year's" not in _cautions(small)
+    assert "gets relief" in _cautions(large) and "changes nothing here" in _cautions(small)
+    held = dataclasses.replace(small, baseline_niit=700.0)  # no sale is priced yet, and the person pays this tax
+    assert "gets relief" in _cautions(held) and "changes nothing here" not in _cautions(held)
+    assert "NIIT" not in _cautions(dataclasses.replace(small, niit_modeled=False)), "the page already says that it is not modeled"
+
+
+def test_a_plan_is_not_called_the_real_return():
+    report = _build()
+    assert "your real `result.json` line 24" in lh.render_markdown(report)
+    planned = lh.render_markdown(dataclasses.replace(report, projected={"as_of": "2026-12-15", "notes": []}))
+    assert "anchored** to your projection's line 24 (" in planned and "your real" not in planned
 
 
 def test_an_unsold_lots_own_purchase_replaces_an_older_lot():

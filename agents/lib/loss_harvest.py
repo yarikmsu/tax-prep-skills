@@ -2514,8 +2514,9 @@ def render_markdown(r: HarvestReport) -> str:
               f"- Filing status: {r.filing_status or 'unknown'}",
               f"- Federal ordinary marginal rate: **{_pct(r.fed_ordinary_mtr)}**; "
               f"LTCG rate at current income: **{_pct(r.fed_ltcg_mtr)}**",
-              f"- Federal tax at each plan is **anchored** to your real "
-              f"`result.json` line 24 ({_money(r.anchor['line_24'])}); only the "
+              f"- Federal tax at each plan is **anchored** to "
+              f"{"your projection's" if r.projected else 'your real `result.json`'} line 24 "
+              f"({_money(r.anchor['line_24'])}); only the "
               "marginal effect of harvesting is computed.", ""]
 
     held = [l for l in r.lots if l.held_back]
@@ -2841,40 +2842,47 @@ def render_markdown(r: HarvestReport) -> str:
                "or a contract or option to buy one, in any account the file pools: your "
                "IRAs, your spouse's accounts and a corporation you control included."]
               if r.no_buy_tickers else [])
+    # A caution that cannot concern this plan hides the ones that do.
+    matching = bool(adjustments or held or blocked or any(lot.sell_with for lot in sold))
+    sale = datetime.date.fromisoformat(r.as_of)
+    # A replacement also takes over the days of the lot that it replaces.
+    near_a_year = bool(adjustments) or any(abs((sale - lot.acquired).days - 365) <= 3 for lot in r.lots)
     lines += ["## Caveats",
-              "- **Wash-sale matching uses the plan's sale order.** Each sale matches "
-              "substantially identical acquisitions within 30 days before or after it, "
-              "earliest acquisition first. Each replacement share counts once. A lot's "
-              "own shares are excluded from its sale's match. Accounts are matched by "
-              "trimmed, case-insensitive labels. A purchase without a quantity, the only "
-              "buy at its ticker, date and account, holds the sale of each lot there its "
-              "owner may hold until it states one. Beside another buy, and for other "
-              "sales, it is a replacement of unknown size. The file has no time of day, "
-              "so purchases on one date and sales of lots acquired the same day are "
-              "priced in every order that can change the result. A sale taking part of the shares one account bought the "
-              "same day, when more than one holding owns them and one is sold later, is "
-              "held, since which shares are whose is not settled. The order allowing "
-              "the least loss is used when it is lowest in both short- and long-term "
-              "loss; otherwise the plan is held. When the shares of one lot carry "
-              "different basis or holding periods and go to different places (allowed, or "
-              "different replacements), which shares go where is not settled: an explicit "
-              "plan is held, and a default plan keeps the earlier sales that pass basis into "
-              "that lot.",
-              "- **Basis can follow a later sale in the plan.** Matched loss and holding "
-              "period carry into the corresponding shares of a linked taxable lot sold "
-              "later. A replacement sold earlier in the plan is treated as deferred. "
-              "Known taxable shares outside the plan carry basis into their eventual "
-              "sale. The seller's own IRA or Roth IRA permanently loses the matched "
-              "loss. Missing purchase facts can leave replacement basis unresolved.",
+              *(["- **Wash-sale matching uses the plan's sale order.** Each sale matches "
+                 "substantially identical acquisitions within 30 days before or after it, "
+                 "earliest acquisition first. Each replacement share counts once. A lot's "
+                 "own shares are excluded from its sale's match. Accounts are matched by "
+                 "trimmed, case-insensitive labels. A purchase without a quantity, the only "
+                 "buy at its ticker, date and account, holds the sale of each lot there its "
+                 "owner may hold until it states one. Beside another buy, and for other "
+                 "sales, it is a replacement of unknown size. The file has no time of day, "
+                 "so purchases on one date and sales of lots acquired the same day are "
+                 "priced in every order that can change the result. A sale taking part of the shares one account bought the "
+                 "same day, when more than one holding owns them and one is sold later, is "
+                 "held, since which shares are whose is not settled. The order allowing "
+                 "the least loss is used when it is lowest in both short- and long-term "
+                 "loss; otherwise the plan is held. When the shares of one lot carry "
+                 "different basis or holding periods and go to different places (allowed, or "
+                 "different replacements), which shares go where is not settled: an explicit "
+                 "plan is held, and a default plan keeps the earlier sales that pass basis into "
+                 "that lot.",
+                 "- **Basis can follow a later sale in the plan.** Matched loss and holding "
+                 "period carry into the corresponding shares of a linked taxable lot sold "
+                 "later. A replacement sold earlier in the plan is treated as deferred. "
+                 "Known taxable shares outside the plan carry basis into their eventual "
+                 "sale. The seller's own IRA or Roth IRA permanently loses the matched "
+                 "loss. Missing purchase facts can leave replacement basis unresolved."] if matching else []),
               *no_buy,
-              "- **Tax-advantaged-account lots are excluded from harvest** (`tax_advantaged: "
-              "true` per lot in `holdings.json`). §165 does not allow Schedule D capital "
-              "losses for sales inside IRA/401(k)/HSA/Roth accounts — harvesting there yields "
-              "$0 tax savings. However, per **Rev. Rul. 2008-5**, BUY transactions in those "
-              "accounts STILL trigger §1091 on harvests in your taxable accounts, and the "
-              "disallowed loss in that case is **permanently lost** (the IRA has no basis to "
-              "absorb it). Include IRA accounts in `holdings.json` so the matching pool is "
-              "correct, but mark the lots `tax_advantaged: true`.",
+              *(["- **Tax-advantaged-account lots are excluded from harvest** (`tax_advantaged: "
+                 "true` per lot in `holdings.json`). §165 does not allow Schedule D capital "
+                 "losses for sales inside IRA/401(k)/HSA/Roth accounts — harvesting there yields "
+                 "$0 tax savings. However, per **Rev. Rul. 2008-5**, BUY transactions in those "
+                 "accounts STILL trigger §1091 on harvests in your taxable accounts, and the "
+                 "disallowed loss in that case is **permanently lost** (the IRA has no basis to "
+                 "absorb it). Include IRA accounts in `holdings.json` so the matching pool is "
+                 "correct, but mark the lots `tax_advantaged: true`."] if any(lot.tax_advantaged for lot in r.lots) else [
+                 "- **A purchase inside an IRA, a 401(k) or an HSA counts too.** An IRA takes the loss away forever (Rev. Rul. 2008-5). List "
+                 "these accounts in `holdings.json`, their lots with `tax_advantaged: true`."]),
               "- **Different tickers require a reviewed decision.** Record each pair in "
               "`wash_sale_classifications`. An unresolved in-window purchase holds "
               "back the remaining loss.",
@@ -2894,35 +2902,23 @@ def render_markdown(r: HarvestReport) -> str:
                  "states with preferential capital-gains treatment or non-conformity may "
                  "differ. Degrades to $0 when state brackets aren't fetched.",
                  *(f"- Why the state tax is not worked out again: {note}" for note in r.state_limitations)]),
-              "- **Holding period uses fixed 365-day comparison** (>365 = long). Leap-year "
-              "boundary cases within 1–2 days of one year may differ from a calendar-month "
-              "calculation.",
-              "- **All dates are TRADE dates, not settlement dates** (per IRS Pub. 550). "
-              "Gain/loss on securities traded on an established market is recognized in "
-              "the tax year of the trade date, regardless of T+2 settlement timing — a "
-              "trade executed on Dec 31 counts for the current year even though cash "
-              "settles in early January. §1091's ±30-day wash-sale window is also "
-              "measured from trade date. Exception: closing-leg of a short sale uses the "
-              "settlement date per §1233.",
-              "- The keystone's $3K/$1.5K-MFS loss cap is applied; the capital_loss_"
-              "carryforward is what flows to next year's Schedule D.",
-              "- **`tax_law.federal.capital_gains_rates` is REQUIRED** when the baseline "
-              "has LT capital gains or qualified dividends. The keystone falls back to "
-              "ordinary rates on preferential income when either the 0%- or 15%-bracket "
-              "threshold is missing, which would INFLATE fed_savings — the scanner "
-              "refuses to run in that state. Run `/tax-setup` if /tax-harvest errors out.",
-              "- **NIIT relief (§1411, 3.8%)** is part of the federal "
-              "savings. A high-MAGI taxpayer harvesting capital losses gets relief "
-              "both from a lower NII base AND from MAGI dropping further below (or even "
-              "below) the §1411 threshold; both are reflected. Net investment income "
-              "is interest, ordinary dividends and the Schedule D net: short-term "
-              "gains included, a net loss up to the yearly limit. For a filer who "
-              "excludes foreign earned income, §1411 adds the exclusion back to MAGI "
-              "and this report does not, so the relief can be more than shown.",
-              "- **LTCG bracket down-shifting** (a harvest reducing AGI can drop "
-              "preferential income from the 20% → 15% or 15% → 0% bracket) IS reflected "
-              "automatically — the QDCG worksheet inside the keystone re-prices "
-              "preferential income at the post-harvest taxable-income position.",
+              *(["- **Holding period uses fixed 365-day comparison** (>365 = long). Leap-year "
+                 "boundary cases within 1–2 days of one year may differ from a calendar-month "
+                 "calculation."] if near_a_year else []),
+              "- **Use TRADE dates, not settlement dates** (IRS Pub. 550). A sale on December 31 counts for this year even though "
+              "the cash settles in January. Exception: the closing leg of a short sale uses its settlement date (§1233).",
+              *(["- A loss over the yearly limit ($3,000, or $1,500 for married filing separately) moves to next year's Schedule D."]
+                if r.capital_loss_carryforward > 0 else []),
+              *(["- **NIIT relief (§1411, 3.8%)** is part of the federal "
+                 "savings. A high-MAGI taxpayer harvesting capital losses gets relief "
+                 "both from a lower NII base AND from MAGI dropping further below (or even "
+                 "below) the §1411 threshold; both are reflected. Net investment income "
+                 "is interest, ordinary dividends and the Schedule D net: short-term "
+                 "gains included, a net loss up to the yearly limit. For a filer who "
+                 "excludes foreign earned income, §1411 adds the exclusion back to MAGI "
+                 "and this report does not, so the relief can be more than shown."] if r.niit_relief or r.baseline_niit else [] if not r.niit_modeled else [
+                 "- The 3.8% tax on investment income (NIIT) changes nothing here. For a filer who excludes foreign earned income, "
+                 "that income is not added back, so there can be more saving than shown."]),
               "- OBBBA Schedule 1-A (line 13b) deductions are held at the baseline "
               "amount: a harvest that lowers MAGI through a phase-out restores "
               "deduction this report does not, so it may save more than shown."]
