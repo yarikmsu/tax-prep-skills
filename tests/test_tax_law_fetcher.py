@@ -3187,9 +3187,9 @@ class TestTheNorthCarolinaBlock:
         path — the generic fallback fetches brackets and a standard deduction
         only, and every other field would then nag INCOMPLETE for ever."""
         fetch = (REPO / ".agents" / "skills" / "tax-setup" / "references"
-                 / "tax-law-state.md").read_text()
+                 / "tax-law-ny-nc.md").read_text()
         nc = fetch[fetch.index("**For NC"):]
-        nc = nc[:nc.index("\n- **", 1)]
+        nc = nc[:nc.index("\n**Go back")]
         import re
 
         def named(path):
