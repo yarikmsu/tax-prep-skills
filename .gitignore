@@ -45,6 +45,9 @@ tax_calendar_*.ics
 # generator that hardcodes one in a section header commits cleanly.
 generate_tax_pdf.py
 
+# The owner's one list of open work (CLAUDE.md): local, never committed.
+FOLLOW-UPS.md
+
 # Agent session state — handoffs and plans quote whatever was being worked on.
 .planning/
 

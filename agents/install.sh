@@ -210,7 +210,7 @@ IGNORE_PATTERNS=(
     # quote whatever was being worked on. Both must be here as well as in the
     # tracked .gitignore — this list is what protects a workspace that has no
     # .gitignore yet, or one older than these entries.
-    "generate_tax_pdf.py" ".planning/"
+    "generate_tax_pdf.py" ".planning/" "FOLLOW-UPS.md"
     # Per-machine Claude Code state, and the one part of this list that must
     # name artifacts instead of a directory: `.claude/settings.json` carries the
     # project's PostToolUse hooks and `.claude/skills/` holds tracked relative

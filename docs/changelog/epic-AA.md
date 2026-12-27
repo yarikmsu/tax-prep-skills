@@ -5526,7 +5526,8 @@ and #118's backlog edits left to this record.
 
 ## AA127 — ambiguous harvest inputs, step 5a (#220)
 
-The harvest planner rejects unknown holdings and lot keys. A purchase with
+The harvest planner rejects unknown keys in the holdings, a lot or a
+transaction. A purchase with
 no quantity can leave replacement shares unaccounted for, so the planner
 holds the affected lot until the quantity is known. Step 5b remains open.
 

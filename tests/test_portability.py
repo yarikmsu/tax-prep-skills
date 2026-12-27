@@ -61,7 +61,7 @@ WATCHES = (
     (370, ('agents/install.sh',)),
     (380, ('CLAUDE.md',)),
     (400, ('AGENTS.md',)),
-    (430, ('LICENSE', '.gitignore', '.pii-allowlist', '.vscode/settings.json', 'docs/contributing', 'docs/contributing/*.md', 'docs/ops', 'docs/ops/*.md', 'docs/roadmap', 'docs/roadmap/*.md')),
+    (430, ('LICENSE', '.gitignore', '.pii-allowlist', '.vscode/settings.json', 'docs/contributing', 'docs/contributing/*.md', 'docs/ops', 'docs/ops/*.md')),
     (440, ('tests/test_portability.py',)),
     (450, ('tests',)),
 )
@@ -6228,6 +6228,13 @@ class TestTheDecisionsRecord:
         assert not lists, (
             f"{lists}: open work belongs in the owner's one untracked list, and "
             "what was decided or shipped in docs/contributing/decisions.md")
+        # A shipped row that says a step is open is the same second list, by the
+        # row: closing the step in the owner's list would leave it standing here.
+        stale = re.findall(r"^.*(?:OPEN:|remains? open|still open|listed below).*$",
+                           self._shipped_section(), re.M | re.I)
+        assert not stale, f"shipped rows that state open work: {stale}"
+        ignored = (REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
+        assert "FOLLOW-UPS.md" in ignored, "`git add -A` would publish the owner's list"
 
     def test_each_ruling_is_stated_once(self):
         """And none is missing: a gap in the numbers is a ruling that was lost
