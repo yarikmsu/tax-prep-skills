@@ -3580,8 +3580,13 @@ def _for_this_person(result: dict, workspace: str, year: int) -> dict:
         rows, notes = _needed_figures(workspace, year)
     except ValueError:  # no profile yet, or one of another year
         return result
-    said = ("This person's return still needs: " + ", ".join(row["path"] for row in rows) + "." if rows else
-            "Every figure on this person's list is here. The empty ones in `null_fields` concern other people, a plan or a later question.")
+    if rows:
+        said = "This person's return still needs: " + ", ".join(row["path"] for row in rows) + "."
+    elif notes:
+        said = "Not complete: the list of `needed` is empty, and it leaves out figures that can matter to this person."
+    else:
+        said = ("This person's return has every figure that `needed` lists. That list does not cover a plan, Medicare, the limit for foreign accounts "
+                "or a foreign currency: the other empty ones in `null_fields` matter only for these, or for other people.")
     if _wrong_figures(result["null_fields"]):
         said = "Correct the wrong figures that `recommendation` names first. " + said
     return {"status": result["status"], "this_return": " ".join([said, *notes])} | result

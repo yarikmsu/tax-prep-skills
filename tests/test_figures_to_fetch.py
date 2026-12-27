@@ -82,9 +82,10 @@ def test_freshness_says_first_if_this_persons_return_has_its_figures(tmp_path):
     path.write_text(json.dumps(person))
     full = _freshness(tmp_path)
     assert full["status"] == "INCOMPLETE" and list(full)[1] == "this_return"
-    assert full["this_return"].startswith("Every figure on this person's list is here.")
+    assert full["this_return"].startswith("This person's return has every figure that `needed` lists.")
     path.write_text(json.dumps(households.profile("MFJ", ALEX, has_marketplace_insurance=True, claims_premium_tax_credit=True)))
-    assert "federal.premium_tax_credit" in _freshness(tmp_path)["this_return"]
+    said = _freshness(tmp_path)["this_return"]
+    assert said.startswith("Not complete:") and "federal.premium_tax_credit" in said, "the note names a figure of this person"
     law["federal"]["social_security"]["wage_base"] = None
     cache.write_text(json.dumps(law))
     path.write_text(json.dumps(person))
