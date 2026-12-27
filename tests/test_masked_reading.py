@@ -50,7 +50,7 @@ def test_a_long_broker_statement_is_given_whole(tmp_path, capsys):
         rows = csv.writer(file)
         rows.writerows([f"{n}.125 ALPHA HOLDINGS CORP", "2025-01-15", "2025-06-10", "1,234.56", "1,200.00", "0.00", "34.56"] for n in range(1500))
         rows.writerow(["Total of this part", "", "", "1,851,840.00", "1,803,400.00", "3,400.00", "51,840.00"])
-    software_returns.write_software_return(tmp_path / "return.pdf", "investor", False)
+    software_returns.write_software_return(tmp_path / "return.pdf", "investor")
     assert review_findings._main(["--workspace", str(tmp_path), "papers", "--software", "return.pdf"]) == 0
     assert "Too long" not in capsys.readouterr().out
     papers = (tmp_path / "reviews" / "2025-software-check-papers.md").read_text(encoding="utf-8")
@@ -60,7 +60,7 @@ def test_a_long_broker_statement_is_given_whole(tmp_path, capsys):
 def test_a_reply_about_a_paper_cut_at_another_place_is_refused(tmp_path, capsys, monkeypatch):
     """The first version gave 60,000 characters. A reply about those papers must not pass as a check of the whole document."""
     CASES["investor"].build(tmp_path)
-    software_returns.write_software_return(tmp_path / "return.pdf", "investor", False)
+    software_returns.write_software_return(tmp_path / "return.pdf", "investor")
     marks = {review_findings.papers_mark(tmp_path, 2025, "return.pdf")}
     for limit in ("_DOCUMENT_CHARACTERS", "_ALL_CHARACTERS", "_SOFTWARE_CHARACTERS"):
         with monkeypatch.context() as changed:
@@ -82,7 +82,7 @@ def test_only_the_longest_documents_are_cut_when_all_do_not_fit(monkeypatch, len
 
 def test_a_document_that_does_not_fit_beside_the_others_is_named(tmp_path, capsys, monkeypatch):
     CASES["investor"].build(tmp_path)
-    software_returns.write_software_return(tmp_path / "return.pdf", "investor", False)
+    software_returns.write_software_return(tmp_path / "return.pdf", "investor")
     monkeypatch.setattr(review_findings, "_ALL_CHARACTERS", 2_000)
     assert review_findings._main(["--workspace", str(tmp_path), "papers", "--software", "return.pdf"]) == 0
     said = capsys.readouterr().out
