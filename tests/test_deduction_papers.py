@@ -8,6 +8,7 @@ import pytest
 
 from agents.lib import parse_utils
 from agents.lib import tie_out as T
+from agents.lib.tax_computations import compute_schedule_a
 from evals.fixture import _document
 
 PAPERS = {"mortgage_interest": 26000.0, "real_estate_taxes": 14000.0, "charitable_gifts": 5000.0}
@@ -172,3 +173,149 @@ def test_a_misread_paper_stops_and_two_installments_do_not(tmp_path):
         ledger = T.load_ledger({"records": [_record("mortgage_interest", interest), tax]})
         said, _ = T.unprinted_amounts(ledger, parse_utils.SourceText(tmp_path))
         assert len(said) == stops and all("does not print the recorded mortgage_interest" in line for line in said)
+
+
+TOP = {"federal": {"qbi_deduction_rate": .2, "filing_statuses": {"single": {"brackets": [{"rate": .35, "min": 300000}, {"rate": .37, "min": 600000}]}}}}
+
+
+def _at_the_end(agi=165000, worked_at=None, year=2025, status="Single", law=TOP, form=None, change=None, above=None, profile=None, worked_as="Single", more=None, gift=0, **expenses):
+    """What the last check says of a Schedule A worked at `worked_at` on a return whose income is `agi`."""
+    worked_at = agi if worked_at is None else worked_at
+    cut = {"top_bracket_income": max(0, worked_at - 600000) if above is None else above, "non_itemizer_charitable": gift} if year == 2026 else {}
+    cap = (40000 if year == 2025 else 40400) / (2 if worked_as == "MFS" else 1)
+    section = compute_schedule_a(worked_at, worked_as, year, 15750 if year == 2025 else 16100, cap,
+                                 modified_agi=worked_at, **cut, **expenses) | (change or {})
+    meta = {"tax_year": year, "filing_status": status} if profile is None else {"tax_year": None, "filing_status": None}
+    result = {"meta": meta, "form_1040": {"line_11_agi": agi} | (form or {}), "schedule_a": section} | (more or {})
+    papers = {name: expenses[name] for name in PAPERS if name in expenses}
+    ledger = T.load_ledger({"records": [_record(*paper) for paper in papers.items()]})
+    report = T.evaluate(ledger, result, [record.file for record in ledger], tax_law=law, profile=profile)
+    return _about(report.missing_result_targets, "schedule_a"), _about(report.advisories, "schedule_a")
+
+
+@pytest.mark.parametrize("expenses", [
+    {"medical_expenses": 32000}, {"real_estate_taxes": 50000}, {"mortgage_interest": 35000, "average_mortgage_balance": 1000000},
+    {"charitable_cash": 30000}, {"investment_interest": 20000}])
+@pytest.mark.parametrize("cents", [0, .4])
+def test_a_schedule_a_of_the_final_income_says_nothing(expenses, cents):
+    assert _at_the_end(165000 + cents, 165000, **expenses) == ([], [])
+
+
+@pytest.mark.parametrize("line, value, limit, expenses", [
+    ("salt_deductible", 50000, "40,000.00", {"real_estate_taxes": 50000}),
+    ("mortgage_deductible", 35000, "26,250.00", {"mortgage_interest": 35000, "average_mortgage_balance": 1000000}),
+    ("charitable_deductible", 120000, "99,000.00", {"charitable_cash": 120000})])
+def test_an_amount_copied_past_its_limit_stops(line, value, limit, expenses):
+    """$35,000 x 750,000 / 1,000,000 = 26,250; 60% of 165,000 = 99,000."""
+    [stop], _ = _at_the_end(change={line: value, "itemized_total": value}, **expenses)
+    assert line in stop and limit in stop and "Work Schedule A again" in stop
+
+
+def test_a_schedule_a_of_an_earlier_income_stops():
+    """The floor of $32,000 of medical costs is 7.5% of the income: 32,000 - 12,375 = 19,625, not 26,375."""
+    [stop], _ = _at_the_end(165000, 75000, medical_expenses=32000)
+    assert "medical_deductible (26,375.00)" in stop and "19,625.00" in stop
+    [stop], _ = _at_the_end(530000, 165000, real_estate_taxes=40000)
+    assert "salt_deductible (40,000.00)" in stop and "31,000.00" in stop  # 40,000 - 30% of (530,000 - 500,000)
+
+
+def test_a_schedule_a_below_its_limit_is_named():
+    stops, [note] = _at_the_end(75000, 165000, medical_expenses=32000)
+    assert not stops and "less than the law allows" in note and "26,375.00" in note
+
+
+@pytest.mark.parametrize("change, status, why", [
+    ({}, "HoH", "filing status"), ({"inputs": INPUTS}, "Single", "tax year"),
+    ({"inputs": INPUTS | {"tax_year": 2025, "filing_status": "Single"}}, "Single", "is not what compute_schedule_a records")])
+def test_a_schedule_a_that_cannot_be_worked_again_stops(change, status, why):
+    [stop], _ = _at_the_end(status=status, change=change, mortgage_interest=26000, real_estate_taxes=14000, charitable_cash=5000)
+    assert why in stop
+
+
+def test_the_cut_of_the_highest_bracket_is_worked_at_the_final_income():
+    """Section 68: 2/37 of the smaller of the itemized deductions and the income above the start of the 37% bracket."""
+    gifts = {"charitable_cash": 100000}
+    assert _at_the_end(1000000, year=2026, **gifts) == ([], [])
+    # 0.5% of 1,000,000 is no deduction, and 2/37 of the other 95,000 is 5,135.14.
+    [stop], _ = _at_the_end(1000000, year=2026, change={"obbba_70111_reduction": 0, "itemized_total": 95000}, **gifts)
+    assert "itemized_total (95,000.00)" in stop and "89,864.86, after a cut of 5,135.14" in stop
+    # A smaller deduction than the law allows has a smaller cut too. It is only named.
+    stops, [note] = _at_the_end(900000, 1000000, year=2026, **gifts)
+    assert not stops and "charitable_deductible (95,000.00) is less" in note
+    # 650,000 less 30,000 of business and Schedule 1-A deductions is 20,000 above the start. The cut comes before the final
+    # business deduction. That one can end higher, or lower for a trade in the phase-in range: here at most 20% of 100,000.
+    trade = {"form_8995_qbi": {"trades": {"shop": {"net": 100000}}}}
+    for business, more, stopped in ((20000, {}, 0), (25000, {}, 0), (10000, trade, 0), (10000, {}, 1)):
+        form = {"line_13a_qbi_deduction": business, "line_13b_schedule_1a_deductions": 10000}
+        stops, notes = _at_the_end(650000, year=2026, form=form, above=20000, more=more, **gifts)
+        assert len(stops) == stopped and not notes
+    # A REIT's part counts too. A form worked by hand names no trades, so there the most is 20% of the income itself.
+    for more, stopped in (({"trades": {}, "line_9_reit_component": 20000}, 0), ({"trades": {}, "line_31_reit_component": 20000}, 0),
+                          ({"trades": {}, "line_9_reit_component": 100}, 1), ({"form": "8995-A", "line_16": 90000}, 0), ({"line_5_qbi_component": 0}, 1)):
+        stops, _ = _at_the_end(650000, year=2026, form={"line_13a_qbi_deduction": 0, "line_13b_schedule_1a_deductions": 10000}, above=20000,
+                               more={"form_8995_qbi": more}, **gifts)
+        assert len(stops) == stopped, more
+    # A trade does not excuse a cut that is not there, and nor does another line that is too low.
+    no_cut = {"obbba_70111_reduction": 0, "itemized_total": 95000}
+    [stop], _ = _at_the_end(1000000, year=2026, more={"form_8995_qbi": {"trades": {"shop": {"net": 50}}}}, change=no_cut, **gifts)
+    assert "is more than the law allows" in stop
+    [stop], [note] = _at_the_end(1000000, 1100000, year=2026, change=no_cut | {"itemized_total": 94500}, **gifts)
+    assert "itemized_total (94,500.00) is more" in stop and "charitable_deductible (94,500.00) is less" in note
+
+
+def test_a_cut_of_a_higher_income_is_named():
+    """All of the interest is left at 590,000, below the start of the bracket. At 800,000 the cut was 2/37 of 100,000."""
+    stops, [note] = _at_the_end(590000, 800000, year=2026, mortgage_interest=100000)
+    assert not stops and "itemized_total (94,594.59) is less" in note and "100,000.00, after a cut of 0.00" in note
+
+
+def test_the_year_and_status_can_stand_in_the_profile():
+    assert _at_the_end(profile={"tax_year": 2025, "filing_status": "Single"}, medical_expenses=32000) == ([], [])
+
+
+def test_an_unused_schedule_a_that_cannot_be_worked_again_is_named():
+    stops, [note] = _at_the_end(75000, 300000, medical_expenses=32000, investment_interest=100)
+    assert not stops and "Nothing shows whether itemizing is better" in note
+
+
+def test_itemizing_that_became_better_is_named():
+    stops, [note] = _at_the_end(75000, 300000, medical_expenses=32000)
+    assert not stops and "10,625.00 better" in note  # 32,000 - 5,625 - 15,750
+    # With the amount for age on line 12, and a gift that a person who does not itemize can take.
+    stops, [note] = _at_the_end(75000, 300000, medical_expenses=32000, form={"line_12_standard_deduction": 17750, "line_13c_charitable_non_itemizer": 1000})
+    assert not stops and "7,625.00 better" in note
+    assert _at_the_end(75000, 300000, medical_expenses=32000, form={"line_12_standard_deduction": 26375}) == ([], [])
+
+
+def test_a_standard_deduction_that_is_larger_is_named():
+    """Schedule A was given the basic 15,750. From age 65 the standard deduction is 17,750, more than the 16,500 itemized."""
+    law = {"federal": {"filing_statuses": {"single": TOP["federal"]["filing_statuses"]["single"] | {"standard_deduction": 15750}},
+                       "additional_standard_deduction": {"married": 1600, "unmarried": 2000}}}
+    person = {"tax_year": 2025, "filing_status": "Single"}
+    older = person | {"flags": {"age_65_plus_primary": True}}
+    stops, [note] = _at_the_end(law=law, profile=older, mortgage_interest=16500)
+    assert not stops and "17,750.00, with what age 65, blindness and gifts add) is larger than the itemized 16,500.00" in note
+    assert _at_the_end(law=law, profile=person, mortgage_interest=16500) == ([], [])
+    assert _at_the_end(law=law, profile=older | {"ca_exemptions": {"primary_can_be_claimed": True}}, mortgage_interest=16500) == ([], [])
+
+
+def test_a_larger_standard_deduction_brings_the_gift_with_it():
+    """From 2026 a person who does not itemize also deducts up to 1,000 of gifts: 16,100 and 1,000 are more
+    than 16,500 and the 175 that the floor of 0.5% leaves of the gift on Schedule A."""
+    law = {"federal": {"filing_statuses": {"single": TOP["federal"]["filing_statuses"]["single"] | {"standard_deduction": 16100}}}}
+    person = {"tax_year": 2026, "filing_status": "Single"}
+    change = {"use_itemized": True}
+    papers = dict(year=2026, law=law, profile=person, mortgage_interest=16500, charitable_cash=1000, change=change)
+    assert _at_the_end(**papers) == ([], [])
+    stops, [note] = _at_the_end(**papers, gift=1000)
+    assert not stops and "17,100.00" in note and "larger than the itemized 16,675.00" in note
+
+
+def test_a_separate_filer_whose_spouse_does_not_itemize_hears_the_condition():
+    """Section 63(c)(6): both itemize or neither does, unless the other one files as head of household."""
+    stops, [note] = _at_the_end(75000, 300000, status="MFS", worked_as="MFS", medical_expenses=32000)
+    assert not stops and "only if the spouse itemizes too, or files as head of household" in note
+    _, [note] = _at_the_end(75000, 300000, status="MFS", worked_as="MFS", medical_expenses=32000, mfs_spouse_itemizes=True, change={"use_itemized": False})
+    assert "better than the standard deduction" in note and "head of household" not in note
+    # That spouse itemizes, so a small itemized deduction is right.
+    assert _at_the_end(75000, status="MFS", worked_as="MFS", mortgage_interest=2000, mfs_spouse_itemizes=True) == ([], [])

@@ -103,6 +103,7 @@ from agents.lib.tax_computations import (  # noqa: E402
     compute_education_credits,
     compute_qtp_coordination,
     qtp_student_rows,
+    rerun_schedule_a,
     _LLC_EXPENSE_CAP,
 )
 from agents.lib.tax_computations.state.ca import CA_INVESTMENT_COMPONENTS, _ca_input  # noqa: E402
@@ -1017,6 +1018,91 @@ def _schedule_a_stops(section: dict, inputs: dict, tolerance: float) -> list[str
             for name, limit in most.items() if _figure(section.get(name)) - limit > tolerance]
 
 
+def _schedule_a_again(section: dict, inputs: dict, result: dict, profile: dict, tax_law: dict, tolerance: float) -> tuple[list[str], list[str]]:
+    """Schedule A worked again at the return's own AGI: its limits move with income, and a line can be copied past its limit."""
+    form, meta = result.get("form_1040") or {}, result.get("meta") or {}
+    year, status = (meta.get(name) or profile.get(name) for name in ("tax_year", "filing_status"))
+    agi, used = form.get("line_11_agi"), section.get("use_itemized") is True
+    if not inputs or type(agi) not in (int, float) or not math.isfinite(agi):
+        return [], []  # the builder derives line 11, so a return ready to file has it
+    again = "Work Schedule A again with compute_schedule_a at the final income and record its whole output."
+    from agents.lib.tax_computations._shared import _normalize_filing_status
+    try:
+        if inputs.get("tax_year") != year or _normalize_filing_status(inputs.get("filing_status")) != _normalize_filing_status(status):
+            raise ValueError("it was worked for another tax year or filing status than the return's")
+        at = inputs.get("agi_at_compute")
+        near = type(at) in (int, float) and abs(at - agi) <= tolerance
+        out, most, least = (rerun_schedule_a(inputs, at if near else agi, top_bracket_income=base)
+                            for base in _above_the_top_bracket(result, agi, status, tax_law))
+    except (ValueError, TypeError, KeyError) as exc:
+        said = f"schedule_a.inputs: {redact(str(exc))}. {again}"
+        return ([said], []) if used else ([], [f"Nothing shows whether itemizing is better now. {said}"])
+    if not used:
+        # Line 12 has the amounts for age and blindness, which the inputs can lack. A spouse who does not itemize can bar it.
+        standard = max(_figure(form.get("line_12_standard_deduction")), _figure(inputs.get("standard_deduction")))
+        better = out["itemized_total"] - standard - _figure(form.get("line_13c_charitable_non_itemizer"))
+        barred = _normalize_filing_status(status) == "MFS" and inputs.get("mfs_spouse_itemizes") is not True
+        only = " On a separate return this is possible only if the spouse itemizes too, or files as head of household." if barred else ""
+        return [], [f"schedule_a: at the final income itemizing is {better:,.2f} better than the standard deduction, and "
+                    f"the return does not itemize.{only} {again}"] if better > tolerance else []
+    stops, notes = [], []
+    for name in ("medical_deductible", "salt_before_cap", "salt_deductible", "mortgage_deductible", "investment_interest", "charitable_deductible"):
+        recorded, limit = _figure(section.get(name)), out[name]
+        if recorded - limit > tolerance:
+            stops.append(f"schedule_a.{name} ({recorded:,.2f}) is more than the law allows at this income ({limit:,.2f}). {again}")
+        elif limit - recorded > tolerance:
+            notes.append(f"schedule_a.{name} ({recorded:,.2f}) is less than the law allows at this income ({limit:,.2f}). {again}")
+    # What is left is the cut for the highest bracket.
+    total = _figure(section.get("itemized_total"))
+    line = (f"schedule_a.itemized_total ({total:,.2f}) is {{}} than the law allows at this income ({out['itemized_total']:,.2f}, after a cut of "
+            f"{out['obbba_70111_reduction']:,.2f} for the highest bracket). {again}")
+    if not stops and total - most["itemized_total"] > tolerance:
+        stops.append(line.format("more"))
+    elif not stops and not notes and least["itemized_total"] - total > tolerance:
+        notes.append(line.format("less"))
+    standard = _full_standard_deduction(inputs, status, profile, tax_law)
+    if not stops and standard - total > tolerance:
+        notes.append(f"schedule_a: the standard deduction ({standard:,.2f}, with what age 65, blindness and gifts add) is larger than the itemized "
+                     f"{total:,.2f}, and the return itemizes. {again}")
+    return stops, notes
+
+
+def _full_standard_deduction(inputs: dict, status: "str | None", profile: dict, tax_law: dict) -> float:
+    """What a person who itemizes gives up, or 0 where the law bars it or it needs its own worksheet: a separate return or a dependent."""
+    from agents.lib.projection import _full_status_key
+    from agents.lib.tax_computations import additional_standard_deduction, age_and_blind_boxes
+    key, federal = _full_status_key(status, "return"), tax_law.get("federal") or {}
+    if key == "mfs" or any((profile.get("ca_exemptions") or {}).get(f"{who}_can_be_claimed") is True for who in ("primary", "spouse")):
+        return 0.0
+    gifts = _figure(inputs.get("non_itemizer_charitable"))  # deducted beside the standard deduction, and never beside Schedule A
+    basic = _figure(((federal.get("filing_statuses") or {}).get(key) or {}).get("standard_deduction"))
+    try:
+        added = additional_standard_deduction(str(status), age_and_blind_boxes(profile, str(status)), federal.get("additional_standard_deduction"))
+    except ValueError:
+        added = 0.0  # the check of a standard deduction asks for the figure
+    return gifts + (basic + added if basic else _figure(inputs.get("standard_deduction")))
+
+
+def _above_the_top_bracket(result: dict, agi: float, status: "str | None", tax_law: dict) -> tuple[float, float, float]:
+    """The income of section 68(a)(2), taxable income before itemized deductions above the start of the highest bracket: with the
+    final QBI deduction, with the largest and with none. The cut was worked before that deduction was final. For a trade in the
+    phase-in range the deduction then falls, by at most the rate times the trade's income; an income limit can only raise it."""
+    from agents.lib.projection import _full_status_key
+    federal, form = tax_law.get("federal") or {}, result.get("form_1040") or {}
+    brackets = ((federal.get("filing_statuses") or {}).get(_full_status_key(status, "return")) or {}).get("brackets") or []
+    if not brackets:
+        return 0.0, 0.0, 0.0  # the builder refuses a return without brackets
+    income = agi - _figure(form.get("line_13b_schedule_1a_deductions")) - max(brackets, key=lambda row: row["rate"])["min"]
+    final, rate, paper = _figure(form.get("line_13a_qbi_deduction")), _figure(federal.get("qbi_deduction_rate")), result.get("form_8995_qbi") or {}
+    trades = paper.get("trades")
+    if isinstance(trades, dict):
+        largest = rate * sum(max(0, _figure(trade.get("net"))) for trade in trades.values())
+        largest += max(_figure(paper.get(line)) for line in ("line_9_reit_component", "line_31_reit_component"))
+    else:  # a form worked by hand names no trades: no deduction is above the rate times the income
+        largest = rate * max(0, agi) if any(_figure(value) for value in paper.values()) else 0
+    return tuple(max(0.0, income - deduction) for deduction in (final, max(final, largest), 0))  # type: ignore[return-value]
+
+
 def _papers_with_one_amount(ledger: list[LedgerRecord]) -> list[str]:
     seen: dict[tuple[str, float], list[str]] = defaultdict(list)
     for record in ledger:
@@ -1028,7 +1114,7 @@ def _papers_with_one_amount(ledger: list[LedgerRecord]) -> list[str]:
 
 
 def _deduction_papers(ledger: list[LedgerRecord], sums: dict[str, float], result: dict,
-                      tolerance: float) -> tuple[list[str], list[str]]:
+                      tolerance: float, profile: dict, tax_law: dict) -> tuple[list[str], list[str]]:
     """Schedule A's inputs against the papers behind them: what must be fixed, and what a person should look at.
 
     More than the papers is too little tax. Gifts are only named: a small cash gift can rest on a bank record.
@@ -1038,6 +1124,9 @@ def _deduction_papers(ledger: list[LedgerRecord], sums: dict[str, float], result
     inputs = section.get("inputs")
     inputs = inputs if isinstance(inputs, dict) else {}
     stops, notes = _schedule_a_stops(section, inputs, tolerance), _papers_with_one_amount(ledger)
+    if not stops:
+        stops, limits = _schedule_a_again(section, inputs, result, profile, tax_law, tolerance)
+        notes += limits
     for category, names in _DEDUCTION_PAPERS.items():
         papers = sums.get(category)
         if not inputs:
@@ -4608,7 +4697,7 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
             result_total=round(result_total, 2), delta=delta,
             ok=ok, advisory=cat in _ADVISORY_MISMATCH_CATEGORIES))
 
-    deduction_stops, deduction_notes = _deduction_papers(ledger, sums, result, tolerance)
+    deduction_stops, deduction_notes = _deduction_papers(ledger, sums, result, tolerance, profile or {}, tax_law or {})
     missing_targets += deduction_stops
     advisories += deduction_notes
 
