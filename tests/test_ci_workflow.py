@@ -746,6 +746,15 @@ class TestTheDevToolingIsLockedLikeTheRuntime:
             "resolved for one platform only and the windows job would install "
             "a tree that does not fit it")
 
+    def test_the_runtime_lock_keeps_the_markers_of_the_other_interpreter(self):
+        """Dependabot rewrites a lock without `--universal`, and the packages
+        that only CPython needs then lose their marker while every job stays
+        green. `scripts/recompile-locks.sh` with `--upgrade-package` keeps it."""
+        pins = (REPO / "requirements.txt").read_text(encoding="utf-8").splitlines()
+        for name in ("cffi", "pycparser"):
+            pin = [line for line in pins if line.startswith(f"{name}==")]
+            assert pin and all("PyPy" in line for line in pin), f"{name} lost its marker: {pin}"
+
 
 def _report(*vulns, name="pillow", version="13.0.0", **package):
     return {"dependencies": [{"name": name, "version": version, "vulns": list(vulns), **package}]}
