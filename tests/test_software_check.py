@@ -700,7 +700,14 @@ SAVER = {
     "form_1040.line_16_tax": 34787, "form_1040.line_24_total_tax": 35207, "form_1040.line_35a_refund": 793,
     "california_540.line_17": 187500, "california_540.line_19": 181794, "california_540.line_31": 13345.48, "california_540.line_64": 13192.48,
     "california_540.line_111": 192.48}
-BY_HAND = {"new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
+# Income: 210,000 + 4,000 + 1,500 + 1,500. Tax: 2,385 + 8,772 + 22% of 83,990, and 15% of 4,500, less a credit of 240. California:
+# 217,000 - 1,500 + 2,000 - 11,412. Tax: twice 3,201.97 + 9.3% of 60,640, less 306.
+FUND_OWNERS = {
+    "form_1040.line_11_agi": 217000, "form_1040.line_12_standard_deduction": 31500, "form_1040.line_15_taxable_income": 185500,
+    "form_1040.line_16_tax": 30322.98, "form_1040.line_24_total_tax": 30082.98, "form_1040.line_35a_refund": 917.02,
+    "california_540.line_17": 217500, "california_540.line_19": 206088, "california_540.line_31": 12043.46, "california_540.line_64": 11737.46,
+    "california_540.line_115": 262.54}
+BY_HAND = {"fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
 
 
 @pytest.mark.parametrize("name", software_returns.RETURNS)

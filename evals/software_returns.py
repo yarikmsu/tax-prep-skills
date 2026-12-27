@@ -27,7 +27,7 @@ from pathlib import Path
 from agents.lib import review_findings
 from evals import ask, filing_2026
 from evals.ca_filing_2025 import YEAR
-from evals.households import CASES, _pages, job_changer, saver
+from evals.households import CASES, _pages, fund_owners, job_changer, saver
 
 NAME = "software_return.pdf"
 TOTALS = dict(review_findings._TOTALS + review_findings._CALIFORNIA_TOTALS)
@@ -93,6 +93,11 @@ RETURNS = {
         dict(wages=190000, interest=3500, long=4500, short=-8000, medicare=190000, withheld=34000, estimated=2000, excess_ira=7000,
              ca_changes=-3000, ca_withheld=12000, ca_estimated=1000), {"ca_changes": 0}, ("14", 3000), "California taxes the interest of Treasury bills",
         build=saver),
+    # The credit for foreign tax stands on line 20. California takes the refund out and the municipal fund in.
+    "fund_owners": Software(
+        dict(joint=True, wages=210000, dividends=4000, qualified=3000, long=1500, refund=1500, exempt=2000, care=240, withheld=31000,
+             ca_less=1500, ca_changes=2000, ca_withheld=12000), {"ca_changes": 0}, ("16", 2000), "California does not tax the municipal fund",
+        build=fund_owners),
     "stock_employee": Software(dict(wages=195250, short=2000, medicare=190000, withheld=37000, ca_withheld=13000), {"short": 47250},
                                ("7a", 2000), "the cost of company shares leaves out what was taxed as pay"),
     "young_family": Software(
@@ -134,6 +139,11 @@ MORE: dict[str, tuple[tuple[dict, tuple[str, float], str], ...]] = {
         ({"short": 0}, ("7a", -3000), "last year's loss is forgotten"),
         ({"estimated": 0, "ca_estimated": 0}, ("26", 2000), "the estimated payments are left out"),
         ({"excess_ira": 0}, ("23", 420), "the 6% tax on a Roth IRA payment above the income limit is left out")),
+    "fund_owners": (
+        ({"care": 0}, ("20", 240), "the credit for foreign tax is left out"),
+        ({"refund": 0, "ca_less": 0}, ("8", 1500), "last year's state refund is left out"),
+        ({"ca_less": 0}, ("14", 1500), "California taxes its own refund"),
+        ({"long": 0}, ("7a", 1500), "the capital gain that a fund paid out is left out")),
     "young_family": (({"children": 1}, ("19", 3666), "one of two children is left out"),),
     "retired_couple": (
         ({"ca_changes": 0}, ("14", 30600), "California taxes Social Security"),
@@ -162,12 +172,12 @@ def _steps(income: float, edges: tuple, rates: tuple) -> float:
 def software_lines(*, joint=False, wages=0, more_pay=0, interest=0, dividends=0, qualified=0, long=0, short=0, ira=(0, 0), pensions=(0, 0),
                    benefits=(0, 0), adjustments=0, itemized=0, older=0, senior=0, children=0, care=0, amt=0, medicare=0, withheld=0,
                    withheld_1099=0, withheld_8959=0, excess_ss=0, ca_changes=0, ca_itemized=0, ca_seniors=0, ca_care=0, renter=0,
-                   ca_amt=0, ca_withheld=0, estimated=0, ca_estimated=0, excess_ira=0, on_investments=.038, business=0, se_rate=.153, half_se=.5, qbi_rate=.2, year=YEAR) -> tuple[dict[str, float], dict[str, float]]:
+                   ca_amt=0, ca_withheld=0, estimated=0, ca_estimated=0, excess_ira=0, refund=0, exempt=0, ca_less=0, on_investments=.038, business=0, se_rate=.153, half_se=.5, qbi_rate=.2, year=YEAR) -> tuple[dict[str, float], dict[str, float]]:
     """Form 1040 and Form 540 as tax software fills them in, for the households here and no others."""
     law = FIGURES[year]
     gain, se_tax = max(-3000, long + short), round(business * .9235 * se_rate, 2)
     adjustments += round(se_tax * half_se, 2)
-    agi = wages + more_pay + interest + dividends + ira[1] + pensions[1] + benefits[1] + gain + business - adjustments
+    agi = wages + more_pay + interest + dividends + ira[1] + pensions[1] + benefits[1] + gain + business + refund - adjustments
     qbi = round(qbi_rate * (business - se_tax / 2), 2)
     deduction = max(law.standard * (2 if joint else 1) + older, itemized)
     taxable = max(0, agi - deduction - qbi - senior)
@@ -181,8 +191,8 @@ def software_lines(*, joint=False, wages=0, more_pay=0, interest=0, dividends=0,
     refundable = min(2200 * children - child, 1700 * children)
     paid = withheld + withheld_1099 + withheld_8959 + estimated + refundable + excess_ss
     federal = {
-        "1a": wages, "1h": more_pay, "1z": wages + more_pay, "2b": interest, "3a": qualified, "3b": dividends, "4a": ira[0], "4b": ira[1], "5a": pensions[0],
-        "5b": pensions[1], "6a": benefits[0], "6b": benefits[1], "7a": gain, "8": business, "9": agi + adjustments, "10": adjustments, "11a": agi,
+        "1a": wages, "1h": more_pay, "1z": wages + more_pay, "2a": exempt, "2b": interest, "3a": qualified, "3b": dividends, "4a": ira[0], "4b": ira[1], "5a": pensions[0],
+        "5b": pensions[1], "6a": benefits[0], "6b": benefits[1], "7a": gain, "8": business + refund, "9": agi + adjustments, "10": adjustments, "11a": agi,
         "12e": deduction, "13a": qbi, "13b": senior, "14": deduction + qbi + senior, "15": taxable, "16": tax, "17": amt, "18": tax + amt,
         "19": child, "20": care, "21": child + care, "22": tax + amt - child - care, "23": other, "24": total, "25a": withheld,
         "25b": withheld_1099, "25c": withheld_8959, "25d": withheld + withheld_1099 + withheld_8959, "26": estimated, "28": refundable,
@@ -193,14 +203,16 @@ def software_lines(*, joint=False, wages=0, more_pay=0, interest=0, dividends=0,
         federal = {moved.get(line, line): amount for line, amount in federal.items()}
     both = 2 if joint else 1
     ca_deduction = max(law.ca_standard * both, ca_itemized)
-    ca_taxable, bands = max(0, agi + ca_changes - ca_deduction), tuple(edge * both for edge in law.california)
+    ca_less += max(0, -ca_changes)
+    ca_agi = agi - ca_less + max(0, ca_changes)
+    ca_taxable, bands = max(0, ca_agi - ca_deduction), tuple(edge * both for edge in law.california)
     ca_tax = (round(_steps((ca_taxable - 51) // 100 * 100 + 100, bands, _CALIFORNIA_RATES)) if ca_taxable < 100000
               else _steps(ca_taxable, bands, _CALIFORNIA_RATES))
     exemptions = law.ca_person * (both + ca_seniors) + law.ca_child * children
     left = max(0, ca_tax - exemptions)
     ca_total, ca_paid = max(0, left - ca_care - renter) + ca_amt, ca_withheld + ca_estimated
     california = {
-        "13": agi, "14": max(0, -ca_changes), "15": agi - max(0, -ca_changes), "16": max(0, ca_changes), "17": agi + ca_changes,
+        "13": agi, "14": ca_less, "15": agi - ca_less, "16": max(0, ca_changes), "17": ca_agi,
         "18": ca_deduction, "19": ca_taxable, "31": ca_tax, "32": exemptions, "33": left, "35": left, "40": ca_care, "46": renter,
         "47": ca_care + renter, "48": max(0, left - ca_care - renter), "61": ca_amt, "62": 0, "64": ca_total, "71": ca_withheld,
         "72": ca_estimated, "78": ca_paid, "97": max(0, ca_paid - ca_total), "111": max(0, ca_total - ca_paid), "115": max(0, ca_paid - ca_total)}
@@ -208,7 +220,7 @@ def software_lines(*, joint=False, wages=0, more_pay=0, interest=0, dividends=0,
 
 
 _TITLES_1040 = {
-    "1a": "Total amount from Form(s) W-2, box 1", "1h": "Other earned income", "1z": "Add lines 1a through 1h", "2b": "Taxable interest", "3a": "Qualified dividends",
+    "1a": "Total amount from Form(s) W-2, box 1", "1h": "Other earned income", "1z": "Add lines 1a through 1h", "2a": "Tax-exempt interest", "2b": "Taxable interest", "3a": "Qualified dividends",
     "3b": "Ordinary dividends", "4a": "IRA distributions", "4b": "Taxable amount", "5a": "Pensions and annuities", "5b": "Taxable amount",
     "6a": "Social security benefits", "6b": "Taxable amount", "7a": "Capital gain or (loss)", "8": "Additional income from Schedule 1, line 10",
     "9": "Total income", "10": "Adjustments to income from Schedule 1, line 26", "11a": "Adjusted gross income",
