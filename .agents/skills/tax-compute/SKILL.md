@@ -16,8 +16,8 @@ Compute all tax form line values from parsed source data.
 
 ## Prerequisites
 - `taxpayer_profile.json` must exist
-- `result.json` must have parsed income data (run `/tax-parse` first). `/tax-setup` left out the sections that the interview ruled
-  out: when a document needs one, copy that section from `agents/templates/result_template.json`
+- `result.json` must have parsed income data (run `/tax-parse` first). `/tax-setup` left out the forms of other
+  states, and Form 1116 without foreign tax: when a document needs one, copy it from `agents/templates/result_template.json`
 - `tax_law_{year}.json` must exist (run `/tax-setup` first)
 - `summaries/*.md` should exist with detailed parsed data
 

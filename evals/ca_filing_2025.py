@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 from agents.lib import capabilities, parse_records, parse_utils
+from agents.lib.return_builder import blank_result
 from agents.lib.secure_fs import secure_path, write_secure
 from agents.lib.tax_law_fetcher import create_empty_tax_law, create_state_template, save_tax_law, set_figure
 from evals.fixture import _document
@@ -148,7 +149,7 @@ def make_workspace(workspace: Path) -> None:
     documents.mkdir()
     secure_path(documents)
     profile = {
-        "tax_year": YEAR, "filing_status": "Single", "address": {"state": "CA"},
+        "tax_year": YEAR, "filing_status": "Single", "primary": {"first_name": "Alex"}, "address": {"state": "CA"},
         "residency": {"domicile_state": "CA", "days_present_by_state": {"CA": 365}}, "dependents": [],
         "flags": dict.fromkeys(capabilities._REQUIRED_GATE_FLAGS, False) | dict.fromkeys((
             "age_65_plus_primary", "ca_has_blind_exemption", "ca_has_nonw2_payments",
@@ -179,6 +180,7 @@ def joint_employees(workspace: Path) -> None:
     path = workspace / "taxpayer_profile.json"
     profile = read_json(path)
     profile["filing_status"] = "MFJ"
+    profile["spouse"] = {"first_name": "Robin"}
     profile["flags"]["age_65_plus_spouse"] = False
     profile["ca_exemptions"].update(spouse_can_be_claimed=False, spouse_blind=False)
     write_json(path, profile)
@@ -328,9 +330,9 @@ def parse_sources(workspace: Path, *, unread_box_2: bool = False) -> list[dict]:
 def prepare_return(workspace: Path, records: list[dict]) -> None:
     """Supply the elections and brokerage classification normally set by the skill."""
     template = read_json(ROOT / "agents" / "templates" / "result_template.json")
-    result = {name: template[name] for name in ("meta", "form_1040", "schedule_d", "california_540")}
-    status = read_json(workspace / "taxpayer_profile.json")["filing_status"]
-    result["meta"] = {"filing_status": status, "tax_year": YEAR, "limitations": []}
+    profile = read_json(workspace / "taxpayer_profile.json")
+    status = profile["filing_status"]
+    result = blank_result(template, profile, status)
     law = read_json(workspace / LAW)
     (broker,) = [record for record in records if record["form_type"] == "1099-B"]
     proceeds = broker["key_boxes"]["capital_proceeds"]
@@ -346,7 +348,7 @@ def prepare_return(workspace: Path, records: list[dict]) -> None:
     result["schedule_d"]["line_16_combined"] = proceeds - basis
     form["line_7_capital_gain"] = proceeds - basis
     form["line_12_standard_deduction"] = law["federal"]["filing_statuses"][status.lower()]["standard_deduction"]
-    result["california_540"].update(ca_filing_status=status, ca_deduction=law["state"]["standard_deduction"][status.lower()],
+    result["california_540"].update(ca_deduction=law["state"]["standard_deduction"][status.lower()],
                                     ca_deduction_method="standard", ca_preference_adjustments=0,
                                     ca_preference_adjustments_confirmed=True)
     books = next((record for record in records if record["form_type"] == "business books"), None)
@@ -400,7 +402,7 @@ def compute(workspace: Path, *, unread_box_2: bool = False) -> None:
     prepare_return(workspace, records)
     run(workspace, "return_builder")
     result = read_json(workspace / "result.json")
-    if "schedule_c" in result:
+    if result["schedule_c"].get("activities"):
         record_business_overlap(workspace)
     record_deduction(workspace)
     validate(workspace)

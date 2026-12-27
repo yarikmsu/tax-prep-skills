@@ -154,7 +154,7 @@ After the carryforward questions in Group 9, check whether `archive/{year - 1}/`
 > Detected prior-year archive at `archive/{year - 1}/`. Running `/tax-rollover {year - 1}` to pre-fill carryforwards, identity, dependents (with age tick), and recurring payer list.
 
 Rollover reads both files of this year. Save the profile as far as it is known (step 3), and write the blank `result.json` with the
-command of step 5. Step 5 writes it again after the interview, since the pulled balances can add sections.
+command of step 5. Step 5 writes it again after the interview.
 
 Invoke `/tax-rollover {year - 1}` inline. The rollover skill asks the user its own questions, one category at a time (and falls back to `answers.md` in a non-interactive run).
 
@@ -250,9 +250,9 @@ STOP rule above binds every fetch in them.
   sh agents/lib/run.sh -m agents.lib.return_builder --blank
   ```
   For California add `--ca-status` with the confirmed filing status of the state: Single, MFJ, MFS, HoH or QSS.
-  It fills the header and the people from the profile, keeps the form of this person's state or declared filing plan, and leaves
-  out each section that the interview answered with no. Run it again when an answer changes. It
-  refuses when figures were entered: add `--replace` only after the user's yes in step 0.1. `/tax-compute` fills the rest. The
+  It fills the header and the people from the profile, and keeps only the form of this person's state or declared filing plan.
+  Leave the blank federal sections: every check passes over them. Run it again when an answer changes. It
+  refuses when something was entered: add `--replace` only after the user's yes in step 0.1. `/tax-compute` fills the rest. The
   check of `/tax-verify` does not read this file, and next year `/tax-archive` does.
 
 - Copy `agents/templates/answers_template.md` → `answers.md`. **Where `answers.md` exists for {year}, never copy over it:**

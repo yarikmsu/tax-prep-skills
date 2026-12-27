@@ -267,9 +267,9 @@ no extractor reads. Its extensions are the tie-out's, held equal by test.
   Form 8949 only. Writes no scenarios/ artifact (it's a parser).
 
 **Blank result (written by `/tax-setup` step 5):** `return_builder --blank` makes `result.json` from the template and the
-profile. A section goes only when each question about it was answered no. A section that depends on an amount stays with its
-`_include_if` marker, which the PDF reads as scaffolding while its figures are zero. State sections follow
-`state/registry.py`, so a new state needs no change here. No tax figure is read.
+profile. It keeps the form of the person's state, found through `state/registry.py`, and every federal section but two:
+`state_planning_inputs`, and `form_1116_ftc` without foreign tax. The checks and the PDF pass over the other blank sections.
+Flags do not remove sections, because several ship as `false` before anyone asked. No tax figure is read.
 
 **Calendar artifact (emitted by `/tax-setup`, regeneratable standalone):**
 - **`/tax-calendar`** — quarterly reminder calendar: regenerates

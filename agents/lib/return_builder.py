@@ -3422,49 +3422,15 @@ def _record_the_check(workspace: Path, inputs: "dict | None", outcome: str,
 
 BLANK_TEMPLATE = Path(__file__).resolve().parents[1] / "templates" / "result_template.json"
 
-# The questions of each section. It goes when every one of them was answered no.
-_SECTION_QUESTIONS = {
-    "schedule_c": ("has_self_employment",),
-    "schedule_se": ("has_self_employment",),
-    "schedule_d": ("has_capital_gains", "sold_depreciated_real_property", "has_crypto"),
-    "form_8949": ("has_capital_gains", "sold_depreciated_real_property", "has_crypto"),
-    "crypto_summary": ("has_crypto",),
-    "form_8889_hsa": ("has_hsa",),
-    "section_988_fx": ("has_foreign_bond",),
-    "form_8621_pfic": ("has_pfic_taxable_event",),
-    "form_1116_ftc": ("has_foreign_tax_paid",),
-    "form_8938_fatca": ("has_foreign_accounts", "has_foreign_financial_account"),
-    "fbar_fincen_114": ("has_foreign_accounts", "signature_authority_foreign_accounts"),
-    "form_1099r_401k_rollover": ("has_1099r",),
-    "form_8863": ("has_education_expenses",),
-    "form_8606": ("has_backdoor_roth", "has_roth_conversion", "has_ira_contributions", "has_1099r"),
-    "ira_contribution": ("has_ira_contributions",),
-    "schedule_e_rentals": ("has_rental_income",),
-}
-# What last year's return left, which needs the section whatever the answers of this year are.
-_SECTION_BALANCES = {
-    "form_8606": ("ira_basis", "ira_basis_by_taxpayer", "ira_basis_unresolved"),
-    "form_1116_ftc": ("imported_ftc_baskets", "unused_ftc_carryforward"),
-    "schedule_d": ("capital_loss_carryforward", "capital_loss_carryforward_short_term", "capital_loss_carryforward_long_term"),
-}
+
+def _state_sections(code: str | None = None) -> list[str]:
+    from agents.lib.tax_computations.state.registry import STATE_SECTIONS
+
+    return [row.section for row in STATE_SECTIONS if code in (None, row.code)]
 
 
-def _carried(value: object) -> bool:
-    return any(value.values()) if isinstance(value, dict) else bool(value)
-
-
-def _sections_ruled_out(profile: dict) -> set[str]:
-    from agents.lib import capabilities
-    from agents.lib.tax_computations.federal.rentals import rental_planning_block
-
-    flags, before = profile.get("flags") or {}, profile.get("prior_year") or {}
-    out = {section for section, asked in _SECTION_QUESTIONS.items()
-           if all(flags.get(name) is False for name in asked) and not any(_carried(before.get(name)) for name in _SECTION_BALANCES.get(section, ()))}
-    if rental_planning_block(profile):
-        out.discard("schedule_e_rentals")
-    if not capabilities._form_8962_required(flags):
-        out.add("form_8962")
-    return out
+def _california_sections() -> set[str]:
+    return set(_state_sections("CA"))
 
 
 def _other_state_sections(profile: dict) -> tuple[set[str], str | None]:
@@ -3479,7 +3445,7 @@ def _other_state_sections(profile: dict) -> tuple[set[str], str | None]:
     if state is None:
         raise ReturnBuilderError("Set address.state in taxpayer_profile.json, a 2-letter code")
     kept = next((row for row in STATE_SECTIONS if row.code == state and (row.variant is not None) == planned), None)
-    out = {row.section for row in STATE_SECTIONS} - ({kept.section} if kept else set())
+    out = set(_state_sections()) - ({kept.section} if kept else set())
     return out | (set() if state == "CA" else {"schedule_ca_itemized"}), kept.variant if kept else None
 
 
@@ -3498,32 +3464,36 @@ def _check_the_people(profile: dict) -> None:
             raise ReturnBuilderError("An ssn_last4 in taxpayer_profile.json holds more than the last four digits. Correct it there first")
 
 
-def _holds_a_figure(value: object) -> bool:
-    """A figure or a row was entered. The template itself holds neither."""
-    if isinstance(value, dict):
-        return any(_holds_a_figure(part) for part in value.values())
-    return bool(value) if isinstance(value, (int, float, list)) and not isinstance(value, bool) else False
+def _entered(old: object, blank: object) -> bool:
+    """Something in `old` is neither empty nor the template's own text."""
+    if isinstance(old, dict):
+        shape = blank if isinstance(blank, dict) else {}
+        return any(_entered(value, shape.get(key)) for key, value in old.items() if not key.startswith("_"))
+    return bool(old) and old != blank
 
 
-def _refuse_to_replace(target: Path, year: object, replace: bool) -> None:
+def _entered_work(old: dict, template: dict) -> bool:
+    """Work that a new blank form would lose. The header, the people and the California status come from the profile and the command."""
+    shape = {**template, "income_summary_by_person": dict.fromkeys(
+        old.get("income_summary_by_person") or {}, template["income_summary_by_person"]["primary"])}
+    ours = {"tax_year", "filing_status", "ny_return_type", "ca_filing_status"}
+    return any(_entered({key: value for key, value in section.items() if key not in ours} if isinstance(section, dict) else section, shape.get(name))
+               for name, section in old.items() if name not in ("taxpayers", "dependents") and not name.startswith("_"))
+
+
+def _refuse_to_replace(old: dict, template: dict, year: object, replace: bool) -> None:
     """A blank form of the year is written again as often as the interview changes. Entered work needs the person's yes."""
-    if target.is_symlink():
-        raise ReturnBuilderError("result.json is a link to another place")
-    if not target.exists():
-        return
-    old = _read_json(target, "result.json")
     if (old.get("meta") or {}).get("tax_year") != year:
         raise ReturnBuilderError("result.json belongs to another tax year: run /tax-archive for that year first")
-    entered = any(_holds_a_figure(section) for name, section in old.items() if name not in ("meta", "taxpayers", "dependents"))
-    if entered and not replace:
-        raise ReturnBuilderError("result.json already holds figures. Ask the person, and only after a yes add --replace")
+    if _entered_work(old, template) and not replace:
+        raise ReturnBuilderError("result.json already holds entered work. Ask the person, and only after a yes add --replace")
 
 
 def blank_result(template: dict, profile: dict, ca_status: str | None = None) -> dict:
-    """The template for this person: the header and the people from the profile, without the sections that the interview ruled out.
+    """The template for this person: the header and the people from the profile, and only their own state's form.
 
-    No tax figure is read or written. An open question keeps its section, and so does a section that depends on an amount, such as Form
-    6251: /tax-compute decides those. The text of a refusal never holds a value of the profile."""
+    No tax figure is read or written. The blank federal sections stay: the checks and the PDF pass over them, and no answer of the
+    interview can then remove a form by mistake. The text of a refusal never holds a value of the profile."""
     if type(profile.get("tax_year")) is not int:
         raise ReturnBuilderError("Set tax_year in taxpayer_profile.json, four digits")
     try:
@@ -3532,13 +3502,16 @@ def blank_result(template: dict, profile: dict, ca_status: str | None = None) ->
         raise ReturnBuilderError("Set filing_status in taxpayer_profile.json: Single, MFJ, MFS, HoH or QSS") from None
     _check_the_people(profile)
     other_states, variant = _other_state_sections(profile)
-    # A null `state_planning_inputs` would read as a finished worksheet.
-    gone = _sections_ruled_out(profile) | other_states | {"state_planning_inputs"}
+    # A null `state_planning_inputs` would read as a finished worksheet, and the tie-out reads a blank Form 1116 as an unfinished one.
+    gone = other_states | {"state_planning_inputs"}
+    if (profile.get("flags") or {}).get("has_foreign_tax_paid") is not True and not (profile.get("prior_year") or {}).get("imported_ftc_baskets"):
+        gone.add("form_1116_ftc")
     result = {key: value for key, value in copy.deepcopy(template).items() if key not in gone}
     result["meta"].update(tax_year=profile["tax_year"], filing_status=profile["filing_status"])
     if variant == "IT203":
         result["meta"]["ny_return_type"] = variant
-    people = {who: profile[who] for who in ("primary", "spouse") if (profile.get(who) or {}).get("first_name")}
+    couple = _canonical_status(profile["filing_status"], "filing_status") in ("MFJ", "MFS")
+    people = {who: profile[who] for who in (("primary", "spouse") if couple else ("primary",)) if (profile.get(who) or {}).get("first_name")}
     address = profile.get("address") or {}
     place = " ".join(part for part in (address.get("state"), address.get("zip")) if part)
     result["taxpayers"] = {who: _blank_person(person) for who, person in people.items()} | {
@@ -3550,7 +3523,7 @@ def blank_result(template: dict, profile: dict, ca_status: str | None = None) ->
         if who in people and fields is not None:
             name = people[who]["first_name"].lower()
             income[name if name not in income else f"{name} ({who})"] = fields
-    if california := next((result[name] for name in ("california_540", "california_540nr") if name in result), None):
+    if california := next((result[name] for name in _california_sections() if name in result), None):
         california["ca_filing_status"] = ca_status
     else:
         for name in ("california_refund", "ca_savings"):
@@ -3564,18 +3537,24 @@ def _write_blank(workspace: Path, *, replace: bool, ca_status: str | None) -> st
     from agents.lib.capabilities import CapabilityError
 
     target = workspace / "result.json"
+    if target.is_symlink():
+        raise ReturnBuilderError("result.json is a link to another place")
+    old = _read_json(target, "result.json") if target.exists() else None
+    if old is not None and ca_status is None:
+        ca_status = next((old[name].get("ca_filing_status") for name in _california_sections() if isinstance(old.get(name), dict)), None)
     try:
         template = json.loads(BLANK_TEMPLATE.read_text(encoding="utf-8"))
         result = blank_result(template, json.loads((workspace / PROFILE_NAME).read_text(encoding="utf-8")), ca_status)
+        if old is not None:
+            _refuse_to_replace(old, template, result["meta"]["tax_year"], replace)
     except (ValueError, TypeError, AttributeError, KeyError, OSError, CapabilityError):
         # Their words can hold a value of the profile.
         raise ReturnBuilderError("Could not make result.json. Check that taxpayer_profile.json is there, is valid JSON and has a "
                                  "2-letter address.state") from None
-    _refuse_to_replace(target, result["meta"]["tax_year"], replace)
     write_secure(target, json.dumps(result, indent=2, ensure_ascii=False) + "\n")
-    sections = [name for name, section in result.items() if isinstance(section, dict)]
-    said = f"Wrote result.json, a blank form with {len(sections)} sections: {', '.join(sections)}"
-    if ca_status is None and {"california_540", "california_540nr"} & set(result):
+    states = [name for name in _state_sections() if name in result]
+    said = f"Wrote result.json, a blank form with {', '.join(states) or 'no state form'}"
+    if ca_status is None and _california_sections() & set(result):
         said += "\nCalifornia's own filing status is not recorded: confirm it with the person and run this again with --ca-status"
     return said
 
@@ -3592,13 +3571,13 @@ def _main(argv: list) -> int:
                       help="show the proposed CA payment count/total and matching-row "
                            "questions before ca_verified; read only the profile, write nothing")
     modes.add_argument("--blank", action="store_true",
-                       help="write the blank result.json of a new return from the template and the profile; refuses when figures were entered")
+                       help="write the blank result.json of a new return from the template and the profile; refuses when something was entered")
     modes.add_argument("--check", action="store_true",
                         help="report the lines that disagree and write nothing; "
                              "exit 2 if any do. This mode, and only this mode, "
                              "records Step 12.6's verdict in the validation "
                              "receipt")
-    parser.add_argument("--replace", action="store_true", help="with --blank: write over entered figures, after the person said yes")
+    parser.add_argument("--replace", action="store_true", help="with --blank: write over entered work, after the person said yes")
     parser.add_argument("--ca-status", choices=("Single", "MFJ", "MFS", "HoH", "QSS"), help="with --blank: the confirmed California filing status")
     try:
         args = parser.parse_args(argv)

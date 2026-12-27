@@ -40,29 +40,12 @@ def test_two_people_with_one_first_name_keep_their_own_rows():
     assert {"alex", "alex (spouse)"} <= set(out["income_summary_by_person"])
 
 
-def test_a_section_goes_only_when_the_interview_answered_no():
-    plain = _blank()
-    for gone in ("schedule_c", "schedule_se", "schedule_d", "form_8949", "crypto_summary", "form_8889_hsa", "form_8606", "ira_contribution",
-                 "schedule_e_rentals", "form_1116_ftc", "form_8863", "form_8962", "fbar_fincen_114", "state_planning_inputs"):
-        assert gone not in plain, gone
-    # Nothing of the interview says that these do not apply, so they stay for /tax-compute.
-    for kept in ("form_1040", "schedule_a", "form_6251", "interest_detail", "form_8959_additional_medicare", "schedule_1a", "california_540"):
-        assert kept in plain, kept
-    asked = _blank(has_self_employment=True, has_capital_gains=True, has_hsa=True, has_ira_contributions=True, claims_premium_tax_credit=True)
-    assert {"schedule_c", "schedule_se", "schedule_d", "form_8949", "form_8889_hsa", "form_8606", "ira_contribution", "form_8962"} <= set(asked)
-
-
-@pytest.mark.parametrize("flag, section", [
-    ("has_self_employment", "schedule_c"), ("has_capital_gains", "schedule_d"), ("has_hsa", "form_8889_hsa"), ("has_1099r", "form_1099r_401k_rollover"),
-    ("signature_authority_foreign_accounts", "fbar_fincen_114"), ("has_rental_income", "schedule_e_rentals")])
-def test_an_open_question_keeps_its_section(flag, section):
-    assert section not in _blank()
-    assert section in _blank(**{flag: None})
-
-
-def test_crypto_and_foreign_shares_bring_their_forms():
-    assert {"schedule_d", "form_8949", "crypto_summary"} <= set(_blank(has_crypto=True))
-    assert "form_8938_fatca" in _blank(has_foreign_financial_account=True)
+def test_no_answer_of_the_interview_removes_a_federal_form_but_1116():
+    """Several flags ship as `false` before anyone asked, so a no is no proof."""
+    states = {"california_540", "california_540nr", "schedule_ca_itemized", "new_york_it201", "new_york_it203", "north_carolina_d400",
+              "florida_state", "washington_ltcg_excise"}
+    assert set(TEMPLATE) - set(_blank()) == states - {"california_540", "schedule_ca_itemized"} | {"form_1116_ftc", "state_planning_inputs"}
+    assert "form_1116_ftc" in _blank(has_foreign_tax_paid=True)
 
 
 @pytest.mark.parametrize("state, kept", [
@@ -87,13 +70,16 @@ def test_a_declared_part_year_return_changes_the_state_form():
     assert "new_york_it203" in out and "new_york_it201" not in out and out["meta"]["ny_return_type"] == "IT203"
 
 
-def test_a_basis_or_a_carried_credit_of_last_year_keeps_its_form():
+def test_a_foreign_tax_credit_of_last_year_keeps_its_form():
     person = households.profile("Single", ALEX)
-    person["prior_year"].update(ira_basis=5000, imported_ftc_baskets=[{"category": "passive"}])
-    out = return_builder.blank_result(TEMPLATE, person)
-    assert "form_8606" in out and "form_1116_ftc" in out
-    person["prior_year"]["rental_carryforward"] = {"properties": []}
-    assert "schedule_e_rentals" in return_builder.blank_result(TEMPLATE, person)
+    person["prior_year"]["imported_ftc_baskets"] = [{"category": "passive"}]
+    assert "form_1116_ftc" in return_builder.blank_result(TEMPLATE, person)
+
+
+@pytest.mark.parametrize("status", ["Single", "HoH", "QSS"])
+def test_a_spouse_left_in_the_profile_is_not_on_a_return_of_one_person(status):
+    out = return_builder.blank_result(TEMPLATE, households.profile(status, COUPLE))
+    assert "spouse" not in out["taxpayers"] and "robin" not in out["income_summary_by_person"]
 
 
 @pytest.mark.parametrize("who", ["primary", "dependents"])
@@ -149,11 +135,14 @@ def test_a_blank_form_is_written_again_and_entered_work_needs_a_yes(tmp_path):
     assert done.returncode == 0 and "--ca-status" not in done.stdout
     result = json.loads(path.read_text(encoding="utf-8"))
     assert result["meta"]["filing_status"] == "HoH" and result["california_540"]["ca_filing_status"] == "HoH"
-    assert _run(tmp_path).returncode == 0, "a person and a child are no figures"
-    for entered in ({"form_1040": {"line_1a_wages": 90000}}, {"interest_detail": {"items": [{"payer": "Bank"}]}}):
+    assert _run(tmp_path).returncode == 0, "a person and a child are no entered work"
+    assert json.loads(path.read_text(encoding="utf-8"))["california_540"]["ca_filing_status"] == "HoH", "the confirmed status stays"
+    for entered in ({"form_1040": {"line_1a_wages": 90000}}, {"interest_detail": {"items": [{"payer": "Bank"}]}},
+                    {"form_1040": {"digital_asset_question": "Yes"}}, {"fbar_fincen_114": {"required": True}},
+                    {"meta": result["meta"] | {"exchange_rates": {"EUR": 1.08}}}, {"income_summary_by_person": {"alex": {"w2_wages": 5}}}):
         path.write_text(json.dumps(result | entered))
         refused = _run(tmp_path)
-        assert refused.returncode == 1 and "already holds figures" in refused.stderr and json.loads(path.read_text()) == result | entered
+        assert refused.returncode == 1 and "already holds entered work" in refused.stderr and json.loads(path.read_text()) == result | entered
     assert _run(tmp_path, "--replace").returncode == 0 and "Bank" not in path.read_text()
 
 
@@ -163,6 +152,18 @@ def test_the_file_of_another_year_is_never_replaced(tmp_path):
     _save(tmp_path)
     refused = _run(tmp_path, "--replace")
     assert refused.returncode == 1 and "/tax-archive" in refused.stderr and json.loads(path.read_text())["meta"]["tax_year"] == 2024
+
+
+def test_a_link_is_never_followed(tmp_path):
+    other = tmp_path / "elsewhere.json"
+    other.write_text(json.dumps({"meta": {"tax_year": 2025}}))
+    try:
+        (tmp_path / "result.json").symlink_to(other)
+    except OSError:
+        pytest.skip("this computer allows no links")
+    _save(tmp_path)
+    refused = _run(tmp_path, "--replace")
+    assert refused.returncode == 1 and "link" in refused.stderr and json.loads(other.read_text()) == {"meta": {"tax_year": 2025}}
 
 
 def test_the_two_options_go_only_with_blank(tmp_path):
