@@ -2649,7 +2649,7 @@ def render_markdown(r: HarvestReport) -> str:
         lines += [f"| Short-term capital-loss carryforward added | {_money(added['short_term'])} |",
                   f"| Long-term capital-loss carryforward added | {_money(added['long_term'])} |"]
     lines += [f"| Wash-sale loss deferred into replacement basis | {_money(basis['deferred'])} |",
-              f"| Wash-sale loss permanently disallowed | {_money(basis['permanent'])} |",
+              f"| Loss this plan loses for good (an IRA bought the replacement) | {_money(basis['permanent'])} |",
               f"| Wash-sale loss with unresolved replacement basis | {_money(basis['unresolved'])} |",
               ""]
     if r.replacement_basis_by_order:

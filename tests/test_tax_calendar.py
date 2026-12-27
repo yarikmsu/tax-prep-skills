@@ -21,6 +21,16 @@ def test_events_1040es_returns_four_quarters():
     assert [e.quarter_label for e in events] == ["Q1", "Q2", "Q3", "Q4"]
 
 
+@pytest.mark.parametrize("reminders, tax", [(cal.events_1040es, "federal"), (cal.events_ca_es, "California"),
+                                            (cal.events_ny_es, "New York"), (cal.events_nc_es, "North Carolina")])
+def test_a_payment_reminder_says_when_nothing_is_due_and_who_owes_one(reminders, tax):
+    """A person with enough withheld gets no bill. One with a first business is not told that the reminder is for others."""
+    for event in reminders(2026):
+        assert event.summary.startswith("If your withholding falls short: ")
+        assert f"the {tax} tax withheld from your pay reaches the {tax} safe harbor" in event.description
+        assert "also in its first year" in event.description
+
+
 def test_events_1040es_uses_statutory_dates():
     events = cal.events_1040es(2026)
     dates = [e.date for e in events]

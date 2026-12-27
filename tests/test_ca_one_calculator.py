@@ -83,6 +83,7 @@ def test_before_the_booklet_the_credit_is_the_one_form_540_es_names():
     state = _project(law, last_year=_last_year(_exemptions(140, 390)))
     assert (state.exemption_credit, state.tax) == (670, 4530)
     assert "Form 540-ES" in state.exemption_note
+    assert "`state.exemption_phaseout` are in this year's tax-law file" in state.exemption_note, "a fetched amount alone is not used"
 
 
 def test_the_years_own_credit_replaces_the_estimate():
