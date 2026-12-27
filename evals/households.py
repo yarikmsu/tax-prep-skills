@@ -340,6 +340,8 @@ def job_changer(workspace: Path, *, deferrals: tuple[float, float] = (0, 0)) -> 
     facts = profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer")}, has_hsa=True, has_1099r=True, **both)
     facts["hsa_detail"].update(coverage_type="self_only", eligible_months=12, last_month_rule=False)
     documents = _workspace(workspace, facts, NEW_JOB + (TWO_PLANS if both else ""))
+    if both:  # the state tax and the disability insurance of two jobs are more than the standard deduction
+        _answer(workspace, "- **Deduction:** the standard deduction.", "- **Deduction:** whichever is larger, federal and California each.")
     write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 110000, 20000, 7000, hsa=1500, deferral=deferrals[0])
     write_w2(documents / "W2_Bayline.pdf", "Bayline Systems Inc", "45-6789012", "Alex Sample", 95000, 17000, 6000, deferral=deferrals[1])
     write_1099r(documents / "1099R_AcmePlan.pdf", "Acme Widgets 401(k) Plan", "Alex Sample", 60000, "0.00", "G", "")

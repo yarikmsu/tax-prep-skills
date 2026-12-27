@@ -684,6 +684,23 @@ NEW_PARENTS = {
     "form_1040.line_11_agi": 229000, "form_1040.line_12_standard_deduction": 53449, "form_1040.line_15_taxable_income": 171551,
     "form_1040.line_16_tax": 27165.22, "form_1040.line_24a": 24965.22, "form_1040.line_35a_refund": 2034.78, "california_540.line_17": 231500,
     "california_540.line_19": 193500, "california_540.line_31": 10630.62, "california_540.line_64": 9823.62, "california_540.line_115": 3676.38}
+# 2025, worked by hand. The federal tax up to 103,350 is 1,192.50 + 4,386 + 12,072.50 = 17,651, and California's up to 72,724 is
+# 110.79 + 303.70 + 607.52 + 965.40 + 1,214.56 = 3,201.97.
+# Income: 205,000 + 5,500 - 2,000. Tax: 17,651 + 24% of 89,342. With 0.9% of 34,000. Paid: 37,000 + 6.2% of 57,900.
+# California: 212,000 - 5,706. Tax: 3,201.97 + 9.3% of 133,570, less 153.
+TWO_PLANS = {
+    "form_1040.line_11_agi": 208500, "form_1040.line_12_standard_deduction": 15808, "form_1040.line_15_taxable_income": 192692,
+    "form_1040.line_16_tax": 39093.08, "form_1040.line_24_total_tax": 39399.08, "form_1040.line_35a_refund": 1190.72,
+    "california_540.line_17": 212000, "california_540.line_19": 206294, "california_540.line_31": 15623.98, "california_540.line_64": 15470.98,
+    "california_540.line_111": 2470.98}
+# Income: 190,000 + 3,500 - 3,000. Tax: 17,651 + 24% of 71,400. With 6% of 7,000. Paid: 34,000 + 2,000.
+# California: 187,500 - 5,706. Tax: 3,201.97 + 9.3% of 109,070, less 153. Paid: 12,000 + 1,000.
+SAVER = {
+    "form_1040.line_11_agi": 190500, "form_1040.line_12_standard_deduction": 15750, "form_1040.line_15_taxable_income": 174750,
+    "form_1040.line_16_tax": 34787, "form_1040.line_24_total_tax": 35207, "form_1040.line_35a_refund": 793,
+    "california_540.line_17": 187500, "california_540.line_19": 181794, "california_540.line_31": 13345.48, "california_540.line_64": 13192.48,
+    "california_540.line_111": 192.48}
+BY_HAND = {"new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
 
 
 @pytest.mark.parametrize("name", software_returns.RETURNS)
@@ -691,7 +708,7 @@ def test_a_right_software_return_has_the_lines_worked_by_hand(name):
     case = software_returns.RETURNS[name]
     federal, california = software_returns.software_lines(**case.typed, year=case.year)
     compared = 0
-    for path, value in (NEW_PARENTS if case.build else CASES[name].lines).items():
+    for path, value in (BY_HAND[name] if name in BY_HAND else CASES[name].lines).items():
         section, line = path.split(".")
         got = (federal.get(_LINES.get(line, "")) if section == "form_1040" else
                california.get(line.removeprefix("line_")) if section == "california_540" else None)
