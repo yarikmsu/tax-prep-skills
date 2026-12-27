@@ -728,7 +728,10 @@ def _check_papers(workspace: Path, given: list[str]) -> None:
     """The papers of an agent that checks the software's return. They need no result.json."""
     names, year = _software(workspace, given)
     profile = json.loads(resolve_under_workspace("taxpayer_profile.json", workspace).read_text(encoding="utf-8"))
-    fixed = "\n".join(f"  - {line}" for line in figures_fixed_by_law(year, profile.get("filing_status")))
+    try:
+        fixed = "\n".join(f"  - {line}" for line in figures_fixed_by_law(year, profile.get("filing_status")))
+    except ValueError as exc:
+        raise ReviewFindingError(f"taxpayer_profile.json: {exc}") from None
     mark, (totals, _) = papers_mark(workspace, year, *names), _totals(workspace)
     _write_papers(workspace, year, "software-check", _CHECK.format(
         year=year, mark=mark, fixed=f"- Federal amounts that the law fixes for {year}. California has its own rules.\n{fixed}\n" if fixed else "", totals=", ".join(f'"{key}": {{"software": 0, "right": 0}}' for key in totals),

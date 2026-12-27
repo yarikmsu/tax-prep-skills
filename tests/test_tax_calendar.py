@@ -1726,6 +1726,9 @@ def test_every_calendar_has_the_day_to_file():
     assert "any other state's return" in due[0].description
     for state, step in (("NY", "Form IT-370 with the payment"), ("NC", "Form D-410 by then"), ("WA", "My DOR"), ("CA", "until October 15 to file, with no form")):
         assert step in cal.event_filing(2026, state).description
+    # April 15, 2028 is a Saturday and Monday is a holiday in Washington, D.C., which moves the federal day and California's to Tuesday.
+    assert "are due April 18, 2028" in cal.event_filing(2027, "CA").description
+    assert cal.event_filing(2027, "NY").date.day == 18 and "are due April 17, 2028" in cal.event_filing(2027, "NY").description
     [california] = [e for e in cal.build_events(_profile(address={"state": "CA"}), 2026) if e.category == "filing"]
     assert "Form 540" in california.description and "October 15" in california.description
     [weekend] = [e for e in cal.build_events(_profile(tax_year=2027), 2027) if e.category == "filing"]

@@ -5,7 +5,7 @@ import re
 
 from agents.lib import capabilities, tax_law_fetcher as cache
 from agents.lib.projection import _full_status_key, _section_computed
-from agents.lib.tax_computations._shared import filing_status_conflict, qbi_status_key  # noqa: E402
+from agents.lib.tax_computations._shared import _normalize_filing_status, filing_status_conflict, qbi_status_key  # noqa: E402
 from agents.lib.tax_computations.state.registry import CA_FAMILY_CREDIT_LINES, STATE_SECTIONS, ca_section_key
 from agents.lib.yoy_diff import _section_present
 
@@ -442,12 +442,12 @@ def figures_fixed_by_law(year: int, filing_status: str) -> list[str]:
     """Federal amounts that a statute names and the engine holds as constants, in words, for an agent that may not use what it remembers.
 
     The cache has no place for them. Only for years whose Form 2441 rates were read, from the first year of today's state tax cap."""
+    status = _normalize_filing_status(filing_status)
     from agents.lib import tax_computations as engine
     from agents.lib.tax_computations.federal import salt
 
     if not salt.phasedown_applies(year) or year not in engine._DCC_REVIEWED_YEARS:
         return []
-    status = str(filing_status).strip().upper()
     half = 2 if status == "MFS" else 1
     rate, phases = engine._DCC_TO_2025 if year < 2026 else engine._DCC_2026_JOINT if status == "MFJ" else engine._DCC_2026_OTHER
     steps = "; ".join(f"one point less for each {step:,.0f} of AGI, or part of it, over {start:,.0f}, but not below {floor:.0%}"
