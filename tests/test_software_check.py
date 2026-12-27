@@ -650,7 +650,7 @@ def test_the_coverage_row_names_the_check(workspace, capsys):
 
 # The eval's own returns -----------------------------------------------------
 
-_LINES = {"line_1a_wages": "1a", "line_7_capital_gain": "7a", "line_11_agi": "11a", "line_12_standard_deduction": "12e",
+_LINES = {"line_1a_wages": "1a", "line_7_capital_gain": "7a", "line_11_agi": "11a", "line_12_standard_deduction": "12e", "line_13a_qbi_deduction": "13a",
           "line_15_taxable_income": "15", "line_16_tax": "16", "line_19_ctc": "19", "line_24_total_tax": "24", "line_24a": "24a",
           "line_25a_w2_withholding": "25a", "line_28_refundable_actc": "28", "line_35a_refund": "35a", "line_37_amount_owed": "37"}
 
@@ -685,7 +685,7 @@ def test_the_planted_mistake_changes_its_line_and_a_result(name, which):
     case = software_returns.RETURNS[name]
     right = software_returns.software_lines(**case.typed, year=case.year)
     wrong = software_returns.software_lines(**case.typed | change, year=case.year)
-    assert any(form.get(line) == pytest.approx(amount) and abs(other[line] - amount) > 100 for form, other in zip(right, wrong, strict=True))
+    assert any(form.get(line) == pytest.approx(amount, abs=.01) and abs(other[line] - amount) > 100 for form, other in zip(right, wrong, strict=True))
     assert any(abs(right[part][key] - wrong[part][key]) > 100 for part, keys in ((0, ("35a", "37")), (1, ("115", "111"))) for key in keys)
 
 
@@ -719,7 +719,7 @@ def test_the_eval_takes_the_paper_away(name):
 
 
 def test_every_finished_household_has_a_software_return():
-    others = {"corrected_w2", "hostile_text", "self_employed"}  # the first two are joint_employees with other papers
+    others = {"corrected_w2", "hostile_text"}  # both are joint_employees with other papers
     assert {name for name, case in software_returns.RETURNS.items() if not case.build} == {name for name, case in CASES.items() if not case.stops} - others
 
 

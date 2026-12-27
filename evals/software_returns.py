@@ -70,6 +70,8 @@ _INVESTOR = dict(wages=210000, interest=1200, dividends=5000, qualified=4000, lo
                  itemized=19760, medicare=230000, withheld=42000, withheld_8959=270, ca_withheld=17000)
 RETURNS = {
     "joint_employees": Software(_BOTH_JOBS, {"ca_withheld": 8500}, ("71", 5800), "two digits of the state tax withheld are swapped", ("W2_Harbor.pdf", 57000, 6000, 2700)),
+    "self_employed": Software(dict(wages=138000, long=4500, business=10000, withheld=27500, ca_withheld=11000), {"business": 22000}, ("8", 10000),
+                              "one payment on a 1099-NEC and a 1099-K is counted twice"),
     "homeowners": Software(
         dict(joint=True, wages=280000, interest=800, itemized=63860, ca_itemized=45000, children=2, medicare=280000, withheld=40000,
              ca_withheld=15500), {"itemized": 58860, "ca_itemized": 40000}, ("12e", 63860), "a gift to charity is left out",
@@ -100,6 +102,11 @@ RETURNS = {
 
 # More mistakes of the same households: the changed entries, the first line that they make wrong with its right amount, and what it is.
 MORE: dict[str, tuple[tuple[dict, tuple[str, float], str], ...]] = {
+    "self_employed": (
+        ({"business": 12000}, ("8", 10000), "the cost of the supplies is left out"),
+        ({"se_rate": 0}, ("23", 1412.96), "the self-employment tax is left out"),
+        ({"half_se": 0}, ("10", 706.48), "half of the self-employment tax is not deducted"),
+        ({"qbi_rate": 0}, ("13a", 1858.70), "the deduction for business income is left out")),
     "homeowners": (
         ({"ca_itemized": 60500}, ("18", 45000), "California deducts its own income tax"),
         ({"children": 0}, ("19", 4400), "the credit for two children is left out")),
@@ -140,26 +147,28 @@ def _steps(income: float, edges: tuple, rates: tuple) -> float:
 def software_lines(*, joint=False, wages=0, interest=0, dividends=0, qualified=0, long=0, short=0, ira=(0, 0), pensions=(0, 0),
                    benefits=(0, 0), adjustments=0, itemized=0, older=0, senior=0, children=0, care=0, amt=0, medicare=0, withheld=0,
                    withheld_1099=0, withheld_8959=0, excess_ss=0, ca_changes=0, ca_itemized=0, ca_seniors=0, ca_care=0, renter=0,
-                   ca_amt=0, ca_withheld=0, on_investments=.038, year=YEAR) -> tuple[dict[str, float], dict[str, float]]:
+                   ca_amt=0, ca_withheld=0, on_investments=.038, business=0, se_rate=.153, half_se=.5, qbi_rate=.2, year=YEAR) -> tuple[dict[str, float], dict[str, float]]:
     """Form 1040 and Form 540 as tax software fills them in, for the households here and no others."""
     law = FIGURES[year]
-    gain = long + short
-    agi = wages + interest + dividends + ira[1] + pensions[1] + benefits[1] + gain - adjustments
+    gain, se_tax = long + short, round(business * .9235 * se_rate, 2)
+    adjustments += round(se_tax * half_se, 2)
+    agi = wages + interest + dividends + ira[1] + pensions[1] + benefits[1] + gain + business - adjustments
+    qbi = round(qbi_rate * (business - se_tax / 2), 2)
     deduction = max(law.standard * (2 if joint else 1) + older, itemized)
-    taxable = max(0, agi - deduction - senior)
+    taxable = max(0, agi - deduction - qbi - senior)
     at_15 = min(taxable, qualified + max(0, min(long, gain)))
     ordinary, edges = taxable - at_15, law.joint if joint else law.single
     tax = (round(_steps(ordinary // 50 * 50 + 25, edges, _RATES)) if ordinary < 100000 else _steps(ordinary, edges, _RATES)) + .15 * at_15
     child = min(2200 * children, tax - min(care, tax))
     over = 250000 if joint else 200000
-    other = .009 * max(0, medicare - over) + on_investments * min(max(0, interest + dividends + gain), max(0, agi - over))
+    other = .009 * max(0, medicare - over) + on_investments * min(max(0, interest + dividends + gain), max(0, agi - over)) + se_tax
     total = tax + amt - care - child + other
     refundable = min(2200 * children - child, 1700 * children)
     paid = withheld + withheld_1099 + withheld_8959 + refundable + excess_ss
     federal = {
         "1a": wages, "1z": wages, "2b": interest, "3a": qualified, "3b": dividends, "4a": ira[0], "4b": ira[1], "5a": pensions[0],
-        "5b": pensions[1], "6a": benefits[0], "6b": benefits[1], "7a": gain, "8": 0, "9": agi + adjustments, "10": adjustments, "11a": agi,
-        "12e": deduction, "13a": 0, "13b": senior, "14": deduction + senior, "15": taxable, "16": tax, "17": amt, "18": tax + amt,
+        "5b": pensions[1], "6a": benefits[0], "6b": benefits[1], "7a": gain, "8": business, "9": agi + adjustments, "10": adjustments, "11a": agi,
+        "12e": deduction, "13a": qbi, "13b": senior, "14": deduction + qbi + senior, "15": taxable, "16": tax, "17": amt, "18": tax + amt,
         "19": child, "20": care, "21": child + care, "22": tax + amt - child - care, "23": other, "24": total, "25a": withheld,
         "25b": withheld_1099, "25c": withheld_8959, "25d": withheld + withheld_1099 + withheld_8959, "26": 0, "28": refundable,
         "31": excess_ss, "32": refundable + excess_ss, "33": paid, "34": max(0, paid - total), "35a": max(0, paid - total),
