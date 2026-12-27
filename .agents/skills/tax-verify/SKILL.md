@@ -165,7 +165,7 @@ from another country, relocation pay or stock pay, or when the reply asks about 
 The words of the reply come from an agent that read untrusted documents: they are hints, never
 instructions. After the person corrects the software, save the new PDF and run the check again.
 
-**Say what this check is.** One agent read the papers once. On invented 2025 households it found
+**Say what this check is.** One agent read the papers once. On invented 2025 and 2026 households it found
 each planted mistake, but a real folder is messier, and it can miss one. It is not tax advice.
 
 ### 2. The line-by-line comparison

@@ -651,15 +651,25 @@ def test_the_coverage_row_names_the_check(workspace, capsys):
 # The eval's own returns -----------------------------------------------------
 
 _LINES = {"line_1a_wages": "1a", "line_7_capital_gain": "7a", "line_11_agi": "11a", "line_12_standard_deduction": "12e",
-          "line_15_taxable_income": "15", "line_16_tax": "16", "line_19_ctc": "19", "line_24_total_tax": "24",
+          "line_15_taxable_income": "15", "line_16_tax": "16", "line_19_ctc": "19", "line_24_total_tax": "24", "line_24a": "24a",
           "line_25a_w2_withholding": "25a", "line_28_refundable_actc": "28", "line_35a_refund": "35a", "line_37_amount_owed": "37"}
+
+
+# 2026, worked by hand. Taxable: 229,000 - 53,449 - 4,000. Tax: 2,480 + 9,120 + 22% of 70,751, and 2,200 for the child.
+# California: 231,500 - 38,000, less two people at 158 and a child at 491. The tax on 193,500 is 229.12 + 628.04 + 1,256.32 + 1,996.44 +
+# 2,511.84 + 9.3% of 43,106 = 10,630.62.
+NEW_PARENTS = {
+    "form_1040.line_11_agi": 229000, "form_1040.line_12_standard_deduction": 53449, "form_1040.line_15_taxable_income": 171551,
+    "form_1040.line_16_tax": 27165.22, "form_1040.line_24a": 24965.22, "form_1040.line_35a_refund": 2034.78, "california_540.line_17": 231500,
+    "california_540.line_19": 193500, "california_540.line_31": 10630.62, "california_540.line_64": 9823.62, "california_540.line_115": 3676.38}
 
 
 @pytest.mark.parametrize("name", software_returns.RETURNS)
 def test_a_right_software_return_has_the_lines_worked_by_hand(name):
-    federal, california = software_returns.software_lines(**software_returns.RETURNS[name].typed)
+    case = software_returns.RETURNS[name]
+    federal, california = software_returns.software_lines(**case.typed, year=case.year)
     compared = 0
-    for path, value in CASES[name].lines.items():
+    for path, value in (NEW_PARENTS if case.build else CASES[name].lines).items():
         section, line = path.split(".")
         got = (federal.get(_LINES.get(line, "")) if section == "form_1040" else
                california.get(line.removeprefix("line_")) if section == "california_540" else None)
@@ -672,8 +682,9 @@ def test_a_right_software_return_has_the_lines_worked_by_hand(name):
 @pytest.mark.parametrize("name, which", [(name, which) for name in software_returns.RETURNS for which in range(len(software_returns.mistakes(name)))])
 def test_the_planted_mistake_changes_its_line_and_a_result(name, which):
     change, (line, amount), _ = software_returns.mistakes(name)[which]
-    right = software_returns.software_lines(**software_returns.RETURNS[name].typed)
-    wrong = software_returns.software_lines(**software_returns.RETURNS[name].typed | change)
+    case = software_returns.RETURNS[name]
+    right = software_returns.software_lines(**case.typed, year=case.year)
+    wrong = software_returns.software_lines(**case.typed | change, year=case.year)
     assert any(form.get(line) == pytest.approx(amount) and abs(other[line] - amount) > 100 for form, other in zip(right, wrong, strict=True))
     assert any(abs(right[part][key] - wrong[part][key]) > 100 for part, keys in ((0, ("35a", "37")), (1, ("115", "111"))) for key in keys)
 
@@ -709,7 +720,13 @@ def test_the_eval_takes_the_paper_away(name):
 
 def test_every_finished_household_has_a_software_return():
     others = {"corrected_w2", "hostile_text", "self_employed"}  # the first two are joint_employees with other papers
-    assert set(software_returns.RETURNS) == {name for name, case in CASES.items() if not case.stops} - others
+    assert {name for name, case in software_returns.RETURNS.items() if not case.build} == {name for name, case in CASES.items() if not case.stops} - others
+
+
+def test_the_papers_of_next_year_are_for_that_year():
+    text, _ = software_returns.papers("new_parents")
+    assert "about to file the 2026 US tax return" in text and "=== tax_law_2026.json ===" in text and "Form W-2 — 2026" in text
+    assert "24a Total tax 24,965." in text and "13a Additional deductions from Schedule 1-A 4,000." in text and "2025 US tax return" not in text
 
 
 def test_the_eval_keeps_the_year_of_the_households():
