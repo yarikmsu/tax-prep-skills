@@ -238,10 +238,10 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    sum. Nobody asks about them, and the first two can have the nearest last day of all. Write only the lines that fit the household:
    - **Day care FSA (dependent care), where a job offers one** and they pay for the care of a child under 13, or of a disabled
      spouse or dependent, in order to work. Say all of this:
-     - The employer sets the last day to choose, and it can be over: ask today.
-     - It is chosen for the whole next year, before that year starts. After that it stays as it is, unless the plan allows a change for
-       an event such as a birth or a new cost of the care (Treas. Reg. §1.125-4). Money left over is lost, so choose no more
-       than the care will surely cost.
+     - Write this in the answer: "Ask at work today: the employer sets the last day to sign up, and it can be over. You choose the amount
+       once, before the year starts, and you normally cannot change it during the year. The plan may allow a change after an event
+       such as a birth or a new price of the care." (Treas. Reg. §1.125-4)
+     - Money left over is lost, so choose no more than the care will surely cost.
      - The limit is for the couple, not for each job, half of it for each spouse who files separately, and never more than the
        spouse with the lower pay earns (Form 2441, Part III). Look up next year's (Form 2441 instructions, Pub. 15-B). California
        taxes the part above its own, lower limit (FTB 3506 instructions).
