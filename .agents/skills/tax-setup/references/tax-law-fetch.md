@@ -319,8 +319,10 @@ a government source before it flows into a filed return.
 **Before the year ends: a plan, not a return**
 
 For `/tax-project` and the planners in the covered year, some state figures are not published yet, and
-`freshness` lists them as empty. Do not search long for them, and never fill one from last year. Fetch what the
-plan reads, and go on:
+`freshness` lists them as empty. Do not search long for them, and never fill one from last year. Run
+`needed {year} --plan`: it lists the federal and California figures that a plan of this person reads, without those that
+come after the year ends. `federal.savers_credit` may stay empty when the income is clearly over the limits of Form 8880.
+Fetch these, and go on:
 
 - **Federal:** brackets, standard deduction, capital gain breakpoints, the child credit, and `salt_cap`,
   `qbi_threshold`, `charitable_non_itemizer` or `savers_credit` where they can concern the user. IRS publishes these
@@ -336,8 +338,8 @@ plan reads, and go on:
   `state.amt.tmt_rate` empty: the report then says that this tax is not worked out. Say it too.
 - **California exemption credit:** without the year's booklet the projection needs **last year's** credits, as Form
   540-ES directs. Without them its California tax reads high. Where `tax_law_{year-1}.json` does not exist
-  in the workspace or its archive, run `create {year-1}`, then `set state` with the value of
-  `create_state_template("CA", tax_year={year-1})`, and then `set` for
+  in the workspace or its archive, run `create {year-1}`, then `set state` with what
+  `sh agents/lib/run.sh agents/lib/tax_law_fetcher.py state {year-1} CA` prints, and then `set` for
   `state.personal_exemption.amount`, `state.dependent_exemption.amount` and `state.exemption_phaseout`, each with
   `--year {year-1}` and last year's Form 540 booklet as the source. `create` replaces a whole file, so never run it on one that
   exists.

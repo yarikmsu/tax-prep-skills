@@ -396,6 +396,8 @@ _NOT_LISTED = {
 _CA_BUILDER_BLOCKS = ("amt", "exemption_phaseout", "underpayment_screen", "estimated_tax_safe_harbor", "bracket_schedule_by_status")
 # In the papers of the year's return, which come out after the year ends. A plan goes on without them.
 _CA_AFTER_THE_YEAR = ("amt", "exemption_phaseout", "itemized_phaseout", "underpayment_screen", "estimated_tax_safe_harbor", "caleitc", "schedule_ca")
+# This year's are read only together with `exemption_phaseout`. A plan uses last year's whole credit, as Form 540-ES directs.
+_CA_CREDIT = ("personal_exemption", "dependent_exemption")
 _WHOLE_BLOCKS = ("federal.tax_table", "federal.ira_limits", "state.tax_table", *(f"state.{name}" for name in _CA_BUILDER_BLOCKS))
 
 
@@ -470,7 +472,7 @@ def figures_fixed_by_law(year: int, filing_status: str) -> list[str]:
 
 def _fields_of_a_plan(fields: set[str], year: int) -> tuple[set[str], set[str]]:
     """The figures of a return, turned into those of a plan, and California's that are not out yet."""
-    late = {path for path in fields if path.startswith(tuple(f"state.{name}" for name in _CA_AFTER_THE_YEAR))}
+    late = {path for path in fields if path.startswith(tuple(f"state.{name}" for name in (*_CA_AFTER_THE_YEAR, *_CA_CREDIT)))}
     savings = _leaves(cache.create_empty_tax_law(year)["federal"]["retirement_401k"], "federal.retirement_401k")
     if year <= cache.SAVERS_CREDIT_LAST_YEAR:
         savings.add("federal.savers_credit")
@@ -516,7 +518,9 @@ def figures_to_fetch(profile: dict, law: dict, *, plan: bool = False) -> tuple[l
         fields, late = _fields_of_a_plan(fields, year)
         if _missing_rows(late, law):
             notes.append(f"A plan goes on without {', '.join(f'`state.{name}`' for name in _CA_AFTER_THE_YEAR)}, so do not search for them: California "
-                         "puts them in the papers of the year's return, after the year ends. Where one matters, the plan reads last year's or says what it left out.")
+                         "puts them in the papers of the year's return, after the year ends. Where one matters, the plan says what it left out.")
+            notes.append(f"A plan reads California's exemption credit from tax_law_{year - 1}.json. Where that file has none, California's tax reads too "
+                         "high: tax-law-fetch.md, \"Before the year ends\", says how to add it.")
     paths = _missing_rows(fields, law)
     if any(path.startswith("federal.tax_table") for path in paths):  # its rows are checked against the brackets of all four columns
         paths |= _missing_rows({f"federal.filing_statuses.{column}.brackets" for column in ("single", "mfj", "mfs", "hoh")}, law)

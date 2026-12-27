@@ -1472,6 +1472,7 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
         and _binary_status_key(filing_status) == "mfj"
     )
     trad_note = ""
+    instead = " (use a Roth IRA directly where its own row has room, and a backdoor Roth only where it has none)."
     if 0 < trad_frac < 1:
         if is_spouse_covered_case:
             trad_note = (
@@ -1488,13 +1489,11 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
         if is_spouse_covered_case:
             trad_note = (
                 "Non-deductible — your spouse is covered and your MAGI "
-                "exceeds the MFJ spouse-covered phase-out (consider "
-                "backdoor Roth)."
+                "exceeds the MFJ spouse-covered phase-out" + instead
             )
         else:
             trad_note = (
-                "Non-deductible — direct deduction phased out "
-                "(consider backdoor Roth)."
+                "Non-deductible — direct deduction phased out" + instead
             )
     if trad_note:
         trad_note += " "

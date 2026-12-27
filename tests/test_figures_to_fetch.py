@@ -321,7 +321,8 @@ def test_the_list_of_a_plan_holds_what_the_plans_of_the_evals_read(tmp_path, nam
     given = _filled(json.loads((workspace / "tax_law_2026.json").read_text(encoding="utf-8"))) - _filled(empty)
     unlisted = {path for path in given if path.startswith(("federal.", "state.")) and not _covered(path, listed)}
     # The file is the same for everybody. These belong to another filing status, or to a person with an HSA, a child or a gift.
-    assert {path.split(".")[1] for path in unlisted} <= {"child_tax_credit", "qbi_threshold", "salt_cap", "charitable_non_itemizer", "hsa_limits"}
+    # The plan reads California's exemption credit of last year, not this one.
+    assert {path.split(".")[1] for path in unlisted} <= {"personal_exemption", "dependent_exemption", "child_tax_credit", "qbi_threshold", "salt_cap", "charitable_non_itemizer", "hsa_limits"}
     flags = person["flags"]
     assert not (flags.get("has_hsa") and any("hsa_limits" in path for path in unlisted))
     assert not (flags.get("has_charitable_giving") and "federal.charitable_non_itemizer." + (
@@ -335,11 +336,12 @@ def test_a_plan_is_not_sent_to_look_for_figures_that_are_not_out(tmp_path):
     (tmp_path / "taxpayer_profile.json").write_text(json.dumps(person))
     (tmp_path / "tax_law_2026.json").write_text(json.dumps(law))
     late = {"federal.tax_table", "state.tax_table", "state.amt", "state.exemption_phaseout", "state.underpayment_screen",
-            "state.estimated_tax_safe_harbor"}
+            "state.estimated_tax_safe_harbor", "state.personal_exemption.amount", "state.dependent_exemption.amount"}
     whole, plan = _run_cli("needed", "2026", str(tmp_path)), _run_cli("needed", "2026", "--plan", str(tmp_path))
     assert plan.returncode == 0, plan.stderr
     whole_paths, plan_paths = ({row["path"] for row in json.loads(done.stdout)} for done in (whole, plan))
     assert late <= whole_paths and not late & plan_paths
+    assert "exemption credit from tax_law_2025.json" in plan.stderr and "exemption credit" not in whole.stderr
     assert "do not search for them" in plan.stderr and "do not search for them" not in whole.stderr
     assert "federal.savers_credit" in plan_paths, "2026 is its last year"
     later, _ = figures_to_fetch(person | {"tax_year": 2027}, create_empty_tax_law(2027), plan=True)
