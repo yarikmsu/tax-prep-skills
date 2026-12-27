@@ -1723,7 +1723,7 @@ def test_every_calendar_has_the_day_to_file():
     due = [e for e in cal.build_events(_profile(), 2026) if e.category == "filing"]
     assert [e.date for e in due] == [datetime.date(2027, 4, 15)]
     assert "no more time to pay" in due[0].description and "California" not in due[0].description
-    assert "your state" in due[0].description
+    assert "New York, North Carolina and Washington have steps of their own" in due[0].description
     [california] = [e for e in cal.build_events(_profile(address={"state": "CA"}), 2026) if e.category == "filing"]
     assert "Form 540" in california.description and "October 15" in california.description
     [weekend] = [e for e in cal.build_events(_profile(tax_year=2027), 2027) if e.category == "filing"]

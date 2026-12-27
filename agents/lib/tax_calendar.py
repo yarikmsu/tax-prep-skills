@@ -670,9 +670,10 @@ def event_filing(tax_year: int, state: "str | None") -> CalendarEvent:
     """The day to file, for a taxpayer with no extension: `events_extension` gives the days of one."""
     _validate_tax_year(tax_year)
     statutory, observed = datetime.date(tax_year + 1, 4, 15), _fed_due(tax_year + 1, 4, 15)
-    own = (" California: the state return (Form 540) and its payment are due the same day. The state gives until October 15 to file, with no form, "
-           "and no more time to pay." if state == "CA" else
-           " Look up the day of your state's return, if it has one: a few states have another day.")
+    own = (" California: the state return (Form 540, or 540NR) and its payment are due the same day. The state gives until October 15 "
+           "to file, with no form, and no more time to pay." if state == "CA" else "")
+    own += (" Any other state's return can have another day, and Form 4868 does not extend each of them: New York, North Carolina and "
+            "Washington have steps of their own.")
     return CalendarEvent(
         uid=f"filing-{tax_year}@{_UID_NAMESPACE}", summary=f"File the {tax_year} tax return and pay the balance", date=observed,
         description=f"Form 1040 for tax year {tax_year} and the tax still owed are due. Form 4868, filed by this day, gives until "

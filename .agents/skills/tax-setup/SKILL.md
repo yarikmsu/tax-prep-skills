@@ -239,8 +239,7 @@ STOP rule above binds every fetch in them.
 
 ### 5. Initialize Result Files
 
-- Copy `agents/templates/result_template.json` → `result.json`. **Not when step 3.1 exited 2:** nothing reads it for a
-  plan or a check, and its zeros can pass for a finished return.
+- Copy `agents/templates/result_template.json` → `result.json`.
   - Populate `meta` section (year, filing status, standard deduction from fetched rates)
   - Populate `taxpayers` section from profile
   - Populate `dependents` from profile
@@ -260,7 +259,7 @@ STOP rule above binds every fetch in them.
   first (the later skills read every `.md` there): an old answer would pass as this year's.
   - Replace all `{{PLACEHOLDER}}` values with actual taxpayer data
 
-After creating them, set restrictive permissions (leave out `result.json` where you did not make it):
+After creating both files, set restrictive permissions:
 ```bash
 sh agents/lib/run.sh -m agents.lib.secure_fs result.json answers.md
 ```
@@ -316,7 +315,7 @@ Print a summary of what was created:
 - Taxpayer profile saved
 - State filing coverage from step 3.1
 - Tax law data fetched for {year}
-- result.json initialized with {N} applicable sections, where step 5 made it
+- result.json initialized with {N} applicable sections: a blank form, not a computed return
 - answers.md initialized
 - tax_calendar_{year}.ics generated (subscribe in calendar app for deadline reminders)
 - Dependencies verified
