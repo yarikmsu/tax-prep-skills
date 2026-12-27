@@ -67,28 +67,37 @@ what was fixed, what was refuted and why, and what comes next.
 ## A PR written elsewhere
 
 One that did not start in this clone may never have met the git hooks. Before any reviewer
-opens it, fetch it without checking it out (`git fetch origin main pull/<n>/head`), set
-`PR_HEAD` to its full commit id, and run this from a clean checkout of `main`:
+opens it, fetch it without checking it out (`git fetch origin main pull/<n>/head`). Take its
+head from GitHub, never from `FETCH_HEAD`, which names `main` here:
+`PR_HEAD=$(gh pr view <n> --json headRefOid --jq .headRefOid)`. Then run this from a clean
+checkout of `main`:
 
 ```bash
-h=$PR_HEAD; b=$(git merge-base origin/main "$h") && s=$(mktemp) &&
-  git show origin/main:scripts/pre-commit-pii-scan.sh > "$s" &&
-  { bash "$s" "$b...$h" >/dev/null 2>&1 || echo "STOP: the PII gate refused the range"; } &&
-  for c in $(git rev-list "$b..$h"); do
-    [ "$(git ls-tree "$c" .pii-allowlist)" = "$(git ls-tree "$b" .pii-allowlist)" ] ||
-      echo "STOP: $c changes .pii-allowlist"
-  done &&
-  git diff --raw --no-renames "$b" "$h" | awk '$2 ~ /^1[26]0000$/ {print "STOP: link or submodule", $NF}' &&
-  echo "checked $h"
+PR_HEAD=$PR_HEAD bash -euo pipefail <<'EOF'
+stop() { echo "STOP: $1"; exit 1; }
+cd "$(git rev-parse --show-toplevel)"
+b=$(git merge-base origin/main "$PR_HEAD"); s=$(mktemp)
+commits=$(git rev-list "$b..$PR_HEAD"); [ -n "$commits" ] || stop "no commits of its own"
+git show origin/main:scripts/pre-commit-pii-scan.sh > "$s"
+bash "$s" "$b...$PR_HEAD" </dev/null >/dev/null 2>&1 || stop "the PII gate refused the range"
+allow=$(git rev-parse --verify "$b:.pii-allowlist")
+for c in $commits; do
+  [ "$(git rev-parse --verify "$c:.pii-allowlist")" = "$allow" ] || stop "$c changes .pii-allowlist"
+done
+raw=$(git diff --raw --no-renames --no-relative --ignore-submodules=none "$b" "$PR_HEAD")
+links=$(awk '$2 ~ /^1[26]0000$/ {print $NF}' <<<"$raw"); [ -z "$links" ] || stop "link or submodule: $links"
+echo "checked $PR_HEAD"
+EOF
 ```
 
-Go on only when it prints `checked` and no `STOP`; the owner reads anything else by hand. It
-runs `main`'s copy of the PII gate, because a PR can weaken its own and CI runs the PR's. It
+Go on only when it prints `checked`. Anything else, silence included, is a stop, and the owner
+reads that PR by hand: every step has to succeed to reach the last line. It runs `main`'s copy of the PII gate, because a PR can weaken its own and CI runs the PR's. It
 looks at every commit for `.pii-allowlist`, because an entry added and later removed still
 exempts the commit that needed it and does not show in the PR's diff.
 
 Then review from that same checkout of `main`, reading the PR through `git diff` and
-`git show`. **Never start a session inside the PR's files:** it would load the PR's
+`git show`. `bias-direction-reviewer` has no git and would read `main`'s files, so give it the
+diff and the changed functions from `git show <head>:<path>` in its prompt. **Never start a session inside the PR's files:** it would load the PR's
 `CLAUDE.md`, `AGENTS.md` and agents as instructions and run the hooks in its
 `.claude/settings.json` as the owner.
 
@@ -123,7 +132,9 @@ Claude (Q27), unless they say otherwise for a day. Read the usage before each st
 start one only when it should end within 90% and 80%. A step is never cut off midway.
 
 - **Where to read it.** Claude: `/usage`, or the `rate_limits` the status line receives, where
-  the owner's script saves them (`~/.claude/statusline-last.json`). Codex: `/status`. A reading
+  the owner's script saves them (`~/.claude/statusline-last.json`). Save the limits ALONE and
+  owner-only, since the input also names the working folder, which may be a taxpayer
+  workspace: `(umask 077; jq -c '{rate_limits}' <<<"$input" > <file>)`. Codex: `/status`. A reading
   taken before its window reset is no reading.
 - **What a step costs,** in points of the 5-hour window and of the week: a full review about 5
   and 1; implementing or fixing about 10 and 2; a Codex review 4 to 8 and 1.
