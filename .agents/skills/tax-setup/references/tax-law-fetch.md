@@ -30,7 +30,9 @@ sh agents/lib/run.sh agents/lib/tax_law_fetcher.py needed {year}
 
 It prints the federal and California figures that this person's return can ask for and the cache does not have, with an
 empty `value` and `source`. Fill both from the official page of the covered year and send the file with `set-many`
-(below). Run it again until it prints `[]`. The entries below say where each figure stands and how to read it.
+(below). Run it again until it prints `[]`, or only figures that the state has not published yet: leave those empty and say
+so. In the first weeks of the year the last section names where California's figures stand first. An IRS draft that names the year
+(`irs.gov/pub/irs-dft/`) is a source until the final form is out: say that it is a draft. `freshness` names each such figure until you `set` it from the final form. The entries below say where each figure stands and how to read it.
 
 **Read its notes: they name what is not on the list.** It has no figures for the income tax of a state other than
 California, for rented property, for Form 8962, 8621 or 8938. Nor does it have figures that concern only some people:

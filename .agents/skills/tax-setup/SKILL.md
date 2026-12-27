@@ -239,7 +239,7 @@ STOP rule above binds every fetch in them.
 
 ### 5. Initialize Result Files
 
-- Copy `agents/templates/result_template.json` → `result.json`
+- Copy `agents/templates/result_template.json` → `result.json`.
   - Populate `meta` section (year, filing status, standard deduction from fetched rates)
   - Populate `taxpayers` section from profile
   - Populate `dependents` from profile
@@ -254,7 +254,7 @@ STOP rule above binds every fetch in them.
     zero-tax declaration merely because that state receives the taxpayer's mail.
 
 - Copy `agents/templates/answers_template.md` → `answers.md`. **Where `answers.md` exists for {year}, never copy over it:**
-  it holds answers the user already gave. Add the template's missing sections below them. Where it is for another
+  it holds answers the user already gave. Add below them the template's missing sections that concern this user: a blank one goes into the papers of `/tax-verify`. Where it is for another
   year, or names none and the user cannot say, move it to `summaries/answers_before_{year}.txt`
   first (the later skills read every `.md` there): an old answer would pass as this year's.
   - Replace all `{{PLACEHOLDER}}` values with actual taxpayer data
@@ -281,7 +281,7 @@ python3 -m venv .venv && sh agents/lib/run.sh -m pip install -r requirements.txt
 ### 6.5. Generate quarterly reminder calendar
 
 Generate `tax_calendar_{year}.ics` so the taxpayer can subscribe to upcoming
-deadlines (1040-ES quarterly payments, CA 540-ES installments for CA residents
+deadlines (the day to file, 1040-ES quarterly payments, CA 540-ES installments for CA residents
 per `address.state` — 30%/40%/0%/30% weighting with NO September payment,
 FBAR statutory + auto-extended due dates, RMD Dec 31 reminders for filers
 flagged `subject_to_rmd_primary` or `subject_to_rmd_spouse`, and CA/NY/NJ
@@ -315,11 +315,12 @@ Print a summary of what was created:
 - Taxpayer profile saved
 - State filing coverage from step 3.1
 - Tax law data fetched for {year}
-- result.json initialized with {N} applicable sections
+- result.json initialized with {N} applicable sections: a blank form, not a computed return
 - answers.md initialized
 - tax_calendar_{year}.ics generated (subscribe in calendar app for deadline reminders)
 - Dependencies verified
-- Ready for `/tax-parse` — place source documents in `documents/` first
+- The next step, with the source documents in `documents/`: `/tax-parse`. When step 3.1 exited 2, `/tax-verify` once the
+  tax software's return is there, or `/tax-project` before the year ends
 
 ## Notes
 - **SECURITY: Store ONLY the last 4 digits of SSN in taxpayer_profile.json. Never store full 9-digit SSNs in any file.** The `ssn_last4` field name in the template enforces this.

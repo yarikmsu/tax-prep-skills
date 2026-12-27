@@ -182,7 +182,7 @@ hard-stop on a missing REQUIRED answer, never guess.
   family coverage, what share of the family limit is yours? (A partial-year
   filer who contributed the full annual limit has an EXCESS + a 6% excise — the
   months matter.)
-- Do you have a 401(k) or employer retirement plan?
+- Do you have a 401(k) or employer retirement plan? Does your spouse? (a teacher or a public employee usually has one)
 - Did you make IRA contributions this year?
 - Did you have a 401(k) rollover (Form 1099-R)?
 - Did you pay foreign taxes?

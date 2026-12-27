@@ -1483,6 +1483,13 @@ def _incomplete_advice(null_fields: "list[str]", year: int) -> str:
     return " ".join(advice)
 
 
+def _draft_figures(data: dict) -> list[str]:
+    """The figures that were read in an IRS draft, by the source of each figure: `_sources` keeps one source for a whole block."""
+    entries = data.get("_provenance")
+    return sorted(key for key, entry in (entries.items() if isinstance(entries, dict) else ())
+                  if isinstance(entry, dict) and "/irs-dft/" in str(entry.get("source")))
+
+
 def check_freshness(year: int, workspace: str = ".") -> dict:
     """Check whether cached tax law data is fresh enough for computation.
 
@@ -2164,6 +2171,10 @@ def check_freshness(year: int, workspace: str = ".") -> dict:
             f"(no _sources URL): {', '.join(unpinned_sources)}. Record the "
             "authoritative source per block so the figures are traceable.")
 
+    drafts = _draft_figures(data)
+    if drafts:
+        recommendation += (f" These come from an IRS draft: {'; '.join(redact(key) for key in drafts)}. Look for the final form, and `set` each one "
+                           "again from it. Until it is out, say that the figure is from a draft.")
     return {
         "status": status,
         "age_days": age_days,

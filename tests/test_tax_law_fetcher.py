@@ -132,6 +132,44 @@ def test_a_new_california_file_has_only_empty_figures(tmp_path):
     assert "wrong" not in check_freshness(2026, str(tmp_path))["recommendation"], "it would send the agent to figures that are not published"
 
 
+def test_a_minimum_tax_rate_that_is_not_out_yet_is_empty_and_not_wrong():
+    """In January the amounts of Schedule P are out and its rate is not: two first-day runs were told to correct it."""
+    from agents.lib.tax_computations.state.ca import _ca_amt_law
+    from agents.lib.tax_law_fetcher import _incomplete_advice
+    every = {"single": 95902, "mfj": 127872, "mfs": 63932, "hoh": 95902}
+    for rate, wrong in ((None, False), ("7%", True)):
+        with pytest.raises(ValueError, match="state.amt.tmt_rate") as refused:
+            _ca_amt_law({"amt": {"exemption": every, "phaseout_start": every, "phaseout_rate": .25, "tmt_rate": rate}})
+        assert ("they are wrong" in _incomplete_advice([str(refused.value)], 2026)) == wrong
+
+
+def test_an_empty_minimum_tax_rate_hides_no_wrong_figure(tmp_path):
+    from agents.lib.tax_computations.state.ca import validate_ca_return_law
+    from evals import ca_filing_2025
+    ca_filing_2025.seed_law(tmp_path)
+    law = json.loads((tmp_path / ca_filing_2025.LAW).read_text())["state"]
+    validate_ca_return_law(law)
+    law["amt"]["tmt_rate"] = None
+    with pytest.raises(ValueError, match="tmt_rate is not fetched"):
+        validate_ca_return_law(law)
+    for block, key in (("underpayment_screen", "tax_fraction"), ("schedule_ca", "fund_asset_minimum"), ("amt", "phaseout_rate")):
+        wrong = copy.deepcopy(law)
+        wrong[block][key] = 10
+        with pytest.raises(ValueError, match=key):
+            validate_ca_return_law(wrong)
+
+
+def test_a_figure_from_a_draft_is_named_until_the_final_form_replaces_it(tmp_path):
+    (tmp_path / "tax_law_2026.json").write_text(json.dumps(create_empty_tax_law(2026)))
+    final, draft = "https://www.irs.gov/pub/irs-drop/rp-25-32.pdf", "https://www.irs.gov/pub/irs-dft/i1040sca--dft.pdf"
+    set_figure(2026, "federal.salt_cap.mfs_amount", 20200, final, str(tmp_path), applies_to=2026)
+    assert "draft" not in check_freshness(2026, str(tmp_path))["recommendation"]
+    set_figure(2026, "federal.salt_cap.amount", 40400, draft, str(tmp_path), applies_to=2026)
+    assert "These come from an IRS draft: federal.salt_cap.amount." in check_freshness(2026, str(tmp_path))["recommendation"]
+    set_figure(2026, "federal.salt_cap.amount", 40400, final, str(tmp_path), applies_to=2026)
+    assert "draft" not in check_freshness(2026, str(tmp_path))["recommendation"]
+
+
 @pytest.mark.parametrize("field, wrong", [
     ("federal.salt_cap", False), ("exchange_rates (no rates loaded)", False), ("federal.irmaa.tiers.single (empty list)", False),
     ("federal.amt (expected dict/list, got None)", False), ("state.sdi_wage_limit (key absent — required)", False),

@@ -93,6 +93,7 @@ The generator:
   pays the State amount alone on these dates has under-paid — and sends the
   reader to `/tax-withholding` for the §685(c) shares, which are fetched and
   keyed to **New York** AGI rather than federal
+- Emits 1 **filing** event, the day to file the return and pay, when `flags.filed_extension` is not true.
 - Emits 2 **extension** events when `flags.filed_extension` is true (set by
   `/tax-extend`, never by the interview): April 15 of `{year}+1` (Form 4868 +
   payment due — the extension extends FILING, not PAYMENT; CA residents get
