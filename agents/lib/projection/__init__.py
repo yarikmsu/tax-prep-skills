@@ -46,6 +46,7 @@ from agents.lib.projection.types import (  # noqa: E402,F401
 from agents.lib.rollover import (  # noqa: E402
     ImportedSeedError,
     RolloverError,
+    _status_code,
     _validate_year_arg,
     load_prior,
 )
@@ -2498,8 +2499,23 @@ class CaPriorYear(NamedTuple):
     whole: bool = True  # a filed return of 12 months with its AGI, which the 100%/110% test needs
 
 
+def only_one_persons_return(prior, filing_status: "str | None") -> bool:
+    """A couple files together now, and the archived return is one person's. Its tax is only a part of the couple's last year, so a
+    safe harbor from it reads too low: the instructions for Form 2210 line 8 add both returns. One person under another status keeps
+    last year's return. Where that was a joint one, it reads high, never low."""
+    now = _canonical_status(filing_status, "prior year")
+    if now != "MFJ" or prior is None:
+        return False
+    result, profile = getattr(prior, "result", None) or {}, getattr(prior, "profile", None) or {}
+    # California's own status comes first: a joint federal return can stand beside a separate one there.
+    named = [(result.get(row.section) or {}).get("ca_filing_status") for row in STATE_SECTIONS if row.code == "CA"]
+    named += [(result.get("meta") or {}).get("filing_status"), profile.get("filing_status")]
+    before = next((status for status in named if status), None)
+    return before is not None and _status_code(before) != "MFJ"
+
+
 def ca_prior_year(prior, profile: "dict | None", year: int, filing_status: "str | None") -> CaPriorYear:
-    """Last year's CA tax and AGI: the archived return, or else the profile's.
+    """Last year's CA tax and AGI: the archived return, unless it is one person's and a couple files now, or else the profile's.
 
     A first-year user has no archive, but /tax-setup recorded the same facts for
     FTB 5805 (`ca_5805.prior_return`). They count only when confirmed, and for the
@@ -2510,7 +2526,7 @@ def ca_prior_year(prior, profile: "dict | None", year: int, filing_status: "str 
     90% of this year's tax: more than needed, never less.
     """
     status = _canonical_status(filing_status, "CA prior year")
-    archived = CaPriorYear(*_prior_ca_tax_agi(prior))
+    archived = CaPriorYear(*_prior_ca_tax_agi(None if only_one_persons_return(prior, status) else prior))
     block = profile.get("ca_5805") if isinstance(profile, dict) else None
     facts = block.get("prior_return") if isinstance(block, dict) else None
     if archived.tax is not None or not isinstance(facts, dict):

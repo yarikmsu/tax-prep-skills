@@ -218,7 +218,7 @@ from agents.lib.tie_out import (  # noqa: E402
     has_special_rate_gains,
     load_ledger,
 )
-from agents.lib.rollover import projection_refusal  # noqa: E402
+from agents.lib.rollover import _status_code, projection_refusal  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
     WorkspaceError,
     add_workspace_argument,
@@ -2714,6 +2714,11 @@ def derive_ca_5805(form: dict, profile: dict, state: dict, year: int, status: st
     reviewed = previous.get("confirmed") is True
     if reviewed and previous.get("tax_year") != year - 1:
         raise ValueError("prior FTB5805 facts must name the preceding tax year")
+    # `status` only names the tax table, which a surviving spouse shares with a couple.
+    couple = _canonical_status(profile.get("filing_status") or status, "FTB5805") == "MFJ"
+    if reviewed and couple and _status_code(previous.get("filing_status")) != "MFJ":
+        raise ValueError("ca_5805.prior_return.filing_status must be MFJ on a joint return. A couple that filed two returns last year "
+                         "adds the tax, CA AGI and withholding of both, then records MFJ: the figures of one person make the penalty too low")
     withholding_method = inputs.get("withholding_method")
     if not isinstance(withholding_method, str) or inputs.get("regular_method_confirmed") is not True:
         raise ValueError("confirm regular-method eligibility and the CA withholding method")
