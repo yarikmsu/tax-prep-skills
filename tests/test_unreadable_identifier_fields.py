@@ -231,7 +231,7 @@ def test_one_readable_digit_does_not_set_the_fonts_digit_width(tmp_path, route):
 @pytest.mark.parametrize("route", ROUTES)
 @pytest.mark.parametrize("layout", ["Form 540", "two fonts of one name", "slanted"])
 def test_an_unreadable_form_number_and_code_at_the_foot_are_hidden(tmp_path, route, layout):
-    """Each page of a real FreeTaxUSA Form 540 prints a form number and a code in a font without a map: 0 of 18 pages were read."""
+    """Each page of a FreeTaxUSA Form 540 prints a form number and a code in a font without a map, and no page was read."""
     items = [(36, 700, "Taxable income"), (280, 700, "AGI"), (160, 40, "Form"), (200, 40, "540"), (244, 40, "3101256")]
     path = _cid_pdf(tmp_path / "form.pdf", mapped=set("Taxable incomeAGIForm"), items=items,
                     alternate_items={3, 4} if "fonts" in layout else (),
