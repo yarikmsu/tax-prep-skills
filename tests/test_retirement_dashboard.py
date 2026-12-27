@@ -457,6 +457,24 @@ def _traditional(status, magi, paid_in=0, **flags):
     return row.marginal_fed_saved, row.note
 
 
+@pytest.mark.parametrize("status, plans", [("Single", {"has_employer_retirement_plan": True}),
+    ("MFJ", {"has_employer_retirement_plan": False, "has_employer_retirement_plan_spouse": True})])
+def test_a_backdoor_roth_is_not_advised_beside_direct_roth_room(status, plans):
+    """At 120,000 a single person deducts nothing and may pay the whole 7,000 into a Roth IRA directly. With 7,000 already paid in, one
+    more dollar of any kind is over the shared limit, and the 6% excise tax follows."""
+    def note(magi, paid_in, **pay):
+        report = rd.build_dashboard(_profile(**plans) | {"filing_status": status}, _inputs(ira_roth=paid_in, **pay), _tax_law_2026(),
+                                    marginal_fed_rate=0.24, marginal_state_rate=0.0, modified_agi=magi)
+        return next(row.note for row in report.accounts if row.name == "Traditional IRA")
+    income = 120000 if status == "Single" else 260000
+    assert "first use the room on the Roth IRA row" in note(income, 0) and "the rest of the $7,000" in note(income, 0)
+    assert "the rest of the $5,000" in note(income, 2000)
+    assert "Nothing more can go into any IRA" in note(income, 7000) and "first use" not in note(income, 7000)
+    no_pay = note(income, 0, taxable_compensation=0)  # a spouse's pay can still give room
+    assert "The pay entered leaves no more room" in no_pay and "Nothing more" not in no_pay
+    assert status == "Single" or "spouse_taxable_compensation" in no_pay
+
+
 def test_an_open_answer_about_a_plan_at_work_shows_no_saving():
     """Pub. 590-A, Table 1-2: at 120,000 a single person with a plan at work deducts nothing. The page gave 7,000 x 24% = 1,680
     to a person who was never asked, and to one whose own 401(k) stands on the same page."""

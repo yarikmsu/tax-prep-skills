@@ -1472,6 +1472,13 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
         and _binary_status_key(filing_status) == "mfj"
     )
     trad_note = ""
+    if ira_pool_remaining > 0:
+        instead = (f" (first use the room on the Roth IRA row, if any; a backdoor Roth can take the rest of the "
+                   f"${ira_pool_remaining:,.0f} that both share).")
+    elif ytd_ira_trad + ytd_ira_roth >= ira_statutory_limit:
+        instead = ". Nothing more can go into any IRA for this year, a backdoor Roth included."
+    else:
+        instead = ". The pay entered leaves no more room in any IRA, a backdoor Roth included."
     if 0 < trad_frac < 1:
         if is_spouse_covered_case:
             trad_note = (
@@ -1488,13 +1495,11 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
         if is_spouse_covered_case:
             trad_note = (
                 "Non-deductible — your spouse is covered and your MAGI "
-                "exceeds the MFJ spouse-covered phase-out (consider "
-                "backdoor Roth)."
+                "exceeds the MFJ spouse-covered phase-out" + instead
             )
         else:
             trad_note = (
-                "Non-deductible — direct deduction phased out "
-                "(consider backdoor Roth)."
+                "Non-deductible — direct deduction phased out" + instead
             )
     if trad_note:
         trad_note += " "
@@ -1521,6 +1526,7 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
         )
     elif (
         _status(filing_status) == "MFJ"
+        and taxable_compensation is not None  # not entered, and the IRA is full: there is no room to warn about
         and spouse_taxable_compensation is None
         and taxable_compensation < ira_statutory_limit
     ):

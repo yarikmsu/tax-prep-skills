@@ -1,16 +1,82 @@
 # tax-setup Step 2 — questions for one state
 
-`interview.md` sends here for New York, North Carolina, Washington or Florida. Read only the part of that state, then go back.
-Nobody else needs this file.
+`interview.md` sends here for New York, North Carolina, Washington or Florida, and for a person with a second state. Read only
+the part it names, then go back. Nobody else needs this file.
 
 ## Contents
 
+- A second state: time spent, or a home, in another state
+- Work from home for an office in another state
+- Income from another state
 - Washington and North Carolina
 - New York City and Yonkers
 - Florida: business or rental property (DR-405), whoever owns it
 - Florida: residents, and owners of a home there
 
 ---
+
+## A second state
+
+**State the test. It is NEW YORK's, and only New York's** → sets
+`flags.statutory_resident_of_another_state`. **New York taxes you as a
+resident on ALL of your income, wherever it arose, if you spent 184 days or
+more in the state AND kept a permanent place of abode there for substantially
+all of the taxable year — more than 10 months from tax year 2022 (more than 11
+months before it). Any part of a calendar day counts as a day, and you do not
+have to have been at the home for the day to count. This applies WHATEVER your
+domicile is**, which is how somebody who moved to Florida and kept the
+Manhattan apartment stays a New York resident. Both prongs are required: days
+in hotels is not it, and an empty apartment is not it. Tell them what does NOT
+count — travel through the state, days confined to a medical institution,
+active service in the armed forces — and that an undergraduate's term-time
+residence is not a permanent place of abode. The New York CITY and Yonkers
+tests are the same tests applied at that level, so ask the NYC question below
+whenever NY appears in these counts, not only when the address is NY.
+**Do NOT transplant these numbers to another state** — Massachusetts has no
+abode-duration prong at all, Connecticut requires the whole year, and
+California has no mechanical test whatsoever. For any state other than New
+York, record the counts and hand it off; do not conclude.
+Only set the flag when that other state actually TAXES INCOME — screen against
+`capabilities._NO_INCOME_TAX_STATES`, or a snowbird with a Florida condo gets
+blocked over a tax that does not exist. Two resident states tax the same income
+and the credit between them is NOT modeled here, so this BLOCKS at
+`/tax-compute` — tell the user now, not at compute time. Figures and sources:
+`docs/contributing/residency-guardrails.md`.
+
+## Work from home for an office in another state
+
+This changes the NONRESIDENT allocation, not the residency test. **Wages are sourced where the
+work is physically performed**; only Connecticut, Delaware, Nebraska, New York
+and Pennsylvania (plus New Jersey's reciprocal version) apply a
+convenience-of-the-employer rule, and New York's needs the employee's PRIMARY
+OFFICE to be in New York before a home day counts as a New York work day.
+Feed that into the source-income question of `interview.md` only when the employer's state
+is one of those; treating every out-of-state employer as source income would
+block the ordinary remote worker on correct data.
+
+## Income from another state
+
+**Capture WHICH state the income is sourced to and gate the
+flag on that state** — set
+`flags.has_nonresident_source_income` ONLY when the source state is NOT
+on the no-income-tax allowlist
+(`capabilities._NO_INCOME_TAX_STATES`: AK, FL, NV, SD, TX, WY, plus TN
+for `tax_year >= 2021`). A source state with NO individual income tax at
+all cannot impose a nonresident filing obligation on any of these income
+types, regardless of amount — setting the flag anyway would false-block
+`/tax-compute` on an unmodeled return that was never actually owed (e.g.
+a CA resident's NV consulting gig, or an FL resident's TX K-1). Every
+OTHER source state — including WA, which is deliberately NOT on that
+allowlist despite taxing no wages (its capital-gains excise is a
+separate, narrower tax) — keeps the flag set: fail-closed for anything
+not affirmatively no-tax, since an unmodeled real income-tax state's
+filing obligation is the dangerous direction to miss. This is DISTINCT
+from `moved_states_this_year` (which only fires on a mid-year move): a
+full-year resident of a no-tax state like FL can still owe a nonresident
+return on out-of-state income, with no resident-state credit mechanism
+to offset it. Nonresident state returns are NOT prepared — the source
+state's tax on that income is unmodeled (`/tax-compute` capability gate
+will block; tell the user now, not at compute time).
 
 ## Washington and North Carolina
 
