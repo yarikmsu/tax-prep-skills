@@ -37,11 +37,12 @@ def write_w2(path: Path, employer: str, ein: str, employee: str, wages: float, f
 def new_parents(workspace: Path) -> None:
     """Two jobs, a care account, overtime, a mortgage, a gift and one child."""
     facts = profile("MFJ", {"primary": ("Alex", "Sample", "4321", "1988-04-02", "Technician"),
-                            "spouse": ("Robin", "Sample", "8765", "1989-11-15", "Teacher")}, has_charitable_giving=True, has_dependent_care=True)
+                            "spouse": ("Robin", "Sample", "8765", "1989-11-15", "Teacher")}, has_charitable_giving=True, has_dependent_care=True,
+                    has_qualified_overtime=True)
     facts["tax_year"], facts["ca_5805"]["prior_return"]["tax_year"] = YEAR, YEAR - 1
     facts["dependents"] = [{"first_name": "Casey", "last_name": "Sample", "ssn_last4": "2468", "dob": "2022-06-20", "relationship": "child",
                             "months_lived_with_you": 12, "ctc_eligible": True}]
-    facts["dependent_care_detail"].update(qualifying_persons=1, qualified_expenses=15000, work_related_confirmed=True, provider_tin_on_file=True)
+    facts["dependent_care_detail"].update(qualifying_persons=1, qualified_expenses=15000, employer_dcb=7500, work_related_confirmed=True, provider_tin_on_file=True)
     documents = workspace / "documents"
     for name in ("documents", "summaries"):
         (workspace / name).mkdir(exist_ok=True)

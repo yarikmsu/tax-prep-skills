@@ -725,6 +725,7 @@ def test_every_finished_household_has_a_software_return():
 
 def test_the_papers_of_next_year_are_for_that_year():
     text, _ = software_returns.papers("new_parents")
+    assert '"has_qualified_overtime":true' in text and '"employer_dcb":7500' in text
     assert "about to file the 2026 US tax return" in text and "=== tax_law_2026.json ===" in text and "Form W-2 — 2026" in text
     assert "24a Total tax 24,965." in text and "13a Additional deductions from Schedule 1-A 4,000." in text and "2025 US tax return" not in text
 
