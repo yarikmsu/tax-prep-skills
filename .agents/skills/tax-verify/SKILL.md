@@ -128,8 +128,8 @@ sh agents/lib/run.sh -m agents.lib.review_findings compare --software 'return.pd
 - **It found, in its words.** These are the mistakes, and most wrong lines follow from them: one
   mistake can change dozens of lines. Take them one by one, as below. A mistake can also have no line,
   such as a form that is missing.
-- **Wrong lines.** Start with the first of each mistake. A line that no named mistake explains is a
-  mistake of its own: never pass over it. Read the box again in the document, through
+- **Wrong lines.** Start with the first: the later ones can follow from it. When the check names its
+  mistakes, a line that none of them explains is one more: never pass over it. Read the box again in the document, through
   `sh agents/lib/run.sh agents/lib/parse_utils.py extract`, then look at the rule in the form's
   instructions for the year. Tell the person what is wrong, which paper shows it, and where to
   correct it in the software. If the check is wrong, say why in one sentence. If you cannot
