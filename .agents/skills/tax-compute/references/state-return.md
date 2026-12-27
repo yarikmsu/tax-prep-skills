@@ -111,7 +111,8 @@ Read taxpayer's state from `taxpayer_profile.json`. Compute state return:
      re-answer an older flag set only by these now-computed benefits.
    - Enter other acknowledged source worksheets only in `other_additions` and
      `other_subtractions`, with `other_adjustments_confirmed: true`, including
-     a worked zero when the other-adjustment screen is yes. Retain the separate
+     a worked zero when the other-adjustment screen is yes. A subtraction also
+     needs its worksheet, recorded as `input.ca_other_subtractions` in Step 12.65. Retain the separate
      existing HSA components. Never migrate an old aggregate total by guessing
      its components. Remove obsolete `ca_us_obligation_income` and
      `ca_nonca_muni_interest` acknowledgements after re-reading their sources;

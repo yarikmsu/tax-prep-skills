@@ -8,8 +8,8 @@ from agents.lib.return_builder import Blocked, _check_line_13c
 from evals import ca_filing_2025 as release
 
 EIC, ADJUSTMENTS, WITHHOLDING = "input.earned_income_credit", "input.adjustments", "input.other_withholding"
-LOSS, EARNED = "input.other_income_loss", "input.earned_income"
-ITEMS = {EIC, ADJUSTMENTS, WITHHOLDING, LOSS, EARNED}
+LOSS, EARNED, CA_LESS = "input.other_income_loss", "input.earned_income", "input.ca_other_subtractions"
+ITEMS = {EIC, ADJUSTMENTS, WITHHOLDING, LOSS, EARNED, CA_LESS}
 
 
 class _W2:
@@ -76,7 +76,13 @@ def _business(remaining):
     # A W-2G is in the ledger, and its form names the rest.
     ({"line_25c_other_withholding": 800}, [], {"other_forms_withholding": {"computed_tax_year": 2025, "w2g_withholding": 800}}, set()),
     ({"line_25c_other_withholding": 800}, [], {"other_forms_withholding": {"computed_tax_year": None, "w2g_withholding": 800}}, {WITHHOLDING}),
-    ({"line_25c_other_withholding": 900}, [], {"other_forms_withholding": {"computed_tax_year": 2025, "w2g_withholding": 800}}, {WITHHOLDING})])
+    ({"line_25c_other_withholding": 900}, [], {"other_forms_withholding": {"computed_tax_year": 2025, "w2g_withholding": 800}}, {WITHHOLDING}),
+    # Schedule CA: a typed subtraction lowers the state's tax. A typed addition raises it.
+    ({}, [], {"california_540": {"schedule_ca_adjustments": {"other_subtractions": 5000}}}, {CA_LESS}),
+    ({}, [], {"california_540nr": {"schedule_ca_adjustments": {"other_subtractions": 5000}}}, {CA_LESS}),
+    ({}, [], {"california_540": {"schedule_ca_adjustments": {"other_subtractions": 0, "other_additions": 5000}}}, set()),
+    ({}, [], {"california_540": {"schedule_ca_adjustments": {"other_subtractions": 0, "taxable_social_security_subtraction": 5000}}}, set()),
+    ({}, [], {"california_540": {}}, set())])
 def test_an_amount_that_no_document_proves_asks_for_its_worksheet(form, ledger, sections, asked):
     assert _asked(form, ledger, **sections) == asked
 
@@ -151,6 +157,21 @@ def test_a_typed_amount_files_only_with_its_worksheet(workspace, field, item, la
         assert label in _reasons(workspace)
     _review(workspace, item)
     assert label not in _reasons(workspace)
+
+
+def test_a_typed_california_subtraction_files_only_with_its_worksheet(workspace):
+    """Two typed answers alone lowered the state's tax."""
+    result, profile = (release.read_json(workspace / name) for name in ("result.json", "taxpayer_profile.json"))
+    result["california_540"]["schedule_ca_adjustments"].update(other_subtractions=5000, other_adjustments_confirmed=True)
+    profile["flags"]["ca_has_other_schedule_ca_adjustments"] = True
+    profile["acknowledged_limitations"] = [*profile.get("acknowledged_limitations", []), "ca_other_schedule_ca"]
+    release.write_json(workspace / "result.json", result)
+    release.write_json(workspace / "taxpayer_profile.json", profile)
+    release.run(workspace, "capabilities", "--json")
+    release.run(workspace, "return_builder")
+    assert "Schedule CA other subtractions" in _reasons(workspace)
+    _review(workspace, CA_LESS)
+    assert "Schedule CA other subtractions" not in _reasons(workspace)
 
 
 def test_a_review_of_the_earned_income_holds_only_for_the_ledger_it_read(workspace, monkeypatch):
