@@ -390,6 +390,11 @@ _NOT_LISTED = {
     ("has_pfic_taxable_event",): "`federal.historical_top_rate` and `federal.underpayment_rates` for Form 8621",
     ("has_foreign_accounts", "has_foreign_financial_account"): "`federal.form_8938_thresholds`: write the row again with its source, although the file holds it",
 }
+# No engine function reads these from the cache, but the check of a software return may not use a remembered figure.
+_FOR_ANSWERS = (
+    ("has_dependent_care", 0, "the limits and the rate of Form 2441 and FTB 3506, and the federal and California limits on care money through work"),
+    ("has_charitable_giving", 2026, "the share of income that comes off the gifts of a person who itemizes"),
+)
 # The builder of Form 540 checks these for every filing status, and the safe harbor also where no penalty is due.
 _CA_BUILDER_BLOCKS = ("amt", "exemption_phaseout", "underpayment_screen", "estimated_tax_safe_harbor", "bracket_schedule_by_status")
 _WHOLE_BLOCKS = ("federal.tax_table", "federal.ira_limits", "state.tax_table", *(f"state.{name}" for name in _CA_BUILDER_BLOCKS))
@@ -468,6 +473,8 @@ def figures_to_fetch(profile: dict, law: dict) -> tuple[list[dict], list[str]]:
     if any(path.startswith("federal.tax_table") for path in paths):  # its rows are checked against the brackets of all four columns
         paths |= _missing_rows({f"federal.filing_statuses.{column}.brackets" for column in ("single", "mfj", "mfs", "hoh")}, law)
     notes += [f"Not on this list, and the profile says it can matter: {what}." for names, what in _NOT_LISTED.items() if flags & set(names)]
+    notes += [f"The law file has no place for {what}. Write them in `answers.md`, each with its year and its official page."
+              for flag, first_year, what in _FOR_ANSWERS if flag in flags and year >= first_year]
     if capabilities._form_8962_required(profile.get("flags") or {}):  # also while its two questions are open
         notes.append("Not on this list, and the profile says it can matter: `federal.premium_tax_credit` for Form 8962.")
     # In this order the brackets stand before the tax table, whose rows are checked against them.

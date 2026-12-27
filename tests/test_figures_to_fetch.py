@@ -254,3 +254,13 @@ def test_the_command_prints_the_list(tmp_path):
 def test_the_guide_names_the_command():
     for name in ("SKILL.md", "references/tax-law-fetch.md"):
         assert "tax_law_fetcher.py needed" in (REPO / ".agents/skills/tax-setup" / name).read_text(encoding="utf-8")
+
+
+def test_figures_without_a_place_in_the_file_go_to_the_answers():
+    """A January run had no limit for care money: the check of the software return may not use a remembered figure, so it could only ask."""
+    def said(year, **flags):
+        person = households.profile("MFJ", ALEX, **flags) | {"tax_year": year}
+        return " ".join(note for note in figures_to_fetch(person, create_empty_tax_law(year))[1] if "`answers.md`" in note)
+    assert said(2026) == ""
+    assert "Form 2441 and FTB 3506" in said(2025, has_dependent_care=True) and "its official page" in said(2025, has_dependent_care=True)
+    assert "gifts" in said(2026, has_charitable_giving=True) and said(2025, has_charitable_giving=True) == ""

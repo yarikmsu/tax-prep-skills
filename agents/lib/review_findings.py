@@ -304,8 +304,9 @@ Check it against the papers of the household: work the return out yourself from 
 - Read each box by its printed label. Watch for boxes that look alike, for corrected forms, for last year's column and for amounts
   printed twice.
 - Compare the itemized deductions with the standard deduction. State income tax and state disability insurance count.
-- Take the figures that change each year (brackets, limits, standard deductions, credit amounts) from tax_law_{year}.json. When one that
-  you need is not there, do not use one that you remember: name it in the questions. Below the ceiling of the Tax Table, use the table's row.
+- Take the figures that change each year (brackets, limits, standard deductions, credit amounts) from tax_law_{year}.json, or from a line of
+  answers.md that names the year and the official page. When one that you need is in neither, do not use one that you remember: name it in
+  the questions. Below the ceiling of the Tax Table, use the table's row.
 - Look for what the software return leaves out too: a document, a deduction, a credit, a tax, or a difference between the state and
   the federal rules.
 - Software rounds to whole dollars. A line is wrong only when it differs by more than $5.
