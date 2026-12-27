@@ -201,7 +201,8 @@ ACCOUNT = "5642" + "8173" + "2056"  # an invented number, in parts so that no sc
     ("Account number 56428173, 78129945 routing number", "Account number X, X routing number"), ("Account number 12-3456789", "Account number X"),
     ("Account number\nPayer\n56428173 Bank", "Account number\nPayer\nX Bank"), ("Acct. 56428173", "Acct. X"), ("Account ending 56428173", "Account ending X"),
     ("BE68 5390 0754 7034 8500 EUR interest", "X 8500 EUR interest"), ("AT61 1904 3002 3457 3201 8500 EUR", "X 8500 EUR"),
-    ("Account number 564 281 7320 and 1200", "Account number X and 1200"),
+    ("Account number 564 281 7320 and 1200", "Account number X and 1200"), ("Account number 5642 8173 interest", "Account number X interest"),
+    ("Account number 5642 817 32", "Account number X"),
     ("56428173 is your account number", "X is your account number"),
     ("Kontonummer 56428173 Zinsen 1200", "Kontonummer X Zinsen 1200"),
     ("Paid from {} on March 3", "Paid from X on March 3"),
@@ -216,7 +217,7 @@ def test_an_account_number_of_a_paper_is_hidden(given, left):
 @pytest.mark.parametrize("kept", [
     "Traditional IRA account: 52000 on December 31", "Account number 4521 interest 85000", "Account no. on file, mortgage interest 12500",
     "Account number (see instructions)\n1200 340 5600", "Traditional IRA account: 1250000 on December 31",
-    "Account number 4521 1200 interest", "Account number 4521 12/31/2025", "Employer 12-3456789 has your account number", "Account number ending in 4521 wages 85000", "Account number: XXXX-4521 proceeds 85000",
+    "Account number 4521 12/31/2025", "Account number 4521 1,200 interest", "Employer 12-3456789 has your account number", "Account number ending in 4521 wages 85000", "Account number: XXXX-4521 proceeds 85000",
     "Account number\nsold 2025-03-01 or 03-01-2025 for 85000", "Account number\nPayer 94-1234567", "Account number: $85000",
     "Second account? no, 52000 of interest", "Interest 1234567890.12", "DE89 3704 0044 0532 0130 01 is no account",
     "Account number " + "x" * 5000 + " 85000."])  # a hostile line must not keep the check busy
@@ -233,6 +234,7 @@ def test_what_a_check_needs_stays_beside_the_word_account(kept):
     ([["Account", 52000]], "Account,52000\n"), ([["Paid from", ACCOUNT, "500.00"]], "Paid from,X,500.00\n"),
     ([["Account number", "2025 Interest"], ["56428173", "85000"], ["Savings accounts", ""], [78129945.0, "60000"]],
      "Account number,2025 Interest\nX,85000\nSavings accounts,\nX,60000\n"),
+    ([["Account number", "Interest"], ["N/A", "85.00"], ["564281", "90.00"]], "Account number,Interest\nN/A,85.00\nX,90.00\n"),
     ([["Account number", 2025], ["56428173", 85000]], "Account number,2025\nX,85000\n"), ([["Kontonummer", "Zinsen"], ["56428173", 1200]], "Kontonummer,Zinsen\nX,1200\n"),
     ([["Account", "Type"], ["56428173", "A"], ["Proceeds 2025", "Cost 2025"], [85000, 60000]], "Account,Type\nX,A\nProceeds 2025,Cost 2025\n85000,60000\n"),
     ([["IRA", "Account", 1250000]], "IRA,Account,1250000\n"),
