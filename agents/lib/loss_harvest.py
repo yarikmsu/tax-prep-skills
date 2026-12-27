@@ -1773,6 +1773,8 @@ class HarvestReport:
     # against a stale cache for the WRONG state (round-6 P2) — see
     # _resolve_state_no_income_tax.
     state_no_income_tax: bool = False
+    # For each fully blocked lot, `_free_sale_days`.
+    free_from: 'dict[str, dict]' = field(default_factory=dict)
     # Set when tax_law.state.code (normalized) and the taxpayer's resident
     # state (taxpayer_profile.json address.state) are BOTH known and
     # DIFFERENT — a stale cache for the wrong state (round-6 P2, the
@@ -1967,6 +1969,40 @@ def _first_later_purchase(sold: 'list[HoldingLot]', txns: 'list[dict]',
     return min(later, default=None)
 
 
+def _free_sale_days(lot: HoldingLot, lots: 'list[HoldingLot]', txns: 'list[dict]', as_of: datetime.date, today: datetime.date,
+                    holdings: dict, *, spouse_excluded: bool) -> 'dict | None':
+    """The first weekday from `as_of` on when the matcher blocks nothing of a sale of this lot alone, and the last one in a row.
+
+    `last` is None when no listed purchase ends those days. None in place of
+    all: the history does not confirm the days, or no such day comes. The order of one day's purchases decides which of them
+    replaces a sale, never if one of them does, so one order is enough here.
+    """
+    coverage, classifications = parse_transaction_coverage(holdings), _wash_sale_classifications(holdings)
+    buys = [(str(txn.get("ticker") or "").strip().upper(), _parse_txn_date(txn.get("date"), label="recent_transactions"))
+            for index, txn in enumerate(txns) if _txn_kind(txn, f"recent_transactions[{index}]") == "buy"]
+    window = datetime.timedelta(days=WASH_SALE_WINDOW_DAYS)
+    end = max([as_of, *(day for _, day in buys)]) + window + datetime.timedelta(days=5)
+    first = last = None
+    for sale in (as_of + datetime.timedelta(days=number) for number in range((end - as_of).days + 1)):
+        if sale.weekday() >= 5 or (sale.month, sale.day) == (1, 1):
+            continue
+        gap = _coverage_gap(coverage, lots, txns, holdings.get("recent_transactions") is not None, sale, today)
+        if gap is not None:
+            return None
+        replacements = _replacement_shares(lots, _replacement_purchases(lots, txns, sale), spouse_excluded=spouse_excluded)
+        sold = _match_sales([lot], replacements, sale, classifications)[lot.id].lot
+        if not sold.classification_gaps and not sold.wash_sale_adjustments:
+            first, last = first or sale, sale
+        elif first:
+            break
+    else:
+        last = None
+    if first is None:
+        return None
+    unreviewed = {ticker for ticker, day in buys if day >= as_of - window and _decision(lot.ticker, ticker, classifications) is None}
+    return {"first": first.isoformat(), "last": last and last.isoformat(), "unreviewed": sorted(unreviewed)}
+
+
 def _latest_covered_sale(coverage: 'dict | None', gap: 'str | None', as_of: datetime.date,
                          today: datetime.date) -> 'datetime.date | None':
     """The latest sale date `_coverage_gap` accepts for this file; None for no limit.
@@ -2135,6 +2171,8 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
     priced = _apply_wash_sale_prorate(
         lots, txns, as_of, classifications, holdings, history_gap,
         spouse_excluded=spouse_excluded)
+    free_from = {lot.id: days for lot in priced.lots if lot.wash_sale_status == "fully_blocked"
+                 and (days := _free_sale_days(lot, lots, txns, as_of, today, holdings, spouse_excluded=spouse_excluded))}
     lots, planned_sales = priced.lots, priced.sales
     if priced.order_matters:
         # Which purchase's shares took which loss is one order's assignment,
@@ -2375,6 +2413,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
             order_matters=priced.order_matters,
         ).isoformat(),
         no_buy_tickers=_no_buy_tickers(sold, classifications),
+        free_from=free_from,
         filing_status=filing_status, anchor=anchor,
         lots=sorted_lots, eligible_lot_ids=[l.id for l in eligible],
         planned_sale_lot_ids=planned_sales,
@@ -2439,7 +2478,7 @@ def _report_to_dict(r: HarvestReport) -> dict:
         "created": r.created, "projected": r.projected, "as_of": r.as_of, "as_of_source": r.as_of_source,
         "planned_purchases_through": r.planned_purchases_through,
         "window_closes": r.window_closes, "sale_valid_through": r.sale_valid_through,
-        "no_buy_tickers": r.no_buy_tickers, "filing_status": r.filing_status,
+        "no_buy_tickers": r.no_buy_tickers, "free_from": r.free_from, "filing_status": r.filing_status,
         "anchor": r.anchor,
         "lots": [_lot_to_dict(l) for l in r.lots],
         "eligible_lot_ids": r.eligible_lot_ids,
@@ -2489,6 +2528,15 @@ def _report_to_dict(r: HarvestReport) -> dict:
 
 def _pct(v) -> str:
     return "—" if v is None else f"{v:.1%}"
+
+
+def _free_sale_line(lot: HoldingLot, r: HarvestReport) -> str:
+    first, last, unreviewed = (r.free_from[lot.id][key] for key in ("first", "last", "unreviewed"))
+    return (f"- **{lot.id}: the first day to sell is {first}{f', and the last is {last}' if last else ''}** (the market must be open), "
+            "by the purchases in `holdings.json`. A new purchase moves it."
+            + (f" The loss then counts for {first[:4]}, not for {r.tax_year}." if first > f"{r.tax_year}-12-31" else "")
+            + (f" This counts {', '.join(unreviewed)} as a replacement. If it is not substantially identical to {lot.ticker}, "
+               "write that in `wash_sale_classifications`: the days can change." if unreviewed else ""))
 
 
 def render_markdown(r: HarvestReport) -> str:
@@ -2772,6 +2820,7 @@ def render_markdown(r: HarvestReport) -> str:
                     if lost else []),
                   "_The loss can count again for a sale 31 days or more after the last purchase of these or substantially identical shares, "
                   "in any of the accounts, with no such purchase for 30 days after the sale. In which year it counts follows that sale._", "",
+                  *(_free_sale_line(lot, r) for lot in blocked if lot.id in r.free_from), "",
                   "_These lots have replacement purchases matching at least the lot's "
                   "share count in the ±30-day §1091 window. Selling one calls for "
                   "repricing the plan with its lot ID included._", "",
