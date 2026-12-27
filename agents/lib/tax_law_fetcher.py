@@ -3574,7 +3574,7 @@ def _needed_figures(workspace: str, year: int) -> tuple[list[dict], list[str]]:
 
 def _for_this_person(result: dict, workspace: str, year: int) -> dict:
     """The answer of `freshness` with one line on this person's own return, for the many empty figures that concern somebody else."""
-    if result["status"] in ("FRESH", "NOT_FOUND"):
+    if result["status"] != "INCOMPLETE":
         return result
     try:
         rows, notes = _needed_figures(workspace, year)
@@ -3583,10 +3583,11 @@ def _for_this_person(result: dict, workspace: str, year: int) -> dict:
     if rows:
         said = "This person's return still needs: " + ", ".join(row["path"] for row in rows) + "."
     elif notes:
-        said = "Not complete: the list of `needed` is empty, and it leaves out figures that can matter to this person."
+        said = "Every figure that `needed` lists is here. That list cannot check these, so look for them in the file yourself:"
     else:
-        said = ("This person's return has every figure that `needed` lists. That list does not cover a plan, Medicare, the limit for foreign accounts "
-                "or a foreign currency: the other empty ones in `null_fields` matter only for these, or for other people.")
+        said = ("This person's return has every figure that `needed` lists. That list does not cover a plan, Medicare, the limit for foreign accounts, "
+                "a foreign currency or the penalty rates for a person who paid too little during the year. The other empty ones in `null_fields` "
+                "concern these, or other people.")
     if _wrong_figures(result["null_fields"]):
         said = "Correct the wrong figures that `recommendation` names first. " + said
     return {"status": result["status"], "this_return": " ".join([said, *notes])} | result

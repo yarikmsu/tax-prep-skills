@@ -85,7 +85,7 @@ def test_freshness_says_first_if_this_persons_return_has_its_figures(tmp_path):
     assert full["this_return"].startswith("This person's return has every figure that `needed` lists.")
     path.write_text(json.dumps(households.profile("MFJ", ALEX, has_marketplace_insurance=True, claims_premium_tax_credit=True)))
     said = _freshness(tmp_path)["this_return"]
-    assert said.startswith("Not complete:") and "federal.premium_tax_credit" in said, "the note names a figure of this person"
+    assert "look for them in the file yourself: Not on this list" in said and "federal.premium_tax_credit" in said, "the note names a figure of this person"
     law["federal"]["social_security"]["wage_base"] = None
     cache.write_text(json.dumps(law))
     path.write_text(json.dumps(person))
@@ -95,6 +95,14 @@ def test_freshness_says_first_if_this_persons_return_has_its_figures(tmp_path):
     assert _freshness(tmp_path)["this_return"].startswith("Correct the wrong figures")
     path.write_text("{")
     assert "this_return" not in _freshness(tmp_path)
+    path.write_text(json.dumps(person))
+    households.complete_law(tmp_path)
+    old = json.loads(cache.read_text())
+    for entry in (old["_meta"], *old["_provenance"].values()):
+        entry.update({key: "2026-01-02T00:00:00" for key in ("fetched", "retrieved") if key in entry})
+    cache.write_text(json.dumps(old))
+    late = _freshness(tmp_path)
+    assert late["status"] == "STALE" and "this_return" not in late, "an old file needs a look for new law first"
 
 
 def test_a_finished_cache_has_an_empty_list(tmp_path):
