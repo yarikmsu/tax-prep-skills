@@ -449,6 +449,32 @@ def test_build_dashboard_reads_spouse_employer_plan_flag():
     assert trad.marginal_fed_saved == pytest.approx(840, abs=0.01)
 
 
+def _traditional(status, magi, paid_in=0, **flags):
+    profile = _profile(**flags) | {"filing_status": status}
+    report = rd.build_dashboard(profile, _inputs(employee_401k=paid_in), _tax_law_2026(), marginal_fed_rate=0.24, marginal_state_rate=0.0,
+                                modified_agi=magi)
+    [row] = [a for a in report.accounts if a.name == "Traditional IRA"]
+    return row.marginal_fed_saved, row.note
+
+
+def test_an_open_answer_about_a_plan_at_work_shows_no_saving():
+    """Pub. 590-A, Table 1-2: at 120,000 a single person with a plan at work deducts nothing. The page gave 7,000 x 24% = 1,680
+    to a person who was never asked, and to one whose own 401(k) stands on the same page."""
+    own, spouse = "has_employer_retirement_plan", "has_employer_retirement_plan_spouse"
+    assert _traditional("Single", 120000, **{own: False})[0] == 1680
+    saved, note = _traditional("Single", 120000)
+    assert saved == 0 and f"answer `flags.{own}`" in note and spouse not in note
+    saved, note = _traditional("Single", 120000, paid_in=9000, **{own: False})
+    assert saved == 0 and f"set `flags.{own}` to true" in note
+    saved, note = _traditional("Single", 60000)  # under 79,000 a plan takes nothing away
+    assert saved == 1680 and "flags." not in note
+    saved, note = _traditional("MFJ", 250000, **{own: False})  # over 246,000 the spouse's plan takes it away too
+    assert saved == 0 and f"answer `flags.{spouse}`" in note
+    assert _traditional("MFJ", 250000, **{own: False, spouse: False})[0] == 1680
+    assert "flags." not in _traditional("MFJ", 250000, **{own: True})[1]
+    assert _traditional("QSS", 250000, **{own: False})[0] == 1680
+
+
 def test_build_dashboard_rejects_string_spouse_employer_plan_flag():
     """The new flag must be strict-parsed too (same lesson as round 1)."""
     profile = _profile()
@@ -837,7 +863,7 @@ def test_total_potential_fed_saved_dedupes_ira_pool():
     """For the IRA shared pool, total potential federal savings should
     be `pool_remaining × max(per-bucket fed rate)` — not the sum of
     per-bucket marginal_fed_saved which double-counts the pool capacity."""
-    profile = _profile()
+    profile = _profile(has_employer_retirement_plan=False)
     inputs = _inputs()  # $0 / $0
     law = _tax_law_2026()
     report = rd.build_dashboard(

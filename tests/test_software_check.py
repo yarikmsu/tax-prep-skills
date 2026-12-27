@@ -121,6 +121,17 @@ def test_the_papers_hold_the_amounts_that_the_law_fixes(workspace, capsys):
     assert code == 1 and "filing_status must be Single, MFJ" in said and "4321" not in said
 
 
+def test_a_return_without_its_schedules_says_what_the_check_cannot_see(workspace, capsys):
+    """The first lines are those of the official forms, as the PDF of Form 1040, Schedule D and Schedule 8812 gives them."""
+    missing = "The software return holds no federal schedule"
+    assert missing in _run(workspace, capsys, "papers")[1]
+    for title in ("SCHEDULE D Capital Gains and Losses", "SCHEDULE 8812 Credits for Qualifying Children", "SCHEDULE 1-A"):
+        assert review_findings._SCHEDULE_TITLE.search(f"[page 3]\n{title}\nOMB No. 1545-0074\n(Form 1040) 2025"), title
+    for line in ("7a Capital gain or (loss). Attach Schedule D if required", "8 Additional income from Schedule 1, line 10", "TAXABLE YEAR SCHEDULE",
+                 "SCHEDULE P (540)\nAlternative Minimum Tax", "SCHEDULE K-1\n(Form 1065)"):
+        assert not review_findings._SCHEDULE_TITLE.search(line), line
+
+
 @pytest.mark.parametrize("name", ["documents/return.pdf", "missing.pdf", "answers.md", "../return.pdf"])
 def test_only_a_pdf_beside_the_documents_is_a_software_return(workspace, capsys, name):
     (workspace / "documents/return.pdf").write_bytes((workspace / RETURN).read_bytes())

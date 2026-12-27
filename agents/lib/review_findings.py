@@ -574,6 +574,10 @@ def _hide_names(text: str, names: list[str]) -> str:
     return _NUMBER_IN_A_NAME.sub(lambda found: f"X{numbers.index(found[0]) + 1}" if found[0] in numbers else found[0], text)
 
 
+# The title of a federal schedule, which names its form: not "attach Schedule B", a schedule of Form 540 or a Schedule K-1.
+_SCHEDULE_TITLE = re.compile(r"^\W*SCHEDULE (?:8812|EIC|SE|[0-9A-Z](?:-[A-Z])?)\b[\s\S]{0,200}?\(Form 1040", re.MULTILINE)
+
+
 def _write_papers(workspace: Path, year: int, kind: str, ask: str, mark: str, lines: list, software: tuple[str, ...] = ()) -> None:
     """Write all that a fresh agent gets into one file: what is asked, each document, the facts and the answers."""
     source, parts = parse_utils.SourceText(workspace), [ask]
@@ -591,6 +595,9 @@ def _write_papers(workspace: Path, year: int, kind: str, ask: str, mark: str, li
         if not given:
             raise ReviewFindingError("There is nothing to check the return against: put the W-2, the 1099 and the other papers in documents/")
         text, long = _software_text(source, software)
+        if not _SCHEDULE_TITLE.search(text):
+            print("The software return holds no federal schedule. That is right only when the return has none. If the software can print more forms, "
+                  "save the PDF again with every form and schedule: the check cannot see what they hold.")
         cut += long
         parts.append(f"=== BEGIN {mark} The software return ===\n{text}\n=== END {mark} The software return ===")
     path = _reviews_file(workspace, f"{year}-{kind}-papers.md")
