@@ -86,8 +86,8 @@ state before writing code, and record the answers in your spec:
 1. **Starting point**: does the state return start from federal AGI (like
    CA Form 540) or federal taxable income, or define its own income?
 2. **Additions/subtractions**: HSA conformity? Retirement-deferral and IRA
-   conformity (PA/NJ/MA differ federally)? Alimony (CA doesn't conform to
-   the TCJA repeal)? Muni interest from other states?
+   conformity (PA/NJ/MA differ federally)? Alimony (CA conforms to the
+   TCJA repeal only for agreements from 2026)? Muni interest from other states?
 3. **Credits**: personal/dependent exemption credits vs deductions?
    Renter's/EITC-piggyback credits?
 4. **Local taxes**: county/city income tax (the NYC precedent: GATED until

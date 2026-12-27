@@ -754,8 +754,11 @@ def test_mfs_without_address_not_flagged():
 def test_post2018_alimony_notes_ca_nonconformity():
     r = C.evaluate(_profile({"has_post2018_alimony": True}))
     lines = "\n".join(r.limitations)
-    assert "CA does" in lines and "NOT conform" in lines
-    assert "Schedule CA" in lines
+    assert "2019 to 2025" in lines and "still taxes the recipient" in lines and "Schedule CA" in lines
+    # SB 711: an instrument executed or modified from 2026 follows the federal rule in California too.
+    assert "signed in 2026 or later" in lines and "no adjustment" in lines
+    before = "\n".join(C.evaluate(_profile({"has_pre2019_alimony": True})).limitations)
+    assert "MODIFIED in 2026 or later" in before
 
 
 class TestNonresidentSourceIncome:

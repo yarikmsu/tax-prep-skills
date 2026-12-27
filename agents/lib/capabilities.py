@@ -598,16 +598,20 @@ RULES: "tuple[Rule, ...]" = (
          "Pre-2019-decree alimony is taxable to the recipient and deductible "
          "by the payer (post-TCJA decrees are neither) — but a pre-2019 "
          "decree MODIFIED after 2018 keeps that treatment ONLY if the "
-         "modification does not expressly apply the TCJA repeal; the "
+         "modification does not expressly apply the TCJA repeal. California "
+         "has its own date: a decree MODIFIED in 2026 or later loses the old "
+         "treatment there only if the modification expressly applies SB 711. The "
          "Schedule 1 entries and the instrument-by-instrument determination "
          "are hand-entered."),
     Rule("alimony_post2018_state", "has_post2018_alimony", MANUAL,
-         "Alimony under a post-2018 decree (state nonconformity)",
+         "Alimony under a post-2018 decree (state rules differ by date)",
          "Schedule CA alimony adjustments",
-         "Federally neither income nor deduction (TCJA §11051), but CA does "
-         "NOT conform: post-2018-decree alimony remains CA-taxable to the "
-         "recipient and CA-deductible by the payer via Schedule CA "
-         "adjustments, which are NOT auto-computed. Other states' "
+         "Federally neither income nor deduction (TCJA §11051). California: "
+         "for an agreement signed from 2019 to 2025 the state still taxes the "
+         "recipient and lets the payer deduct, via Schedule CA adjustments "
+         "that are NOT auto-computed. For one signed in 2026 or later, or "
+         "modified then with words that apply the new state law (SB 711), "
+         "California follows the federal rule: no adjustment. Other states' "
          "conformity varies — check the resident state."),
     Rule("adoption_credit", "has_adoption_expenses", MANUAL,
          "Adoption expenses", "Form 8839",
