@@ -115,10 +115,10 @@ def test_the_papers_hold_the_amounts_that_the_law_fixes(workspace, capsys):
     _run(workspace, capsys, "papers")
     text = (workspace / "reviews/2025-software-check-papers.md").read_text(encoding="utf-8")
     assert "Federal amounts that the law fixes for 2025" in text and "of the modified AGI over 500,000" in text
-    profile = json.loads((workspace / "taxpayer_profile.json").read_text(encoding="utf-8")) | {"filing_status": None}
+    profile = json.loads((workspace / "taxpayer_profile.json").read_text(encoding="utf-8")) | {"filing_status": "-".join(("123", "45", "4321"))}
     (workspace / "taxpayer_profile.json").write_text(json.dumps(profile), encoding="utf-8")
     code, said = _run(workspace, capsys, "papers")
-    assert code == 1 and "filing_status must be a string" in said
+    assert code == 1 and "filing_status must be Single, MFJ" in said and "4321" not in said
 
 
 @pytest.mark.parametrize("name", ["documents/return.pdf", "missing.pdf", "answers.md", "../return.pdf"])

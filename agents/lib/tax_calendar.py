@@ -682,15 +682,18 @@ def event_filing(tax_year: int, state: "str | None") -> CalendarEvent:
     """The day to file, for a taxpayer with no extension: `events_extension` gives the days of one."""
     _validate_tax_year(tax_year)
     statutory, observed = datetime.date(tax_year + 1, 4, 15), _fed_due(tax_year + 1, 4, 15)
-    own = ""
+    own, first = "", observed
     if state in _STATE_FILING:
         day = _state_due(tax_year + 1, 4, 15, state)
+        first = min(day, observed)  # a reminder on the federal day can come after the state's
         own = _STATE_FILING[state].format(day=f"{day:%B} {day.day}, {day.year}")
+        if day != observed:
+            own += " Confirm that day with the state: its holidays are not in this calendar."
     own += (" Look up the day of any other state's return. Form 4868 does not extend each of them.")
     return CalendarEvent(
-        uid=f"filing-{tax_year}@{_UID_NAMESPACE}", summary=f"File the {tax_year} tax return and pay the balance", date=observed,
-        description=f"Form 1040 for tax year {tax_year} and the tax still owed are due. Form 4868, filed by this day, gives until "
-                    f"October 15 to file, and no more time to pay." + own + _observed_note(statutory, observed),
+        uid=f"filing-{tax_year}@{_UID_NAMESPACE}", summary=f"File the {tax_year} tax return and pay the balance", date=first,
+        description=f"Form 1040 for tax year {tax_year} and the tax still owed are due {observed:%B} {observed.day}, {observed.year}. "
+                    f"Form 4868, filed by then, gives until October 15 to file, and no more time to pay." + own + _observed_note(statutory, observed),
         category="filing")
 
 
