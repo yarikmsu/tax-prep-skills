@@ -774,13 +774,14 @@ def _compare_check(workspace: Path, given: list[str]) -> None:
     reply = _check_reply(path.read_text(encoding="utf-8"), papers_mark(workspace, year, *names), totals)
     wrong, causes = reply["wrong_lines"], _words(reply.get("causes"))
     unchecked = _unchecked(workspace, names, reply, totals, state)
-    if wrong:
-        print(f"The check found {len(wrong)} wrong lines on the software return. Start with the first: the others can follow from it.")
-        for row in wrong:
-            print(f"  - Form {_one_line(str(row['form']))[:40]} line {_one_line(str(row['line']))[:20]}: "
-                  f"{row['software']:,.2f} on the software return, {row['right']:,.2f} from the check")
     for cause in causes:
         print(f"It found, in its words: {cause}")
+    if wrong:
+        follow = "They follow from what it found" if causes else "Start with the first: the others can follow from it"
+        print(f"The check found {len(wrong)} wrong lines on the software return. {follow}.")
+        for row in wrong:
+            print(f"  - Form {_one_line(str(row['form']))[:40]} line {_one_line(str(row['line']))[:60]}: "
+                  f"{row['software']:,.2f} on the software return, {row['right']:,.2f} from the check")
     if wrong or causes:
         print("Either one can be wrong. Find the cause in a document or in the form's instructions before you change anything.")
     for point in unchecked:

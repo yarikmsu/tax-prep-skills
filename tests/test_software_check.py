@@ -222,6 +222,13 @@ def test_each_wrong_line_is_shown_with_its_cause(workspace, capsys):
     assert "A W-2 is left out." in said and "It asks: Was rent paid?" in said
 
 
+def test_the_mistakes_stand_before_the_lines_that_follow_from_them(workspace, capsys):
+    """One mistake can change dozens of lines, and the sentence that explains them was printed last."""
+    long = "Part I, Section A, line 5b, column A"
+    said = _check(workspace, capsys, [_row("5b", 0, 1200), _row(long, 0, 1200, "Schedule CA (540)")], causes=["Box 2a is left out."])[1]
+    assert said.index("Box 2a is left out.") < said.index("Form 1040 line 5b") < said.index(long)
+
+
 @pytest.mark.parametrize("wrong", [[], [_row("2b", 0, 10)]])
 @pytest.mark.parametrize("software, right, why", [
     (4949, None, "could not work it out"), (None, 4949, "did not find it on the software return"), (15000, 15000, "does not print that")])
