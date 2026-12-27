@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from agents.lib import household_identity, review_findings
+from agents.lib import review_findings
 from evals import software_returns
 from evals.fixture import _document
 from evals.households import CASES
@@ -16,7 +16,7 @@ PROFILE = {"primary": {"first_name": "Alex", "middle_name": "James", "last_name"
 
 
 def _hidden(text, profile=PROFILE):
-    return household_identity.without_identity(text, profile)
+    return review_findings._without_identity(text, profile)
 
 
 def _named(last, first="Alex"):
@@ -102,7 +102,8 @@ def test_the_street_and_the_zip_code_are_hidden_and_amounts_stay(given, left):
 @pytest.mark.parametrize("street, printed", [
     ("88 O'Farrell St", "88 O’FARRELL STREET"), ("88 O'Farrell St", "88 OFARRELL ST"), ("12-34 40th Ave", "12-34 40TH AVENUE"),
     ("5 Winston-Salem Rd", "5 WINSTON SALEM RD"), ("77 5th Ave", "77 5TH AVENUE"), ("41-25 Kissena Blvd", "41-25 KISSENA BLVD"),
-    ("123 1/2 Elm St", "123 1/2 ELM ST"), ("100 Broadway", "100 BROADWAY"), ("PO Box 310", "P.O. BOX 310"), ("P.O. Box 310", "PO BOX 310"), ("12B Elm Rd", "12B ELM ROAD"), ("9 West St", "9 WEST ST")])
+    ("123 1/2 Elm St", "123 1/2 ELM ST"), ("100 Broadway", "100 BROADWAY"), ("PO Box 310", "P.O. BOX 310"),
+    ("One Market Street, Suite 300", "ONE MARKET ST"), ("N6W23001 Bluemound Rd", "N6W23001 BLUEMOUND ROAD"), ("Via Roma 5", "VIA ROMA 5"), ("One St. Mark's Place", "ONE ST MARKS PL"), ("P.O. Box 310", "PO BOX 310"), ("12B Elm Rd", "12B ELM ROAD"), ("9 West St", "9 WEST ST")])
 def test_other_kinds_of_streets_are_hidden(street, printed):
     assert _hidden(f"{printed} 25,000.00", {"address": {"street": street}}) == "[street] 25,000.00"
 
@@ -127,6 +128,10 @@ def test_other_kinds_of_streets_are_hidden(street, printed):
     ("Passport (expires 01/02/2030): C01X00T47", "Passport (expires 01/02/2030): X"),
     ("Passport 12AB34567", "Passport X"),
     ("Driver license WDLABC1D234E", "Driver license X"),
+    ("Driver license S123-456-78-901-0", "Driver license X"),
+    ("Driver license no.D1234567", "Driver license no.X"),
+    ("Passport 01-02-2030 and 2030-01-02", "Passport 01-02-2030 and 2030-01-02"),
+    ("Passport fees 130 140 1500 1.123456", "Passport fees 130 140 1500 1.123456"),
     ("passport fee,2025-04-03,130.00", "passport fee,2025-04-03,130.00"),
     ("Паспорт гражданина РФ: 45 08 123456, выдан 01.02.2010", "Паспорт гражданина РФ: X, выдан 01.02.2010"),
     ("паспорт серия 4508 № 123456", "паспорт серия X"),
