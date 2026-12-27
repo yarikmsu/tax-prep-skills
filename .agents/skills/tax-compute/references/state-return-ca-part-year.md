@@ -38,6 +38,13 @@ Methods are `actual`, `payroll_workdays`, `entity_statement`,
 amounts are disjoint and sum to federal minus law subtractions plus additions.
 Keep raw cents; the builder retains form-rounding differences separately.
 
+Day care money from a job (W-2 box 10) that the federal return excludes above
+California's limit for the year (FTB 3506 instructions) is an addition to wages.
+Enter the excess in `additions` of the income row on line `A1z`, split by where
+that pay was earned, in `conformity_manual_rows` for `A1z`, and in
+`schedule_ca_adjustments.other_additions`, with
+`ca_has_other_schedule_ca_adjustments` yes. The builder refuses one without the others.
+
 Allocate actual compensation using service/source evidence and review stock,
 entity, capital-loss, special-accrual and adjustment worksheets. Do not divide
 annual income by residence days. A move is not a columnB law subtraction.
@@ -66,9 +73,6 @@ in its template; null is unanswered, never a worked zero:
   `/tax-setup` saved in `answers.md` and the decimals for the computed federal
   AGI. If they are not there, read the FTB pages that it names, or ask: never
   leave a silent 0. Enter only the credit used, because the builder refuses more.
-  Day care money from a job (W-2 box 10) that the federal return excludes above
-  California's limit for the year is a Schedule CA (540NR) addition: the whole
-  excess in column C, and in column E the part earned as a resident or in California.
   Use FTB 3514 for the family credits on lines85, 86 and 87. Record the reviewed
   `input.ca_family_credits` outcome in Step 12.65 when eligibility remains open.
   General credit codes enter `profile.ca_credits.other_credits`; do not repeat
