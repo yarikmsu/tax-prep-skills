@@ -8,6 +8,7 @@ import pytest
 
 from agents.lib import parse_utils
 from agents.lib import tie_out as T
+from agents.lib.tax_computations import compute_schedule_a
 from evals.fixture import _document
 
 PAPERS = {"mortgage_interest": 26000.0, "real_estate_taxes": 14000.0, "charitable_gifts": 5000.0}
@@ -172,3 +173,75 @@ def test_a_misread_paper_stops_and_two_installments_do_not(tmp_path):
         ledger = T.load_ledger({"records": [_record("mortgage_interest", interest), tax]})
         said, _ = T.unprinted_amounts(ledger, parse_utils.SourceText(tmp_path))
         assert len(said) == stops and all("does not print the recorded mortgage_interest" in line for line in said)
+
+
+TOP = {"federal": {"filing_statuses": {"single": {"brackets": [{"rate": .35, "min": 300000}, {"rate": .37, "min": 600000}]}}}}
+
+
+def _at_the_end(agi=165000, worked_at=None, year=2025, status="Single", law=TOP, form=None, change=None, above=None, **expenses):
+    """What the last check says of a Schedule A worked at `worked_at` on a return whose income is `agi`."""
+    worked_at = agi if worked_at is None else worked_at
+    cut = {"top_bracket_income": max(0, worked_at - 600000) if above is None else above, "non_itemizer_charitable": 0} if year == 2026 else {}
+    section = compute_schedule_a(worked_at, "Single", year, 15750 if year == 2025 else 16100, 40000 if year == 2025 else 40400,
+                                 modified_agi=worked_at, **cut, **expenses) | (change or {})
+    result = {"meta": {"tax_year": year, "filing_status": status}, "form_1040": {"line_11_agi": agi} | (form or {}), "schedule_a": section}
+    papers = {name: expenses[name] for name in PAPERS if name in expenses}
+    ledger = T.load_ledger({"records": [_record(*paper) for paper in papers.items()]})
+    report = T.evaluate(ledger, result, [record.file for record in ledger], tax_law=law)
+    return _about(report.missing_result_targets, "schedule_a"), _about(report.advisories, "schedule_a")
+
+
+@pytest.mark.parametrize("expenses", [
+    {"medical_expenses": 32000}, {"real_estate_taxes": 50000}, {"mortgage_interest": 35000, "average_mortgage_balance": 1000000},
+    {"charitable_cash": 30000}, {"investment_interest": 20000}])
+@pytest.mark.parametrize("cents", [0, .4])
+def test_a_schedule_a_of_the_final_income_says_nothing(expenses, cents):
+    assert _at_the_end(165000 + cents, 165000, **expenses) == ([], [])
+
+
+@pytest.mark.parametrize("line, value, limit, expenses", [
+    ("salt_deductible", 50000, "40,000.00", {"real_estate_taxes": 50000}),
+    ("mortgage_deductible", 35000, "26,250.00", {"mortgage_interest": 35000, "average_mortgage_balance": 1000000}),
+    ("charitable_deductible", 120000, "99,000.00", {"charitable_cash": 120000})])
+def test_an_amount_copied_past_its_limit_stops(line, value, limit, expenses):
+    """$35,000 x 750,000 / 1,000,000 = 26,250; 60% of 165,000 = 99,000."""
+    [stop], _ = _at_the_end(change={line: value, "itemized_total": value}, **expenses)
+    assert line in stop and limit in stop and "Work Schedule A again" in stop
+
+
+def test_a_schedule_a_of_an_earlier_income_stops():
+    """The floor of $32,000 of medical costs is 7.5% of the income: 32,000 - 12,375 = 19,625, not 26,375."""
+    [stop], _ = _at_the_end(165000, 75000, medical_expenses=32000)
+    assert "medical_deductible (26,375.00)" in stop and "19,625.00" in stop
+    [stop], _ = _at_the_end(530000, 165000, real_estate_taxes=40000)
+    assert "salt_deductible (40,000.00)" in stop and "31,000.00" in stop  # 40,000 - 30% of (530,000 - 500,000)
+
+
+def test_a_schedule_a_below_its_limit_is_named():
+    stops, [note] = _at_the_end(75000, 165000, medical_expenses=32000)
+    assert not stops and "less than the law allows" in note and "26,375.00" in note
+
+
+@pytest.mark.parametrize("change, status, why", [
+    ({}, "HoH", "filing status"), ({"inputs": INPUTS}, "Single", "tax year"),
+    ({"inputs": INPUTS | {"tax_year": 2025, "filing_status": "Single"}}, "Single", "is not what compute_schedule_a records")])
+def test_a_schedule_a_that_cannot_be_worked_again_stops(change, status, why):
+    [stop], _ = _at_the_end(status=status, change=change, mortgage_interest=26000, real_estate_taxes=14000, charitable_cash=5000)
+    assert why in stop
+
+
+def test_the_cut_of_the_highest_bracket_is_worked_at_the_final_income():
+    """Section 68: 2/37 of the smaller of the itemized deductions and the income above the start of the 37% bracket."""
+    gifts = {"charitable_cash": 100000}
+    assert _at_the_end(1000000, year=2026, **gifts) == ([], [])
+    stops, _ = _at_the_end(1000000, year=2026, change={"obbba_70111_reduction": 0}, **gifts)
+    assert any("obbba_70111_reduction (0.00) is less" in stop for stop in stops)
+    # 650,000 less 30,000 of business and Schedule 1-A deductions is 20,000 above the start. A larger one only makes the cut smaller.
+    for business, stopped in ((20000, 0), (25000, 0), (10000, 1)):
+        form = {"line_13a_qbi_deduction": business, "line_13b_schedule_1a_deductions": 10000}
+        assert len(_at_the_end(650000, year=2026, form=form, above=20000, **gifts)[0]) == stopped
+
+
+def test_itemizing_that_became_better_is_named():
+    stops, [note] = _at_the_end(75000, 300000, medical_expenses=32000)
+    assert not stops and "10,625.00 better" in note  # 32,000 - 5,625 - 15,750
