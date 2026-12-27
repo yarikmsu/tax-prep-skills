@@ -291,7 +291,7 @@ def _fl_county_observed_note(statutory: datetime.date) -> str:
 _PRODID = "-//tax-prep-skills//tax-calendar v5//EN"
 _UID_NAMESPACE = "tax-prep-skills"
 _VALID_CATEGORIES = frozenset({"federal_estimated_tax", "state_estimated_tax",
-                               "extension", "fbar", "rmd", "ptet",
+                               "filing", "extension", "fbar", "rmd", "ptet",
                                "state_property", "note"})
 _MIN_YEAR = 2000
 _MAX_YEAR = 2099
@@ -312,7 +312,7 @@ _STATE_CODE_RE = re.compile(r"^[A-Z]{2}$")
 _UID_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 Category = Literal["federal_estimated_tax", "state_estimated_tax",
-                   "extension", "fbar", "rmd", "ptet",
+                   "filing", "extension", "fbar", "rmd", "ptet",
                    "state_property", "note"]
 
 # Categories that carry a per-quarter label (Q1..Q4).
@@ -664,6 +664,20 @@ def events_ca_es(tax_year: int) -> list[CalendarEvent]:
             quarter_label=label,
         ))
     return out
+
+
+def event_filing(tax_year: int, state: "str | None") -> CalendarEvent:
+    """The day to file, for a taxpayer with no extension: `events_extension` gives the days of one."""
+    _validate_tax_year(tax_year)
+    statutory, observed = datetime.date(tax_year + 1, 4, 15), _fed_due(tax_year + 1, 4, 15)
+    own = (" California: the state return (Form 540) and its payment are due the same day. The state gives until October 15 to file, with no form, "
+           "and no more time to pay." if state == "CA" else
+           " Look up the day of your state's return, if it has one: a few states have another day.")
+    return CalendarEvent(
+        uid=f"filing-{tax_year}@{_UID_NAMESPACE}", summary=f"File the {tax_year} tax return and pay the balance", date=observed,
+        description=f"Form 1040 for tax year {tax_year} and the tax still owed are due. Form 4868, filed by this day, gives until "
+                    f"October 15 to file, and no more time to pay." + own + _observed_note(statutory, observed),
+        category="filing")
 
 
 def events_extension(tax_year: int, *, state: "str | None" = None, ny_return_type: str = "IT201", ca_return_type: str = "540") -> list[CalendarEvent]:
@@ -1400,6 +1414,8 @@ def build_events(profile: dict, tax_year: int) -> list[CalendarEvent]:
         events.extend(events_extension(tax_year, state=filing_state,
                                        ny_return_type="IT203" if ny_plan else "IT201",
                                        ca_return_type="540NR" if ca_plan else "540"))
+    else:
+        events.append(event_filing(tax_year, filing_state))
 
     # Signature authority over someone else's foreign account (an employer's,
     # a parent's) triggers FBAR Part IV even with no financial interest — a

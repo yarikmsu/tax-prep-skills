@@ -230,11 +230,11 @@ def test_build_events_orders_chronologically():
 
 
 def test_build_events_handles_missing_flags_block():
-    # A truncated profile shouldn't crash — just emits 1040-ES.
+    # A truncated profile shouldn't crash — just emits 1040-ES and the day to file.
     minimal = {"tax_year": 2026, "address": {"state": "TX"}}
     events = cal.build_events(minimal, 2026)
-    assert len(events) == 4
-    assert all(e.category == "federal_estimated_tax" for e in events)
+    assert len(events) == 5  # four payments and the day to file
+    assert {e.category for e in events} == {"federal_estimated_tax", "filing"}
 
 
 def test_build_events_rejects_tax_year_mismatch():
@@ -248,7 +248,7 @@ def test_build_events_no_year_in_profile_is_ok():
     p = _profile()
     del p["tax_year"]
     events = cal.build_events(p, 2026)
-    assert len(events) == 4
+    assert len(events) == 5  # four payments and the day to file
 
 
 # ---------------------------------------------------------------------------
@@ -341,8 +341,8 @@ def test_write_calendar_writes_ics_under_workspace(tmp_path):
     assert out.name == "tax_calendar_2026.ics"
     content = out.read_text()
     assert "BEGIN:VCALENDAR" in content
-    # Exact count: 4 ES + 2 FBAR (statutory + extended) = 6 events
-    assert content.count("BEGIN:VEVENT") == 6
+    # Exact count: 4 ES + the day to file + 2 FBAR (statutory + extended) = 7 events
+    assert content.count("BEGIN:VEVENT") == 7
     assert "CATEGORIES:FBAR" in content
 
 
@@ -580,8 +580,8 @@ def test_build_events_handles_null_flags_block():
     # flags: null (the `or {}` fallback the production code relies on)
     p = {"tax_year": 2026, "flags": None, "address": None}
     events = cal.build_events(p, 2026)
-    assert len(events) == 4
-    assert all(e.category == "federal_estimated_tax" for e in events)
+    assert len(events) == 5  # four payments and the day to file
+    assert {e.category for e in events} == {"federal_estimated_tax", "filing"}
 
 
 def test_build_events_rejects_non_dict_flags():
@@ -988,8 +988,8 @@ def test_build_events_tolerates_stale_full_state_name_when_has_k1_false():
     p["flags"]["has_k1_income"] = False
     p["flags"]["k1_states"] = ["California"]
     events = cal.build_events(p, 2026)
-    assert len(events) == 4
-    assert all(e.category == "federal_estimated_tax" for e in events)
+    assert len(events) == 5  # four payments and the day to file
+    assert {e.category for e in events} == {"federal_estimated_tax", "filing"}
 
 
 def test_build_events_tolerates_non_list_k1_states_when_has_k1_false():
@@ -999,7 +999,7 @@ def test_build_events_tolerates_non_list_k1_states_when_has_k1_false():
     p["flags"]["has_k1_income"] = False
     p["flags"]["k1_states"] = "CA"
     events = cal.build_events(p, 2026)
-    assert len(events) == 4
+    assert len(events) == 5  # four payments and the day to file
 
 
 def test_build_events_tolerates_crlf_k1_states_when_has_k1_false():
@@ -1010,7 +1010,7 @@ def test_build_events_tolerates_crlf_k1_states_when_has_k1_false():
     p["flags"]["has_k1_income"] = False
     p["flags"]["k1_states"] = ["TX\r\nBEGIN:VEVENT\r\nUID:evil"]
     events = cal.build_events(p, 2026)
-    assert len(events) == 4
+    assert len(events) == 5  # four payments and the day to file
 
 
 def test_build_events_still_rejects_malformed_k1_states_when_has_k1_true():
@@ -1369,8 +1369,8 @@ def test_build_events_emits_no_fbar_when_flag_false_exact_count():
     p = _profile()
     p["flags"]["has_foreign_accounts"] = False
     events = cal.build_events(p, 2026)
-    assert len(events) == 4
-    assert all(e.category == "federal_estimated_tax" for e in events)
+    assert len(events) == 5  # four payments and the day to file
+    assert {e.category for e in events} == {"federal_estimated_tax", "filing"}
 
 
 def test_write_calendar_tmp_cleanup_on_write_failure(tmp_path, monkeypatch):
@@ -1716,6 +1716,21 @@ def test_events_extension_pay_by_language_and_ca_3519():
     assert "AUTOMATIC" in apr_ca.description
     oct_ca = cal.events_extension(2026, state="CA")[1]
     assert "CA Form 540" in oct_ca.description
+
+
+def test_every_calendar_has_the_day_to_file():
+    """Two people who only wanted their return checked got a calendar with seven past payment dates and no day to file."""
+    due = [e for e in cal.build_events(_profile(), 2026) if e.category == "filing"]
+    assert [e.date for e in due] == [datetime.date(2027, 4, 15)]
+    assert "no more time to pay" in due[0].description and "California" not in due[0].description
+    assert "your state" in due[0].description
+    [california] = [e for e in cal.build_events(_profile(address={"state": "CA"}), 2026) if e.category == "filing"]
+    assert "Form 540" in california.description and "October 15" in california.description
+    [weekend] = [e for e in cal.build_events(_profile(tax_year=2027), 2027) if e.category == "filing"]
+    assert weekend.date == datetime.date(2028, 4, 18)
+    # Its place is taken by the two dates of the extension.
+    assert not [e for e in cal.build_events(_profile(flags={"filed_extension": True}), 2026) if e.category == "filing"]
+    assert "CATEGORIES:FILING" in cal.to_ics(due)
 
 
 def test_build_events_extension_gated_on_flag():

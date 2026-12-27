@@ -63,7 +63,7 @@ Before comparing thresholds, verify tax law data is current:
    which says WHICH figures:
    - **FRESH:** Proceed. Print the key thresholds being used (standard deduction, FTC simplified limit, Form 8959 threshold).
    - **STALE:** Search the web (live results required — tax figures change annually; if your agent's web access is unavailable or cached-only, STOP and ask the user to paste the current figures with their source URL) to check for new legislation since the fetch date. If new law found, re-fetch affected rates. If no changes, proceed.
-   - **INCOMPLETE:** Re-fetch the missing fields listed in `null_fields` by searching the web (same live-results rule and same STOP-and-ask degrade path as above), then update `tax_law_{year}.json`.
+   - **INCOMPLETE:** Correct each figure that the message calls wrong. Then run `tax_law_fetcher.py needed {year}` the same way and fetch what it lists (same live-results rule and same STOP-and-ask degrade path as above). `null_fields` names many figures that no line of this return reads. A figure that the state has not published yet stays empty: go on, and tell the person which part of the return waits for it.
    - **NOT_FOUND:** **STOP.** Tell user to run `/tax-setup` first. Do not proceed.
 4. Print:
    ```
@@ -121,7 +121,8 @@ saves the reply as `reviews/{year}-software-check.md`. Never write that reply yo
 use a sub-task that inherits this conversation.
 
 **If your agent has no such command,** ask the person to open a new chat, give it the papers file
-with the words "Follow this file. Use no tools.", and save the reply under that name.
+with the words "Follow this file. Use no tools.", and save the reply under that name. They then come back here for
+step 4, and change no document and no answer before that.
 
 **4. Read the result:**
 

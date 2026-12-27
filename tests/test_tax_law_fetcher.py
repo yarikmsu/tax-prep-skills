@@ -132,6 +132,17 @@ def test_a_new_california_file_has_only_empty_figures(tmp_path):
     assert "wrong" not in check_freshness(2026, str(tmp_path))["recommendation"], "it would send the agent to figures that are not published"
 
 
+def test_a_minimum_tax_rate_that_is_not_out_yet_is_empty_and_not_wrong():
+    """In January the amounts of Schedule P are out and its rate is not: two first-day runs were told to correct it."""
+    from agents.lib.tax_computations.state.ca import _ca_amt_law
+    from agents.lib.tax_law_fetcher import _incomplete_advice
+    every = {"single": 95902, "mfj": 127872, "mfs": 63932, "hoh": 95902}
+    for rate, wrong in ((None, False), ("7%", True)):
+        with pytest.raises(ValueError, match="state.amt.tmt_rate") as refused:
+            _ca_amt_law({"amt": {"exemption": every, "phaseout_start": every, "phaseout_rate": .25, "tmt_rate": rate}})
+        assert ("they are wrong" in _incomplete_advice([str(refused.value)], 2026)) == wrong
+
+
 @pytest.mark.parametrize("field, wrong", [
     ("federal.salt_cap", False), ("exchange_rates (no rates loaded)", False), ("federal.irmaa.tiers.single (empty list)", False),
     ("federal.amt (expected dict/list, got None)", False), ("state.sdi_wage_limit (key absent — required)", False),

@@ -555,6 +555,8 @@ def _ca_amt_law(state: dict) -> dict:
     """The checked `state.amt` block."""
     amt = _positive_by_status(state, "amt", ("exemption", "phaseout_start"), ("single", "mfj", "mfs", "hoh"))
     for field in ("tmt_rate", "phaseout_rate"):
+        if amt.get(field) is None:  # the state prints the rate later than the amounts: empty, not wrong
+            raise ValueError(f"state.amt.{field} is not fetched, got None")
         if not 0 < _ca_input(amt.get(field), f"state.amt.{field}", fraction=True) <= 1:
             raise ValueError(f"state.amt.{field} must be fetched and positive")
     return amt
