@@ -605,3 +605,11 @@ class TestTheSkillsActuallyRunIt:
         text = skill_text("tax-compute")
         clause = text[text.index("**Exit 1**"):][:400]
         assert "do not proceed" in clause.lower()
+
+
+@pytest.mark.parametrize("flag", ["has_hsa", "has_ira_contributions", "has_1099r", "has_capital_gains", "has_foreign_tax_paid",
+                                  "has_roth_conversion", "has_backdoor_roth"])
+def test_the_interview_names_a_flag_that_ships_as_no(flag):
+    """A question that names no flag leaves the template's `false`, which then reads as the person's answer."""
+    guide = (REPO / ".agents/skills/tax-setup/references/interview-income.md").read_text(encoding="utf-8")
+    assert f"sets `{flag}`" in guide

@@ -173,7 +173,9 @@ hard-stop on a missing REQUIRED answer, never guess.
   income excluding rentals; record **[rental_sources_and_scope]**. After the
   first build, refresh QBI, NIIT, federal/CA AMT and all income-dependent forms,
   bind the reviewed input digest and record **[rental_related_forms_review]**.
-- Do you have an HSA (Health Savings Account)? **If yes**, for the Form 8889
+- **The template ships many flags as `false`. That is not an answer:** ask each question here, and list what the person did not
+  answer as open in `answers.md`.
+- Do you have an HSA (Health Savings Account)? → sets `has_hsa`. **If yes**, for the Form 8889
   return-side excess check (`hsa_detail`): what was your HDHP coverage
   (`self_only`/`family`), and for **how many months** were you an HSA-eligible
   individual (HDHP on the 1st of the month, no disqualifying coverage)? Were you
@@ -183,9 +185,10 @@ hard-stop on a missing REQUIRED answer, never guess.
   filer who contributed the full annual limit has an EXCESS + a 6% excise — the
   months matter.)
 - Do you have a 401(k) or employer retirement plan? Does your spouse? (a teacher or a public employee usually has one)
-- Did you make IRA contributions this year?
-- Did you have a 401(k) rollover (Form 1099-R)?
-- Did you pay foreign taxes?
+- Did you put money into an IRA, traditional or Roth, for this year? → sets `has_ira_contributions`
+- Did money come out of a 401(k), IRA or pension, or move between two of them (Form 1099-R)? → sets `has_1099r`
+- Did you sell stock, a fund, a bond or another investment, or did a fund pay you a capital gain? → sets `has_capital_gains`
+- Did you pay foreign tax, also through a fund (1099-DIV box 7)? → sets `has_foreign_tax_paid`
 - Did you receive a state tax refund for the prior year (Form 1099-G)? → may be taxable if you itemized
 - Did you employ anyone in your household (nanny, caregiver)? → sets
   `has_household_employees` (Schedule H is NOT modeled — capability gate)
@@ -328,9 +331,9 @@ hard-stop on a missing REQUIRED answer, never guess.
   capability gate stops on the difference.
 
 **Group 7 — Retirement & savings detail:**
-- IRA type: Traditional, Roth, or both? Any Roth conversion this year?
+- IRA type: Traditional, Roth, or both? Any Roth conversion this year? → sets `has_roth_conversion`
 - For **each individual**, collect prior Form 8606 basis into `prior_year.ira_basis_by_taxpayer` (`primary` / `spouse`), current nondeductible contributions, following-year contribution subset, complete Dec 31 traditional/SEP/SIMPLE accounts and outstanding IRA-to-IRA rollovers. Confirm the 1099-R recipient and each account owner; never pool spouses' balances. Resolve any legacy joint scalar by confirming `ira_basis_owner` and migrate it; `ira_basis_unresolved` blocks until reviewed. Confirm regular worksheet scope and record answers in `answers.md`; inherited/Roth-distribution/special worksheets remain manual. Follow [individual IRA basis](../../../../docs/contributing/individual-ira-basis.md).
-- Backdoor Roth? (If yes: check pro-rata trap — any pre-tax Traditional IRA balance at year-end?)
+- Backdoor Roth? → sets `has_backdoor_roth` (If yes: check pro-rata trap — any pre-tax Traditional IRA balance at year-end?)
 - 401(k): Traditional/Roth split? Total deferral amount?
 - Age by December 31, for each spouse. Set `age_50_plus_*`, `age_55_plus_*` and `age_60_63_*` (`primary` / `spouse`) from the
   date of birth; ask only where there is none. What they are for:
