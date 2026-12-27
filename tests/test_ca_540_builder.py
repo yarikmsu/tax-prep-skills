@@ -307,6 +307,15 @@ def test_ca_status_must_be_confirmed_and_cannot_reuse_a_different_federal_return
         B.build_california(result, {'state': law()}, [], p)
 
 
+def test_a_surviving_spouse_files_the_same_status_in_california():
+    """Their California return was refused: the federal status was read as joint, and California's was not."""
+    p, result = case()
+    p["filing_status"] = result["meta"]["filing_status"] = result["california_540"]["ca_filing_status"] = "QSS"
+    result["california_540"]["ca_deduction"] = law()["standard_deduction"]["mfj"]
+    # 2 personal (Form 540 line 7 for box 5), 1 blind and 1 senior, each 10, and 1 dependent at 30.
+    assert B.build_california(result, {"state": law()}, [], p)["line_32"] == 70
+
+
 def test_california_check_detects_each_derived_edit_and_a_dropped_disclosure():
     p, result = case()
     out = B.build_california(result, {"state": law()}, [], p)

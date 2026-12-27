@@ -2888,14 +2888,13 @@ def _build_ca_540nr(result: dict, tax_law: dict, ledger, profile: dict) -> dict:
     from agents.lib.tax_computations import compute_ca_540nr
     from agents.lib.tax_computations.state.ca_nonresident import CA_NR_COMPONENT_LINES, _whole
     from agents.lib.tax_computations.state.registry import ca_section_key
-    from agents.lib.tax_computations._shared import _normalize_filing_status
     section = ca_section_key("540NR")
     ca = result.get(section)
     if not isinstance(ca, dict):
         raise ValueError("selected Form540NR has no registered result section")
     year, status = _tax_year(result, profile), _filing_status(profile, result)
     fs = _full_status_key(status)
-    if _normalize_filing_status(ca.get("ca_filing_status")).lower() != fs:
+    if _ca_status_key(ca) != fs:
         raise ValueError("different CA/federal filing status requires a separate pro-forma return")
     if type(tax_law.get("tax_year")) is not int or tax_law["tax_year"] != year:
         raise ValueError("Form540NR requires covered-year CA law matching the return")
@@ -3041,12 +3040,17 @@ def _ca_iso_spread(result: dict, sums: dict, final: bool) -> float:
     return spread
 
 
+def _ca_status_key(ca: dict) -> str:
+    """California's recorded status under the same key as the federal one, which reads a surviving spouse as joint."""
+    from agents.lib.tax_computations._shared import _normalize_filing_status
+    return _full_status_key(_normalize_filing_status(ca.get("ca_filing_status")))
+
+
 def _ca_not_started(result: dict, ca: dict, profile: dict) -> bool:
     """No Step 10 input is there yet. Setup may already have recorded the filing status, which must then be the federal one."""
     from agents.lib.projection import _ca_section_computed
-    from agents.lib.tax_computations._shared import _normalize_filing_status
     status = ca.get("ca_filing_status")
-    if status is not None and _normalize_filing_status(status).lower() != _full_status_key(_filing_status(profile, result)):
+    if status is not None and _ca_status_key(ca) != _full_status_key(_filing_status(profile, result)):
         return False
     adjustments = ca.get("schedule_ca_adjustments")
     return not (_ca_section_computed(result) or ca.get("ca_preference_adjustments_confirmed") is True
@@ -3060,7 +3064,6 @@ def build_california(result: dict, tax_law: dict, ledger, profile: dict, *, fina
     from agents.lib.projection import _ca_section_computed
     from agents.lib.tax_computations import compute_ca_540, ny_it203_plan
     from agents.lib.tax_computations.state.ca import CA_540_COMPONENT_LINES
-    from agents.lib.tax_computations._shared import _normalize_filing_status
     from agents.lib.tax_computations import ca_540nr_plan
     from agents.lib.tax_computations.state.registry import selected_ca_return
     try:
@@ -3086,8 +3089,7 @@ def build_california(result: dict, tax_law: dict, ledger, profile: dict, *, fina
             return {}
         status = _filing_status(profile, result)
         fs = _full_status_key(status)
-        ca_status = _normalize_filing_status(ca.get("ca_filing_status")).lower()
-        if ca_status != fs:
+        if _ca_status_key(ca) != fs:
             raise ValueError("Form 540 with a different CA filing status needs a separate pro-forma federal return; "
                              "this builder cannot reuse the federal AGI/status for it")
         flags = profile.get("flags", {})
