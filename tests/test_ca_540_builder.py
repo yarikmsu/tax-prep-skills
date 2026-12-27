@@ -307,6 +307,35 @@ def test_ca_status_must_be_confirmed_and_cannot_reuse_a_different_federal_return
         B.build_california(result, {'state': law()}, [], p)
 
 
+def test_a_surviving_spouse_files_the_same_status_in_california():
+    """Their California return was refused: the federal status was read as joint, and California's was not."""
+    p, result = case()
+    p["filing_status"] = result["meta"]["filing_status"] = result["california_540"]["ca_filing_status"] = "QSS"
+    result["california_540"]["ca_deduction"] = law()["standard_deduction"]["mfj"]
+    # 2 personal (Form 540 line 7 for box 5), 1 blind and 1 senior, each 10, and 1 dependent at 30.
+    assert B.build_california(result, {"state": law()}, [], p)["line_32"] == 70
+    result["california_540"]["ca_filing_status"] = "MFJ"  # the same figures, and accepted before
+    assert B.build_california(result, {"state": law()}, [], p)["line_32"] == 70
+
+
+def test_a_joint_return_is_not_a_surviving_spouses_in_california():
+    p, result = case()
+    p["filing_status"] = result["meta"]["filing_status"] = "MFJ"
+    result["california_540"]["ca_filing_status"] = "QSS"
+    with pytest.raises(B.Blocked, match="different CA filing status"):
+        B.build_california(result, {"state": law()}, [], p)
+
+
+def test_a_payment_of_the_spouse_who_died_pays_no_later_return():
+    p, result = case()
+    p["filing_status"] = result["meta"]["filing_status"] = result["california_540"]["ca_filing_status"] = "QSS"
+    p["flags"]["ca_has_nonw2_payments"] = True
+    p["estimated_payments"] = {"ca_verified": True, "state": [
+        {"payment_id": "ca-1", "state": "CA", "kind": "estimate", "person": "spouse", "tax_year": 2025, "date": "2025-04-15", "amount": 5000}]}
+    with pytest.raises(B.Blocked, match="cannot pay a nonjoint return"):
+        B.build_california(result, {"state": law()}, [], p)
+
+
 def test_california_check_detects_each_derived_edit_and_a_dropped_disclosure():
     p, result = case()
     out = B.build_california(result, {"state": law()}, [], p)

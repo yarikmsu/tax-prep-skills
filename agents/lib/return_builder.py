@@ -2509,7 +2509,8 @@ def _ca_payment_sources(profile: dict, year: int, status: str) -> tuple[dict, st
     """
     import datetime
     from agents.lib.capabilities import _USPS_STATES
-    status = _full_status_key(status)
+    from agents.lib.tax_computations._shared import _normalize_filing_status
+    status = _normalize_filing_status(status).lower()  # a surviving spouse files alone, so "qss" is not joint here
     if type(year) is not int or not 2000 <= year <= 2099:
         raise ValueError("CA payment destination must be a valid tax year")
     flags = profile.get("flags") or {}
@@ -3041,12 +3042,16 @@ def _ca_iso_spread(result: dict, sums: dict, final: bool) -> float:
     return spread
 
 
+def _ca_status_differs(ca: dict, status: str) -> bool:
+    """California's recorded status is not the federal one. A surviving spouse may be recorded as joint too: the figures are the same."""
+    from agents.lib.tax_computations._shared import _normalize_filing_status
+    return _normalize_filing_status(ca.get("ca_filing_status")).lower() not in (_full_status_key(status), _normalize_filing_status(status).lower())
+
+
 def _ca_not_started(result: dict, ca: dict, profile: dict) -> bool:
     """No Step 10 input is there yet. Setup may already have recorded the filing status, which must then be the federal one."""
     from agents.lib.projection import _ca_section_computed
-    from agents.lib.tax_computations._shared import _normalize_filing_status
-    status = ca.get("ca_filing_status")
-    if status is not None and _normalize_filing_status(status).lower() != _full_status_key(_filing_status(profile, result)):
+    if ca.get("ca_filing_status") is not None and _ca_status_differs(ca, _filing_status(profile, result)):
         return False
     adjustments = ca.get("schedule_ca_adjustments")
     return not (_ca_section_computed(result) or ca.get("ca_preference_adjustments_confirmed") is True
@@ -3060,7 +3065,6 @@ def build_california(result: dict, tax_law: dict, ledger, profile: dict, *, fina
     from agents.lib.projection import _ca_section_computed
     from agents.lib.tax_computations import compute_ca_540, ny_it203_plan
     from agents.lib.tax_computations.state.ca import CA_540_COMPONENT_LINES
-    from agents.lib.tax_computations._shared import _normalize_filing_status
     from agents.lib.tax_computations import ca_540nr_plan
     from agents.lib.tax_computations.state.registry import selected_ca_return
     try:
@@ -3086,8 +3090,7 @@ def build_california(result: dict, tax_law: dict, ledger, profile: dict, *, fina
             return {}
         status = _filing_status(profile, result)
         fs = _full_status_key(status)
-        ca_status = _normalize_filing_status(ca.get("ca_filing_status")).lower()
-        if ca_status != fs:
+        if _ca_status_differs(ca, status):
             raise ValueError("Form 540 with a different CA filing status needs a separate pro-forma federal return; "
                              "this builder cannot reuse the federal AGI/status for it")
         flags = profile.get("flags", {})
@@ -3107,7 +3110,7 @@ def build_california(result: dict, tax_law: dict, ledger, profile: dict, *, fina
         sums = category_sums(ledger)
         components["line_71"] = round(sums.get("state_withholding_ca", 0) + sums.get("ca_1099_withholding", 0), 2)
         components["line_73"] = sums.get("ca_592b_593_withholding", 0)
-        payments, payment_note = _ca_payments(profile, _tax_year(result, profile), fs)
+        payments, payment_note = _ca_payments(profile, _tax_year(result, profile), status)
         components["line_72"] = payments["total"]
         components["line_113"] = 0  # derived after the provisional tax build
         credit_inputs = ca_credit_inputs(profile, ledger, state, _tax_year(result, profile))
