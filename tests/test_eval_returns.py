@@ -483,7 +483,7 @@ def test_the_young_familys_lines_come_from_the_tables(built):
     lines = households.YOUNG_FAMILY
     law = json.loads((built / "young_family" / "tax_law_2025.json").read_text(encoding="utf-8"))
     tax = compute_regular_tax(lines["form_1040.line_15_taxable_income"], law["federal"]["filing_statuses"]["mfj"]["brackets"], law["federal"]["tax_table"])
-    care = compute_form_2441(2, 11000, 48000, 76000, "MFJ", spouse_earned_income=28000, tax_liability=tax)["credit"]
+    care = compute_form_2441(2, 11000, 48000, 76000, "MFJ", spouse_earned_income=28000, tax_liability=tax, tax_year=2025)["credit"]
     assert (tax, care) == (lines["form_1040.line_16_tax"], lines["form_1040.line_20_schedule3_line8"])
     assert lines["form_1040.line_19_ctc"] == tax - care
     assert lines["form_1040.line_19_ctc"] + lines["form_1040.line_28_refundable_actc"] == 2 * 2200

@@ -2152,26 +2152,42 @@ def compute_form_8889(
     }
 
 
-# §21 child- and dependent-care credit — STATUTORY-FIXED constants (unindexed
-# since EGTRRA 2001/JGTRRA 2003; the 2021 ARPA expansion was temporary and
-# expired). Inlined with citation, like the SS base amounts.
+# §21 child- and dependent-care credit. The statute NAMES every figure and indexes
+# none, but it is AMENDED: 2021 had its own rates, and Pub. L. 119-21 changed them
+# from 2026. So a year is priced only once somebody has read its Form 2441 instructions.
 _DCC_EXPENSE_CAP_ONE = 3000.0        # §21(c)(1) — one qualifying person
 _DCC_EXPENSE_CAP_MULTI = 6000.0      # §21(c)(2) — two or more
-_DCC_AGI_FULL_RATE_CEILING = 15000.0  # §21(a)(2) — 35% up to $15,000 AGI
-_DCC_RATE_MAX = 0.35
-_DCC_RATE_FLOOR = 0.20               # floor for AGI > $43,000
-_DCC_RATE_STEP_AGI = 2000.0          # −1% per $2,000 (or fraction) over $15,000
+# §21(a)(2): the percentage falls one point for each step of AGI (or fraction) over
+# the start, to the floor. Each phase is (start, step, floor); from 2026 a second one
+# follows the first, and a joint return's is longer.
+_DCC_TO_2025 = (0.35, ((15000.0, 2000.0, 0.20),))
+_DCC_2026_JOINT = (0.50, ((15000.0, 2000.0, 0.35), (150000.0, 4000.0, 0.20)))
+_DCC_2026_OTHER = (0.50, ((15000.0, 2000.0, 0.35), (75000.0, 2000.0, 0.20)))
+_DCC_REVIEWED_YEARS = range(2022, 2027)
 _DCC_DEEMED_MONTHLY_ONE = 250.0      # §21(d)(2) — student/disabled spouse, 1 person
 _DCC_DEEMED_MONTHLY_MULTI = 500.0    # two or more
 
 
-def _dcc_applicable_percentage(agi: float) -> float:
-    """§21(a)(2): 35% for AGI ≤ $15,000, reduced 1 percentage point for each
-    $2,000 (or fraction) of AGI over $15,000, floored at 20%."""
-    if agi <= _DCC_AGI_FULL_RATE_CEILING:
-        return _DCC_RATE_MAX
-    steps = math.ceil((agi - _DCC_AGI_FULL_RATE_CEILING) / _DCC_RATE_STEP_AGI)
-    return max(_DCC_RATE_FLOOR, round(_DCC_RATE_MAX - 0.01 * steps, 2))
+def _dcc_reviewed_year(tax_year) -> int:
+    if type(tax_year) is not int or tax_year not in _DCC_REVIEWED_YEARS:
+        raise ValueError(
+            f"tax_year {tax_year!r}: the §21 rates are reviewed for "
+            f"{_DCC_REVIEWED_YEARS[0]}-{_DCC_REVIEWED_YEARS[-1]} only. Read line 8 of that "
+            "year's Form 2441 instructions; never reuse another year's rates.")
+    return tax_year
+
+
+def _dcc_applicable_percentage(agi: float, filing_status: str, tax_year: int) -> float:
+    """§21(a)(2), Form 2441 line 8. "Joint" is a joint return only: a qualifying
+    surviving spouse reads the other column."""
+    if _dcc_reviewed_year(tax_year) < 2026:
+        rate, phases = _DCC_TO_2025
+    else:
+        rate, phases = _DCC_2026_JOINT if filing_status == "MFJ" else _DCC_2026_OTHER
+    for start, step, floor in phases:
+        points = max(0, math.ceil((agi - start) / step))
+        rate = max(floor, round(rate - 0.01 * points, 2))
+    return rate
 
 
 def compute_form_2441(
@@ -2186,6 +2202,8 @@ def compute_form_2441(
     spouse_student_disabled_months: int = 0,
     lived_apart_exception: bool = False,
     tax_liability: float = None,
+    *,
+    tax_year: int,
 ) -> dict:
     """Form 2441 child- and dependent-care credit (§21, N3b). NONREFUNDABLE.
 
@@ -2210,8 +2228,8 @@ def compute_form_2441(
             spouse_earned_income None for an unmarried filer (no spouse limit).
         agi: AGI for the §21(a)(2) applicable percentage.
         dependent_care_benefits: the EXCLUDED employer DCB (Form 2441 Part III
-            result) — reduces the expense cap. The $5,000/$2,500-MFS exclusion
-            limit and any taxable excess are the caller's Part III (caveated).
+            result) — reduces the expense cap. The year's exclusion limit and
+            any taxable excess are the caller's Part III (caveated).
         taxpayer_student_disabled_months / spouse_student_disabled_months:
             §21(d)(2) — a spouse who is a full-time student or incapable of
             self-care is deemed to have $250/mo (1 person) or $500/mo (2+) of
@@ -2223,11 +2241,14 @@ def compute_form_2441(
             last 6 months while maintaining the household. Default False → an
             MFS filer gets $0.
         tax_liability: when supplied, the nonrefundable credit is capped at it.
+        tax_year: the covered year. The rates changed in 2026; a year outside the
+            reviewed ones is refused.
 
     Returns dict: credit, applicable_percentage, expense_cap_after_dcb,
     earned_income_limit, qualified_expenses_used, disallowed_mfs, notes.
     """
     fs = _normalize_filing_status(filing_status)
+    _dcc_reviewed_year(tax_year)
     if isinstance(qualifying_persons, bool) or not isinstance(qualifying_persons, int) \
             or qualifying_persons < 0:
         raise ValueError(
@@ -2291,13 +2312,14 @@ def compute_form_2441(
     cap = _DCC_EXPENSE_CAP_ONE if qualifying_persons == 1 else _DCC_EXPENSE_CAP_MULTI
     expense_cap_after_dcb = round(max(0.0, cap - dcb), 2)
     if dcb > 0:
+        exclusion = "$5,000/$2,500-MFS" if tax_year < 2026 else "$7,500/$3,750-MFS"  # §129(a)(2)(A)
         notes.append(
             "Employer dependent-care benefits (W-2 box 10) reduce the expense "
-            "cap (Form 2441 Part III before Part II). The $5,000/$2,500-MFS "
+            f"cap (Form 2441 Part III before Part II). The {exclusion} "
             "exclusion limit and any taxable excess DCB are the caller's Part III.")
 
     qualified_used = round(min(exp, expense_cap_after_dcb, earned_income_limit), 2)
-    pct = _dcc_applicable_percentage(agi_v)
+    pct = _dcc_applicable_percentage(agi_v, fs, tax_year)
     credit = round(pct * qualified_used, 2)
 
     tax_limited = False

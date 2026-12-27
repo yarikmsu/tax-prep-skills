@@ -202,7 +202,9 @@ Read taxpayer's state from `taxpayer_profile.json`. Compute state return:
    worked by hand when `has_dependent_care` or `ca_paid_rent` is true, and no
    gate notices one left out. Take the year's tables from `answers.md` and the
    decimals for the computed federal AGI. If they are not there, read the FTB
-   pages that `/tax-setup` names, or ask: never leave a silent 0. Write in each
+   pages that `/tax-setup` names, or ask: never leave a silent 0. Those pages also say
+   when California's exclusion for day care money from a job (W-2 box 10) is lower than
+   the federal one: the part above it is California income. Write in each
    line only what is used, because the builder refuses more: `line_40` up to
    line 35 less Schedule P's tentative minimum tax, then `line_46` up to the
    tax left after line 40, the other Section A credits and the AMT credit. The

@@ -5293,38 +5293,86 @@ class TestForm8889HSA:
 
 
 class TestForm2441DependentCare:
-    """Form 2441 §21 dependent-care credit (N3b). Statutory-fixed: 35%→20%
-    over $15k-$43k AGI, $3k/$6k caps, $250/$500 deemed income. Hand-computed."""
+    """Form 2441 §21 dependent-care credit (N3b). $3k/$6k caps, $250/$500 deemed
+    income; the rate is 35%→20% to 2025 and 50%→20% from 2026. Hand-computed."""
+
+    # Form 2441 instructions (2026), line 8, read 2026-12-26: "but not over" and
+    # the decimal, every row. https://www.irs.gov/instructions/i2441
+    LINE_8_LOW = [(15000, .50), (17000, .49), (19000, .48), (21000, .47), (23000, .46), (25000, .45), (27000, .44),
+                  (29000, .43), (31000, .42), (33000, .41), (35000, .40), (37000, .39), (39000, .38), (41000, .37), (43000, .36)]
+    LINE_8_2026 = {
+        "MFJ": LINE_8_LOW + [(150000, .35), (154000, .34), (158000, .33), (162000, .32), (166000, .31), (170000, .30),
+                             (174000, .29), (178000, .28), (182000, .27), (186000, .26), (190000, .25), (194000, .24),
+                             (198000, .23), (202000, .22), (206000, .21), (None, .20)],
+        "Single": LINE_8_LOW + [(75000, .35), (77000, .34), (79000, .33), (81000, .32), (83000, .31), (85000, .30),
+                                (87000, .29), (89000, .28), (91000, .27), (93000, .26), (95000, .25), (97000, .24),
+                                (99000, .23), (101000, .22), (103000, .21), (None, .20)]}
 
     def test_applicable_percentage_tiers(self):
         from agents.lib.tax_computations import _dcc_applicable_percentage as p
-        assert p(15000) == 0.35
-        assert p(20000) == 0.32   # ceil(5000/2000)=3 → 35−3
-        assert p(43000) == 0.21   # ceil(28000/2000)=14 → 35−14
-        assert p(43001) == 0.20   # floor
-        assert p(200000) == 0.20
+        for status in ("Single", "MFJ"):
+            assert p(15000, status, 2025) == 0.35
+            assert p(20000, status, 2025) == 0.32   # ceil(5000/2000)=3 → 35−3
+            assert p(43000, status, 2025) == 0.21   # ceil(28000/2000)=14 → 35−14
+            assert p(43001, status, 2025) == 0.20   # floor
+            assert p(200000, status, 2025) == 0.20
+
+    @pytest.mark.parametrize("status, column", [("MFJ", "MFJ"), ("Single", "Single"), ("HoH", "Single"),
+                                                ("MFS", "Single"), ("QSS", "Single")])
+    def test_every_published_row_of_2026(self, status, column):
+        """Both ends of each row: one cent over a limit is the next row."""
+        from agents.lib.tax_computations import _dcc_applicable_percentage as p
+        rows, over = self.LINE_8_2026[column], 0
+        assert len(rows) == 31
+        for limit, rate in rows:
+            assert p(over + 0.01, status, 2026) == rate, (status, over)
+            assert p(limit or 5_000_000, status, 2026) == rate, (status, limit)
+            over = limit
+
+    def test_a_middle_income_couple_in_2026(self):
+        """2 children, AGI $100,000: 35% × $6,000 = $2,100. The 2025 rate gave $1,200."""
+        for year, credit in ((2025, 1200.0), (2026, 2100.0)):
+            assert compute_form_2441(2, 24000, 60000, 100000, "MFJ", spouse_earned_income=40000,
+                                     tax_year=year)["credit"] == credit
+
+    @pytest.mark.parametrize("year", [2021, 2027, None, True, "2026", 2026.0])
+    def test_a_year_nobody_reviewed_is_refused(self, year):
+        """2021 had its own rates, and a later law can move them again."""
+        with pytest.raises(ValueError, match="tax_year"):
+            compute_form_2441(1, 3000, 50000, 50000, "HoH", tax_year=year)
+
+    def test_the_year_must_be_named(self):
+        with pytest.raises(TypeError, match="tax_year"):
+            compute_form_2441(1, 3000, 50000, 50000, "HoH")
+
+    @pytest.mark.parametrize("year, limit", [(2025, "$5,000/$2,500-MFS"), (2026, "$7,500/$3,750-MFS")])
+    def test_the_note_names_the_years_exclusion_limit(self, year, limit):
+        """§129(a)(2)(A), raised from 2026 (Form 2441 instructions 2026)."""
+        r = compute_form_2441(2, 6000, 80000, 50000, "MFJ", spouse_earned_income=80000,
+                              dependent_care_benefits=5000, tax_year=year)
+        assert any(limit in n for n in r["notes"])
 
     def test_high_agi_two_persons_20pct(self):
         r = compute_form_2441(2, 10000, 150000, 200000, "MFJ",
-                              spouse_earned_income=80000)
+                              spouse_earned_income=80000, tax_year=2025)
         assert r["credit"] == 1200.0  # 20% × $6,000 cap
 
     def test_one_person_mid_agi(self):
         """HoH, 1 person, $4,000 expenses, AGI $20,000 → 32% × $3,000 = $960."""
-        r = compute_form_2441(1, 4000, 25000, 20000, "HoH")
+        r = compute_form_2441(1, 4000, 25000, 20000, "HoH", tax_year=2025)
         assert r["applicable_percentage"] == 0.32
         assert r["credit"] == 960.0
 
     def test_dcb_reduces_cap(self):
         """$5,000 excluded DCB reduces the $6,000 cap to $1,000 → 20% × 1,000."""
         r = compute_form_2441(2, 6000, 80000, 50000, "MFJ",
-                              spouse_earned_income=80000, dependent_care_benefits=5000)
+                              spouse_earned_income=80000, dependent_care_benefits=5000, tax_year=2025)
         assert r["expense_cap_after_dcb"] == 1000.0
         assert r["credit"] == 200.0
 
     def test_earned_income_limit(self):
         """Spouse earns only $2,000 → limit $2,000; 22% × 2,000 = $440."""
-        r = compute_form_2441(2, 6000, 90000, 40000, "MFJ", spouse_earned_income=2000)
+        r = compute_form_2441(2, 6000, 90000, 40000, "MFJ", spouse_earned_income=2000, tax_year=2025)
         assert r["earned_income_limit"] == 2000.0
         assert r["credit"] == 440.0
 
@@ -5332,45 +5380,45 @@ class TestForm2441DependentCare:
         """Non-working full-time-student spouse, 12 months, 2 persons → deemed
         $500×12 = $6,000; 27% × $6,000 = $1,620."""
         r = compute_form_2441(2, 6000, 90000, 30000, "MFJ",
-                              spouse_earned_income=0, spouse_student_disabled_months=12)
+                              spouse_earned_income=0, spouse_student_disabled_months=12, tax_year=2025)
         assert r["earned_income_limit"] == 6000.0
         assert r["credit"] == 1620.0
 
     def test_mfs_disallowed(self):
-        r = compute_form_2441(2, 6000, 50000, 50000, "MFS", spouse_earned_income=50000)
+        r = compute_form_2441(2, 6000, 50000, 50000, "MFS", spouse_earned_income=50000, tax_year=2025)
         assert r["credit"] == 0.0
         assert r["disallowed_mfs"] is True
 
     def test_mfs_lived_apart_exception_allowed(self):
         r = compute_form_2441(1, 3000, 40000, 30000, "MFS",
-                              spouse_earned_income=40000, lived_apart_exception=True)
+                              spouse_earned_income=40000, lived_apart_exception=True, tax_year=2025)
         assert r["disallowed_mfs"] is False
         assert r["credit"] == 810.0  # 27% × 3,000
 
     def test_nonrefundable_capped_at_tax(self):
-        r = compute_form_2441(1, 3000, 50000, 20000, "HoH", tax_liability=500)
+        r = compute_form_2441(1, 3000, 50000, 20000, "HoH", tax_liability=500, tax_year=2025)
         assert r["credit"] == 500.0
 
     def test_no_qualifying_person_zero(self):
-        r = compute_form_2441(0, 5000, 50000, 50000, "MFJ", spouse_earned_income=50000)
+        r = compute_form_2441(0, 5000, 50000, 50000, "MFJ", spouse_earned_income=50000, tax_year=2025)
         assert r["credit"] == 0.0
 
     def test_both_spouses_students_deemed_to_spouse_only(self):
         r = compute_form_2441(2, 6000, 0, 30000, "MFJ", spouse_earned_income=0,
                               taxpayer_student_disabled_months=12,
-                              spouse_student_disabled_months=12)
+                              spouse_student_disabled_months=12, tax_year=2025)
         # taxpayer EI 0 (not given deemed since both flagged → min with spouse
         # deemed 6000 is min(0, 6000) = 0) → credit 0, with a caveat note
         assert any("only ONE" in n for n in r["notes"])
 
     def test_bad_qualifying_persons_rejected(self):
         with pytest.raises(ValueError):
-            compute_form_2441(-1, 5000, 50000, 50000, "MFJ", spouse_earned_income=50000)
+            compute_form_2441(-1, 5000, 50000, 50000, "MFJ", spouse_earned_income=50000, tax_year=2025)
 
     def test_bad_months_rejected(self):
         with pytest.raises(ValueError):
             compute_form_2441(1, 3000, 50000, 50000, "HoH",
-                              taxpayer_student_disabled_months=13)
+                              taxpayer_student_disabled_months=13, tax_year=2025)
 
 
 class TestSection988FXBond:

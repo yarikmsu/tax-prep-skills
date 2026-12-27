@@ -193,8 +193,8 @@ print(f"6-month eligibility, contributed full $4,300: limit "
 
 print("\n=== Form 2441 Dependent-Care Credit Test (N3b) ===")
 _dcc = compute_form_2441(2, 10000, 150000, 200000, "MFJ",
-                         spouse_earned_income=80000)
-print(f"MFJ, 2 qualifying persons, $10K expenses, AGI $200K: "
+                         spouse_earned_income=80000, tax_year=2025)
+print(f"TY2025 MFJ, 2 qualifying persons, $10K expenses, AGI $200K: "
       f"{_dcc['applicable_percentage']:.0%} × $6,000 cap = "
       f"${_dcc['credit']:,.2f} credit")
 

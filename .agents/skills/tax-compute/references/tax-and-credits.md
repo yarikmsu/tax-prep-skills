@@ -562,7 +562,8 @@ nonrefundable). Pass from `dependent_care_detail`: `qualifying_persons`,
 `qualified_expenses`, `dependent_care_benefits` (= W-2 box 10 excluded), the
 `taxpayer_student_disabled_months` / `spouse_student_disabled_months`, and
 `lived_apart_exception`; plus `taxpayer_earned_income` / `spouse_earned_income`
-(computed earned income), `agi`, `filing_status`, and `tax_liability` (the
+(computed earned income), `agi`, `filing_status`, `tax_year` (the rates changed in
+2026, and a year that nobody reviewed is refused), and `tax_liability` (the
 Credit Limit Worksheet amount — it is NONREFUNDABLE). The GATES stay step 0:
 only run it when `work_related_confirmed` and a qualifying person exist, and
 confirm the provider name/TIN is on file (due diligence). MFS gets $0 unless
