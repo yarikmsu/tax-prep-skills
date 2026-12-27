@@ -98,7 +98,8 @@ Write the answers to `answers.md`, then run:
 sh agents/lib/run.sh -m agents.lib.secure_fs answers.md || exit 1
 ```
 
-**2. Write the papers.** Quote the name of the PDF:
+**2. Write the papers.** Quote the name of the PDF. When the software saved the federal and the state
+return as two files, give both names, here and in 4: `--software 'federal.pdf' 'state.pdf'`
 
 ```bash
 sh agents/lib/run.sh -m agents.lib.review_findings papers --software 'return.pdf'

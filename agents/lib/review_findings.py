@@ -372,7 +372,7 @@ def _reviews_file(workspace: Path, name: str) -> Path:
     return path
 
 
-def papers_mark(workspace: Path, year: int, software: str = "") -> str:
+def papers_mark(workspace: Path, year: int, *software: str) -> str:
     """What stands around each document and comes back with the reply: a digest of all that the reader sees.
 
     No document can hold it, because a document that did would change it. A reply with another mark is about other papers.
@@ -386,7 +386,7 @@ def papers_mark(workspace: Path, year: int, software: str = "") -> str:
     limits = f"{_DOCUMENT_CHARACTERS} {_ALL_CHARACTERS} {_SOFTWARE_CHARACTERS}"  # another limit cuts another part of a long paper
     seen = [*sorted(digests), *_facts(workspace, year), _household_answers(workspace), read, limits]
     if software:
-        seen += [receipt._file_digest(workspace / software), _CHECK]  # older papers ask for another reply
+        seen += [*sorted(receipt._file_digest(workspace / name) for name in software), _CHECK]  # older papers ask for another reply
     return hashlib.sha256("\0".join(seen).encode()).hexdigest()[:16]
 
 
@@ -502,7 +502,7 @@ def _documents(workspace: Path, source: parse_utils.SourceText, say: str = "note
     return given
 
 
-def _write_papers(workspace: Path, year: int, kind: str, ask: str, mark: str, lines: list, software: str = "") -> None:
+def _write_papers(workspace: Path, year: int, kind: str, ask: str, mark: str, lines: list, software: tuple[str, ...] = ()) -> None:
     """Write all that a fresh agent gets into one file: what is asked, each document, the facts and the answers."""
     source, parts = parse_utils.SourceText(workspace), [ask]
     given = _documents(workspace, source, "unread list" if software else "notes")
@@ -556,8 +556,14 @@ def _without_bank_numbers(text: str) -> str:
     return "\n".join(lines)
 
 
-def _software_text(source: parse_utils.SourceText, name: str) -> str:
-    """The masked text of the software's return. A page that is a picture could hide the wrong line, so it stops the check."""
+def _software_text(source: parse_utils.SourceText, names: tuple[str, ...]) -> str:
+    """The masked text of the software's return, from one file or from a federal and a state one."""
+    text = "\n".join((f"File: {_one_line(name)}\n" if len(names) > 1 else "") + _software_pages(source, name) for name in names)
+    return text if len(text) <= _SOFTWARE_CHARACTERS else text[:_SOFTWARE_CHARACTERS] + _CUT
+
+
+def _software_pages(source: parse_utils.SourceText, name: str) -> str:
+    """A page that is a picture could hide the wrong line, so it stops the check."""
     text = "\n".join(f"[page {number + 1}]\n{page}" for number, page in source.pages(name).items() if page.strip())
     if not text or not source.amounts(name) or source.pictures(name):
         raise ReviewFindingError("The software return has a page that no reader can read. Save it as a PDF from the tax software itself, "
@@ -565,12 +571,20 @@ def _software_text(source: parse_utils.SourceText, name: str) -> str:
     if source.unprinted_fields(name):
         raise ReviewFindingError("The amounts of the software return are in form fields that no reader sees. Open the PDF, choose Print, "
                                  "save it as a new PDF, and check that one")
-    text = _without_bank_numbers(text)
-    return text if len(text) <= _SOFTWARE_CHARACTERS else text[:_SOFTWARE_CHARACTERS] + _CUT
+    return _without_bank_numbers(text)
 
 
-def _software(workspace: Path, given: str) -> tuple[str, int]:
-    """The software's return in the workspace, and the year of the profile."""
+def _software(workspace: Path, given: list[str]) -> tuple[tuple[str, ...], int]:
+    """The files of the software's return in the workspace, each once, and the year of the profile."""
+    names = tuple(dict.fromkeys(_software_file(workspace, name) for name in given))
+    profile = json.loads(resolve_under_workspace("taxpayer_profile.json", workspace).read_text(encoding="utf-8"))
+    year = profile.get("tax_year") if isinstance(profile, dict) else None
+    if type(year) is not int or not 2000 <= year <= 2099:
+        raise ReviewFindingError("taxpayer_profile.json needs the tax year. Run /tax-setup with the year of the return")
+    return names, year
+
+
+def _software_file(workspace: Path, given: str) -> str:
     try:
         path = resolve_under_workspace(given, workspace)
     except WorkspaceError:
@@ -581,20 +595,16 @@ def _software(workspace: Path, given: str) -> tuple[str, int]:
     if name.split("/")[0].casefold() == "documents":
         raise ReviewFindingError("The software return is inside documents/, where it would count as a source of its own amounts. "
                                  "Move it next to documents/")
-    profile = json.loads(resolve_under_workspace("taxpayer_profile.json", workspace).read_text(encoding="utf-8"))
-    year = profile.get("tax_year") if isinstance(profile, dict) else None
-    if type(year) is not int or not 2000 <= year <= 2099:
-        raise ReviewFindingError("taxpayer_profile.json needs the tax year. Run /tax-setup with the year of the return")
-    return name, year
+    return name
 
 
-def _check_papers(workspace: Path, given: str) -> None:
+def _check_papers(workspace: Path, given: list[str]) -> None:
     """The papers of an agent that checks the software's return. They need no result.json."""
-    name, year = _software(workspace, given)
-    mark, (totals, _) = papers_mark(workspace, year, name), _totals(workspace)
+    names, year = _software(workspace, given)
+    mark, (totals, _) = papers_mark(workspace, year, *names), _totals(workspace)
     _write_papers(workspace, year, "software-check", _CHECK.format(
         year=year, mark=mark, totals=", ".join(f'"{key}": {{"software": 0, "right": 0}}' for key in totals),
-        titles="; ".join(f"{key} is {title}" for key, title in totals.items())), mark, [], name)
+        titles="; ".join(f"{key} is {title}" for key, title in totals.items())), mark, [], names)
 
 
 def _totals(workspace: Path) -> tuple[dict[str, str], str]:
@@ -716,10 +726,10 @@ def _check_reply(text: str, mark: str, totals: dict[str, str]) -> dict:
     return reply
 
 
-def _unchecked(workspace: Path, name: str, reply: dict, totals: dict[str, str], state: str) -> list[str]:
+def _unchecked(workspace: Path, names: tuple[str, ...], reply: dict, totals: dict[str, str], state: str) -> list[str]:
     """Why "no wrong line" would say more than the check knows: a total nobody compared, an entry with no paper, a paper nobody read."""
     source, open_points = parse_utils.SourceText(workspace), [f"the {state} return: this check covers Form 1040 and California Form 540"] if state else []
-    text = _software_text(source, name)
+    text, printed = _software_text(source, names), set().union(*map(source.amounts, names))
     named = [(row["software"], row["right"]) for row in reply["wrong_lines"]]
     for key, title in totals.items():
         software, right = reply["totals"][key]["software"], reply["totals"][key]["right"]
@@ -727,7 +737,7 @@ def _unchecked(workspace: Path, name: str, reply: dict, totals: dict[str, str], 
             open_points.append(f"{title}: the check did not find it on the software return")
         elif right is None:
             open_points.append(f"{title}: the check could not work it out")
-        elif software and not any(abs(cents / 100 - abs(software)) <= 1 for cents in source.amounts(name)):
+        elif software and not any(abs(cents / 100 - abs(software)) <= 1 for cents in printed):
             open_points.append(f"{title}: the check read {software:,.2f}, and the software return does not print that")
         elif not software and any(_FORM_AMOUNT.search(line[found.end():]) for line in text.splitlines()
                                   if (found := re.search(_PRINTED_AS[key], line, re.IGNORECASE))):
@@ -752,18 +762,18 @@ def _person_read(file: str, answers: str) -> bool:
     return any(_FORM_AMOUNT.search(whole_name.sub("", line)) for line in answers.splitlines() if whole_name.search(line))
 
 
-def _compare_check(workspace: Path, given: str) -> None:
+def _compare_check(workspace: Path, given: list[str]) -> None:
     """Print what the check found, and call a return right only when each total was compared and each paper was read."""
-    name, year = _software(workspace, given)
+    names, year = _software(workspace, given)
     path = _reviews_file(workspace, f"{year}-software-check.md")
     if not path.is_file():
         raise ReviewFindingError(f"There is no reviews/{year}-software-check.md. Write the papers with the papers command, give them to a "
                                  "fresh agent with no tools, and save its reply there")
     secure_path(path)
     totals, state = _totals(workspace)
-    reply = _check_reply(path.read_text(encoding="utf-8"), papers_mark(workspace, year, name), totals)
+    reply = _check_reply(path.read_text(encoding="utf-8"), papers_mark(workspace, year, *names), totals)
     wrong, causes = reply["wrong_lines"], _words(reply.get("causes"))
-    unchecked = _unchecked(workspace, name, reply, totals, state)
+    unchecked = _unchecked(workspace, names, reply, totals, state)
     if wrong:
         print(f"The check found {len(wrong)} wrong lines on the software return. Start with the first: the others can follow from it.")
         for row in wrong:
@@ -806,7 +816,8 @@ def _main(argv: list[str]) -> int:
     papers = commands.add_parser("papers", help="write the documents and facts that a fresh agent gets")
     compare = commands.add_parser("compare", help="show what the reply of that agent found")
     for command in (papers, compare):
-        command.add_argument("--software", metavar="PDF", help="check this return of tax software, and not result.json")
+        command.add_argument("--software", metavar="PDF", nargs="+",
+                             help="check this return of tax software, in one file or more, and not result.json")
     args = parser.parse_args(argv)
     try:
         workspace = resolve_workspace(args.workspace).resolve()
