@@ -109,12 +109,10 @@ AGENTS.md gives the push command; this is the per-agent convention it defers to.
 **At most TWO review rounds: one full review, one check of the fixes. Then merge on green CI,
 with no final Codex round** (Q30). Only wrong tax or advice for a supported household, a leak,
 a broken check or a regression blocks; the rest goes in `FOLLOW-UPS.md`. **The GitHub bot
-review stays OFF** (owner, 2026-09-07). Before each round, the base's `agent_pipeline.py
-review` picks Codex or Claude within the owner's reserve (Q27); the pipeline doc above has
-the loop. `/simplify` — four review agents over the diff in parallel, one angle each, plus a
+review stays OFF** (owner, 2026-09-07). Each round starts only within the owner's usage
+reserve (Q27); the pipeline doc above has the loop. `/simplify` — four review agents over the diff in parallel, one angle each, plus a
 fourth chosen for the change (a PRIVACY pass over anything that spawns a process or writes a
-file) — spends that reserve too: run it only when `decide --step fix` answers `claude`, and
-read your own diff first.
+file) — spends that reserve too: read your own diff first.
 
 - **Never take a reuse recommendation on faith.** "Same code" is not "same question":
   importing `pdf_render._is_amount` into the eval comparator was recommended, plausible
