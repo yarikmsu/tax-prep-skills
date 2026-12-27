@@ -580,7 +580,7 @@ def _install_steps(layout: str = "bin", has_venv: bool = True,
 
 
 def drift_remedy(layout: str = "bin", has_venv: bool = True,
-                 workspace: str = "") -> str:
+                 workspace: str = "", *, stops_parsing: bool = True) -> str:
     """Installed versions are not the pinned ones.
 
     Its own function rather than a branch inside `dependency_remedy`: the steps
@@ -594,10 +594,12 @@ def drift_remedy(layout: str = "bin", has_venv: bool = True,
         "the whole transitive set by hash:\n\n"
         f"{_install_steps(layout, has_venv, workspace)}\n\n"
         "A version the lock does not name is one the test suite never ran "
-        "against, and the packages under these pins are the document parsers — "
-        f"so {', '.join(PDF_SKILLS)} refuse to open a "
-        "document until this is restored, while the skills that open none are "
-        "unaffected. That split is why the gate warns and the parse refuses. "
+        + ("against, and the packages under these pins are the document parsers — "
+           f"so {', '.join(PDF_SKILLS)} refuse to open a "
+           "document until this is restored, while the skills that open none are "
+           "unaffected. That split is why the gate warns and the parse refuses. "
+           if stops_parsing else
+           "against. This package only writes the PDFs of /tax-generate: no document is read with it, and no figure depends on it. ") +
         "If the newer version is deliberate, mirror it into `requirements.in` "
         "and regenerate the lock (AGENTS.md §7); do not leave the workspace "
         "off it."
@@ -2081,6 +2083,17 @@ def _canonical_dist(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
+# Pinned, and reached by no parse: `reportlab` writes the summary PDF in
+# /tax-generate, after every figure is worked out. Another version of it stops nothing.
+GENERATION_TREE = frozenset({"reportlab"})
+
+
+def _drift_stops_parsing(report) -> bool:
+    """Whether `parse_utils` will refuse a document for what the lock check found here."""
+    return bool(report.dependency_lock_error) or any(
+        pkg not in GENERATION_TREE for pkg, _installed, _pinned in report.drifted_dependencies)
+
+
 def _drifted_dependencies():
     """Installed versions that are not the ones `requirements.txt` pins.
 
@@ -2394,7 +2407,7 @@ def _warning_remedy_text(report: PreflightReport) -> str:
     # missing, restores what drifted, and creates the virtualenv when there is
     # none, while the no-venv remedy alone says nothing about a version.
     if report.drifted_dependencies or report.dependency_lock_error:
-        return drift_remedy(layout, usable, workspace=root)
+        return drift_remedy(layout, usable, workspace=root, stops_parsing=_drift_stops_parsing(report))
     return no_venv_remedy(root) if report.no_workspace_venv else ""
 
 
@@ -2650,11 +2663,13 @@ def render_markdown(report: PreflightReport) -> str:
                 parts.append(
                     f"**Installed versions differ from the lock: {named}.** "
                     f"A version the lock does not name is one the suite never "
-                    f"ran against, and the packages under these pins are the "
-                    f"document parsers — so parsing REFUSES to open a PDF or a "
-                    f"workbook until the pinned tree is restored. The skills "
-                    f"that open no document are unaffected, which is why this "
-                    f"is a warning here rather than a block.")
+                    + ("ran against, and the packages under these pins are the "
+                       "document parsers — so parsing REFUSES to open a PDF or a "
+                       "workbook until the pinned tree is restored. The skills "
+                       "that open no document are unaffected, which is why this "
+                       "is a warning here rather than a block."
+                       if _drift_stops_parsing(report) else
+                       "ran against. This package only writes the PDFs of /tax-generate: no document is read with it, and no figure depends on it."))
             if report.dependency_lock_error:
                 parts.append(f"**Dependency versions NOT verified.** "
                              f"{_redact(report.dependency_lock_error)}")
@@ -2665,7 +2680,8 @@ def render_markdown(report: PreflightReport) -> str:
             else:
                 warnings_remedy = drift_remedy(
                     _venv_layout(_workspace_venv(report.workspace or None)),
-                    _usable_venv(report), workspace=_remedy_root(report))
+                    _usable_venv(report), workspace=_remedy_root(report),
+                    stops_parsing=_drift_stops_parsing(report))
                 detail += f"\n\n{warnings_remedy}"
             warnings.append(detail)
         if warnings:

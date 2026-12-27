@@ -1,6 +1,7 @@
 """Tests for agents/lib/parse_utils.py — document classification and the
 reparse-point guards on the two paths that read taxpayer documents."""
 import csv
+import dataclasses
 import re
 import shutil
 import subprocess
@@ -12,6 +13,8 @@ from pathlib import Path
 
 import openpyxl
 import pytest
+
+from agents.lib import parse_utils as _lock_names
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from agents.lib.parse_utils import (  # noqa: E402
@@ -504,6 +507,31 @@ ROUTING = "".join(("021", "000", "021"))
 
 
 _SECOND = "".join(("000", "00", "1111"))   # a second synthetic SSN
+
+
+
+@pytest.mark.parametrize("packages, lock_error", [
+    *(((name,), "") for name in sorted(_lock_names._PARSING_TREE | _lock_names._GENERATION_TREE)), (("reportlab", "pdfplumber"), ""), ((), "unreadable")])
+def test_the_start_check_says_refused_only_where_the_reader_refuses(monkeypatch, packages, lock_error):
+    """With only an older `reportlab`, it said that no document opens until the lock is restored. Every document still opened."""
+    from agents.lib import parse_utils, preflight
+    drift = tuple((name, "1.0", "2.0") for name in packages)
+    monkeypatch.setattr(preflight, "_drifted_dependencies", lambda: (drift, lock_error))
+    parse_utils._off_lock_parsers.cache_clear()
+    refuses = bool(parse_utils._off_lock_parsers())
+    parse_utils._off_lock_parsers.cache_clear()
+    report = preflight.PreflightReport(python_version="3.13.0", python_ok=True, failures=(), probe_error="",
+                                       drifted_dependencies=drift, dependency_lock_error=lock_error)
+    text = preflight.render_markdown(report)
+    assert ("refuse to open a document" in text) is refuses, "the steps to repair it"
+    assert ("refuse to open a document" in preflight._warning_remedy_text(report)) is refuses, "the same steps in the JSON reply"
+    if drift:
+        assert ("REFUSES to open" in text) is refuses, "the warning"
+        assert ("no document is read with it" in text) is not refuses
+    assert refuses == (packages != ("reportlab",))
+    # A reader that is broken at the right version is in the other list: nothing here may say that documents open.
+    broken = dataclasses.replace(report, missing_dependencies=(("pdfplumber", "PDF parsing", ("/tax-parse",)),))
+    assert "still open" not in preflight.render_markdown(broken)
 
 
 def _ssn(sep: str) -> str:

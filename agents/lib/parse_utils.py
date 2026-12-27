@@ -243,9 +243,8 @@ _PARSING_TREE = frozenset({
     "cryptography", "cffi", "pycparser",
     "openpyxl", "et-xmlfile", "defusedxml",
 })
-# Pinned, and reached by no parse: `reportlab` writes the summary PDF in
-# /tax-generate, downstream of every figure this module produces.
-_GENERATION_TREE = frozenset({"reportlab"})
+# Pinned, and reached by no parse. The start check says so in its warning.
+_GENERATION_TREE = preflight.GENERATION_TREE
 
 
 @functools.lru_cache(maxsize=1)
