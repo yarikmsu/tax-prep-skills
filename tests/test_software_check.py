@@ -1,6 +1,7 @@
 """/tax-verify's short check: a fresh agent gets the documents and the software's return, and needs no computed return."""
 
 import json
+import re
 import stat
 
 import openpyxl
@@ -197,6 +198,10 @@ ACCOUNT = "5642" + "8173" + "2056"  # an invented number, in parts so that no sc
     ("Account number (see instructions) 56428-17 is open", "Account number (see instructions) X is open"),
     ("Account No. Z12-345678 Phone", "Account No. X Phone"), ("Account: 56a-78901, wages 85000", "Account: X, wages 85000"),
     ("Account number 1 2 3 4 b5 6 7", "Account number X"),
+    ("Account number 56428173, 78129945 routing number", "Account number X, X routing number"), ("Account number 12-3456789", "Account number X"),
+    ("Account number\nPayer\n56428173 Bank", "Account number\nPayer\nX Bank"), ("Acct. 56428173", "Acct. X"), ("Account ending 56428173", "Account ending X"),
+    ("BE68 5390 0754 7034 8500 EUR interest", "X 8500 EUR interest"), ("AT61 1904 3002 3457 3201 8500 EUR", "X 8500 EUR"),
+    ("Account number 564 281 7320 and 1200", "Account number X and 1200"),
     ("56428173 is your account number", "X is your account number"),
     ("Kontonummer 56428173 Zinsen 1200", "Kontonummer X Zinsen 1200"),
     ("Paid from {} on March 3", "Paid from X on March 3"),
@@ -210,7 +215,8 @@ def test_an_account_number_of_a_paper_is_hidden(given, left):
 
 @pytest.mark.parametrize("kept", [
     "Traditional IRA account: 52000 on December 31", "Account number 4521 interest 85000", "Account no. on file, mortgage interest 12500",
-    "Account number (see instructions)\n1200 340 5600", "Account number ending in 4521 wages 85000", "Account number: XXXX-4521 proceeds 85000",
+    "Account number (see instructions)\n1200 340 5600", "Traditional IRA account: 1250000 on December 31",
+    "Account number 4521 1200 interest", "Account number 4521 12/31/2025", "Employer 12-3456789 has your account number", "Account number ending in 4521 wages 85000", "Account number: XXXX-4521 proceeds 85000",
     "Account number\nsold 2025-03-01 or 03-01-2025 for 85000", "Account number\nPayer 94-1234567", "Account number: $85000",
     "Second account? no, 52000 of interest", "Interest 1234567890.12", "DE89 3704 0044 0532 0130 01 is no account",
     "Account number " + "x" * 5000 + " 85000."])  # a hostile line must not keep the check busy
@@ -225,6 +231,11 @@ def test_what_a_check_needs_stays_beside_the_word_account(kept):
      "Date,Account #,Proceeds\n2025-03-01,X,85000\n2025-03-02,X,85001\n"),
     ([["Account", "Balance"], ["56428173", "85000"], [None, None], ["85000", "1"]], "Account,Balance\nX,85000\n,\n85000,1\n"),
     ([["Account", 52000]], "Account,52000\n"), ([["Paid from", ACCOUNT, "500.00"]], "Paid from,X,500.00\n"),
+    ([["Account number", "2025 Interest"], ["56428173", "85000"], ["Savings accounts", ""], [78129945.0, "60000"]],
+     "Account number,2025 Interest\nX,85000\nSavings accounts,\nX,60000\n"),
+    ([["Account number", 2025], ["56428173", 85000]], "Account number,2025\nX,85000\n"), ([["Kontonummer", "Zinsen"], ["56428173", 1200]], "Kontonummer,Zinsen\nX,1200\n"),
+    ([["Account", "Type"], ["56428173", "A"], ["Proceeds 2025", "Cost 2025"], [85000, 60000]], "Account,Type\nX,A\nProceeds 2025,Cost 2025\n85000,60000\n"),
+    ([["IRA", "Account", 1250000]], "IRA,Account,1250000\n"),
     ([["Transfer to account 56428173", 500.0]], "Transfer to account X,500.0\n"),
     ([["Account number", "XXXX-4521"], ["Proceeds", "Cost"], ["85000", "60000"]], "Account number,XXXX-4521\nProceeds,Cost\n85000,60000\n"),
     ([["Account number", "Payer"], ["56428173", "Bay Bank"], ["Proceeds", "Cost"], ["85000", "60000"]],
@@ -363,7 +374,7 @@ def test_a_total_is_read_as_the_forms_print_it(line):
     ("total_tax", "24 This is your total tax . . 24", []), ("total_tax", "24 This is your total tax . . 24 512.", [512]),
     ("state_tax", "64 Add line 48, line 61, line 62, and line 63. This is your total tax. ....... \u2022 64 . 00", []),
     ("agi", "11a This is your adjusted gross income . . 11a (3,100.)", [-3100]), ("agi", "11a Adjusted gross income -3,100.", [-3100]),
-    ("agi", "11a Adjusted gross income 11a ( 3,100.)", [-3100]), ("agi", "11a Adjusted gross income 11a - $3,100.", [-3100])])
+    ("agi", "11a Adjusted gross income 11a ( 3,100.)", [-3100]), ("agi", "11a Adjusted gross income 11a 4,949 00", [4949]), ("agi", "11a Adjusted gross income 11a - $3,100.", [-3100])])
 def test_the_number_of_a_line_is_no_amount(key, line, amounts):
     assert review_findings._line_amounts(key, line) == amounts
 
@@ -501,6 +512,7 @@ def test_a_scan_is_not_checked_until_a_person_has_read_it(workspace, capsys):
                        ("late.pdf, Form 1040 of 2025, still unread", False), ("late.pdf, W-2 1099 5498", False), ("late.pdf, 1099-INT: box 1 85", True),
                        ("late.pdf, box 1 and 2 cannot be read", False), ("late.pdf, box 1 and 2", False), ("late.pdf, box 1: 1,200.00 or 1,700.00, cannot read it", False), ("late.pdf, box 1: 1098.50", True),
                        ("late.pdf, box 1: 1099", True), ("late.pdf, box 12 DD 85", True),
+                       ("late.pdf, box 1 of 2 is missing", False), ("late.pdf, box 1 2025", False),
                        ("late.pdf, box 1a: 0", True), ("late.pdf, Form 1099-INT, box 1: 900.00", True)):
         (workspace / "answers.md").write_text(f"{before}\n- {line}\n")
         assert (CLEAN in _check(workspace, capsys)[1]) is read, line
@@ -539,10 +551,14 @@ def test_an_account_number_in_a_name_is_hidden(workspace, capsys):
     book.save(workspace / "documents/20250301_56428173.xlsx")
     _scan(workspace / "documents/56428174.pdf", heading="Scan")
     answers = workspace / "answers.md"
-    answers.write_text(answers.read_text() + "\n- 56428174.pdf, box 1: 123.45\n")
+    _scan(workspace / "documents/56428175 March.pdf", heading="Another scan")
+    answers.write_text(answers.read_text() + "\n- 56428174.pdf, box 1: 123.45\n- 56428175 March.pdf, box 1: 67.89\n")
     _run(workspace, capsys, "papers")
     text = (workspace / "reviews/2025-software-check-papers.md").read_text(encoding="utf-8")
-    assert "[sheet Checking X]" in text and "File: 20250301_X.xlsx" in text and "- X.pdf, box 1: 123.45" in text and "5642817" not in text
+    assert "[sheet Checking X]" in text and "5642817" not in text
+    # Two names must stay two names, or the amounts of one scan are given to the other.
+    marks = [re.search(pattern, text)[1] for pattern in (r"File: 20250301_(X\d)\.xlsx", r"File: (X\d)\.pdf", r"File: (X\d) March\.pdf")]
+    assert len(set(marks)) == 3 and f"- {marks[1]}.pdf, box 1: 123.45" in text and f"- {marks[2]} March.pdf, box 1: 67.89" in text
     assert CLEAN in _check(workspace, capsys)[1]  # the person's answer still counts for the file
 
 

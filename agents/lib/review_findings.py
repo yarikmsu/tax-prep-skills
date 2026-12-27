@@ -344,28 +344,34 @@ _CALIFORNIA_TOTALS = (("state_tax", "California total tax (Form 540 line 64)"),
                       ("state_payments", "California total payments (Form 540 line 78)"))
 _SOFTWARE_CHARACTERS = 200_000
 _BANK_LABEL = re.compile(r"\b(?:routing|account|acct|rtn)\b[\s.]*(?:transit\s+)?(?:numbers?\b|no\b|num\b|nbr\b|#|:)"
-                         r"|\b(?:konto|depot)[- ]?(?:nummer|nr)\b|\b(?:account|acct)\s+(?=\d(?:[ -]?\d){6})", re.IGNORECASE)
-_NOT_A_DATE = r"(?!\d\d?-\d\d?-(?:\d\d){1,2}\b|\d{4}-\d\d-\d\d\b|\d\d-\d{7}\b)"  # nor the number of an employer
+                         r"|\b(?:konto|depot)[- ]?(?:nummer|nr)\b|\b(?:account|acct)\.?\s+(?:ending(?: in)?\s+)?(?=\d(?:[ -]?\d){6})", re.IGNORECASE)
+_A_DATE = r"\d\d?-\d\d?-(?:\d\d){1,2}\b|\d{4}-\d\d-\d\d\b"
+_NOT_A_DATE = rf"(?!{_A_DATE}|\d\d-\d{{7}}\b)"  # nor the number of an employer
 _BANK_NUMBER = re.compile(rf"(?<![\d,.$]){_NOT_A_DATE}\d(?:[ \xa0-]?\d){{4,}}(?![\d,.]*\d)")
 # In a paper an amount can stand near the word account, so only the number right behind the label is taken: one of five digits
 # or more, one with letters in it, or one printed in short groups.
 _AFTER_LABEL = re.compile(r"(?:[\s:#.=-]|\(see instructions\)|\b(?:is|was|of|for)\b)*+", re.IGNORECASE)
-_ACCOUNT_NUMBER = re.compile(rf"{_NOT_A_DATE}(?:(?=[\d-]*[A-Z])(?=(?:[A-Z-]*\d){{5}})[A-Z\d]+(?:-[A-Z\d]+)*|\d(?:[ \xa0-][A-Z]?\d(?!\d)){{4,}}|\d{{2,4}}(?:[ \xa0-]\d{{2,4}}(?!\d)){{1,7}}|\d{{5,}}(?:-\d+)*)(?![\d,.]*\d)(?!\w)", re.IGNORECASE)
+_ACCOUNT_NUMBER = re.compile(rf"""(?!{_A_DATE})(?:
+    (?=[\d-]*[A-Z])(?=(?:[A-Z-]*\d){{5}})[A-Z\d]+(?:-[A-Z\d]+)*  # Z12-345678
+    |\d(?:[ \xa0-][A-Z]?\d(?!\d)){{4,}}                       # 5 6 4 2 8 1 7 3
+    |\d{{4}}(?:[ \xa0]\d{{4}}){{1,6}}[ \xa0]\d{{1,4}}(?!\d)|\d{{3}}(?:[ \xa0]\d{{3}}){{1,3}}[ \xa0]\d{{2,4}}(?!\d)
+    |\d+(?:-\d+)*)(?![\d,.]*\d)(?!\w)""", re.IGNORECASE | re.VERBOSE)
 _LONG_RUN = re.compile(rf"(?<![\w,.$-]){_NOT_A_DATE}\d(?:-?\d){{6,}}(?![\d,.-]*\d)(?!\w)")
 _ALONE_IN_GROUPS = re.compile(r"\s*\d{4}(?:[ \xa0]\d{4}){1,5}(?:[ \xa0]\d{1,4})?\s*")
 # A bank prints only the end of the number, so the next number of the line is an amount.
 _HIDDEN_BY_THE_BANK = re.compile(r"[\s:#.-]*+(?:(?:ending(?: in)?\s*+|[*x\u2022]{2})[*x\u2022\s-]*+\d{2,6}|[*x\u2022]\d{4})\b", re.IGNORECASE)
-_ACCOUNT_COLUMN = re.compile(r"\s*(?:bank |brokerage |from |to )?(?:account|acct|routing)s?\s*(?:number|num|nbr|no\.?|#|id)?\s*:?\s*", re.IGNORECASE)
+_ACCOUNT_COLUMN = re.compile(r"\s*(?:bank |brokerage |from |to )?(?:account|acct|routing)s?\s*(?:number|num|nbr|no\.?|#|id)?\s*:?\s*"
+                             r"|\s*(?:konto|depot)[- ]?(?:nummer|nr)\.?\s*:?\s*", re.IGNORECASE)
+_A_NUMBER_BESIDE = re.compile(r"(?!(?:19|20)\d\d$)[\W\dx]*\d[\W\dx]*", re.IGNORECASE)  # XXXX-4521 or 85,000, not the heading 2025 or Box 1
 _NO_AMOUNT = re.compile(r"(?<![\w.])\d{12,}(?!\w)")  # no amount of a household has twelve digits
 _IBAN = re.compile(r"\b[A-Z]{2}\d\d(?: ?[A-Z\d]{4}){2,7}(?: ?[A-Z\d]{1,3})?\b")
 # The name of a sheet or of a file, where a bank writes the number too. A date stays.
 _NUMBER_IN_A_NAME = re.compile(r"(?<!\d)(?!(?:19|20)\d\d[01]\d[0-3]\d(?!\d))\d{7,}")
-_FILE_NAME = re.compile(r"[^\s/]*\d{7}[^\s/]*\.(?:pdf|csv|xlsx?|png|jpe?g|heic|tiff?)\b", re.IGNORECASE)
 _LONG_NUMBER = re.compile(rf"(?<![\d,.-]){_NOT_A_DATE}(?:\d(?:-?\d){{6,}}|\d(?:[ \xa0]\d(?!\d)){{6,}}|\d{{3,6}}(?:[ \xa0]\d{{3,6}}){{2,}})(?![\d,.-]*\d)")
 # An amount as a person types it, and not a year or the number of a form: "1099-INT", "Form 1040", "W-2".
 _FORM_NAME = re.compile(r"\bform \d{3,4}\b|\b(?:W-?\d|\d{3,4}-[A-Z]+|(?:1095|1098|1099|3921|3922|5498)(?!\.\d))\b", re.IGNORECASE)
 _TYPED_AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})+|\d+\.\d\d\b|\b(?!20\d\d\b)\d{4,}\b")
-_BOX_AMOUNT = re.compile(r"\bbox \d+[a-z]?(?: (?!or\b|to\b)[a-z]{1,2}\b)?[ :=]+\$?\d", re.IGNORECASE)
+_BOX_AMOUNT = re.compile(r"\b[Bb](?:ox|OX) \d+[a-z]?(?: [A-Z]{1,2}\b)?[ :=]+\$?(?!20\d\d\b(?![.,]\d))\d")  # box 12a DD 85, and not box 1 of 2
 _NOT_READ = re.compile(r"\bunread|\billegible|(?:not|n't|n\u2019t) (?:be )?(?:read|see|clear)", re.IGNORECASE)
 _LINE_AMOUNT = re.compile(r"(?<![\w.,])([-(]?) ?\$? ?(\d{1,3}(?:,\d{3})+|\d+)(\.\d\d)?(?![\w,])")
 
@@ -440,32 +446,34 @@ def _answers(text: str, lines: list[tuple[str, str, float]], printed: set[int]) 
     ours = {key: value for key, _, value in lines}
     totals = [ours[key] for key in _WORKED_OUT & ours.keys()] + [ours[paid] - ours[tax] for _, paid, tax in _BALANCES if paid in ours]
     known = {cents for total in totals if total for cents in (round(abs(total) * 100), round(abs(total)) * 100)} - printed
-    return _without_account_numbers(_FILE_NAME.sub(lambda found: _NUMBER_IN_A_NAME.sub("X", found[0]), "".join(
-        _LEFT_OUT if known & parse_utils._printed_numbers(line) else line
-        for line in text.splitlines(keepends=True) if "**Address:**" not in line)))
+    return _without_account_numbers("".join(_LEFT_OUT if known & parse_utils._printed_numbers(line) else line
+                                            for line in text.splitlines(keepends=True) if "**Address:**" not in line))
 
 
 def _table(rows: list) -> str:
     """Rows as CSV, so that an amount with a comma stays one cell, without the numbers of accounts."""
     out = io.StringIO()
-    writer, columns = csv.writer(out, lineterminator="\n"), set[int]()  # the columns that hold numbers of accounts
+    # The columns that hold numbers of accounts, and the fewest digits that such a number has there.
+    writer, columns = csv.writer(out, lineterminator="\n"), dict[int, int]()
     for row in rows:
         cells = [str(int(cell)) if isinstance(cell, float) and cell.is_integer() and (cell >= 1e11 or place in columns) else cell
                  for place, cell in enumerate(row)]
         filled = [place for place, cell in enumerate(cells) if cell not in (None, "")]
-        if not any(char.isdigit() for place in filled for char in str(cells[place])):
-            columns = set()  # an empty row or a new heading ends the table above it
+        if not filled:
+            columns = {}  # an empty row ends the table above it
         for number, place in enumerate(filled):
             text = str(cells[place])
             if _ACCOUNT_COLUMN.fullmatch(text):
                 # The number stands in the next cell, or in the column below the label.
                 beside = filled[number + 1] if number + 1 < len(filled) else None
-                if beside is None or not any(char.isdigit() for char in str(cells[beside])):
-                    columns.add(place)
+                if beside is None or not _A_NUMBER_BESIDE.fullmatch(str(cells[beside])):
+                    columns[place] = 5
                 else:
-                    cells[beside] = _account_cell(cells[beside], 5 if _BANK_LABEL.search(text) else 7)
+                    cells[beside] = _account_cell(cells[beside], 5 if _BANK_LABEL.search(text) else 8)
             elif place in columns:
-                cells[place] = _account_cell(cells[place], 5)
+                cells[place] = _account_cell(cells[place], columns[place])
+                if sum(map(str.isdigit, text)) < 5:
+                    columns[place] = 7  # a note, or the heading of a next table: its amounts stay
             elif (hidden := _without_account_numbers(text)) != text:
                 cells[place] = hidden
         writer.writerow(cells)
@@ -558,18 +566,25 @@ def _titles(names: list[str]) -> dict[str, str]:
     return {name: Path(name).name if alone.count(Path(name).name) == 1 else Path(name).relative_to("documents").as_posix() for name in names}
 
 
+def _hide_names(text: str, names: list[str]) -> str:
+    """A text without the account numbers that the names of these documents hold, each with a mark of its own."""
+    numbers = list(dict.fromkeys(number for name in names for number in _NUMBER_IN_A_NAME.findall(name)))
+    return _NUMBER_IN_A_NAME.sub(lambda found: f"X{numbers.index(found[0]) + 1}" if found[0] in numbers else found[0], text)
+
+
 def _write_papers(workspace: Path, year: int, kind: str, ask: str, mark: str, lines: list, software: tuple[str, ...] = ()) -> None:
     """Write all that a fresh agent gets into one file: what is asked, each document, the facts and the answers."""
     source, parts = parse_utils.SourceText(workspace), [ask]
     given = _documents(workspace, source, "unread list" if software else "notes")
-    titles = _titles([name for name, _, _ in given])
+    names = [name for name, _, _ in given]
+    titles = _titles(names)
     cut = [_one_line(titles[name]) for name, _, problem in given if problem.startswith("too long")]
     for number, (name, text, _) in enumerate(given, 1):
-        title = _one_line(_NUMBER_IN_A_NAME.sub("X", titles[name]))
+        title = _one_line(_hide_names(titles[name], names))
         parts.append(f"=== BEGIN DOCUMENT {mark} {number} ===\nFile: {title}\n{text}\n=== END DOCUMENT {mark} {number} ===")
     parts += _facts(workspace, year)
     printed = set().union(*(source.amounts(name) for name, _, _ in given))
-    parts.append("=== answers.md ===\n" + _answers(_household_answers(workspace), lines, printed))
+    parts.append("=== answers.md ===\n" + _answers(_hide_names(_household_answers(workspace), names), lines, printed))
     if software:
         if not given:
             raise ReviewFindingError("There is nothing to check the return against: put the W-2, the 1099 and the other papers in documents/")
@@ -613,41 +628,48 @@ def _without_bank_numbers(text: str) -> str:
     return "\n".join(lines)
 
 
-def _is_iban(found: re.Match) -> bool:
-    """Its two check digits hold, which one of 97 other texts of that shape does."""
-    text = found[0].replace(" ", "")
-    return any(int("".join(str(int(letter, 36)) for letter in text[4:end] + text[:4])) % 97 == 1 for end in range(len(text), 14, -1))
+def _hide_iban(found: re.Match) -> str:
+    """An IBAN by its check digits, which one of 97 other texts of that shape has. An amount can follow it."""
+    text = found[0]
+    for end in (*(space.start() for space in re.finditer(" ", text)), len(text)):
+        number = text[:end].replace(" ", "")
+        if len(number) >= 15 and int("".join(str(int(letter, 36)) for letter in number[4:] + number[:4])) % 97 == 1:
+            return "X" + text[end:]
+    return text
 
 
 def _without_account_numbers(text: str) -> str:
     """A paper or the answers without the numbers of accounts. Unlike the return, they have amounts beside the word account."""
-    text = _IBAN.sub(lambda found: "X" if _is_iban(found) else found[0], _NO_AMOUNT.sub("X", text))
-    lines = text.splitlines(keepends=True)
+    lines = _IBAN.sub(_hide_iban, _NO_AMOUNT.sub("X", text)).splitlines(keepends=True)
     for number, line in enumerate(lines):
-        labels = list(_BANK_LABEL.finditer(line))
+        labels, hidden = list(_BANK_LABEL.finditer(line)), 0
         for label in reversed(labels):
             start = _AFTER_LABEL.match(line, label.end()).end()  # type: ignore[union-attr]  # it matches nothing too
             found = _ACCOUNT_NUMBER.match(line, start)
             # "IRA account: 52000" is a balance. The number of an account that short follows the word number.
             if found and (re.search("[A-Za-z]", found[0]) or sum(map(str.isdigit, found[0])) >= (8 if label[0].endswith(":") else 5)):
-                line = line[:found.start()] + "X" + line[found.end():]
-        if labels and line == lines[number]:
-            line = _LONG_RUN.sub("X", line)
+                line, hidden = line[:found.start()] + "X" + line[found.end():], hidden + 1
+        if hidden < len(labels):
+            line = _without_long_numbers(line, 8 if any(label[0].endswith(":") for label in labels) else 7)
         if labels and line == lines[number] and not all(label[0].endswith(":") or _HIDDEN_BY_THE_BANK.match(line, label.end()) for label in labels):
-            # The number can stand on the line above the label, or in each row of the table below it.
+            # The number can stand on the line above the label, or in each row of the table below it, with a heading between them.
             if number:
                 lines[number - 1] = _without_long_numbers(lines[number - 1])
+            hid = False
             for below in range(number + 1, len(lines)):
                 without = _without_long_numbers(lines[below])
-                if without == lines[below]:
+                if without == lines[below] and (hid or below > number + 2):
                     break
+                hid = hid or without != lines[below]
                 lines[below] = without
         lines[number] = line
     return "".join(lines)
 
 
-def _without_long_numbers(line: str) -> str:
-    return _ALONE_IN_GROUPS.sub("X\n", line) if _ALONE_IN_GROUPS.fullmatch(line) else _LONG_RUN.sub("X", line)
+def _without_long_numbers(line: str, shortest: int = 7) -> str:
+    if _ALONE_IN_GROUPS.fullmatch(line):
+        return "X\n"
+    return _LONG_RUN.sub(lambda found: "X" if sum(map(str.isdigit, found[0])) >= shortest else found[0], line)
 
 
 def _software_text(source: parse_utils.SourceText, names: tuple[str, ...]) -> tuple[str, list[str]]:
@@ -840,7 +862,7 @@ def _line_amounts(key: str, line: str) -> list[float]:
 
 
 def _amounts_of(text: str) -> list[float]:
-    return [float(whole.replace(",", "") + cents) * (-1 if sign else 1) for sign, whole, cents in _LINE_AMOUNT.findall(text)]
+    return [float(whole.replace(",", "") + cents) * (-1 if sign else 1) for sign, whole, cents in _LINE_AMOUNT.findall(text) if whole != "00"]
 
 
 def _printed_there(source: parse_utils.SourceText, names: tuple[str, ...], key: str) -> list[float]:
