@@ -78,7 +78,9 @@ the name, write "follow `.agents/skills/tax-setup/SKILL.md`" with the right name
 4. `/tax-roth-convert`: what it costs to move money from an IRA to a Roth IRA now.
 5. `/tax-retirement`: how much room is left in your 401(k), IRA and HSA.
 6. `/tax-scenario`, and ask for the one page of year-end moves: what each move saves or
-   costs, what all of them do together, and the last day for each one.
+   costs, what all of them do together, and the last day for each one. Under it stands what to choose
+   for January: day care money at work, the 401(k) rate and the W-4. **The sign-up at work can end before
+   December 31.**
 
 Say that you do not have a finished return yet: steps 3, 4 and 6 then start from
 the projection of step 2. They need two facts from you: the unused investment loss on last

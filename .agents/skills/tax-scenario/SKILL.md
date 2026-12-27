@@ -233,7 +233,36 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    With a finished return, pass `--result result.json`. Save the page as `scenarios/year-end.md` and secure it as in step 4 above.
 5. **Show the page as it is.** Do not add the rows: the last row is worked out on its own, because one move changes what another
    saves. When it has no figure, or no state tax, say why. A move that is "not yet" ready is not a recommendation until its open points are closed.
-   Say first which move has the nearest last day.
+   Say first what has the nearest last day: a sign-up at work of step 6, where one fits, and then the moves.
+6. **Add "For January" under the page.** These choices do not change this year's tax, so they never go into `moves.json` or its
+   sum. Nobody asks about them, and the first two can have the nearest last day of all. Write only the lines that fit the household:
+   - **Day care FSA (dependent care), where a job offers one** and they pay for the care of a child under 13, or of a disabled
+     spouse or dependent, in order to work. Say all of this:
+     - Write this in the answer: "Ask at work today: the employer sets the last day to sign up, and it can be over. You choose the amount
+       once, before the year starts, and you normally cannot change it during the year. The plan may allow a change after an event
+       such as a birth or a new price of the care." (Treas. Reg. §1.125-4)
+     - Money left over is lost, so choose no more than the care will surely cost.
+     - The limit is for the couple, not for each job, half of it for each spouse who files separately, and never more than the
+       spouse with the lower pay earns (Form 2441, Part III). Look up next year's (Form 2441 instructions, Pub. 15-B). California
+       taxes the part above its own, lower limit (FTB 3506 instructions).
+     - The same care does not count again for the child care credit. Compare before they choose, except for a spouse who files
+       separately, who normally has no credit. The credit is the rate for their income (Form 2441 instructions, line 8) times
+       the care that counts: at most the form's cap for one child, or for two or more (line 3), less the FSA money, and
+       no more than their tax. The FSA saves income tax and Medicare tax, Social Security tax only on pay under the wage base, and
+       state tax only up to the state's limit. The rates went up in 2026, so with two children the credit can win.
+   - **Health FSA:** the same last day. A general one closes the HSA of the employee, and of a spouse whose costs it can pay
+     (Pub. 969). So can money left in one from this year, where the plan has a carryover or a grace period. Ask about both spouses.
+   - **401(k) rate:** a rate raised for the last paychecks goes on in January. Choose it again: at least what brings the whole match of the
+     employer, at most next year's limit over all jobs, spread over the year's paychecks. Look up that limit at the IRS.
+   - **W-4, and the state's form (DE 4 in California):** the ones in force go on into next year, except that one that claims
+     exemption ends in the middle of February without a new one (Pub. 15; the DE 4 too). Extra withholding meant for a few paychecks is taken from
+     each paycheck of January too. Give payroll the new form as soon as the last paycheck of this year is closed, and ask from which
+     one it works: a replacement can take 30 days. Take the extra amount off, and work out the rest with the IRS withholding
+     estimator. `/tax-withholding` works on a computed return, not on next year.
+
+   Name the tax year of each figure that you look up. If next year's is not published, say so. The comparison may then use this
+   year's figures, named as this year's, never an older year's, and never as the limit for next year. An answer that is missing here
+   is an open question under the page. It never stops the page.
 
 ## Security & safety
 - Writes ONLY under `scenarios/`; a path guard refuses any other target and never
