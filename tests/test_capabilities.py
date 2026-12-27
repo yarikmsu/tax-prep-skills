@@ -759,7 +759,8 @@ def test_post2018_alimony_notes_ca_nonconformity():
     # under the federal repeal still needs the adjustment, so both notes carry the whole rule.
     for note in (lines, before):
         assert "every agreement signed before 2026, unless it was MODIFIED in 2026 or later" in note
-        assert "Schedule CA adjustment is due" in note and "signed in 2026 or later California follows the federal rule" in note
+        assert "then California neither taxes nor deducts it" in note and "in either direction, a Schedule CA adjustment is due" in note
+        assert "signed in 2026 or later California follows the federal rule" in note
 
 
 class TestNonresidentSourceIncome:

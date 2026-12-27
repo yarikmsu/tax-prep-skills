@@ -123,7 +123,7 @@ must be confirmed before its taxable amount can be subtracted for CA.
 page 1 of the generated PDF: Forms 8863, 2441, 5695/8936, gambling, living abroad, and the
 life-event set — marriage or divorce year, §121 home sale with its 1099-S rule,
 inheritance basis step-up, pre-2019-decree alimony (CA still taxes and deducts
-for every agreement before 2026, via Schedule CA where the federal return differs), and Form 8839 adoption.
+for every agreement before 2026 that was not modified since under SB 711, via Schedule CA where the federal return differs), and Form 8839 adoption.
 
 CA's retained `ca_amt_credit` and `ca_ptet_credit` IDs are worksheet notes,
 with required-present screening flags. The checked builder derives the current

@@ -114,8 +114,8 @@ class Coverage:
 # SB 711; ftb.ca.gov/file/personal/income-types/alimony.html
 _CA_ALIMONY = (
     "California taxes the recipient and lets the payer deduct for every agreement signed before 2026, unless it was MODIFIED in 2026 "
-    "or later with words that apply the state's new law (SB 711). Where the federal return does not do the same, for example for an "
-    "agreement signed from 2019 to 2025, a Schedule CA adjustment is due, and it is NOT auto-computed. For an agreement signed in 2026 "
+    "or later with words that apply the state's new law (SB 711): then California neither taxes nor deducts it. Whenever the federal "
+    "return differs, in either direction, a Schedule CA adjustment is due, and it is NOT auto-computed. For an agreement signed in 2026 "
     "or later California follows the federal rule: no adjustment.")
 
 # The registry. Flags must exist in taxpayer_profile_template.json — the
