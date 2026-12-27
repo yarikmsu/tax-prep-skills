@@ -374,9 +374,14 @@ work the federal tax-benefit worksheet before subtracting the taxable part.
   deadlines, fiscal years and estate/trust methods before confirming regular.
   For regular pricing collect the preceding CA return's year, filing status (Single, MFJ,
   MFS, HoH or QSS; the mid-year reports use these facts only when it has not changed), filed/full-year
-  facts, reviewed PartII tax base, CA AGI and withholding. Confirm the current
+  facts, reviewed PartII tax base, CA AGI and withholding. They go into `ca_5805.prior_return`: read the figures
+  back to the person from that return, and set `confirmed` to true. Without `confirmed` the December plan and the
+  penalty leave them out. A couple that files together now and filed two returns last year adds the tax, CA AGI and
+  withholding of both and records MFJ: one person's figures make the penalty too low. Confirm the current
   line34 split between lump-sum and accumulation-distribution taxes and line63's
-  actual IRC453A interest. Choose deemed withholding or reconcile every actual
+  actual IRC453A interest. `withholding_method` is `deemed` for nearly everybody with a paycheck: California counts
+  withheld tax as paid in its installments, unless the person shows other dates
+  (https://www.ftb.ca.gov/forms/2025/2025-5805-instructions.html, Part I question 3). Then choose `actual`, and reconcile every actual
   covered-year withholding date to lines71+73 and set
   `actual_withholding_confirmed` only after reviewing that date evidence. Preserve payment dates; separately
   confirm any return-balance payments' CA destination, credited year, ownership

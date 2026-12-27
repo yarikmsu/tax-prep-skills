@@ -318,6 +318,25 @@ def test_a_surviving_spouse_files_the_same_status_in_california():
     assert B.build_california(result, {"state": law()}, [], p)["line_32"] == 70
 
 
+@pytest.mark.parametrize("last_year, stops", [("Single", True), (None, True), ("MFJ", False), ("Married Filing Jointly", False)])
+def test_the_penalty_of_a_couple_does_not_rest_on_one_persons_year(last_year, stops):
+    """The return used one spouse's confirmed tax as the couple's last year, so the penalty read too low, or $0."""
+    p, result = case()
+    p["filing_status"] = result["meta"]["filing_status"] = result["california_540"]["ca_filing_status"] = "MFJ"
+    result["california_540"]["ca_deduction"] = law()["standard_deduction"]["mfj"]
+    p["ca_5805"]["prior_return"]["filing_status"] = last_year
+    p["ca_exemptions"].update(spouse_can_be_claimed=False, spouse_blind=False)
+    p["flags"]["age_65_plus_spouse"] = False
+    if not stops:
+        assert B.build_california(result, {"state": law()}, [], p)["line_113"] == 0
+        return
+    with pytest.raises(B.Blocked, match="adds the tax, CA AGI and withholding of both"):
+        B.build_california(result, {"state": law()}, [], p)
+    p["ca_5805"]["prior_return"]["confirmed"] = None  # figures that do not count need no status; the tax itself is asked for
+    with pytest.raises(B.Blocked, match="prior-year CA PartII tax"):
+        B.build_california(result, {"state": law()}, [], p)
+
+
 def test_a_joint_return_is_not_a_surviving_spouses_in_california():
     p, result = case()
     p["filing_status"] = result["meta"]["filing_status"] = "MFJ"

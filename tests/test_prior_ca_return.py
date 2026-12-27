@@ -7,6 +7,11 @@ import pytest
 from agents.lib import projection as P
 from agents.lib import withholding as W
 from agents.lib.projection import render
+from tests import test_withholding
+from tests.test_nc_pipeline import DAY as NC_DAY
+from tests.test_nc_pipeline import _law as nc_law
+from tests.test_nc_pipeline import _projection as nc_projection
+from tests.test_nc_pipeline import _return as nc_return
 from tests.test_projection import _Prior, _declared_standard, _profile_mfj, _tax_law_2026
 
 FACTS = {"tax_year": 2025, "filed": True, "full_year": True, "tax": 1500, "agi": 90000, "withholding": 900, "confirmed": True,
@@ -44,6 +49,68 @@ def test_the_reviewed_return_of_last_year_sets_the_payment(run):
     assert without.degraded and without.required_annual > 1500
     assert (with_it.degraded, with_it.prior_based, with_it.required_annual) == (False, 1500, 1500)
     assert _harbor(run(_with(FACTS | {"agi": 150001}))).required_annual == 1650, "110% above 150,000"
+
+
+@BOTH
+def test_after_a_wedding_the_archived_return_of_one_person_is_not_the_couples(run):
+    """All of one person's 2,500 is not all of the couple's tax of last year. Form 2210 line 8 adds both returns."""
+    def archive(status):
+        return _Prior(ARCHIVE.result | {"meta": {"filing_status": status}})
+    joint = _harbor(run(_profile_mfj(), archive("MFJ")))
+    assert (joint.degraded, joint.prior_based) == (False, 2750)
+    for status in ("Single", "HoH", "MFS", "QSS"):
+        alone = _harbor(run(_profile_mfj(), archive(status)))
+        assert alone.degraded and alone.prior_based is None and alone.required_annual > joint.required_annual, status
+    assert _harbor(run(_with(FACTS), archive("Single"))).required_annual == 1500, "the couple's reviewed facts still count"
+
+
+def _archived(meta=None, profile=None, california=None):
+    prior = _Prior({"meta": {"filing_status": meta}, "california_540": ARCHIVE.result["california_540"] | {"ca_filing_status": california}})
+    prior.profile = {"filing_status": profile}
+    return prior
+
+
+@pytest.mark.parametrize("prior, used", [
+    (_archived(profile="Single"), False), (_archived(profile="MFJ"), True), (_archived(meta="MFJ", profile="Single"), True),
+    (_archived(meta="MFJ", california="MFS"), False), (_archived(meta="Married Filing Jointly"), True),
+    (_archived(meta="together"), False), (ARCHIVE, True)],
+    ids=["only in the profile", "joint in the profile", "the return before the profile", "separate in California", "spelled out",
+         "not readable", "named nowhere"])
+def test_where_the_archived_status_is_read(prior, used):
+    assert P.ca_prior_year(prior, None, 2026, "MFJ").tax == (2500 if used else None)
+
+
+@BOTH
+def test_the_report_tells_a_new_couple_to_add_both_returns(run):
+    """The one return left out must not come back by hand: 300 of one spouse is not under the floor for both."""
+    module = P if run is _projected else W
+    text = " ".join(module.render_markdown(run(_profile_mfj(), _archived(meta="Single"))).split())
+    assert "add both returns of last year" in text and "a couple that filed two returns last year adds both" in text
+
+
+def test_new_york_leaves_one_persons_return_out():
+    case = test_withholding.TestTheNewYorkTrueUp()
+    section = {"new_york_it201": {"line_33_nyagi": 120000.0, "line_34_deduction": 16050.0, "line_60_total_taxes": 10000.0}}
+    alone, joint = (_Prior(section | {"meta": {"filing_status": status}}) for status in ("Single", "MFJ"))
+    assert case._build(prior=joint).ny.required_annual_payment == 10000
+    assert case._build(prior=alone).ny.required_annual_payment == 18000, "90% of this year's 20,000"
+
+
+def test_north_carolina_leaves_it_out_and_still_sees_that_tax_was_owed():
+    def required(status, **answers):
+        prior = _Prior(nc_return() | {"meta": {"filing_status": status}})
+        prior.result["north_carolina_d400"]["line_17"] = 1000
+        return W.build_nc_true_up(nc_return(), nc_projection(**answers), prior, "MFJ", NC_DAY, 7, 2025, nc_law()).required_annual_payment
+    filed = {"nc_prior_year_return_filed_12_months_confirmed": True}
+    assert (required("MFJ", **filed), required("Single", **filed)) == (1000, 1530)
+    with pytest.raises(W.WithholdingError, match="contradicts"):
+        required("Single", nc_prior_year_no_liability_confirmed=True)
+
+
+def test_one_person_keeps_last_years_return_under_another_status():
+    prior = _Prior(ARCHIVE.result | {"meta": {"filing_status": "Single"}})
+    assert P.ca_prior_year(prior, None, 2026, "HoH").tax == 2500
+    assert P.ca_prior_year(_Prior(ARCHIVE.result | {"meta": {"filing_status": "MFJ"}}), None, 2026, "Single").tax == 2500, "more, never less"
 
 
 @BOTH

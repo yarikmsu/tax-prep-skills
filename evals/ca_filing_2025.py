@@ -179,7 +179,7 @@ def joint_employees(workspace: Path) -> None:
     """Replace the Single employee with two separately documented earners."""
     path = workspace / "taxpayer_profile.json"
     profile = read_json(path)
-    profile["filing_status"] = "MFJ"
+    profile["filing_status"] = profile["ca_5805"]["prior_return"]["filing_status"] = "MFJ"
     profile["spouse"] = {"first_name": "Robin"}
     profile["flags"]["age_65_plus_spouse"] = False
     profile["ca_exemptions"].update(spouse_can_be_claimed=False, spouse_blind=False)

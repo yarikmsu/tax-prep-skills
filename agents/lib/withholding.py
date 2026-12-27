@@ -69,6 +69,7 @@ from agents.lib.projection import (  # noqa: E402
     compute_ca_estimated_vouchers,
     compute_ca_safe_harbor,
     ca_prior_year,
+    only_one_persons_return,
     compute_estimated_vouchers,
     compute_ny_estimated_vouchers,
     compute_safe_harbor,
@@ -549,7 +550,7 @@ def _ca_requirement(spec, result, tax, agi, payments, prior, inputs,
 
 def _ny_requirement(spec, result, tax, agi, payments, prior, inputs,
                     filing_status, year, tax_law, profile=None):
-    prior_tax, prior_agi = _prior_state_tax_agi(spec, prior)
+    prior_tax, prior_agi = (None, None) if only_one_persons_return(prior, filing_status) else _prior_state_tax_agi(spec, prior)
     required = compute_ny_required_annual_payment(
         tax, prior_tax, prior_agi,
         _full_status_key(filing_status, "NY estimated tax"),
@@ -624,10 +625,10 @@ def _nc_requirement(spec, result, tax, agi, payments, prior, inputs,
             raise WithholdingError("NC no-liability confirmation contradicts the prior D-400")
         required = 0.0
         notes.append("Confirmed no NC liability for the preceding year: subsection (f) exception.")
-    elif confirmed and prior_tax is not None:
+    elif confirmed and prior_tax is not None and not only_one_persons_return(prior, filing_status):
         required = min(current, round(prior_tax * figures["prior_year_rate"], 2))
     else:
-        notes.append("Prior NC filed twelve-month return not confirmed or unavailable; "
+        notes.append("Prior NC filed twelve-month return not confirmed or unavailable, or one person's; "
                      "current-year share only. This can overstate the payment target.")
     if tax - payments.projected_withholding < figures["required_threshold"]:
         required = 0.0
