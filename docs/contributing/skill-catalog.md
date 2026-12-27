@@ -266,6 +266,11 @@ no extractor reads. Its extensions are the tie-out's, held equal by test.
   what `/tax-compute` gates Schedule D/8949 on — a crypto-only return needs it). Federal
   Form 8949 only. Writes no scenarios/ artifact (it's a parser).
 
+**Blank result (written by `/tax-setup` step 5):** `return_builder --blank` makes `result.json` from the template and the
+profile. A section goes only when each question about it was answered no. A section that depends on an amount stays with its
+`_include_if` marker, which the PDF reads as scaffolding while its figures are zero. State sections follow
+`state/registry.py`, so a new state needs no change here. No tax figure is read.
+
 **Calendar artifact (emitted by `/tax-setup`, regeneratable standalone):**
 - **`/tax-calendar`** — quarterly reminder calendar: regenerates
   `tax_calendar_{year}.ics` from `taxpayer_profile.json` whenever flags change.

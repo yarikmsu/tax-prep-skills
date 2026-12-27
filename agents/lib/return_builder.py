@@ -168,6 +168,7 @@ somewhere to land and reaches line 33, with the gap stated on the field itself.
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import re
@@ -3414,6 +3415,127 @@ def _record_the_check(workspace: Path, inputs: "dict | None", outcome: str,
                                         inputs=inputs)
 
 
+BLANK_TEMPLATE = Path(__file__).resolve().parents[1] / "templates" / "result_template.json"
+
+# The questions of each section. It goes when every one of them was answered no.
+_SECTION_QUESTIONS = {
+    "schedule_c": ("has_self_employment",),
+    "schedule_se": ("has_self_employment",),
+    "schedule_d": ("has_capital_gains", "sold_depreciated_real_property"),
+    "form_8949": ("has_capital_gains", "sold_depreciated_real_property"),
+    "crypto_summary": ("has_crypto",),
+    "form_8889_hsa": ("has_hsa",),
+    "section_988_fx": ("has_foreign_bond",),
+    "form_8621_pfic": ("has_pfic_taxable_event",),
+    "form_1116_ftc": ("has_foreign_tax_paid",),
+    "form_8938_fatca": ("has_foreign_accounts",),
+    "fbar_fincen_114": ("has_foreign_accounts", "signature_authority_foreign_accounts"),
+    "form_1099r_401k_rollover": ("has_1099r",),
+    "form_8863": ("has_education_expenses",),
+    "form_8606": ("has_backdoor_roth", "has_roth_conversion", "has_ira_contributions", "has_1099r"),
+    "ira_contribution": ("has_ira_contributions",),
+    "schedule_e_rentals": ("has_rental_income",),
+}
+# What last year's return left, which needs the section whatever the answers of this year are.
+_SECTION_BALANCES = {
+    "form_8606": ("ira_basis", "ira_basis_by_taxpayer", "ira_basis_unresolved"),
+    "form_1116_ftc": ("imported_ftc_baskets", "unused_ftc_carryforward"),
+    "schedule_d": ("capital_loss_carryforward", "capital_loss_carryforward_short_term", "capital_loss_carryforward_long_term"),
+}
+
+
+def _carried(value: object) -> bool:
+    return any(value.values()) if isinstance(value, dict) else bool(value)
+
+
+def _sections_ruled_out(profile: dict) -> set[str]:
+    from agents.lib import capabilities
+
+    flags, before = profile.get("flags") or {}, profile.get("prior_year") or {}
+    out = {section for section, asked in _SECTION_QUESTIONS.items()
+           if all(flags.get(name) is False for name in asked) and not any(_carried(before.get(name)) for name in _SECTION_BALANCES.get(section, ()))}
+    if not capabilities._form_8962_required(flags):
+        out.add("form_8962")
+    return out
+
+
+def _other_state_sections(profile: dict) -> tuple[set[str], str | None]:
+    """The state sections that are not this person's, and the variant of the form that a declared filing plan names."""
+    from agents.lib import capabilities
+    from agents.lib.tax_computations.state.registry import STATE_SECTIONS
+
+    plans = profile.get("state_filings") or {}
+    state = next((code for code in ("CA", "NY") if plans.get(code) is not None), None)
+    planned = state is not None
+    state = state or capabilities._profile_state(profile)
+    if state is None:
+        raise ReturnBuilderError("Set address.state in taxpayer_profile.json, a 2-letter code")
+    kept = next((row for row in STATE_SECTIONS if row.code == state and (row.variant is not None) == planned), None)
+    out = {row.section for row in STATE_SECTIONS} - ({kept.section} if kept else set())
+    return out | (set() if state == "CA" else {"schedule_ca_itemized"}), kept.variant if kept else None
+
+
+def _blank_person(person: dict) -> dict:
+    name = " ".join(part for part in (person.get("first_name"), person.get("middle_name"), person.get("last_name")) if part)
+    return {"name": name or None} | {key: person.get(key) for key in ("ssn_last4", "dob", "occupation")}
+
+
+def blank_result(template: dict, profile: dict) -> dict:
+    """The template for this person: the header and the people from the profile, without the sections that the interview ruled out.
+
+    No tax figure is read or written. An open question keeps its section, and so does a section that depends on an amount, such as Form
+    6251: /tax-compute decides those. The text of a refusal never holds a value of the profile."""
+    if type(profile.get("tax_year")) is not int:
+        raise ReturnBuilderError("Set tax_year in taxpayer_profile.json, four digits")
+    try:
+        _canonical_status(profile.get("filing_status"), "filing_status")
+    except (ValueError, ProjectionError):
+        raise ReturnBuilderError("Set filing_status in taxpayer_profile.json: Single, MFJ, MFS, HoH or QSS") from None
+    other_states, variant = _other_state_sections(profile)
+    # A null `state_planning_inputs` would read as a finished worksheet.
+    gone = _sections_ruled_out(profile) | other_states | {"state_planning_inputs"}
+    result = {key: value for key, value in copy.deepcopy(template).items() if key not in gone}
+    result["meta"].update(tax_year=profile["tax_year"], filing_status=profile["filing_status"])
+    if variant == "IT203":
+        result["meta"]["ny_return_type"] = variant
+    people = {who: profile[who] for who in ("primary", "spouse") if (profile.get(who) or {}).get("first_name")}
+    for person in (*people.values(), *(profile.get("dependents") or [])):
+        if person.get("ssn_last4") is not None and not re.fullmatch(r"[0-9]{4}", str(person["ssn_last4"])):
+            raise ReturnBuilderError("An ssn_last4 in taxpayer_profile.json is not exactly four digits. Correct it there first")
+    address = profile.get("address") or {}
+    place = " ".join(part for part in (address.get("state"), address.get("zip")) if part)
+    result["taxpayers"] = {who: _blank_person(person) for who, person in people.items()} | {
+        "address": ", ".join(part for part in (address.get("street"), address.get("city"), place) if part)}
+    result["dependents"] = [child for child in profile.get("dependents") or [] if not child.get("_template_placeholder")]
+    income = result["income_summary_by_person"]
+    for who in ("primary", "spouse"):
+        fields = income.pop(who, None)
+        if who in people and fields is not None:
+            name = people[who]["first_name"].lower()
+            income[name if name not in income else f"{name} ({who})"] = fields
+    if "california_540" in gone and "california_540nr" in gone:
+        for name in ("california_refund", "_note_california_refund"):
+            result["balance_due_summary"].pop(name, None)
+    return result
+
+
+def _write_blank(workspace: Path) -> list[str]:
+    from agents.lib.capabilities import CapabilityError
+
+    target = workspace / "result.json"
+    if target.exists() or target.is_symlink():
+        raise ReturnBuilderError("result.json is already there, and this command never writes over a return")
+    try:
+        template = json.loads(BLANK_TEMPLATE.read_text(encoding="utf-8"))
+        result = blank_result(template, json.loads((workspace / PROFILE_NAME).read_text(encoding="utf-8")))
+    except (ValueError, TypeError, AttributeError, KeyError, OSError, CapabilityError):
+        # Their words can hold a value of the profile.
+        raise ReturnBuilderError("Could not make result.json. Check that taxpayer_profile.json is there, is valid JSON and has a "
+                                 "2-letter address.state") from None
+    write_secure(target, json.dumps(result, indent=2, ensure_ascii=False) + "\n")
+    return [name for name, section in result.items() if isinstance(section, dict)]
+
+
 def _main(argv: list) -> int:
     import argparse
     parser = argparse.ArgumentParser(
@@ -3425,6 +3547,8 @@ def _main(argv: list) -> int:
     modes.add_argument("--review-ca-payments", action="store_true",
                       help="show the proposed CA payment count/total and matching-row "
                            "questions before ca_verified; read only the profile, write nothing")
+    modes.add_argument("--blank", action="store_true",
+                       help="write the blank result.json of a new return from the template and the profile; never over an existing one")
     modes.add_argument("--check", action="store_true",
                         help="report the lines that disagree and write nothing; "
                              "exit 2 if any do. This mode, and only this mode, "
@@ -3446,6 +3570,10 @@ def _main(argv: list) -> int:
         return 1
     inputs = None
     try:
+        if args.blank:
+            sections = _write_blank(workspace)
+            print(f"Wrote result.json, a blank form with {len(sections)} sections: {', '.join(sections)}")
+            return 0
         if args.review_ca_payments:
             profile = _read_json(workspace / PROFILE_NAME, PROFILE_NAME)
             try:

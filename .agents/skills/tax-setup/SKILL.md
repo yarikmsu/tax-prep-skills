@@ -242,19 +242,13 @@ STOP rule above binds every fetch in them.
 
 ### 5. Initialize Result Files
 
-- Copy `agents/templates/result_template.json` → `result.json`.
-  - Populate `meta` section (year, filing status, standard deduction from fetched rates)
-  - Populate `taxpayers` section from profile
-  - Populate `dependents` from profile
-  - **Remove sections that don't apply** (e.g., remove `schedule_c` if no self-employment)
-  - Remove `state_planning_inputs` until a reviewed state scenario worksheet
-    is requested; its null is not a completed return or evidence of conformity.
-  - Remove `social_security_worksheet` when no SSA/RRB benefits apply; otherwise
-    retain its unconfirmed placeholders until `/tax-compute` records the evidence.
-  - Validated NY IT203 plan: set `meta.ny_return_type: IT203`, remove
-    `new_york_it201`, retain `new_york_it203`. Otherwise remove `new_york_it203`.
-    Never retain both computed NY variants or initialize an unsupported state's
-    zero-tax declaration merely because that state receives the taxpayer's mail.
+- Write the blank `result.json`. Do not read or edit the template by hand, it is long:
+  ```bash
+  sh agents/lib/run.sh -m agents.lib.return_builder --blank
+  ```
+  It fills the header and the people from the profile, keeps the form of this person's state or declared filing plan, and leaves
+  out each section that the interview answered with no. It never writes over a `result.json`. `/tax-compute` fills the rest. The
+  check of `/tax-verify` does not read this file, and next year `/tax-archive` does.
 
 - Copy `agents/templates/answers_template.md` → `answers.md`. **Where `answers.md` exists for {year}, never copy over it:**
   it holds answers the user already gave. Add below them the template's missing sections that concern this user: a blank one goes into the papers of `/tax-verify`. Where it is for another
@@ -262,9 +256,9 @@ STOP rule above binds every fetch in them.
   first (the later skills read every `.md` there): an old answer would pass as this year's.
   - Replace all `{{PLACEHOLDER}}` values with actual taxpayer data
 
-After creating both files, set restrictive permissions:
+After creating the file, set restrictive permissions:
 ```bash
-sh agents/lib/run.sh -m agents.lib.secure_fs result.json answers.md
+sh agents/lib/run.sh -m agents.lib.secure_fs answers.md
 ```
 
 ### 6. Check Dependencies
@@ -318,7 +312,7 @@ Print a summary of what was created:
 - Taxpayer profile saved
 - State filing coverage from step 3.1
 - Tax law data fetched for {year}
-- result.json initialized with {N} applicable sections: a blank form, not a computed return
+- result.json written: a blank form, not a computed return
 - answers.md initialized
 - tax_calendar_{year}.ics generated (subscribe in calendar app for deadline reminders)
 - Dependencies verified

@@ -67,7 +67,7 @@ SENSITIVE_SKILL_SECURITY_CALLS = {
     "tax-setup": (
         'mkdir -p "$d" && sh agents/lib/run.sh -m agents.lib.secure_fs "$d" || exit 1',
         "-m agents.lib.secure_fs taxpayer_profile.json",
-        "-m agents.lib.secure_fs result.json answers.md",
+        "-m agents.lib.secure_fs answers.md",
     ),
     "tax-parse": (
         "-m agents.lib.secure_fs 'summaries/{group_name}.md'",
