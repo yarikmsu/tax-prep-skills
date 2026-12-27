@@ -354,7 +354,7 @@ _AFTER_LABEL = re.compile(r"(?:[\s:#.=-]|\(see instructions\)|\b(?:is|was|of|for
 _ACCOUNT_NUMBER = re.compile(rf"""(?!{_A_DATE})(?:
     (?=[\d-]*[A-Z])(?=(?:[A-Z-]*\d){{5}})[A-Z\d]+(?:-[A-Z\d]+)*  # Z12-345678
     |\d(?:[ \xa0-][A-Z]?\d(?!\d)){{4,}}                       # 5 6 4 2 8 1 7 3
-    |\d{{4}}[ \xa0]\d{{4}}(?![ \xa0]?\d)|\d{{2,4}}(?:[ \xa0]\d{{2,4}}(?!\d)){{2,7}}
+    |\d{{4}}(?:[ \xa0]\d{{4}}){{1,6}}(?:[ \xa0]\d{{1,3}})?(?![ \xa0]?\d)|\d{{2,4}}(?:[ \xa0]\d{{2,4}}(?!\d)){{2,7}}
     |\d+(?:-\d+)*)(?![\d,.]*\d)(?!\w)""", re.IGNORECASE | re.VERBOSE)
 _LONG_RUN = re.compile(rf"(?<![\w,.$-]){_NOT_A_DATE}\d(?:-?\d){{6,}}(?![\d,.-]*\d)(?!\w)")
 _ALONE_IN_GROUPS = re.compile(r"\s*\d{4}(?:[ \xa0]\d{4}){1,5}(?:[ \xa0]\d{1,4})?\s*")
@@ -473,7 +473,7 @@ def _table(rows: list) -> str:
                     cells[beside] = _account_cell(cells[beside], 5 if _BANK_LABEL.search(text) else 8)
             elif place in columns:
                 cells[place] = _account_cell(cells[place], columns[place])
-                if not data:
+                if not data and sum(map(str.isdigit, text)) < 5:
                     columns[place] = 7  # a note, or the heading of a next table: its amounts stay
             elif (hidden := _without_account_numbers(text)) != text:
                 cells[place] = hidden
