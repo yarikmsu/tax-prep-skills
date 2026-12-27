@@ -31,8 +31,8 @@ The command for your agent is in `docs/contributing/agents-compat.md`, under "A 
 It saves the reply as `reviews/{year}-second-reader.md`. Never write that reply yourself, and
 never use a sub-task that inherits this conversation.
 
-**If your agent has no such command,** ask the person to open a new chat, give it the papers
-file with the words "Follow this file. Use no tools.", and save the reply under that name. If
+**If your agent has no such command,** ask the person to open a new chat, attach the papers
+file or paste its text (a path is not enough) with the words "Follow this file. Use no tools.", and save the reply under that name. If
 they do not want to, go on without it and write "No second reader" in the report.
 
 ## 3. Compare

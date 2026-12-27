@@ -120,7 +120,7 @@ so an agent that could act on it must not read them. Use a full-size model. The 
 saves the reply as `reviews/{year}-software-check.md`. Never write that reply yourself, and never
 use a sub-task that inherits this conversation.
 
-**If your agent has no such command,** ask the person to open a new chat, give it the papers file
+**If your agent has no such command,** ask the person to open a new chat, attach the papers file or paste its text (a path is not enough: that chat has no tool to open it)
 with the words "Follow this file. Use no tools.", and save the reply under that name. They then come back here for
 step 4, and change no document and no answer before that.
 

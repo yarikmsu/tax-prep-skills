@@ -334,13 +334,14 @@ def _bank_interest(workspace: Path) -> None:
             "One bank account with ordinary interest. No dividends, no fund and no US or municipal bonds.")
 
 
-def job_changer(workspace: Path) -> None:
-    """Two employers in one year, an old 401(k) moved to a new plan, and an HSA."""
-    facts = profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer")}, has_hsa=True, has_1099r=True)
+def job_changer(workspace: Path, *, deferrals: tuple[float, float] = (0, 0)) -> None:
+    """Two employers in one year, an old 401(k) moved to a new plan, and an HSA. `deferrals` is the pay that went into each plan."""
+    both = {"has_employer_retirement_plan": True} if any(deferrals) else {}
+    facts = profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer")}, has_hsa=True, has_1099r=True, **both)
     facts["hsa_detail"].update(coverage_type="self_only", eligible_months=12, last_month_rule=False)
-    documents = _workspace(workspace, facts, NEW_JOB)
-    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 110000, 20000, 7000, hsa=1500)
-    write_w2(documents / "W2_Bayline.pdf", "Bayline Systems Inc", "45-6789012", "Alex Sample", 95000, 17000, 6000)
+    documents = _workspace(workspace, facts, NEW_JOB + (TWO_PLANS if both else ""))
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 110000, 20000, 7000, hsa=1500, deferral=deferrals[0])
+    write_w2(documents / "W2_Bayline.pdf", "Bayline Systems Inc", "45-6789012", "Alex Sample", 95000, 17000, 6000, deferral=deferrals[1])
     write_1099r(documents / "1099R_AcmePlan.pdf", "Acme Widgets 401(k) Plan", "Alex Sample", 60000, "0.00", "G", "")
     _document(documents / "5498SA_HealthTrust.pdf", f"Form 5498-SA — {filing.YEAR}", [
         ("TRUSTEE'S name", "Health Trust Bank"), ("PARTICIPANT'S name", "Alex Sample"),
@@ -354,6 +355,7 @@ NEW_JOB = """- **Jobs:** Alex worked for Acme until June and for Bayline from Ju
   earned nothing, and nothing was taken out.
 - **401(k):** the $60,000 went straight from Acme's plan to Bayline's plan. It was all pre-tax money. Alex has no IRA.
 """
+TWO_PLANS = "- **Pay into the plans:** Alex paid into the 401(k) of both employers, all pre-tax. Neither plan has paid anything back.\n"
 
 
 def investor(workspace: Path) -> None:

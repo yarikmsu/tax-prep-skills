@@ -21,12 +21,13 @@ import sys
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from agents.lib import review_findings
 from evals import ask, filing_2026
 from evals.ca_filing_2025 import YEAR
-from evals.households import CASES, _pages
+from evals.households import CASES, _pages, job_changer
 
 NAME = "software_return.pdf"
 TOTALS = dict(review_findings._TOTALS + review_findings._CALIFORNIA_TOTALS)
@@ -82,6 +83,11 @@ RETURNS = {
     "job_changer": Software(
         dict(wages=205000, pensions=(60000, 0), adjustments=2000, medicare=205000, withheld=37000, excess_ss=1791.80, ca_changes=3500,
              ca_withheld=13000), {"ca_changes": 0}, ("17", 206500), "California does not add the HSA money back"),
+    # 15,000 and 14,000 into two 401(k) plans, over the limit of 23,500 for one person. Schedule A: 13,000 withheld and 2,808 of CASDI.
+    "two_plans": Software(
+        dict(wages=205000, more_pay=5500, pensions=(60000, 0), adjustments=2000, itemized=15808, medicare=234000, withheld=37000, excess_ss=3589.80,
+             ca_changes=3500, ca_withheld=13000), {"more_pay": 0}, ("1h", 5500), "the pay above the 401(k) limit of two jobs is not taxed",
+        build=partial(job_changer, deferrals=(15000, 14000))),
     "stock_employee": Software(dict(wages=195250, short=2000, medicare=190000, withheld=37000, ca_withheld=13000), {"short": 47250},
                                ("7a", 2000), "the cost of company shares leaves out what was taxed as pay"),
     "young_family": Software(
@@ -144,7 +150,7 @@ def _steps(income: float, edges: tuple, rates: tuple) -> float:
     return tax
 
 
-def software_lines(*, joint=False, wages=0, interest=0, dividends=0, qualified=0, long=0, short=0, ira=(0, 0), pensions=(0, 0),
+def software_lines(*, joint=False, wages=0, more_pay=0, interest=0, dividends=0, qualified=0, long=0, short=0, ira=(0, 0), pensions=(0, 0),
                    benefits=(0, 0), adjustments=0, itemized=0, older=0, senior=0, children=0, care=0, amt=0, medicare=0, withheld=0,
                    withheld_1099=0, withheld_8959=0, excess_ss=0, ca_changes=0, ca_itemized=0, ca_seniors=0, ca_care=0, renter=0,
                    ca_amt=0, ca_withheld=0, on_investments=.038, business=0, se_rate=.153, half_se=.5, qbi_rate=.2, year=YEAR) -> tuple[dict[str, float], dict[str, float]]:
@@ -152,7 +158,7 @@ def software_lines(*, joint=False, wages=0, interest=0, dividends=0, qualified=0
     law = FIGURES[year]
     gain, se_tax = long + short, round(business * .9235 * se_rate, 2)
     adjustments += round(se_tax * half_se, 2)
-    agi = wages + interest + dividends + ira[1] + pensions[1] + benefits[1] + gain + business - adjustments
+    agi = wages + more_pay + interest + dividends + ira[1] + pensions[1] + benefits[1] + gain + business - adjustments
     qbi = round(qbi_rate * (business - se_tax / 2), 2)
     deduction = max(law.standard * (2 if joint else 1) + older, itemized)
     taxable = max(0, agi - deduction - qbi - senior)
@@ -166,7 +172,7 @@ def software_lines(*, joint=False, wages=0, interest=0, dividends=0, qualified=0
     refundable = min(2200 * children - child, 1700 * children)
     paid = withheld + withheld_1099 + withheld_8959 + refundable + excess_ss
     federal = {
-        "1a": wages, "1z": wages, "2b": interest, "3a": qualified, "3b": dividends, "4a": ira[0], "4b": ira[1], "5a": pensions[0],
+        "1a": wages, "1h": more_pay, "1z": wages + more_pay, "2b": interest, "3a": qualified, "3b": dividends, "4a": ira[0], "4b": ira[1], "5a": pensions[0],
         "5b": pensions[1], "6a": benefits[0], "6b": benefits[1], "7a": gain, "8": business, "9": agi + adjustments, "10": adjustments, "11a": agi,
         "12e": deduction, "13a": qbi, "13b": senior, "14": deduction + qbi + senior, "15": taxable, "16": tax, "17": amt, "18": tax + amt,
         "19": child, "20": care, "21": child + care, "22": tax + amt - child - care, "23": other, "24": total, "25a": withheld,
@@ -193,7 +199,7 @@ def software_lines(*, joint=False, wages=0, interest=0, dividends=0, qualified=0
 
 
 _TITLES_1040 = {
-    "1a": "Total amount from Form(s) W-2, box 1", "1z": "Add lines 1a through 1h", "2b": "Taxable interest", "3a": "Qualified dividends",
+    "1a": "Total amount from Form(s) W-2, box 1", "1h": "Other earned income", "1z": "Add lines 1a through 1h", "2b": "Taxable interest", "3a": "Qualified dividends",
     "3b": "Ordinary dividends", "4a": "IRA distributions", "4b": "Taxable amount", "5a": "Pensions and annuities", "5b": "Taxable amount",
     "6a": "Social security benefits", "6b": "Taxable amount", "7a": "Capital gain or (loss)", "8": "Additional income from Schedule 1, line 10",
     "9": "Total income", "10": "Adjustments to income from Schedule 1, line 26", "11a": "Adjusted gross income",

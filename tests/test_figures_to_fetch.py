@@ -53,6 +53,13 @@ def test_the_list_holds_what_the_last_check_asks_for(status, flags):
     assert [path for path in asked if not _covered(path, listed)] == []
 
 
+@pytest.mark.parametrize("answer, listed", [(True, True), (None, True), (False, False)])
+def test_the_yearly_401k_limit_is_listed_unless_nobody_has_a_plan(answer, listed):
+    """Two employers do not see each other's plan. Without the limit, the check of a return can only ask for it."""
+    person = households.profile("Single", ALEX, has_employer_retirement_plan=answer, has_employer_retirement_plan_spouse=False)
+    assert ("federal.retirement_401k.elective_deferral" in _paths(person)[0]) is listed
+
+
 def test_a_finished_cache_has_an_empty_list(tmp_path):
     households.complete_law(tmp_path)
     law = json.loads((tmp_path / "tax_law_2025.json").read_text())

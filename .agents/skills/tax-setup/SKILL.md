@@ -322,8 +322,8 @@ Print a summary of what was created:
 - answers.md initialized
 - tax_calendar_{year}.ics generated (subscribe in calendar app for deadline reminders)
 - Dependencies verified
-- The next step, with the source documents in `documents/`: `/tax-parse`. When step 3.1 exited 2, `/tax-verify` once the
-  tax software's return is there, or `/tax-project` before the year ends
+- The next step. Before the year ends: `/tax-project`. With the tax forms in `documents/`: `/tax-verify`, once the return of
+  the tax software is there. `/tax-parse` only for a person who wants a full computed return, and never when step 3.1 exited 2
 
 ## Notes
 - **SECURITY: Store ONLY the last 4 digits of SSN in taxpayer_profile.json. Never store full 9-digit SSNs in any file.** The `ssn_last4` field name in the template enforces this.

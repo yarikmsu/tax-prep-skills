@@ -490,6 +490,10 @@ def figures_to_fetch(profile: dict, law: dict) -> tuple[list[dict], list[str]]:
         fields |= {"federal.qbi_minimum.amount", "federal.qbi_minimum.income_threshold"}
     if "has_ira_contributions" in flags:  # the last check asks for the first limit, the return also for those of the income
         fields |= _leaves(cache.create_empty_tax_law(year)["federal"]["ira_limits"], "federal.ira_limits")
+    answers = profile.get("flags") or {}
+    if any(answers.get(name) is not False for name in ("has_employer_retirement_plan", "has_employer_retirement_plan_spouse")):
+        # Two employers do not see each other's 401(k), and pay above the one limit of the person is taxable.
+        fields |= {f"federal.retirement_401k.{key}" for key in ("elective_deferral", "catch_up_50_plus", "catch_up_60_63")}
     if "has_charitable_giving" in flags:
         fields |= {f"federal.charitable_substantiation.{key}" for key in (*SUBSTANTIATION_LIMITS, *PROPERTY_LIMITS.values())}
         if year >= 2026:  # the deduction for a person who does not itemize
