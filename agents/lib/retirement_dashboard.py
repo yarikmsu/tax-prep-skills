@@ -130,6 +130,19 @@ def _strict_bool(d: dict, key: str, *, default: bool = False,
     return v
 
 
+def _covered_by_plan(flags: dict, key: str, person: str, paid_in: float = 0.0) -> tuple[bool, str]:
+    """Whether a plan at work covers this person, and what to say when the profile does not settle it.
+
+    A plan can take the deduction of a traditional IRA away. So an open answer counts as yes, as does money that went into
+    the plan this year: the page may then show too little saving, and never one that does not exist."""
+    answer = _strict_bool(flags, key, label="flags")
+    if paid_in > 0 and not answer:
+        return True, f" {person} put money into a 401(k) this year, so a plan at work covers {person}: set `flags.{key}` to true."
+    if flags.get(key) is None:
+        return True, f" The profile does not say if a retirement plan at work covers {person}. This counts it as yes: answer `flags.{key}`."
+    return answer, ""
+
+
 def _strict_num(d: dict, key: str, *, default: float = 0.0,
                 allow_negative: bool = False) -> float:
     """Optional numeric — strict; bool rejected (Python quirk)."""
@@ -1131,12 +1144,12 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
     spouse_taxable_compensation = _optional_non_negative_num(
         ytd, "spouse_taxable_compensation"
     )
-    covered_by_employer_plan = _strict_bool(
-        flags, "has_employer_retirement_plan", label="flags"
-    )
-    spouse_covered_by_employer_plan = _strict_bool(
-        flags, "has_employer_retirement_plan_spouse", label="flags"
-    )
+    covered_by_employer_plan, coverage_note = _covered_by_plan(
+        flags, "has_employer_retirement_plan", "you", ytd_401k + ytd_match + after_tax_ytd)
+    spouse_covered_by_employer_plan = _strict_bool(flags, "has_employer_retirement_plan_spouse", label="flags")
+    if not covered_by_employer_plan and _status(filing_status) in {"MFJ", "MFS"}:  # else the spouse's plan changes nothing
+        spouse_covered_by_employer_plan, spouse_note = _covered_by_plan(flags, "has_employer_retirement_plan_spouse", "your spouse")
+        coverage_note += spouse_note
 
     # Strict typing — same `or default` generalization-gap rule as
     # profile.flags / profile.address / projection_inputs.retirement_ytd /
@@ -1486,6 +1499,8 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
     if trad_note:
         trad_note += " "
     trad_note += "Shares the IRS annual IRA limit with Roth IRA."
+    if trad_frac < 1:  # at a lower income a plan takes nothing away
+        trad_note += coverage_note
     trad_note += ira_pool_excess_note
     if taxable_compensation is None and ira_pool_remaining > 0:
         # PR #20 round-15: warn when compensation data is missing AND

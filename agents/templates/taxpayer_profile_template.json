@@ -115,7 +115,7 @@
     "has_form_4361_exemption": false,
     "has_rental_income": false,
     "has_hsa": false,
-    "has_employer_retirement_plan": false,
+    "has_employer_retirement_plan": null,
     "has_ira_contributions": false,
     "has_capital_gains": false,
     "has_foreign_tax_paid": false,
@@ -208,7 +208,7 @@
     "subject_to_rmd_primary": false,
     "subject_to_rmd_spouse": false,
     "k1_states": [],
-    "has_employer_retirement_plan_spouse": false,
+    "has_employer_retirement_plan_spouse": null,
     "lived_apart_from_spouse_all_year": null
   },
   "acknowledged_limitations": [],
