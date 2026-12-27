@@ -524,7 +524,6 @@ def validate_ca_return_law(state: dict) -> None:
     if _amount(table.get("max_taxable_income"), "state.tax_table.max_taxable_income") <= 0:
         raise ValueError("state.tax_table.max_taxable_income must be positive")
     validate_ca_tax_rows(table.get("rows"))
-    _ca_amt_law(state)
     screen = _positive_by_status(state, "underpayment_screen", ("minimum_balance",),
                                  ("single", "mfj", "mfs", "hoh", "qss"))
     fraction = _amount(screen.get("tax_fraction"), "state.underpayment_screen.tax_fraction")
@@ -534,6 +533,7 @@ def validate_ca_return_law(state: dict) -> None:
     if not isinstance(schedule, dict) or _ca_input(schedule.get("fund_asset_minimum"),
             "state.schedule_ca.fund_asset_minimum", fraction=True) <= 0:
         raise ValueError("state.schedule_ca.fund_asset_minimum must be fetched and in (0, 1]")
+    _ca_amt_law(state)  # last: its rate is out after the other figures, and must not hide a wrong one
 
 
 def _positive_by_status(state: dict, name: str, fields: tuple, statuses: tuple) -> dict:
@@ -554,7 +554,7 @@ def _positive_by_status(state: dict, name: str, fields: tuple, statuses: tuple) 
 def _ca_amt_law(state: dict) -> dict:
     """The checked `state.amt` block."""
     amt = _positive_by_status(state, "amt", ("exemption", "phaseout_start"), ("single", "mfj", "mfs", "hoh"))
-    for field in ("tmt_rate", "phaseout_rate"):
+    for field in ("phaseout_rate", "tmt_rate"):
         if amt.get(field) is None:  # the state prints the rate later than the amounts: empty, not wrong
             raise ValueError(f"state.amt.{field} is not fetched, got None")
         if not 0 < _ca_input(amt.get(field), f"state.amt.{field}", fraction=True) <= 1:
