@@ -1468,10 +1468,15 @@ def _figure_digests(data: dict, path: str) -> dict[str, list[int]]:
 _EMPTY_REASON = re.compile(r"\((?:empty list|key absent|no rates loaded|missing schedule|no state tax data configured)|, got None\b")
 
 
+def _wrong_figures(null_fields: "list[str]") -> list[str]:
+    """The fields that hold a wrong value, and not an empty one. An unknown reason counts as wrong, so a new one is never skipped."""
+    return [re.split(r" \(|: ", field)[0] for field in null_fields
+            if field.startswith("_") or " " in field and not _EMPTY_REASON.search(field)]
+
+
 def _incomplete_advice(null_fields: "list[str]", year: int) -> str:
-    """What to do about each kind of field. An unknown reason counts as wrong, so a new one is never skipped."""
-    wrong = [re.split(r" \(|: ", field)[0] for field in null_fields
-             if field.startswith("_") or " " in field and not _EMPTY_REASON.search(field)]
+    """What to do about each kind of field."""
+    wrong = _wrong_figures(null_fields)
     advice = [f"Tax law data has {len(null_fields)} field(s) to look at."]
     if wrong:
         advice.append(f"Correct these first, they are wrong: {'; '.join(wrong)}. `null_fields` gives the reasons.")
@@ -3552,8 +3557,8 @@ def _set_many_main(argv: list) -> int:
     return 0 if written == len(rows) else 1
 
 
-def _needed_main(workspace: str, year: int) -> int:
-    """Print the figures that this person's return can need and the cache does not have, as the list that `set-many` reads."""
+def _needed_figures(workspace: str, year: int) -> tuple[list[dict], list[str]]:
+    """What the return of the person in the workspace can need and the cache does not have. ValueError when that cannot be told."""
     from agents.lib.capabilities import CapabilityError
     from agents.lib.projection.types import ProjectionError
     from agents.lib.tax_computations.federal.applicable_law import figures_to_fetch
@@ -3562,8 +3567,37 @@ def _needed_main(workspace: str, year: int) -> int:
         if law is None:
             raise ValueError(f"no tax law file for {year}: run `create {year}` first")
         profile = json.loads((Path(workspace) / "taxpayer_profile.json").read_text(encoding="utf-8"))
-        rows, notes = figures_to_fetch(profile, law)
-    except (ValueError, TypeError, AttributeError, KeyError, OSError, CapabilityError, ProjectionError) as e:
+        return figures_to_fetch(profile, law)
+    except (TypeError, AttributeError, KeyError, OSError, CapabilityError, ProjectionError) as e:
+        raise ValueError(str(e)) from None
+
+
+def _for_this_person(result: dict, workspace: str, year: int) -> dict:
+    """The answer of `freshness` with one line on this person's own return, for the many empty figures that concern somebody else."""
+    if result["status"] != "INCOMPLETE":
+        return result
+    try:
+        rows, notes = _needed_figures(workspace, year)
+    except ValueError:  # no profile yet, or one of another year
+        return result
+    if rows:
+        said = "This person's return still needs: " + ", ".join(row["path"] for row in rows) + "."
+    elif notes:
+        said = "Every figure that `needed` lists is here. That list cannot check these, so look for them in the file yourself:"
+    else:
+        said = ("This person's return has every figure that `needed` lists. That list does not cover a plan, Medicare, the limit for foreign accounts, "
+                "a foreign currency or the penalty rates for a person who paid too little during the year. The other empty ones in `null_fields` "
+                "concern these, or other people.")
+    if _wrong_figures(result["null_fields"]):
+        said = "Correct the wrong figures that `recommendation` names first. " + said
+    return {"status": result["status"], "this_return": " ".join([said, *notes])} | result
+
+
+def _needed_main(workspace: str, year: int) -> int:
+    """Print the figures that this person's return can need and the cache does not have, as the list that `set-many` reads."""
+    try:
+        rows, notes = _needed_figures(workspace, year)
+    except ValueError as e:
         print(f"Error: cannot list the figures from taxpayer_profile.json and the tax law file: {redact(e)}", file=sys.stderr)
         return 2
     for note in notes:
@@ -3668,7 +3702,7 @@ if __name__ == "__main__":
             # traceback is neither.
             print(f"Error: could not check freshness: {redact(e)}", file=sys.stderr)
             sys.exit(1)
-        print(json.dumps(result, indent=2))
+        print(json.dumps(_for_this_person(result, workspace, year), indent=2))
         sys.exit(2 if result.get("status") == "NOT_FOUND" else 0)
     elif cmd == "state":
         state = sys.argv[3] if len(sys.argv) > 3 else "CA"

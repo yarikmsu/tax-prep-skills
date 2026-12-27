@@ -389,6 +389,43 @@ SAVINGS = """- **Last year's loss:** the 2024 return, federal and California, le
 """
 
 
+def fund_owners(workspace: Path) -> None:
+    """A couple with two funds, foreign tax that the funds paid, and a state refund of the year before."""
+    facts = profile("MFJ", {
+        "primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer"), "spouse": ("Robin", "Sample", "8765", "1986-11-15", "Teacher")},
+        has_capital_gains=True, has_foreign_tax_paid=True, has_1099g_state_refund=True, ca_has_nonca_muni_interest=True)
+    facts["ca_5805"]["prior_return"].update(tax=7000, agi=180331, withholding=8500)
+    documents = _workspace(workspace, facts, FUNDS)
+    _answer(workspace, f"The {filing.YEAR - 1} return was filed for the full year with no tax, federal and\n  California, so no underpayment penalty applies.",
+            f"The {filing.YEAR - 1} return was filed for the full year. The pay\n  of {filing.YEAR} had more than 90% of its tax withheld, federal and "
+            "California, so no underpayment penalty applies.")
+    _answer(workspace, "**Prior-year federal return:** full year, total tax 0, AGI 0.",
+            "**Prior-year return:** full year, AGI $180,331, federal total tax $21,859, California total tax $7,000.")
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 150000, 23000, 9000)
+    write_w2(documents / "W2_Harbor.pdf", "Harbor Unified School District", "98-7654321", "Robin Sample", 60000, 8000, 3000)
+    _document(documents / "1099DIV_Northgate.pdf", f"Form 1099-DIV — {filing.YEAR}", [
+        ("PAYER'S name", "Northgate Securities"), ("RECIPIENT'S name", "Alex Sample"), ("1a Total ordinary dividends", "4,000.00"),
+        ("1b Qualified dividends", "3,000.00"), ("2a Total capital gain distributions", "1,500.00"), ("3 Nondividend distributions", "0.00"),
+        ("4 Federal income tax withheld", "0.00"), ("5 Section 199A dividends", "0.00"), ("7 Foreign tax paid", "240.00"),
+        ("12 Exempt-interest dividends", "2,000.00"), ("13 Specified private activity bond interest dividends", "0.00")])
+    _document(documents / "1099G_California.pdf", f"Form 1099-G — {filing.YEAR}", [
+        ("PAYER'S name", "State of California Franchise Tax Board"), ("RECIPIENT'S name", "Alex and Robin Sample"),
+        ("1 Unemployment compensation", "0.00"), ("2 State or local income tax refunds, credits, or offsets", "1,500.00"),
+        ("3 Box 2 amount is for tax year", f"{filing.YEAR - 1}")])
+    _answer(workspace, "None: no interest, no dividends, no fund and no US or municipal bonds.",
+            "Two funds. Northgate World Stock Fund paid the ordinary dividends, the capital gain distribution and the foreign tax. Northgate "
+            "National Municipal Fund paid the $2,000 of exempt-interest dividends. It holds 3% California bonds and no US bonds, so it is below "
+            "California's 50% rule. No interest from a bank.")
+
+
+FUNDS = """- **Last year's refund:** the $1,500 on the 1099-G belongs to 2024. The couple itemized in 2024, federal and California: $36,000 of
+  federal deductions, with $8,500 of California tax withheld as the only state and local tax. The standard deduction was $29,200. The whole
+  $1,500 lowered the federal tax of 2024.
+- **Funds:** one account, held all year, no share was sold. All foreign tax is on passive income, on the 1099-DIV, and the holding period is met.
+- **Net investment income:** the couple's income is below the threshold of Form 8960.
+"""
+
+
 def investor(workspace: Path) -> None:
     """One job, a brokerage account with a loss and a gain, and a backdoor Roth."""
     facts = profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer")}, has_capital_gains=True,

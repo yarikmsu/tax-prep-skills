@@ -64,6 +64,47 @@ def test_the_yearly_401k_limit_is_listed_unless_nobody_has_a_plan(status, answer
     assert "federal.retirement_401k.catch_up_60_63" not in _paths(person | {"tax_year": 2024})[0]  # it begins in 2025
 
 
+def _freshness(folder):
+    done = _run_cli("freshness", "2025", str(folder))
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def test_freshness_says_first_if_this_persons_return_has_its_figures(tmp_path):
+    """Six first-time runs read INCOMPLETE and 16 to 68 empty fields, and could not tell that their own return lacked nothing."""
+    households.complete_law(tmp_path)
+    cache = tmp_path / "tax_law_2025.json"
+    law = json.loads(cache.read_text())
+    law["federal"]["hsa_limits"]["self_only"] = None  # for somebody else
+    cache.write_text(json.dumps(law))
+    assert "this_return" not in _freshness(tmp_path)  # nobody is known yet
+    path, person = tmp_path / "taxpayer_profile.json", households.profile("MFJ", ALEX)
+    path.write_text(json.dumps(person))
+    full = _freshness(tmp_path)
+    assert full["status"] == "INCOMPLETE" and list(full)[1] == "this_return"
+    assert full["this_return"].startswith("This person's return has every figure that `needed` lists.")
+    path.write_text(json.dumps(households.profile("MFJ", ALEX, has_marketplace_insurance=True, claims_premium_tax_credit=True)))
+    said = _freshness(tmp_path)["this_return"]
+    assert "look for them in the file yourself: Not on this list" in said and "federal.premium_tax_credit" in said, "the note names a figure of this person"
+    law["federal"]["social_security"]["wage_base"] = None
+    cache.write_text(json.dumps(law))
+    path.write_text(json.dumps(person))
+    assert _freshness(tmp_path)["this_return"] == "This person's return still needs: federal.social_security.wage_base."
+    law["federal"]["qbi_threshold"]["single"] = -5
+    cache.write_text(json.dumps(law))
+    assert _freshness(tmp_path)["this_return"].startswith("Correct the wrong figures")
+    path.write_text("{")
+    assert "this_return" not in _freshness(tmp_path)
+    path.write_text(json.dumps(person))
+    households.complete_law(tmp_path)
+    old = json.loads(cache.read_text())
+    for entry in (old["_meta"], *old["_provenance"].values()):
+        entry.update({key: "2026-01-02T00:00:00" for key in ("fetched", "retrieved") if key in entry})
+    cache.write_text(json.dumps(old))
+    late = _freshness(tmp_path)
+    assert late["status"] == "STALE" and "this_return" not in late, "an old file needs a look for new law first"
+
+
 def test_a_finished_cache_has_an_empty_list(tmp_path):
     households.complete_law(tmp_path)
     law = json.loads((tmp_path / "tax_law_2025.json").read_text())
