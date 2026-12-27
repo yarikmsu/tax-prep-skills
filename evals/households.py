@@ -165,10 +165,10 @@ def write_1099(path: Path, form: str, payer: str, recipient: str, label: str, am
         ("4 Federal income tax withheld", "0.00"), ("State income tax withheld", "0.00")])
 
 
-def write_1099int(path: Path, recipient: str, amount: float) -> None:
+def write_1099int(path: Path, recipient: str, amount: float, treasury: float = 0) -> None:
     _document(path, f"Form 1099-INT — {filing.YEAR}", [
         ("PAYER'S name", "Bay Savings Bank"), ("RECIPIENT'S name", recipient), ("1 Interest income", f"{amount:,.2f}"),
-        ("3 Interest on U.S. Savings Bonds and Treasury obligations", "0.00"), ("4 Federal income tax withheld", "0.00"),
+        ("3 Interest on U.S. Savings Bonds and Treasury obligations", f"{treasury:,.2f}"), ("4 Federal income tax withheld", "0.00"),
         ("8 Tax-exempt interest", "0.00")])
 
 
@@ -356,6 +356,35 @@ NEW_JOB = """- **Jobs:** Alex worked for Acme until June and for Bayline from Ju
 - **401(k):** the $60,000 went straight from Acme's plan to Bayline's plan. It was all pre-tax money. Alex has no IRA.
 """
 TWO_PLANS = "- **Pay into the plans:** Alex paid into the 401(k) of both employers, all pre-tax. Neither plan has paid anything back.\n"
+
+
+def saver(workspace: Path) -> None:
+    """One job, Treasury interest, a loss of last year, estimated payments, and a Roth IRA above its income limit."""
+    facts = profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer")}, has_capital_gains=True, has_ira_contributions=True,
+                    has_employer_retirement_plan=True)
+    facts["prior_year"].update(capital_loss_carryforward_long_term=8000)
+    documents = _workspace(workspace, facts, SAVINGS)
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 190000, 34000, 12000)
+    write_1099int(documents / "1099INT_BaySavings.pdf", "Alex Sample", 500, treasury=3000)
+    write_1099b(documents / "1099B_Northgate.pdf", "Alex Sample")
+    _document(documents / "5498_NorthgateIRA.pdf", f"Form 5498 — {filing.YEAR}", [
+        ("TRUSTEE'S name", "Northgate Securities"), ("PARTICIPANT'S name", "Alex Sample"),
+        ("1 IRA contributions (traditional)", "0.00"), ("3 Roth IRA conversion amount", "0.00"),
+        ("5 Fair market value on December 31", "7,300.00"), ("7 Roth IRA", "X"), ("10 Roth IRA contributions", "7,000.00")])
+    _answer(workspace, "None: no interest, no dividends, no fund and no US or municipal bonds.",
+            "One bank account, with ordinary interest and interest of US Treasury bills. No dividends, no fund and no municipal bonds.")
+    _answer(workspace, "None: no California estimate, extension payment, K-1 payment or credit from last year.",
+            "Two California estimates for 2025: $500 on 2025-06-16 and $500 on 2025-12-29. No extension payment, K-1 payment or credit from last year.")
+    _answer(workspace, "- **[state_local_taxes_paid_outside_withholding]** None.",
+            "- **[state_local_taxes_paid_outside_withholding]** The two California estimates, $1,000, both paid in 2025.")
+    _answer(workspace, "- **Federal estimated payments:** none.", "- **Federal estimated payments:** $1,000 on 2025-06-16 and $1,000 on 2025-09-15, both for 2025.")
+
+
+SAVINGS = """- **Last year's loss:** the 2024 return, federal and California, left a long-term capital loss of $8,000 to carry to 2025.
+- **Roth IRA:** Alex put $7,000 into a Roth IRA for 2025, in March 2025. The money is still there, and Alex will leave it there: no part
+  of it is taken out or moved to another IRA. Alex has no other IRA and never had one.
+- **401(k):** Alex has a plan at Acme and paid nothing into it in 2025.
+"""
 
 
 def investor(workspace: Path) -> None:
