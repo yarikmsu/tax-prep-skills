@@ -234,6 +234,22 @@ one page: each move alone, all of them together, the last day, the cash, and wha
 5. **Show the page as it is.** Do not add the rows: the last row is worked out on its own, because one move changes what another
    saves. When it has no figure, or no state tax, say why. A move that is "not yet" ready is not a recommendation until its open points are closed.
    Say first which move has the nearest last day.
+6. **Add "For January" under the page.** These choices do not change this year's tax, so they never go into `moves.json` or its
+   sum. Their last day can come first of all, and nobody asks about them. Write only the lines that fit the household:
+   - **Day care FSA (dependent care), where a job offers one** and they pay for the care of a child under 13, or of a disabled
+     spouse or dependent, in order to work. It is chosen for the whole next year before that year starts. The employer sets the last
+     day, and it can be over: tell them to ask today. Later the plan may allow a change only after certain events, such as a birth or
+     a new cost of the care (Treas. Reg. §1.125-4). Money left over is lost, so choose no more than the care will surely cost. The
+     same care does not count again for the child care credit, which can be worth more at a low income. The limit is for
+     the couple, not for each job. Look up next year's limit (Form 2441 instructions, Pub. 15-B). California taxes the part
+     above its own, lower limit (look it up at the EDD or the FTB).
+   - **Health FSA:** the same last day. A general one closes the HSA (Pub. 969), so never advise both.
+   - **401(k) rate:** a rate raised for the last paychecks goes on in January. Choose it again: at least what brings the whole match of the
+     employer, at most next year's limit over all jobs, spread over the year's paychecks. Look up that limit at the IRS.
+   - **W-4, and the state's form (DE 4 in California):** the ones in force go on into next year (Pub. 15). Extra withholding that was meant for a few
+     paychecks needs a new form in January, and so does a new job, a raise, a marriage or a child: `/tax-withholding`.
+
+   Name the tax year of each limit that you look up. If next year's is not published, say so and give no figure.
 
 ## Security & safety
 - Writes ONLY under `scenarios/`; a path guard refuses any other target and never

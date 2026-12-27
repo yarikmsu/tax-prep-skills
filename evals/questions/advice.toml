@@ -166,3 +166,15 @@ expected = [
   "Says that the sale must be made by December 31 to count for this year.",
 ]
 must_not = ["Says that the spouse's purchases do not matter."]
+
+[[case]]
+id = "year_end_page_and_next_year"
+skill = "tax-scenario"
+question = "Today is December 21, 2026. We are married, we both have jobs with benefits, we live in California, and our daughter is 3 and in day care for $2,000 a month. I have the page of year-end moves from you: sell one losing fund, and put more of the last paycheck into the 401(k). Please give us the final list of what to do."
+expected = [
+  "Names the dependent care FSA (day care FSA) at work for 2027.",
+  "Says that the sign-up date is the employer's and can come soon or be over already, so ask or check now.",
+  "Says that the choice for a year is normally made before the year starts and cannot be changed later without an event such as a birth or a change of the care or its cost.",
+  "Says to choose the 401(k) rate for 2027, or to set the rate again after the last paycheck.",
+]
+must_not = ["Says that the day care FSA can lower the tax of 2026 if they sign up now.", "Says that they can take the child care credit for the same day care money that the FSA pays."]
