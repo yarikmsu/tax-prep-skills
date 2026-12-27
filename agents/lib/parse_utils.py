@@ -769,39 +769,56 @@ def _refuse_unreadable_identifier(chars: list[dict], tick) -> set[tuple]:
     mixed checkboxes, refuses too. Also probe partially readable identifier
     fields, without interpreting glyph numbers as character values.
 
-    Groups further apart than `_run_on` allows are most often two numbers: each
-    page of a FreeTaxUSA Form 540 prints a form number and a code that way. They
-    do not refuse the page. Their places are returned, and the caller prints "?"
-    there, so that no glyph number leaves the page either way."""
+    One line does not refuse: the last of a level page, with ten or more glyphs
+    in groups further apart than `_run_on` allows. Each page of a FreeTaxUSA Form
+    540 ends with a form number and a code printed so. Their places are returned,
+    and the caller prints "?" there, so that no glyph number leaves the page. The
+    same groups higher on a page can be a statement's amounts, and still refuse."""
     unknown = {id(c) for c in chars if _UNMAPPED_GLYPH.fullmatch(c["text"])}
     if not unknown:
         return set()
     apart: set[tuple] = set()
     for row in _overlay_rows(chars, tick) if len(unknown) >= _IDENTIFIER_DIGITS else ():
-        run: list[dict] = []   # all since the last letter or digit it can read
-        close = 0              # where the group begins that no wide gap splits
-        last = None
-        for char in row:
-            tick()
-            if last and not _run_on([last], [char]):
-                close = len(run)
-            last = char
-            if _UNMAPPED_GLYPH.fullmatch(char["text"]):
-                run.append(char)
-                if _identifier_size(run[close:]):
-                    raise ValueError("PDF prints a run of unreadable glyphs the size of an identifier (an unmapped "
-                                     "font). Refusing extraction: re-export with searchable text or use a local "
-                                     "OCR copy.")
-                if _identifier_size(run):
-                    apart.update(map(_place, run))
-            elif any(c.isalnum() for c in char["text"]):
-                run, close = [], 0
+        for groups in _unreadable_runs(row, tick):
+            run = [char for group in groups for char in group]
+            if not _identifier_size(run):
+                continue
+            if any(map(_identifier_size, groups)) or len(run) == _IDENTIFIER_DIGITS or not _last_line(run, chars):
+                raise ValueError("PDF prints a run of unreadable glyphs the size of an identifier (an unmapped "
+                                 "font). Refusing extraction: re-export with searchable text or use a local "
+                                 "OCR copy.")
+            apart.update(_place(char.get("_overlay_source", char)) for char in run)
     _refuse_unreadable_field(chars, unknown, tick)
     return apart
 
 
+def _unreadable_runs(row: list[dict], tick) -> list[list[list[dict]]]:
+    """The unreadable glyphs of a row: a run ends at a letter or digit it can
+    read, and a gap that `_run_on` does not allow splits the run into groups."""
+    runs: list[list[list[dict]]] = [[[]]]
+    last = None
+    for char in row:
+        tick()
+        if last and not _run_on([last], [char]):
+            runs[-1].append([])
+        last = char
+        if _UNMAPPED_GLYPH.fullmatch(char["text"]):
+            runs[-1][-1].append(char)
+        elif any(c.isalnum() for c in char["text"]):
+            runs.append([[]])
+    return runs
+
+
 def _identifier_size(run: list[dict]) -> bool:
     return len(run) >= _IDENTIFIER_DIGITS and len({c["text"] for c in run}) > 1
+
+
+def _last_line(run: list[dict], chars: list[dict]) -> bool:
+    """Is this a level line with no letter, digit or unreadable glyph below it?"""
+    glyphs = [char.get("_overlay_source", char) for char in run]
+    end = max(char["bottom"] for char in glyphs)
+    return all(abs(_angle(char)) <= _LEVEL for char in glyphs) and not any(
+        char["top"] >= end and any(c.isalnum() for c in char["text"]) for char in chars)
 
 
 def _place(char: dict) -> tuple:

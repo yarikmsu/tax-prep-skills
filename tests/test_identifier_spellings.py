@@ -223,7 +223,7 @@ def test_an_unmapped_pdf_glyph_extracts_as_cid_and_masks(tmp_path, variant_font,
 
 
 def _cid_pdf(path, *, mapped, shared_name=False, isolated_marks=False, symbols=(), items=None, widths=None,
-             horizontal_scales=None, alternate_items=(), alternate_cids=None, in_forms=False):
+             horizontal_scales=None, alternate_items=(), alternate_cids=None, in_forms=False, matrices=None):
     """A Type0 Identity-H font: missing mappings have no WinAnsi fallback.
     Every glyph is 600 units wide unless `widths` maps a character to another.
 
@@ -246,7 +246,8 @@ def _cid_pdf(path, *, mapped, shared_name=False, isolated_marks=False, symbols=(
         font = "F3" if index in alternate_items else "F1"
         if index in alternate_items:
             text = "".join(chr((alternate_cids or {}).get(c, ord(c))) for c in text)
-        segment = f"BT /{font} 9 Tf {scale} Tz {x} {y} Td <{text.encode('utf-16be').hex()}> Tj ET\n".encode()
+        place = f"{(matrices or {}).get(index, '1 0 0 1')} {x} {y} Tm"
+        segment = f"BT /{font} 9 Tf {scale} Tz {place} <{text.encode('utf-16be').hex()}> Tj ET\n".encode()
         if in_forms:
             form_contents.append(segment)
             content += f"/X{index} Do\n".encode()
@@ -371,7 +372,7 @@ def test_a_symbol_font_with_no_letters_is_not_refused_for_that(tmp_path, route):
 @pytest.mark.parametrize("symbols", [
     pytest.param(_row(9, (0x7f, 0x7e)), id="nine glyphs of two kinds"),
     pytest.param([(36 + i * 12, _ON_ONE_ROW, 0x7f + i % 2) for i in range(3)]
-                 + [(82 + i * 12, _ON_ONE_ROW, 0x7f + i % 2) for i in range(6)], id="groups apart still one run"),
+                 + [(90 + i * 12, _ON_ONE_ROW, 0x7f + i % 2) for i in range(6)], id="groups apart still one run"),
     pytest.param([(36 + i * 12, _ON_ONE_ROW, code) for i, code in enumerate(
         (0x7f, 0x7e, 0x7f, 0x2d, 0x7e, 0x7f, 0x2d, 0x7f, 0x7e, 0x7f, 0x7e))], id="a printed dash does not end it"),
 ])
