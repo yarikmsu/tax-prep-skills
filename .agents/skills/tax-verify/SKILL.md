@@ -106,7 +106,10 @@ sh agents/lib/run.sh -m agents.lib.review_findings papers --software 'return.pdf
 ```
 
 This writes `reviews/{year}-software-check-papers.md`: the masked text of each document and of
-the software's return, the answers, the profile and the year's figures. The command stops when
+the software's return, the answers, the profile and the year's figures. It hides Social Security
+and bank numbers. It also hides last names, the home address, contacts and passport numbers as well as
+it can find them: a rare spelling or a name in another alphabet stays. First names, dates of birth and
+the city always stay. The command stops when
 a page of the return cannot be read. If it says that something was cut, tell the person which
 paper was not read to its end.
 
