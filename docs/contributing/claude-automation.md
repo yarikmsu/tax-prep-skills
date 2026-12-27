@@ -140,7 +140,7 @@ rather than a copy of it. The test that tells the two apart is direction — if 
 would change when the machine changes, it is a measurement.
 
 The block records counts, ratios and ordering, and no absolute seconds (ruling Q13 in
-`docs/roadmap/BACKLOG.md`): the maintainer's host could not reliably meet the idle-machine
+`docs/contributing/decisions.md`): the maintainer's host could not reliably meet the idle-machine
 precondition an absolute needs, and nothing that read the block needed one. HEADROOM is
 enforced by a test that derives its floor from the collected count, not by a reading. An
 overrun does not fail the hook; it CANCELS it, silently, which is indistinguishable from a

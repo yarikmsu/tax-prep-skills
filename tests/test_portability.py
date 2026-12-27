@@ -2324,7 +2324,7 @@ class TestInstructionFiles:
         # makes the cap safe, and deleting it used to leave every test green.
         ("AGENTS.md", "This file carries the ALARMS; these carry the ANSWERS"),
         # Was "Never run `git push` yourself" until the owner let agents push and
-        # merge their own branches (BACKLOG Q26, 2026-12-20). What must still never
+        # merge their own branches (Q26, 2026-12-20). What must still never
         # move is the line that keeps them off `main`.
         ("CLAUDE.md", "Never push or commit to `main`"),
         ("CLAUDE.md", "**or `Bash`**"),
@@ -5081,14 +5081,12 @@ class TestTheTwoSkillsTheFigureRegistryDoesNotCover:
         """OBBBA put the cap in §164(b)(7). (b)(6) is the superseded 2018-2025
         limitation, and a reader who follows it finds the OLD $10,000 rule and
         no step-up at all."""
-        # The three doc trees that INSTRUCT — contributing, ops and roadmap —
-        # and not `docs/changelog`, which is the record of what was done and
+        # The two doc trees that INSTRUCT — contributing and ops — and not `docs/changelog`, which is the record of what was done and
         # whose entries are dated statements rather than guidance. That
         # boundary is the hook's too: watching all of `docs` would put a
         # portability run behind every changelog entry, which
         # `test_an_unwatched_source_edit_stays_silent` exists to prevent.
-        trees = (REPO / "docs" / "contributing", REPO / "docs" / "ops",
-                 REPO / "docs" / "roadmap")
+        trees = (REPO / "docs" / "contributing", REPO / "docs" / "ops")
         for tree in trees:
             for path in sorted(tree.rglob("*.md")):
                 text = path.read_text(encoding="utf-8")
@@ -6179,53 +6177,24 @@ class TestACaveatMatchesTheSchemaItDescribes:
             assert "separate-return table" in texts[name]
 
 
-class TestTheBacklogSaysWhatIsOpen:
-    """`docs/roadmap/BACKLOG.md` is the artifact every PR is cut from.
+class TestTheDecisionsRecord:
+    """`docs/contributing/decisions.md`: rulings, declined ideas, shipped index.
 
-    This class used to be 396 lines and nine tests over
-    `2026-09-05-staff-agent-review.md`, and every one of them held two hand-kept
-    copies of a STATUS against each other: a shipped table against a `— DONE`
-    marker on the item entry, against a sequencing step's marker, against a
-    not-started list, against a ruling annotation. Five statements of one fact,
-    and the tests were the mirror's maintenance cost. They were earned — V11 was
-    recorded as shipped in a paragraph, never marked DONE in the list, and was
-    very nearly re-implemented four days later — but the answer to a mirror in
-    this repository is to have ONE copy (AGENTS.md §1 on the PII gate rules,
-    CLAUDE.md on the `.claude/` three-way mirror), not to test the copies against
-    each other.
-
-    So the file states status once: an id is in the Open section or in the
-    shipped index, never both. Two things are still worth asserting, and the
-    later ones are STRONGER than anything the nine did — nothing previously
-    checked that a PR a row claims credit for was ever merged, and nothing
-    related the Open list to the plan or to the declined items.
-
-    Not every one of the nine was a mirror check: three read a single table
-    (non-vacuity, epic ordering, and whether a row named any PR at all). Those
-    are kept below rather than dropped, because a single-source file makes a
-    STATUS unambiguous and says nothing about a table's contents.
+    It took over what was not open work when the backlog left the repository
+    (2026-12-26). The owner keeps the one list of open work, untracked, so a
+    tracked list would be a second place for an item's status: the mirror that
+    five hand-kept status copies once cost this repository 396 lines of tests.
     """
 
-    BACKLOG = REPO / "docs" / "roadmap" / "BACKLOG.md"
-    # An open item's entry, and a shipped row. Ids are `V1`-style, plus the
-    # `AA1` series the 2026-09-20 review added.
-    #
-    # THE TRAILING LETTER IS PART OF THE ID, and leaving it off was a real hole
-    # in the first draft: `W5a` is an open item, `W5` is a shipped row, and
-    # `\d+\b` matched NEITHER on the entry — the boundary fails between `5` and
-    # `a`, so the whole open item was invisible here and to both set operations
-    # below. Written `[a-z]?` it is matched, and matched as `W5a`, which is a
-    # different id from `W5` and so does not collide with the shipped row.
+    RECORD = REPO / "docs" / "contributing" / "decisions.md"
+    # Ids are `V1`-style, plus the `AA1` series. THE TRAILING LETTER IS PART OF
+    # THE ID: `W5a` and `W5` are different rows.
     _ID = r"(?:[VWXYZ]|AA|Q)\d+[a-z]?"
-    ENTRY = re.compile(rf"^- \*\*({_ID})\b", re.M)
     ROW = re.compile(
         rf"^\| ({_ID})(?: \([^)]*\))? \| ([^|]*) \| ([^|]*) \|", re.M)
-    # EVERY row of the shipped table, whatever its first cell says, because the
-    # PR claims are what this file is believed on and not every row is an item:
-    # the rulings ship as `Q7`/`Q10`, and four hygiene PRs belong to no backlog
-    # id at all. Keyed on `#` in the middle cell rather than on the left one, an
-    # id-matched sweep silently skipped six PR numbers, four of them changes
-    # to the engine.
+    # EVERY row of the shipped table, whatever its first cell says: four
+    # hygiene PRs belong to no id at all, and an id-matched sweep once skipped
+    # six PR numbers, four of them changes to the engine.
     ANY_ROW = re.compile(r"^\| ([^|]+?) \| ([^|]*) \| ([^|]*) \|$", re.M)
     PR = re.compile(r"#(\d+)")
     # A shipped row's pull request, in this repository's numbering or (with
@@ -6236,90 +6205,52 @@ class TestTheBacklogSaysWhatIsOpen:
     RECREATED_FROM = "0a05d0c4aaec308dd3b286b140594cd95f84585d"
 
     def _text(self):
-        return self.BACKLOG.read_text(encoding="utf-8")
-
-    def _open_section(self):
-        """The Open section, by its two boundary literals in ONE place.
-
-        Spelled twice, a reader repairing one after a reword can pick a
-        different terminator and leave the two halves disagreeing about what the
-        list contains, both green.
-        """
-        text = self._text()
-        return text[text.index("\n## Open\n"):
-                    text.index("\n## Blocked on an owner ACTION")]
+        return self.RECORD.read_text(encoding="utf-8")
 
     def _shipped_section(self):
         text = self._text()
         return text[text.index("\n## Shipped\n"):]
 
-    def test_there_is_exactly_one_roadmap_file(self):
-        """The whole point of the 2026-09-20 collapse. Eight files, four of them
-        stale reviews still asserting figures that had moved, is what made a
-        reader unable to say which was current."""
-        # rglob, not glob: `docs/roadmap/archive/2026-09-05-staff-agent-review.md`
-        # is the likeliest way a second roadmap file comes back, and one level
-        # of globbing cannot see it.
-        found = sorted(p.name for p in (REPO / "docs" / "roadmap").rglob("*.md"))
-        assert found == ["BACKLOG.md"], (
-            f"docs/roadmap/ holds {found} — a second file there is a second "
-            "place for an item's status to be stated, which is the mirror this "
-            "file was collapsed to remove")
+    def _rulings(self):
+        text = self._text()
+        section = text[text.index("\n## Rulings\n"):text.index("\n## Declined,")]
+        return re.findall(r"^\| Q(\d+) \|", section, re.M)
 
-    def test_the_two_sections_parse(self):
-        """Non-vacuity. Every test below is a set operation, and an empty set
-        agrees with everything — a reword that stops matching would otherwise
-        report a clean pass over nothing. The later tests carry their own
-        guards too; this one covers the two slices they share."""
-        opened = set(self.ENTRY.findall(self._open_section()))
-        shipped = set(self.ROW.findall(self._shipped_section()))
-        # Completing work shrinks this set. Its size is not evidence that the
-        # parser still works; every bold bullet entry must be recognized.
-        headings = re.findall(r"^- \*\*[^*]+\*\*", self._open_section(), re.M)
-        assert headings and len(opened) == len(headings), (
-            f"the Open section parses {len(opened)} ids from {len(headings)} "
-            f"headings: {sorted(opened)}")
-        assert len(shipped) >= 20, (
-            f"the shipped index parses as {sorted(i for i, _, _ in shipped)}")
+    def test_no_tracked_file_is_a_second_list_of_open_work(self):
+        """Two lists had grown side by side, neither naming the other, and
+        items stayed open in one after they shipped in the other."""
+        tracked = subprocess.run(["git", "ls-files"], cwd=REPO, capture_output=True,
+                                 text=True, check=True).stdout.splitlines()
+        assert len(tracked) >= 100, "the file list parses as empty"
+        lists = [name for name in tracked if name.startswith("docs/roadmap/")
+                 or re.fullmatch(r"(backlog|follow-ups|roadmap|todo)\.md",
+                                 name.rsplit("/", 1)[-1], re.I)]
+        assert not lists, (
+            f"{lists}: open work belongs in the owner's one untracked list, and "
+            "what was decided or shipped in docs/contributing/decisions.md")
 
-    def test_an_item_in_both_places_says_which_half_is_open(self):
-        """The V11 defect, stated as the property that replaces five markers.
+    def test_each_ruling_is_stated_once(self):
+        """And none is missing: a gap in the numbers is a ruling that was lost
+        in a move, which is how this file came to be."""
+        numbers = [int(n) for n in self._rulings()]
+        assert len(numbers) >= 32
+        assert sorted(numbers) == list(range(1, len(numbers) + 1))
 
-        V11 shipped in #95, was recorded in a status paragraph, was never marked
-        done in the item list, and the whole of `parse_utils`'s budget machinery
-        was nearly written a second time from that list. The rule is that an id
-        lives in the Open section or in the shipped index — with ONE exception,
-        because a real item can genuinely be half shipped: W3's selection landed
-        in #163-#165 and its stamp state machine has not.
-
-        A blanket exemption for that case re-opens the V11 hole, so the
-        exception is not "an id may appear twice" but "an id that appears twice
-        must SAY so in the shipped row's third column". A reader scanning the
-        index for W3 is told there that the row is not the whole story; the
-        first draft of this file had the row and the entry agreeing about
-        nothing, which is how the same id reads as two separate pieces of work.
-        """
-        opened = set(self.ENTRY.findall(self._open_section()))
-        rows = {i: done for i, _, done in self.ROW.findall(self._shipped_section())}
-        # `OPEN:` with the colon, anchored at the start of the cell. A bare
-        # substring test let the word through in any sense: with `"OPEN" not
-        # in`, a row reading "the OPEN question of where budgets belong"
-        # exempted itself, which is the V11 defect waved through by prose — the
-        # repo's own "a gate that reads its own comments" shape, in a gate
-        # written to replace five markers.
-        silent = sorted(i for i in opened & set(rows)
-                        if not rows[i].strip().startswith("OPEN:"))
-        assert not silent, (
-            f"{silent} are in BOTH the Open section and the shipped index, and "
-            "the shipped row does not say which half is still open — a reader "
-            "cannot tell which is true, and the one who works down the open "
-            "list re-implements what already shipped")
+    def test_every_ruling_cited_in_the_repository_exists(self):
+        """Code and documents cite a ruling by its number alone, so a reader
+        with a wrong number finds nothing and cannot tell why."""
+        found = subprocess.run(
+            ["git", "grep", "-hoE", r"([Rr]uling |\()Q[0-9]+", "--",
+             "AGENTS.md", "CLAUDE.md", "agents", "scripts", "docs/contributing",
+             "docs/ops", "tests"],
+            cwd=REPO, capture_output=True, text=True, check=True).stdout
+        cited = set(re.findall(r"Q(\d+)", found))
+        assert len(cited) >= 8, f"the citations parse as {sorted(cited)}"
+        missing = sorted(cited - set(self._rulings()), key=int)
+        assert not missing, f"cited and not recorded: {['Q' + n for n in missing]}"
 
     def test_every_shipped_row_names_a_pull_request_that_really_merged(self):
-        """The check the nine it replaces never made.
-
-        A row's PR numbers were previously asserted to EXIST as text. Whether
-        any of them named a commit was nobody's question, so a typo, an id from
+        """A typo, an id from
         another repository, or a PR that was closed rather than merged all read
         as a shipped item. The squash-merge convention puts `(#N)` at the end of
         the subject, which is what makes this answerable from the clone.
@@ -6351,8 +6282,7 @@ class TestTheBacklogSaysWhatIsOpen:
         assert len(rows) >= 20, f"the shipped table parses as {rows}"
 
         # A row that names NOTHING passes the set difference below — the empty
-        # set has no unmerged member. That half was a separate assertion among
-        # the nine and is not subsumed by the stronger check, so it is kept.
+        # set has no unmerged member.
         silent = sorted(i for i, prs in rows if not self.PR.search(prs))
         assert not silent, (
             f"{silent} are in the shipped index and name no pull request at "
@@ -6369,47 +6299,21 @@ class TestTheBacklogSaysWhatIsOpen:
             "numbering — a shipped row is a claim that something landed, and "
             "`old #N` is the private repository's, `#N` this one's")
 
-    def test_the_open_list_agrees_with_the_plan_and_the_declined_list(self):
-        """Rule 2 says an id is in Open or in the shipped index. The file has
-        TWO more places that state a status, and the single-source design does
-        not make either impossible — it only removes the DONE marker.
-
-        Both were reproduced as holes before this test existed: a shipped item
-        could be re-added to the plan table as work to do (which is what the
-        old `test_a_finished_sequencing_step_says_so` covered, the V11 shape
-        spread across a table instead of an item), and a DECLINED item could
-        sit in Open at the same time (which is what the old
-        `test_a_ruled_question_leaves_nothing_reading_as_open` covered — Y3 was
-        declined at Q11 and re-adding it to Open stayed green).
-        """
+    def test_nothing_is_both_declined_and_shipped(self):
+        """A declined idea keeps its reasons so that nobody proposes it again;
+        beside a shipped row it would read as either."""
         text = self._text()
-        opened = set(self.ENTRY.findall(self._open_section()))
-        plan = text[text.index("\n## The plan, in order\n"):text.index("\n## Open\n")]
-        declined = text[text.index("\n## Declined,"):text.index("\n## Rulings\n")]
-
-        scheduled = set(re.findall(rf"\*\*({self._ID})\*\*", plan))
-        assert scheduled and len(scheduled) == len(re.findall(r"\*\*[A-Z]+\d+\*\*", plan)), (
-            f"the plan table names {sorted(scheduled)} — it is read by id and "
-            "a reword that stops matching checks nothing")
-        stale = sorted(scheduled - opened)
-        assert not stale, (
-            f"{stale} are scheduled in the plan and are not open items — the "
-            "plan is what a reader works down, so an id there that has already "
-            "shipped is work someone does twice")
-
+        declined = text[text.index("\n## Declined,"):text.index("\n## Distribution\n")]
         refused = set(re.findall(rf"^- \*\*({self._ID})\b", declined, re.M))
-        assert refused, "the declined list parses as empty"
-        both = sorted(refused & opened)
-        assert not both, (
-            f"{both} are DECLINED and OPEN at once — a ruling that leaves its "
-            "item reading as available work is the defect the rulings section "
-            "exists to prevent")
+        assert len(refused) >= 4, f"the declined list parses as {sorted(refused)}"
+        shipped = {i for i, _, _ in self.ROW.findall(self._shipped_section())}
+        assert not refused & shipped, sorted(refused & shipped)
 
     def test_the_shipped_index_reads_in_epic_order(self):
-        """Kept from the nine. A W2 row was once appended to the bottom of the
+        """A W2 row was once appended to the bottom of the
         table within a minute of being written, and ordering is not status, so
-        nothing about a single-source file makes that impossible. Rulings and
-        the hygiene row sit after the items on purpose and are not ordered."""
+        nothing about a single-source file makes that impossible. The hygiene
+        row sits after the items on purpose and is not ordered."""
         letters = [i[0] for i, _, _ in self.ROW.findall(self._shipped_section())
                    if i[0] in "VWXYZ"]
         assert len(letters) >= 20, f"parsed {letters}"
@@ -6418,25 +6322,12 @@ class TestTheBacklogSaysWhatIsOpen:
             f"{''.join(letters)} — a row appended to the bottom reads as the "
             "newest work when it is the oldest")
 
-    def test_every_blocked_item_has_an_open_entry(self):
-        """The blocked table is written as a TABLE deliberately: an
-        `- **ID — text**` bullet is the shape an entry uses, and repeating an id
-        in that shape makes one item read as two pieces of work. The table still
-        has to name something real."""
-        text = self._text()
-        blocked = text[text.index("\n## Blocked on an owner ACTION"):
-                       text.index("\n## Declined,")]
-        listed = re.findall(rf"^\| \*\*({self._ID})\*\* \|", blocked, re.M)
-        named = set(listed)
-        assert named, "the blocked table parses as empty"
-        # One row per item: a second row is a second, possibly stale, account
-        # of what the item waits on (AA79's first draft left one behind).
-        assert len(listed) == len(named), sorted(i for i in named if listed.count(i) > 1)
-        opened = set(self.ENTRY.findall(self._open_section()))
-        orphans = sorted(named - opened)
-        assert not orphans, (
-            f"{orphans} are in the blocked table but have no entry in Open — "
-            "the table says an item is waiting and nothing says what it is")
+    def test_an_assistant_is_told_where_the_open_work_is(self):
+        """The list is untracked, so a clone shows no trace of it. Without this
+        line a session looks for a backlog, finds none, and starts its own."""
+        flat = " ".join((REPO / "CLAUDE.md").read_text(encoding="utf-8").split())
+        assert "Open work is in ONE list, the owner's `FOLLOW-UPS.md`" in flat
+        assert "docs/contributing/decisions.md" in flat
 
 
 # The shared enumerator's entry points. A function that calls one of these has

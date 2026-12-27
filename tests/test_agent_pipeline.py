@@ -2,7 +2,7 @@
 
 `scripts/agent_pipeline.py` decides who reviews, when to wait, and how much review a
 pull request needs before the agent merges it. Each rule here came from the owner on
-2026-12-20 (BACKLOG Q26-Q29); docs/contributing/autonomous-pipeline.md says why.
+2026-12-20 (Q26-Q29, docs/contributing/decisions.md); docs/contributing/autonomous-pipeline.md says why.
 """
 
 import importlib.util
@@ -217,14 +217,13 @@ class TestMeasuredCosts:
 
 class TestMergeTier:
     @pytest.mark.parametrize("entries", [
-        [("M", "docs/roadmap/BACKLOG.md")],
         [("A", "docs/changelog/epic-AA.md"), ("M", "docs/changelog/README.md")],
         [("M", "docs/changelog/epic-R-U.md"), ("M", "docs/changelog/pre-epic.md")],
         [("A", "tests/test_new_thing.py")],
         [("A", "tests/sub/test_deeper.py")],
         [("A", "tests/fixtures/new/case.json")],
     ])
-    def test_history_backlog_and_new_tests_are_tier_one(self, entries):
+    def test_history_and_new_tests_are_tier_one(self, entries):
         assert ap.classify(entries)[0] == 1
 
     @pytest.mark.parametrize("entry", [
@@ -255,6 +254,7 @@ class TestMergeTier:
         ("A", "docs/changelog/AGENTS.override.md"),
         ("A", "docs/changelog/.codex/notes.md"),
         ("A", "docs/roadmap/PLAN.md"),
+        ("A", "docs/roadmap/BACKLOG.md"),
         ("A", "docs/changelog/sub/epic-AB.md"),
         # Changing what an existing test expects can certify a bug.
         ("M", "tests/test_tie_out.py"),
@@ -264,7 +264,7 @@ class TestMergeTier:
         ("A", "some/new/place.py"),
     ])
     def test_everything_else_is_tier_two(self, entry):
-        tier, reasons = ap.classify([("M", "docs/roadmap/BACKLOG.md"), entry])
+        tier, reasons = ap.classify([("M", "docs/changelog/epic-AA.md"), entry])
         assert tier == 2
         assert entry[1] in reasons
 
@@ -400,7 +400,7 @@ class TestReviewRoundThreeFindings:
 
     @pytest.mark.parametrize("line", [
         raw("D", "docs/changelog/epic-AB.md", old_mode="120000", mode="000000"),
-        raw("M", "docs/roadmap/BACKLOG.md", old_mode="100755", mode="100644"),
+        raw("M", "docs/changelog/epic-AA.md", old_mode="100755", mode="100644"),
         raw("R100", "docs/changelog/epic-AB.md", "docs/changelog/epic-AC.md",
             old_mode="120000", mode="100644"),
     ])
@@ -611,7 +611,7 @@ class TestReviewRoundFiveFindings:
 
     def test_the_diff_is_classified_from_the_repository_root(self, monkeypatch):
         calls = []
-        monkeypatch.setattr(ap, "_git", lambda *a: calls.append(a) or raw("M", "docs/roadmap/BACKLOG.md"))
+        monkeypatch.setattr(ap, "_git", lambda *a: calls.append(a) or raw("M", "docs/changelog/epic-AA.md"))
         monkeypatch.setattr(ap, "_refuse_rewritten_history", lambda: None)
         ap._tier("base", "head")
         assert "--no-relative" in calls[0]
@@ -747,7 +747,7 @@ class TestReviewRoundEightFindings:
 
     def test_submodule_changes_are_never_hidden_from_the_tier(self, monkeypatch):
         calls = []
-        monkeypatch.setattr(ap, "_git", lambda *a: calls.append(a) or raw("M", "docs/roadmap/BACKLOG.md"))
+        monkeypatch.setattr(ap, "_git", lambda *a: calls.append(a) or raw("M", "docs/changelog/epic-AA.md"))
         monkeypatch.setattr(ap, "_refuse_rewritten_history", lambda: None)
         ap._tier("base", "head")
         assert "--ignore-submodules=none" in calls[0]
@@ -1297,9 +1297,9 @@ class TestStep2aRoundFiveFindings:
         """The clone fetches the real commits; a replace ref in the source would give
         the tier another diff, and a tier-2 change could pass as tier 1."""
         git, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
-        base = commit("base", **{"docs__roadmap__BACKLOG.md": "1\n"})
+        base = commit("base", **{"docs__changelog__epic-AA.md": "1\n"})
         ap.subprocess.run([*git, "checkout", "-qb", "decoy"], check=True)
-        decoy = commit("decoy", **{"docs__roadmap__BACKLOG.md": "2\n"})
+        decoy = commit("decoy", **{"docs__changelog__epic-AA.md": "2\n"})
         ap.subprocess.run([*git, "checkout", "-q", "main"], check=True)
         head = commit("head", **{"agents__lib__engine.py": "x = 1\n"})
         ap.subprocess.run([*git, "replace", head, decoy], check=True)
@@ -1308,8 +1308,8 @@ class TestStep2aRoundFiveFindings:
     def test_a_repository_with_grafts_is_not_classified(self, tmp_path, monkeypatch):
         """Grafts rewrite history too, and --no-replace-objects leaves them on."""
         _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
-        base = commit("base", **{"docs__roadmap__BACKLOG.md": "1\n"})
-        head = commit("head", **{"docs__roadmap__BACKLOG.md": "2\n"})
+        base = commit("base", **{"docs__changelog__epic-AA.md": "1\n"})
+        head = commit("head", **{"docs__changelog__epic-AA.md": "2\n"})
         (Path.cwd() / ".git" / "info").mkdir(exist_ok=True)
         (Path.cwd() / ".git" / "info" / "grafts").write_text(f"{base}\n")
         with pytest.raises(ValueError, match="grafts"):
@@ -1318,8 +1318,8 @@ class TestStep2aRoundFiveFindings:
     def test_a_shallow_repository_is_not_classified(self, tmp_path, monkeypatch):
         """A shallow boundary cuts history as a graft does (security review)."""
         _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
-        base = commit("base", **{"docs__roadmap__BACKLOG.md": "1\n"})
-        head = commit("head", **{"docs__roadmap__BACKLOG.md": "2\n"})
+        base = commit("base", **{"docs__changelog__epic-AA.md": "1\n"})
+        head = commit("head", **{"docs__changelog__epic-AA.md": "2\n"})
         (Path.cwd() / ".git" / "shallow").write_text(f"{base}\n")
         with pytest.raises(ValueError, match="shallow"):
             ap._tier(base, head)
@@ -1345,8 +1345,8 @@ class TestStep2aRoundSixFindings:
 
     def test_grafts_turned_off_are_no_grafts(self, tmp_path, monkeypatch):
         _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
-        base = commit("base", **{"docs__roadmap__BACKLOG.md": "1\n"})
-        head = commit("head", **{"docs__roadmap__BACKLOG.md": "2\n"})
+        base = commit("base", **{"docs__changelog__epic-AA.md": "1\n"})
+        head = commit("head", **{"docs__changelog__epic-AA.md": "2\n"})
         monkeypatch.setenv("GIT_GRAFT_FILE", "/dev/null")
         assert ap._tier(base, head)[0] == 1
 
@@ -1364,8 +1364,8 @@ class TestStep2aRoundSevenFindings:
 
     def test_a_shallow_file_named_in_the_environment_is_seen(self, tmp_path, monkeypatch):
         _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
-        base = commit("base", **{"docs__roadmap__BACKLOG.md": "1\n"})
-        head = commit("head", **{"docs__roadmap__BACKLOG.md": "2\n"})
+        base = commit("base", **{"docs__changelog__epic-AA.md": "1\n"})
+        head = commit("head", **{"docs__changelog__epic-AA.md": "2\n"})
         boundary = tmp_path / "boundary"
         boundary.write_text(f"{base}\n")
         monkeypatch.setenv("GIT_SHALLOW_FILE", str(boundary))
@@ -1471,8 +1471,8 @@ class TestStep2aRoundElevenFindings:
         """The fetch strips these variables, so it meets the file on disk that they
         hid from the caller's git."""
         _, commit = TestTheReviewClone._repo(tmp_path, monkeypatch)
-        base = commit("base", **{"docs__roadmap__BACKLOG.md": "1\n"})
-        head = commit("head", **{"docs__roadmap__BACKLOG.md": "2\n"})
+        base = commit("base", **{"docs__changelog__epic-AA.md": "1\n"})
+        head = commit("head", **{"docs__changelog__epic-AA.md": "2\n"})
         (Path.cwd() / ".git" / on_disk).write_text(f"{base}\n")
         monkeypatch.setenv(var, str(tmp_path / "elsewhere"))
         with pytest.raises(ValueError, match=what):
@@ -2164,7 +2164,7 @@ class TestTheMergeGateFinalRound:
 
     def test_a_later_tier_one_change_keeps_the_round(self, pr, monkeypatch, capsys):
         repo, base, reviewed = pr
-        head = repo.commit("record", **{"docs__roadmap__BACKLOG.md": "done\n"})
+        head = repo.commit("record", **{"docs__changelog__epic-AA.md": "done\n"})
         code, verdict = self._merge(monkeypatch, capsys, base, head, reviewed)
         assert code == 0 and verdict["final"] == reviewed
 
@@ -2292,6 +2292,6 @@ class TestTheMergeGateFinalRound:
         repo = MergeRepo(tmp_path, monkeypatch)
         base = repo.commit("base", **{"code.py": "1\n"})
         repo.switch("pr", new=True)
-        head = repo.commit("record", **{"docs__roadmap__BACKLOG.md": "done\n"})
+        head = repo.commit("record", **{"docs__changelog__epic-AA.md": "done\n"})
         code, verdict = self._merge(monkeypatch, capsys, base, head, "")
         assert code == 0 and verdict["tier"] == 1 and verdict["final"] is None

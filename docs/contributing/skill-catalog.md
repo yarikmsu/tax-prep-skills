@@ -699,7 +699,7 @@ works out line 16, the child credit or the 3.8% tax.
   gate to the table the note had told them to distrust. A reader arriving FOR step 4 (step
   5 in California) now gets it and is handed back, which is the only thing the other tools
   cannot give them. The §6654(e)(1) $1,000 floor also stopped being a second copy:
-  `_F2210_DE_MINIMIS` was left private and form-named by the revision that made its
+  the constant was left private and form-named by the revision that made its
   neighbours public — inside the comment block explaining why neither is right — while the
   engine's own no-penalty message retyped "$1,000" two lines below it. It is now
   `DE_MINIMIS_BALANCE`, interpolated into that message, and the skill's step 6 figure is

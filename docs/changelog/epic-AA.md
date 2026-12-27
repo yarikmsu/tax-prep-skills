@@ -1,6 +1,6 @@
 # Epic AA — the 2026-09-20 product-owner review
 
-Backlog: `docs/roadmap/BACKLOG.md`. Epic AA began as the seven items a
+Epic AA began as the seven items a
 product-owner review raised on 2026-09-20, the day the roadmap was collapsed to
 one file. They are not a feature theme: AA2 and AA3 are process, AA4 and AA5 are
 test hygiene, AA6 and AA7 are copy a first public user would hit, and AA1 is the

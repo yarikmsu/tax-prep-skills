@@ -28,7 +28,9 @@ One file per epic, newest first, plus the pre-epic base engine:
 | [`epic-I.md`](epic-I.md) | OBBBA TY2026 readiness (Schedule 1-A, §170(p), §70105 QBI minimum, AMT rate) |
 | [`pre-epic.md`](pre-epic.md) | Base computation engine + all planning skills (scenario/roth/harvest/ptet/retirement) |
 
-This rule stopped being applied around PR #120 and the backlog absorbed the job: Epic Z's sixteen PRs, W2's package split, Y7 and Z7 all landed their narrative in `docs/roadmap/` instead. It was moved back on 2026-09-20, and `docs/roadmap/BACKLOG.md` now carries the standing rule that a shipped item leaves it for this directory.
+This rule stopped being applied around PR #120 and the backlog absorbed the job: Epic Z's sixteen PRs, W2's package split, Y7 and Z7 all landed their narrative in `docs/roadmap/` instead. It was moved back on 2026-09-20.
+
+**The backlog is gone (2026-12-26).** Entries that name `docs/roadmap/BACKLOG.md` mean its [last version](https://github.com/yarikmsu/tax-prep-skills/blob/02a5133d/docs/roadmap/BACKLOG.md). Its rulings, declined ideas and shipped index are in `docs/contributing/decisions.md`; open work is in the owner's own list.
 
 **When resolving where a fact belongs:** a durable rule that governs a
 computation (a bias direction, a fetched-vs-fallback behavior, a statutory

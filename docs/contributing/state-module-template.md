@@ -4,7 +4,7 @@ Copy this file to `docs/contributing/state-module-{xx}.md`, fill every section,
 and index it in AGENTS.md §9. Blank answers mean “not researched”, never
 “does not apply”. Use `docs/contributing/state-module-playbook.md` for the
 implementation gates. Keep the contract current as code changes; the PR holds
-the implementation plan and review evidence, and the backlog holds status.
+the implementation plan and review evidence, and the owner's list holds status.
 
 ## 1. Scope
 
