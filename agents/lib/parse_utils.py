@@ -2629,7 +2629,7 @@ class SourceText:
         import pdfplumber
         try:
             with pdfplumber.open(_validate_file_path(str(self.workspace / name), {".pdf"}, str(self.workspace))) as pdf:
-                words = [word for word in pdf.pages[page].extract_words() if re.search(r"\w", word["text"])]
+                words = [word for word in pdf.pages[page].extract_words() if re.search(r"[\w(-]", word["text"])]
         except Exception:
             return []
         found = []
@@ -2641,8 +2641,8 @@ class SourceText:
             before = max((word for word in near if word["x1"] <= label["x0"]), key=lambda word: word["x1"], default=None)
             if before and re.fullmatch("lines?|and|through", before["text"], re.IGNORECASE):
                 continue  # "Subtract line 64 from line 78" names another line
-            row = [word for word in near if word["x0"] >= label["x1"]]
-            first = min(row, key=lambda word: word["x0"])["text"] if row else ""
+            row = [word["text"] for word in sorted(near, key=lambda word: word["x0"]) if word["x0"] >= label["x1"]]
+            first = "".join(row[:2 if row and row[0] in "(-" else 1])  # the sign can stand apart
             if re.fullmatch(_FIELD_AMOUNT, first) and first != "00":  # the form itself prints the cents of an empty line
                 found.append(first)
         return found

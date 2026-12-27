@@ -7,7 +7,7 @@ import openpyxl
 import pytest
 from reportlab.pdfgen import canvas
 
-from agents.lib import capabilities, review_findings
+from agents.lib import capabilities, parse_utils, review_findings
 from evals import ca_filing_2025 as filing
 from evals import software_returns
 from evals.fixture import _document
@@ -193,8 +193,14 @@ ACCOUNT = "5642" + "8173" + "2056"  # an invented number, in parts so that no sc
 @pytest.mark.parametrize("given, left", [
     ("Account number {}\nInterest 123.45", "Account number X\nInterest 123.45"),
     ("Statement of account 5642 8173 20 for 2025", "Statement of account X for 2025"),
+    ("Account number 56428173 85000", "Account number X 85000"), ("Account number\n5642 8173 2056\n1200", "Account number\nX\n1200"),
+    ("Account number (see instructions) 56428-17 is open", "Account number (see instructions) X is open"),
+    ("Account No. Z12-345678 Phone", "Account No. X Phone"), ("Account: 56a-78901, wages 85000", "Account: X, wages 85000"),
+    ("Account number 1 2 3 4 b5 6 7", "Account number X"),
+    ("56428173 is your account number", "X is your account number"),
     ("Kontonummer 56428173 Zinsen 1200", "Kontonummer X Zinsen 1200"),
     ("Paid from {} on March 3", "Paid from X on March 3"),
+    ("2025-03-01,{0},2025-03-02,-{0}-01,{0}.00", "2025-03-01,X,2025-03-02,-X-01,X.00"),
     ("IBAN DE89 3704 0044 0532 0130 00, interest 85000", "IBAN X, interest 85000"),
     ("Account number Payer Interest\n56428173 First Bank 1,200.00\n56428174 Bay Bank 300.00\n2025 total 1500000",
      "Account number Payer Interest\nX First Bank 1,200.00\nX Bay Bank 300.00\n2025 total X")])
@@ -203,9 +209,11 @@ def test_an_account_number_of_a_paper_is_hidden(given, left):
 
 
 @pytest.mark.parametrize("kept", [
-    "Traditional IRA account: 52000 on December 31", "Account number ending in 4521 wages 85000", "Account number: XXXX-4521 proceeds 85000",
+    "Traditional IRA account: 52000 on December 31", "Account number 4521 interest 85000", "Account no. on file, mortgage interest 12500",
+    "Account number (see instructions)\n1200 340 5600", "Account number ending in 4521 wages 85000", "Account number: XXXX-4521 proceeds 85000",
     "Account number\nsold 2025-03-01 or 03-01-2025 for 85000", "Account number\nPayer 94-1234567", "Account number: $85000",
-    "Second account? no, 52000 of interest", "Interest 1234567890.12", "DE89 3704 0044 0532 0130 01 is no account"])
+    "Second account? no, 52000 of interest", "Interest 1234567890.12", "DE89 3704 0044 0532 0130 01 is no account",
+    "Account number " + "x" * 5000 + " 85000."])  # a hostile line must not keep the check busy
 def test_what_a_check_needs_stays_beside_the_word_account(kept):
     assert review_findings._without_account_numbers(kept) == kept
 
@@ -216,7 +224,11 @@ def test_what_a_check_needs_stays_beside_the_word_account(kept):
     ([["Date", "Account #", "Proceeds"], ["2025-03-01", "56428", "85000"], ["2025-03-02", 56429, 85001]],
      "Date,Account #,Proceeds\n2025-03-01,X,85000\n2025-03-02,X,85001\n"),
     ([["Account", "Balance"], ["56428173", "85000"], [None, None], ["85000", "1"]], "Account,Balance\nX,85000\n,\n85000,1\n"),
-    ([["Account", 52000]], "Account,52000\n"), ([["Paid from", ACCOUNT]], "Paid from,X\n"), ([["Account value", "Cost"], ["8500000", "7"]], "Account value,Cost\n8500000,7\n")])
+    ([["Account", 52000]], "Account,52000\n"), ([["Paid from", ACCOUNT, "500.00"]], "Paid from,X,500.00\n"),
+    ([["Transfer to account 56428173", 500.0]], "Transfer to account X,500.0\n"),
+    ([["Account number", "XXXX-4521"], ["Proceeds", "Cost"], ["85000", "60000"]], "Account number,XXXX-4521\nProceeds,Cost\n85000,60000\n"),
+    ([["Account number", "Payer"], ["56428173", "Bay Bank"], ["Proceeds", "Cost"], ["85000", "60000"]],
+     "Account number,Payer\nX,Bay Bank\nProceeds,Cost\n85000,60000\n"), ([["Account value", "Cost"], ["8500000", "7"]], "Account value,Cost\n8500000,7\n")])
 def test_an_account_number_in_a_table_is_hidden(rows, left):
     assert review_findings._table(rows) == left
 
@@ -350,7 +362,8 @@ def test_a_total_is_read_as_the_forms_print_it(line):
 @pytest.mark.parametrize("key, line, amounts", [
     ("total_tax", "24 This is your total tax . . 24", []), ("total_tax", "24 This is your total tax . . 24 512.", [512]),
     ("state_tax", "64 Add line 48, line 61, line 62, and line 63. This is your total tax. ....... \u2022 64 . 00", []),
-    ("agi", "11a This is your adjusted gross income . . 11a (3,100.)", [-3100]), ("agi", "11a Adjusted gross income -3,100.", [-3100])])
+    ("agi", "11a This is your adjusted gross income . . 11a (3,100.)", [-3100]), ("agi", "11a Adjusted gross income -3,100.", [-3100]),
+    ("agi", "11a Adjusted gross income 11a ( 3,100.)", [-3100]), ("agi", "11a Adjusted gross income 11a - $3,100.", [-3100])])
 def test_the_number_of_a_line_is_no_amount(key, line, amounts):
     assert review_findings._line_amounts(key, line) == amounts
 
@@ -376,11 +389,26 @@ def test_an_amount_drawn_over_the_form_is_read_by_its_place(workspace, capsys, r
     assert ("5,949.00" in said) is (state_tax == "5949") and "prints 0.00" not in said
 
 
+@pytest.mark.parametrize("sign", ["(", "-", ""])
+def test_a_sign_drawn_apart_from_its_amount_is_read(workspace, sign):
+    page = canvas.Canvas(str(workspace / RETURN))
+    page.drawString(40, 700, "11a Adjusted gross income")
+    page.drawString(400, 700, "11a")
+    page.drawString(480, 700, sign)
+    page.drawString(500, 700, "3,100.")
+    page.save()
+    source = parse_utils.SourceText(workspace)
+    there = [amount for text in source.beside(RETURN, 0, "11a") for amount in review_findings._amounts_of(text)]
+    assert there == [-3100 if sign else 3100]
+
+
 def test_a_total_whose_line_the_text_does_not_show_must_be_looked_at(workspace, capsys):
     _document(workspace / RETURN, "Form 1040", [("11a Adjusted gross income", "142,500."), ("24 Total tax", ""), ("Amounts of page 2", "13,933."),
                                                 ("33 Total payments", "16,000."), ("64 Total tax", "4,949."), ("78 Total payments", "5,800.")])
     said = _check(workspace, capsys)[1]
     assert "13,933.00" in said and "Look at that line" in said and CLEAN not in said
+    said = _check(workspace, capsys, totals=_total("total_tax", 13933, 12000))[1]
+    assert "13,933.00 on the software return, 12,000.00 from the check" in said and "Look at that line" not in said
 
 
 @pytest.mark.parametrize("right, agrees", [(13938, True), (13939, False)])
@@ -471,6 +499,8 @@ def test_a_scan_is_not_checked_until_a_person_has_read_it(workspace, capsys):
     for line, read in (("spouse_late.pdf, box 1: 900.00", False), ("late.pdf is a scan, still to be read in 2026", False),
                        ("late.pdf.old: 900.00", False), ("late.pdf, 1099-INT still unread", False),
                        ("late.pdf, Form 1040 of 2025, still unread", False), ("late.pdf, W-2 1099 5498", False), ("late.pdf, 1099-INT: box 1 85", True),
+                       ("late.pdf, box 1 and 2 cannot be read", False), ("late.pdf, box 1 and 2", False), ("late.pdf, box 1: 1,200.00 or 1,700.00, cannot read it", False), ("late.pdf, box 1: 1098.50", True),
+                       ("late.pdf, box 1: 1099", True), ("late.pdf, box 12 DD 85", True),
                        ("late.pdf, box 1a: 0", True), ("late.pdf, Form 1099-INT, box 1: 900.00", True)):
         (workspace / "answers.md").write_text(f"{before}\n- {line}\n")
         assert (CLEAN in _check(workspace, capsys)[1]) is read, line
@@ -493,6 +523,27 @@ def test_one_answer_does_not_cover_two_scans_with_the_same_name(workspace, capsy
     _run(workspace, capsys, "papers")
     text = (workspace / "reviews/2025-software-check-papers.md").read_text(encoding="utf-8")
     assert "File: first/tax.pdf" in text and "File: second/tax.pdf" in text
+    # One of them can stand in documents/ itself, and the answer about the other must not count for it.
+    (workspace / "documents/first/tax.pdf").rename(workspace / "documents/tax.pdf")
+    answers.write_text(f"{before}\n- second/tax.pdf, box 1: 80.00\n")
+    said = _check(workspace, capsys)[1]
+    assert "NOT CHECKED: tax.pdf" in said and "second/tax.pdf" not in said
+    answers.write_text(f"{before}\n- documents/tax.pdf, box 1: 900.00\n- second/tax.pdf, box 1: 80.00\n")
+    assert CLEAN in _check(workspace, capsys)[1]
+
+
+def test_an_account_number_in_a_name_is_hidden(workspace, capsys):
+    book = openpyxl.Workbook()
+    book.active.title = "Checking 56428173"
+    book.active.append(("Interest", 123.45))
+    book.save(workspace / "documents/20250301_56428173.xlsx")
+    _scan(workspace / "documents/56428174.pdf", heading="Scan")
+    answers = workspace / "answers.md"
+    answers.write_text(answers.read_text() + "\n- 56428174.pdf, box 1: 123.45\n")
+    _run(workspace, capsys, "papers")
+    text = (workspace / "reviews/2025-software-check-papers.md").read_text(encoding="utf-8")
+    assert "[sheet Checking X]" in text and "File: 20250301_X.xlsx" in text and "- X.pdf, box 1: 123.45" in text and "5642817" not in text
+    assert CLEAN in _check(workspace, capsys)[1]  # the person's answer still counts for the file
 
 
 @pytest.mark.parametrize("limit", ["_SOFTWARE_CHARACTERS", "_DOCUMENT_CHARACTERS"])
