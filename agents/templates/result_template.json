@@ -241,6 +241,7 @@
     "charitable_ledger": null,
     "phaseout_reduction": 0,
     "itemized_total": 0,
+    "other_by_hand": 0,
     "use_itemized": false,
     "election_margin": 0,
     "inputs": null,

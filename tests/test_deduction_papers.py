@@ -407,8 +407,40 @@ def test_a_california_standard_deduction_that_became_the_smaller_is_named():
     ("itemized", False, 12000, False), ("standard", False, 12000, True), ("standard", True, 2000, False), ("itemized", True, 2000, True)])
 def test_a_separate_california_return_follows_the_spouse(method, itemizes, home, right):
     """FTB: "either both itemize your deductions ... or both take the standard deduction"."""
-    stops, _ = _california(status="MFS", method=method, mortgage_interest=home, mfs_spouse_itemizes=itemizes, mfs_spouse_is_a_separate_filer=True)
+    stops, notes = _california(status="MFS", method=method, mortgage_interest=home, mfs_spouse_itemizes=itemizes, mfs_spouse_is_a_separate_filer=True)
     assert ["both itemize or both" in stop for stop in stops] == ([] if right else [True])
+    assert not notes  # a deduction that the law bars is no advice
+
+
+def test_a_spouse_who_files_as_head_of_household_binds_nobody():
+    """Such a person may take either deduction, so the better one is only named: 12,000 less 5,706."""
+    free = {"mfs_spouse_itemizes": False, "mfs_spouse_is_a_separate_filer": False}
+    stops, [note] = _california(status="MFS", method="standard", mortgage_interest=12000, **free)
+    assert not stops and "6,294.00 better" in note
+    assert _california(status="MFS", mortgage_interest=12000, **free) == [[], []]
+    # When that spouse itemizes, this person has no standard deduction.
+    [stop], _ = _california(status="MFS", method="standard", mortgage_interest=2000, **free | {"mfs_spouse_itemizes": True})
+    assert "both itemize or both" in stop
+
+
+def test_a_dependent_who_could_itemize_is_told():
+    """The worksheet of a person whom somebody can claim gives less than the standard deduction: here 1,350."""
+    form = {"ca_deduction": 1350.0}
+    stops, [note] = _california(method="dependent_worksheet", form=form, real_estate_taxes=5000)
+    assert not stops and "3,650.00 better" in note
+    assert _california(method="dependent_worksheet", form=form, real_estate_taxes=1350) == [[], []]
+    _, [note] = _california(method="dependent_worksheet", form=form, change={"inputs": None}, real_estate_taxes=5000)
+    assert "standard deduction of 1,350.00" in note
+
+
+def test_losses_worked_by_hand_are_added_and_named():
+    """compute_ca_itemized has no casualty or gambling loss: 85,000 of home costs and 5,000 of such losses are 90,000."""
+    stops, [note] = _california(change={"other_by_hand": 5000}, form={"ca_deduction": 90000}, **HOME)
+    assert not stops and "5,000.00 of casualty or gambling losses" in note
+    [stop], _ = _california(change={"other_by_hand": 5000}, **HOME)
+    assert "ca_deduction (85,000.00) is not the 90,000.00" in stop
+    [stop], [] = _california(change={"other_by_hand": -5000}, form={"ca_deduction": 80000}, **HOME)
+    assert "is not the 85,000.00" in stop
 
 
 def test_investment_interest_of_another_income_needs_its_limit_again():

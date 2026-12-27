@@ -1160,7 +1160,7 @@ def _california_deduction(sums: dict[str, float], result: dict, tolerance: float
     form, section = result.get("california_540") or {}, result.get("schedule_ca_itemized") or {}
     inputs, agi = section.get("inputs"), (result.get("form_1040") or {}).get("line_11_agi")
     method, state = form.get("ca_deduction_method"), tax_law.get("state") or {}
-    if method not in ("itemized", "standard") or type(agi) not in (int, float) or not math.isfinite(agi):
+    if method not in ("itemized", "standard", "dependent_worksheet") or type(agi) not in (int, float) or not math.isfinite(agi):
         return [], []  # no Form 540, or none that the builder finishes
     again = "Work it again with compute_ca_itemized at the final income and record its whole output in schedule_ca_itemized."
     from agents.lib.projection import ProjectionError, _full_status_key
@@ -1170,12 +1170,13 @@ def _california_deduction(sums: dict[str, float], result: dict, tolerance: float
         return [], []  # the builder of Form 540 stops there
     key = {"mfs": "single", "qss": "mfj"}.get(status, status)
     standard, limit = ((state.get(name) or {}).get(key) for name in ("standard_deduction", "itemized_phaseout"))
+    taken = _figure(form.get("ca_deduction") if method == "dependent_worksheet" else standard)
     if not isinstance(inputs, dict) or not inputs:
         papers = sum(sums.get(category) or 0 for category in _DEDUCTION_PAPERS)
         if method == "itemized":
             return [f"California itemizes, and schedule_ca_itemized.inputs is not recorded, so line 18 is compared with nothing. {again}"], []
         return [], [f"The papers show {papers:,.2f} of mortgage interest, property tax and gifts, and California takes its standard deduction of "
-                    f"{_figure(standard):,.2f}. {again}"] if papers > _figure(standard) else []
+                    f"{taken:,.2f}. {again}"] if papers > taken else []
     meta = result.get("meta") or {}
     try:
         if inputs.get("tax_year") != (meta.get("tax_year") or profile.get("tax_year")) or inputs.get("married_filing_separately") is not (status == "mfs"):
@@ -1187,17 +1188,24 @@ def _california_deduction(sums: dict[str, float], result: dict, tolerance: float
     except (ValueError, TypeError) as exc:
         said = f"schedule_ca_itemized.inputs: {redact(str(exc))}. {again}"
         return ([said], []) if method == "itemized" else ([], [said])
-    if status == "mfs" and out["use_itemized"] is not (method == "itemized"):
+    # A spouse who files as head of household and does not itemize binds nobody. Every other spouse of a separate filer does.
+    bound = status == "mfs" and (inputs.get("mfs_spouse_itemizes") is not False or inputs.get("mfs_spouse_is_a_separate_filer") is not False)
+    if bound and out["use_itemized"] is not (method == "itemized"):
         return [f"california_540.ca_deduction_method is {method}, and the spouse's choice allows only the other one: both itemize or both "
                 f"take the standard deduction. {again}"], []
     stops, notes = _inputs_against_papers("California's Schedule CA", "schedule_ca_itemized", inputs, sums, tolerance)
-    if method == "standard":
-        if out["use_itemized"] and out["election_margin"] > tolerance:
-            notes.append(f"At the final income itemizing for California is {out['election_margin']:,.2f} better than its standard deduction. {again}")
+    if method != "itemized":
+        better = out["itemized_total"] - taken
+        if not bound and better > tolerance:
+            notes.append(f"At the final income itemizing for California is {better:,.2f} better than its standard deduction. {again}")
         return [], notes
-    for name, recorded in (("schedule_ca_itemized.itemized_total", section.get("itemized_total")), ("california_540.ca_deduction", form.get("ca_deduction"))):
-        if abs(_figure(recorded) - out["itemized_total"]) > tolerance:
-            stops.append(f"{name} ({_figure(recorded):,.2f}) is not the {out['itemized_total']:,.2f} that its own inputs give at this income. {again}")
+    by_hand = max(0, _figure(section.get("other_by_hand")))
+    if by_hand:
+        notes.append(f"California deducts {by_hand:,.2f} of casualty or gambling losses that were worked by hand. Nothing here checks them.")
+    for name, recorded, right in (("schedule_ca_itemized.itemized_total", section.get("itemized_total"), out["itemized_total"]),
+                                  ("california_540.ca_deduction", form.get("ca_deduction"), out["itemized_total"] + by_hand)):
+        if abs(_figure(recorded) - right) > tolerance:
+            stops.append(f"{name} ({_figure(recorded):,.2f}) is not the {right:,.2f} that its own inputs give at this income. {again}")
     return stops, notes
 
 
