@@ -755,9 +755,10 @@ def _labels_crossed(glyphs: list[dict], index: dict, lines: dict[int, int], tick
 
 _UNMAPPED_GLYPH = re.compile(r"\(cid:[0-9]+\)")
 _IDENTIFIER_DIGITS = 9
+_BOTTOM_MARGIN = 72   # points: the inch where a form prints its number and a page its footer
 
 
-def _refuse_unreadable_identifier(chars: list[dict], tick) -> set[tuple]:
+def _refuse_unreadable_identifier(chars: list[dict], tick, page_end: float = 0) -> set[tuple]:
     """Refuse a row printing nine unreadable glyphs in a row, of at least two
     kinds: whole digits a mask cannot find, since a `(cid:N)` number names a
     glyph and not a character. Only a letter or digit it can read ends the run,
@@ -769,21 +770,23 @@ def _refuse_unreadable_identifier(chars: list[dict], tick) -> set[tuple]:
     mixed checkboxes, refuses too. Also probe partially readable identifier
     fields, without interpreting glyph numbers as character values.
 
-    One line does not refuse: the last of a level page, with ten or more glyphs
-    in groups further apart than `_run_on` allows. Each page of a FreeTaxUSA Form
-    540 ends with a form number and a code printed so. Their places are returned,
-    and the caller prints "?" there, so that no glyph number leaves the page. The
-    same groups higher on a page can be a statement's amounts, and still refuse."""
+    One line does not refuse: the last of the page and in its bottom inch,
+    with ten or more glyphs in groups further apart than `_run_on` allows. Each
+    page of a FreeTaxUSA Form 540 ends with a form number and a code printed so.
+    Their places are returned, and the caller prints "?" there, so that no glyph
+    number leaves the page. Higher on a page, such groups can be a statement's
+    amounts, and still refuse. `page_end` is where the page ends, 0 for no margin."""
     unknown = {id(c) for c in chars if _UNMAPPED_GLYPH.fullmatch(c["text"])}
     if not unknown:
         return set()
     apart: set[tuple] = set()
+    lowest = max(char["top"] for char in chars if any(c.isalnum() for c in char["text"]))
     for row in _overlay_rows(chars, tick) if len(unknown) >= _IDENTIFIER_DIGITS else ():
         for groups in _unreadable_runs(row, tick):
             run = [char for group in groups for char in group]
             if not _identifier_size(run):
                 continue
-            if any(map(_identifier_size, groups)) or len(run) == _IDENTIFIER_DIGITS or not _last_line(run, chars):
+            if any(map(_identifier_size, groups)) or len(run) == _IDENTIFIER_DIGITS or not _foot(run, lowest, page_end):
                 raise ValueError("PDF prints a run of unreadable glyphs the size of an identifier (an unmapped "
                                  "font). Refusing extraction: re-export with searchable text or use a local "
                                  "OCR copy.")
@@ -813,12 +816,12 @@ def _identifier_size(run: list[dict]) -> bool:
     return len(run) >= _IDENTIFIER_DIGITS and len({c["text"] for c in run}) > 1
 
 
-def _last_line(run: list[dict], chars: list[dict]) -> bool:
-    """Is this a level line with no letter, digit or unreadable glyph below it?"""
-    glyphs = [char.get("_overlay_source", char) for char in run]
-    end = max(char["bottom"] for char in glyphs)
-    return all(abs(_angle(char)) <= _LEVEL for char in glyphs) and not any(
-        char["top"] >= end and any(c.isalnum() for c in char["text"]) for char in chars)
+def _foot(run: list[dict], lowest: float, page_end: float) -> bool:
+    """Is this a line in the page's bottom margin? `lowest` is the top of the last glyph that is
+    a letter, a digit or unreadable: half a glyph further down, it stands on a line of its own."""
+    return all(char["top"] >= page_end - _BOTTOM_MARGIN
+               and lowest - char["top"] < (char["bottom"] - char["top"]) / 2
+               for char in (glyph.get("_overlay_source", glyph) for glyph in run))
 
 
 def _place(char: dict) -> tuple:
@@ -1261,7 +1264,7 @@ def _safe_pdf_page(page, tick):
     chars = page.chars
     if any(_UNMAPPED_GLYPH.fullmatch(c["text"]) for c in chars) and not _pdf_font_names_unique(page, chars, tick):
         chars = _font_resource_chars(page, tick)
-    apart = _refuse_unreadable_identifier(chars, tick)
+    apart = _refuse_unreadable_identifier(chars, tick, page.height)
     for char in page.chars if apart else ():
         if _place(char) in apart:
             char["text"] = "?"

@@ -242,14 +242,13 @@ def test_an_unreadable_form_number_and_code_at_the_foot_are_hidden(tmp_path, rou
 
 
 @pytest.mark.parametrize("route", ROUTES)
-@pytest.mark.parametrize("layout", ["words below", "amounts below", "turned", "a whole identifier"])
+@pytest.mark.parametrize("layout", ["words below", "a tight line below", "amounts below", "last above the margin", "turned", "a whole identifier"])
 def test_unreadable_groups_far_apart_still_refuse_when_they_are_more_than_a_foot(tmp_path, route, layout):
     """A statement with amounts in a font without a map must not read as a page that was seen whole."""
-    items = [(36, 700, "Total income"), (280, 400, "48210"), (360, 400, "75394")]
-    if layout == "words below":
-        items.append((36, 380, "Total income"))
-    if layout == "amounts below":
-        items.append((280, 380, "162"))
+    y = 100 if "margin" in layout else 50
+    items = [(36, 700, "Total income"), (280, y, "48210"), (360, y, "75394")]
+    if "below" in layout:
+        items.append((280, y - (8 if "tight" in layout else 20), "162" if layout == "amounts below" else "Total income"))
     if layout == "a whole identifier":
         items[1:] = [(200, 40, "540"), (280, 40, _ssn(""))]
     turned = {1: "0 1 -1 0", 2: "0 1 -1 0"} if layout == "turned" else None
