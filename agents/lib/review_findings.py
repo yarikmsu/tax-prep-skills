@@ -336,18 +336,27 @@ Say which lines of the software return are wrong and why. End with one block lik
 """
 _TOTALS = (("agi", "adjusted gross income (Form 1040 line 11)"), ("total_tax", "federal total tax (Form 1040 line 24)"),
            ("federal_payments", "federal total payments (Form 1040 line 33)"))
-_PRINTED_AS = {"agi": r"\b11[ab]?\b.*adjusted gross income", "total_tax": r"\b24\b.*total tax", "federal_payments": r"\b33\b.*total payments",
-               "state_tax": r"\b64\b.*total tax", "state_payments": r"\b78\b.*total payments"}
+_PRINTED_AS = {"agi": r"\b(11)[ab]?\b.*adjusted gross income", "total_tax": r"\b(24)a?\b.*total tax", "federal_payments": r"\b(33)\b.*total payments",
+               "state_tax": r"\b(64)\b.*total tax", "state_payments": r"\b(78)\b.*total payments"}
 # What a profile says about a return of a second state, or of a part of the year.
 _OTHER_STATE_FLAGS = ("has_nonresident_source_income", "statutory_resident_of_another_state", "moved_states_this_year", "moved_abroad_this_year")
 _CALIFORNIA_TOTALS = (("state_tax", "California total tax (Form 540 line 64)"),
                       ("state_payments", "California total payments (Form 540 line 78)"))
 _SOFTWARE_CHARACTERS = 200_000
-_BANK_LABEL = re.compile(r"\b(?:routing|account|acct|rtn)\b[\s.]*(?:transit\s+)?(?:numbers?\b|no\b|num\b|nbr\b|#|:)", re.IGNORECASE)
-_BANK_NUMBER = re.compile(r"(?<![\d,.])\d(?:[ \xa0-]?\d){4,}(?![\d,.]*\d)")
-_LONG_NUMBER = re.compile(r"(?<![\d,.-])(?:\d(?:-?\d){6,}|\d(?:[ \xa0]\d(?!\d)){6,}|\d{3,6}(?:[ \xa0]\d{3,6}){2,})(?![\d,.-]*\d)")
-# An amount as a form prints it, and not a line number, a year or a page.
-_FORM_AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})+|\d+\.\d\d\b|\b(?!20\d\d\b)\d{4,}\b")
+_BANK_LABEL = re.compile(r"\b(?:routing|account|acct|rtn)\b[\s.]*(?:transit\s+)?(?:numbers?\b|no\b|num\b|nbr\b|#|:)"
+                         r"|\b(?:konto|depot)[- ]?(?:nummer|nr)\b|\b(?:account|acct)\s+(?=\d(?:[ -]?\d){6})", re.IGNORECASE)
+_NOT_A_DATE = r"(?!\d\d?-\d\d?-(?:\d\d){1,2}\b|\d{4}-\d\d-\d\d\b|\d\d-\d{7}\b)"  # nor the number of an employer
+_BANK_NUMBER = re.compile(rf"(?<![\d,.$]){_NOT_A_DATE}\d(?:[ \xa0-]?\d){{4,}}(?![\d,.]*\d)")
+# A bank prints only the end of the number, so the next number of the line is an amount.
+_HIDDEN_BY_THE_BANK = re.compile(r"[\s:#.-]*(?:(?:ending(?: in)?|[*xX\u2022]{2,})[\s-]*)+\d{2,6}\b", re.IGNORECASE)
+_ACCOUNT_COLUMN = re.compile(r"\s*(?:bank |brokerage |from |to )?(?:account|acct|routing)s?\s*(?:number|num|nbr|no\.?|#|id)?\s*:?\s*", re.IGNORECASE)
+_NO_AMOUNT = re.compile(r"(?<![\w.,-])\d{12,}(?![\w-]|[.,]\d)")  # no amount of a household has twelve digits
+_IBAN = re.compile(r"\b[A-Z]{2}\d\d(?: ?[A-Z\d]{4}){2,7}(?: ?[A-Z\d]{1,3})?\b")
+_LONG_NUMBER = re.compile(rf"(?<![\d,.-]){_NOT_A_DATE}(?:\d(?:-?\d){{6,}}|\d(?:[ \xa0]\d(?!\d)){{6,}}|\d{{3,6}}(?:[ \xa0]\d{{3,6}}){{2,}})(?![\d,.-]*\d)")
+# An amount as a person types it, and not a year or the number of a form: "1099-INT", "Form 1040", "W-2".
+_FORM_NAME = re.compile(r"\bform \d{3,4}\b|\b(?:W-?\d|\d{3,4}-[A-Z]+|1095|1098|1099|3921|3922|5498)\b", re.IGNORECASE)
+_TYPED_AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})+|\d+\.\d\d\b|\b(?!20\d\d\b)\d{4,}\b|\bbox \d+[a-z]?(?: \w+)?[ :=]+\$?\d", re.IGNORECASE)
+_LINE_AMOUNT = re.compile(r"(?<![\w.,])([-(]?)\$?(\d{1,3}(?:,\d{3})+|\d+)(\.\d\d)?(?![\w,])")
 
 
 def _second_lines(result: dict) -> list[tuple[str, str, float]]:
@@ -394,8 +403,8 @@ def papers_mark(workspace: Path, year: int, *software: str) -> str:
 
 def _facts(workspace: Path, year: int) -> list[str]:
     """The profile and the year's figures, as the second reader gets them."""
-    return [f"=== {name} ===\n" + json.dumps(_filled_in(json.loads(
-        resolve_under_workspace(name, workspace).read_text(encoding="utf-8"))), separators=(",", ":"), ensure_ascii=False)
+    return [f"=== {name} ===\n" + _NO_AMOUNT.sub("X", json.dumps(_filled_in(json.loads(
+        resolve_under_workspace(name, workspace).read_text(encoding="utf-8"))), separators=(",", ":"), ensure_ascii=False))
         for name in ("taxpayer_profile.json", f"tax_law_{year}.json")]
 
 
@@ -420,15 +429,41 @@ def _answers(text: str, lines: list[tuple[str, str, float]], printed: set[int]) 
     ours = {key: value for key, _, value in lines}
     totals = [ours[key] for key in _WORKED_OUT & ours.keys()] + [ours[paid] - ours[tax] for _, paid, tax in _BALANCES if paid in ours]
     known = {cents for total in totals if total for cents in (round(abs(total) * 100), round(abs(total)) * 100)} - printed
-    return "".join(_LEFT_OUT if known & parse_utils._printed_numbers(line) else line
-                   for line in text.splitlines(keepends=True) if "**Address:**" not in line)
+    return _without_account_numbers("".join(_LEFT_OUT if known & parse_utils._printed_numbers(line) else line
+                                            for line in text.splitlines(keepends=True) if "**Address:**" not in line))
 
 
 def _table(rows: list) -> str:
-    """Rows as CSV, so that an amount with a comma stays one cell."""
+    """Rows as CSV, so that an amount with a comma stays one cell, without the numbers of accounts."""
     out = io.StringIO()
-    csv.writer(out, lineterminator="\n").writerows(rows)
-    return out.getvalue()
+    columns: dict[int, int] = {}
+    writer = csv.writer(out, lineterminator="\n")
+    for row in rows:
+        cells = [int(cell) if isinstance(cell, float) and cell.is_integer() and cell >= 1e11 else cell for cell in row]
+        filled = [place for place, cell in enumerate(cells) if cell not in (None, "")]
+        columns = columns if filled else {}
+        for place in filled:
+            text = str(cells[place])
+            label = _ACCOUNT_COLUMN.fullmatch(text)
+            if label:
+                # The number stands in the next cell, or in the column below the label.
+                shortest = 5 if _BANK_LABEL.search(text) else 7
+                beside = next((other for other in filled if other > place), None)
+                if beside is not None and (hidden := _account_cell(cells[beside], shortest)) != cells[beside]:
+                    cells[beside] = hidden
+                else:
+                    columns[place] = shortest
+            elif place in columns:
+                cells[place] = _account_cell(cells[place], columns[place])
+        writer.writerow(cells)
+    return _without_account_numbers(out.getvalue(), beside=False)
+
+
+def _account_cell(cell: object, shortest: int) -> object:
+    """A cell that is an account number without it, any other cell as it is."""
+    text = str(int(cell)) if isinstance(cell, float) and cell.is_integer() else str(cell)
+    number = _BANK_NUMBER.search(text)
+    return _BANK_NUMBER.sub("X", text) if number and sum(map(str.isdigit, number[0])) >= shortest else cell
 
 
 def _document_text(source: parse_utils.SourceText, name: str) -> str:
@@ -436,7 +471,7 @@ def _document_text(source: parse_utils.SourceText, name: str) -> str:
     path, root = str(source.workspace / name), str(source.workspace)
     kind = Path(name).suffix.lower()
     if kind == ".pdf":
-        return "\n".join(f"[page {number + 1}]\n{text}" for number, text in source.pages(name).items() if text.strip())
+        return _without_account_numbers("\n".join(f"[page {number + 1}]\n{text}" for number, text in source.pages(name).items() if text.strip()))
     try:
         if kind == ".csv":
             return _table(parse_utils.extract_csv(path, workspace=root))
@@ -504,13 +539,20 @@ def _documents(workspace: Path, source: parse_utils.SourceText, say: str = "note
     return given
 
 
+def _titles(names: list[str]) -> dict[str, str]:
+    """Each document by its file name, and with its folder only where two have the same name."""
+    alone = [Path(name).name for name in names]
+    return {name: Path(name).name if alone.count(Path(name).name) == 1 else Path(name).relative_to("documents").as_posix() for name in names}
+
+
 def _write_papers(workspace: Path, year: int, kind: str, ask: str, mark: str, lines: list, software: tuple[str, ...] = ()) -> None:
     """Write all that a fresh agent gets into one file: what is asked, each document, the facts and the answers."""
     source, parts = parse_utils.SourceText(workspace), [ask]
     given = _documents(workspace, source, "unread list" if software else "notes")
-    cut = [_one_line(Path(name).name) for name, _, problem in given if problem.startswith("too long")]
+    titles = _titles([name for name, _, _ in given])
+    cut = [_one_line(titles[name]) for name, _, problem in given if problem.startswith("too long")]
     for number, (name, text, _) in enumerate(given, 1):
-        title = _one_line(Path(name).name)
+        title = _one_line(titles[name])
         parts.append(f"=== BEGIN DOCUMENT {mark} {number} ===\nFile: {title}\n{text}\n=== END DOCUMENT {mark} {number} ===")
     parts += _facts(workspace, year)
     printed = set().union(*(source.amounts(name) for name, _, _ in given))
@@ -556,6 +598,37 @@ def _without_bank_numbers(text: str) -> str:
             for beside in {number - 1, number + 1} & set(range(len(lines))):
                 lines[beside] = _LONG_NUMBER.sub("X", lines[beside])
     return "\n".join(lines)
+
+
+def _is_iban(found: re.Match) -> bool:
+    """Its two check digits hold, which one of 97 other texts of that shape does."""
+    text = found[0].replace(" ", "")
+    return any(int("".join(str(int(letter, 36)) for letter in text[4:end] + text[:4])) % 97 == 1 for end in range(len(text), 14, -1))
+
+
+def _without_account_numbers(text: str, beside: bool = True) -> str:
+    """A paper or the answers without the numbers of accounts. Unlike the return, they have amounts beside the word account."""
+    text = _IBAN.sub(lambda found: "X" if _is_iban(found) else found[0], _NO_AMOUNT.sub("X", text))
+    lines = text.splitlines(keepends=True)
+    for number, line in enumerate(lines):
+        for label in reversed(list(_BANK_LABEL.finditer(line))):
+            start = label.end()
+            if _HIDDEN_BY_THE_BANK.match(line, start):
+                continue
+            found = _BANK_NUMBER.search(line, start)
+            # "IRA account: 52000" is a balance. The number of an account that short follows the word number.
+            if found and sum(map(str.isdigit, found[0])) >= (8 if label[0].endswith(":") else 5):
+                line = line[:found.start()] + "X" + line[found.end():]
+            elif beside and not found and not label[0].endswith(":"):
+                if number:
+                    lines[number - 1] = _LONG_NUMBER.sub("X", lines[number - 1])
+                for below in range(number + 1, len(lines)):  # a table with one account in each row
+                    without = _LONG_NUMBER.sub("X", lines[below])
+                    if without == lines[below]:
+                        break
+                    lines[below] = without
+        lines[number] = line
+    return "".join(lines)
 
 
 def _software_text(source: parse_utils.SourceText, names: tuple[str, ...]) -> tuple[str, list[str]]:
@@ -736,10 +809,39 @@ def _check_reply(text: str, mark: str, totals: dict[str, str]) -> dict:
     return reply
 
 
+def _line_amounts(key: str, line: str) -> list[float]:
+    """The amounts, with their signs, that a line of text has behind the name of a total."""
+    if not (found := re.search(_PRINTED_AS[key], line, re.IGNORECASE)):
+        return []
+    after = re.sub(r"(?<=\d) ?\. ?(\d\d)(?!\d)", r".\1", line[found.end():])  # Form 540 prints "4,949 . 00"
+    amounts = _amounts_of(after)
+    if float(found[1]) in amounts:  # the number of the line, which a form prints once more before the amount
+        amounts.remove(float(found[1]))
+    return amounts
+
+
+def _amounts_of(text: str) -> list[float]:
+    return [float(whole.replace(",", "") + cents) * (-1 if sign else 1) for sign, whole, cents in _LINE_AMOUNT.findall(text)]
+
+
+def _printed_there(source: parse_utils.SourceText, names: tuple[str, ...], key: str) -> list[float]:
+    """What the software return prints on the line of a total, [] when neither its text nor its place on the page shows it."""
+    amounts = []
+    for name in names:
+        for page, text in source.pages(name).items():
+            lines = [line for line in _without_bank_numbers(text).splitlines() if re.search(_PRINTED_AS[key], line, re.IGNORECASE)]
+            there = [amount for line in lines for amount in _line_amounts(key, line)]
+            if lines and not there:
+                number = re.search(_PRINTED_AS[key], lines[0], re.IGNORECASE)
+                there = _amounts_of(" ".join(source.beside(name, page, rf"{number[1]}[ab]?"))) if number else []
+            amounts += there
+    return amounts
+
+
 def _unchecked(workspace: Path, names: tuple[str, ...], reply: dict, totals: dict[str, str], state: str) -> list[str]:
     """Why "no wrong line" would say more than the check knows: a total nobody compared, an entry with no paper, a paper nobody read."""
     source, open_points = parse_utils.SourceText(workspace), [f"the {state} return: this check covers Form 1040 and California Form 540"] if state else []
-    (text, cut), printed = _software_text(source, names), set().union(*map(source.amounts, names))
+    cut, printed = _software_text(source, names)[1], set().union(*map(source.amounts, names))
     named = [(row["software"], row["right"]) for row in reply["wrong_lines"]]
     for key, title in totals.items():
         software, right = reply["totals"][key]["software"], reply["totals"][key]["right"]
@@ -747,17 +849,20 @@ def _unchecked(workspace: Path, names: tuple[str, ...], reply: dict, totals: dic
             open_points.append(f"{title}: the check did not find it on the software return")
         elif right is None:
             open_points.append(f"{title}: the check could not work it out")
-        elif software and not any(abs(cents / 100 - abs(software)) <= 1 for cents in printed):
+        elif (there := _printed_there(source, names, key)) and not any(abs(amount - software) <= 1 for amount in there):
+            open_points.append(f"{title}: the check read {software:,.2f}, and the software return prints {there[-1]:,.2f} there")
+        elif software and not there and not any(abs(cents / 100 - abs(software)) <= 1 for cents in printed):
             open_points.append(f"{title}: the check read {software:,.2f}, and the software return does not print that")
-        elif not software and any(_FORM_AMOUNT.search(line[found.end():]) for line in text.splitlines()
-                                  if (found := re.search(_PRINTED_AS[key], line, re.IGNORECASE))):
-            open_points.append(f"{title}: the check read 0, and the software return prints an amount there")
+        elif software and not there:
+            open_points.append(f"{title}: the check read {software:,.2f}, and the text of the PDF does not show on which line that stands. "
+                               "Look at that line in the PDF")
         elif abs(software - right) > _ROUNDING and not any(
                 abs(software - theirs) <= _ROUNDING and abs(right - checked) <= _ROUNDING for theirs, checked in named):
             open_points.append(f"{title}: {software:,.2f} on the software return, {right:,.2f} from the check, and it does not name that line")
-    answers = _household_answers(workspace)
-    for document, _, problem in _documents(workspace, source, "unread list"):
-        file = Path(document).name
+    answers, given = _household_answers(workspace), _documents(workspace, source, "unread list")
+    titles = _titles([document for document, _, _ in given])
+    for document, _, problem in given:
+        file = titles[document]
         if problem and (problem.startswith("too long") or not _person_read(file, answers)):
             open_points.append(f"{_one_line(file)}: {problem}")
     open_points += [f"the end of {part}: too long to give whole" for part in cut]
@@ -768,7 +873,7 @@ def _unchecked(workspace: Path, names: tuple[str, ...], reply: dict, totals: dic
 def _person_read(file: str, answers: str) -> bool:
     """True when a line of answers.md names this file and gives an amount: a person read its boxes."""
     whole_name = re.compile(rf"(?<![\w.-]){re.escape(file)}(?![\w-]|\.\w)")
-    return any(_FORM_AMOUNT.search(whole_name.sub("", line)) for line in answers.splitlines() if whole_name.search(line))
+    return any(_TYPED_AMOUNT.search(_FORM_NAME.sub("", whole_name.sub("", line))) for line in answers.splitlines() if whole_name.search(line))
 
 
 def _compare_check(workspace: Path, given: list[str]) -> None:

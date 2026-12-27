@@ -2620,6 +2620,33 @@ class SourceText:
         # Only a field that is an amount and nothing else: a date, a phone or an ID number has another shape.
         return any(_printed_numbers(value) - printed for value in text if re.fullmatch(_FIELD_AMOUNT, value.strip()))
 
+    def beside(self, name: str, page: int, number: str) -> list[str]:
+        """The amounts that a form shows to the right of the number of a line, by their place on the page.
+
+        Tax software draws its amounts over the form, and the text of a page can hold them far from their lines.
+        On a Form 540 an amount stands 5 points above its number and the next row is 24 away; on a Form 1040 they are level and 12 away.
+        """
+        import pdfplumber
+        try:
+            with pdfplumber.open(_validate_file_path(str(self.workspace / name), {".pdf"}, str(self.workspace))) as pdf:
+                words = [word for word in pdf.pages[page].extract_words() if re.search(r"\w", word["text"])]
+        except Exception:
+            return []
+        found = []
+        for label in words:
+            if not re.fullmatch(number, label["text"]):
+                continue
+            level = label["top"] + label["bottom"]
+            near = [word for word in words if abs(word["top"] + word["bottom"] - level) <= 12]
+            before = max((word for word in near if word["x1"] <= label["x0"]), key=lambda word: word["x1"], default=None)
+            if before and re.fullmatch("lines?|and|through", before["text"], re.IGNORECASE):
+                continue  # "Subtract line 64 from line 78" names another line
+            row = [word for word in near if word["x0"] >= label["x1"]]
+            first = min(row, key=lambda word: word["x0"])["text"] if row else ""
+            if re.fullmatch(_FIELD_AMOUNT, first) and first != "00":  # the form itself prints the cents of an empty line
+                found.append(first)
+        return found
+
     def readable(self, name: str) -> bool:
         """False for a file no parser opens and for a PDF with next to no text: a photo or a scan."""
         if name not in self._amounts:
