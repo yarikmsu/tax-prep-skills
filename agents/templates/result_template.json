@@ -1040,7 +1040,7 @@
 
   "schedule_3_support": {
     "_include_if": "form_1040 has an amount in schedule_3_lines_4_to_7_other_credits, schedule_3_line_10_extension_payment or schedule_3_lines_12_to_14_other_payments",
-    "_note": "One row for each amount in those three fields: {line: '5a', amount: 1200, source_ref: 'reviews/form_5695.md'}. The rows of a field add up to it, and each source_ref is an --input of the review that covers the field.",
+    "_note": "One row for each amount in those three fields: {line: '5a', amount: 1200, source_ref: 'reviews/form_5695.md'}. The rows of a field add up to it, and each source_ref is an --input of the review that covers the field. Line 7 is the sum of 6a to 6z and line 14 of 13a to 13z: their parts count once.",
     "rows": []
   },
 

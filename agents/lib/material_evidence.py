@@ -552,6 +552,7 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
         if _positive(result["form_1040"].get("line_27_eic")) and (profile.get("flags") or {}).get("may_qualify_for_eic") is False:
             reasons.append(f"{_FILING_INPUT_LABELS[EIC_ITEM]}: the profile answers no to `flags.may_qualify_for_eic`, and line 27 claims the credit. "
                            "Correct the one that is wrong.")
+        reasons += _rows_without_their_field(result)
         for item_id, positive in _required_filing_inputs(result, profile, law, ledger=ledger).items():
             item = items.get(item_id) or {}
             outcome = item.get("outcome")
@@ -586,7 +587,7 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
                                "unrecaptured section 1250 gain or a Form 4952 election. Work the form in tax "
                                "software and record it as reviewed.")
                 continue
-            if detail := _typed_part_problem(item_id, result, {name for name in inputs if not _RETURN_INPUT.fullmatch(name)}):
+            if detail := _typed_part_problem(item_id, result, {name for name in inputs if not _RETURN_INPUT.fullmatch(name)}, profile, law):
                 reasons.append(f"{prefix} {detail}")
                 continue
             if item_id == EIC_ITEM and outcome != "reviewed":
@@ -647,27 +648,94 @@ _TYPED_PARTS = {
     "schedule_3_lines_12_to_14_other_payments": ("input.payments", "schedule_3_support", ("12", "13", "14"))}
 
 
-def _typed_part_problem(item_id: str, result: dict, sources) -> str:
+# Lines of Schedule 3 that only add up the letters of another line: 6a to 6z on line 7, 13a to 13z on line 14.
+_SUM_LINES = {"7": "6", "14": "13"}
+_STUDENT_LOAN_CAP = 2500.0  # section 221(b)(1), not indexed
+
+
+def _rows_of(result: dict, section: str, lines: tuple[str, ...]) -> list[dict]:
+    rows = (result.get(section) or {}).get("rows") or []
+    return [row for row in rows if isinstance(row, dict) and _form_line(row) in lines]
+
+
+def _counted_once(shown: list[dict], section: str) -> tuple[list[dict], str]:
+    """The rows that add up to the field, and why they cannot. A schedule that is copied whole has a credit twice: on its own line and in the sum."""
+    seen = set()
+    for row in shown:
+        its = str(row["line"]).strip().lower(), row["amount"], str(row.get("source_ref"))
+        if row["amount"] and its in seen:
+            return [], (f"{section}.rows has line {row['line']} with {row['amount']:,.2f} twice from the same paper. Delete the copy. "
+                        "If the paper shows two such amounts, write one row with their sum.")
+        seen.add(its)
+    for total_line, part in _SUM_LINES.items() if section == "schedule_3_support" else ():
+        parts, sums = ([row for row in shown if _form_line(row) == line] for line in (part, total_line))
+        if parts and sums:
+            if abs(sum(row["amount"] for row in parts) - sum(row["amount"] for row in sums)) > 1:
+                return [], (f"Schedule 3 line {total_line} adds up lines {part}a to {part}z, and {section}.rows has {sum(row['amount'] for row in sums):,.2f} for it "
+                            f"and {sum(row['amount'] for row in parts):,.2f} for its parts. Correct the wrong row, or delete the row for line {total_line}.")
+            shown = [row for row in shown if row not in sums]
+    return shown, ""
+
+
+def _rows_without_their_field(result: dict) -> list[str]:
+    """A paper shows an amount, and the return lost it: a paid extension of 3,400 was in the rows, and line 10 was 0."""
+    problems = []
+    for field, (item, section, lines) in _TYPED_PARTS.items():
+        claimed = _typed_adjustments(result) if item == ADJUSTMENTS_ITEM else result["form_1040"].get(field)
+        shown = [row for row in _rows_of(result, section, lines) if type(row.get("amount")) in (int, float) and row["amount"] > 1]
+        if shown and not _positive(claimed):
+            problems.append(f"{_FILING_INPUT_LABELS[item]}: {section}.rows has {shown[0]['amount']:,.2f} for line {shown[0]['line']}, and form_1040.{field} has nothing "
+                            "for it. Add it there and to the total, or give the row the amount that the line can take.")
+    return problems
+
+
+def _student_loan_problem(claimed: float, result: dict, profile: dict, law: dict) -> str:
+    """Schedule 1 line 21 above what the income allows. The 1098-E shows what was paid, and not what counts."""
+    from agents.lib.tax_computations import _normalize_filing_status
+    from agents.lib.tax_law_fetcher import _get_path, _is_number
+
+    status = _normalize_filing_status((result.get("meta") or {}).get("filing_status") or profile.get("filing_status"))
+    if status == "MFS":
+        return "Schedule 1 line 21 has student loan interest, and a married person who files a separate return cannot deduct it. Take it off lines 21 and 10."
+    path = f"federal.student_loan_phaseout.{'mfj' if status == 'MFJ' else 'single'}"
+    start, end = (_get_path(law, f"{path}.{edge}") for edge in ("start", "end"))
+    agi = result["form_1040"].get("line_11_agi")
+    if not (_is_number(start) and _is_number(end) and _is_number(agi) and start < end):
+        return f"Schedule 1 line 21 has student loan interest, which shrinks above an income. Fetch {path} with /tax-setup and build the return first."
+    income = agi + claimed  # the worksheet adds the deduction itself back, and foreign income only raises it
+    most = round(_STUDENT_LOAN_CAP * min(1.0, max(0.0, (end - income) / (end - start))), 2)
+    if claimed - most <= 2:  # the worksheet rounds the share to three places
+        return ""
+    return (f"Schedule 1 line 21 has {claimed:,.2f} of student loan interest, and at an income of {income:,.2f} at most {most:,.2f} counts: it shrinks from "
+            f"{start:,.0f} and ends at {end:,.0f}. Work the Student Loan Interest Deduction Worksheet, and correct the row and line 10.")
+
+
+def _typed_part_problem(item_id: str, result: dict, sources, profile: dict | None = None, law: dict | None = None) -> str:
     """Why a typed part of Schedule 1 or 3 has no support. A review that names a paper does not say which amount stands on it: a worksheet of zeros
     supported 3,400."""
     for field, (item, section, lines) in _TYPED_PARTS.items():
         claimed = _typed_adjustments(result) if item == ADJUSTMENTS_ITEM else result["form_1040"].get(field)
         if item != item_id or not _positive(claimed):
             continue
-        rows = (result.get(section) or {}).get("rows") or []
-        shown = [row for row in rows if isinstance(row, dict) and _form_line(row) in lines]
+        shown = _rows_of(result, section, lines)
         if any(not (type(row.get("amount")) in (int, float) and row["amount"] >= 0) for row in shown):
             return f"Each row of {section}.rows for form_1040.{field} needs an amount of zero or more. Correct a wrong amount in its own row."
         if item == ADJUSTMENTS_ITEM and (result.get("schedule_se") or {}).get("computed_tax_year") and any(_form_line(row) == "15" and row["amount"] for row in shown):
             return ("schedule_1_support.rows has line 15, and schedule_se deducts half of the self-employment tax itself. Record all self-employment earnings of each "
                     "spouse in schedule_se.inputs.by_owner, and delete the row. If remaining_adjustments holds that half too, take it out there, then build again.")
-        total = sum(row["amount"] for row in shown)
+        counted, problem = _counted_once(shown, section)
+        if problem:
+            return problem
+        total = sum(row["amount"] for row in counted)
         if abs(total - claimed) > 1:  # whole dollars beside cents
             typed = f"The typed part of form_1040.{field}" if item == ADJUSTMENTS_ITEM else f"form_1040.{field}"
             return (f"{typed} is {claimed:,.2f}, and {section}.rows has {total:,.2f} for it. Write a row with "
                     "line, amount and source_ref for each amount that a paper shows, or correct the field.")
         if loose := [row for row in shown if row.get("source_ref") not in sources]:
             return f"The row of {section}.rows for line {loose[0]['line']} has no source_ref that this review names. Give that paper as an --input of this item."
+        interest = sum(row["amount"] for row in shown if _form_line(row) == "21")
+        if item == ADJUSTMENTS_ITEM and interest and (problem := _student_loan_problem(interest, result, profile or {}, law or {})):
+            return problem
     return ""
 
 

@@ -102,7 +102,7 @@ instructions):
   of Schedule 3 lines 12 to 14 go in `schedule_3_lines_12_to_14_other_payments` and in line 31 too. The
   builder refuses a line 31 that lines 9 to 14 do not explain. For line 10 and lines 12 to 14 write a row in
   `schedule_3_support.rows` for each amount: `line`, `amount`, and as `source_ref` the paper that shows it. Give that
-  paper to `input.payments`.
+  paper to `input.payments`. Line 14 only adds up lines 13a to 13z. A row whose field is 0 stops the return: a payment was lost.
 - `has_advance_premium_credit` true needs advance payments on line 25 and in
   the ledger: a 0 in either is refused, so re-read column C or correct the
   answer.

@@ -2866,7 +2866,7 @@ def test_schedule_c_dropped_or_duplicated_flows_block_export(tmp_path):
     write_synthetic_filing_law(ws)
     built = json.loads((ws / "result.json").read_text(encoding="utf-8"))
     built["form_1040"]["line_12_standard_deduction"] = 30000
-    built["schedule_1_support"] = {"rows": [{"line": "21", "amount": 200, "source_ref": "synthetic-filing-workpaper.json"}]}
+    built["schedule_1_support"] = {"rows": [{"line": "20", "amount": 200, "source_ref": "synthetic-filing-workpaper.json"}]}
     (ws / "result.json").write_text(json.dumps(built), encoding="utf-8")
     args = ["--workspace", str(ws)]
     package_args = [*args, "--result", "result.json"]
