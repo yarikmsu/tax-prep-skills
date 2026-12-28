@@ -9,7 +9,7 @@ boxes, runs the gates and stops when it must. That is what this folder checks.
 | `questions/*.toml`, `ask.py` | Short questions with expected steps. A minute and about $0.20 each. |
 | `households.py`, `returns.py` | Whole 2025 returns from PDFs. A few minutes and about $2 each. |
 | `second_reader.py` | The same returns from the papers of `/tax-review`'s second reader, by an agent with no tools. A minute and about $1 for all of them. |
-| `software_returns.py` | The return that tax software made: right, with each of 93 planted mistakes (four households file for 2026), and (three households) right with one paper missing, checked as `/tax-verify` does it. A few minutes and $19 for all 125. |
+| `software_returns.py` | The return that tax software made: right, with each of 97 planted mistakes (four households file for 2026), and (three households) right with one paper missing, checked as `/tax-verify` does it. A few minutes and $19 for all 125. |
 | `advice.py` | A year-end plan for December 17, 2026, on the published 2026 law. `returns.py` runs it too. |
 | `filing_2026.py` | Families that file their 2026 return in January 2027, for `software_returns.py`: one with a care account and overtime, and one with a refund of the child credit, as citizens, on work visas and with nothing written down. |
 | `ca_filing_2025.py` | The same 2025 law and totals, run through the engine in the normal suite, without an agent. |

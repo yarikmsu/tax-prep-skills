@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 from agents.lib import material_evidence, parse_records, parse_utils, receipt
 from agents.lib.secure_fs import is_reparse_point, mask_ssn, redact, secure_path, write_secure
-from agents.lib.tax_calendar import late_check_note
+from agents.lib.tax_calendar import accounts_abroad_note, late_check_note
 from agents.lib.tax_computations.federal.applicable_law import figures_fixed_by_law
 from agents.lib.tax_law_fetcher import _source_host_authoritative
 from agents.lib.workspace import (
@@ -1178,6 +1178,9 @@ def _compare_check(workspace: Path, given: list[str]) -> None:
               + "; ".join(f"{title} {reply['totals'][key]['right']:,.2f}" for key, title in totals.items()) + ".")
     for question in questions:
         print(f"It asks: {question}")
+    flags = json.loads((workspace / "taxpayer_profile.json").read_text(encoding="utf-8")).get("flags") or {}
+    if abroad := accounts_abroad_note(year, flags, datetime.date.today()):
+        print(abroad)
 
 
 # Who the household is, which a checking agent does not need to know.

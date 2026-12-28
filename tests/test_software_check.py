@@ -10,7 +10,7 @@ import pytest
 from reportlab.pdfgen import canvas
 
 from agents.lib import capabilities, parse_utils, review_findings
-from agents.lib.tax_calendar import late_check_note
+from agents.lib.tax_calendar import accounts_abroad_note, late_check_note
 from evals import ca_filing_2025 as filing
 from evals import software_returns
 from evals.fixture import _document
@@ -1070,7 +1070,12 @@ COIN_SELLER = {
     "form_1040.line_11_agi": 106750, "form_1040.line_12_standard_deduction": 15750, "form_1040.line_15_taxable_income": 91000,
     "form_1040.line_16_tax": 14205, "form_1040.line_24_total_tax": 14205, "form_1040.line_37_amount_owed": 2705,
     "california_540.line_19": 101044, "california_540.line_31": 5835.73, "california_540.line_64": 5682.73, "california_540.line_111": 882.73}
-BY_HAND = {"heirs": HEIRS, "solar_owners": SOLAR_OWNERS, "coin_seller": COIN_SELLER, "landlords": LANDLORDS, "home_sellers": HOME_SELLERS, "marketplace": MARKETPLACE, "laid_off": LAID_OFF, "working_family": WORKING_FAMILY, "consultant": CONSULTANT, "first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
+# Tax: 11,157 + 22% x 85,550, less 400. California: twice 3,201.97 and 9.3% x 57,140, less 306.
+SAVERS_ABROAD = {
+    "form_1040.line_11_agi": 214000, "form_1040.line_12_standard_deduction": 31500, "form_1040.line_15_taxable_income": 182500,
+    "form_1040.line_16_tax": 29978, "form_1040.line_24_total_tax": 29578, "form_1040.line_35a_refund": 1422,
+    "california_540.line_19": 202588, "california_540.line_31": 11717.96, "california_540.line_64": 11411.96, "california_540.line_115": 588.04}
+BY_HAND = {"savers_abroad": SAVERS_ABROAD, "heirs": HEIRS, "solar_owners": SOLAR_OWNERS, "coin_seller": COIN_SELLER, "landlords": LANDLORDS, "home_sellers": HOME_SELLERS, "marketplace": MARKETPLACE, "laid_off": LAID_OFF, "working_family": WORKING_FAMILY, "consultant": CONSULTANT, "first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
 
 
 @pytest.mark.parametrize("name", software_returns.RETURNS)
@@ -1182,3 +1187,26 @@ def test_papers_that_cannot_hide_the_person_are_not_written(workspace, capsys, p
     path.write_text(json.dumps(profile), encoding="utf-8")
     code, said = _run(workspace, capsys, "papers")
     assert code != 0 and "can hide only what it names" in said and not list((workspace / "reviews").glob("*papers*"))
+
+
+@pytest.mark.parametrize("flags, yes", [
+    ({"has_foreign_accounts": True}, True), ({"signature_authority_foreign_accounts": True}, True),
+    ({"has_foreign_financial_account": True}, False), ({"short_interview": True, "has_foreign_accounts": None}, False), ({}, None)])
+def test_an_account_abroad_brings_up_the_reports_that_no_line_shows(workspace, capsys, flags, yes):
+    """Shares held directly abroad are no account, and an open question is no "no": there the person is asked and not told to answer yes."""
+    path = workspace / "taxpayer_profile.json"
+    profile = json.loads(path.read_text(encoding="utf-8"))
+    profile["flags"] |= flags
+    path.write_text(json.dumps(profile), encoding="utf-8")
+    said = _check(workspace, capsys)[1]
+    for words in ("FinCEN Form 114", "October 15, 2026", "Schedule B, Part III", "Form 8938", "/tax-fbar"):
+        assert (words in said) == (yes is not None), words
+    assert ("An account at a broker or a custodian abroad counts too" in said) == (yes is False)
+    assert ("the answer is yes" in said, "Ask if the person had an account abroad" in said) == (yes is True, yes is False)
+
+
+def test_a_report_about_an_account_abroad_is_late_after_october():
+    said = [accounts_abroad_note(2025, {"has_foreign_accounts": True}, datetime.date(2026, 10, day)) for day in (15, 16)]
+    assert "everybody has until October 15, 2026" in said[0] and "as soon as possible" not in said[0]
+    assert "it was due by October 15, 2026" in said[1] and "as soon as possible" in said[1] and "has until" not in said[1]
+    assert "left off a return that is filed" in said[1]

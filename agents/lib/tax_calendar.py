@@ -223,6 +223,30 @@ def late_check_note(year: int, today: datetime.date) -> str:
             "If the return is filed already, correct a wrong line with an amended return.")
 
 
+def accounts_abroad_note(year: int, flags: dict, today: datetime.date) -> str:
+    """The reports that a person with an account or securities abroad can owe beside the tax, or "". No amount on the return shows that one is missing."""
+    accounts = [flags.get("has_foreign_accounts"), flags.get("signature_authority_foreign_accounts")]
+    owned = flags.get("has_foreign_financial_account")
+    unknown = flags.get("short_interview") and None in (*accounts, owned)
+    if not (any(accounts) or owned or unknown):
+        return ""
+    form_8938 = "Form 8938 goes with the return when what the person owns abroad is above its limit."
+    last = _fed_due(year + 1, 10, 15)
+    if today <= last:
+        due = f"it is due {_long_date(_fed_due(year + 1, 4, 15))}, and everybody has until {_long_date(last)} without asking"
+    else:
+        due = (f"it was due by {_long_date(last)}. A missing one should be filed as soon as possible, with the reason for the delay, "
+               "to keep a penalty small. If income from the account was left off a return that is filed, or IRS already "
+               "wrote about it, ask a tax professional first")
+    fbar = f"the FBAR, FinCEN Form 114, does not go with the return. If one is needed for {year}, {due}. /tax-fbar tells if it is"
+    if any(accounts):
+        return (f"An account abroad brings reports that no amount on the return shows. (1) Schedule B, Part III, asks about accounts abroad, and the "
+                f"answer is yes. (2) {form_8938} (3) {fbar[0].upper()}{fbar[1:]}.")
+    return ("Ask if the person had an account abroad, or could sign on one: no amount on the return shows that its reports are missing. Schedule B, "
+            f"Part III, asks about it, and {fbar}. An account at a broker or a custodian abroad counts too. Only shares that a "
+            f"company registers directly are no account. {form_8938}")
+
+
 def _observed_note(statutory: datetime.date, observed: datetime.date,
                    *, state: "str | None" = None) -> str:
     """A description suffix naming the observed shift, empty when none.

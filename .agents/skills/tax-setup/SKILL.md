@@ -160,7 +160,7 @@ Ask the whole interview before any other skill than `/tax-verify` too: a planner
   After a yes, ask only for what no document shows. Ask Group 5 only with a foreign account or income.
 - **In every state ask** if somebody else can claim one of them as a dependent (`ca_exemptions.*_can_be_claimed`). It lowers the standard deduction.
 - **Leave out** the payment review and `ca_5805`, what happens with an overpayment, the income totals, Form 8606 history without an IRA, and the room left in a 401(k).
-- **A question that stays open:** never guess. List it in `answers.md`, name it to the person, and go on. Only the names, the
+- **A question that stays open:** never guess. Set its flag to `null`, list it in `answers.md`, name it to the person, and go on. Only the names, the
   street, the filing status and the home state must be known.
 
 ### 9.5. Auto-invoke /tax-rollover if archive exists

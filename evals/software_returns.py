@@ -27,7 +27,7 @@ from pathlib import Path
 from agents.lib import review_findings
 from evals import ask, filing_2026
 from evals.ca_filing_2025 import YEAR
-from evals.households import CASES, _pages, coin_seller, college_parent, consultant, first_job, fund_owners, heirs, high_earners, home_sellers, job_changer, laid_off, landlords, marketplace, saver, solar_owners, working_family
+from evals.households import CASES, _pages, coin_seller, college_parent, consultant, first_job, fund_owners, heirs, high_earners, home_sellers, job_changer, laid_off, landlords, marketplace, saver, savers_abroad, solar_owners, working_family
 
 NAME = "software_return.pdf"
 TOTALS = dict(review_findings._TOTALS + review_findings._CALIFORNIA_TOTALS)
@@ -111,6 +111,10 @@ RETURNS = {
         dict(joint=True, wages=210000, dividends=4000, qualified=3000, long=1500, refund=1500, exempt=2000, care=240, withheld=31000,
              ca_less=1500, ca_changes=2000, ca_withheld=12000), {"ca_changes": 0}, ("16", 2000), "California does not tax the municipal fund",
         build=fund_owners),
+    # 3,544.00 euros of interest and 354.40 of tax abroad, at .886 euro for a dollar. California has no credit for the tax of a country.
+    "savers_abroad": Software(
+        dict(joint=True, wages=210000, interest=4000, care=400, withheld=31000, ca_withheld=12000), {"interest": 0, "care": 0}, ("2b", 4000),
+        "the interest of a bank abroad is left out", build=savers_abroad),
     "stock_employee": Software(dict(wages=195250, short=2000, medicare=190000, withheld=37000, ca_withheld=13000), {"short": 47250},
                                ("7a", 2000), "the cost of company shares leaves out what was taxed as pay"),
     "young_family": Software(
@@ -210,6 +214,10 @@ MORE: dict[str, tuple[tuple[dict, tuple[str, float], str], ...]] = {
         ({"refund": 0, "ca_less": 0}, ("8", 1500), "last year's state refund is left out"),
         ({"ca_less": 0}, ("14", 1500), "California taxes its own refund"),
         ({"long": 0}, ("7a", 1500), "the capital gain that a fund paid out is left out")),
+    "savers_abroad": (
+        ({"interest": 3544}, ("2b", 4000), "euros are typed as dollars"),
+        ({"care": 0}, ("20", 400), "the credit for the tax paid abroad is left out"),
+        ({"ca_less": 4000}, ("14", 0), "California does not tax the interest from abroad")),
     "young_family": (({"children": 1}, ("19", 3666), "one of two children is left out"),),
     "laid_off": (
         ({"early": 0}, ("23", 1000), "the tax on early 401(k) money is left out, federal and California"),
