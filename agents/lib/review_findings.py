@@ -681,7 +681,8 @@ def _without_account_numbers(text: str) -> str:
                 line, hidden = line[:found.start()] + "X" + line[found.end():], hidden + 1
         if hidden < len(labels):
             line = _without_long_numbers(line, 8 if any(label[0].endswith(":") for label in labels) else 7)
-        if labels and line == lines[number] and not all(label[0].endswith(":") or _HIDDEN_BY_THE_BANK.match(line, label.end()) for label in labels):
+        # A reference with letters on the line of the label is not the number of the label.
+        if labels and not hidden and line == _LETTERED_BESIDE.sub("X", lines[number]) and not all(label[0].endswith(":") or _HIDDEN_BY_THE_BANK.match(line, label.end()) for label in labels):
             # The number can stand on the line above the label, or in each row of the table below it, with a heading between them.
             if number:
                 lines[number - 1] = _without_long_numbers(lines[number - 1])

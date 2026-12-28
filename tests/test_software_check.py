@@ -235,6 +235,7 @@ ACCOUNT = "5642" + "8173" + "2056"  # an invented number, in parts so that no sc
     ("Account No. Z12-345678 Phone", "Account No. X Phone"), ("Account: 56a-78901, wages 85000", "Account: X, wages 85000"),
     ("Account number 1 2 3 4 b5 6 7", "Account number X"), ("Account number ZK54 2173 8501 pays 85,000", "Account number X pays 85,000"),
     ("Account No. 2722 9838 F325\nBox 1 512.", "Account No. X\nBox 1 512."),
+    ("Account number  Ref AB12-34567\n56428173 Bay Bank 512.00", "Account number  Ref X\nX Bay Bank 512.00"),
     ("Account number\nZ12-345678 Bay Bank", "Account number\nX Bay Bank"), ("Account number (see instructions)\nZK5421R7385", "Account number (see instructions)\nX"),
     ("Account number\n1099-INT 2025 box 1 900.00", "Account number\n1099-INT 2025 box 1 900.00"),
     ("Account number 56428173, 78129945 routing number", "Account number X, X routing number"), ("Account number 12-3456789", "Account number X"),
