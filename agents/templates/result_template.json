@@ -1033,7 +1033,7 @@
 
   "schedule_1_support": {
     "_include_if": "form_1040.line_10_adjustments has an amount beside half of the self-employment tax",
-    "_note": "One row for each adjustment of Schedule 1 Part II, lines 11 to 24: {line: '21', amount: 1800, source_ref: 'reviews/student_loan.md'}. Leave out line 15, and lines 16 and 17 where schedule_se works them out. The rows add up to the rest of line 10, and each source_ref is an --input of the review input.adjustments.",
+    "_note": "One row for each adjustment of Schedule 1 Part II, lines 11 to 24: {line: '21', amount: 1800, source_ref: 'reviews/student_loan.md'}. Leave out what schedule_se works out: line 15, and its part of lines 16 and 17. Without schedule_se, line 15 needs a row too. The rows add up to the rest of line 10, and each source_ref is an --input of the review input.adjustments.",
     "rows": []
   },
 

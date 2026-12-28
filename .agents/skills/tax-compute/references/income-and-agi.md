@@ -717,9 +717,10 @@ Line 10: Adjustments to income from Schedule 1 Part II:
 Line 11: AGI = Line 9 - Line 10
 ```
 
-Write a row in `schedule_1_support.rows` for each of these but the SE tax deduction: the Schedule 1 `line`
+Write a row in `schedule_1_support.rows` for each of these: the Schedule 1 `line`
 (13 HSA, 20 IRA, 21 student loan interest), the `amount`, and as `source_ref` the paper or worksheet that shows it.
-Give that paper to the review `input.adjustments`. Where `schedule_se` works out lines 16 and 17, leave them out too.
+Give that paper to the review `input.adjustments`. Leave out what `schedule_se` works out: line 15, and its part of
+lines 16 and 17. A partner without a Schedule C has no `schedule_se`, so line 15 needs a row too.
 
 **Form 8889 HSA return-side test (`has_hsa`):** run `compute_form_8889()` from
 `agents/lib/tax_computations/` to get the HSA deduction (line 13) AND catch an

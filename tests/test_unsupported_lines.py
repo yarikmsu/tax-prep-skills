@@ -235,4 +235,11 @@ def test_the_typed_part_of_line_10_is_the_one_without_the_engine():
         return material_evidence._typed_part_problem(ADJUSTMENTS, {**result, "schedule_1_support": {"rows": list(rows)}}, {"reviews/ira.md"})
     ira = {"line": "20", "amount": 800, "source_ref": "reviews/ira.md"}
     assert problem(ira) == ""
-    assert "is 800.00, and schedule_1_support.rows has 1,506.00" in problem(ira, {"line": "15", "amount": 706, "source_ref": "reviews/ira.md"})
+    assert "is 800.00, and schedule_1_support.rows has 1,506.00" in problem(ira, {**ira, "line": "13", "amount": 706})
+    # The workpaper deducts these already, so a second one would pass with the right sum.
+    for line, amount in (("15", 100), ("16", 1000), ("17", 200)):
+        assert f"has line {line}, and the Schedule SE workpaper deducts it already" in problem({**ira, "line": line, "amount": amount})
+    assert problem({**ira, "line": "16"}) == "", "the plan of a partnership"
+    del result["schedule_se"]
+    result["form_1040"]["line_10_adjustments"] = 1506
+    assert problem(ira, {**ira, "line": "15", "amount": 706}) == "", "a partner without a Schedule C"
