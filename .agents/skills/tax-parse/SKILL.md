@@ -374,7 +374,7 @@ Rules:
   |---|---|
   | W-2 box 1 | `wages` |
   | W-2 box 2 | `federal_withholding_w2` |
-  | W-2 box 12 elective deferrals sharing the individual limit | `w2_elective_deferrals` for each employee, including a confirmed zero for each W-2 when reviewing a self-employed plan. Identify the plan, owner and covered year. Separate plans with independent limits for manual review. |
+  | W-2 box 12 elective deferrals sharing the individual limit | `w2_elective_deferrals` (codes D, E, AA and BB) for each employee, with its Roth part (AA, BB) as `w2_roth_deferrals` and its 403(b) part (E, BB) as `w2_403b_deferrals`, including a confirmed zero for each W-2 when reviewing a self-employed plan. Identify the plan, owner and covered year. Separate plans with independent limits for manual review. |
   | Business health plan | Record `se_health_premiums` by policy and owner. Keep the monthly breakdown for Form 7206. Record `pub_974_eligible_premiums` from a separate reviewed coordination worksheet when applicable. Keep covered year and source digest for both. |
   | Self-employed plan statement | `solo_401k_deferrals` (pre-tax only) with `solo_401k_roth_deferrals` (0 when none), `solo_401k_employer`, or `sep_employer`, by owner. Record the signed-off Pub. 560 deduction worksheet separately as `plan_deduction_reviewed`. Each document needs its own digest and source year. |
   | W-2 box 3 / box 7 / box 5 | `ss_wages` / `ss_tips` / `medicare_wages` (informational — box 7 social-security tips are their own category, not folded into box 3) |
@@ -396,7 +396,7 @@ Rules:
   | 1099-B proceeds total | `capital_proceeds`, with top-level `broker_sales` lots (`digital_proceeds` for the crypto part) and `source_sha256`: [Broker sales](references/source-reconciliation.md#broker-sales) |
   | 1099-B box 3 collectibles indicator | `collectibles_transactions` (count marked transactions) AND `collectibles_long_term_gain` (their signed long-term gain or loss, 0 when all were short-term; required beside the count, it prices the Schedule D Tax Worksheet) |
   | 1099-DA box 1f proceeds total | `capital_proceeds` (its per-transaction rows feed `/tax-parse-crypto`'s `broker_reporting`, which routes them to Form 8949). Box 11c (first-sale NFT proceeds, kept out of 1f) → `nft_first_sale_proceeds`, which BLOCKS the tie-out gate |
-  | Any 1099 federal withholding box | `federal_withholding_1099` |
+  | Any 1099 federal withholding box | `federal_withholding_1099`, also for SSA-1099. Keep the box in `boxes` too: an amount there that is missing here stops the record |
   | SSA-1099 box 5 | `ss_benefits` (may be NEGATIVE when repayments exceed gross — record the negative as-is; the gate switches to a Pub 915 advisory instead of a sum tie) |
   | 1099-NEC box 1 (TY2025) / box 1a (TY2026, already includes 1b/1d) / reviewed 1099-MISC business box 3 and boxes 5/6 / 1099-K box 1a (business/gig) | `self_employment_gross` (the builder takes Schedule C line 1 from the ledger: record cash income in a receipt-level book, never on line 1 alone; EXACT to the receipt-level books when both a 1099-NEC and a business 1099-K are present, see [source reconciliation](references/source-reconciliation.md)) |
   | Form 1099-K box 1a and personal receipts | Record the original gross in `form_1099k_box_1a` and the reviewed personal portion in `personal_1099k`. For a business return, follow the [personal-routing evidence](references/source-reconciliation.md#business-forms-1099-nec-and-1099-k). |

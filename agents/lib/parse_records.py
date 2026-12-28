@@ -37,8 +37,9 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 from agents.lib.parse_utils import SourceText  # noqa: E402
 from agents.lib.secure_fs import atomic_path, redact, secure_path  # noqa: E402
-from agents.lib.tax_computations.federal.source_reconciliation import CARE_MONEY  # noqa: E402
-from agents.lib.tie_out import LedgerRecord, TieOutError, _is_w2c, _w2_form, load_ledger, unprinted_amounts  # noqa: E402
+from agents.lib.tax_computations.federal.business_deductions import W2_DEFERRAL  # noqa: E402
+from agents.lib.tax_computations.federal.source_reconciliation import CARE_MONEY, W2_403B_DEFERRAL, W2_ROTH_DEFERRAL, _base_form  # noqa: E402
+from agents.lib.tie_out import WITHHELD_1099, LedgerRecord, TieOutError, _is_w2c, _w2_form, load_ledger, unprinted_amounts  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
     SourceInventory,
     WorkspaceError,
@@ -224,25 +225,57 @@ def _return_year(workspace: Path) -> object:
 # The boxes of a W-2 whose number alone says what they are, by the category that `tax-parse` gives them.
 _W2_BOXES = {1: "wages", 2: "federal_withholding_w2", 3: "ss_wages", 4: "ss_tax_withheld", 5: "medicare_wages", 6: "medicare_tax_withheld",
              10: CARE_MONEY}
+_ALWAYS_NEEDED = {"wages", "federal_withholding_w2", WITHHELD_1099, CARE_MONEY, W2_DEFERRAL}
 _BOX_NUMBER = re.compile(r"\W*(?:box\W*)?(\d{1,2})(?![\w.,])", re.IGNORECASE)
+# The codes of box 12 for pay that shares the one yearly limit of a person. The letter behind 12 is the row: 12a D.
+_BOX_12 = re.compile(r"\W*(?:[Bb][Oo][Xx]\W*)?12[a-dA-D]?(?!\w)(?:\W+(?:[Cc]ode\W+)?([A-Z]{1,2})\b)?")
+_CODED_AMOUNT = re.compile(r"\b([A-Z]{1,2})\b[^A-Za-z\d]*(?:amount[^A-Za-z\d]*)?(\d[\d,]*(?:\.\d+)?)")
+_BOX_12_CODES = {W2_DEFERRAL: ("D", "E", "AA", "BB"), W2_ROTH_DEFERRAL: ("AA", "BB"), W2_403B_DEFERRAL: ("E", "BB")}
+_FEDERAL_WITHHELD = re.compile(r"\bfederal\W+(?:income\W+)?(?:tax\W+)?withh", re.IGNORECASE)
+_BOX_4_IS_WITHHELD = {f"1099{name}" for name in ("INT", "DIV", "OID", "R", "B", "G", "MISC", "NEC", "K", "DA")}
+
+
+def _number_of(value: object) -> float | None:
+    try:
+        return float(str(value).replace(",", "").replace("$", "").strip())
+    except ValueError:
+        return None
+
+
+def _read_in_boxes(record: dict) -> dict[str, list[float]]:
+    """The amounts that the record read beside its boxes, by the category that each of them has."""
+    boxes, form = record.get("boxes"), str(record.get("form_type"))
+    read: dict[str, list[float]] = {}
+    if not isinstance(boxes, dict) or record.get("skipped"):
+        return read
+    if _w2_form(form) is not None and not _is_w2c(form):
+        coded: list[tuple[str, float]] = []
+        for label, value in boxes.items():
+            number, amount, row = _BOX_NUMBER.match(str(label)), _number_of(value), _BOX_12.match(str(label))
+            if number and int(number[1]) in _W2_BOXES and amount is not None:
+                read.setdefault(_W2_BOXES[int(number[1])], []).append(amount)
+            elif row and row[1] and amount is not None:
+                coded.append((row[1], amount))
+            elif row:
+                coded += [(code, _number_of(printed) or 0.0) for code, printed in _CODED_AMOUNT.findall(str(value))]
+        if coded:
+            read |= {category: [sum(amount for code, amount in coded if code in codes)] for category, codes in _BOX_12_CODES.items()}
+    elif "1099" in form and not record.get("misc_income"):  # Form 1099-MISC has an inventory of its own
+        withheld = [amount for label, value in boxes.items() if (amount := _number_of(value)) is not None and (
+            _FEDERAL_WITHHELD.search(str(label)) or _base_form(form) in _BOX_4_IS_WITHHELD and re.fullmatch(r"\W*(?:box\W*)?4\W*", str(label), re.IGNORECASE))]
+        if withheld:
+            read[WITHHELD_1099] = [*withheld, sum(withheld)]  # one statement can hold several forms
+    return read
 
 
 def _boxes_that_disagree(record: dict) -> list[str]:
-    """The categories of a W-2 whose amount is not the one that the record itself read beside the number of the box."""
-    boxes, key_boxes, form = record.get("boxes"), {CARE_MONEY: 0} | (record.get("key_boxes") or {}), str(record.get("form_type"))
-    if not isinstance(boxes, dict) or record.get("skipped") or _w2_form(form) is None or _is_w2c(form):
-        return []
-    read: dict[str, list[float]] = {}
-    for label, value in boxes.items():
-        number = _BOX_NUMBER.match(str(label))
-        category = _W2_BOXES.get(int(number[1]), "") if number else ""
-        try:
-            amount = float(str(value).replace(",", "").replace("$", "").strip())
-        except ValueError:
-            continue
-        if category in key_boxes and category not in (record.get("amount_parts") or {}) and category not in (record.get("read_by_person") or []):
-            read.setdefault(category, []).append(amount)
-    return [category for category, amounts in read.items() if all(abs(amount - key_boxes[category]) > 1 for amount in amounts)]
+    """The categories whose amount is not the one that the record itself read beside the box.
+
+    A category that the record lost counts as 0 where the return needs it: pay, tax withheld, care money and pay put into a 401(k)."""
+    key_boxes, explained = record.get("key_boxes") or {}, [*(record.get("amount_parts") or {}), *(record.get("read_by_person") or [])]
+    return [category for category, amounts in _read_in_boxes(record).items()
+            if category not in explained and (category in key_boxes or category in _ALWAYS_NEEDED)
+            and all(abs(amount - key_boxes.get(category, 0)) > 1 for amount in amounts)]
 
 
 def _require_printed_amounts(workspace: Path) -> None:

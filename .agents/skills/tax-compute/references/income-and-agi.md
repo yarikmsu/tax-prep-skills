@@ -409,7 +409,8 @@ unrelated code-B correction on another lot from corrupting the total).
 into 401(k) and 403(b) plans (W-2 box 12 D, E, AA, BB) over all jobs of one person. What is above
 `federal.retirement_401k.elective_deferral`, with the catch-up of their age, goes on **1040 line 1h** and in
 `form_1040.deferrals_above_limit_on_line_1h`, also when a plan pays it back by April 15. Tell the person to ask one plan to pay it back by then. A part that is Roth money, or
-a 403(b) catch-up of 15 years, goes in `form_1040.deferrals_above_limit_not_on_line_1h` and not on line 1h.
+a 403(b) catch-up of 15 years, goes in `form_1040.deferrals_above_limit_not_on_line_1h` and not on line 1h. The tie-out
+accepts there no more than the W-2 records show as `w2_roth_deferrals` (AA, BB) and `w2_403b_deferrals` (E, BB).
 
 **ESPP §423 disposition split (J2):** For ESPP sales, use
 `compute_espp_disposition()` from `agents/lib/tax_computations/` with the Form
