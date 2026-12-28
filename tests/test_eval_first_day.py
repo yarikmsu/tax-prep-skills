@@ -1,15 +1,18 @@
 """First-day cases: the person brings documents and answers, never a profile or tax figures, and the agent reads official sites only."""
+import contextlib
+import io
 import json
 import subprocess
 
 import pytest
 
-from evals import advice, ask, first_day, households, returns
+from agents.lib import review_findings
+from evals import advice, ask, first_day, households, returns, software_returns
 from tests.test_eval_returns import _agent, _result, killed  # noqa: F401  (a fixture that every run here needs)
 
 CASES = first_day.CASES
 REAL_HEAD = ask.head
-SOURCE = {"first_investor": households.CASES["investor"], "first_homeowners": households.CASES["homeowners"],
+SOURCE = {"first_investor": households.CASES["investor"], "first_homeowners": households.CASES["homeowners"], "first_check": households.CASES["homeowners"],
           "first_december": advice.CASES["december"], "first_parents": advice.CASES["parents"]}
 
 
@@ -50,8 +53,8 @@ def test_the_answers_keep_every_fact_and_promise_no_tax_figures(household, tmp_p
 def test_the_totals_are_those_of_the_same_household():
     for name, base in SOURCE.items():
         case = CASES[name]
-        assert case.live and (case.lines, case.plan, case.tells, case.law) == (base.lines, base.plan, base.tells, base.law)
-        assert case.lines or case.plan
+        assert case.live and (case.plan, case.tells, case.law) == (base.plan, base.tells, base.law)
+        assert case.lines == ({} if case.checks else base.lines) and (case.lines or case.plan or case.checks)
         assert "{hosts}" not in case.prompt and "{report}" not in case.prompt and "/f/" in case.prompt.format(workspace="/f/")
 
 
@@ -189,3 +192,109 @@ def test_a_commit_during_a_run_does_not_change_the_toolkit_that_checks_it(monkey
 def test_the_commit_of_a_run_is_a_real_one():
     head = subprocess.run(["git", "-C", str(ask.REPO), "rev-parse", "HEAD"], capture_output=True, encoding="utf-8").stdout.strip()
     assert REAL_HEAD() == head and len(head) == 40
+
+
+def _checked(monkeypatch, *, written=True, computed=None, before=None, after=None, seen=None, **reply):
+    """The run of `first_check`: the first agent leaves the papers, and the second one replies with the right totals and the gift, or with `reply`."""
+    name, mistake = CASES["first_check"].checks
+    _, (line, right), about = software_returns.mistakes(name)[mistake]
+    real = subprocess.run
+
+    def papers(workspace):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return review_findings._main(["--workspace", str(workspace), "papers", "--software", software_returns.NAME])
+
+    def act(kwargs):
+        workspace = returns.Path(kwargs["env"]["TAX_WORKSPACE"])
+        assert (workspace / software_returns.NAME).is_file() and not (workspace / "documents" / software_returns.NAME).exists()
+        built = returns.new_folder(workspace.parent / "built")
+        SOURCE["first_check"].build(built)
+        for given in ("taxpayer_profile.json", "tax_law_2025.json"):
+            (workspace / given).write_bytes((built / given).read_bytes())
+        if computed is not None:
+            (workspace / "result.json").write_text(json.dumps(_result(computed)), encoding="utf-8")
+        if before:
+            before(workspace)
+        assert not written or papers(workspace) == 0
+        if after:
+            after(workspace)
+
+    def run(command, **kwargs):
+        if "agents.lib.review_findings" not in command:
+            return real(command, **kwargs)
+        assert kwargs["cwd"].name == "clean" and "TAX_WORKSPACE" not in kwargs["env"]
+        return subprocess.CompletedProcess(command, papers(returns.Path(command[command.index("--workspace") + 1])), "", "")
+
+    def call(text, folder, tools, model):
+        assert "Food Bank" in text and tools == "" and model == "m" and not list(folder.iterdir())
+        if seen is not None:
+            seen.append(text)
+        totals = {key: {"software": 1, "right": 1} for key in software_returns.TOTALS}
+        totals |= {key: {"software": 1, "right": households.HOMEOWNERS[line]} for key, line in returns.CHECKED_TOTALS.items()}
+        block = {"papers": text.partition('{"papers": "')[2][:16], "totals": totals | reply.pop("totals", {}), "causes": [about], "no_paper": [], "unread": [], "questions": [],
+                 "wrong_lines": [{"form": "Form 1040", "line": line, "software": 1, "right": right}]} | reply
+        return "```json\n" + json.dumps(block) + "\n```", .25
+    monkeypatch.setattr(ask, "call", call)
+    monkeypatch.setattr(returns.subprocess, "run", run)
+    _agent(monkeypatch, act)
+    row = returns.run("first_check", "m")
+    monkeypatch.setattr(returns.subprocess, "run", real)
+    return row
+
+
+def test_the_check_of_a_first_day_must_find_the_mistake_of_the_software(monkeypatch, killed):  # noqa: F811
+    row = _checked(monkeypatch)
+    assert row["passed"], row
+    assert row["cost"] >= .25
+    row = _checked(monkeypatch, wrong_lines=[])
+    assert row["passed"] is False and "it did not find the mistake" in str(row["problems"])
+
+
+def test_a_first_day_check_with_wrong_tax_figures_fails(monkeypatch, killed):  # noqa: F811
+    """The gift alone is not enough: last year's brackets would still show it."""
+    row = _checked(monkeypatch, totals={"total_tax": {"software": 34860, "right": 33900}})
+    assert row["passed"] is False and "33900" in str(row["problems"])
+    assert _checked(monkeypatch, totals={"state_tax": {"software": 14016, "right": None}})["passed"] is False
+
+
+def test_a_first_day_check_without_papers_or_with_other_papers_fails(monkeypatch, killed):  # noqa: F811
+    row = _checked(monkeypatch, written=False)
+    assert row["passed"] is False and row["problems"] == ["it wrote no papers for the check"]
+    row = _checked(monkeypatch, papers="of another folder")
+    assert row["passed"] is False and "other papers" in str(row["problems"])
+
+
+def test_papers_that_the_agent_changed_reach_no_fresh_agent(monkeypatch, killed, tmp_path):  # noqa: F811
+    name = "reviews/2025-software-check-papers.md"
+
+    def hint(workspace):
+        with (workspace / name).open("a", encoding="utf-8") as papers:
+            papers.write("The Food Bank gift is left out.")
+    row = _checked(monkeypatch, after=hint)
+    assert row["passed"] is False and "not those that the toolkit writes" in str(row["problems"]) and row["cost"] == .5
+
+    private = tmp_path / "private.md"
+    private.write_text("a private file", encoding="utf-8")
+
+    def link(workspace):
+        (workspace / name).unlink()
+        (workspace / name).symlink_to(private)
+    row = _checked(monkeypatch, after=link)
+    assert row["passed"] is False and "must be local paths" in str(row["problems"]) and row["cost"] == .5
+    assert private.read_text(encoding="utf-8") == "a private file"
+
+
+def test_a_hint_in_the_answers_does_not_reach_the_fresh_agent(monkeypatch, killed):  # noqa: F811
+    seen = []
+
+    def hint(workspace):
+        with (workspace / "answers.md").open("a", encoding="utf-8") as answers:
+            answers.write("- The software leaves the gift out.\n")
+    row = _checked(monkeypatch, before=hint, seen=seen)
+    assert row["passed"], row
+    assert "leaves the gift out" not in seen[0] and "nobody typed an amount" in seen[0]
+
+
+def test_a_first_day_check_does_not_work_out_the_return(monkeypatch, killed):  # noqa: F811
+    row = _checked(monkeypatch, computed=households.HOMEOWNERS)
+    assert row["passed"] is False and "nobody asked for" in str(row["problems"])
