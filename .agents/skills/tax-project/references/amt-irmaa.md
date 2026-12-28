@@ -7,6 +7,9 @@ a projected AMT credit into the return or rollover records.
 
 ## Form 6251 forecast
 
+Without a worksheet, the page says how much of such items would fit before this tax starts, from the amounts that the plan
+knows. With no stock options and none of the other items below, a person can leave the worksheet out.
+
 Ask about every Form 6251 preference, AMT basis difference and special method,
 using the covered year's [IRS instructions](https://www.irs.gov/instructions/i6251).
 The supported path includes unsold ISO exercise spreads, specified private

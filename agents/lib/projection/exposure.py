@@ -29,6 +29,12 @@ AMT_NOT_MODELED = (
     "payment recommendations exclude AMT and may be too low. This is not a zero-AMT finding."
 )
 
+AMT_ROOM = (
+    "AMT NOT MODELED. The amounts that this plan knows bring none: about ${room:,.0f} of other items, such as the paper gain of incentive "
+    "stock options that you exercise and keep, would have to come on top before this tax starts. The plan does not know such items. With "
+    "any of them, complete amt_projection: the federal tax and the payments here exclude AMT, and then they may be too low."
+)
+
 AMT_HELD = ("The projection worked the alternative minimum tax and found none. A plan does not work it again, and a large "
             "enough change can bring it in.")
 
@@ -136,6 +142,55 @@ def _regular_foreign_tax_credit(raw, federal: FederalProjection,
     return credit
 
 
+def _amt_law(tax_law: dict, fs: str) -> tuple[dict, dict, float]:
+    """The covered year's `federal.amt`, its exemption and phase-out for this status, and the start of the 28% rate."""
+    fed = tax_law.get("federal")
+    cfg = fed.get("amt") if isinstance(fed, dict) else None
+    if not isinstance(cfg, dict):
+        raise ProjectionError("Fetch covered-year federal.amt exemptions, phase-outs and breakpoint")
+    key = "mfj" if fs in {"MFJ", "QSS"} else "mfs" if fs == "MFS" else "single"
+    indexed = {}
+    for name in ("exemption", "phaseout_start"):
+        block = cfg.get(name)
+        value = _number(block.get(key) if isinstance(block, dict) else None, f"federal.amt.{name}.{key}")
+        if value <= 0:
+            raise ProjectionError(f"Fetch a positive covered-year federal.amt.{name}.{key}")
+        indexed[name] = value
+    breakpoint = _number(cfg.get("rate_28_breakpoint"), "federal.amt.rate_28_breakpoint")
+    if breakpoint <= 0:
+        raise ProjectionError("Fetch a positive covered-year AMT breakpoint")
+    return cfg, indexed, breakpoint
+
+
+def _amt_room(federal: FederalProjection, proj: ProjectedInputs, tax_law: dict, fs: str, year: int | None, foreign_credit: float,
+              net_ltcg: float, cg_zero, cg_fifteen) -> float:
+    """How much of items that this plan does not know, in whole thousands, fits before Form 6251 has a tax. 0 when that cannot be said.
+
+    What is unsure counts against the person: every itemized deduction as state tax, every deduction of Schedule 1-A as the senior one."""
+    if type(year) is not int:
+        return 0.0
+    try:
+        cfg, indexed, breakpoint = _amt_law(tax_law, fs)
+        itemized, extra = federal.deduction if federal.itemized else 0.0, federal.schedule_1a_deduction
+
+        def owed(items: float) -> float:
+            return compute_form_6251(
+                taxable_income=round(federal.gross_income - federal.adjustments - federal.deduction - extra
+                                     - federal.charitable_non_itemizer_deduction - federal.qbi_deduction, 2),
+                filing_status=fs, tax_year=year, regular_tax=round(federal.tax_before_credits - foreign_credit, 2), **indexed,
+                rate_28_breakpoint=breakpoint, salt_deducted=itemized, standard_deduction_taken=0.0 if federal.itemized else federal.deduction,
+                iso_bargain_element=items, senior_deduction=extra, qualified_dividends=proj.qualified_dividends, net_ltcg=net_ltcg,
+                zero_pct_limit=cg_zero, fifteen_pct_limit=cg_fifteen, exemption_phaseout_rate=cfg.get("phaseout_rate"))["amt"]
+
+        fits, too_much = 0, 10_000  # thousands
+        while too_much - fits > 1:
+            middle = (fits + too_much) // 2
+            fits, too_much = (middle, too_much) if owed(middle * 1000.0) <= 0 else (fits, middle)
+        return fits * 1000.0
+    except (ProjectionError, ValueError):
+        return 0.0
+
+
 def apply_projected_amt(federal: FederalProjection, proj: ProjectedInputs,
                         profile: dict, tax_law: dict, fs: str, year: int | None,
                         net_ltcg: float, cg_zero, cg_fifteen,
@@ -146,15 +201,18 @@ def apply_projected_amt(federal: FederalProjection, proj: ProjectedInputs,
         raise ProjectionError("Use amt_projection.regular_foreign_tax_credit with an AMT worksheet; do not also supply foreign_tax_credit_projection")
     if raw is None:
         _unmodeled_credit_screen(profile, foreign_credit_reviewed=regular is not None)
+        ftc = 0.0 if regular is None else _regular_foreign_tax_credit(regular, federal, profile, fs, year)
+        exercised = (profile.get("flags") or {}).get("has_iso_exercise") is True
+        room = 0.0 if exercised else _amt_room(federal, proj, tax_law, fs, year, ftc, net_ltcg, cg_zero, cg_fifteen)
+        note = AMT_ROOM.format(room=room) if room else AMT_NOT_MODELED
         if regular is None:
-            return replace(federal, amt_note=AMT_NOT_MODELED)
-        ftc = _regular_foreign_tax_credit(regular, federal, profile, fs, year)
+            return replace(federal, amt_note=note)
         # A nonrefundable credit offsets regular income tax, never SE tax,
         # Additional Medicare or NIIT. Rebuild before flooring the income tax
         # rather than subtracting the credit from the already floored total.
         total = round(line_22_tax(federal.tax_before_credits, 0.0, federal.ctc + ftc)
                       + federal.se_tax + federal.additional_medicare + federal.niit, 2)
-        return replace(federal, foreign_tax_credit=ftc, amt_note=AMT_NOT_MODELED,
+        return replace(federal, foreign_tax_credit=ftc, amt_note=note,
                        total_tax=total,
                        balance=round(total - federal.withholding - federal.estimates_paid, 2))
     if not isinstance(raw, dict) or set(raw) - _AMT_KEYS:
@@ -206,21 +264,7 @@ def apply_projected_amt(federal: FederalProjection, proj: ProjectedInputs,
         opening = _number(prior["amt_credit_carryforward"], "profile prior AMT credit")
         if round(opening, 2) != round(amounts["prior_minimum_tax_credit"], 2):
             raise ProjectionError("Resolve the prior minimum-tax credit with the profile carryforward")
-    fed = tax_law.get("federal")
-    cfg = fed.get("amt") if isinstance(fed, dict) else None
-    if not isinstance(cfg, dict):
-        raise ProjectionError("Fetch covered-year federal.amt exemptions, phase-outs and breakpoint")
-    key = "mfj" if fs in {"MFJ", "QSS"} else "mfs" if fs == "MFS" else "single"
-    indexed = {}
-    for name in ("exemption", "phaseout_start"):
-        block = cfg.get(name)
-        value = _number(block.get(key) if isinstance(block, dict) else None, f"federal.amt.{name}.{key}")
-        if value <= 0:
-            raise ProjectionError(f"Fetch a positive covered-year federal.amt.{name}.{key}")
-        indexed[name] = value
-    breakpoint = _number(cfg.get("rate_28_breakpoint"), "federal.amt.rate_28_breakpoint")
-    if breakpoint <= 0:
-        raise ProjectionError("Fetch a positive covered-year AMT breakpoint")
+    cfg, indexed, breakpoint = _amt_law(tax_law, fs)
     # Form 6251 refigures line 1 below zero when deductions exceed income.
     # Section 68 does not apply for AMT (§56(b)(1)(E)); reverse the regular
     # haircut before the engine adds the full deducted SALT back.
