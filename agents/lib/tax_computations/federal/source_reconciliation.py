@@ -635,9 +635,8 @@ def deferral_stops(ledger, result: dict, profile: dict, tax_law: dict, year) -> 
         if record.skipped is None and (amount := dict(record.key_boxes).get(W2_DEFERRAL)):
             by_person.setdefault(record.person, []).append(amount)
     try:
+        shown = _box_amount(form.get("deferrals_above_limit_on_line_1h"), "deferrals_above_limit_on_line_1h")
         elsewhere = _box_amount(form.get("deferrals_above_limit_not_on_line_1h"), "deferrals_above_limit_not_on_line_1h")
-        if not by_person:
-            return []
         if len(by_person.get("joint", [])) > 1 or len(by_person) > 1 and "joint" in by_person:
             return ["Say whose W-2 each one is (`person`): the limit of the pay put into 401(k) and 403(b) plans belongs to one person."]
         if not limits.get("elective_deferral"):
@@ -649,11 +648,13 @@ def deferral_stops(ledger, result: dict, profile: dict, tax_law: dict, year) -> 
             if total > limits["elective_deferral"]:
                 above[person] = round(total - _limit(profile, "primary" if person == "joint" else person, limits, year), 2)
         excess = round(sum(amount for amount in above.values() if amount > 0), 2)
-        shown = _box_amount(form.get("deferrals_above_limit_on_line_1h"), "deferrals_above_limit_on_line_1h")
         if shown - _box_amount(form.get("line_1h_other_earned_income"), "line 1h") > _TOLERANCE:
             return [f"form_1040.deferrals_above_limit_on_line_1h is a part of line 1h: {shown:,.2f} is more than the whole line."]
     except ValueError as exc:
         return [f"Pay above the 401(k) limit: {exc}."]
+    if shown and shown + elsewhere - excess > _TOLERANCE:
+        return [f"form_1040.deferrals_above_limit_on_line_1h taxes {shown:,.2f} of pay as above the 401(k) limit, and the W-2s show {excess:,.2f} above it. "
+                "Correct the field and line 1h, or the person pays tax on income that they do not have."]
     if excess - shown - elsewhere <= _TOLERANCE:
         return []
     return [f"The W-2s of one person show {excess:,.2f} more pay put into 401(k) and 403(b) plans than the yearly limit allows, and the return has "

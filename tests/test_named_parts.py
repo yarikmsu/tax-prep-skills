@@ -78,6 +78,14 @@ def test_pay_above_the_limit_of_a_person_goes_on_line_1h(rows, birth, year, exce
         assert not _deferral(rows, {"line_1h_other_earned_income": 500, "deferrals_above_limit_on_line_1h": 500, "deferrals_above_limit_not_on_line_1h": excess - 500}, birth, year=year)
 
 
+def test_an_excess_that_is_gone_is_not_taxed():
+    """A corrected W-2 brought the pay under the limit, and 6,500 stayed on line 1h."""
+    form = {"line_1h_other_earned_income": 6500, "deferrals_above_limit_on_line_1h": 6500}
+    for rows in ([("primary", 11000), ("primary", 12000)], [], [("primary", 12000), ("primary", 17000)]):
+        assert "taxes 6,500.00" in _deferral(rows, form)[0]
+    assert not _deferral([("primary", 12000), ("primary", 18000)], form)
+
+
 def test_an_age_or_a_limit_that_is_missing_is_asked_for():
     rows = [("primary", 12000), ("primary", 18000)]
     assert "primary.dob" in _deferral(rows, birth=None)[0]
