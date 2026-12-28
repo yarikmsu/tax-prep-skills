@@ -12,7 +12,7 @@ from agents.lib import capabilities, parse_utils, review_findings
 from evals import ca_filing_2025 as filing
 from evals import software_returns
 from evals.fixture import _document
-from evals.households import CASES
+from evals.households import CASES, _pages
 from tests.test_printed_amounts import _scan
 
 RETURN = "return.pdf"
@@ -203,6 +203,16 @@ def test_an_amount_beside_a_bank_number_stays(given, left):
     assert review_findings._without_bank_numbers(given.format("01234" + "5678")) == left
 
 
+@pytest.mark.parametrize("number", ["ZK" + "5421" + "R" + "7385", "zk-" + "5421" + "-" + "7385", "AB" + "123", " ".join("ZK" + "5421" + "R" + "7385")])
+def test_an_account_number_with_letters_is_hidden(number):
+    """The instructions of line 35d: "The number can be up to 17 characters (both numbers and letters)"."""
+    given = "35a Refund 2,067.\n35b Routing number {0} c Type: Checking 35d Account number {1}\n36 Applied to 2026 512."
+    said = review_findings._without_bank_numbers(given.format("01234" + "5678", number))
+    assert said == given.format("X", "X")
+    if len(number) > 5:  # drawn on the line above its label
+        assert review_findings._without_bank_numbers(f"{number}\n35d Account number\n36 Form 1040-ES 512.") == "X\n35d Account number\n36 Form 1040-ES 512."
+
+
 def test_the_papers_hold_no_bank_number(workspace, capsys):
     _document(workspace / RETURN, "Form 1040", [("24 Total tax", "13,933."), ("35d Account number", "98765" + "43210")])
     assert _run(workspace, capsys, "papers")[0] == 0
@@ -389,6 +399,49 @@ def test_an_amount_of_another_line_is_not_the_total(workspace, capsys, read):
     assert CLEAN in _check(workspace, capsys, totals=_total("total_tax", 15933, 15933))[1]
 
 
+_FIVE_LINES = [("11a Adjusted gross income", "142,500."), ("24 Total tax", "15,933."), ("33 Total payments", "16,000."),
+               ("64 Total tax", "4,949."), ("78 Total payments", "5,800.")]
+
+
+@pytest.mark.parametrize("title, one_year", [("Prior year comparison - Form 1040 (2024)", True), ("Form 1040 (2024), applied to your 2025 tax", False),
+                                             ("Comparison 2024 and 2025", False), ("Worksheet", False)])
+def test_the_total_of_another_year_is_not_this_years(workspace, capsys, title, one_year):
+    _pages(workspace / RETURN, ("Form 1040 (2025)", _FIVE_LINES), (title, [("24 Total tax", "13,933.")]))
+    said = _check(workspace, capsys)[1]
+    assert "NOT CHECKED: federal total tax (Form 1040 line 24)" in said and "15,933.00" in said and CLEAN not in said
+    said = _check(workspace, capsys, totals=_total("total_tax", 15933, 15933))[1]
+    assert (CLEAN in said) is one_year and ("more than one amount" in said) is not one_year
+
+
+def test_both_years_on_one_line_are_no_answer(workspace, capsys):
+    _document(workspace / RETURN, "Form 1040 (2025)", [(name, "13,933. 15,933." if name == "24 Total tax" else amount) for name, amount in _FIVE_LINES])
+    assert "more than one amount" in _check(workspace, capsys)[1]
+
+
+def test_a_line_that_quotes_a_total_is_not_its_line(workspace, capsys):
+    """Schedule A line 2 names line 11 and has an amount of its own beside it."""
+    lines = [(name, "13,933." if name == "24 Total tax" else amount) for name, amount in _FIVE_LINES]
+    _pages(workspace / RETURN, ("Form 1040 (2025)", lines), ("Schedule A", [("2 Form 1040 line 11, adjusted gross income", "2 142,500. 10,688.")]))
+    assert CLEAN in _check(workspace, capsys)[1]
+    said = _check(workspace, capsys, totals=_total("agi", 10688, 10688))[1]
+    assert "the check read 10,688.00, and the software return prints 142,500.00 there" in said and CLEAN not in said
+
+
+def test_the_title_says_the_year_of_a_page(workspace, capsys):
+    """Last year's Form 1040 names this year too, on its line 36."""
+    _pages(workspace / RETURN, ("Form 1040 (2025)", _FIVE_LINES),
+           ("Form 1040 (2024)", [("24 Total tax", "13,933."), ("36 Amount applied to your 2025 estimated tax", "500.")]))
+    assert CLEAN in _check(workspace, capsys, totals=_total("total_tax", 15933, 15933))[1]
+
+
+@pytest.mark.parametrize("shown", [True, False])
+def test_a_zero_needs_its_line_on_the_return(workspace, capsys, shown):
+    lines = [row for row in _FIVE_LINES if row[0] != "24 Total tax"] + ([("24 Total tax", "")] if shown else [])
+    _document(workspace / RETURN, "Form 1040", lines)
+    said = _check(workspace, capsys, totals=_total("total_tax", 0, 0))[1]
+    assert (CLEAN in said) is shown and ("does not show that line" in said) is not shown
+
+
 @pytest.mark.parametrize("line", [
     "24 Add lines 22 and 23. This is your total tax . . . . . . 24 13,933.", "24a Add lines 22 and 23. This is your total tax . . . . 24a 13,933.",
     "24 This is your total tax 24 13,933 . 00", "24 Total tax 13,932.60"])
@@ -539,7 +592,12 @@ def test_a_scan_is_not_checked_until_a_person_has_read_it(workspace, capsys):
                        ("late.pdf, box 1 and 2 cannot be read", False), ("late.pdf, box 1 and 2", False), ("late.pdf, box 1: 1,200.00 or 1,700.00, cannot read it", False), ("late.pdf, box 1: 1098.50", True),
                        ("late.pdf, box 1: 1099", True), ("late.pdf, box 12 DD 85", True),
                        ("late.pdf, box 1 of 2 is missing", False), ("late.pdf, box 1 2025", False),
-                       ("late.pdf, box 1a: 0", True), ("late.pdf, Form 1099-INT, box 1: 900.00", True)):
+                       ("late.pdf, box 1a: 0", True), ("late.pdf, Form 1099-INT, box 1: 900.00", True),
+                       ("late.pdf, still missing. Last year's amount was 1480.00", False), ("late.pdf, last year box 1: 1480.00", False),
+                       ("late.pdf, box 1 in 2024: 1480.00", False), ("late.pdf: 1480.00 in 2024", False),
+                       ("late.pdf, waiting for a clearer copy. Page size 2550 x 3300", False), ("late.pdf: 2550 x 3300", False),
+                       ("late.pdf, waiting for box 1: 900.00", False), ("late.pdf, property tax: $4,210", True), ("late.pdf: 900.00", True),
+                       ("late.pdf, box 1 for 2025: 900.00", True)):
         (workspace / "answers.md").write_text(f"{before}\n- {line}\n")
         assert (CLEAN in _check(workspace, capsys)[1]) is read, line
 

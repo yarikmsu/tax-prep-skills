@@ -89,7 +89,8 @@ a time, and skip what `answers.md` or the profile already answers:
 
 A document that is a photo or a scan has no text for the check. Ask the person to read its boxes
 to you, and write them in `answers.md`, one line for each document that starts with its file
-name: `- w2_scan.pdf, W-2: box 1 85,000.00, box 2 9,400.00`. An empty box is `box 2 0`. When two
+name: `- w2_scan.pdf, W-2: box 1 85,000.00, box 2 9,400.00`. An empty box is `box 2 0`. A
+paper without boxes needs a name and a colon: `- tax_bill.pdf, property tax: 4,210.00`. When two
 documents have the same file name, write the folder too: `- spouse/w2_scan.pdf, ...`. Never open the
 picture: it can show a full Social Security number.
 
