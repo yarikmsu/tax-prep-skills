@@ -1693,6 +1693,8 @@ def check_freshness(year: int, workspace: str = ".") -> dict:
                     continue
                 if path == "federal.additional_standard_deduction" and v is None:
                     continue  # A return needs one of the two amounts, and only for age 65 or blindness.
+                if path.startswith("federal.student_loan_phaseout.") and v is None:
+                    continue  # A return needs one of the two columns, and only with such interest.
                 if path == "federal.charitable_substantiation" and v is None:
                     continue  # Applicable filing law requires these for current itemized gifts.
                 if path.startswith("federal.premium_tax_credit") and v in (None, []):
@@ -2255,6 +2257,8 @@ _HALF_YEAR = re.compile(r"^(19|20)[0-9]{2}-H[12]$")
 # derived from the schema by `_sibling_pairs`, so a block the table has not
 # met is covered the day it is seeded.
 _ORDERED_PAIRS = (
+    ("federal.student_loan_phaseout.mfj.start", "federal.student_loan_phaseout.single.start"),
+    ("federal.student_loan_phaseout.mfj.end", "federal.student_loan_phaseout.single.end"),
     ("state.estimated_tax_safe_harbor.prior_year_share_high_income",
      "state.estimated_tax_safe_harbor.prior_year_share"),
     # The four standard deductions sit transposed (filing_statuses.<status>.
@@ -2296,6 +2300,8 @@ _UNORDERED_STATUS_MAPS = frozenset()
 # column — the likeliest ingest slip, since many secondary tables print only
 # single/joint/separate — satisfies every non-strict pair and none of these.
 _STRICT_PAIRS = (
+    ("federal.student_loan_phaseout.single.end", "federal.student_loan_phaseout.single.start"),
+    ("federal.student_loan_phaseout.mfj.end", "federal.student_loan_phaseout.mfj.start"),
     ("federal.capital_gains_rates.zero_pct_limit.hoh",
      "federal.capital_gains_rates.zero_pct_limit.single"),
     ("federal.capital_gains_rates.fifteen_pct_limit.hoh",
@@ -3008,9 +3014,9 @@ def _sanity(data: dict) -> None:
         hi, lo = _get_path(data, higher), _get_path(data, lower)
         if _is_number(hi) and _is_number(lo) and hi <= lo:
             raise TaxLawSetError(
-                f"{higher} ({hi}) is not above {lower} ({lo}) — §1(h) gives it "
-                "its own, strictly higher amount; a copied column is the usual "
-                "cause")
+                f"{higher} ({hi}) is not above {lower} ({lo}) — the law gives it "
+                "its own, strictly higher amount; a copied column or two "
+                "swapped amounts are the usual cause")
     for left, right in _EQUAL_PAIRS:
         a, b = _get_path(data, left), _get_path(data, right)
         if _is_number(a) and _is_number(b) and a != b:
@@ -3576,11 +3582,13 @@ def _needed_figures(workspace: str, year: int, *, plan: bool = False) -> tuple[l
 
 def _for_this_person(result: dict, workspace: str, year: int) -> dict:
     """The answer of `freshness` with one line on this person's own return, for the many empty figures that concern somebody else."""
-    if result["status"] != "INCOMPLETE":
+    if result["status"] not in ("INCOMPLETE", "FRESH"):
         return result
     try:
         rows, notes = _needed_figures(workspace, year)
     except ValueError:  # no profile yet, or one of another year
+        return result
+    if result["status"] == "FRESH" and not (rows or notes):
         return result
     if rows:
         said = "This person's return still needs: " + ", ".join(row["path"] for row in rows) + "."

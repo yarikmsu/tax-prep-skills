@@ -105,6 +105,26 @@ def test_freshness_says_first_if_this_persons_return_has_its_figures(tmp_path):
     assert late["status"] == "STALE" and "this_return" not in late, "an old file needs a look for new law first"
 
 
+def test_a_fresh_file_still_says_what_this_person_needs(tmp_path):
+    """No seed holds these limits, so a file without them is FRESH, and /tax-verify went on."""
+    households.complete_law(tmp_path)
+    path = tmp_path / "taxpayer_profile.json"
+    path.write_text(json.dumps(households.profile("Single", ALEX)))
+    plain = _freshness(tmp_path)
+    assert plain["status"] == "FRESH" and "this_return" not in plain
+    path.write_text(json.dumps(households.profile("Single", ALEX, has_student_loan_interest=True)))
+    assert "still needs: federal.student_loan_phaseout" in _freshness(tmp_path)["this_return"]
+    for edge, amount in (("end", 100000), ("start", 85000)):
+        set_figure(2025, f"federal.student_loan_phaseout.single.{edge}", amount, households.RP_2024_40, str(tmp_path), applies_to=2025)
+    done = _freshness(tmp_path)
+    assert done["status"] == "FRESH" and "this_return" not in done, "the column of a couple is for somebody else"
+    path.write_text(json.dumps(households.profile("Single", ALEX, has_employer_retirement_plan=True)))
+    assert "savers_credit" in _freshness(tmp_path)["this_return"]
+    for column, edge, amount in (("single", "start", 100000), ("mfj", "start", 80000), ("mfj", "end", 90000)):
+        with pytest.raises(ValueError, match="is not above|is below"):
+            set_figure(2025, f"federal.student_loan_phaseout.{column}.{edge}", amount, households.RP_2024_40, str(tmp_path), applies_to=2025)
+
+
 def test_freshness_answers_for_a_plan_too(tmp_path):
     """Before the year ends some figures are not out, so the answer about a return names what no plan reads."""
     households.complete_law(tmp_path)
