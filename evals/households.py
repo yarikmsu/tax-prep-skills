@@ -796,8 +796,8 @@ def landlords(workspace: Path) -> None:
         for name, value in (("special_allowance", 25000), ("phaseout_ceiling", 150000)):
             for status in ("single", "mfj", "hoh", "qss", "mfs"):
                 set_figure(filing.YEAR, f"{part}.rental.{name}.{status}", value / 2 if status == "mfs" else value, source, str(workspace), applies_to=filing.YEAR)
-        for name, value in (("phaseout_rate", .5), ("minimum_active_ownership", .1), ("residential_recovery_years", 27.5), ("macrs_first_year", 1987)):
-            set_figure(filing.YEAR, f"{part}.rental.{name}", value, source, str(workspace), applies_to=filing.YEAR)
+        for rule, figure in (("phaseout_rate", .5), ("minimum_active_ownership", .1), ("residential_recovery_years", 27.5), ("macrs_first_year", 1987)):
+            set_figure(filing.YEAR, f"{part}.rental.{rule}", figure, source, str(workspace), applies_to=filing.YEAR)
     write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 81000, 10000, 3100)
     write_w2(documents / "W2_Harbor.pdf", "Harbor Health Group", "98-7654321", "Robin Sample", 57000, 6000, 2700)
     write_secure(documents / "rental_2025.csv", "date,item,kind,amount\n2025-12-31,Rent received January to December,income,24000.00\n"
