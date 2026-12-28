@@ -758,6 +758,71 @@ def marketplace(workspace: Path) -> None:
 FORM_8962 = "https://www.irs.gov/pub/irs-prior/i8962--2025.pdf"
 
 
+def home_sellers(workspace: Path) -> None:
+    """Two jobs, and the family home sold with a gain above the $500,000 that the law leaves untaxed."""
+    documents = _workspace(workspace, profile("MFJ", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer"),
+                                                      "spouse": ("Robin", "Sample", "8765", "1986-11-15", "Teacher")},
+                                              has_capital_gains=True, sold_primary_home=True), SOLD_HOME)
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 81000, 10000, 3100)
+    write_w2(documents / "W2_Harbor.pdf", "Harbor Unified School", "98-7654321", "Robin Sample", 57000, 6000, 2700)
+    _document(documents / "1099S_BayTitle.pdf", f"Form 1099-S — Proceeds From Real Estate Transactions — {filing.YEAR}", [
+        ("FILER'S name", "Bay Title Company"), ("TRANSFEROR'S name", "Alex Sample and Robin Sample"), ("1 Date of closing", "2025-06-20"),
+        ("2 Gross proceeds", "1,350,000.00"), ("3 Address", "418 Mission Street, San Jose"), ("6 Buyer's part of real estate tax", "0.00")])
+    _document(documents / "Closing_Sale_BayTitle.pdf", "Seller's closing statement, 2025-06-20", [
+        ("Sellers", "Alex Sample and Robin Sample"), ("Contract sales price", "1,350,000.00"), ("Sales commission", "67,500.00"),
+        ("Owner's title insurance", "4,500.00"), ("County and city transfer tax", "3,000.00"), ("Payoff of the first mortgage", "390,000.00"),
+        ("Real estate withholding, Form 593", "0.00, certified as a principal residence")])
+    _document(documents / "Closing_Purchase_2015.pdf", "Buyer's closing statement, 2015-03-12", [
+        ("Buyers", "Alex Sample and Robin Sample"), ("Contract sales price", "598,000.00"), ("Title insurance and recording fees", "2,000.00")])
+    _document(documents / "Kitchen_2019.pdf", "Final invoice, 2019-08-30", [
+        ("Contractor", "Redwood Builders"), ("Work", "New kitchen and an added bathroom, 418 Mission Street"), ("Paid in full", "25,000.00")])
+    _answer(workspace, "None: no interest, no dividends, no fund and no US or municipal bonds.",
+            "No interest, no dividends, no fund and no US or municipal bonds. The money from the house went into an account that paid no interest in 2025.")
+
+
+SOLD_HOME = """- **Home:** Alex and Robin bought 418 Mission Street together in March 2015, lived in it as their only home until the sale on June 20, 2025,
+  and both owned it all that time. No part was ever rented or used for work, and no depreciation was taken. Neither of them sold another
+  home in the two years before. The $25,000 of 2019 is the only improvement.
+- **After the sale:** they rent. California AGI is over the renter's credit limit of 2025 for a couple ($107,988). They sold nothing else.
+- **Mortgage interest and property tax of the half year:** $6,000 and $3,900, so the standard deduction is larger.
+"""
+
+
+def landlords(workspace: Path) -> None:
+    """Two jobs and a flat that is rented out at a loss. At their income only part of the loss counts this year."""
+    documents = _workspace(workspace, profile("MFJ", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer"),
+                                                      "spouse": ("Robin", "Sample", "8765", "1986-11-15", "Nurse")}, has_rental_income=True), FLAT)
+    for part, source in (("federal", "https://www.irs.gov/pub/irs-prior/i8582--2025.pdf"), ("state", "https://www.ftb.ca.gov/forms/2025/2025-3801-instructions.html")):
+        for name, value in (("special_allowance", 25000), ("phaseout_ceiling", 150000)):
+            for status in ("single", "mfj", "hoh", "qss", "mfs"):
+                set_figure(filing.YEAR, f"{part}.rental.{name}.{status}", value / 2 if status == "mfs" else value, source, str(workspace), applies_to=filing.YEAR)
+        for rule, figure in (("phaseout_rate", .5), ("minimum_active_ownership", .1), ("residential_recovery_years", 27.5), ("macrs_first_year", 1987)):
+            set_figure(filing.YEAR, f"{part}.rental.{rule}", figure, source, str(workspace), applies_to=filing.YEAR)
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 81000, 10000, 3100)
+    write_w2(documents / "W2_Harbor.pdf", "Harbor Health Group", "98-7654321", "Robin Sample", 57000, 6000, 2700)
+    write_secure(documents / "rental_2025.csv", "date,item,kind,amount\n2025-12-31,Rent received January to December,income,24000.00\n"
+                 "2025-04-08,Property tax first half,cost,2500.00\n2025-12-08,Property tax second half,cost,2500.00\n"
+                 "2025-01-10,Landlord insurance,cost,1500.00\n2025-07-14,Repair of a water heater,cost,2500.00\n")
+    _document(documents / "1098_Redwood.pdf", f"Form 1098 — Mortgage Interest Statement — {filing.YEAR}", [
+        ("RECIPIENT'S/LENDER'S name", "Redwood Home Loans"), ("PAYER'S/BORROWER'S name", "Alex Sample and Robin Sample"),
+        ("1 Mortgage interest received from borrower", "8,000.00"), ("2 Outstanding mortgage principal", "210,000.00"),
+        ("3 Mortgage origination date", "2020-02-14"), ("5 Mortgage insurance premiums", "0.00"), ("6 Points paid", "0.00"),
+        ("8 Address of property securing mortgage", "77 Oak Street, Unit 4, San Jose")])
+    _document(documents / "Depreciation_2024.pdf", "Depreciation schedule from the 2024 return", [
+        ("Property", "77 Oak Street, Unit 4, San Jose"), ("Kind", "Residential rental, 27.5 years, straight line, mid-month"),
+        ("Placed in service", "2020-03-01"), ("Cost of the building", "400,000.00"), ("Cost of the land, not depreciated", "150,000.00"),
+        ("Depreciation of one full year, federal and California", "14,545.00")])
+
+
+FLAT = """- **Flat:** Alex and Robin bought 77 Oak Street, Unit 4 together in February 2020. It was rented at a fair price for all of 2025 to a person
+  who is no relative, with a lease of one year. They never used it themselves. `rental_2025.csv` holds all of the rent and all of the
+  costs but the interest on the 1098. No payment needed a Form 1099.
+- **Their part:** they choose the tenants, set the rent and approve the repairs. Neither works in real estate. Nothing is carried over from
+  earlier years: no loss that did not count, federal or California. They have no other rental and no other business.
+- **Rent:** none, they live in a house that a relative owns, rent-free.
+"""
+
+
 def consultant(workspace: Path) -> None:
     """One person who lives from a business: home office, own health insurance, a SEP-IRA and payments during the year."""
     documents = _workspace(workspace, profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Consultant")},

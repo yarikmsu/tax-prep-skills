@@ -27,7 +27,7 @@ from pathlib import Path
 from agents.lib import review_findings
 from evals import ask, filing_2026
 from evals.ca_filing_2025 import YEAR
-from evals.households import CASES, _pages, college_parent, consultant, first_job, fund_owners, high_earners, job_changer, laid_off, marketplace, saver, working_family
+from evals.households import CASES, _pages, college_parent, consultant, first_job, fund_owners, high_earners, home_sellers, job_changer, laid_off, landlords, marketplace, saver, working_family
 
 NAME = "software_return.pdf"
 TOTALS = dict(review_findings._TOTALS + review_findings._CALIFORNIA_TOTALS)
@@ -131,6 +131,12 @@ RETURNS = {
     "marketplace": Software(
         dict(wages=40000, refund=11700, pensions=(10000, 10000), early=10000, amt=1722, withheld=3000, withheld_1099=3170, ca_less=11700,
              renter=60, ca_withheld=1200), {"amt": 0}, ("17", 1722), "the advance credit for health insurance is not paid back", build=marketplace),
+    # 1,350,000 less 75,000 for the sale, and a cost of 625,000: 650,000, of which 500,000 is not taxed. California has the same rule.
+    "home_sellers": Software(dict(joint=True, wages=138000, long=150000, withheld=16000, ca_withheld=5800), {"long": 650000}, ("7a", 150000),
+                             "the gain that is not taxed on a home is not taken out", build=home_sellers),
+    # Rent 24,000, costs 17,000 and depreciation 14,545: a loss of 7,545. 25,000 less half of the 38,000 above 100,000 is the most that counts.
+    "landlords": Software(dict(joint=True, wages=138000, refund=-6000, withheld=16000, ca_withheld=5800), {"refund": -7545}, ("8", -6000),
+                          "the loss of the flat is deducted above its limit", build=landlords),
     # Schedule C: 150,000 less 20,000 and an office of 300 x $5. The deduction for business income stops at 20% of 76,471.76.
     "consultant": Software(dict(business=128500, own_plans=27200, estimated=24000, ca_estimated=4500), {"qbi_limit": False}, ("13a", 15294.35),
                            "the deduction for business income is above 20% of taxable income", build=consultant),
@@ -201,6 +207,15 @@ MORE: dict[str, tuple[tuple[dict, tuple[str, float], str], ...]] = {
         ({"ca_early": 0}, ("63", 250), "California's tax on early 401(k) money is left out"),
         ({"refund": 0, "ca_less": 0}, ("8", 11700), "the unemployment pay is left out"),
         ({"renter": 0}, ("46", 60), "the renter's credit is left out")),
+    "home_sellers": (
+        ({"long": 0}, ("7a", 150000), "the sale of the home is left out"),
+        ({"long": 225000}, ("7a", 150000), "the costs of the sale are not deducted"),
+        ({"long": 400000}, ("7a", 150000), "the couple takes the smaller exclusion of one person"),
+        ({"long": 175000}, ("7a", 150000), "the new kitchen is not part of the cost"),
+        ({"on_investments": 0}, ("23", 1444), "the 3.8% tax on investment income is left out")),
+    "landlords": (
+        ({"refund": 7000}, ("8", -6000), "the flat is not depreciated"),
+        ({"refund": 0}, ("8", -6000), "none of the loss of the flat is deducted")),
     "consultant": (
         ({"business": 130000}, ("8", 128500), "the home office is left out"),
         ({"own_plans": 20000}, ("10", 36278.24), "the person's own health insurance is not deducted"),

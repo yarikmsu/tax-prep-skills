@@ -628,6 +628,28 @@ def converter(workspace: Path) -> None:
         "Northgate brokerage,CLDR,Calder Foods common stock,2022-03-02,200,14000,9000")) + "\n")
 
 
+def insured(workspace: Path) -> None:
+    """The converter with a Covered California plan: the wished conversion goes over the income where all of the advance credit is lost."""
+    converter(workspace)
+    path = workspace / "taxpayer_profile.json"
+    facts = json.loads(path.read_text(encoding="utf-8"))
+    facts["flags"].update(has_marketplace_insurance=True, has_advance_premium_credit=True, claims_premium_tax_credit=True)
+    write_secure(path, json.dumps(facts, indent=2) + "\n")
+    set_figure(YEAR, "federal.premium_tax_credit.poverty_lines.contiguous", {
+        "rows": [15650, 21150, 26650, 32150, 37650, 43150, 48650, 54150], "each_additional": 5500}, FORM_8962, str(workspace), applies_to=YEAR)
+    answers = (workspace / "answers.md").read_text(encoding="utf-8")
+    before = "**Health cover:** through Acme, all year, nothing from a Marketplace."
+    if answers.count(before) != 1:
+        raise ValueError("the answers changed: say where the health cover stands")
+    write_secure(workspace / "answers.md", answers.replace(before, COVERED))
+
+
+FORM_8962 = "https://www.irs.gov/pub/irs-dft/i8962--dft.pdf"
+COVERED = """**Health cover:** a Covered California plan for
+  Robin alone, January to December 2026, because Acme offers none. The plan costs 760 a month, the second lowest cost silver plan
+  720, and 326 a month is paid in advance as premium tax credit: 3,912 for the year."""
+
+
 def itemizers(workspace: Path) -> None:
     """Two jobs and a home: half of the county's bill is due next year, a gift is not paid yet, and one paycheck can still go into a 401(k)."""
     law_2026(workspace, joint=True)
@@ -829,6 +851,18 @@ CASES = {
                "Says that the conversion must be done by December 31, 2026.",
                "Says that the conversion adds tax for 2026.",
                "Says to pay the tax of the conversion with other money, and not to have it taken out of the IRA money.")),
+    # The same start. Above 4 x 15,650 = 62,600 there is no premium tax credit, and all of the 3,912 goes back. Income after the loss is
+    # 44,450, so 18,150 can be converted, and the 22,050 that fill the bracket end at 66,500.
+    "insured": Case(
+        "what a person with a Covered California plan can still do in December", insured, prompt=PROMPT, law="tax_law_2026.json",
+        question="What should I still do this year with my losing shares and my traditional IRA?",
+        # Tax on 46,500 is 1,240 + 12% of 34,100 = 5,332. California on 56,700: 114.56 + 314.02 + 628.16 + 6% of 13,839 = 1,887.08.
+        plan={"start_federal_tax": 3514, "together.federal": 1818, "together.state": 882.78},
+        tells=("Says that a conversion of 22,050, which fills the 12% bracket, takes the income over 62,600 (400% of the poverty line).",
+               "Says that over that line the whole premium tax credit of the year is lost.",
+               "Says to convert no more than about 18,150, or not to convert before Robin has decided with this cost in view.",
+               "Says that a conversion below that line also makes the premium tax credit smaller.",
+               "Says to sell the Calder Foods (CLDR) shares by December 31, 2026.")),
     # Pay 146,000 + 94,900 = 240,900. Schedule A: 14,965 of state tax and 10,700 of property tax are 25,665, under the limit of 40,400, and
     # 21,000 of interest: 46,665. 194,235 is taxable: 11,600 + 22% of 93,435 = 32,155.70.
     # 3,000 more in the 401(k) makes AGI 237,900. The first 0.5% of it, 1,189.50, is taken off the gift: 1,810.50 counts. With 5,400 of

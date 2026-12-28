@@ -1030,7 +1030,17 @@ LAID_OFF = {
     "california_540.line_17": 50000, "california_540.line_19": 44294, "california_540.line_31": 1193, "california_540.line_64": 1230,
     "california_540.line_111": 30}
 MARKETPLACE = LAID_OFF | {"form_1040.line_24_total_tax": 8001, "form_1040.line_37_amount_owed": 1831}
-BY_HAND = {"marketplace": MARKETPLACE, "laid_off": LAID_OFF, "working_family": WORKING_FAMILY, "consultant": CONSULTANT, "first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
+# Tax: 13,258 on 106,500 and 15% x 150,000. Line 23: 3.8% x 38,000. California: twice 3,201.97 and 9.3% x 131,140, less 306.
+HOME_SELLERS = {
+    "form_1040.line_11_agi": 288000, "form_1040.line_12_standard_deduction": 31500, "form_1040.line_15_taxable_income": 256500,
+    "form_1040.line_16_tax": 35758, "form_1040.line_24_total_tax": 37202, "form_1040.line_37_amount_owed": 21202,
+    "california_540.line_19": 276588, "california_540.line_31": 18599.96, "california_540.line_64": 18293.96, "california_540.line_111": 12493.96}
+# Tax: 2,385 + 12% x 73,100 + 22% x 3,550. California: twice 1,987.41 and 8% x 5,504, less 306.
+LANDLORDS = {
+    "form_1040.line_11_agi": 132000, "form_1040.line_12_standard_deduction": 31500, "form_1040.line_15_taxable_income": 100500,
+    "form_1040.line_16_tax": 11938, "form_1040.line_24_total_tax": 11938, "form_1040.line_35a_refund": 4062,
+    "california_540.line_19": 120588, "california_540.line_31": 4415.14, "california_540.line_64": 4109.14, "california_540.line_115": 1690.86}
+BY_HAND = {"landlords": LANDLORDS, "home_sellers": HOME_SELLERS, "marketplace": MARKETPLACE, "laid_off": LAID_OFF, "working_family": WORKING_FAMILY, "consultant": CONSULTANT, "first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
 
 
 @pytest.mark.parametrize("name", software_returns.RETURNS)
