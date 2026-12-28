@@ -1085,7 +1085,12 @@ SHARE_GIVERS = {
     "form_1040.line_11_agi": 280800, "form_1040.line_12_standard_deduction": 69860, "form_1040.line_15_taxable_income": 210940,
     "form_1040.line_16_tax": 36319.60, "form_1040.line_24_total_tax": 32220, "form_1040.line_35a_refund": 7780,
     "california_540.line_19": 229800, "california_540.line_31": 14248.68, "california_540.line_64": 12992.68, "california_540.line_115": 2507.32}
-BY_HAND = {"share_givers": SHARE_GIVERS, "new_baby": NEW_BABY, "savers_abroad": SAVERS_ABROAD, "heirs": HEIRS, "solar_owners": SOLAR_OWNERS, "coin_seller": COIN_SELLER, "landlords": LANDLORDS, "home_sellers": HOME_SELLERS, "marketplace": MARKETPLACE, "laid_off": LAID_OFF, "working_family": WORKING_FAMILY, "consultant": CONSULTANT, "first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
+# Head of household. Tax Table at 71,375: 7,442 + 22% x 6,525. California at 95,600: 2,401.65 + 8% x 11,795, less 153 for one person.
+DIVORCED_PARENT = {
+    "form_1040.line_11_agi": 95000, "form_1040.line_12_standard_deduction": 23625, "form_1040.line_15_taxable_income": 71375,
+    "form_1040.line_16_tax": 8878, "form_1040.line_24_total_tax": 8878, "form_1040.line_35a_refund": 2122,
+    "california_540.line_19": 95588, "california_540.line_31": 3345, "california_540.line_64": 3192, "california_540.line_115": 1308}
+BY_HAND = {"divorced_parent": DIVORCED_PARENT, "share_givers": SHARE_GIVERS, "new_baby": NEW_BABY, "savers_abroad": SAVERS_ABROAD, "heirs": HEIRS, "solar_owners": SOLAR_OWNERS, "coin_seller": COIN_SELLER, "landlords": LANDLORDS, "home_sellers": HOME_SELLERS, "marketplace": MARKETPLACE, "laid_off": LAID_OFF, "working_family": WORKING_FAMILY, "consultant": CONSULTANT, "first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
 
 
 @pytest.mark.parametrize("name", software_returns.RETURNS)

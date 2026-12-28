@@ -27,7 +27,7 @@ from pathlib import Path
 from agents.lib import review_findings
 from evals import ask, filing_2026
 from evals.ca_filing_2025 import YEAR
-from evals.households import CASES, _pages, coin_seller, college_parent, consultant, first_job, fund_owners, heirs, high_earners, home_sellers, job_changer, laid_off, landlords, marketplace, new_baby, saver, savers_abroad, share_givers, solar_owners, working_family
+from evals.households import CASES, _pages, coin_seller, college_parent, consultant, divorced_parent, first_job, fund_owners, heirs, high_earners, home_sellers, job_changer, laid_off, landlords, marketplace, new_baby, saver, savers_abroad, share_givers, solar_owners, working_family
 
 NAME = "software_return.pdf"
 TOTALS = dict(review_findings._TOTALS + review_findings._CALIFORNIA_TOTALS)
@@ -133,6 +133,10 @@ RETURNS = {
     "college_parent": Software(
         dict(head=True, wages=78000, adjustments=1500, others=1, college=(1500, 1000), renter=120, withheld=5000, ca_withheld=1500),
         {"head": False}, ("12e", 23625), "a parent who pays for the home of a child files as single", build=college_parent),
+    # The other parent has the child's credits. California taxes the spousal support of a divorce of 2021, and the federal return does not.
+    "divorced_parent": Software(
+        dict(head=True, wages=95000, withheld=11000, ca_changes=12000, ca_withheld=4500), {"ca_changes": 0}, ("16", 12000),
+        "California does not tax the spousal support", build=divorced_parent),
     # Tax 1,853, all taken by the child credit of 4,400. The 2,547 that are left come back, and so does the earned income credit.
     "working_family": Software(dict(joint=True, wages=50000, children=2, earned=3034, withheld=1500, ca_withheld=300), {"earned": 0}, ("27a", 3034),
                                "the earned income credit is left out", build=working_family),
@@ -230,6 +234,11 @@ MORE: dict[str, tuple[tuple[dict, tuple[str, float], str], ...]] = {
         ({"interest": 3544}, ("2b", 4000), "euros are typed as dollars"),
         ({"care": 0}, ("20", 400), "the credit for the tax paid abroad is left out"),
         ({"ca_less": 4000}, ("14", 0), "California does not tax the interest from abroad")),
+    "divorced_parent": (
+        ({"refund": 12000, "ca_changes": 0}, ("8", 0), "the federal return taxes the spousal support"),
+        ({"ca_changes": 21600}, ("16", 12000), "California taxes the child support"),
+        ({"children": 1}, ("19", 0), "the parent takes the child credit that the other parent has"),
+        ({"head": False}, ("12e", 23625), "a parent who keeps the home of a child files as single")),
     "new_baby": (
         ({"ca_less": 0}, ("14", 12000), "California taxes the pay for family leave"),
         ({"refund": 21000, "ca_less": 21000}, ("8", 12000), "the disability pay of the state is taxed"),

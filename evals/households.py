@@ -757,6 +757,28 @@ COLLEGE = """- **Household:** Alex is not married and pays all costs of the home
 """
 
 
+def divorced_parent(workspace: Path) -> None:
+    """Divorced in 2021: a child whom the other parent claims, spousal support and child support."""
+    facts = profile("HOH", {"primary": ("Alex", "Sample", "4321", "1982-04-02", "Technician")}, has_post2018_alimony=True)
+    documents = _workspace(workspace, facts, DIVORCED)
+    set_figure(filing.YEAR, "state.tax_table", {"max_taxable_income": 100000, "rows": [
+        {"min": 1, "max": 50, "tax": dict.fromkeys(filing.STATUSES, 0)},
+        {"min": 95551, "max": 95650, "tax": {"single": 5329, "mfs": 5329, "mfj": 2806, "qss": 2806, "hoh": 3345}}]},
+        "https://www.ftb.ca.gov/forms/2025/2025-540-taxtable.pdf", str(workspace), applies_to=filing.YEAR)
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 95000, 11000, 4500)
+    _document(documents / "Support_2025.pdf", f"State Disbursement Unit — payments in {filing.YEAR}", [
+        ("Paid to", "Alex Sample"), ("Order", "Judgment of divorce, signed March 15, 2021, never changed"), ("Spousal support", "12,000.00"),
+        ("Child support", "9,600.00")])
+    _answer(workspace, "- **Dependents:** none.", "- **Dependents:** none on this return. Alex signed Form 8332 for 2025, so the other parent claims Casey.")
+
+
+DIVORCED = """- **Household:** Alex is divorced since 2021, has not married again, and pays all costs of the home. Casey, born in 2014, is Alex's child, a
+  US citizen with a Social Security number. Casey slept at Alex's home on 270 nights of 2025 and at the other parent's on the rest.
+- **Support:** all of it came on time through the state's office (`Support_2025.pdf`). Alex pays no support to anybody.
+- **Home:** Alex owns it without a loan. The property tax of 2025 was $5,000. No paid child care and no college cost.
+"""
+
+
 def working_family(workspace: Path) -> None:
     """One smaller income and two children: the earned income credit. The law file has no place for its table, so the row stands in the answers."""
     facts = profile("MFJ", {"primary": ("Alex", "Sample", "4321", "1988-04-02", "Assistant"),
