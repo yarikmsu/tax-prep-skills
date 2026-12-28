@@ -340,6 +340,25 @@ def test_a_long_software_return_is_cut_and_named(workspace, capsys, monkeypatch)
     assert code == 0 and "its end is left out: the software return" in said
 
 
+def test_a_file_that_only_the_answers_name_is_told(workspace, capsys):
+    """The papers hold documents/ alone, so the proof in another folder was left out without a word."""
+    folder = workspace / "evidence"
+    folder.mkdir()
+    for name in ("sales.csv", "my notes.csv", "other.csv"):
+        (folder / name).write_text("date,amount\n2025-05-14,12000.00\n")
+    copy = next((workspace / "documents").glob("W2*.pdf"))
+    (folder / "copy.pdf").write_bytes(copy.read_bytes())
+    (workspace.parent / "outside.csv").write_text("1")
+    answers = workspace / "answers.md"
+    before = answers.read_text()
+    assert "answers.md names" not in _run(workspace, capsys, "papers")[1]
+    answers.write_text(before + f"\n- See evidence/sales.csv, `evidence/my notes.csv`, evidence/copy.pdf, `{RETURN}`, `documents/{copy.name}`, "
+                       "`taxpayer_profile.json`, `evidence/lost.csv`, `evidence`, ../outside.csv and " + "`" + "x" * 5000 + ".csv`.\n")
+    code, said = _run(workspace, capsys, "papers")
+    assert code == 0
+    assert "answers.md names files that are not in documents/, so the check cannot see them: evidence/my notes.csv, evidence/sales.csv." in said
+
+
 def test_a_long_federal_return_does_not_push_the_state_return_out(workspace, capsys, monkeypatch):
     folder = workspace / "Jane Doe"
     folder.mkdir()

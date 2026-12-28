@@ -121,7 +121,8 @@ and bank numbers. It also hides last names, the home address, contacts and passp
 it can find them: a rare spelling or a name in another alphabet stays. First names, dates of birth and
 the city always stay. The command stops when
 a page of the return cannot be read. If it says that something was cut, tell the person which
-paper was not read to its end. If it says that the return holds no schedule, ask the person to save the PDF
+paper was not read to its end. If it names files that are not in `documents/`, open each one with
+`parse_utils.py extract` (or `csv`), write what it shows in `answers.md`, and run the command again. If it says that the return holds no schedule, ask the person to save the PDF
 again with every form, and only when the software cannot, go on and say which forms were not seen. Skip this only when the documents and
 answers show nothing but wages, a little interest and the standard deduction: that return is complete without a schedule.
 

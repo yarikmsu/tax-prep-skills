@@ -653,6 +653,23 @@ def _write_papers(workspace: Path, year: int, kind: str, ask: str, mark: str, li
           f"reviews/{year}-{kind}.md")
     if cut:
         print(f"Too long to give whole, so its end is left out: {', '.join(cut)}. Lines that rest on it can differ.")
+    if elsewhere := _named_elsewhere(workspace, _household_answers(workspace), software):
+        print(f"answers.md names files that are not in documents/, so the check cannot see them: {', '.join(map(_one_line, elsewhere))}. "
+              "Write in answers.md what they show, with the amounts.")
+
+
+def _named_elsewhere(workspace: Path, answers: str, software: tuple[str, ...]) -> list[str]:
+    """Files outside documents/ that the answers name: the papers do not hold them."""
+    known = {receipt._file_digest(workspace / name) for name in (*source_inventory(workspace).documents, *software)}
+    found = set()
+    for quoted, plain in re.findall(r"`([^`\n]+)`|([\w./-]+\.\w{2,5}\b)", answers):
+        try:
+            path = resolve_under_workspace(quoted or plain, workspace)
+            if path.suffix.lower() not in (".json", ".md") and path.is_file() and receipt._file_digest(path) not in known:
+                found.add(path.relative_to(workspace.resolve()).as_posix())
+        except (OSError, ValueError, WorkspaceError):  # words that are no path in this folder
+            continue
+    return sorted(found)
 
 
 def _papers(workspace: Path) -> None:
