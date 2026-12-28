@@ -4,6 +4,7 @@ import dataclasses
 import datetime
 import math
 import json
+import re
 import subprocess
 
 import pytest
@@ -66,6 +67,57 @@ def test_missing_amended_inputs_are_unmodeled_never_zero():
     f = price(dataclasses.replace(proj,amt_projection=None),profile,law)
     assert f.amt is None and f.amt_details is None
     assert "exclude AMT" in f.amt_note and "may be too low" in f.amt_note
+
+
+def _without_worksheet(flags=None, **income):
+    proj, profile, law = amt_case()
+    profile["flags"] = {"has_iso_exercise": False} | (flags or {})
+    law["federal"]["amt"]["exemption"]["mfj"] = 150000
+    return dataclasses.replace(proj, amt_projection=None, **income), profile, law
+
+
+def test_a_plan_without_a_worksheet_says_how_far_away_the_minimum_tax_is():
+    """26,000 + 28% of (200,000 + X - 150,000 - 100,000) is the regular tax of 32,000 at X = 71,428."""
+    case = _without_worksheet()
+    f = price(*case)
+    assert "about $71,000 of other items" in f.amt_note and f.amt is None and f.total_tax == 32000
+    assert "exclude AMT" in f.amt_note and "may be too low" in f.amt_note and "California, can start sooner" in f.amt_note
+    # The same amount in a worksheet has no tax, and 1,000 more has.
+    for items, owed in ((71000, False), (72000, True)):
+        proj, profile, law = amt_case(iso_bargain_element=items)
+        law["federal"]["amt"]["exemption"]["mfj"] = 150000
+        assert bool(price(proj, profile, law).amt) is owed
+    # An itemized deduction can be all state tax, which this tax does not allow.
+    listed = price(*_without_worksheet(itemized_deductions=60000))
+    assert listed.itemized and "about $50,000 of other items" in listed.amt_note  # 26% of (50,000 + X) is the tax of 26,000
+
+
+@pytest.mark.parametrize("income, worksheet, credit", [
+    (dict(wages=100000, capital_gains_long=100000), {}, 0),
+    (dict(wages=100000, capital_gains_long=60000, qualified_dividends=40000, ordinary_dividends=40000), {}, 0),
+    (dict(schedule_1a_total=12000), {"senior_deduction": 12000}, 0),
+    ({}, {}, 500)])
+def test_the_room_is_what_a_worksheet_finds(income, worksheet, credit):
+    proj, profile, law = _without_worksheet({"has_foreign_tax_paid": bool(credit)}, **income)
+    reviewed = regular_credit_case(regular_foreign_tax_credit=credit)[0].foreign_tax_credit_projection if credit else None
+    plain = price(dataclasses.replace(proj, foreign_tax_credit_projection=reviewed), profile, law)
+    room = float(re.search(r"about \$([\d,]+) of other items", plain.amt_note)[1].replace(",", ""))
+    for items, owed in ((room, False), (room + 1000, True)):
+        filled = amt_case(iso_bargain_element=items, federal_agi_at_review=round(plain.gross_income - plain.adjustments, 2),
+                          regular_foreign_tax_credit=credit, **worksheet)[0].amt_projection
+        assert bool(price(dataclasses.replace(proj, amt_projection=filled, foreign_tax_credit_projection=None), profile, law).amt) is owed
+
+
+@pytest.mark.parametrize("damage", ["exercised", "never asked", "last year", "no figures", "tax already near"])
+def test_the_plain_warning_stays_when_the_room_cannot_be_said(damage):
+    proj, profile, law = _without_worksheet({"has_iso_exercise": {"exercised": True, "never asked": None}.get(damage, False)})
+    if damage == "last year":
+        profile["tax_year"] = 2025
+    if damage == "no figures":
+        law["federal"]["amt"]["rate_28_breakpoint"] = None
+    if damage == "tax already near":
+        law["federal"]["amt"]["exemption"]["mfj"] = 50000
+    assert "This is not a zero-AMT finding" in price(proj, profile, law).amt_note
 
 
 def test_missing_amt_with_known_opening_credit_cannot_overstate_payments():
