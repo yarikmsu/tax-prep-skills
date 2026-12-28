@@ -75,7 +75,7 @@ the name, write "follow `.agents/skills/tax-setup/SKILL.md`" with the right name
    and last year's return in `documents/prior_return/` first. Ask it to save the projection for year-end planning.
 3. `/tax-harvest`: which losing investments are worth selling. Export your lots
    ("unrealized gain/loss by lot") from your broker first.
-4. `/tax-roth-convert`: what it costs to move money from an IRA to a Roth IRA now.
+4. `/tax-roth-convert`: what it costs to move money from an IRA to a Roth IRA now. Skip it without a traditional IRA.
 5. `/tax-retirement`: how much room is left in your 401(k), IRA and HSA.
 6. `/tax-scenario`, and ask for the one page of year-end moves: what each move saves or
    costs, what all of them do together, and the last day for each one. Under it stands what to choose
@@ -86,8 +86,8 @@ Say that you do not have a finished return yet: steps 3, 4 and 6 then start from
 the projection of step 2. They need two facts from you: the unused investment loss on last
 year's return, and the year's Social Security benefits. With benefits, they stop.
 
-**The alternative minimum tax is left out** unless you give a reviewed Form 6251 worksheet
-for the year. The report then says "AMT NOT MODELED", and it does not stop. If you bought
+**The alternative minimum tax is left out** unless you give a Form 6251 worksheet for the year that
+a tax professional has reviewed. The report then says "AMT NOT MODELED", and it does not stop. If you bought
 shares with incentive stock options and kept them, the real tax can be much higher: ask a
 professional before you act on these figures. **If those shares have fallen since you bought them this
 year, ask before December 31.** Selling some of them this year can lower the tax a lot, and in January it

@@ -64,7 +64,8 @@ published yet, and the plan reads others.
   Both consumers refuse a cached amount that disagrees with the statutory
   schedule, allowing its nearest whole dollar (half up). Re-fetch an incorrect
   cap; if the law changed, update the engine's statutory schedule first.
-- Search: `"IRS {year} HSA contribution limits"`
+- Search: `"IRS {year} HSA contribution limits"`. The IRS Rev. Proc. of the year does not name the extra amount from age 55:
+  read it in the Instructions for Form 8889 or Publication 969 (it is fixed by IRC 223(b)(3), not indexed)
 - Search: `"IRS {year} 401k contribution limit"`
 - Search: `"IRS {year} IRA contribution limit phase out"`
 - Social Security wage base: Publication 15 of the year

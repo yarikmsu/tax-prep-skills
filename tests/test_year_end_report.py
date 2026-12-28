@@ -379,3 +379,22 @@ def test_the_command_refuses_a_mix(workspace, capsys, args, message):
     assert _command(workspace, *args) == 1
     assert message in capsys.readouterr().err
     assert json.loads((workspace / "scenarios" / "mine.json").read_text(encoding="utf-8")) == {"moves": [LOSS]}
+
+
+def test_the_page_names_the_income_after_all_moves():
+    """The room for a Roth IRA follows it. No page said that a loss sale can raise that room."""
+    income = START["form_1040"]["line_11_agi"]
+    page = scenario.render_year_end(_year_end(LOSS, DEFER))
+    now, after = scenario._money(income), scenario._money(income + _alone({"capital_gains": -9000, "wages": -6000}).diff.delta_agi)
+    assert now != after and f"**Adjusted gross income after all moves: {after}, and it was {now}.**" in page
+    assert "income after all moves" not in scenario.render_year_end(_year_end(PAY))
+    unread = _year_end(LOSS) | {"start_agi": None}
+    assert "income after all moves" not in scenario.render_year_end(unread)
+    unpriced = _year_end(LOSS)
+    unpriced["together"]["problem"] = "x"
+    assert "income after all moves" not in scenario.render_year_end(unpriced)
+
+
+def test_a_report_from_a_projection_does_not_name_a_return():
+    page = scenario.render_markdown(_alone({"wages": -6000}))
+    assert "- Base: the saved projection of 2026-" in page and "`result.json`" not in page.split("## What this models")[1].split("\n\n")[1]

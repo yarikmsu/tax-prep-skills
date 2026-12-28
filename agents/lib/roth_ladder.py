@@ -136,7 +136,7 @@ class LadderReport:
     anchor: dict             # {"line_24", "baseline_recompute_total"}
     basis_modeled: bool      # True → Form 8606 pro-rata diluted each rung's taxable conversion
     ira_basis: "float | None"  # after-tax basis used; None when not modeled
-    ira_value: "float | None"  # total beginning-of-year traditional IRA balance B; None when not modeled
+    ira_value: "float | None"  # Form 8606 lines 6 to 8: the December 31 balance plus what left the IRAs this year; None when not modeled
     baseline_nii: float
     niit_threshold: "float | None"
     niit_modeled: bool       # False → no NIIT threshold, or `niit_note`; surtax EXCLUDED
@@ -591,7 +591,7 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
         # When the sweep was truncated at the IRA balance (--max ran past B), flag the
         # final rung so the user sees the sweep stopped at their balance, not at --max.
         if truncated_at_balance and amt == amounts[-1]:
-            flags.append(f"Full IRA balance reached (max convertible {_money(value)})")
+            flags.append(f"The whole `--ira-value` of {_money(value)} is reached. Convert no more than the IRAs hold on that day")
 
         state_tax = state_cost = combined_cost = combined_marginal = None
         if state_effect["modeled"]:
@@ -843,12 +843,13 @@ def _main(argv: list) -> int:
     parser.add_argument("--step", default=5000, help="sweep increment (default 5000)")
     parser.add_argument("--today", default=None, help="override today's date YYYY-MM-DD (testing)")
     parser.add_argument("--ira-basis", default=None,
-                        help="after-tax basis for --ira-owner; default: individual opening profile balance")
+                        help="after-tax basis for --ira-owner, with this year's payments that are not deducted; "
+                             "default: individual opening profile balance, without them")
     parser.add_argument("--ira-owner", choices=["primary", "spouse"],
                         help="individual whose IRA balance/basis is modeled; required for joint pro-rata")
     parser.add_argument("--ira-value", default=None,
-                        help="total beginning-of-year traditional/SEP/SIMPLE IRA balance; "
-                             "required to apply Form 8606 pro-rata")
+                        help="what all traditional, SEP and SIMPLE IRAs hold on December 31, plus what was withdrawn or converted "
+                             "this year, but not rollovers, gifts straight to charity or returned payments (Form 8606 lines 6 to 8); required to apply Form 8606 pro-rata")
     parser.add_argument("--medicare-enrollees", type=int, choices=(0, 1, 2),
                         help="beneficiaries in the premium year, with two allowed on a joint return")
     parser.add_argument("--medicare-months", type=months_arg,

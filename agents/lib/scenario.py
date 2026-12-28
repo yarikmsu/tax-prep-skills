@@ -2039,7 +2039,7 @@ def _price_moves(moves: "list[dict]", price, tax_free: str, pension: bool) -> di
 
     `tax_free` says why there is no state income tax, when there is none. `pension`: New York would
     read a deduction, which this module prices as a smaller IRA distribution, as a smaller pension."""
-    out: dict = {"federal": 0.0, "state": 0.0, "total": 0.0, "problem": "", "state_notes": [], "notes": [], "savers_most": None}
+    out: dict = {"federal": 0.0, "state": 0.0, "total": 0.0, "problem": "", "state_notes": [], "notes": [], "savers_most": None, "agi_change": 0.0}
     if not any(move["changes"] for move in moves):
         return out
     unknown = {"federal": None, "state": None, "total": None}
@@ -2052,6 +2052,7 @@ def _price_moves(moves: "list[dict]", price, tax_free: str, pension: bool) -> di
     except (ScenarioError, ProjectionError, ValueError) as e:
         return out | unknown | {"problem": redact(e)}
     out["federal"], out["notes"], out["savers_most"] = whole.diff.delta_total_tax, _open_points(whole), whole.savers_most
+    out["agi_change"] = whole.diff.delta_agi
     state = followed.state_effect
     if tax_free:
         out["state_notes"] = [tax_free]
@@ -2137,7 +2138,7 @@ def build_year_end(result: dict, profile: dict, tax_law: dict, year: int, moves:
     rows.sort(key=lambda row: (row["total"] is None, row["total"] or 0))
     return {"schema": YEAR_END_SCHEMA, "tax_year": year, "created": today.isoformat(), "projected": projected_start(result),
             "state": start.state_effect.get("state") or "", "start_federal_tax": start.anchor["line_24"],
-            "moves": rows, "together": together, "notes": _page_notes(
+            "start_agi": _known_amount(_get(result, "form_1040.line_11_agi", default=None)), "moves": rows, "together": together, "notes": _page_notes(
                 start, read, bool(_known_amount(_get(result, "schedule_se.schedule_1_line_16_retirement", default=None))),
                 year, bool(solo["deferral"] or solo["catch_up"]))}
 
@@ -2177,6 +2178,16 @@ def _savers_together(rows: "list[dict]", together: dict) -> "list[str]":
             "after them.** That is not in the figures. A note under a move below is about that move alone.", ""]
 
 
+def _income_after(report: dict) -> "list[str]":
+    """The room for an IRA follows the income, and these moves change it. Said once, for the whole list."""
+    change, start = report["together"]["agi_change"], report["start_agi"]
+    if start is None or not change or report["together"]["problem"]:
+        return []
+    return [f"**Adjusted gross income after all moves: {_money(start + change)}, and it was {_money(start)}.** How much can go into a Roth IRA, and how much of a "
+            "traditional IRA payment is deductible, depend on the income. If either is near its limit, run `/tax-retirement` again for the income after the moves. "
+            "It says what to add back. For the Roth IRA room, leave out the income of a Roth conversion.", ""]
+
+
 def render_year_end(report: dict) -> str:
     """One page: the moves, what they do together, and what each one still needs."""
     rows, together = report["moves"], report["together"]
@@ -2198,6 +2209,7 @@ def render_year_end(report: dict) -> str:
                   "another one saves or costs.", ""]
     if together["state"] is None and not together["problem"]:
         lines += ["**The last row is federal tax only.** " + " ".join(together["state_notes"]), ""]
+    lines += _income_after(report)
     lines += _savers_together(rows, together)
     lines += ["## Each move", ""]
     shown = {*report["notes"], *together["notes"]}
@@ -2297,11 +2309,11 @@ def render_markdown(r: ScenarioReport) -> str:
     lines = [f"# Tax Scenario \"{r.name}\" — TY{r.tax_year}", "", *projection_banner(r.projected)]
 
     lines += ["## What this models", "",
-              f"- Base: `{r.base}`",
+              f"- Base: `{r.base}`" if r.projected is None or r.base != "result.json" else f"- Base: the saved projection of {r.projected['as_of']}",
               f"- Applied delta(s): **{deltas_str}**",
               f"- Filing status: {r.filing_status or 'unknown'}",
               "- The federal recompute is a **simplified** model; the absolute scenario "
-              "tax is anchored to your real `result.json` line 24 and only the *marginal "
+              f"tax is anchored to {'your real `result.json` line 24' if r.projected is None else 'the tax of the saved projection'} and only the *marginal "
               "effect* of the delta is modeled.", ""]
 
     lines += ["## Bottom line", "",

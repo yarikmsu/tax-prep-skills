@@ -522,6 +522,11 @@ def figures_to_fetch(profile: dict, law: dict, *, plan: bool = False) -> tuple[l
             notes.append(f"A plan reads two things from tax_law_{year - 1}.json: California's exemption credit, without which its tax reads too high, "
                          "and for a person who itemizes `state.itemized_phaseout`, the income over which it cuts deductions. "
                          "tax-law-fetch.md, \"Before the year ends\", says how to add them.")
+        code = capabilities._filing_state(profile)
+        row = (law.get("retirement_conformity") or {}).get(code) or {}
+        if code and code in cache.create_retirement_conformity_template() and cache._expected_state_regime(code, year) != "none" and row.get("tax_year") != year:
+            notes.append(f"Not on this list: `retirement_conformity.{code}`, which says if {code} allows the deduction for a 401(k), an IRA and an HSA. Without it "
+                         "`/tax-retirement` counts no state saving. Its guide has the command, below \"State savings require\".")
     paths = _missing_rows(fields, law)
     if any(path.startswith("federal.tax_table") for path in paths):  # its rows are checked against the brackets of all four columns
         paths |= _missing_rows({f"federal.filing_statuses.{column}.brackets" for column in ("single", "mfj", "mfs", "hoh")}, law)
