@@ -403,7 +403,7 @@ def _said(folder, capsys):
     return code, capsys.readouterr().err
 
 
-@pytest.mark.parametrize("boxes", [None, {"Box 2 Federal income tax withheld": "17,000.00"}, {"2": 17000}, {"box 2": "$17,000"}])
+@pytest.mark.parametrize("boxes", [None, {"Box 2 Federal income tax withheld": "17,000.00"}, {"2": 17000}, {"box 2": "$17,000"}, {"2. Federal income tax withheld": 17000}])
 def test_the_right_box_2_passes(tmp_path, capsys, boxes):
     _w2(tmp_path, [], boxes)
     assert _said(tmp_path, capsys)[0] == 0
@@ -411,7 +411,7 @@ def test_the_right_box_2_passes(tmp_path, capsys, boxes):
 
 @pytest.mark.parametrize("form, boxes, wrong", [
     ("Form W-2", {"Box 2": "17,000"}, ["federal_withholding_w2"]), ("W-2 2025 (Copy B)", {"Box 2": "17,000"}, ["federal_withholding_w2"]),
-    ("W-2", {"Box 10": "7,500"}, ["dependent_care_benefits"]), ("W-2", {"Box 10": "0.00", "Box 2": 22500}, []), ("W-2c", {"Box 2": "17,000"}, []),
+    ("W-2", {"Box 10": "7,500"}, ["dependent_care_benefits"]), ("W-2", {"2. Federal income tax withheld": "17,000"}, ["federal_withholding_w2"]), ("W-2", {"Box 10": "0.00", "Box 2": 22500}, []), ("W-2c", {"Box 2": "17,000"}, []),
     ("1099-INT", {"Box 2": "17,000"}, []), ("W-2G", {"Box 2": "17,000"}, []), ("W-2", {"Box 3": "90,000", "Box 5": "90,000"}, [])])
 def test_the_boxes_of_every_w2_are_compared(form, boxes, wrong):
     record = {"form_type": form, "boxes": boxes, "key_boxes": {"wages": 85000, "federal_withholding_w2": 22500}, "skipped": None}
@@ -490,7 +490,9 @@ INTEREST, ORDINARY, QUALIFIED = "taxable_interest", "ordinary_dividends", "quali
     ("1099-INT", {"Box 1": 2000, "Box 3 Interest on U.S. Savings Bonds": 300}, {INTEREST: 2300}, []), ("1099-INT", {"Box 1": 2000, "Box 3": 300}, {INTEREST: 2000}, [INTEREST]),
     ("1099-INT", {"Box 1": 2000, "Box 2 Early withdrawal penalty": 85, "Box 8 Tax-exempt interest": 700}, {INTEREST: 2000}, []),
     ("1099-INT", {"Box 1": 2000, "Box 10 Market discount": 40}, {INTEREST: 2040}, []), ("1099-INT", {"Box 1": 2000, "Box 10 Market discount": 40}, {INTEREST: 2000}, []),
-    ("1099-OID", {"Box 1": 500}, {INTEREST: 0}, []),
+    ("1099-OID", {"Box 1": 500}, {INTEREST: 0}, [INTEREST]), ("1099-OID", {"Box 1": 500, "Box 5 Market discount": 40, "Box 8": 60}, {INTEREST: 560}, []),
+    ("Consolidated 1099", {"1099-INT box 1": 50, "1099-OID box 1": 3000}, {INTEREST: 50}, [INTEREST]),
+    ("1099-DIV", {"1a. Total ordinary dividends": 900}, {}, [ORDINARY]), ("1099-INT", {"1,5": 900, "1.5": 900}, {}, []),
     ("1099-DIV", {"1a": 900, "1b": 700}, {ORDINARY: 900, QUALIFIED: 700}, []), ("1099-DIV", {"1a": 900, "1b": 700}, {ORDINARY: 900}, [QUALIFIED]),
     ("1099-DIV", {"Box 1a Total ordinary dividends": 900, "Box 1b Qualified dividends": 0}, {ORDINARY: 900, QUALIFIED: 900}, [QUALIFIED]),
     ("1099-DIV", {"Box 1a": 900, "Box 1b": 700}, {ORDINARY: 700, QUALIFIED: 700}, [ORDINARY]),
@@ -507,6 +509,22 @@ def test_interest_and_dividends_are_those_of_their_own_box(form, boxes, key_boxe
     assert parse_records._boxes_that_disagree(record) == wrong
     assert not parse_records._boxes_that_disagree({**record, "read_by_person": [INTEREST, ORDINARY, QUALIFIED]})
     assert not parse_records._boxes_that_disagree({**record, "skipped": "duplicate"})
+
+
+def test_interest_beside_a_1099_misc_is_compared_too():
+    record = {"form_type": "Consolidated 1099 (DIV, INT, MISC, B)", "boxes": {"1099-INT box 1": 20000, "1099-INT box 4": 480}, "key_boxes": {INTEREST: 0},
+              "misc_income": {"box_1": 0}, "skipped": None}
+    assert parse_records._boxes_that_disagree(record) == [INTEREST]
+
+
+@pytest.mark.parametrize("form, box, off", [("1099-INT", "Box 4", True), ("1099-INT", "Box 2 Early withdrawal penalty", True), ("1099-INT", "Box 11 Bond premium", False),
+                                            ("1099-DIV", "Box 7 Foreign tax paid", True), ("1099-DIV", "Box 5", False), ("1099-OID", "Box 6 Acquisition premium", False)])
+def test_tax_or_a_penalty_does_not_make_the_income_less(form, box, off):
+    """It is printed on the paper too, so the check of printed amounts accepts it."""
+    category, first = (ORDINARY, "1a") if form == "1099-DIV" else (INTEREST, "1")
+    record = {"form_type": form, "boxes": {first: 2000, box: 85}, "key_boxes": {category: 1915, "federal_withholding_1099": 85}, "skipped": None,
+              "amount_parts": {category: [2000, -85]}}
+    assert (category in parse_records._boxes_that_disagree(record)) is off
 
 
 @pytest.mark.parametrize("recorded, parts, wrong", [(1500, [2000, -500], False), (0, [2000, -2000], False), (1500, None, True), (1500, [1000, 500], True), (1500, [1800, -300], True)])

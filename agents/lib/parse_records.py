@@ -228,7 +228,7 @@ _W2_BOXES = {1: "wages", 2: "federal_withholding_w2", 3: "ss_wages", 4: "ss_tax_
              10: CARE_MONEY}
 _INVESTMENT_INCOME = {"taxable_interest", "ordinary_dividends", "qualified_dividends"}
 _ALWAYS_NEEDED = {"wages", "federal_withholding_w2", WITHHELD_1099, CARE_MONEY, W2_DEFERRAL, *_INVESTMENT_INCOME}
-_BOX_NUMBER = re.compile(r"\W*(?:box\W*)?(\d{1,2})(?![\w.,])", re.IGNORECASE)
+_BOX_NUMBER = re.compile(r"\W*(?:box\W*)?(\d{1,2})(?!\w|[.,]\d)", re.IGNORECASE)
 # The codes of box 12 for pay that shares the one yearly limit of a person. "12a" is a row and "12AA" a code; "12D" can be either.
 _BOX_12 = re.compile(r"\W*(?:[Bb][Oo][Xx]\W*)?12([A-Za-z]{0,2})(?![A-Za-z\d])(?:\W+(?:[Cc]ode\W+)?([A-Z]{1,2})\b)?")
 _A_CODE = re.compile(r"\W*(?:[Cc]ode\W+)?([A-Z]{1,2})\W*")
@@ -237,10 +237,13 @@ _PLAN_NAME = re.compile(r"\b4\d\d[A-Za-z]?\s*\([a-z]\)(?:\(\d+\))?|\b4\d\d[a-z]\
 _BOX_12_CODES = {W2_DEFERRAL: ("D", "E", "F", "S", "AA", "BB"), W2_ROTH_DEFERRAL: ("AA", "BB"), W2_403B_DEFERRAL: ("E",)}
 _FEDERAL_WITHHELD = re.compile(r"\bfederal\W+(?:income\W+)?(?:tax\W+)?withh", re.IGNORECASE)
 _FORM_1099 = re.compile(r"(?<!RRB.)1099\W?(?:INT|DIV|OID|R|B|G|MISC|NEC|K|DA)(?![A-Z])|SSA\W?1099", re.IGNORECASE)
-_LABEL_1099 = re.compile(rf"\W*(?:form\W*)?(?:{_FORM_1099.pattern})?\W*(?:box\W*)?(\d{{1,2}}[a-f]?)(?![\w.,])", re.IGNORECASE)
-# The boxes that the income of a 1099 comes from. Taxable interest can also hold the second group: market discount and original issue discount.
-_INCOME_BOXES = {("INT", "1"): "taxable_interest", ("INT", "3"): "taxable_interest", ("DIV", "1a"): "ordinary_dividends", ("DIV", "1b"): "qualified_dividends"}
-_MORE_INTEREST = {("INT", "10"), ("OID", "1"), ("OID", "2"), ("OID", "5"), ("OID", "8")}
+_LABEL_1099 = re.compile(rf"\W*(?:form\W*)?(?:{_FORM_1099.pattern})?\W*(?:box\W*)?(\d{{1,2}}[a-f]?)(?!\w|[.,]\d)", re.IGNORECASE)
+# The boxes that the income of a 1099 comes from. Original issue discount is taxed each year; market discount only for a person who chose that.
+_INCOME_BOXES = {("INT", "1"): "taxable_interest", ("INT", "3"): "taxable_interest", ("OID", "1"): "taxable_interest", ("OID", "2"): "taxable_interest",
+                 ("OID", "8"): "taxable_interest", ("DIV", "1a"): "ordinary_dividends", ("DIV", "1b"): "qualified_dividends"}
+_MARKET_DISCOUNT = {("INT", "10"), ("OID", "5")}
+# Tax withheld, a penalty for an early withdrawal, investment expenses and foreign tax have their own lines and never make this income less.
+_NOT_TAKEN_OFF = {("INT", "2"), ("INT", "4"), ("INT", "5"), ("INT", "6"), ("OID", "3"), ("OID", "4"), ("OID", "9"), ("DIV", "4"), ("DIV", "6"), ("DIV", "7")}
 
 
 def _number_of(value: object) -> float | None:
@@ -284,19 +287,30 @@ def _deferrals_in(boxes: dict, recorded: bool) -> dict[str, list[float]]:
     return read
 
 
-def _investment_income(amounts: dict[str, float], form: str) -> dict[str, list[float]]:
-    """What the boxes of a 1099-INT and a 1099-DIV can come to, by category. A label of a statement with several forms must name its own."""
+def _numbers_of(boxes: dict) -> dict[str, float]:
+    return {str(label): amount for label, value in boxes.items() if (amount := _number_of(value)) is not None}
+
+
+def _boxes_of_1099(amounts: dict[str, float], form: str) -> list[tuple[tuple[str, str], float]]:
+    """Each amount with its form and box. A label of a statement with several forms must name its own."""
     kinds = set(re.findall(r"(?<![A-Z])(?:INT|DIV|OID|MISC|NEC)(?![A-Z])", form.upper()))  # "1099-DIV/INT" too
-    boxes: dict[str, list[float]] = {}
-    more: list[float] = []
+    found = []
     for label, amount in amounts.items():
         number, named = _LABEL_1099.match(label), _FORM_1099.search(label)
         kind = named[0].upper()[-3:] if named else next(iter(kinds)) if len(kinds) == 1 else ""
-        box = (kind, number[1].lower()) if number else ("", "")
+        if kind and number:
+            found.append(((kind, number[1].lower()), amount))
+    return found
+
+
+def _investment_income(amounts: dict[str, float], form: str) -> dict[str, list[float]]:
+    """What the boxes of a 1099-INT, a 1099-OID and a 1099-DIV can come to, by category."""
+    found = _boxes_of_1099(amounts, form)
+    boxes: dict[str, list[float]] = {}
+    for box, amount in found:
         if category := _INCOME_BOXES.get(box):
             boxes.setdefault(category, []).append(amount)
-        elif box in _MORE_INTEREST and amount:
-            more.append(amount)
+    more = [amount for box, amount in found if box in _MARKET_DISCOUNT and amount]
     read = {category: totals_of(some) for category, some in boxes.items()}
     if interest := read.get("taxable_interest"):
         read["taxable_interest"] = [round(amount + extra, 2) for amount in interest for extra in {0.0, *more, *totals_of(more), *_sums_of(more[:10])}]
@@ -309,16 +323,16 @@ def _read_in_boxes(record: dict) -> dict[str, list[float]]:
     read: dict[str, list[float]] = {}
     if not isinstance(boxes, dict) or record.get("skipped"):
         return read
-    amounts = {str(label): amount for label, value in boxes.items() if (amount := _number_of(value)) is not None}
+    amounts = _numbers_of(boxes)
     if _w2_form(form) is not None and not _is_w2c(form):
         for label, amount in amounts.items():
             if (number := _BOX_NUMBER.match(label)) and int(number[1]) in _W2_BOXES:
                 read.setdefault(_W2_BOXES[int(number[1])], []).append(amount)
         read = {category: totals_of(some) for category, some in read.items()}  # two W-2s can stand in one file
         read |= _deferrals_in(boxes, W2_DEFERRAL in (record.get("key_boxes") or {}))
-    elif "1099" in form and not record.get("misc_income"):  # its own check adds the tax withheld that stands beside box 4
+    elif "1099" in form:
         withheld = []
-        for label, amount in amounts.items():
+        for label, amount in amounts.items() if not record.get("misc_income") else ():  # its own check adds the tax withheld that stands beside box 4
             number, kind = _LABEL_1099.match(label), _FORM_1099.search(label) or _FORM_1099.search(form)
             its_box = kind and number and number[1] == ("6" if kind[0].upper().startswith("SSA") else "4")
             if its_box or _FEDERAL_WITHHELD.search(label):
@@ -340,16 +354,22 @@ def _boxes_that_disagree(record: dict) -> list[str]:
     def its_box(category: str) -> float:
         listed = parts.get(category, []) if category in _INVESTMENT_INCOME else []
         return sum(part for part in listed if part > 0) if listed else key_boxes.get(category, 0)
-    return [category for category, amounts in _read_in_boxes(record).items()
+
+    def takes_off(category: str, others: list[float]) -> bool:
+        return category in _INVESTMENT_INCOME and any(part < 0 and any(abs(part + other) < .01 for other in others) for part in parts.get(category, []))
+    read = _read_in_boxes(record)
+    others = [amount for box, amount in _boxes_of_1099(_numbers_of(record["boxes"]), str(record.get("form_type"))) if box in _NOT_TAKEN_OFF] if read else []
+    return [category for category, amounts in read.items()
             if category not in read_by_person and (category in key_boxes or category in _ALWAYS_NEEDED)
-            and all(abs(amount - its_box(category)) > 1 for amount in amounts)]
+            and (all(abs(amount - its_box(category)) > 1 for amount in amounts) or takes_off(category, others))]
 
 
 def _require_printed_amounts(workspace: Path) -> None:
     """The tie-out asks this again. Here the document is still open."""
     wrong = [f"{source_display_name(record['file'])}: the record read another amount beside the box of {', '.join(names)} than it has in key_boxes. "
              "Read the box again and correct the one that is wrong, or add it. When another amount takes away from interest or dividends, such as those of a "
-             "nominee or a bond premium, record the box and that amount, with a minus, in amount_parts" for _, record in read_records(workspace) if (names := _boxes_that_disagree(record))]
+             "nominee or a bond premium, record the box and that amount, with a minus, in amount_parts. Tax withheld, foreign tax and a penalty for an early "
+             "withdrawal have their own lines and take nothing away" for _, record in read_records(workspace) if (names := _boxes_that_disagree(record))]
     if wrong:
         raise ParseRecordError("\n  ".join(wrong))
     ledger = load_ledger(build_ledger(workspace))
