@@ -231,11 +231,11 @@ _BOX_NUMBER = re.compile(r"\W*(?:box\W*)?(\d{1,2})(?![\w.,])", re.IGNORECASE)
 # The codes of box 12 for pay that shares the one yearly limit of a person. "12a" is a row and "12AA" a code; "12D" can be either.
 _BOX_12 = re.compile(r"\W*(?:[Bb][Oo][Xx]\W*)?12([A-Za-z]{0,2})(?![A-Za-z\d])(?:\W+(?:[Cc]ode\W+)?([A-Z]{1,2})\b)?")
 _A_CODE = re.compile(r"\W*(?:[Cc]ode\W+)?([A-Z]{1,2})\W*")
-_CODED_AMOUNT = re.compile(r"\b([A-Z]{1,2})\b[^A-Za-z\d]*(?:amount[^A-Za-z\d]*)?(\d[\d,]*(?:\.\d+)?)")
+_CODED_AMOUNT = re.compile(r"\b([A-Z]{1,2})\b\D*(\d[\d,]*(?:\.\d+)?)")
 _PLAN_NAME = re.compile(r"\b4\d\d[A-Za-z]?\s*\([a-z]\)(?:\(\d+\))?|\b4\d\d[a-z]\b")  # 401(k) is no amount
 _BOX_12_CODES = {W2_DEFERRAL: ("D", "E", "F", "S", "AA", "BB"), W2_ROTH_DEFERRAL: ("AA", "BB"), W2_403B_DEFERRAL: ("E",)}
 _FEDERAL_WITHHELD = re.compile(r"\bfederal\W+(?:income\W+)?(?:tax\W+)?withh", re.IGNORECASE)
-_FORM_1099 = re.compile(r"1099\W?(?:INT|DIV|OID|R|B|G|MISC|NEC|K|DA)(?![A-Z])|SSA\W?1099", re.IGNORECASE)
+_FORM_1099 = re.compile(r"(?<!RRB.)1099\W?(?:INT|DIV|OID|R|B|G|MISC|NEC|K|DA)(?![A-Z])|SSA\W?1099", re.IGNORECASE)
 _LABEL_1099 = re.compile(rf"\W*(?:form\W*)?(?:{_FORM_1099.pattern})?\W*(?:box\W*)?(\d{{1,2}})(?![\w.,])", re.IGNORECASE)
 
 
@@ -255,24 +255,29 @@ def _deferrals_in(boxes: dict, recorded: bool) -> dict[str, list[float]]:
         if not (found := _BOX_12.match(str(label))):
             continue
         letters, code, amount = found[1], found[2], _number_of(value)
-        row = "" if letters in ("AA", "BB", "DD", "E", "F", "S", "W") else letters.lower()
-        if amount is not None and (code or letters and not row):
-            coded.append((code or letters, amount))
+        if letters.lower() not in ("", "a", "b", "c", "d"):  # 12AA is a code, and 12a a row
+            letters, code = "", letters.upper()
+        # What tells one entry from another: "12a code" and "12a amount", or "Box 12 code 1" and "Box 12 amount 1".
+        entry = letters.lower() + re.sub(r"code|amount|\W", "", str(label)[found.end():].lower())
+        if amount is not None and code:
+            coded.append((code, amount))
         elif amount is not None:
-            bare[row] = amount
+            bare[entry] = amount
         elif alone := _A_CODE.fullmatch(str(value)):
-            codes[row] = alone[1]
+            codes[entry] = alone[1]
         else:
             coded += [(name, _number_of(printed) or 0.0) for name, printed in _CODED_AMOUNT.findall(_PLAN_NAME.sub(" ", str(value)))]
-    coded += [(codes[row], bare.pop(row)) for row in list(bare) if row in codes]
+    coded += [(codes[entry], bare.pop(entry)) for entry in list(bare) if entry in codes]
     if not coded and not bare:
         return {}
     unknown = [amount for amount in bare.values() if amount]
-    known = {category: round(sum(amount for code, amount in coded if code in names), 2) for category, names in _BOX_12_CODES.items()}
-    if not unknown:
-        return {category: [amount] for category, amount in known.items()}
-    sums = [round(known[W2_DEFERRAL] + sum(some), 2) for size in range(0 if recorded else 1, len(unknown) + 1) for some in combinations(unknown, size)]
-    return {W2_DEFERRAL: sums}
+    read = {}
+    for category, names in _BOX_12_CODES.items():
+        known = sum(amount for code, amount in coded if code in names)
+        # An amount that nobody named can be this pay too. A record without the category must say so first.
+        fewest = 1 if unknown and not recorded else 0
+        read[category] = [round(known + sum(some), 2) for size in range(fewest, len(unknown) + 1) for some in combinations(unknown, size)]
+    return read
 
 
 def _read_in_boxes(record: dict) -> dict[str, list[float]]:
@@ -286,16 +291,18 @@ def _read_in_boxes(record: dict) -> dict[str, list[float]]:
         for label, amount in amounts.items():
             if (number := _BOX_NUMBER.match(label)) and int(number[1]) in _W2_BOXES:
                 read.setdefault(_W2_BOXES[int(number[1])], []).append(amount)
+        read = {category: totals_of(some) for category, some in read.items()}  # two W-2s can stand in one file
         read |= _deferrals_in(boxes, W2_DEFERRAL in (record.get("key_boxes") or {}))
-    elif "1099" in form:
+    elif "1099" in form and not record.get("misc_income"):  # its own check adds the tax withheld that stands beside box 4
         withheld = []
         for label, amount in amounts.items():
             number, kind = _LABEL_1099.match(label), _FORM_1099.search(label) or _FORM_1099.search(form)
             its_box = kind and number and int(number[1]) == (6 if kind[0].upper().startswith("SSA") else 4)
             if its_box or _FEDERAL_WITHHELD.search(label):
-                withheld.append(amount)
+                withheld.append((label, amount))
         if withheld:
-            read[WITHHELD_1099] = totals_of(withheld)
+            totals = [amount for label, amount in withheld if re.search(r"\btotal\b", label, re.IGNORECASE)]
+            read[WITHHELD_1099] = totals or totals_of([amount for _, amount in withheld], copies=False)
     return read
 
 

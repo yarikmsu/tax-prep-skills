@@ -299,7 +299,10 @@ def test_withholding_that_the_record_lost_is_asked_for(key_boxes):
     ({"Box 12D": 23500}, None, True), ({"Box 12AA": 5000}, None, True), ({"12a": "D 12,000", "12AA": 5000}, 17000, False),
     # The name of a plan is no amount, and SIMPLE and SEP plans share the limit.
     ({"12a": "D 401(k) 23,500.00"}, 23500, False), ({"12a": "E 403(b) 5,000"}, None, True), ({"12a": "D 401k 23,500"}, 23500, False),
-    ({"12a": "D 12,000.00", "12b": "S 10,000.00"}, 22000, False), ({"12a": "G 9,000.00"}, None, False), ({"12DD": 9000}, None, False)])
+    ({"12a": "D 12,000.00", "12b": "S 10,000.00"}, 22000, False), ({"12a": "G 9,000.00"}, None, False), ({"12DD": 9000}, None, False),
+    ({"12a": "D 401(k) deferrals 23,500.00"}, None, True), ({"Box 12V": 30000, "Box 12G": 9000, "12P": 300}, None, False),
+    ({"Box 12 code 1": "D", "Box 12 amount 1": 12000, "Box 12 code 2": "AA", "Box 12 amount 2": 5000}, 17000, False),
+    ({"Box 12 code 1": "D", "Box 12 amount 1": 12000, "Box 12 code 2": "AA", "Box 12 amount 2": 5000}, 5000, True)])
 def test_the_codes_of_box_12_are_added_up(boxes, amount, wrong):
     record = {"form_type": "W-2", "boxes": boxes, "key_boxes": {"wages": 85000} | ({} if amount is None else {"w2_elective_deferrals": amount}), "skipped": None}
     assert parse_records._boxes_that_disagree(record) == (["w2_elective_deferrals"] if wrong else [])
@@ -310,6 +313,8 @@ def test_the_roth_part_is_the_one_of_box_12(roth, wrong):
     """An amount that keeps pay off line 1h must stand on the W-2."""
     record = {"form_type": "W-2", "boxes": {"12a": "D 12,000.00", "12b": "AA 5,000.00"}, "skipped": None,
               "key_boxes": {"wages": 85000, "w2_elective_deferrals": 17000, "w2_roth_deferrals": roth}}
+    assert parse_records._boxes_that_disagree(record) == wrong
+    record["boxes"]["12d"] = 300  # an amount without its code can be Roth money, and no more than itself
     assert parse_records._boxes_that_disagree(record) == wrong
 
 
@@ -325,11 +330,35 @@ def test_the_roth_part_is_the_one_of_box_12(roth, wrong):
     ("Consolidated 1099", {"1099-DIV federal tax withheld": 85, "1099-INT federal tax withheld": 15}, 85, True),
     ("Consolidated 1099", {"1099-DIV box 4": 85, "1099-INT box 4": 85, "1099-B box 4": 15}, 100, True),
     ("Consolidated 1099", {"1099-DIV federal tax withheld": 0, "1099-INT federal tax withheld": 85}, None, True),
-    ("Consolidated 1099", {"1099-DIV box 4": 85, "1099-INT box 4": 15, "Total federal tax withheld": 100}, 100, False), ("1098", {"Box 4": "300.00"}, None, False)])
+    ("Consolidated 1099", {"1099-DIV box 4": 85, "1099-INT box 4": 15, "Total federal tax withheld": 100}, 100, False),
+    ("Consolidated 1099", {"1099-INT box 4": 85, "Total federal tax withheld": 85}, 85, False),
+    ("Consolidated 1099", {"1099-INT box 4": 85, "1099-DIV box 4": 85}, 85, True), ("RRB-1099-R", {"Box 4": 18000, "Box 9 Federal income tax withheld": 1200}, 1200, False),
+    ("RRB-1099-R", {"Box 4": 18000}, None, False), ("1098", {"Box 4": "300.00"}, None, False)])
 def test_the_withholding_of_every_1099_is_compared(form, boxes, recorded, wrong):
     record = {"form_type": form, "boxes": boxes, "key_boxes": {} if recorded is None else {"federal_withholding_1099": recorded}, "skipped": None}
     assert parse_records._boxes_that_disagree(record) == (["federal_withholding_1099"] if wrong else [])
     assert not parse_records._boxes_that_disagree({**record, "read_by_person": ["federal_withholding_1099"]})
+
+
+def test_two_w2s_in_one_file_are_one_sum():
+    record = {"form_type": "W-2", "boxes": {"Box 1 (first)": 50000, "Box 1 (second)": 35000, "2 (first)": 9400, "2 (copy C)": 9400}, "skipped": None,
+              "key_boxes": {"wages": 85000, "federal_withholding_w2": 9400}, "amount_parts": {"wages": [50000, 35000]}}
+    assert parse_records._boxes_that_disagree(record) == []
+    assert parse_records._boxes_that_disagree({**record, "key_boxes": {"wages": 50000, "federal_withholding_w2": 9400}}) == ["wages"]
+
+
+def test_a_1099_misc_has_a_check_of_its_own():
+    record = {"form_type": "1099-MISC", "boxes": {"Box 4": 500}, "key_boxes": {"federal_withholding_1099": 700}, "misc_income": {"box_4": 500}, "skipped": None}
+    assert parse_records._boxes_that_disagree(record) == [] and parse_records._boxes_that_disagree({**record, "misc_income": None})
+
+
+@pytest.mark.parametrize("lines, right, wrong", [
+    ([85, 15, 85, 15], [100, 200], [85, 15, 185]), ([85, 85, 15], [185], [100, 85, 170]), ([85, 15, 100, 20, 120], [120], [100, 105]),
+    ([85, 15, 100], [100], [85, 115]), ([0, 1200], [1200], [0]), ([], [0], [85]), ([0, 0], [0], []), ([1200, 1200], [1200, 2400], [600]),
+    ([*range(100, 1300, 100)], [7800], [100])])
+def test_the_lines_of_a_statement_come_to_one_total(lines, right, wrong):
+    found = tie_out.totals_of(lines)
+    assert set(right) <= set(found) and not set(wrong) & set(found)
 
 
 def test_parts_of_a_sum_do_not_hide_a_part_that_was_left_out():
@@ -389,8 +418,10 @@ def test_a_printed_amount_that_the_record_lost_is_asked_for(tmp_path):
     parts = {"amount_parts": {"federal_withholding_1099": (85, 15, 25)}}  # their own check looks each part up in the document
     assert _problem(tmp_path, both, "1099-CONSOLIDATED", parts, federal_withholding_1099=125) == ""
     assert "prints another amount" in _problem(tmp_path, [*both, "4 Federal income tax withheld 1,200.00"], "1099-CONSOLIDATED", parts, federal_withholding_1099=125)
+    subtotal = [*both, "4 Federal income tax withheld 25.00", "Federal income tax withheld 100.00"]
+    assert _problem(tmp_path, subtotal, "1099-CONSOLIDATED", parts, federal_withholding_1099=125) == ""
     assert _problem(tmp_path, ["No label"], "1099-CONSOLIDATED", parts, taxable_interest=125, federal_withholding_1099=125) == ""
-    for lines in (both * 2, [*both, "Federal income tax withheld 100.00"]):  # a summary, and the pages of the forms
+    for lines in (both * 2, [*both, "Federal income tax withheld 100.00"], ["Federal income tax withheld 2025", *both]):  # a summary, and the pages of the forms
         assert _problem(tmp_path, lines, "1099-CONSOLIDATED", federal_withholding_1099=100) == ""
     assert "prints another amount" in _problem(tmp_path, [*interest, "4 Federal income tax withheld 0.00"], "1099-CONSOLIDATED", taxable_interest=1200)
     assert _problem(tmp_path, line, record={"key_boxes": (("wages", 85000),), "w2_box_status": {"2": "unread"}}) == ""

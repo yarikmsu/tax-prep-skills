@@ -637,7 +637,8 @@ def deferral_stops(ledger, result: dict, profile: dict, tax_law: dict, year) -> 
         boxes = dict(record.key_boxes)
         apart = boxes.get(W2_ROTH_DEFERRAL, 0) + boxes.get(W2_403B_DEFERRAL, 0)
         if record.skipped is None and apart - boxes.get(W2_DEFERRAL, 0) > _TOLERANCE:
-            return [f"{record.doc_id}: {W2_ROTH_DEFERRAL} and {W2_403B_DEFERRAL} are parts of {W2_DEFERRAL}, and they add up to more than it. Record all of that pay there."]
+            return [f"{record.doc_id}: {W2_ROTH_DEFERRAL} and {W2_403B_DEFERRAL} are parts of {W2_DEFERRAL}, and they add up to more than it. Record all of that pay there, and "
+                    f"a Roth 403(b) (code BB) only as {W2_ROTH_DEFERRAL}."]
         if record.skipped is None and (amount := boxes.get(W2_DEFERRAL)):
             by_person.setdefault(record.person, []).append(amount)
             # Roth money was taxed already, and only a 403(b) plan has the catch-up of 15 years. A Roth 403(b) counts as Roth money.
