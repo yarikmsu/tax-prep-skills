@@ -1,4 +1,5 @@
 """Tests for agents/lib/filing_package.py — assembly order + checklist (F1)."""
+import copy
 import dataclasses
 import json
 import subprocess
@@ -2291,10 +2292,10 @@ def test_the_deduction_election_follows_the_profile_facts(profile, method, amoun
     assert (problem == "") is accepted, problem
 
 
-def _captured(form, items, *, worksheet=b"reviewed worksheet", sections=None, law_data=None, extra_sources=()):
+def _captured(form, items, *, worksheet=b"reviewed worksheet", sections=None, law_data=None, extra_sources=(), profile=None):
     result = json.dumps({"meta": {"tax_year": 2025, "filing_status": "MFJ"}, "form_1040": form,
                          **(sections or {})}).encode()
-    profile = json.dumps({"filing_status": "MFJ", "tax_year": 2025}).encode()
+    profile = json.dumps({"filing_status": "MFJ", "tax_year": 2025, **(profile or {})}).encode()
     law = json.dumps(_LAW_2025 if law_data is None else law_data).encode()
     digests = {"result.json": receipt._sha256(result), "taxpayer_profile.json": receipt._sha256(profile),
                "tax_law_2025.json": receipt._sha256(law), "reviews/worksheet.json": receipt._sha256(worksheet)}
@@ -2656,6 +2657,30 @@ def test_form_1116_filing_review_binds_each_category_source():
     items = {**_deduction(), material_evidence.FORM_1116_ITEM: dict(item)}
     issues = material_evidence.filing_input_issues(_captured(form, items, sections=sections))
     assert any("each separate category" in issue for issue in issues)
+
+
+@pytest.mark.parametrize("field, item, line, total", [
+    ("schedule_3_lines_4_to_7_other_credits", "input.nonrefundable_credits", "5a", "line_20_schedule3_line8"),
+    ("schedule_3_line_10_extension_payment", "input.payments", "10", "line_31_schedule3_part2"),
+    ("schedule_3_lines_12_to_14_other_payments", "input.payments", "13z", "line_31_schedule3_part2")])
+def test_a_typed_part_of_schedule_3_names_its_paper(field, item, line, total):
+    """A review with a worksheet of zeros supported a payment of 3,400, and the refund grew by it."""
+    paper = "reviews/worksheet.json"
+    items = {**_deduction(), item: {"label": "Worksheets", "outcome": "reviewed", "names": [*_ALL, paper]}}
+
+    def issues(*rows, claimed=3400, extended=line == "10"):
+        form = {"line_12_standard_deduction": 30000, total: claimed, field: claimed}
+        profile = {"flags": {"filed_extension": extended}}
+        captured = _captured(form, copy.deepcopy(items), sections={"schedule_3_support": {"rows": list(rows)}}, profile=profile)
+        return " ".join(material_evidence.filing_input_issues(captured))
+    row = {"line": line, "amount": 3400, "source_ref": paper}
+    assert issues(row) == "" and issues({**row, "amount": 3400.4}) == ""
+    assert issues({**row, "amount": 3000}, {**row, "amount": 400}) == ""
+    for wrong in ((), ({**row, "line": "11"},), ({**row, "amount": 0},), ({**row, "amount": None},), (row, row), ({"line": line},)):
+        assert f"{field} is 3,400.00" in issues(*wrong)
+    assert "has no source_ref that this review names" in issues({**row, "source_ref": "reviews/other.json"})
+    assert "has no source_ref that this review names" in issues({**row, "source_ref": "result.json"}), "the return is no paper"
+    assert ("filed_extension" in issues(row, extended=False)) is (line == "10")
 
 
 def test_outcome_checks_that_fixtures_cannot_reach():

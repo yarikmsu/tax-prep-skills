@@ -7,6 +7,7 @@ import json
 import math
 import re
 import stat
+import string
 import sys
 from pathlib import Path
 
@@ -588,6 +589,9 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
                                "unrecaptured section 1250 gain or a Form 4952 election. Work the form in tax "
                                "software and record it as reviewed.")
                 continue
+            if detail := _schedule_3_problem(item_id, result, profile, inputs.keys() - mandatory):
+                reasons.append(f"{prefix} {detail}")
+                continue
             if item_id == EIC_ITEM and outcome != "reviewed":
                 reasons.append(f"{prefix} Record it as reviewed: the engine does not compute it.")
                 continue
@@ -622,6 +626,33 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
         return reasons
     except (ValueError, TypeError, AttributeError, OverflowError, ProjectionError):
         return ["Could not validate the material filing inputs."]
+
+
+# The parts of Schedule 3 that no function computes and no box of the ledger shows: the item that reviews each, and its lines.
+_SCHEDULE_3_CLAIMS = {
+    "schedule_3_lines_4_to_7_other_credits": ("input.nonrefundable_credits", ("4", "5", "6", "7")),
+    "schedule_3_line_10_extension_payment": ("input.payments", ("10",)),
+    "schedule_3_lines_12_to_14_other_payments": ("input.payments", ("12", "13", "14"))}
+
+
+def _schedule_3_problem(item_id: str, result: dict, profile: dict, sources) -> str:
+    """Why a typed part of Schedule 3 has no support. A review that names a paper does not say which amount stands on it: a worksheet of zeros
+    supported 3,400."""
+    form, rows = result["form_1040"], (result.get("schedule_3_support") or {}).get("rows") or []
+    for field, (item, lines) in _SCHEDULE_3_CLAIMS.items():
+        claimed = form.get(field)
+        if item != item_id or not _positive(claimed):
+            continue
+        shown = [row for row in rows if isinstance(row, dict) and str(row.get("line")).strip().rstrip(string.ascii_lowercase) in lines]
+        total = sum(row["amount"] for row in shown if _positive(row.get("amount")))
+        if abs(total - claimed) > 1:  # whole dollars beside cents
+            return (f"form_1040.{field} is {claimed:,.2f}, and schedule_3_support.rows has {total:,.2f} for it. Write a row with "
+                    "line, amount and source_ref for each amount that a paper shows, or correct the field.")
+        if loose := [row for row in shown if row.get("source_ref") not in sources]:
+            return f"The row of schedule_3_support.rows for line {loose[0]['line']} has no source_ref that this review names. Give that paper as an --input of this item."
+        if lines == ("10",) and (profile.get("flags") or {}).get("filed_extension") is not True:
+            return "Schedule 3 line 10 has a payment with an extension, and flags.filed_extension in the profile is not true. Ask, and correct the one that is wrong."
+    return ""
 
 
 def _law_name(result, profile) -> str:

@@ -577,7 +577,9 @@ Record the whole output, with its `inputs`, in `form_2441`, the credit in
 `form_1040.schedule_3_line_2_child_care_credit`, and include it in line 20.
 
 **Care money from a job (Form 2441 Part III)** needs the form even with no credit. Add box 10 of
-every W-2. Tax-free is the smallest of: the yearly limit (`care_money_limit(year)`: one for both
+every W-2, but leave out what one W-2 shows above the yearly limit: that employer has put it in
+box 1 already (the back of the W-2 says so), and line 1e would tax it twice. With a lower plan limit, or
+a W-2 that left it out, fill `form_2441.box_10_already_in_box_1` and its source. Tax-free is the smallest of: the yearly limit (`care_money_limit(year)`: one for both
 spouses, half on a separate return), the care paid, and the pay of each spouse. Pass that
 part as `dependent_care_benefits`. Put the rest in `form_1040.line_1e_taxable_dependent_care_benefits`
 (line 26), run the builder, and work the form again with the new AGI. Money left over from last year
@@ -586,7 +588,8 @@ goes in `form_2441.line_13_benefits_carried_in`; money lost or kept for next yea
 
 **Other credits:** energy/EV/etc. as applicable (manual worksheets — see the limitations manifest).
 Record their sum in `form_1040.schedule_3_lines_4_to_7_other_credits` and include it in line 20: the
-builder refuses a line 20 that its parts do not explain.
+builder refuses a line 20 that its parts do not explain. Write a row in `schedule_3_support.rows` for each
+credit, with `line`, `amount` and the worksheet as `source_ref`, and give it to `input.nonrefundable_credits`.
 
 ### Step 8: Compute Other Taxes (Form 1040 Line 23)
 

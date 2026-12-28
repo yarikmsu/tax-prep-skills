@@ -693,7 +693,7 @@ def _old_inputs(inputs: dict, result: dict, profile: dict, year) -> list[str]:
         agi = 0
     now = {"agi": agi, "filing_status": _normalize_filing_status(status), "tax_year": year}
     inputs = {**inputs, "filing_status": _normalize_filing_status(inputs.get("filing_status"))}
-    now |= {name: detail[name] for name in ("qualifying_persons", "qualified_expenses") if detail.get(name)}
+    now |= {name: detail[name] for name in ("qualifying_persons", "qualified_expenses") if detail.get(name) is not None}
 
     def same(name: str, old, new) -> bool:
         amounts = name in ("agi", "qualified_expenses") and type(old) in (int, float) and type(new) in (int, float)
@@ -715,6 +715,45 @@ def _tax_free_care_money(inputs: dict, year: int) -> float:
     return min(care_money_limit(year) / (2 if together and status == "MFS" else 1), _box_amount(inputs.get("qualified_expenses"), "qualified_expenses"), *pay)
 
 
+def _in_wages_already(ledger, section: dict, year: int) -> float:
+    """The part of box 10 that line 12 leaves out: box 1 has it. The back of the W-2 says so for any amount above the plan limit of one employer.
+
+    Without another word that is what one job shows above the limit of the year."""
+    from agents.lib.tax_computations import care_money_limit
+    boxes = [dict(record.key_boxes).get(CARE_MONEY, 0) for record in ledger if record.skipped is None]
+    shown = round(sum(max(0.0, amount - care_money_limit(year)) for amount in boxes), 2) if any(boxes) else 0.0
+    told = section.get("box_10_already_in_box_1")
+    if told is None or abs(_box_amount(told, "box_10_already_in_box_1") - shown) <= _TOLERANCE:
+        return shown
+    if told > sum(boxes) or not str(section.get("box_10_already_in_box_1_source") or "").strip():
+        raise ValueError(f"box_10_already_in_box_1 is {told:,.2f}, and the W-2s show {shown:,.2f} above the limit of one job. Say in box_10_already_in_box_1_source "
+                         "where the employer says so, or leave the field null")
+    return float(told)
+
+
+def _with_pay_of_the_w2s(ledger, result: dict, inputs: dict) -> dict:
+    """The inputs of Form 2441 with the pay that the papers can support, where they have another one. Lines 4, 5, 18 and 19."""
+    from agents.lib.tax_computations import _normalize_filing_status
+    records = [record for record in ledger if record.skipped is None and "wages" in dict(record.key_boxes)]
+    if any(record.person not in ("primary", "spouse") for record in records):
+        return inputs
+    form, section = result.get("form_1040") or {}, result.get("form_2441") or {}
+    others = [float(amount or 0) for amount in ((result.get("schedule_c") or {}).get("line_31_net"), form.get("schedule_e_k1_income"),
+                                                form.get("line_1h_other_earned_income"))]
+    joint = _normalize_filing_status(inputs["filing_status"]) == "MFJ"
+    fixed = dict(inputs)
+    for who, person in (("taxpayer", "primary"), ("spouse", "spouse"))[:2 if joint else 1]:
+        more = _box_amount(section.get(f"{who}_pay_not_on_a_w2"), f"{who}_pay_not_on_a_w2")
+        if more and not str(section.get("pay_not_on_a_w2_source") or "").strip():
+            raise ValueError(f"{who}_pay_not_on_a_w2 needs pay_not_on_a_w2_source: which paper shows that pay")
+        pay = sum(dict(record.key_boxes)["wages"] for record in records if record.person == person) + more
+        used = _box_amount(inputs.get(f"{who}_earned_income"), f"{who}_earned_income")
+        supported = min(max(used, pay + sum(amount for amount in others if amount < 0)), pay + sum(amount for amount in others if amount > 0))
+        if abs(supported - used) > _TOLERANCE:
+            fixed[f"{who}_earned_income"] = round(supported, 2)
+    return fixed
+
+
 def care_stops(ledger, result: dict, profile: dict, year) -> list[str]:
     """Form 2441 worked again at the final income: its credit on Schedule 3 line 2, and its taxable benefits on line 1e."""
     from agents.lib.tax_computations import compute_form_2441
@@ -723,7 +762,8 @@ def care_stops(ledger, result: dict, profile: dict, year) -> list[str]:
     try:
         credit = _box_amount(form.get("schedule_3_line_2_child_care_credit"), "Schedule 3 line 2")
         taxable = _box_amount(form.get("line_1e_taxable_dependent_care_benefits"), "line 1e")
-        received = round(boxes + _box_amount(section.get("line_13_benefits_carried_in"), "line 13")
+        in_wages = _in_wages_already(ledger, section, year)
+        received = round(boxes - in_wages + _box_amount(section.get("line_13_benefits_carried_in"), "line 13")
                          - _box_amount(section.get("line_14_benefits_forfeited_or_carried_on"), "line 14"), 2)
         told = _box_amount((profile.get("dependent_care_detail") or {}).get("employer_dcb"), "dependent_care_detail.employer_dcb")
         if told and not boxes:
@@ -740,6 +780,15 @@ def care_stops(ledger, result: dict, profile: dict, year) -> list[str]:
         worked = compute_form_2441(**inputs)["credit"]
         excluded = _box_amount(inputs.get("dependent_care_benefits"), "dependent_care_benefits")
         most = _tax_free_care_money(inputs, year) if excluded else 0.0
+        if (worked or excluded) and (profile.get("dependent_care_detail") or {}).get("work_related_confirmed") is not True:
+            return ["Form 2441 gives a credit or tax-free care money, and dependent_care_detail.work_related_confirmed in the profile is not true. Both are only for care "
+                    "that let the person, and a spouse, work or look for work. Ask, and correct the profile or the form."]
+        papers = _with_pay_of_the_w2s(ledger, result, inputs)
+        if papers != inputs and (abs(compute_form_2441(**papers)["credit"] - worked) > _TOLERANCE
+                                 or excluded and excluded - _tax_free_care_money(papers, year) > _TOLERANCE):
+            wrong = " and ".join(f"{name} {inputs.get(name) or 0:,.2f} (the papers: {papers[name]:,.2f})" for name in papers if papers[name] != inputs.get(name))
+            return [f"Form 2441 was worked with {wrong}. Take box 1 of the W-2s of each person with their other earned income, and run compute_form_2441 again. Pay that no "
+                    "W-2 and no business of this return shows goes in form_2441.taxpayer_pay_not_on_a_w2 or spouse_pay_not_on_a_w2, with pay_not_on_a_w2_source."]
     except (ValueError, TypeError, KeyError) as exc:
         return [f"Form 2441: {exc}."]
     stops = []
@@ -753,7 +802,8 @@ def care_stops(ledger, result: dict, profile: dict, year) -> list[str]:
         stops.append(f"The credit of Form 2441 is at most the tax that is left, {room:,.2f} (line 18 less the foreign tax credit), and the form itself gives "
                      f"{uncapped:,.2f}. Pass {room:,.2f} as tax_liability and record the output again.")
     if abs(received - excluded - taxable) > _TOLERANCE:
-        stops.append(f"W-2 box 10 leaves {received:,.2f} of care money (Form 2441 line 15), and the return shows {excluded:,.2f} as tax-free "
+        apart = f", since {in_wages:,.2f} of box 10 is in box 1 already" if in_wages else ""
+        stops.append(f"W-2 box 10 leaves {received:,.2f} of care money (Form 2441 line 15{apart}), and the return shows {excluded:,.2f} as tax-free "
                      f"(form_2441.inputs.dependent_care_benefits) and {taxable:,.2f} as taxable (line 1e). The two must add up to it."
                      + ("" if boxes else f" No W-2 record has box 10: record it there as {CARE_MONEY}."))
     elif excluded - most > _TOLERANCE:
