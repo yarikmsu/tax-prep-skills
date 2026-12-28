@@ -285,6 +285,8 @@ def parse_sources(workspace: Path, *, unread_box_2: bool = False) -> list[dict]:
                                      if label in boxes})
             if "Box 12 D" in boxes:
                 record["key_boxes"]["w2_elective_deferrals"] = _amount(boxes, "Box 12 D")
+            if "Box 10 Dependent care benefits" in boxes:
+                record["key_boxes"]["dependent_care_benefits"] = _amount(boxes, "Box 10 Dependent care benefits")
         elif source.stem == "health":
             record.update(form_type="Health statement", payer="Synthetic insurer",
                           key_boxes={"se_health_premiums": _amount(boxes, "Premiums")})

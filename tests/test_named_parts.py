@@ -1,0 +1,356 @@
+"""What a total is made of, and what two boxes of a W-2 must do on the return."""
+import copy
+import json
+
+import pytest
+
+from agents.lib import filing_package as FP
+from agents.lib import parse_records, return_builder, tie_out
+from agents.lib.parse_utils import SourceText
+from agents.lib.tax_computations import compute_form_2441
+from agents.lib.tax_computations.federal.source_reconciliation import care_stops, deferral_stops
+from evals import ca_filing_2025 as filing
+from evals.fixture import _document
+
+LAW = {"federal": {"retirement_401k": {"elective_deferral": 23500, "catch_up_50_plus": 7500, "catch_up_60_63": 11250}}}
+
+
+def _records(*rows):
+    """W-2 records: (person, boxes)."""
+    return tie_out.load_ledger({"records": [
+        {"doc_id": f"w2-{number}", "file": f"documents/w2-{number}.pdf", "form_type": "W-2", "payer": f"Employer {number}", "person": person,
+         "key_boxes": boxes, "skipped": None} for number, (person, boxes) in enumerate(rows)]})
+
+
+# Schedule 3: every dollar of lines 20 and 31 has a line of its own.
+
+@pytest.mark.parametrize("line, part", [("line_20_schedule3_line8", "schedule_3_line_1_foreign_tax_credit"),
+                                        ("line_20_schedule3_line8", "schedule_3_line_2_child_care_credit"),
+                                        ("line_20_schedule3_line8", "schedule_3_lines_4_to_7_other_credits"),
+                                        ("line_31_schedule3_part2", "schedule_3_line_10_extension_payment"),
+                                        ("line_31_schedule3_part2", "schedule_3_line_11_excess_ss"),
+                                        ("line_31_schedule3_part2", "schedule_3_lines_12_to_14_other_payments")])
+def test_a_total_of_schedule_3_is_the_sum_of_its_lines(line, part):
+    return_builder._check_the_parts({"form_1040": {line: 600, part: 600}})
+    return_builder._check_the_parts({"form_1040": {line: 600, part: 600.49}})  # a whole-dollar total beside cents
+    for total, named in ((600, 0), (0, 600), (600, 500), (600, 602), (600, None)):
+        with pytest.raises(return_builder.Blocked, match="parts add up to"):
+            return_builder._check_the_parts({"form_1040": {line: total, part: named}})
+    with pytest.raises(return_builder.Blocked, match="negative"):
+        return_builder._check_the_parts({"form_1040": {line: 600, part: -600}})
+
+
+def test_the_parts_of_other_sections_count():
+    return_builder._check_the_parts({"form_1040": {"line_20_schedule3_line8": 100}, "form_8863": {"nonrefundable_credit_schedule3_line3": 100}})
+    return_builder._check_the_parts({"form_1040": {"line_31_schedule3_part2": 90}, "form_8962": {"line_26_net_ptc": 90}})
+    with pytest.raises(return_builder.Blocked):
+        return_builder._check_the_parts({"form_1040": {}, "form_8962": {"line_26_net_ptc": 90}})
+
+
+def test_the_builder_asks_for_the_parts():
+    with pytest.raises(return_builder.Blocked, match=r"line 31\) is 3,400.00"):
+        return_builder.check({"form_1040": {**dict.fromkeys(return_builder.SLICE_FIELDS, 0), "line_31_schedule3_part2": 3400}})
+
+
+# Pay above the one 401(k) limit of a person: Publication 525, "Excess deferrals", and Form 1040 line 1h.
+
+def _deferral(rows, form=None, birth="1985-07-01", law=LAW, year=2025, **profile):
+    people = {"primary": {"dob": birth}, "spouse": {"dob": birth}, **profile}
+    return deferral_stops(_records(*[(who, {"w2_elective_deferrals": amount}) for who, amount in rows]), {"form_1040": form or {}}, people, law, year)
+
+
+@pytest.mark.parametrize("rows, birth, year, excess", [
+    ([("primary", 12000), ("primary", 11500)], "1985-07-01", 2025, 0), ([("primary", 12000), ("primary", 18000)], "1985-07-01", 2025, 6500),
+    ([("primary", 23500), ("spouse", 23500)], "1985-07-01", 2025, 0), ([("primary", 30000)], "1985-07-01", 2025, 6500),
+    ([("primary", 12000), ("primary", 18000)], "1975-12-31", 2025, 0), ([("primary", 12000), ("primary", 18000)], "1976-01-01", 2025, 6500),
+    ([("primary", 16000), ("primary", 18750)], "1965-12-31", 2025, 0), ([("primary", 16000), ("primary", 18750)], "1961-12-31", 2025, 3750),
+    ([("primary", 30000), ("spouse", 24500)], "1985-07-01", 2025, 7500), ([("primary", 32000)], "1963-01-01", 2024, 1000)])
+def test_pay_above_the_limit_of_a_person_goes_on_line_1h(rows, birth, year, excess):
+    said = _deferral(rows, birth=birth, year=year)
+    assert bool(said) == bool(excess)
+    if excess:
+        assert f"{excess:,.2f} more pay" in said[0]
+        assert not _deferral(rows, {"line_1h_other_earned_income": excess, "deferrals_above_limit_on_line_1h": excess}, birth, year=year)
+        assert _deferral(rows, {"line_1h_other_earned_income": excess - 5, "deferrals_above_limit_on_line_1h": excess - 5}, birth, year=year)
+        assert _deferral(rows, {"line_1h_other_earned_income": 8000}, birth, year=year) == said, "line 1h can hold other pay, such as ESPP income"
+        assert "more than the whole line" in _deferral(rows, {"deferrals_above_limit_on_line_1h": excess}, birth, year=year)[0]
+        # Roth money is in box 1 already.
+        assert not _deferral(rows, {"line_1h_other_earned_income": 500, "deferrals_above_limit_on_line_1h": 500, "deferrals_above_limit_not_on_line_1h": excess - 500}, birth, year=year)
+
+
+def test_an_excess_that_is_gone_is_not_taxed():
+    """A corrected W-2 brought the pay under the limit, and 6,500 stayed on line 1h."""
+    form = {"line_1h_other_earned_income": 6500, "deferrals_above_limit_on_line_1h": 6500}
+    for rows in ([("primary", 11000), ("primary", 12000)], [], [("primary", 12000), ("primary", 17000)]):
+        assert "taxes 6,500.00" in _deferral(rows, form)[0]
+    assert not _deferral([("primary", 12000), ("primary", 18000)], form)
+
+
+def test_an_age_or_a_limit_that_is_missing_is_asked_for():
+    rows = [("primary", 12000), ("primary", 18000)]
+    assert "primary.dob" in _deferral(rows, birth=None)[0]
+    assert "Fetch federal.retirement_401k" in _deferral(rows, law={})[0]
+    small = {"federal": {"retirement_401k": {"elective_deferral": 23500, "catch_up_50_plus": 7500}}}
+    assert "catch_up_60_63" in _deferral(rows, birth="1964-01-01", law=small)[0] and not _deferral(rows, birth="1964-01-01", law=small, year=2024)
+    assert "catch_up_50_plus" in _deferral(rows, birth="1970-01-01", law={"federal": {"retirement_401k": {"elective_deferral": 23500}}})[0]
+    assert not _deferral(rows[:1], birth=None) and not _deferral(rows[:1], law={})
+    assert "Say whose W-2" in _deferral([("joint", 12000), ("joint", 18000)])[0]
+    assert "must be an amount" in _deferral(rows, {"deferrals_above_limit_not_on_line_1h": -1})[0]
+
+
+# Form 2441 for 2025: the limit on care money from a job is 5,000 for both spouses together; two or more persons: 6,000 of costs, 20% above $43,000.
+
+def _care(box_10=(3000,), paid=6000, taxable=0, line_2=None, agi=100000, year=2025, tax=7746, changes=None, **more):
+    """A couple with pay of 70,000 and 30,000 and two children in care."""
+    facts = {"qualifying_persons": 2, "qualified_expenses": paid, "taxpayer_earned_income": 70000, "agi": agi, "filing_status": "MFJ",
+             "spouse_earned_income": 30000, "dependent_care_benefits": sum(box_10) - taxable, "tax_liability": tax, "tax_year": year, **more}
+    section = compute_form_2441(**facts)
+    result = {"meta": {"filing_status": facts["filing_status"]}, "form_2441": section, "form_1040": {
+        "line_11_agi": agi, "line_18_tax_plus_schedule2": tax, "line_1e_taxable_dependent_care_benefits": taxable,
+        "schedule_3_line_2_child_care_credit": section["credit"] if line_2 is None else line_2}}
+    profile = {"flags": {"has_dependent_care": True}, "dependent_care_detail": {
+        "qualifying_persons": 2, "qualified_expenses": paid, "work_related_confirmed": True}}
+    for change in changes or ():
+        change(result, profile)
+    ledger = _records(*[(who, {"wages": 50000, "dependent_care_benefits": amount}) for who, amount in zip(("primary", "spouse"), box_10, strict=False)])
+    return care_stops(ledger, result, profile, year)
+
+
+@pytest.mark.parametrize("paid, credit", [(3000, 0), (6000, 600)])
+def test_the_care_credit_is_the_one_of_the_form(paid, credit):
+    assert not _care(paid=paid) and not _care(paid=paid, line_2=credit)
+    said = _care(paid=paid, line_2=600 - credit)
+    assert f"gives a credit of {credit:,.2f}" in said[0] and f"has {600 - credit:,.2f}" in said[0]
+
+
+@pytest.mark.parametrize("box_10, taxable, right", [
+    ((5000,), 0, True), ((5000, 5000), 5000, True), ((5000, 5000), 0, False), ((5000, 5000), 4000, False), ((2500, 2500), 0, True)])
+def test_care_money_above_the_limit_is_taxable(box_10, taxable, right):
+    said = _care(box_10, paid=10000, taxable=taxable, agi=100000 + taxable)
+    assert (said == []) is right
+    assert right or "at most 5,000.00 is tax-free" in said[0]
+
+
+def test_the_limit_is_the_one_of_the_year_and_of_the_status():
+    assert not _care((7500,), paid=10000, year=2026) and _care((7500,), paid=10000)
+    apart = {"filing_status": "MFS"}
+    assert "at most 2,500.00" in _care((5000,), paid=10000, **apart)[0]
+    assert not _care((5000,), paid=10000, lived_apart_exception=True, spouse_earned_income=None, **apart)
+    assert not _care((2500,), paid=10000, **apart)
+    assert "at most 0.00" in _care((2500,), paid=10000, spouse_earned_income=0, **apart)[0]
+    assert "spouse_earned_income is needed" in _care((2500,), paid=10000, spouse_earned_income=None, **apart)[0]
+
+
+def test_care_money_is_no_more_tax_free_than_the_care_or_the_pay():
+    assert "at most 4,000.00" in _care((5000,), paid=4000)[0]
+    assert "at most 1,000.00" in _care((5000,), spouse_earned_income=1000)[0]
+    assert "at most 900.00" in _care((5000,), taxpayer_earned_income=900)[0]
+    assert not _care((5000,), spouse_earned_income=0, spouse_student_disabled_months=12)
+    assert "at most 1,000.00" in _care((5000,), paid=10000, spouse_earned_income=0, spouse_student_disabled_months=2)[0]
+    assert "at most 500.00" in _care((5000,), paid=10000, spouse_earned_income=0, spouse_student_disabled_months=2, qualifying_persons=1,
+                                     changes=[lambda _, profile: profile["dependent_care_detail"].update(qualifying_persons=1)])[0]
+
+
+def test_a_loss_and_another_spelling_of_the_status_are_no_change():
+    assert not _care(agi=0, changes=[lambda result, _: result["form_1040"].update(line_11_agi=-20000)])
+    for form, meta in (("mfj", "MFJ"), ("MFJ", "mfj")):
+        assert not _care(filing_status=form, changes=[lambda result, _, meta=meta: result["meta"].update(filing_status=meta)])
+
+
+def test_care_money_of_the_profile_needs_its_box():
+    def told(_, profile):
+        profile["dependent_care_detail"]["employer_dcb"] = 5000
+    assert "no W-2 record has box 10" in _care((), changes=[told])[0]
+    assert not _care((5000,), changes=[told])
+
+
+def test_forfeited_and_carried_money_changes_what_was_received():
+    def forfeited(result, _):
+        result["form_2441"]["line_14_benefits_forfeited_or_carried_on"] = 1000
+        result["form_2441"]["inputs"]["dependent_care_benefits"] = 4000
+
+    def carried_in(result, _):
+        result["form_2441"]["line_13_benefits_carried_in"] = 1000
+    assert not _care((5000,), paid=4000, line_2=0, changes=[forfeited])
+    assert not _care((3000,), dependent_care_benefits=4000, changes=[carried_in])
+    assert "must add up" in _care((3000,), dependent_care_benefits=4000)[0]
+    assert "No W-2 record has box 10" in _care((), dependent_care_benefits=4000)[0]
+
+
+def test_box_10_without_the_form_is_taxed_as_wages():
+    def no_form(result, profile):
+        result["form_2441"], result["form_1040"]["schedule_3_line_2_child_care_credit"], profile["flags"] = {}, 0, {}
+    assert "box 10 of the W-2s shows 3,000.00" in _care(changes=[no_form])[0]
+    assert not _care(box_10=(), changes=[no_form])
+
+    def only_the_answer(result, profile):
+        no_form(result, profile)
+        profile["flags"] = {"has_dependent_care": True}
+    assert "Form 2441 is missing" in _care(box_10=(), changes=[only_the_answer])[0]
+
+    def not_for_work(result, profile):
+        only_the_answer(result, profile)
+        profile["dependent_care_detail"]["work_related_confirmed"] = False
+    assert not _care(box_10=(), changes=[not_for_work])
+
+
+@pytest.mark.parametrize("name, change", [
+    ("agi", lambda result, profile: result["form_1040"].update(line_11_agi=90000)),
+    ("filing_status", lambda result, profile: result["meta"].update(filing_status="HoH")),
+    ("qualified_expenses", lambda result, profile: profile["dependent_care_detail"].update(qualified_expenses=3000)),
+    ("qualifying_persons", lambda result, profile: profile["dependent_care_detail"].update(qualifying_persons=1))])
+def test_a_form_worked_before_a_change_is_worked_again(name, change):
+    assert f"worked with another {name} " in _care(changes=[change])[0]
+
+
+def test_the_care_credit_is_no_more_than_the_tax():
+    assert not _care(tax=400) and "at most the tax that is left, 400.00" in _care(tax=400, tax_liability=None)[0]
+    assert "at most the tax that is left, 7,746.00" in _care(tax_liability=100)[0]
+
+    def foreign(result, _):
+        result["form_1040"]["schedule_3_line_1_foreign_tax_credit"] = 7600
+    assert "at most the tax that is left, 146.00" in _care(changes=[foreign])[0]
+
+
+def test_the_tie_out_asks_for_both():
+    ledger = _records(("primary", {"w2_elective_deferrals": 12000}), ("primary", {"w2_elective_deferrals": 18000, "dependent_care_benefits": 3000}))
+    report = tie_out.evaluate(ledger, {"meta": {"tax_year": 2025, "filing_status": "Single"}, "form_1040": {}}, [record.file for record in ledger],
+                              profile={"primary": {"dob": "1985-07-01"}}, tax_law=LAW)
+    said = " ".join(report.missing_result_targets)
+    assert "6,500.00 more pay" in said and "Form 2441 is missing" in said
+
+
+# Box 2 of a W-2: money that nobody withheld would come back as a refund.
+
+def _w2(folder, printed, boxes=None, **more):
+    (folder / "documents").mkdir(exist_ok=True)
+    _document(folder / "documents/w2.pdf", "Synthetic 2025 W-2", [("Box 1 Wages", "120000"), ("Box 2 Federal income tax withheld", "17000"),
+                                                                 ("Box 12 D", "22500"), *printed])
+    record = {"doc_id": "w2", "file": "documents/w2.pdf", "form_type": "W-2", "payer": "Employer", "person": "primary", "skipped": None,
+              "key_boxes": {"wages": 120000, "federal_withholding_w2": 17000}, **more}
+    if boxes:
+        record["boxes"] = boxes
+    parse_records.write_record(folder, record)
+    return record
+
+
+def _said(folder, capsys):
+    code = parse_records._main(["--workspace", str(folder), "--check"])
+    return code, capsys.readouterr().err
+
+
+@pytest.mark.parametrize("boxes", [None, {"Box 2 Federal income tax withheld": "17,000.00"}, {"2": 17000}, {"box 2": "$17,000"}])
+def test_the_right_box_2_passes(tmp_path, capsys, boxes):
+    _w2(tmp_path, [], boxes)
+    assert _said(tmp_path, capsys)[0] == 0
+
+
+@pytest.mark.parametrize("form, boxes, wrong", [
+    ("Form W-2", {"Box 2": "17,000"}, ["federal_withholding_w2"]), ("W-2 2025 (Copy B)", {"Box 2": "17,000"}, ["federal_withholding_w2"]),
+    ("W-2", {"Box 10": "7,500"}, ["dependent_care_benefits"]), ("W-2", {"Box 10": "0.00", "Box 2": 22500}, []), ("W-2c", {"Box 2": "17,000"}, []),
+    ("1099-INT", {"Box 2": "17,000"}, []), ("W-2G", {"Box 2": "17,000"}, [])])
+def test_the_boxes_of_every_w2_are_compared(form, boxes, wrong):
+    record = {"form_type": form, "boxes": boxes, "key_boxes": {"wages": 85000, "federal_withholding_w2": 22500}, "skipped": None}
+    assert parse_records._boxes_that_disagree(record) == wrong
+
+
+@pytest.mark.parametrize("boxes, says", [
+    ({"Box 2 Federal income tax withheld": "17,000.00"}, "beside the box of federal_withholding_w2"), (None, "prints another amount beside")])
+def test_an_amount_of_another_box_is_not_the_withholding(tmp_path, capsys, boxes, says):
+    _w2(tmp_path, [], boxes, key_boxes={"wages": 120000, "federal_withholding_w2": 22500})
+    code, said = _said(tmp_path, capsys)
+    assert code == 2 and says in said
+    _w2(tmp_path, [], boxes, key_boxes={"wages": 120000, "federal_withholding_w2": 22500},
+        read_by_person=["federal_withholding_w2"])
+    assert _said(tmp_path, capsys)[0] == 0
+
+
+def _problem(folder, lines, **boxes):
+    (folder / "documents").mkdir(exist_ok=True)
+    _document(folder / "documents/w2-0.pdf", "W-2", [(line, "") for line in lines])
+    [record] = _records(("primary", {"wages": 85000, "federal_withholding_w2": 9400, **boxes}))
+    return tie_out._other_box_as_withholding(record, SourceText(folder))
+
+
+@pytest.mark.parametrize("lines", [
+    ["1 Wages, tips, other compensation 2 Federal income tax withheld", "85,000.00 9,400.00"],  # the layout of the form
+    ["2 Federal income tax withheld 3 Social security wages", "9,400.00 90,000.00"], ["2 Federal income tax withheld 9,400.00 4 Social security tax 5,580.00"],
+    ["Federal income tax withheld: $9,400.00"], ["2 Federal income tax withheld 9400"],
+    ["2 Federal income tax withheld 2025 Form W-2", "9,400.00"], ["No label"]])
+def test_labels_that_do_not_contradict_the_record(tmp_path, lines):
+    assert _problem(tmp_path, lines) == ""
+    if len(lines) == 1 and lines != ["No label"]:
+        assert "prints another amount" in _problem(tmp_path, lines, federal_withholding_w2=5580)
+
+
+def test_two_boxes_with_one_amount_are_a_copy(tmp_path):
+    assert "w2_elective_deferrals" in _problem(tmp_path, ["No label"], w2_elective_deferrals=9400)
+    assert _problem(tmp_path, ["No label"], federal_withholding_w2=0, w2_elective_deferrals=0) == ""
+
+
+# The people come from the profile at every build.
+
+def test_a_corrected_name_reaches_the_return(tmp_path, capsys):
+    filing.make_workspace(tmp_path)
+    filing.prepare_return(tmp_path, filing.parse_sources(tmp_path))
+    assert return_builder._main(["--workspace", str(tmp_path)]) == 0
+    assert return_builder._main(["--workspace", str(tmp_path), "--check"]) == 0
+    profile = json.loads((tmp_path / "taxpayer_profile.json").read_text())
+    before = copy.deepcopy(profile)
+    profile["primary"]["last_name"] = "Newfixture"
+    filing.write_json(tmp_path / "taxpayer_profile.json", profile)
+    capsys.readouterr()
+    assert return_builder._main(["--workspace", str(tmp_path), "--check"]) == 2
+    said = capsys.readouterr().err
+    assert "primary.name" in said and "Newfixture" not in said and before["primary"]["first_name"] not in said
+    assert return_builder._main(["--workspace", str(tmp_path)]) == 0
+    assert "primary.name" in capsys.readouterr().out
+    result = json.loads((tmp_path / "result.json").read_text())
+    assert result["taxpayers"]["primary"]["name"].endswith("Newfixture") and result["taxpayers"]["address"]
+    assert return_builder._main(["--workspace", str(tmp_path), "--check"]) == 0
+
+
+def _built_with(folder, change, **more):
+    """A built return whose profile changes afterwards."""
+    filing.make_workspace(folder)
+    result = filing.prepare_return(folder, filing.parse_sources(folder))
+    assert return_builder._main(["--workspace", str(folder)]) == 0
+    if more:
+        result = json.loads((folder / "result.json").read_text())
+        filing.write_json(folder / "result.json", result | more)
+    profile = json.loads((folder / "taxpayer_profile.json").read_text())
+    change(profile)
+    filing.write_json(folder / "taxpayer_profile.json", profile)
+
+
+@pytest.mark.parametrize("mode", [[], ["--check"]])
+def test_a_full_number_in_the_profile_never_reaches_the_return(tmp_path, capsys, mode):
+    _built_with(tmp_path, lambda profile: profile["primary"].update(ssn_last4="000" + "-12-" + "4321"))
+    before = (tmp_path / "result.json").read_bytes()
+    assert return_builder._main(["--workspace", str(tmp_path), *mode]) == 1
+    said = capsys.readouterr()
+    assert (tmp_path / "result.json").read_bytes() == before and "last four digits" in said.err and "-12-" not in said.err + said.out
+
+
+@pytest.mark.parametrize("status", [None, "Married Filing Jointly"])
+def test_a_status_that_nobody_can_read_is_no_crash(tmp_path, capsys, status):
+    _built_with(tmp_path, lambda profile: profile.update(filing_status=status), meta={"tax_year": 2025})
+    assert return_builder._main(["--workspace", str(tmp_path), "--check"]) in (0, 1, 2)
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_a_return_whose_lines_are_kept_by_hand_takes_the_new_name_too(tmp_path, capsys):
+    _built_with(tmp_path, lambda profile: profile["primary"].update(last_name="Newfixture"), form_8621_pfic={"funds": [{"fund_id": "f1"}]})
+    assert return_builder._main(["--workspace", str(tmp_path), "--check"]) == 2 and "primary.name" in capsys.readouterr().err
+    assert return_builder._main(["--workspace", str(tmp_path)]) == 2
+    assert json.loads((tmp_path / "result.json").read_text())["taxpayers"]["primary"]["name"].endswith("Newfixture")
+    capsys.readouterr()
+    return_builder._main(["--workspace", str(tmp_path), "--check"])
+    assert "changed after the return was built" not in capsys.readouterr().err
+
+
+def test_the_package_names_the_form_of_each_credit():
+    lines = FP._paper_checklists({"form_1040": {"schedule_3_line_2_child_care_credit": 600, "schedule_3_lines_4_to_7_other_credits": 50}})[0]
+    assert any("line 2 holds $600.00. Attach Form 2441" in line for line in lines) and any("lines 4 to 7 hold $50.00" in line for line in lines)
+    lines = FP._paper_checklists({"form_1040": {"line_20_schedule3_line8": 100, "schedule_3_line_1_foreign_tax_credit": 100}})[0]
+    assert not any("Schedule 3 line" in line and "Attach" in line for line in lines)

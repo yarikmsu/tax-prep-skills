@@ -1314,7 +1314,7 @@ class TestThePaymentsSideReachesTheRefund:
             "line_25c_other_withholding": 10.0,
             "line_26_estimated_payments": 20.0, "line_27_eic": 30.0,
             "line_28_refundable_actc": 40.0, "line_29_refundable_aotc": 50.0,
-            "line_31_schedule3_part2": 60.0}))
+            "line_31_schedule3_part2": 60.0, "schedule_3_lines_12_to_14_other_payments": 60.0}))
         assert derived["line_33_total_payments"] == 5210.0
 
     def test_an_overpayment_and_an_amount_owed_are_mutually_exclusive(self, tmp_path):

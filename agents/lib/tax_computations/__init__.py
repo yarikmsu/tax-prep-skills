@@ -2272,8 +2272,10 @@ def compute_form_2441(
             reviewed ones is refused.
 
     Returns dict: credit, applicable_percentage, expense_cap_after_dcb,
-    expenses_after_dcb, earned_income_limit, qualified_expenses_used, disallowed_mfs, notes.
+    expenses_after_dcb, earned_income_limit, qualified_expenses_used, disallowed_mfs, notes,
+    and the inputs, with which the tie-out works the form again.
     """
+    inputs = dict(locals())
     fs = _normalize_filing_status(filing_status)
     _dcc_reviewed_year(tax_year)
     if isinstance(qualifying_persons, bool) or not isinstance(qualifying_persons, int) \
@@ -2299,7 +2301,7 @@ def compute_form_2441(
         return {"credit": 0.0, "applicable_percentage": 0.0,
                 "expense_cap_after_dcb": 0.0, "expenses_after_dcb": 0.0, "earned_income_limit": 0.0,
                 "qualified_expenses_used": 0.0, "disallowed_mfs": False,
-                "notes": ["No qualifying person — no §21 credit."]}
+                "notes": ["No qualifying person — no §21 credit."], "inputs": inputs}
 
     # §21(e)(2): an MFS filer is generally denied the credit.
     if fs == "MFS" and not lived_apart_exception:
@@ -2309,7 +2311,7 @@ def compute_form_2441(
                 "notes": ["MFS filers are DENIED the §21 credit (§21(e)(2)) "
                           "unless legally separated or living apart from the "
                           "spouse the last 6 months while maintaining the "
-                          "household — pass lived_apart_exception=True if so."]}
+                          "household — pass lived_apart_exception=True if so."], "inputs": inputs}
 
     cap = _DCC_EXPENSE_CAP_ONE if qualifying_persons == 1 else _DCC_EXPENSE_CAP_MULTI
     expense_cap_after_dcb = round(max(0.0, cap - dcb), 2)  # line 29
@@ -2373,6 +2375,7 @@ def compute_form_2441(
         "qualified_expenses_used": qualified_used,
         "disallowed_mfs": False,
         "notes": notes,
+        "inputs": inputs,
     }
 
 

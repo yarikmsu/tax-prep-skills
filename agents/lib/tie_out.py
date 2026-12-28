@@ -190,7 +190,7 @@ _SPECIAL_RATE_GAIN_CATEGORIES = {
 }
 _INFORMATIONAL.update(CA_INVESTMENT_COMPONENTS, _SPECIAL_RATE_GAIN_CATEGORIES)
 _INFORMATIONAL.add(source_reconciliation.BOOK_GROSS)
-_INFORMATIONAL.update(HEALTH_BOXES, PLAN_BOXES, {W2_DEFERRAL, "qbi_dividends"})
+_INFORMATIONAL.update(HEALTH_BOXES, PLAN_BOXES, {W2_DEFERRAL, source_reconciliation.CARE_MONEY, "qbi_dividends"})
 _INFORMATIONAL.update({"rrta_compensation", "rrta_tier1_tax_withheld"})
 # Each Schedule A paper category and the `compute_schedule_a` inputs it supports.
 _DEDUCTION_PAPERS = {
@@ -932,6 +932,27 @@ def _unprinted(record: LedgerRecord, printed: set[int], everywhere: set[int]) ->
     return names if _lots_are_printed(record.broker_sales or [], columns, printed) else [*names, _READ_LOTS]
 
 
+# A label with its own amount behind it. On the form itself the amounts stand under a row of labels: "2 Federal income tax withheld 3 Social".
+_WITHHELD = re.compile(r"federal income tax withheld[ \t:.$]*(\d{1,3}(?:,\d{3})+(?:\.\d\d)?|\d+\.\d\d|\d{3,})(?![\d,.]*\d)(?![ \t]*[a-z])", re.IGNORECASE)
+_WITHHELD_W2 = "federal_withholding_w2"
+_OTHER_W2_BOXES = (W2_DEFERRAL, "wages", "ss_wages", "medicare_wages", "ss_tax_withheld", "medicare_tax_withheld", source_reconciliation.CARE_MONEY)
+
+
+def _other_box_as_withholding(record: LedgerRecord, sources: parse_utils.SourceText) -> str:
+    """Why box 2 of a W-2 looks copied from another box, "" when it does not. Such a mistake is a refund of money that nobody withheld."""
+    boxes = dict(record.key_boxes)
+    recorded = boxes.get(_WITHHELD_W2)
+    if not recorded or _WITHHELD_W2 in record.read_by_person or _WITHHELD_W2 in (record.amount_parts or {}) or not _is_w2(record.form_type, boxes):
+        return ""
+    if twin := next((name for name in _OTHER_W2_BOXES if boxes.get(name) == recorded), None):
+        return f"the record has the same amount for {_WITHHELD_W2} and {twin}"
+    pages = sources.pages(record.file).values() if _is_pdf(record) else []
+    printed = [float(amount.replace(",", "")) for page in pages for amount in _WITHHELD.findall(page)]
+    if printed and all(abs(amount - recorded) > 1 for amount in printed):
+        return f"the document prints another amount beside \"Federal income tax withheld\" than the recorded {_WITHHELD_W2}"
+    return ""
+
+
 def _unseen(record: LedgerRecord) -> list[str]:
     """Everything a record says about a document no parser reads. A zero counts, and so does a blank box, which is
     recorded as one. A box marked unread is not recorded: it has an open item of its own."""
@@ -1276,6 +1297,9 @@ def unprinted_amounts(ledger: list[LedgerRecord], sources: parse_utils.SourceTex
                          "correction does not change them.")
         if worked_out:
             notes.append(f"{name}: worked out or converted, not printed in the document: {', '.join(worked_out)}.")
+        if readable and _WITHHELD_W2 not in wrong and (problem := _other_box_as_withholding(record, sources)):
+            stops.append(f"{name}: {problem}. Read box 2 again. If the record is right, ask the person to read box 2 from the document, "
+                         "then name it in read_by_person.")
         if wrong and readable:
             stops.append(f"{name}: the document does not print the recorded {', '.join(wrong)}. {_READ_AGAIN}.")
         elif wrong:
@@ -4605,6 +4629,8 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
         missing_targets.extend(schedule_c.medicare_differences(result, medicare))
     except (ValueError, TypeError, OverflowError) as exc:
         missing_targets.append(f"Schedule C, Schedule SE or Form 8959: {redact(exc)}")
+    missing_targets.extend(source_reconciliation.deferral_stops(ledger, result, profile or {}, tax_law or {}, year))
+    missing_targets.extend(source_reconciliation.care_stops(ledger, result, profile or {}, year))
     missing_targets.extend(_other_state_routing_checks(ledger, result, profile))
     missing_targets.extend(_other_forms_withholding_checks(ledger, result, profile))
     missing_targets.extend(_foreign_tax_credit_checks(ledger, result, profile or {}, tax_law or {},

@@ -805,17 +805,19 @@ def test_both_pdfs_print_the_lines_of_that_years_form(year, numbers):
     assert pdf_render.printed_lines(form, "form_1040", 2024) == form
 
 
-@pytest.mark.parametrize("credits, education, other", [(600, 0, 600), (600, 100, 500), (150, 100, 50), (100, 100, 0), (667, 666.66, 0), (0, 0, 0)])
-def test_a_credit_with_a_form_of_its_own_is_named(credits, education, other):
+@pytest.mark.parametrize("care, other", [(600, 0), (0, 50), (600, 50), (0, 0)])
+def test_a_credit_with_a_form_of_its_own_is_named(care, other):
     """Schedule 3 lines 2 and 4 to 7 say "Attach Form": the package listed Schedule 3 and never named Form 2441."""
-    result = {"form_1040": {"line_20_schedule3_line8": credits}, "form_8863": {"nonrefundable_credit_schedule3_line3": education}}
+    result = {"form_1040": {"line_20_schedule3_line8": care + other, "schedule_3_line_2_child_care_credit": care,
+                            "schedule_3_lines_4_to_7_other_credits": other}}
     lines = FP._paper_checklists(result)[0]
-    named = [line for line in lines if "Form 2441 for child" in line]
-    assert len(named) == bool(other) and all(f"${other:,.2f}" in line for line in named)
+    for amount, words in ((care, "Form 2441 for child"), (other, "Form 8880")):
+        named = [line for line in lines if words in line]
+        assert len(named) == bool(amount) and all(f"${amount:,.2f}" in line for line in named)
     # Benefits that paid for all the care leave no credit, and still need the form.
     assert any("Form 2441 when box 10" in line for line in lines)
     # The sum of several lines must not stand as the amount of one line.
-    rows, detail = FP._form_rows({"credits_of_lines_2_and_4_to_7": other}, "form_1040", 2025)
+    rows, detail = FP._form_rows({"credits_of_lines_4_to_7": other}, "form_1040", 2025)
     assert not rows and [value for _, value in detail] == [f"${other:,.2f}"]
 
 
