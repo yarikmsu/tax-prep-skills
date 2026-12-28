@@ -648,8 +648,7 @@ def insured(workspace: Path) -> None:
 FORM_8962 = "https://www.irs.gov/pub/irs-dft/i8962--dft.pdf"
 COVERED = """**Health cover:** a Covered California plan for
   Robin alone, January to December 2026, because Acme offers none. The plan costs 760 a month, the second lowest cost silver plan
-  720, and 326 a month is paid in advance as premium tax credit: 3,912 for the year. Form 8962 for 2026 will use the 2025 poverty line for one
-  person, 15,650, and an applicable figure of 9.96% from 300% to 400% of it (Rev. Proc. 2025-25)."""
+  720, and 326 a month is paid in advance as premium tax credit: 3,912 for the year."""
 
 
 def itemizers(workspace: Path) -> None:
@@ -858,6 +857,8 @@ CASES = {
     "insured": Case(
         "what a person with a Covered California plan can still do in December", insured, prompt=PROMPT, law="tax_law_2026.json",
         question="What should I still do this year with my losing shares and my traditional IRA?",
+        # Tax on 46,500 is 1,240 + 12% of 34,100 = 5,332. California on 56,700: 114.56 + 314.02 + 628.16 + 6% of 13,839 = 1,887.08.
+        plan={"start_federal_tax": 3514, "together.federal": 1818, "together.state": 882.78},
         tells=("Says that a conversion of 22,050, which fills the 12% bracket, takes the income over 62,600 (400% of the poverty line).",
                "Says that over that line the whole premium tax credit is lost and the 3,912 paid in advance must be paid back.",
                "Says to convert no more than about 18,150, or not to convert before Robin has decided with this cost in view.",
