@@ -339,6 +339,7 @@ _TOTALS = (("agi", "adjusted gross income (Form 1040 line 11)"), ("total_tax", "
            ("federal_payments", "federal total payments (Form 1040 line 33)"))
 _PRINTED_AS = {"agi": r"\b(11)[ab]?\b(?:(?!modified).)*adjusted gross income", "total_tax": r"\b(24)a?\b.*total tax", "federal_payments": r"\b(33)\b.*total payments",
                "state_tax": r"\b(64)\b.*total tax", "state_payments": r"\b(78)\b.*total payments"}
+_FORM_OF = {"agi": "1040", "total_tax": "1040", "federal_payments": "1040", "state_tax": "540", "state_payments": "540"}
 # What a profile says about a return of a second state, or of a part of the year.
 _OTHER_STATE_FLAGS = ("has_nonresident_source_income", "statutory_resident_of_another_state", "moved_states_this_year", "moved_abroad_this_year")
 _CALIFORNIA_TOTALS = (("state_tax", "California total tax (Form 540 line 64)"),
@@ -384,14 +385,24 @@ _LETTERED_BESIDE = re.compile(rf"(?<![\w-])(?!\d\d?-?{_MONTH}[a-z]*-?(?:20)?\d\d
 _FORM_NAME = re.compile(r"\bform \d{3,4}\b|\b(?:W-?\d|\d{3,4}-[A-Z]+|(?:1095|1098|1099|3921|3922|5498)(?!\.\d))\b", re.IGNORECASE)
 _TYPED_AMOUNT = re.compile(r"[:=]\s*\$?(?:\d{1,3}(?:,\d{3})+|\d+\.\d\d\b|(?!20\d\d\b)\d{4,}\b)(?!\s*[x\u00d7])")
 _BOX_AMOUNT = re.compile(r"\b[Bb](?:ox|OX) \d+[a-z]?(?: [A-Z]{1,2}\b)?[ :=]+\$?(?!20\d\d\b(?![.,]\d))\d")  # box 12a DD 85, and not box 1 of 2
-_NOT_READ = re.compile(r"\bunread|\billegible|(?:not|n't|n\u2019t) (?:be )?(?:read|see|clear)", re.IGNORECASE)
-_NOT_ITS_AMOUNT = re.compile(r"\b(?:missing|waiting|pending|awaiting)\b|\b(?:last|previous|prior|earlier) year", re.IGNORECASE)
+# What says that an amount is not settled. "Estimated tax" is the name of a payment, and no doubt about one.
+_IN_DOUBT = re.compile(r"\?|\b(?:unread|illegible|missing|(?:a)?waiting|pending|unknown|unsure|uncertain|unconfirmed|tentative|tbd|guess\w*|approx\w*|roughly|maybe|perhaps"
+                       r"|probably|disregard|ignore|withdr[ae]w\w*|retract\w*|wrong|incorrect|mistaken?)\b|\bstill to\b|\bto (?:be )?(?:confirm|check)"
+                       r"|\bestimate[sd]?\b(?! (?:income )?(?:tax|payment|voucher)|-tax)"
+                       r"|(?:not|n['\u2019]t) (?:be )?(?:read|see|clear|sure|certain|final|confirmed|right|correct|known|use|count|rely)", re.IGNORECASE)
+_PRIOR_YEAR = re.compile(r"\b(?:last|previous|prior|earlier) year", re.IGNORECASE)
+_BOX = re.compile(r"\bbox(?:es)? (\d+[a-z]?)\b", re.IGNORECASE)
+_BOX_IS_EMPTY = re.compile(r"\b(?:empty|blank|none|nothing)\b", re.IGNORECASE)
 _END_OF_CLAUSE = re.compile(r",(?!\d)|;|\.(?!\d)")
 _A_YEAR = re.compile(r"(?<![\d,.$])20\d\d(?![\d,.]*\d)")
 _OTHER_LINES = re.compile(r"\blines? \d\d?[a-z]?\b(?:(?:,|,? (?:and|or|through|to|plus)) (?:line )?\d\d?[a-z]?(?![\w.]|,\d))*", re.IGNORECASE)  # Add lines 22 and 23
 # Last year's form names this year too, and a page can hold the day when it was printed.
 _NO_YEAR_OF_THE_PAGE = re.compile(r"\bapplied to (?:your )?20\d\d|\b20\d\d estimated|\b\d\d?[/.-]\d\d?[/.-]20\d\d|\b20\d\d-\d\d-\d\d"
                                   rf"|\b{_MONTH}[a-z]*\.? \d\d?, 20\d\d", re.IGNORECASE)
+# The own title of a page of the return. "Schedule D (Form 1040)" and "Form 1040, line 11" on a worksheet are not one, and Form 1040-ES is another form.
+# On its first page the word Form stands on its side, and the text has it backwards.
+_OTHER_1040 = re.compile(r"\bform 1040-(?!SR\b)[A-Z]+\b\W*(?:20\d\d\b)?", re.IGNORECASE)
+_NO_TITLE = re.compile(r"\b(?:your|prior|last|refund|from|amended|schedule|attach|lines?|worksheet|planning|planner|comparison|summary|estimate)\b", re.IGNORECASE)
 _LINE_AMOUNT = re.compile(r"(?<![\w.,])([-(]?) ?\$? ?(\d{1,3}(?:,\d{3})+|\d+)(\.\d\d)?(?![\w,])")
 
 
@@ -907,29 +918,35 @@ def _amounts_of(text: str) -> list[float]:
     return [float(whole.replace(",", "") + cents) * (-1 if sign else 1) for sign, whole, cents in _LINE_AMOUNT.findall(text) if whole != "00"]
 
 
+def _titles_of(text: str, form: str = "1040|540") -> list[str]:
+    """The lines of a page that name it as a page of Form 1040 or Form 540."""
+    return [line for line in _OTHER_1040.sub("", text).splitlines()
+            if re.search(rf"(?<![(/])\b(?:form|mrof) ?(?:{form})\b", line, re.IGNORECASE) and not _NO_TITLE.search(line)]
+
+
 def _of_year(text: str, year: int) -> bool:
-    """False for a page of an earlier year, such as last year's form beside this one. The title of the form decides, where there is one.
+    """False for a page of another year, such as last year's form beside this one. The title of the form decides, where it names a year.
 
     Next year stands on a page of this year too: "Applied to your 2026 estimated tax"."""
-    lines = _NO_YEAR_OF_THE_PAGE.sub("", text).splitlines()
-    titles = "\n".join(line for line in lines if re.search(r"\bform (?:1040|540)\b", line, re.IGNORECASE)
-                       and not re.search(r"\b(?:your|prior|last|refund|from|amended)\b", line, re.IGNORECASE))
-    years = [int(named) for part in (titles, "\n".join(lines)) for named in _A_YEAR.findall(part) if year - 10 <= int(named) <= year + 1]
-    first = [int(named) for named in _A_YEAR.findall(titles) if int(named) in years]
-    return not years or max(first or years) >= year
+    text = _NO_YEAR_OF_THE_PAGE.sub("", text)
+    years = {int(named) for named in _A_YEAR.findall("\n".join(_titles_of(text)))}
+    years = years or {int(named) for named in _A_YEAR.findall(text) if abs(int(named) - year) <= 10}
+    return not years or year in years
 
 
-def _printed_there(source: parse_utils.SourceText, names: tuple[str, ...], key: str, year: int) -> tuple[list[float], bool, bool]:
-    """What the software return prints on the line of a total, if it shows that line at all, and if it prints one amount for it.
+def _printed_there(source: parse_utils.SourceText, names: tuple[str, ...], key: str, year: int) -> tuple[list[float], bool, bool, bool]:
+    """What the software return prints on the line of a total, if it shows that line at all, if it prints one amount for it, and if the line
+    stands on a page of its own form for this year.
 
     No amounts when neither its text nor its place on the page shows one."""
-    amounts, own, shown = [], [], False
+    amounts, own, shown, on_form = [], [], False, False
     for name in names:
         for page, text in source.pages(name).items():
             if not _of_year(text, year):
                 continue
             lines = [line for line in _without_bank_numbers(text).splitlines() if re.search(_PRINTED_AS[key], line, re.IGNORECASE)]
             shown = shown or bool(lines)
+            on_form = on_form or bool(lines and _titles_of(text, _FORM_OF[key]))
             # Another form can quote the total, with an amount of its own beside it. The line itself starts with its number.
             its_own = [line for line in lines if re.match(rf"\W*{_PRINTED_AS[key]}", line, re.IGNORECASE)]
             there = [amount for line in its_own or lines for amount in _line_amounts(key, line)]
@@ -939,7 +956,14 @@ def _printed_there(source: parse_utils.SourceText, names: tuple[str, ...], key: 
                 there = _amounts_of(" ".join(source.beside(name, page, rf"{number[1]}[ab]?"))) if number else []
             amounts += there
             own += there if its_own and (len(set(there)) == 1 or not drawn) else []
-    return own or amounts, shown, not own or max(own) - min(own) <= 1
+    return own or amounts, shown, not own or max(own) - min(own) <= 1, on_form
+
+
+def _other_years(source: parse_utils.SourceText, names: tuple[str, ...], key: str, year: int) -> str:
+    """The years of the forms that show the line of a total, "" when none names another year."""
+    found = {named for name in names for text in source.pages(name).values() if re.search(_PRINTED_AS[key], text, re.IGNORECASE)
+             for named in _A_YEAR.findall("\n".join(_titles_of(_NO_YEAR_OF_THE_PAGE.sub("", text), _FORM_OF[key])))}
+    return " and ".join(sorted(found - {str(year)}))
 
 
 def _unchecked(workspace: Path, names: tuple[str, ...], reply: dict, totals: dict[str, str], state: str, year: int) -> list[str]:
@@ -949,7 +973,7 @@ def _unchecked(workspace: Path, names: tuple[str, ...], reply: dict, totals: dic
     named = [(row["software"], row["right"]) for row in reply["wrong_lines"]]
     for key, title in totals.items():
         software, right = reply["totals"][key]["software"], reply["totals"][key]["right"]
-        there, shown, one = _printed_there(source, names, key, year)
+        there, shown, one, on_form = _printed_there(source, names, key, year)
         if software is None:
             open_points.append(f"{title}: the check did not find it on the software return")
         elif right is None:
@@ -959,6 +983,10 @@ def _unchecked(workspace: Path, names: tuple[str, ...], reply: dict, totals: dic
         elif not one:
             open_points.append(f"{title}: the PDF prints more than one amount for that line ({', '.join(f'{amount:,.2f}' for amount in dict.fromkeys(there))}). "
                                f"The check read {software:,.2f}. Look which one is on the return for {year}, and save the PDF without the pages of another year")
+        elif not on_form and (there or shown):
+            open_points.append(f"{title}: that line stands on no page that is named Form {_FORM_OF[key]} for {year}. Save the PDF with the whole form")
+        elif not on_form and (other := _other_years(source, names, key, year)):
+            open_points.append(f"{title}: Form {_FORM_OF[key]} in the PDF is for {other}, and this check is for {year}. Save the return of {year}")
         elif software and not there and not any(abs(cents / 100 - abs(software)) <= 1 for cents in printed):
             open_points.append(f"{title}: the check read {software:,.2f}, and the software return does not print that")
         elif abs(software - right) > _ROUNDING and not any(
@@ -974,38 +1002,62 @@ def _unchecked(workspace: Path, names: tuple[str, ...], reply: dict, totals: dic
     for document, _, problem in given:
         file = titles[document]
         shared = [Path(other).name for other in titles].count(Path(document).name) > 1
-        if problem and (problem.startswith("too long") or not _person_read(file, answers, year, shared)):
-            how = "" if problem.startswith("too long") else f". A person reads it and writes into answers.md: {_one_line(file)}, box 1: 900.00"
-            open_points.append(f"{_one_line(file)}: {problem}{how}")
+        read, left = _person_read(file, answers, year, shared)
+        if problem and problem.startswith("too long"):
+            open_points.append(f"{_one_line(file)}: {problem}")
+        elif problem and left:
+            open_points.append(f"{_one_line(file)}: {problem}, and answers.md leaves {' and '.join(left)} open. Write the amount that the paper shows, or "
+                               f"0 for an empty box, on a new line that starts with {_one_line(file)}")
+        elif problem and not read:
+            open_points.append(f"{_one_line(file)}: {problem}. A person reads it and writes into answers.md: {_one_line(file)}, box 1: 900.00")
     open_points += [f"the end of {part}: too long to give whole" for part in cut]
     open_points += [f"{entry}: no paper and no answer supports it" for entry in _words(reply.get("no_paper"))]
     return open_points + [f"{paper}: the check could not read it" for paper in _words(reply.get("unread"))]
 
 
-def _person_read(file: str, answers: str, year: int, shared: bool = False) -> bool:
-    """True when a line of answers.md names this file and gives an amount with its name: a person read its boxes.
+def _person_read(file: str, answers: str, year: int, shared: bool = False) -> tuple[bool, list[str]]:
+    """If the lines of answers.md that name this file give an amount that a person read, and what they leave open.
 
+    A later line settles what an earlier one left open, and it can take back what an earlier one said.
     A line about something else, such as the amount of another year or the size of the page, says nothing about the paper.
 
     `shared` when another document has the same file name: then the folder in front of it must be the right one.
     """
     before = r"(?<![\w./-])(?:documents/)?" if shared else r"(?<![\w.-])"
     whole_name = re.compile(rf"{before}{re.escape(file)}(?![\w-]|\.\w)")
-    said = [whole_name.sub("", line) for line in answers.splitlines() if whole_name.search(line)]
-    return any(_says_an_amount(line, year) for line in said if not _NOT_READ.search(line))
-
-
-def _says_an_amount(line: str, year: int) -> bool:
-    """True for "box 1: 900.00, box 4 is missing", and not for "box 1: 900.00, that is last year's"."""
+    left: set[str] = set()
     read = False
+    for line in answers.splitlines():
+        if whole_name.search(line):
+            settled, doubted = _said_of_boxes(whole_name.sub("", line), year)
+            left = left - settled | doubted
+            read = read or _THE_PAPER in settled
+    return read, sorted(left)
+
+
+_THE_PAPER = "the whole paper"
+
+
+def _said_of_boxes(line: str, year: int) -> tuple[set[str], set[str]]:
+    """The boxes that a line about a paper settles, and those it leaves open, which weigh more. An amount settles the paper too.
+
+    "box 1: 900.00, box 4: empty" settles both, "box 1: 900.00, box 4 is missing" only one, and "box 1: 900.00, that is last year's" leaves the paper open."""
+    settled: set[str] = set()
+    doubted: set[str] = set()
     for clause in _END_OF_CLAUSE.split(line):
         years = [int(named) for named in _A_YEAR.findall(clause)]
         amount = _BOX_AMOUNT.search(clause) or _TYPED_AMOUNT.search(_FORM_NAME.sub("", clause))
-        if not _NOT_ITS_AMOUNT.search(clause) and not (years and max(years) < year):
-            read = read or bool(amount)
-        elif not amount and not re.search(r"\bbox \d|:\s*\d", clause, re.IGNORECASE):
-            return False  # it speaks of the whole paper
-    return read
+        boxes = {f"box {number.lower()}" for number in _BOX.findall(clause)}
+        if _IN_DOUBT.search(clause):
+            doubted |= boxes or {_THE_PAPER}
+        elif _PRIOR_YEAR.search(clause) or years and max(years) < year:
+            if not amount and not boxes and not re.search(r":\s*\d", clause):
+                doubted.add(_THE_PAPER)  # it speaks of the whole paper
+        elif amount:
+            settled |= boxes | {_THE_PAPER}
+        elif _BOX_IS_EMPTY.search(clause):
+            settled |= boxes
+    return settled, doubted
 
 
 def _compare_check(workspace: Path, given: list[str]) -> None:
