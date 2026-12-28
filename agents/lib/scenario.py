@@ -2155,7 +2155,7 @@ def health_credit_facts(profile: dict, tax_law: dict, year: int) -> "dict | None
     IRC 36B(c)(1): no credit above 400% of the poverty line. The years 2021 to 2025 had no such end, 36B(c)(1)(E). `limit` is None in those
     years and when the file has no poverty lines."""
     from agents.lib.capabilities import CapabilityError, _form_8962_required
-    from agents.lib.return_builder import confirmed_dependents
+    from agents.lib.return_builder import POVERTY_LINES, confirmed_dependents, poverty_region
 
     try:
         if not _form_8962_required(profile.get("flags") or {}):
@@ -2166,8 +2166,7 @@ def health_credit_facts(profile: dict, tax_law: dict, year: int) -> "dict | None
         people = 1 + (_normalize_filing_status(profile.get("filing_status")) == "MFJ") + confirmed_dependents(profile.get("dependents") or [])
     except ValueError as exc:
         raise ScenarioError(str(exc)) from None
-    region = {"AK": "alaska", "HI": "hawaii"}.get(str(_get(profile, "address.state", default="")).strip().upper(), "contiguous")
-    table = _get(tax_law, f"federal.premium_tax_credit.poverty_lines.{region}", default=None) or {}
+    table = _get(tax_law, f"{POVERTY_LINES}.{poverty_region(profile)}", default=None) or {}
     rows, more = table.get("rows") or [], table.get("each_additional")
     line = rows[people - 1] if people <= len(rows) else rows[-1] + more * (people - len(rows)) if rows and more else None
     ends = not 2021 <= year <= 2025

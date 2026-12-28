@@ -635,9 +635,8 @@ def insured(workspace: Path) -> None:
     facts = json.loads(path.read_text(encoding="utf-8"))
     facts["flags"].update(has_marketplace_insurance=True, has_advance_premium_credit=True, claims_premium_tax_credit=True)
     write_secure(path, json.dumps(facts, indent=2) + "\n")
-    for name, value in (("repayment_limitation_applies", False), ("poverty_lines.contiguous", {
-            "rows": [15650, 21150, 26650, 32150, 37650, 43150, 48650, 54150], "each_additional": 5500})):
-        set_figure(YEAR, f"federal.premium_tax_credit.{name}", value, FORM_8962, str(workspace), applies_to=YEAR)
+    set_figure(YEAR, "federal.premium_tax_credit.poverty_lines.contiguous", {
+        "rows": [15650, 21150, 26650, 32150, 37650, 43150, 48650, 54150], "each_additional": 5500}, FORM_8962, str(workspace), applies_to=YEAR)
     answers = (workspace / "answers.md").read_text(encoding="utf-8")
     before = "**Health cover:** through Acme, all year, nothing from a Marketplace."
     if answers.count(before) != 1:

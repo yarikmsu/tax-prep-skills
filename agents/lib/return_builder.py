@@ -717,6 +717,14 @@ _PTC_PART_I = ("line_2a_modified_agi", "line_2b_dependents_modified_agi", "line_
 # the amount added for each person above eight, by region of residence.
 POVERTY_LINES = "federal.premium_tax_credit.poverty_lines"
 _POVERTY_REGIONS = {"AK": "alaska", "HI": "hawaii"}  # every other state and DC: "contiguous"
+
+
+def poverty_region(profile: dict) -> str:
+    """The poverty table of the state where this household lives."""
+    state = (profile.get("address") or {}).get("state")
+    return _POVERTY_REGIONS.get(str(state or "").strip().upper(), "contiguous")
+
+
 # The two cases the line 28 instructions send to Pub. 974, either of which
 # can give a limitation above Table 5's (never below it).
 PUB_974_REASONS = ("self_employed_health_insurance", "not_lawfully_present")

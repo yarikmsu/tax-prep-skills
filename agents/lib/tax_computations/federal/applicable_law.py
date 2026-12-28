@@ -398,7 +398,7 @@ _CA_BUILDER_BLOCKS = ("amt", "exemption_phaseout", "underpayment_screen", "estim
 _CA_AFTER_THE_YEAR = ("amt", "exemption_phaseout", "itemized_phaseout", "underpayment_screen", "estimated_tax_safe_harbor", "caleitc", "schedule_ca")
 # This year's are read only together with `exemption_phaseout`. A plan uses last year's whole credit, as Form 540-ES directs.
 _CA_CREDIT = ("personal_exemption", "dependent_exemption")
-_WHOLE_BLOCKS = ("federal.tax_table", "federal.ira_limits", "state.tax_table", *(f"state.{name}" for name in _CA_BUILDER_BLOCKS))
+_WHOLE_BLOCKS = ("federal.tax_table", "federal.ira_limits", "state.tax_table", *(f"federal.premium_tax_credit.poverty_lines.{region}" for region in ("contiguous", "alaska", "hawaii")), *(f"state.{name}" for name in _CA_BUILDER_BLOCKS))
 
 
 def _leaves(node, path: str) -> set[str]:
@@ -520,8 +520,12 @@ def figures_to_fetch(profile: dict, law: dict, *, plan: bool = False) -> tuple[l
         fields |= {f"federal.charitable_substantiation.{key}" for key in (*SUBSTANTIATION_LIMITS, *PROPERTY_LIMITS.values())}
         if year >= 2026:  # the deduction for a person who does not itemize
             fields.add("federal.charitable_non_itemizer.joint_amount" if status == "mfj" else "federal.charitable_non_itemizer.amount")
+    marketplace = capabilities._form_8962_required(answers)  # also while its two questions are open
     if plan:
         fields, late = _fields_of_a_plan(fields, year)
+        if marketplace and year > 2025:  # above four times this line there is no credit, and a plan must not cross it unseen
+            from agents.lib.return_builder import POVERTY_LINES, poverty_region
+            fields |= {f"{POVERTY_LINES}.{poverty_region(profile)}.{part}" for part in ("rows", "each_additional")}
         if _missing_rows(late, law):
             notes.append(f"A plan goes on without {', '.join(f'`state.{name}`' for name in _CA_AFTER_THE_YEAR)}, so do not search for them: California "
                          "puts them in the papers of the year's return, after the year ends. Where one matters, the plan reads last year's or says what it left out.")
@@ -541,7 +545,9 @@ def figures_to_fetch(profile: dict, law: dict, *, plan: bool = False) -> tuple[l
         notes.append("Not on this list: `federal.savers_credit`, a credit for a person of lower income who pays into a 401(k) or an IRA. Look at the last income "
                      f"limit of Form 8880 for {year}. When the income can be under it, tax-law-fetch.md says how to add the limits.")
     notes += [f"Not on this list, and the profile says it can matter: {what}." for names, what in _NOT_LISTED.items() if flags & set(names)]
-    if capabilities._form_8962_required(profile.get("flags") or {}):  # also while its two questions are open
-        notes.append("Not on this list, and the profile says it can matter: `federal.premium_tax_credit` for Form 8962.")
+    if marketplace:
+        notes.append("Not on this list, and the profile says it can matter: " + (
+            f"the applicable percentage of Form 8962 for {year}. The law file has no place for it: read it in the IRS table and note it in answers.md."
+            if plan else "`federal.premium_tax_credit` for Form 8962."))
     # In this order the brackets stand before the tax table, whose rows are checked against them.
     return [{"path": path, "value": cache._reference_for(path, law, None, year), "source": ""} for path in sorted(paths)], notes

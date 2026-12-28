@@ -483,3 +483,18 @@ def test_a_plan_names_the_state_row_of_the_savings_page():
     assert said("FL") == [False, False]
     guide = (Path(__file__).resolve().parents[1] / ".agents/skills/tax-retirement/SKILL.md").read_text(encoding="utf-8")
     assert "State savings require" in guide and "set retirement_conformity." in guide
+
+
+@pytest.mark.parametrize("state, region", [("CA", "contiguous"), ("HI", "hawaii"), ("AK", "alaska")])
+def test_a_plan_with_marketplace_insurance_asks_for_the_poverty_lines(state, region):
+    """The year-end page and the Roth ladder name the income where the credit ends only when they are in the file."""
+    person = households.profile("Single", ALEX) | {"tax_year": 2026}
+    person["address"] = person["address"] | {"state": state}
+    law = create_empty_tax_law(2026)
+    row = f"federal.premium_tax_credit.poverty_lines.{region}"
+    assert not any("poverty" in found["path"] for found in figures_to_fetch(person, law, plan=True)[0])
+    person["flags"] |= {"has_marketplace_insurance": True, "has_advance_premium_credit": True}
+    rows, notes = figures_to_fetch(person, law, plan=True)
+    assert [found["path"] for found in rows if "poverty" in found["path"]] == [row]
+    assert any("applicable percentage of Form 8962 for 2026" in note for note in notes)
+    assert not any("poverty" in found["path"] for found in figures_to_fetch(person, law)[0])
