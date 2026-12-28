@@ -79,6 +79,9 @@ published yet, and the plan reads others.
   `unmarried` for Single and head of household. It is one amount per box,
   "Aged or blind" in the IRS's inflation Revenue Procedure for the covered
   year, and it changes every year. /tax-project stops without it.
+- With student loan interest, the list names `federal.student_loan_phaseout`:
+  the income where the deduction starts to shrink, and where it ends ("Interest
+  on Education Loans" in the same Revenue Procedure).
 - When the income of the year can be under the last limit of Form 8880, fetch
   `federal.savers_credit` with `set`, as one block: `max_contribution` (line
   6), `rates` (line 9 as fractions, highest first) and `agi_limits` with three

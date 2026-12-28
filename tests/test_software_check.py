@@ -957,7 +957,17 @@ HIGH_EARNERS = {
     "form_1040.line_11_agi": 592500, "form_1040.line_12_standard_deduction": 54750, "form_1040.line_15_taxable_income": 537750,
     "form_1040.line_16_tax": 125407, "form_1040.line_24_total_tax": 129167, "form_1040.line_35a_refund": 7768, "california_540.line_18": 60714.66,
     "california_540.line_19": 531785.34, "california_540.line_31": 42333.31, "california_540.line_64": 41815.31, "california_540.line_115": 8184.69}
-BY_HAND = {"high_earners": HIGH_EARNERS, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
+# Head of household. Tax Table at 52,875: 1,700 + 12% x 35,875. California at 65,100: 221.73 + 607.14 + 4% x 12,570, less 153 and 475.
+COLLEGE_PARENT = {
+    "form_1040.line_11_agi": 76500, "form_1040.line_12_standard_deduction": 23625, "form_1040.line_15_taxable_income": 52875,
+    "form_1040.line_16_tax": 6005, "form_1040.line_24_total_tax": 4005, "form_1040.line_35a_refund": 1995, "california_540.line_19": 65088,
+    "california_540.line_31": 1332, "california_540.line_64": 584, "california_540.line_115": 916}
+# Tax Table at 18,275: 1,192.50 + 12% x 6,350, less 200. California at 28,300: 110.79 + 303.70 + 4% x 2,036, less 153.
+FIRST_JOB = {
+    "form_1040.line_11_agi": 34000, "form_1040.line_12_standard_deduction": 15750, "form_1040.line_15_taxable_income": 18250,
+    "form_1040.line_16_tax": 1955, "form_1040.line_24_total_tax": 1755, "form_1040.line_35a_refund": 345, "california_540.line_19": 28294,
+    "california_540.line_31": 496, "california_540.line_64": 343, "california_540.line_115": 157}
+BY_HAND = {"first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
 
 
 @pytest.mark.parametrize("name", software_returns.RETURNS)

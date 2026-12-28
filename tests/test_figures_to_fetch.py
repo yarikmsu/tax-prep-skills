@@ -186,6 +186,28 @@ def test_an_ira_needs_its_income_limits_too():
     assert {"contribution_limit", "catch_up_50_plus", "traditional_deduction_phaseout", "roth_income_phaseout"} <= set(limits)
 
 
+@pytest.mark.parametrize("status, column", [("MFJ", "mfj"), ("HOH", "single"), ("QSS", "single"), ("Single", "single"), ("MFS", None)])
+def test_a_student_loan_needs_its_income_limits(status, column):
+    """Without them the check of a software return could not say if the interest counts, and lost the total tax."""
+    for plan in (False, True):
+        rows, _ = figures_to_fetch(households.profile(status, ALEX, has_student_loan_interest=True), create_empty_tax_law(2025), plan=plan)
+        named = [row["path"] for row in rows if "student_loan" in row["path"]]
+        assert bool(named) is bool(column) and all(column in path or path.endswith("phaseout") for path in named)
+    assert not [path for path in _paths(households.profile(status, ALEX))[0] if "student_loan" in path]
+
+
+def test_a_return_with_a_401k_is_told_of_the_savers_credit():
+    def told(year=2025, flags=None, law=None, **more):
+        answers = households.profile("Single", ALEX, **({"has_employer_retirement_plan": True} if flags is None else flags)) | {"tax_year": year}
+        return any("savers_credit" in note for note in figures_to_fetch(answers, law or create_empty_tax_law(year), **more)[1])
+    assert told() and told(2026) and told(flags={"has_ira_contributions": True})
+    assert not told(2027), "its last year is 2026"
+    assert not told(flags={}) and not told(plan=True), "a plan lists the block itself"
+    law = create_empty_tax_law(2025)
+    law["federal"]["savers_credit"] = {"max_contribution": 2000}
+    assert not told(law=law)
+
+
 def test_a_half_written_table_is_listed_by_its_parts(tmp_path):
     """`set-many` refuses a block over figures that were written one by one."""
     law = create_empty_tax_law(2025)

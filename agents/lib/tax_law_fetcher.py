@@ -1597,7 +1597,7 @@ def check_freshness(year: int, workspace: str = ".") -> dict:
     # (e.g., brackets: 0) or a type coercion failure (e.g., phase_out_start: "400000").
     _EXPECT_STRUCTURED = {"brackets", "threshold", "phaseout",
                           "phase_out_start", "roth_income_phaseout",
-                          "traditional_deduction_phaseout", "filing_statuses",
+                          "traditional_deduction_phaseout", "filing_statuses", "student_loan_phaseout",
                           "itemized_phaseout",
                           # FL-only (Codex round-17 P2): the FL-specific
                           # absent-key guard below (`"sales_tax" not in
@@ -2790,6 +2790,8 @@ def cache_schema(data: dict, year: int, *, requested_federal_block: str = "") ->
                 "tax_table": {"max_taxable_income": None, "worksheet_min_income": None,
                               "row_segments": [], "pinned_rows": []},
                 "additional_standard_deduction": {"married": None, "unmarried": None},
+                # Schedule 1 line 21, §221(b)(2). `single` is every status but a joint return; a separate return gets no deduction.
+                "student_loan_phaseout": {"single": {"start": None, "end": None}, "mfj": {"start": None, "end": None}},
                 "charitable_substantiation": dict.fromkeys((*SUBSTANTIATION_LIMITS, *PROPERTY_LIMITS.values())),
                 # Form 8880, line 9: the upper limit of each step, and its rate. `other` is Single, MFS and QSS.
                 # From 2027 the saver's match replaces this credit for 401(k) and IRA money (the 2026 form, "Reminders").
