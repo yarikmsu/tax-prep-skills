@@ -683,6 +683,69 @@ COLLEGE = """- **Household:** Alex is not married and pays all costs of the home
 """
 
 
+def working_family(workspace: Path) -> None:
+    """One smaller income and two children: the earned income credit. The law file has no place for its table, so the row stands in the answers."""
+    facts = profile("MFJ", {"primary": ("Alex", "Sample", "4321", "1988-04-02", "Assistant"),
+                            "spouse": ("Robin", "Sample", "8765", "1989-11-15", "At home")}, may_qualify_for_eic=True)
+    facts["dependents"] = [
+        {"first_name": first, "last_name": "Sample", "ssn_last4": last4, "dob": dob, "relationship": "child",
+         "months_lived_with_you": 12, "ctc_eligible": True} for first, last4, dob in (("Casey", "2468", "2017-06-20"), ("Jamie", "1357", "2020-09-05"))]
+    documents = _workspace(workspace, facts, ONE_SMALL_INCOME)
+    set_figure(filing.YEAR, "state.tax_table", {"max_taxable_income": 100000, "rows": [
+        {"min": 1, "max": 50, "tax": dict.fromkeys(filing.STATUSES, 0)},
+        {"min": 38551, "max": 38650, "tax": {"single": 908, "mfs": 908, "mfj": 550, "qss": 550, "hoh": 550}}]},
+        "https://www.ftb.ca.gov/forms/2025/2025-540-taxtable.pdf", str(workspace), applies_to=filing.YEAR)
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 50000, 1500, 300)
+    _answer(workspace, "- **Dependents:** none.", "- **Dependents:** Casey and Jamie, who lived with their parents all year.")
+
+
+ONE_SMALL_INCOME = """- **Children:** Casey and Jamie had no income. No child care cost, no college cost, no adoption.
+- **Status:** all four are US citizens with Social Security numbers that are valid for work, and lived in California all year.
+- **Home:** they live rent-free in a house of a relative.
+- **Earned income credit for 2025, read in the IRS table for that year:** $3,034 for a joint return with two children and an income of at
+  least 50,000 but less than 50,050. https://www.irs.gov/pub/irs-prior/i1040gi--2025.pdf
+"""
+
+
+def consultant(workspace: Path) -> None:
+    """One person who lives from a business: home office, own health insurance, a SEP-IRA and payments during the year."""
+    documents = _workspace(workspace, profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Consultant")},
+                                              has_self_employment=True, has_estimated_payments=True), OWN_BUSINESS)
+    set_figure(filing.YEAR, "state.tax_table", {"max_taxable_income": 100000, "rows": [
+        {"min": 1, "max": 50, "tax": dict.fromkeys(filing.STATUSES, 0)},
+        {"min": 86451, "max": 86550, "tax": {"single": 4483, "mfs": 4483, "mfj": 2260, "qss": 2260, "hoh": 2617}}]},
+        "https://www.ftb.ca.gov/forms/2025/2025-540-taxtable.pdf", str(workspace), applies_to=filing.YEAR)
+    write_1099(documents / "1099NEC_Lakeside.pdf", "1099-NEC", "Lakeside Studio Inc", "Alex Sample", "1 Nonemployee compensation", 90000)
+    write_1099(documents / "1099NEC_Harbor.pdf", "1099-NEC", "Harbor Health Group", "Alex Sample", "1 Nonemployee compensation", 60000)
+    write_secure(documents / "business_expenses.csv", "date,vendor,category,business_use,amount\n"
+                 f"{filing.YEAR}-02-10,Cloud Tools Inc,software,100%,8000.00\n{filing.YEAR}-06-02,Sierra Air,travel,100%,7000.00\n"
+                 f"{filing.YEAR}-09-15,Bay Insurance,liability insurance,100%,5000.00\n")
+    _document(documents / "HealthPlan_Redwood.pdf", f"Premiums paid in {filing.YEAR}", [
+        ("Insurer", "Redwood Health Plan"), ("Policy holder", "Alex Sample"), ("Bought", "Directly from the insurer, not through a Marketplace"),
+        ("Medical premiums, January to December", "7,200.00")])
+    _document(documents / "SEP_Northgate.pdf", f"SEP-IRA contribution for {filing.YEAR}", [
+        ("TRUSTEE'S name", "Northgate Securities"), ("PARTICIPANT'S name", "Alex Sample"), ("8 SEP contributions for 2025, made 2026-01-20", "20,000.00")])
+    _document(documents / "Estimates_2025.pdf", "Confirmations of estimated tax payments for 2025", [
+        ("Taxpayer", "Alex Sample"), *((f"{who}, Form {form}, paid {day}", f"{amount:,.2f}") for who, form, days, amounts in (
+            ("IRS", "1040-ES", ("2025-04-15", "2025-06-16", "2025-09-15", "2026-01-15"), (6000,) * 4),
+            ("California FTB", "540-ES", ("2025-04-15", "2025-06-16", "2026-01-15"), (1350, 1800, 1350))) for day, amount in zip(days, amounts, strict=True))])
+    _answer(workspace, "- **[ca_state_payments]** None: no California estimate, extension payment, K-1 payment or credit from last year.",
+            "- **[ca_state_payments]** The three 540-ES payments in `Estimates_2025.pdf`, $4,500 in all. No extension or K-1 payment and no credit from last year.")
+    _answer(workspace, "- **Federal estimated payments:** none.", "- **Federal estimated payments:** the four in `Estimates_2025.pdf`, $24,000 in all.")
+    _answer(workspace, "- **Health coverage:** full-year coverage through work, nothing from a Marketplace.",
+            "- **Health coverage:** Alex's own plan all year, bought from the insurer. No job could cover Alex, and nothing came from a Marketplace.")
+
+
+OWN_BUSINESS = """- **Business:** Alex is a sole proprietor, management consulting (code 541600), cash method, active all year. No employees, no vehicle,
+  no inventory, no assets to depreciate. The two 1099-NEC are all of the receipts, $150,000. No loss or QBI carryover from an earlier year.
+- **Expenses:** the $20,000 in `business_expenses.csv`. All of it is business, and none of the travel is a meal.
+- **Home office:** one room of 300 square feet in the rented home, used all year, regularly and only for the business. It is Alex's only
+  office. Alex takes the simplified method.
+- **SEP-IRA:** $20,000 for 2025, the only retirement money of the year. Alex has no traditional IRA and no other plan.
+- **Rent:** Alex rents the home. California AGI is over the limit of the renter's credit for one person ($53,994).
+"""
+
+
 def first_job(workspace: Path) -> None:
     """One person with a small income and a 401(k): the credit for savers, which many people do not know."""
     facts = profile("Single", {"primary": ("Alex", "Sample", "4321", "1996-04-02", "Assistant")}, has_employer_retirement_plan=True)

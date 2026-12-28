@@ -27,7 +27,7 @@ from pathlib import Path
 from agents.lib import review_findings
 from evals import ask, filing_2026
 from evals.ca_filing_2025 import YEAR
-from evals.households import CASES, _pages, college_parent, first_job, fund_owners, high_earners, job_changer, saver
+from evals.households import CASES, _pages, college_parent, consultant, first_job, fund_owners, high_earners, job_changer, saver, working_family
 
 NAME = "software_return.pdf"
 TOTALS = dict(review_findings._TOTALS + review_findings._CALIFORNIA_TOTALS)
@@ -120,6 +120,12 @@ RETURNS = {
     "college_parent": Software(
         dict(head=True, wages=78000, adjustments=1500, others=1, college=(1500, 1000), renter=120, withheld=5000, ca_withheld=1500),
         {"head": False}, ("12e", 23625), "a parent who pays for the home of a child files as single", build=college_parent),
+    # Tax 1,853, all taken by the child credit of 4,400. The 2,547 that are left come back, and so does the earned income credit.
+    "working_family": Software(dict(joint=True, wages=50000, children=2, earned=3034, withheld=1500, ca_withheld=300), {"earned": 0}, ("27a", 3034),
+                               "the earned income credit is left out", build=working_family),
+    # Schedule C: 150,000 less 20,000 and an office of 300 x $5. The deduction for business income stops at 20% of 76,471.76.
+    "consultant": Software(dict(business=128500, own_plans=27200, estimated=24000, ca_estimated=4500), {"qbi_limit": False}, ("13a", 15294.35),
+                           "the deduction for business income is above 20% of taxable income", build=consultant),
     # Form 8880: 10% of 2,000, for an income of 34,000.
     "first_job": Software(dict(wages=34000, care=200, withheld=2100, ca_withheld=500), {"care": 0}, ("20", 200),
                           "the credit for savers is left out", build=first_job),
@@ -182,6 +188,11 @@ MORE: dict[str, tuple[tuple[dict, tuple[str, float], str], ...]] = {
         ({"ca_less": 0}, ("14", 1500), "California taxes its own refund"),
         ({"long": 0}, ("7a", 1500), "the capital gain that a fund paid out is left out")),
     "young_family": (({"children": 1}, ("19", 3666), "one of two children is left out"),),
+    "consultant": (
+        ({"business": 130000}, ("8", 128500), "the home office is left out"),
+        ({"own_plans": 20000}, ("10", 36278.24), "the person's own health insurance is not deducted"),
+        ({"own_plans": 7200}, ("10", 36278.24), "the SEP-IRA is not deducted"),
+        ({"estimated": 18000}, ("26", 24000), "the federal payment of January is left out")),
     "college_parent": (
         ({"college": (0, 0)}, ("20", 1500), "the credit for college is left out"),
         ({"college": (1500, 0)}, ("29", 1000), "the part of the college credit that comes back is left out"),
@@ -212,17 +223,19 @@ def _steps(income: float, edges: tuple, rates: tuple) -> float:
     return tax
 
 
-def software_lines(*, joint=False, head=False, others=0, college=(0, 0), wages=0, more_pay=0, interest=0, dividends=0, qualified=0, long=0, short=0, ira=(0, 0), pensions=(0, 0),
+def software_lines(*, joint=False, earned=0, own_plans=0, qbi_limit=True, head=False, others=0, college=(0, 0), wages=0, more_pay=0, interest=0, dividends=0, qualified=0, long=0, short=0, ira=(0, 0), pensions=(0, 0),
                    benefits=(0, 0), adjustments=0, itemized=0, older=0, senior=0, children=0, care=0, amt=0, medicare=0, withheld=0,
                    withheld_1099=0, withheld_8959=0, excess_ss=0, ca_changes=0, ca_itemized=0, ca_seniors=0, ca_care=0, renter=0,
                    ca_amt=0, ca_exempt=None, ca_withheld=0, estimated=0, ca_estimated=0, excess_ira=0, refund=0, exempt=0, ca_less=0, on_investments=.038, gift=0, lawful=True, business=0, se_rate=.153, half_se=.5, qbi_rate=.2, year=YEAR) -> tuple[dict[str, float], dict[str, float]]:
     """Form 1040 and Form 540 as tax software fills them in, for the households here and no others."""
     law = FIGURES[year]
     gain, se_tax = max(-3000, long + short), round(business * .9235 * se_rate, 2)
-    adjustments += round(se_tax * half_se, 2)
+    adjustments += round(se_tax * half_se, 2) + own_plans
     agi = wages + more_pay + interest + dividends + ira[1] + pensions[1] + benefits[1] + gain + business + refund - adjustments
-    qbi = round(qbi_rate * (business - se_tax / 2), 2)
     deduction = max((_HEAD[2] if head else law.standard * (2 if joint else 1)) + older, itemized)
+    qbi = round(qbi_rate * (business - se_tax / 2 - own_plans), 2)
+    if qbi_limit:
+        qbi = min(qbi, round(.2 * max(0, agi - deduction - qualified - max(0, min(long, gain))), 2))
     taxable = max(0, agi - deduction - gift - qbi - senior)
     at_15 = min(taxable, qualified + max(0, min(long, gain)))
     ordinary, edges = taxable - at_15, _HEAD[0] if head else law.joint if joint else law.single
@@ -234,19 +247,19 @@ def software_lines(*, joint=False, head=False, others=0, college=(0, 0), wages=0
     total = tax + amt - care - child + other
     refundable = max(0, min(2200 * children - child, 1700 * children))
     benefit = 0 if lawful else max(0, refundable - total)  # Schedule 3-A, for a household without a status that lets it have the refund
-    paid = withheld + withheld_1099 + withheld_8959 + estimated + refundable + college[1] - benefit + excess_ss
+    paid = withheld + withheld_1099 + withheld_8959 + estimated + refundable + earned + college[1] - benefit + excess_ss
     federal = {
         "1a": wages, "1h": more_pay, "1z": wages + more_pay, "2a": exempt, "2b": interest, "3a": qualified, "3b": dividends, "4a": ira[0], "4b": ira[1], "5a": pensions[0],
         "5b": pensions[1], "6a": benefits[0], "6b": benefits[1], "7a": gain, "8": business + refund, "9": agi + adjustments, "10": adjustments, "11a": agi,
         "12e": deduction, "13a": qbi, "13b": senior, "14": deduction + gift + qbi + senior, "15": taxable, "16": tax, "17": amt, "18": tax + amt,
         "19": child, "20": care, "21": child + care, "22": tax + amt - child - care, "23": other, "24": total, "25a": withheld,
-        "25b": withheld_1099, "25c": withheld_8959, "25d": withheld + withheld_1099 + withheld_8959, "26": estimated, "28": refundable, "29": college[1],
-        "31": excess_ss, "32": refundable + college[1] - benefit + excess_ss, "33": paid, "34": max(0, paid - total), "35a": max(0, paid - total),
+        "25b": withheld_1099, "25c": withheld_8959, "25d": withheld + withheld_1099 + withheld_8959, "26": estimated, "27a": earned, "28": refundable, "29": college[1],
+        "31": excess_ss, "32": refundable + earned + college[1] - benefit + excess_ss, "33": paid, "34": max(0, paid - total), "35a": max(0, paid - total),
         "37": max(0, total - paid)}
     if year == 2026:  # the form moved these lines
         moved = {"13a": "13b", "13b": "13a", "24": "24a", "32": "32c"}
         federal = {moved.get(line, line): amount for line, amount in federal.items()} | {
-            "12f": gift, "32a": refundable + college[1] + excess_ss, "32b": benefit}
+            "12f": gift, "32a": refundable + earned + college[1] + excess_ss, "32b": benefit}
     both = 2 if joint else 1
     ca_deduction = max(_HEAD[3] if head else law.ca_standard * both, ca_itemized)
     ca_less += max(0, -ca_changes)
@@ -275,7 +288,7 @@ _TITLES_1040 = {
     "17": "Amount from Schedule 2, line 3", "18": "Add lines 16 and 17", "19": "Child tax credit or credit for other dependents",
     "20": "Amount from Schedule 3, line 8", "21": "Add lines 19 and 20", "22": "Subtract line 21 from line 18", "23": "Other taxes from Schedule 2, line 21",
     "24": "Total tax", "25a": "Withheld from Form(s) W-2", "25b": "Withheld from Form(s) 1099", "25c": "Withheld from other forms",
-    "25d": "Add lines 25a through 25c", "26": "2025 estimated tax payments", "28": "Additional child tax credit",
+    "25d": "Add lines 25a through 25c", "26": "2025 estimated tax payments", "27a": "Earned income credit (EIC)", "28": "Additional child tax credit",
     "29": "American opportunity credit from Form 8863, line 8", "31": "Amount from Schedule 3, line 15",
     "32": "Total other payments and refundable credits", "33": "Total payments", "34": "Amount you overpaid", "35a": "Amount refunded to you",
     "37": "Amount you owe"}

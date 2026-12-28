@@ -167,7 +167,9 @@ from another country, relocation pay or stock pay, or when the reply asks about 
   When it says to look at a line in the PDF, do that with the person: if that line shows the amount that
   the check read, this total is checked.
 - **It asks.** A tax figure that `tax_law_{year}.json` lacks is yours to answer: look it up on the
-  IRS or state site, name the year it is for, and say if it changes a line. When the state has
+  IRS or state site, name the year it is for, and say if it changes a line. When it can, add it: with
+  `tax_law_fetcher.py set` where the file has a place for it, and where it has none, such as a row of the
+  earned income credit table, in `answers.md` with its year and its link. Then check again. When the state has
   not published it yet, that part is not checked. Put each other question to the person. An answer that can change a
   line goes into `answers.md`.
 - **To check again,** write above any section of results in `answers.md`, since the papers leave
