@@ -402,7 +402,7 @@ def test_a_total_that_the_check_names_as_wrong_is_said_once(workspace, capsys):
 def test_a_right_total_printed_on_another_line_is_no_agreement(workspace, capsys):
     """13,933 stands on line 16 too, so a wrong line 24 must be compared on its own line."""
     _document(workspace / RETURN, "Form 1040", [("11a Adjusted gross income", "142,500."), ("16 Tax", "13,933."), ("24 Total tax", "15,000."),
-                                                ("33 Total payments", "16,000."), ("64 Total tax", "4,949."), ("78 Total payments", "5,800.")])
+                                                ("33 Total payments", "16,000."), ("Form 540", ""), ("64 Total tax", "4,949."), ("78 Total payments", "5,800.")])
     assert CLEAN not in _check(workspace, capsys, totals=_total("total_tax", 15000, 13933))[1]
 
 
@@ -410,7 +410,7 @@ def test_a_right_total_printed_on_another_line_is_no_agreement(workspace, capsys
 def test_an_amount_of_another_line_is_not_the_total(workspace, capsys, read):
     """Line 22 has 13,933 and line 24 has 15,933: a reader that copies the wrong one would agree with a wrong return."""
     _document(workspace / RETURN, "Form 1040", [("11a Adjusted gross income", "142,500."), ("22 Subtract line 21", "13,933."), ("23 Other taxes", "2,000."),
-                                                ("24 Total tax", "15,933."), ("33 Total payments", "16,000."), ("64 Total tax", "4,949."),
+                                                ("24 Total tax", "15,933."), ("33 Total payments", "16,000."), ("Form 540", ""), ("64 Total tax", "4,949."),
                                                 ("78 Total payments", "5,800.")])
     said = _check(workspace, capsys, totals=_total("total_tax", read, read))[1]
     assert "NOT CHECKED: federal total tax (Form 1040 line 24)" in said and "15,933.00" in said and CLEAN not in said
@@ -418,7 +418,7 @@ def test_an_amount_of_another_line_is_not_the_total(workspace, capsys, read):
 
 
 _FIVE_LINES = [("11a Adjusted gross income", "142,500."), ("24 Total tax", "15,933."), ("33 Total payments", "16,000."),
-               ("64 Total tax", "4,949."), ("78 Total payments", "5,800.")]
+               ("Form 540", ""), ("64 Total tax", "4,949."), ("78 Total payments", "5,800.")]
 
 
 @pytest.mark.parametrize("title, one_year", [("Prior year comparison - Form 1040 (2024)", True), ("Form 1040 (2024), applied to your 2025 tax", True), ("333 3103243 Form 540 2024 Side 3", True), ("2024 Form 1040, printed 03/12/2025", True),
@@ -474,8 +474,45 @@ def test_the_line_of_another_worksheet_is_no_second_total(workspace, capsys, pag
     assert CLEAN in _check(workspace, capsys)[1]
 
 
+@pytest.mark.parametrize("named, clean", [("2025", True), ("2026", False), ("2027", False), ("2024", False)])
+def test_every_total_needs_a_form_of_this_year(workspace, capsys, named, clean):
+    """A form of a later year counted as this year's, because "applied to your 2026 estimated tax" stands on this year's form too."""
+    lines = [(name, "13,933." if name == "24 Total tax" else amount) for name, amount in _FIVE_LINES if name != "Form 540"]
+    _pages(workspace / RETURN, (f"Form 1040 ({named})", lines[:3]), (f"Form 540 {named} Side 3", lines[3:]))
+    said = _check(workspace, capsys)[1]
+    assert (CLEAN in said) is clean
+    assert said.count(f"in the PDF is for {named}, and this check is for 2025") == (0 if clean else 5)
+
+
+@pytest.mark.parametrize("title", ["Tax planning worksheet (2025)", "Schedule 2 (Form 1040) 2025", "Worksheet for Form 1040 (2025)", "Form 1040-ES (2025)",
+                                   "Summary of your Form 1040 (2025)", "Form 540 2025 Side 3"])
+@pytest.mark.parametrize("tax", [13933, 0])
+def test_a_total_on_another_form_is_not_the_line_of_the_return(workspace, capsys, title, tax):
+    """Line 24 was missing on Form 1040, and a planning worksheet beside it had one."""
+    lines = [row for row in _FIVE_LINES if row[0] != "24 Total tax"]
+    _pages(workspace / RETURN, ("Form 1040 (2025)", lines), (title, [("24 Total tax", f"{tax:,}.")]))
+    said = _check(workspace, capsys, totals=_total("total_tax", tax, tax))[1]
+    assert "for that line, but on no page that is named Form 1040 for 2025" in said and CLEAN not in said
+    # The form shows the line, and its amount cannot be read: the worksheet does not say what it is.
+    _pages(workspace / RETURN, ("Form 1040 (2025)", [*lines, ("24 Total tax", "")]), (title, [("24 Total tax", f"{tax:,}.")]))
+    said = _check(workspace, capsys, totals=_total("total_tax", tax, tax))[1]
+    assert ("for that line, but on no page that is named Form 1040 for 2025" in said) is (CLEAN not in said) is (tax != 0), "a blank line is a zero"
+
+
+@pytest.mark.parametrize("line, form", [
+    # As the text of the official blank forms has them.
+    ("mroF 1040 Department of the Treasury\u2014Internal Revenue Service 2025", "1040"), ("Form 1040 (2025) Page 2", "1040"), ("Form 1040-SR (2025) Page 2", "1040"),
+    ("For Disclosure, Privacy Act, and Paperwork Reduction Act Notice, see separate instructions. Cat. No. 11320B Form 1040 (2025) Created 9/5/25", "1040"),
+    ("Go to www.irs.gov/Form1040 for instructions and the latest information. Form 1040 (2025)", "1040"), ("333 3103253 Form 540 2025 Side 3", "540"),
+    ("13 Enter federal adjusted gross income (AGI) from federal Form 1040 or 1040-SR, line 11b... 13", ""), ("SCHEDULE A (Form 1040)", ""),
+    ("Attach to Form 1040 or 1040-SR.", ""), ("Form 540NR 2025 Side 3", ""), ("Form 540-ES 2025", ""), ("Form 540-X 2025", ""), ("Form 540 2EZ 2025", ""), ("Go to www.irs.gov/Form1040 for instructions", "")])
+def test_a_page_is_known_by_the_title_of_its_form(line, form):
+    assert [name for name in ("1040", "540") if review_findings._titles_of(line, name)] == ([form] if form else [])
+
+
 def test_a_date_in_boxes_is_no_second_amount(workspace, capsys):
     page = canvas.Canvas(str(workspace / RETURN))
+    page.drawString(40, 740, "Form 540 2025 Side 3")
     for number, line in enumerate(("Form 1040 (2025)", "24 Total tax 13,933.", "33 Total payments 16,000.", "64 Total tax 4,949.",
                                    "78 Total payments 5,800.", "11a This is your adjusted gross income ....")):
         page.drawString(40, 700 - 24 * number, line)
@@ -489,6 +526,7 @@ def test_a_date_in_boxes_is_no_second_amount(workspace, capsys):
 def test_a_drawn_amount_and_a_printed_one_are_two(workspace, capsys, read):
     """The amount over the form has no line in the text, and a worksheet with another one took its place."""
     page = canvas.Canvas(str(workspace / RETURN))
+    page.drawString(40, 740, "Form 540 2025 Side 3")
     for number, line in enumerate(("Form 1040 (2025)", "11a Adjusted gross income 142,500.", "33 Total payments 16,000.", "64 Total tax 4,949.",
                                    "78 Total payments 5,800.", "24 This is your total tax ....")):
         page.drawString(40, 700 - 24 * number, line)
@@ -506,6 +544,9 @@ def test_a_zero_needs_its_line_on_the_return(workspace, capsys, shown):
     _document(workspace / RETURN, "Form 1040", lines)
     said = _check(workspace, capsys, totals=_total("total_tax", 0, 0))[1]
     assert (CLEAN in said) is shown and ("does not show that line" in said) is not shown
+    # A worksheet that prints the 0 is not the reason to doubt a line that the form shows blank.
+    _pages(workspace / RETURN, ("Form 1040 (2025)", lines), ("Tax planning worksheet (2025)", [("24 Total tax", "0")]))
+    assert (CLEAN in _check(workspace, capsys, totals=_total("total_tax", 0, 0))[1]) is shown
 
 
 @pytest.mark.parametrize("line", [
@@ -531,6 +572,8 @@ def test_the_number_of_a_line_is_no_amount(key, line, amounts):
 def test_an_amount_drawn_over_the_form_is_read_by_its_place(workspace, capsys, row, above, state_tax, right):
     """Tax software draws the amounts last, so the text of a Form 540 holds none of them on its line."""
     page = canvas.Canvas(str(workspace / RETURN))
+    page.drawString(40, 760, "Form 1040 (2025) Page 2")
+    page.drawString(40, 740, "Form 540 2025 Side 3")
     for number, line in enumerate(("11a Adjusted gross income 142,500.", "24 Total tax 13,933.", "33 Total payments 16,000.", "Taxes",
                                    "63 Other taxes. See line 64 ....", "64 This is your total tax ....", "71 Withheld ....", "78 These are your total payments ....")):
         page.drawString(40, 700 - row * number, line)
@@ -562,7 +605,7 @@ def test_a_sign_drawn_apart_from_its_amount_is_read(workspace, sign):
 
 def test_a_total_whose_line_the_text_does_not_show_must_be_looked_at(workspace, capsys):
     _document(workspace / RETURN, "Form 1040", [("11a Adjusted gross income", "142,500."), ("24 Total tax", ""), ("Amounts of page 2", "13,933."),
-                                                ("33 Total payments", "16,000."), ("64 Total tax", "4,949."), ("78 Total payments", "5,800.")])
+                                                ("33 Total payments", "16,000."), ("Form 540", ""), ("64 Total tax", "4,949."), ("78 Total payments", "5,800.")])
     said = _check(workspace, capsys)[1]
     assert "13,933.00" in said and "Look at that line" in said and CLEAN not in said
     said = _check(workspace, capsys, totals=_total("total_tax", 13933, 12000))[1]
@@ -576,7 +619,7 @@ def test_rounding_is_no_difference(workspace, capsys, right, agrees):
 
 def test_a_return_with_no_state_tax_can_be_right(workspace, capsys):
     _document(workspace / RETURN, "Form 1040", [("11a Adjusted gross income", "142,500."), ("24 Total tax", "13,933."),
-                                                ("33 Total payments", "16,000."), ("64 Total tax", "0."), ("78 Total payments", "5,800.")])
+                                                ("33 Total payments", "16,000."), ("Form 540", ""), ("64 Total tax", "0."), ("78 Total payments", "5,800.")])
     assert CLEAN in _check(workspace, capsys, totals=_total("state_tax", 0, 0))[1]
 
 
@@ -667,13 +710,59 @@ def test_a_scan_is_not_checked_until_a_person_has_read_it(workspace, capsys):
                        ("late.pdf, waiting for box 1: 900.00", False), ("late.pdf, property tax: $4,210", True), ("late.pdf: 900.00", True),
                        ("late.pdf, box 1 for 2025: 900.00", True), ("late.pdf, read 2026-01-20: box 1 900.00", True),
                        ("late.pdf, 2024-2025 property tax: 4,210.00", True), ("late.pdf, W-2: box 1 85000, box 2 2050", True),
-                       ("late.pdf, box 1: 900.00, box 4 is missing", True), ("late.pdf, box 1: 900.00; box 5, prior year refund: 0", True),
+                       ("late.pdf, box 1: 900.00, box 4 is missing", False), ("late.pdf, box 1: 900.00, box 4: empty", True), ("late.pdf, box 1: 900.00, box 4 blank", True),
+                       ("late.pdf, box 4: empty", False), ("late.pdf, box 1: 900.00 was my estimate only", False), ("late.pdf, box 1: about 900.00?", False),
+                       ("late.pdf, box 1: 900.00, please disregard that number", False), ("late.pdf, box 1: 900.00, not sure", False),
+                       ("late.pdf, estimated tax payment: 900.00", True), ("late.pdf, estimated quarterly tax: 900.00", True), ("late.pdf, estimated federal tax payment: 900.00", True),
+                       ("late.pdf, payer unknown, box 1: 900.00", True), ("Did you read late.pdf? box 1: 900.00", False), ("a.pdf and late.pdf, box 1: 900.00", False),
+                       ("documents/late.pdf, box 1: 900.00", True), ("1. `late.pdf`: box 1: 900.00", True), ("late.pdf, box 1 of 2", False),
+                       ("late.pdf, box 1 85000 box 2 2050", True), ("late.pdf, Box 1 Wages, tips, other compensation: 85,000.00", True),
+                       ("late.pdf, box 1: 900.00, box 4 is still open", False), ("late.pdf, box 1: 900.00, box 2 to follow", False),
+                       ("late.pdf, box 1: 900.00, box 2 I can not make out", False), ("late.pdf, box 1: 900.00, that was a typo", False),
+                       ("late.pdf, box 1 I think 900.00", False), ("late.pdf, box 1 around 900.00", False), ("late.pdf, box 1 should be: 900.00", False),
+                       ("late.pdf, estimated interest: 900.00", False), ("late.pdf, unknown amount: 4,210.00", False), ("late.pdf, box 1 2025", False),
+                       ("late.pdf: box 1 900.00 and box 2 80.00", True), ("late.pdf, W-2: box 1: 900.00, box 15 CA, box 16 900.00", True),
+                       ("late.pdf, box 1: 900.00, box 7: 7D, box 13 X, box 20: LOS ANGELES", True), ("late.pdf, box 1: 2020, box 2: 300", True),
+                       ("late.pdf, box 1 wages 85,000.00, box 2 tax withheld 0", True), ("late.pdf, Open Bank 1099-INT, box 1: 900.00", True),
+                       ("late.pdf, last year property tax: 4,210.00", False), ("late.pdf, box 1 my estimate: 900.00", False),
+                       ("late.pdf, my estimate: 900.00", False),
+                       ("late.pdf, box 1: 900.00; box 5, prior year refund: 0", True),
                        ("late.pdf, last year, box 1: 1480.00", False), ("late.pdf, box 1: 1,480.00 last year", False),
                        ("late.pdf, box 1: 1,480.00 is still pending", False), ("late.pdf, box 1: 1,480.00, that is last year's amount", False),
                        ("late.pdf, box 1: 1,480.00, still waiting for this year's copy", False), ("late.pdf, form of 2024, box 1: 1,480.00", False),
                        ("late.pdf, 2025 copy has not come, box 1 in 2024: 1,480.00", False)):
         (workspace / "answers.md").write_text(f"{before}\n- {line}\n")
         assert (CLEAN in _check(workspace, capsys)[1]) is read, line
+
+
+@pytest.mark.parametrize("lines, open_boxes", [
+    (["box 1: 900.00, box 2 still missing"], "box 2"), (["box 1: 900.00, box 2 still missing", "box 2: 85.00"], ""), (["box 1: 900.00, box 2 still missing", "box 2: empty"], ""),
+    (["box 1: 900.00, box 2 still missing", "box 4: 85.00"], "box 2"), (["box 1: 900.00", "disregard that number"], "box 1"),
+    (["boxes 3 and 5 missing, box 1: 9.00", "box 3: 1.00"], "box 5"), (["box 1: 900.00, disregard that number", "box 2: 85.00"], "box 1"),
+    (["box 1: 900.00", "box 1: 900.00 is last year's amount"], "box 1"), (["box 1: 900.00, box 13 missing", "box 13: X"], ""),
+    (["box 1: 900.00, box 15 missing", "box 15: CA, box 12c: D 500, box 2: -85.00"], ""), (["box 1: 900.00", "it came by mail"], ""),
+    (["box 1: 900.00", "amount unknown"], "box 1"),
+    (["property tax: 900.00, disregard that", "box 1: 85.00"], ""), (["property tax: 900.00, disregard that"], "the whole paper"),
+    (["box 1: 900.00", "box 2: 85.00", "please disregard both"], "box 1 and box 2"),
+    (["unread", "box 1: 900.00"], ""), (["box 1: 900.00 is an estimate, box 2 is missing", "box 2: 85.00"], "box 1"),
+    (["box 1: 900.00 is an estimate", "box 1: 912.00"], ""), (["box 1: 900.00, waiting for a better copy", "box 1: 912.00"], ""),
+    (["box 1: 900.00", "that was last year"], "box 1")])
+def test_what_an_answer_leaves_open_is_named_until_a_later_line_settles_it(workspace, capsys, lines, open_boxes):
+    _scan(workspace / "documents/late.pdf")
+    with (workspace / "answers.md").open("a") as answers:
+        answers.writelines(f"\n- late.pdf, {line}" for line in lines)
+    said = _check(workspace, capsys)[1]
+    assert (CLEAN in said) == (open_boxes == "") and (f"answers.md leaves {open_boxes} open. Write what the paper shows" in said) == (open_boxes != "")
+
+
+@pytest.mark.parametrize("line, is_open", [
+    ("Please disregard late.pdf, it is wrong", True), ("Box 1 of late.pdf was my estimate only", True),
+    ("other.pdf and late.pdf: other.pdf is missing", False), ("Did you read late.pdf? Yes.", False), ("late.pdf came by mail", False)])
+def test_a_later_sentence_can_take_an_amount_back(workspace, capsys, line, is_open):
+    _scan(workspace / "documents/late.pdf")
+    with (workspace / "answers.md").open("a") as answers:
+        answers.write(f"\n- late.pdf, box 1: 900.00\n- {line}\n")
+    assert (CLEAN in _check(workspace, capsys)[1]) is not is_open
 
 
 def test_one_answer_does_not_cover_two_scans_with_the_same_name(workspace, capsys):
