@@ -133,7 +133,7 @@ Ask the user, one topic at a time, to collect taxpayer information. Ask in logic
 
 **Non-interactive runs:** if this session cannot prompt the user (headless /
 batch / CI execution), read the answers from `answers.md` instead and hard-stop
-on any missing REQUIRED answer — never guess. A guessed filing status,
+on any missing REQUIRED answer — never guess. (The check below needs fewer.) A guessed filing status,
 residency or account fact silently produces a wrong return. Record every answer
 you do obtain back into `answers.md` so a later non-interactive run can reuse it.
 
@@ -146,6 +146,22 @@ Questions for New York, North Carolina, Washington and Florida stand apart, in
 [references/interview-states.md](references/interview-states.md): read it only when `interview.md` sends you there.
 Read the first two now and work through both in order; the non-interactive rule above
 applies to every question in them.
+
+#### Only a check of the software's return
+
+Somebody who files with tax software and wants only `/tax-verify` gets a shorter interview: the documents show the amounts.
+**Set `flags.short_interview` to `true`.** The gate of `/tax-compute` then stops until the whole interview is asked and the flag is `false` again.
+Ask the whole interview before any other skill than `/tax-verify` too: a planner takes an open question for a no.
+
+- **Ask in full who is on the return:** the first and last name, date of birth and last four digits of each person, the street, city and ZIP, the
+  filing status with its tests, every dependent with the months at home, the home state, and the days and the home in another state. The papers of
+  the check hide a last name and a street only when the profile holds them. No document shows the rest.
+- **Of every other group ask only the yes/no questions,** those of the California screening too. They find what the software's return leaves out.
+  After a yes, ask only for what no document shows. Ask Group 5 only with a foreign account or income.
+- **In every state ask** if somebody else can claim one of them as a dependent (`ca_exemptions.*_can_be_claimed`). It lowers the standard deduction.
+- **Leave out** the payment review and `ca_5805`, what happens with an overpayment, the income totals, Form 8606 history without an IRA, and the room left in a 401(k).
+- **A question that stays open:** never guess. List it in `answers.md`, name it to the person, and go on. Only the names, the
+  street, the filing status and the home state must be known.
 
 ### 9.5. Auto-invoke /tax-rollover if archive exists
 
@@ -176,7 +192,7 @@ prior-year overpayment it asks about)**:**
 
 ### 3. Save Taxpayer Profile
 
-Create `taxpayer_profile.json` from the interview answers. Use the template at `agents/templates/taxpayer_profile_template.json` as the structure. Populate all fields from interview. The capability gate's required questions ship `null`, and each must end `true` or `false`: a question its condition skipped is answered `false`, and a null one blocks at `/tax-compute` Step 0.7. `has_digital_asset_option_exercise` is the exception: without crypto it stays `null`, because `/tax-parse-crypto` sets `has_crypto` later and asks it then. The same exception applies to `has_crypto_specific_identification`: leave it `null` without crypto and ask before FIFO matching. Neither skipped crypto question is answered for the taxpayer.
+Create `taxpayer_profile.json` from the interview answers. Use the template at `agents/templates/taxpayer_profile_template.json` as the structure. Populate all fields from interview. The capability gate's required questions ship `null`, and each must end `true` or `false`, but for those that the short interview leaves out or that stay open in it: a question its condition skipped is answered `false`, and a null one blocks at `/tax-compute` Step 0.7. `has_digital_asset_option_exercise` is the exception: without crypto it stays `null`, because `/tax-parse-crypto` sets `has_crypto` later and asks it then. The same exception applies to `has_crypto_specific_identification`: leave it `null` without crypto and ask before FIFO matching. Neither skipped crypto question is answered for the taxpayer.
 
 **Input validation before saving:**
 - State: must be a 2-letter US state code (e.g., CA, NY, TX)

@@ -4,6 +4,7 @@
 import argparse
 import calendar
 import csv
+import datetime
 import hashlib
 import io
 import json
@@ -18,6 +19,7 @@ from urllib.parse import urlsplit
 
 from agents.lib import material_evidence, parse_records, parse_utils, receipt
 from agents.lib.secure_fs import is_reparse_point, mask_ssn, redact, secure_path, write_secure
+from agents.lib.tax_calendar import late_check_note
 from agents.lib.tax_computations.federal.applicable_law import figures_fixed_by_law
 from agents.lib.tax_law_fetcher import _source_host_authoritative
 from agents.lib.workspace import (
@@ -824,10 +826,15 @@ def _check_papers(workspace: Path, given: list[str]) -> None:
         fixed = "\n".join(f"  - {line}" for line in figures_fixed_by_law(year, profile.get("filing_status")))
     except ValueError:  # its words hold the value, which can be anything that a person pasted
         raise ReviewFindingError("taxpayer_profile.json: filing_status must be Single, MFJ, MFS, HoH or QSS") from None
+    people = ["primary"] + ["spouse"] * (profile["filing_status"] == "MFJ")
+    if not all((profile.get(who) or {}).get("last_name") for who in people) or not (profile.get("address") or {}).get("street"):
+        raise ReviewFindingError("taxpayer_profile.json needs the last name of each person and the street: the papers can hide only what it names")
     mark, (totals, _) = papers_mark(workspace, year, *names), _totals(workspace)
     _write_papers(workspace, year, "software-check", _CHECK.format(
         year=year, mark=mark, fixed=f"- Federal amounts that the law fixes for {year}. California has its own rules.\n{fixed}\n" if fixed else "", totals=", ".join(f'"{key}": {{"software": 0, "right": 0}}' for key in totals),
         titles="; ".join(f"{key} is {title}" for key, title in totals.items())), mark, [], names)
+    if late := late_check_note(year, datetime.date.today()):
+        print(late)
 
 
 def _totals(workspace: Path) -> tuple[dict[str, str], str]:
@@ -836,7 +843,9 @@ def _totals(workspace: Path) -> tuple[dict[str, str], str]:
     law = json.loads(resolve_under_workspace(f"tax_law_{profile['tax_year']}.json", workspace).read_text(encoding="utf-8"))
     state, flags = (profile.get("address") or {}).get("state"), profile.get("flags") or {}
     home = (profile.get("residency") or {}).get("domicile_state") or state
-    other = home != state or any(flags.get(flag) for flag in _OTHER_STATE_FLAGS) or bool(profile.get("state_filings"))
+    # The short interview can leave such a question open, and an open one is no "no".
+    told = [flags.get(flag) or (flags.get("short_interview") and flags.get(flag) is None) for flag in _OTHER_STATE_FLAGS]
+    other = home != state or any(told) or bool(profile.get("state_filings"))
     if state == "CA":
         return dict(_TOTALS + _CALIFORNIA_TOTALS), "second state or part-year" if other else ""
     untaxed = (law.get("state") or {}).get("type") == "none"

@@ -1471,6 +1471,14 @@ def evaluate(profile: dict, extra_acknowledged: "set[str] | None" = None) -> Cap
             "acknowledged; answer the questions instead.",
             acknowledged=False))
 
+    # The setup for a mere check of the software's return asks less, and a flag that ships false would pass as a no.
+    if flags.get("short_interview"):
+        _place(Finding(
+            _MIGRATION_RULE_ID, UNSUPPORTED, "Only the short interview was asked", "the interview of /tax-setup",
+            "This profile was made for the check of a software return (/tax-verify). Ask the whole interview of /tax-setup step 2, also "
+            "the questions that answers.md lists as open, and then set flags.short_interview to false. This cannot be acknowledged.",
+            acknowledged=False))
+
     # Legacy migration guard (fail closed): profiles created before
     # flags.moved_states_this_year existed carry the interview answer in
     # prior_year.state_residency_changes. It is consulted ONLY when the new
