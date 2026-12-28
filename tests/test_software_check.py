@@ -217,6 +217,12 @@ def test_an_account_number_with_letters_is_hidden(number):
         assert review_findings._without_bank_numbers(f"{number}\n35d Account number\n36 Form 1040-ES 512.") == "X\n35d Account number\n36 Form 1040-ES 512."
 
 
+@pytest.mark.parametrize("behind", ["36 512", "37 1250", "2067"])
+def test_an_amount_behind_a_number_with_letters_stays(behind):
+    given = "35d Account number ZK" + "5421R7385 "
+    assert review_findings._without_bank_numbers(given + behind) == "35d Account number X " + behind
+
+
 def test_the_papers_hold_no_bank_number(workspace, capsys):
     _document(workspace / RETURN, "Form 1040", [("24 Total tax", "13,933."), ("35d Account number", "98765" + "43210")])
     assert _run(workspace, capsys, "papers")[0] == 0
@@ -237,6 +243,9 @@ ACCOUNT = "5642" + "8173" + "2056"  # an invented number, in parts so that no sc
     ("Account No. 2722 9838 F325\nBox 1 512.", "Account No. X\nBox 1 512."),
     ("Account number  Ref AB12-34567\n56428173 Bay Bank 512.00", "Account number  Ref X\nX Bay Bank 512.00"),
     ("Account number\nZ12-345678 Bay Bank", "Account number\nX Bay Bank"), ("Account number (see instructions)\nZK5421R7385", "Account number (see instructions)\nX"),
+    ("Account number\nBought 15-Jan-2025 Sold 20MAR2025 1,200.00", "Account number\nBought 15-Jan-2025 Sold 20MAR2025 1,200.00"),
+    ("Account: savings, interest EUR12345.67", "Account: savings, interest EUR12345.67"), ("Account number ZK54 21 73 85 01", "Account number X"),
+    ("Account number ZK54 2173 850\n", "Account number X\n"), ("Account number AB123 850 interest", "Account number AB123 850 interest"),
     ("Account number\n1099-INT 2025 box 1 900.00", "Account number\n1099-INT 2025 box 1 900.00"),
     ("Account number 56428173, 78129945 routing number", "Account number X, X routing number"), ("Account number 12-3456789", "Account number X"),
     ("Account number\nPayer\n56428173 Bank", "Account number\nPayer\nX Bank"), ("Acct. 56428173", "Acct. X"), ("Account ending 56428173", "Account ending X"),
@@ -411,14 +420,20 @@ _FIVE_LINES = [("11a Adjusted gross income", "142,500."), ("24 Total tax", "15,9
                ("64 Total tax", "4,949."), ("78 Total payments", "5,800.")]
 
 
-@pytest.mark.parametrize("title, one_year", [("Prior year comparison - Form 1040 (2024)", True), ("Form 1040 (2024), applied to your 2025 tax", False),
+@pytest.mark.parametrize("title, one_year", [("Prior year comparison - Form 1040 (2024)", True), ("Form 1040 (2024), applied to your 2025 tax", True), ("333 3103243 Form 540 2024 Side 3", True), ("2024 Form 1040, printed 03/12/2025", True),
                                              ("Comparison 2024 and 2025", False), ("Worksheet", False), ("Form 1040-ES 2024", True)])
 def test_the_total_of_another_year_is_not_this_years(workspace, capsys, title, one_year):
-    _pages(workspace / RETURN, ("Form 1040 (2025)", _FIVE_LINES), (title, [("24 Total tax", "13,933.")]))
+    _pages(workspace / RETURN, ("Form 1040 (2025)", _FIVE_LINES), (title, [("24 Total tax", "13,933."), ("36 Applied to your 2025 estimated tax", "0")]))
     said = _check(workspace, capsys)[1]
     assert "NOT CHECKED: federal total tax (Form 1040 line 24)" in said and "15,933.00" in said and CLEAN not in said
     said = _check(workspace, capsys, totals=_total("total_tax", 15933, 15933))[1]
     assert (CLEAN in said) is one_year and ("more than one amount" in said) is not one_year
+
+
+@pytest.mark.parametrize("title, line", [("Form 1040 (2024)", "Loss that goes to 2025"), ("Worksheet 2024", "Miles 2050")])
+def test_a_later_number_on_last_years_page_does_not_make_it_this_years(workspace, capsys, title, line):
+    _pages(workspace / RETURN, ("Form 1040 (2025)", _FIVE_LINES), (title, [("24 Total tax", "13,933."), (line, "3,000.")]))
+    assert CLEAN in _check(workspace, capsys, totals=_total("total_tax", 15933, 15933))[1]
 
 
 def test_both_years_on_one_line_are_no_answer(workspace, capsys):
@@ -458,6 +473,17 @@ def test_the_line_of_another_worksheet_is_no_second_total(workspace, capsys, pag
     assert CLEAN in _check(workspace, capsys)[1]
 
 
+def test_a_date_in_boxes_is_no_second_amount(workspace, capsys):
+    page = canvas.Canvas(str(workspace / RETURN))
+    for number, line in enumerate(("Form 1040 (2025)", "24 Total tax 13,933.", "33 Total payments 16,000.", "64 Total tax 4,949.",
+                                   "78 Total payments 5,800.", "11a This is your adjusted gross income ....")):
+        page.drawString(40, 700 - 24 * number, line)
+    for x, y, text in ((400, 580, "11a"), (480, 585, "142,500."), (300, 400, "11"), (330, 400, "05"), (360, 400, "2025")):
+        page.drawString(x, y, text)
+    page.save()
+    assert CLEAN in _check(workspace, capsys)[1]
+
+
 @pytest.mark.parametrize("read", [13933, 15933])
 def test_a_drawn_amount_and_a_printed_one_are_two(workspace, capsys, read):
     """The amount over the form has no line in the text, and a worksheet with another one took its place."""
@@ -491,7 +517,7 @@ def test_a_total_is_read_as_the_forms_print_it(line):
 
 
 @pytest.mark.parametrize("key, line, amounts", [
-    ("total_tax", "24 This is your total tax . . 24", []), ("total_tax", "24 This is your total tax . . 24 512.", [512]),
+    ("total_tax", "24 This is your total tax . . 24", []), ("total_tax", "24 This is your total tax . . 24 512.", [512]), ("total_tax", "24 Total tax. Add lines 22 and 23 95", [95]),
     ("state_tax", "64 Add line 48, line 61, line 62, and line 63. This is your total tax. ....... \u2022 64 . 00", []),
     ("agi", "11a This is your adjusted gross income . . 11a (3,100.)", [-3100]), ("agi", "11a Adjusted gross income -3,100.", [-3100]),
     ("agi", "11a Adjusted gross income 11a ( 3,100.)", [-3100]), ("agi", "11a Adjusted gross income 11a 4,949 00", [4949]), ("agi", "11a Adjusted gross income 11a - $3,100.", [-3100])])
@@ -642,7 +668,9 @@ def test_a_scan_is_not_checked_until_a_person_has_read_it(workspace, capsys):
                        ("late.pdf, 2024-2025 property tax: 4,210.00", True), ("late.pdf, W-2: box 1 85000, box 2 2050", True),
                        ("late.pdf, box 1: 900.00, box 4 is missing", True), ("late.pdf, box 1: 900.00; box 5, prior year refund: 0", True),
                        ("late.pdf, last year, box 1: 1480.00", False), ("late.pdf, box 1: 1,480.00 last year", False),
-                       ("late.pdf, box 1: 1,480.00 is still pending", False)):
+                       ("late.pdf, box 1: 1,480.00 is still pending", False), ("late.pdf, box 1: 1,480.00, that is last year's amount", False),
+                       ("late.pdf, box 1: 1,480.00, still waiting for this year's copy", False), ("late.pdf, form of 2024, box 1: 1,480.00", False),
+                       ("late.pdf, 2025 copy has not come, box 1 in 2024: 1,480.00", False)):
         (workspace / "answers.md").write_text(f"{before}\n- {line}\n")
         assert (CLEAN in _check(workspace, capsys)[1]) is read, line
 
