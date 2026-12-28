@@ -454,6 +454,30 @@ FUNDS = """- **Last year's refund:** the $1,500 on the 1099-G belongs to 2024. T
 """
 
 
+def savers_abroad(workspace: Path) -> None:
+    """A couple with two jobs here and savings in a bank in Portugal, whose paper is in Portuguese and in euros."""
+    facts = profile("MFJ", {
+        "primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer"), "spouse": ("Robin", "Sample", "8765", "1986-11-15", "Teacher")},
+        has_foreign_accounts=True, has_foreign_financial_account=True, has_foreign_tax_paid=True)
+    documents = _workspace(workspace, facts, ABROAD)
+    _answer(workspace, "None: no interest, no dividends, no fund and no US or municipal bonds.",
+            "No fund, no dividends and no US or municipal bonds. The interest of one bank abroad.")
+    _answer(workspace, "**Foreign accounts:** none.", "**Foreign accounts:** one, at Banco Exemplo in Lisbon.")
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 150000, 23000, 9000)
+    write_w2(documents / "W2_Harbor.pdf", "Harbor Unified School District", "98-7654321", "Robin Sample", 60000, 8000, 3000)
+    _document(documents / "Banco_Exemplo.pdf", f"Banco Exemplo, Lisboa — Declaração anual de juros {filing.YEAR}", [
+        ("Titulares", "Alex Sample, Robin Sample"), ("Conta", "Depósito a prazo"), ("Moeda", "EUR"), ("Juros brutos pagos", "3.544,00"),
+        ("Imposto retido na fonte (10%)", "354,40"), ("Juros líquidos", "3.189,60"), (f"Saldo máximo em {filing.YEAR}", "60.000,00")])
+
+
+# 3,544 euros at the yearly average of .886 euro for a dollar are 4,000 dollars, and 354.40 are 400.
+ABROAD = """- **The account in Portugal:** a joint savings account of Alex and Robin. Its highest balance in 2025 was 60,000 euros. They have no other
+  account, fund, company or property abroad, and nobody abroad gave them money. The bank took the 10% that the tax treaty allows, and it does
+  not pay any of it back. The interest came every month, so the yearly average rate is right for it.
+- **Tax abroad:** both live and work in California only. They owe no other tax in Portugal, and have no unused credit from an earlier year.
+"""
+
+
 def investor(workspace: Path) -> None:
     """One job, a brokerage account with a loss and a gain, and a backdoor Roth."""
     facts = profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer")}, has_capital_gains=True,
