@@ -277,7 +277,7 @@ class Unpriceable(Blocked):
 # `result_template.json`, so a `line_*` field added there lands either inside
 # the boundary or provably outside it — never in the gap between.
 SLICE_FIELDS = frozenset({
-    "line_1a_wages", "line_1h_other_earned_income", "line_1z_total_wages",
+    "line_1a_wages", "line_1e_taxable_dependent_care_benefits", "line_1h_other_earned_income", "line_1z_total_wages",
     "line_2a_tax_exempt_interest", "line_2b_taxable_interest",
     "line_3a_qualified_dividends", "line_3b_ordinary_dividends",
     "line_4a_ira_distributions", "line_4b_taxable_ira",
@@ -334,10 +334,10 @@ def ledger_lines() -> "dict[str, str]":
 
 
 # Line 1z is the sum of lines 1a THROUGH 1h, and it is derived from the schema
-# rather than listed: `result_template.json` models only 1a and 1h today, and the
-# six between them — household-employee wages, unreported tips, Medicaid waiver
-# payments, dependent-care benefits, employer adoption benefits, Form 8919 wages
-# — have no field at all. Listing the two by hand would leave a seventh silently
+# rather than listed: `result_template.json` models only 1a, 1e and 1h today, and the
+# five others — household-employee wages, unreported tips, Medicaid waiver
+# payments, employer adoption benefits, Form 8919 wages
+# — have no field at all. Listing the three by hand would leave a fourth silently
 # out of the total on the day somebody adds it, which is the failure this whole
 # module exists to stop, one level up.
 _LINE_1Z_TERMS = tuple(sorted(
@@ -1400,6 +1400,7 @@ def check(result: dict, profile: "dict | None" = None, *, filing_status: str | N
     _check_the_amt(result, ptc)
     _check_the_payments(result, (filing_status, (result.get("meta") or {}).get("filing_status"),
                                  (profile or {}).get("filing_status")), ptc)
+    _check_the_parts(result)
     _check_charitable_vintages(result, profile)
     if tax_law is not None and filing_status:
         _check_line_13c(result, filing_status, tax_law, _tax_year(result, profile or {}))
@@ -1545,6 +1546,33 @@ def _check_the_payments(result: dict, statuses: tuple[object, ...],
         except ValueError as exc:
             raise Blocked(str(exc)) from None
 
+
+
+def _check_the_parts(result: dict) -> None:
+    """Lines 20 and 31 are totals of Schedule 3, and each dollar in them must have a line of its own there.
+
+    A total alone kept a child care credit after the care costs fell, and paid out an amount that no worksheet held."""
+    form, education, premium = result.get("form_1040") or {}, _section(result, "form_8863"), _section(result, "form_8962")
+    totals = (
+        ("line_20_schedule3_line8", "Schedule 3 line 8 (Form 1040 line 20)", {
+            "line 1 `schedule_3_line_1_foreign_tax_credit`": form.get("schedule_3_line_1_foreign_tax_credit"),
+            "line 2 `schedule_3_line_2_child_care_credit`": form.get("schedule_3_line_2_child_care_credit"),
+            "line 3 `form_8863.nonrefundable_credit_schedule3_line3`": education.get("nonrefundable_credit_schedule3_line3"),
+            "lines 4 to 7 `schedule_3_lines_4_to_7_other_credits`": form.get("schedule_3_lines_4_to_7_other_credits")}),
+        ("line_31_schedule3_part2", "Schedule 3 line 15 (Form 1040 line 31)", {
+            "line 9 `form_8962.line_26_net_ptc`": premium.get("line_26_net_ptc"),
+            "line 10 `schedule_3_line_10_extension_payment`": form.get("schedule_3_line_10_extension_payment"),
+            "line 11 `schedule_3_line_11_excess_ss`": form.get("schedule_3_line_11_excess_ss"),
+            "lines 12 to 14 `schedule_3_lines_12_to_14_other_payments`": form.get("schedule_3_lines_12_to_14_other_payments")}))
+    for field, title, parts in totals:
+        amounts = {name: _num(value if value is not None else 0, name) for name, value in parts.items()}
+        if negative := [name for name, amount in amounts.items() if amount < 0]:
+            raise Blocked(f"{title}: {negative[0]} is negative.")
+        total, known = _path_num(result, f"form_1040.{field}", field), round(sum(amounts.values()), 2)
+        if abs(total - known) > 1:  # a total in whole dollars beside parts in cents
+            shown = ", ".join(f"{name} {amount:,.2f}" for name, amount in amounts.items())
+            raise Blocked(f"{title} is {total:,.2f}, and its parts add up to {known:,.2f}: {shown}. Take each part from its own form or "
+                          "worksheet, then correct the part or the total. Never fill a part only to reach the total.")
 
 
 def _check_the_refund(available: float, applied: float) -> None:
@@ -3262,7 +3290,7 @@ def california_differences(result: dict, derived: dict) -> list[str]:
 
 def write(workspace: Path, result: dict, derived: "dict[str, float]", *, california=None,
           government=None, other_income=None, other_withholding=None, rental=None, federal_2210=None,
-          business_tax=None, medicare=None, schedule_d_lines=None, qbi=None, trades=None) -> bool:
+          business_tax=None, medicare=None, schedule_d_lines=None, qbi=None, trades=None, people=None) -> bool:
     """Publish the derived lines. Returns whether anything was written.
 
     NOT WRITING AN UNCHANGED FILE IS THE CONTRACT, not an optimization: V8's
@@ -3298,13 +3326,15 @@ def write(workspace: Path, result: dict, derived: "dict[str, float]", *, califor
     loss_update = _loss_update(result, derived)
     rate_changes = schedule_d_differences(result, schedule_d_lines)
     qbi_changed = qbi is not None and (result.get("form_8995_qbi") or {}) != qbi
-    if ((trades is None or trades == result.get("schedule_c")) and not qbi_changed
+    if ((trades is None or trades == result.get("schedule_c")) and not qbi_changed and people is None
             and not differences(result, derived) and not california_differences(result, california or {})
             and not gov_changes and not other_changes and not withholding_changes
             and not rental_changes and not payment_changes and not business_changes
             and not medicare_changes and not rate_changes and not loss_update):
         return False
     updated = {**result, "form_1040": {**result["form_1040"], **derived}}
+    if people is not None:
+        updated["taxpayers"] = people
     if qbi_changed:
         updated["form_8995_qbi"] = qbi
     if rate_changes:
@@ -3459,6 +3489,28 @@ def _blank_person(person: dict) -> dict:
     return {"name": name or None} | {key: person.get(key) for key in ("ssn_last4", "dob", "occupation")}
 
 
+def _people_of(profile: dict) -> dict:
+    """The filers as the return prints them, from the profile."""
+    couple = _canonical_status(profile["filing_status"], "filing_status") in ("MFJ", "MFS")
+    people = {who: profile[who] for who in (("primary", "spouse") if couple else ("primary",)) if (profile.get(who) or {}).get("first_name")}
+    address = profile.get("address") or {}
+    place = " ".join(part for part in (address.get("state"), address.get("zip")) if part)
+    return {who: _blank_person(person) for who, person in people.items()} | {
+        "address": ", ".join(part for part in (address.get("street"), address.get("city"), place) if part)}
+
+
+def _old_people(result: dict, profile: dict) -> "tuple[dict | None, list[str]]":
+    """The filers as the profile has them now, with the names of the fields that the return still has from before. Never a value of them."""
+    printed = result.get("taxpayers")
+    if not isinstance(printed, dict) or not (profile.get("primary") or {}).get("first_name"):
+        return None, []
+    now = _people_of(profile)
+    old = [f"{who}.{key}" for who in ("primary", "spouse") for key in ("name", "ssn_last4", "dob", "occupation")
+           if ((printed.get(who) or {}).get(key) or None) != ((now.get(who) or {}).get(key) or None)]
+    old += ["address"] if (printed.get("address") or "") != now["address"] else []
+    return ({**{key: value for key, value in printed.items() if key not in ("primary", "spouse")}, **now} if old else None), old
+
+
 def _check_the_people(profile: dict) -> None:
     joint = _canonical_status(profile["filing_status"], "filing_status") == "MFJ"
     for who in ("primary", "spouse") if joint else ("primary",):
@@ -3515,12 +3567,8 @@ def blank_result(template: dict, profile: dict, ca_status: str | None = None) ->
     result["meta"].update(tax_year=profile["tax_year"], filing_status=profile["filing_status"])
     if variant == "IT203":
         result["meta"]["ny_return_type"] = variant
-    couple = _canonical_status(profile["filing_status"], "filing_status") in ("MFJ", "MFS")
-    people = {who: profile[who] for who in (("primary", "spouse") if couple else ("primary",)) if (profile.get(who) or {}).get("first_name")}
-    address = profile.get("address") or {}
-    place = " ".join(part for part in (address.get("state"), address.get("zip")) if part)
-    result["taxpayers"] = {who: _blank_person(person) for who, person in people.items()} | {
-        "address": ", ".join(part for part in (address.get("street"), address.get("city"), place) if part)}
+    result["taxpayers"] = _people_of(profile)
+    people = {who: profile[who] for who in ("primary", "spouse") if who in result["taxpayers"]}
     result["dependents"] = _real_dependents(profile.get("dependents") or [])
     income = result["income_summary_by_person"]
     for who in ("primary", "spouse"):
@@ -3615,6 +3663,7 @@ def _main(argv: list) -> int:
             return 0
         result, profile, ledger, tax_law, contents = load(workspace)
         original_result = result
+        people, old_people = _old_people(result, profile)
         if args.check:
             # The digests this verdict will be bound to, taken from THE BYTES
             # `load` parsed rather than from a second read of the same paths.
@@ -3623,6 +3672,10 @@ def _main(argv: list) -> int:
             # certifying a return it never saw, which is what the receipt
             # exists to catch (V8).
             inputs = receipt.gate_inputs(workspace, GATE, contents=contents)
+            if old_people:
+                print(f"BLOCKED: taxpayer_profile.json changed after the return was built ({', '.join(old_people)}). Run the builder without "
+                      "--check, so that the PDF prints the corrected person.", file=sys.stderr)
+                return _record_the_check(workspace, inputs, "FAILED", 2)
             payment_changes = federal_payments.filing_differences(result, profile, tax_law)
             if payment_changes:
                 print("BLOCKED: " + ", ".join(payment_changes), file=sys.stderr)
@@ -3733,7 +3786,9 @@ def _main(argv: list) -> int:
         if write(workspace, original_result, derived, california=california, government=government,
                  other_income=other_income, other_withholding=other_withholding, rental=rental,
                  federal_2210=federal_2210, business_tax=business_tax, medicare=medicare,
-                 schedule_d_lines=rate_lines, qbi=qbi, trades=trades):
+                 schedule_d_lines=rate_lines, qbi=qbi, trades=trades, people=people):
+            if old_people:
+                print(f"Took the corrected person from taxpayer_profile.json: {', '.join(old_people)}.")
             if changes:
                 print(f"Rewrote {len(changes)} derived line(s) of Form 1040 "
                       f"lines 1-38:\n{_report(changes)}\n"

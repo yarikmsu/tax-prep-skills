@@ -79,7 +79,7 @@ _INAPPLICABLE_SECTIONS = (
     "form_8949", "crypto_summary", "form_8889_hsa", "section_988_fx",
     "form_8621_pfic", "form_1116_ftc", "form_8938_fatca", "fbar_fincen_114",
     "form_1099r_401k_rollover", "form_8959_additional_medicare",
-    "form_8995_qbi", "florida_state", "form_8863", "form_8606",
+    "form_8995_qbi", "florida_state", "form_2441", "form_8863", "form_8606",
     "ira_contribution",
     "form_8962",  # Neither golden household has Marketplace coverage.
     # ...and the other state sections. The case is a California resident,

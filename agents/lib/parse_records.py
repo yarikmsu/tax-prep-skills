@@ -28,6 +28,7 @@ while the agent still has the document open rather than after the arithmetic.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -36,6 +37,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 from agents.lib.parse_utils import SourceText  # noqa: E402
 from agents.lib.secure_fs import atomic_path, redact, secure_path  # noqa: E402
+from agents.lib.tax_computations.federal.source_reconciliation import CARE_MONEY  # noqa: E402
 from agents.lib.tie_out import LedgerRecord, TieOutError, load_ledger, unprinted_amounts  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
     SourceInventory,
@@ -219,8 +221,36 @@ def _return_year(workspace: Path) -> object:
     return profile.get("tax_year") if isinstance(profile, dict) else None
 
 
+# The boxes of a W-2 whose number alone says what they are, by the category that `tax-parse` gives them.
+_W2_BOXES = {1: "wages", 2: "federal_withholding_w2", 3: "ss_wages", 4: "ss_tax_withheld", 5: "medicare_wages", 6: "medicare_tax_withheld",
+             10: CARE_MONEY}
+_BOX_NUMBER = re.compile(r"\W*(?:box\W*)?(\d{1,2})(?![\w.,])", re.IGNORECASE)
+
+
+def _boxes_that_disagree(record: dict) -> list[str]:
+    """The categories of a W-2 whose amount is not the one that the record itself read beside the number of the box."""
+    boxes, key_boxes = record.get("boxes"), record.get("key_boxes") or {}
+    if not isinstance(boxes, dict) or record.get("skipped") or not re.fullmatch(r"W-?2", str(record.get("form_type")).strip(), re.IGNORECASE):
+        return []
+    read: dict[str, list[float]] = {}
+    for label, value in boxes.items():
+        number = _BOX_NUMBER.match(str(label))
+        category = _W2_BOXES.get(int(number[1]), "") if number else ""
+        try:
+            amount = float(str(value).replace(",", "").replace("$", "").strip())
+        except ValueError:
+            continue
+        if category in key_boxes and category not in (record.get("amount_parts") or {}) and category not in (record.get("read_by_person") or []):
+            read.setdefault(category, []).append(amount)
+    return [category for category, amounts in read.items() if all(abs(amount - key_boxes[category]) > 1 for amount in amounts)]
+
+
 def _require_printed_amounts(workspace: Path) -> None:
     """The tie-out asks this again. Here the document is still open."""
+    wrong = [f"{source_display_name(record['file'])}: the record read another amount beside the box of {', '.join(names)} than it has in key_boxes. "
+             "Read the box again and correct the one that is wrong" for _, record in read_records(workspace) if (names := _boxes_that_disagree(record))]
+    if wrong:
+        raise ParseRecordError("\n  ".join(wrong))
     ledger = load_ledger(build_ledger(workspace))
     unprinted, _ = unprinted_amounts(ledger, SourceText(workspace), _return_year(workspace))
     if unprinted:

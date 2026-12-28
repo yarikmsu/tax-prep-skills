@@ -480,12 +480,8 @@ def assembly_order(result: dict, *, tax_law: dict | None = None) -> list:
 
 
 def _credits_of_other_forms(result: dict) -> float:
-    """What Schedule 3 line 8 holds beside the foreign tax and education credits, which have their own forms here."""
-    form, education = result.get("form_1040") or {}, result.get("form_8863") or {}
-    known = (_field_num(form, "schedule_3_line_1_foreign_tax_credit", "Schedule 3 line 1")
-             + _field_num(education, "nonrefundable_credit_schedule3_line3", "Schedule 3 line 3"))
-    other = round(_field_num(form, "line_20_schedule3_line8", "Schedule 3 line 8") - known, 2)
-    return other if other > 1 else 0.0  # a line in whole dollars beside credits in cents is no other credit
+    """The credits of Schedule 3 lines 4 to 7, whose forms this toolkit does not work."""
+    return _field_num(result.get("form_1040") or {}, "schedule_3_lines_4_to_7_other_credits", "Schedule 3 lines 4 to 7")
 
 
 def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[list[str], list[str]]:
@@ -511,9 +507,11 @@ def _paper_checklists(result: dict, *, tax_law: dict | None = None) -> tuple[lis
         "(e.g. 1099-R with withholding).",
         "Attach Form 2441 when box 10 of a W-2 shows dependent care benefits, even with no credit: without its Part III they are taxed as wages.",
     ]
+    if care := _field_num(result.get("form_1040") or {}, "schedule_3_line_2_child_care_credit", "Schedule 3 line 2"):
+        lines.append(f"Schedule 3 line 2 holds ${care:,.2f}. Attach Form 2441 for child and dependent care.")
     if other := _credits_of_other_forms(result):
-        lines.append(f"Schedule 3 line 8 holds ${other:,.2f} from its lines 2 and 4 to 7. Attach the form that each of those lines names: "
-                     "Form 2441 for child and dependent care (line 2), Form 8880 for retirement savings (line 4).")
+        lines.append(f"Schedule 3 lines 4 to 7 hold ${other:,.2f}. Attach the form that each of those lines names, such as "
+                     "Form 8880 for retirement savings (line 4).")
     if form_8283_required(result, tax_law or {}):
         lines.append("Complete and attach the covered-year Form 8283. Attach appraisal copies when its instructions "
                      "require them and retain the written acknowledgments with the tax records.")
@@ -965,12 +963,14 @@ def _derived_page_values(entry: dict, result: dict, year: int | None) -> dict:
     if sequence == "03":
         return {
             "line_1_foreign_tax_credit": form.get("schedule_3_line_1_foreign_tax_credit"),
+            "line_2_child_care_credit": form.get("schedule_3_line_2_child_care_credit"),
             "line_3_education_credits": _section_data(result, "form_8863").get("nonrefundable_credit_schedule3_line3"),
-            "credits_of_lines_2_and_4_to_7": _credits_of_other_forms(result),
+            "credits_of_lines_4_to_7": _credits_of_other_forms(result),
             "line_8_nonrefundable_credits_to_form_1040_line_20": form.get("line_20_schedule3_line8"),
             "line_9_net_premium_tax_credit": _section_data(result, "form_8962").get("line_26_net_ptc"),
             "line_10_extension_payment": form.get("schedule_3_line_10_extension_payment"),
             "line_11_excess_social_security_withholding": form.get("schedule_3_line_11_excess_ss"),
+            "payments_of_lines_12_to_14": form.get("schedule_3_lines_12_to_14_other_payments"),
             "line_15_other_payments_and_credits_to_form_1040_line_31": form.get("line_31_schedule3_part2"),
         }
     if sequence == "08":

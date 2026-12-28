@@ -46,7 +46,11 @@
     "digital_asset_question": "No",
     "_note_digital_asset": "Form 1040 page-1 attestation. MUST be 'Yes' if the taxpayer received (reward/award/payment) OR sold/exchanged/disposed of any digital asset. /tax-parse-crypto sets this. Buying-and-holding with USD only is 'No'.",
     "line_1a_wages": 0,
+    "line_1e_taxable_dependent_care_benefits": 0,
+    "_note_line_1e": "Form 2441 line 26: the part of W-2 box 10 that is taxable, because it is above the yearly limit, the care paid or a spouse's pay. Included in line 1z. See the form_2441 section.",
     "line_1h_other_earned_income": 0,
+    "deferrals_above_limit_not_on_line_1h": 0,
+    "_note_deferrals_above_limit": "Pay above the one 401(k)/403(b) limit of a person goes on line 1h. This is only the part above the limit that does not: Roth money, which box 1 already holds, or the 403(b) catch-up of 15 years.",
     "_note_line_1h": "1040 line 1h — other earned income NOT on a W-2. J2: a DISQUALIFYING ESPP disposition's ordinary component goes here when the employer W-2 did NOT already include it (common for former employees); do NOT double-add if the W-2 already includes it. line_1z_total_wages = sum of lines 1a–1h.",
     "line_1z_total_wages": 0,
     "line_2a_tax_exempt_interest": 0,
@@ -83,6 +87,9 @@
     "line_19_ctc": 0,
     "line_20_schedule3_line8": 0,
     "schedule_3_line_1_foreign_tax_credit": 0,
+    "schedule_3_line_2_child_care_credit": 0,
+    "schedule_3_lines_4_to_7_other_credits": 0,
+    "_note_line_20": "Line 20 = Schedule 3 line 1 + line 2 (Form 2441) + line 3 (form_8863.nonrefundable_credit_schedule3_line3) + lines 4 to 7 (savers credit, energy, adoption, vehicles). The builder refuses a total that these parts do not explain.",
     "line_21_total_credits": 0,
     "line_22_tax_minus_credits": 0,
     "line_23_other_taxes": 0,
@@ -109,6 +116,8 @@
     "schedule_3_line_10_joint_4868": null,
     "schedule_3_line_10_allocation_confirmed": null,
     "schedule_3_line_11_excess_ss": 0,
+    "schedule_3_lines_12_to_14_other_payments": 0,
+    "_note_line_31": "Line 31 = Schedule 3 line 9 (form_8962.line_26_net_ptc) + line 10 + line 11 + lines 12 to 14 (fuel tax credit, Form 2439 and others). The builder refuses a total that these parts do not explain.",
     "_note_excess_ss": "Schedule 3 line 11: per-person compute_excess_ss_withholding() excess_credit sum (multi-employer over the wage base). Flows into line_31_schedule3_part2 -> line_33, beside Schedule 3 line 9, the form_8962 line 26 net premium tax credit, which line 31 must hold too. Persisted here so /tax-generate and /tax-verify can audit the refundable payment instead of it silently folding into line 33.",
     "line_33_total_payments": 0,
     "line_34_overpayment": 0,
@@ -1003,6 +1012,15 @@
     "nonrefundable_credit_schedule3_line3": 0,
     "no_refundable_aotc_checkbox": false,
     "notes": []
+  },
+
+  "form_2441": {
+    "_include_if": "has_dependent_care or a W-2 with dependent care benefits in box 10",
+    "_note": "The whole output of compute_form_2441, with its inputs. The tie-out works it again at the final income, compares the credit with form_1040.schedule_3_line_2_child_care_credit, and box 10 of every W-2 with the excluded part plus form_1040.line_1e_taxable_dependent_care_benefits.",
+    "credit": 0,
+    "inputs": null,
+    "line_13_benefits_carried_in": 0,
+    "line_14_benefits_forfeited_or_carried_on": 0
   },
 
   "form_8962": {
