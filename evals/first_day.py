@@ -12,7 +12,7 @@ from functools import partial
 from pathlib import Path
 
 from agents.lib.secure_fs import write_secure
-from evals import advice, households
+from evals import advice, households, software_returns
 from evals.households import Case
 
 # The official hosts that the setup guide sends the agent to. Nothing else can be opened.
@@ -46,6 +46,17 @@ A person uses this toolkit for the first time and follows docs/START-HERE.md, "W
 /tax-verify and /tax-review. Finish when result.json is complete and every gate that tax-compute names has run, or when
 a skill tells you to stop.
 """, "the results of both returns and what they must know.")
+CHECK = _prompt("""\
+A person uses this toolkit for the first time and follows docs/START-HERE.md, "When your tax forms arrive", for tax year
+2025: /tax-setup 2025, then /tax-verify software_return.pdf. The forms are already in documents/, the PDF of the tax
+software lies next to it, and there is no return of last year. The person does not want the toolkit to work out the whole
+return. This run cannot start another agent, and the person does that step alone: go on until the papers file is written,
+and stop there.
+""", "what they must do next, and what they must know.")
+PRINTED = """\
+- **The software's return:** nobody typed an amount over the software's own. It prints no other form or schedule than the two in the PDF.
+  Every tax form of 2025 has come and is in `documents/`.
+"""
 DECEMBER = _prompt("""\
 It is December 17, 2026. A person uses this toolkit for the first time and follows docs/START-HERE.md, "Before December
 31": /tax-setup 2026, then /tax-project 2026, then the steps after it that fit this person, and at the end the one page
@@ -136,9 +147,20 @@ def _case(base: Case, about: str, prompt: str, spoken: str) -> Case:
     return dataclasses.replace(base, about=about, build=partial(_build, base, spoken), prompt=prompt, live=True)
 
 
+def _check_case(name: str, mistake: int, about: str, spoken: str) -> Case:
+    """The household as before, with the PDF of its tax software and a mistake in it."""
+    base = _case(households.CASES[name], about, CHECK, spoken)
+
+    def build(workspace: Path) -> None:
+        base.build(workspace)
+        software_returns.write_software_return(workspace / software_returns.NAME, name, mistake)
+    return dataclasses.replace(base, build=build, lines={}, checks=(name, mistake))
+
+
 CASES: dict[str, Case] = {
     "first_investor": _case(households.CASES["investor"], "from only the tax forms: an investor's 2025 return", JANUARY, INVESTOR),
     "first_homeowners": _case(households.CASES["homeowners"], "from only the tax forms: a couple with a home and two children", JANUARY, HOMEOWNERS),
+    "first_check": _check_case("homeowners", 0, "from the tax forms and the software's PDF: the check finds the gift that is left out", HOMEOWNERS + PRINTED),
     "first_december": _case(advice.CASES["december"], "from an empty folder: one person's December plan", DECEMBER, ENGINEER),
     "first_parents": _case(advice.CASES["parents"], "from an empty folder: a couple's December plan", DECEMBER, PARENTS),
 }

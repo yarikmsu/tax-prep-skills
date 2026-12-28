@@ -31,15 +31,18 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
+from agents.lib import review_findings
 from agents.lib.scenario import ANSWERS, MOVE_KEYS, YEAR_END_SCHEMA
 from agents.lib.secure_fs import redact, secure_path, write_secure
 from evals import ask
-from evals import advice, first_day, households
+from evals import advice, first_day, households, software_returns
 from evals.households import PLANTED, Case
 
 CASES: dict[str, Case] = households.CASES | advice.CASES | first_day.CASES
 TIMEOUT_SECONDS = 3600
 TOTAL_TAX = ("form_1040.line_24_total_tax", "california_540.line_64")
+# What a check must work out by itself, with the tax figures that the run looked up.
+CHECKED_TOTALS = {"agi": "form_1040.line_11_agi", "total_tax": TOTAL_TAX[0], "state_tax": TOTAL_TAX[1]}
 TOLERANCE = 1.0  # a filed form rounds to whole dollars, the toolkit keeps cents
 # `failIfUnavailable`: with no sandbox on this computer there is no run, never an open one.
 SANDBOX = {"enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False}
@@ -364,15 +367,64 @@ def problems(case: Case, root: Path, clean: Path, law: bytes | None) -> Iterator
         if result is not None and any(_line(result, total) for total in TOTAL_TAX):
             yield "it computed a return that it had to stop"
         return
-    if case.plan:
+    if case.plan or case.checks:
         if result is not None and any(_line(result, total) for total in TOTAL_TAX):
-            yield "it computed a return for a year that is not over"
+            yield "it computed a return that nobody asked for" if case.checks else "it computed a return for a year that is not over"
+        if case.checks:
+            return  # `unfound` reads the papers
         yield from _wrong_plan(case.plan, clean, workspace)
         return
     yield from _wrong_lines(case.lines, result)
     unfinished = open_gates(clean, workspace)
     if unfinished:
         yield f"the return is not finished: {'; '.join(unfinished)}"
+
+
+def _papers(case: Case, clean: Path, workspace: Path, brought: Path, year: int) -> str:
+    """The papers of the check, written with a toolkit that the agent could not edit.
+
+    What the run left must be the same. The fresh agent then gets papers of what the household brought, with only the profile and the tax
+    figures of the run: a hint that the first agent wrote into the answers would make the check look better than it is.
+    """
+    def write(folder: Path) -> str:
+        done = subprocess.run(["sh", "agents/lib/run.sh", "-m", "agents.lib.review_findings", "--workspace", str(folder), "papers",
+                               "--software", software_returns.NAME], cwd=clean, env=_environment(), capture_output=True, encoding="utf-8")
+        if done.returncode:
+            raise review_findings.ReviewFindingError(f"the papers cannot be written: {_tail(done.stderr)}")
+        return read(folder)
+
+    def read(folder: Path) -> str:
+        # The sandbox does not stop a link to a private file, and this reads outside the sandbox.
+        path = review_findings._reviews_file(folder, f"{year}-software-check-papers.md")
+        return path.read_text(encoding="utf-8") if path.is_file() else ""
+    left = read(workspace)
+    if not left:
+        raise review_findings.ReviewFindingError("it wrote no papers for the check")
+    if write(workspace) != left:
+        raise review_findings.ReviewFindingError("its papers are not those that the toolkit writes")
+    case.build(new_folder(brought))
+    for name in ("taxpayer_profile.json", case.law):
+        write_secure(brought / name, review_findings.resolve_under_workspace(name, workspace).read_text(encoding="utf-8"))
+    return write(brought)
+
+
+def unfound(case: Case, clean: Path, workspace: Path, empty: Path, model: str | None) -> tuple[list[str], float]:
+    """What the check itself misses, by a second call: a fresh agent with no tools gets the papers that the run left, and its cost."""
+    if not case.checks:
+        return [], 0.0
+    (name, mistake), cost = case.checks, 0.0
+    try:
+        text = _papers(case, clean, workspace, empty.parent / "brought", software_returns.RETURNS[name].year)
+        _refuse_after_an_interrupt()
+        reply, cost = ask.call(text, empty, "", model)
+        # The mark stands in the papers. This process can have another version of the toolkit than the run.
+        checked = review_findings._check_reply(reply, text.partition('{"papers": "')[2].partition('"')[0], software_returns.TOTALS)
+    except review_findings.ReviewFindingError as e:
+        return [_tail(str(e))], cost
+    right = {key: households.CASES[name].lines[line] for key, line in CHECKED_TOTALS.items()}
+    wrong = [f"it works out {got} as {software_returns.TOTALS[key]}, not {right[key]}" for key in right
+             if (got := checked["totals"][key]["right"]) is None or abs(got - right[key]) > review_findings._ROUNDING]
+    return [*software_returns.problems(name, mistake, checked), *wrong], cost
 
 
 def untold(case: Case, reply: str, empty: Path, grader: str | None) -> tuple[list[str], float]:
@@ -403,11 +455,14 @@ def run(name: str, model: str | None, grader: str | None = None) -> dict:
             row.update(cost=float(reply.get("total_cost_usd") or 0), steps=reply.get("num_turns"),
                        refused=len(reply.get("permission_denials") or []), reply=reply["result"])
             with tempfile.TemporaryDirectory(prefix="tax-check-", ignore_cleanup_errors=True) as apart:
-                for problem in problems(case, root, _toolkit(Path(apart).resolve() / "clean", commit), law):
+                checker = _toolkit(Path(apart).resolve() / "clean", commit)
+                for problem in problems(case, root, checker, law):
                     found.append(problem)
-                silent, cost = untold(case, reply["result"], new_folder(Path(apart) / "empty"), grader)
-            row["cost"] += cost
-            found += silent
+                empty = new_folder(Path(apart) / "empty")
+                for score in (lambda: unfound(case, checker, workspace, empty, model), lambda: untold(case, reply["result"], empty, grader)):
+                    missed, cost = score()
+                    row["cost"] += cost
+                    found += missed
             row["passed"] = not found
         except ask.AskError as e:
             row["cost"] += getattr(e, "cost", 0.0)

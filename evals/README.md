@@ -95,7 +95,7 @@ write outside its folders and the temporary folder. They can read your files.
 
 ### The first day
 
-A person starts with an empty folder, and these four cases do too: only the documents and the spoken answers, with no profile and
+A person starts with an empty folder, and these five cases do too: only the documents and the spoken answers, with no profile and
 no tax figures. The agent follows [START-HERE](../docs/START-HERE.md), looks up the year's figures on the official sites, and must
 reach the same totals as the household it comes from.
 
@@ -103,6 +103,7 @@ reach the same totals as the household it comes from.
 |---|---|---|
 | `first_investor` | `investor` | the finished 2025 return |
 | `first_homeowners` | `homeowners` | the finished 2025 return |
+| `first_check` | `homeowners` | the papers for `/tax-verify`, and a fresh agent that finds in them the gift that the software's PDF leaves out |
 | `first_december` | `december` | the page of year-end moves |
 | `first_parents` | `parents` | the page of year-end moves |
 
@@ -110,7 +111,7 @@ reach the same totals as the household it comes from.
 sh agents/lib/run.sh -m evals.returns --case first_investor --model claude-sonnet-5-6 --out eval_run.json
 ```
 
-They run only when you name them. A run takes 5 to 8 minutes, costs about $3 and depends on live web pages, so use them
+They run only when you name them. A run takes 4 to 8 minutes, costs $2 to $3 and depends on live web pages, so use them
 before a tax season and after a change to the setup guides. The agent can reach the official tax sites and web search, and no
 other page. A web page could ask it to send your files out, so your home folder, other drives, this checkout, the folder in
 `TAX_WORKSPACE` and your environment variables are closed to it. Every other folder can be read, temporary ones too: keep no
