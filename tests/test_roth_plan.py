@@ -769,6 +769,18 @@ def test_child_credit_years_count_the_refund_of_the_credit():
     assert any("refund of the child credit" in line for line in P.LIMITATIONS)
 
 
+def test_a_forecast_year_says_when_it_counts_a_child_who_is_too_old():
+    """A child of 16 in the return year is 17 in the next one: 2,200 less tax than the plan showed."""
+    p, family = future_plan(), profile()
+    year = p["years"][0]["year"]
+    p["years"][0]["ctc_children"] = 1
+
+    def said(birth_year):
+        family["dependents"] = [{"ctc_eligible": True, "dob": f"{birth_year}-06-15"}]
+        return any("for the child credit, and the profile has 0" in note for note in build(p, prof=family)["years"][0]["notes"])
+    assert said(year - 17) and not said(year - 16)
+
+
 def test_a_forecast_year_of_a_form_2555_filer_has_no_refund():
     p = future_plan()
     p["years"][0].update(ctc_children=2, wages=20000)

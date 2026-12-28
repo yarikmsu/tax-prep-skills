@@ -47,6 +47,7 @@ from agents.lib.rollover import (  # noqa: E402
 )
 from agents.lib.secure_fs import atomic_write, redact, secure_path  # noqa: E402
 from agents.lib.tax_computations import (  # noqa: E402
+    child_age_problem,
     SCENARIO_INPUT_KEYS,
     _medical_deductible,
     _coerce_numeric,
@@ -881,6 +882,8 @@ def _rate_kwargs(profile: dict, tax_law: dict, filing_status: "str | None",
     qbi_column = qbi_status_key(filing_status)
     joint_key = joint_return_key(filing_status)
     phase_out_start = (ctc_cfg.get("phase_out_start") or {}).get(joint_key)
+    if problem := child_age_problem(profile, tax_law.get("tax_year")):
+        raise ScenarioError(problem)
     if phase_out_start is None and (_num_ctc_children(profile) and ctc_cfg.get("amount_per_child") or num_other_dependents(profile)):
         raise ScenarioError(f"Fetch federal.child_tax_credit.phase_out_start.{joint_key} with /tax-setup: without it the credit for dependents would shrink from the first dollar.")
     return {

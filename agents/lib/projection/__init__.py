@@ -1611,8 +1611,8 @@ def active_qbi_minimum(profile: dict, tax_law: dict) -> "dict | None":
 
 def num_other_dependents(profile: dict) -> int:
     """Dependents that the profile says are too old for the child credit, or not a child. The template's blank row is nobody."""
-    return sum(1 for d in profile.get("dependents") or [] if isinstance(d, dict) and d.get("ctc_eligible") is False
-               and not d.get("_template_placeholder"))
+    from agents.lib.tax_computations import counts_for_500
+    return sum(map(counts_for_500, profile.get("dependents") or []))
 
 
 def _projected_children(profile: dict, fed: dict, joint_key: str) -> "tuple[int, float, float]":
@@ -1761,6 +1761,9 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
     # A SEP-IRA or solo 401(k) comes off the business income too (Reg. §1.199A-3(b)(1)(vi)).
     qbi_base = max(0.0, proj.self_employment_net - se_tips_qbi_excl - proj.business_plans)
     cg_zero, cg_fifteen = capital_gains_limits(tax_law, fs, "federal projection")
+    from agents.lib.tax_computations import child_age_problem
+    if problem := child_age_problem(profile, tax_law.get("tax_year")):
+        raise ProjectionError(problem)
     children, per_child, phase_out_start = _projected_children(profile, fed, joint_return_key(fs))
     addl_cfg = fed.get("additional_medicare_tax", {}) or {}
     # NIIT degrades to $0 when tax_law has no niit block (threshold None).

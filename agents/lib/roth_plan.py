@@ -28,6 +28,7 @@ from agents.lib.scenario import (  # noqa: E402
 )
 from agents.lib.secure_fs import first_non_finite, redact, secure_path, write_secure  # noqa: E402
 from agents.lib.tax_computations import (  # noqa: E402
+    CHILD_CREDIT_AGE, too_old_for_the_child_credit,
     SCENARIO_INPUT_KEYS, compute_form_8606, scenario_net_investment_income, compute_scenario,
     compute_se_tax, compute_taxable_ss,
 )
@@ -368,7 +369,7 @@ def _year_inputs(row: dict, law: dict, flags: "dict | None", half_se: "float | N
     # _rate_kwargs's return contract rejects a zero placeholder. A forecast's
     # explicit zero is legitimate; use a positive carrier then replace it.
     carrier = {"form_1040": {"line_12_standard_deduction": deduction or 1}}
-    profile = {"filing_status": status, "dependents": [{"ctc_eligible": True}] * row["ctc_children"], "flags": flags}
+    profile = {"filing_status": status, "dependents": [{"ctc_eligible": True, "dob": f"{row['year']}-01-01"}] * row["ctc_children"], "flags": flags}
     kwargs = _rate_kwargs(profile, law, status, carrier)
     kwargs["deduction"] = deduction
     previous = 0.0
@@ -645,6 +646,11 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
             tiers = read_irmaa_tiers(premium_law, status, lived_apart=row["medicare_lived_apart_all_year"])
         separate = irmaa_status_key(status, row["medicare_lived_apart_all_year"]) == "mfs"
         notes = []
+        young = sum(1 for person in profile.get("dependents") or [] if isinstance(person, dict) and person.get("ctc_eligible") is True
+                    and not person.get("_template_placeholder")) - len(too_old_for_the_child_credit(profile, year))
+        if row["ctc_children"] > young:
+            notes.append(f"This year counts {row['ctc_children']} for the child credit, and the profile has {young} under {CHILD_CREDIT_AGE} at the end of {year}. "
+                         "A child who is too old makes the tax of this year too low. Correct `ctc_children`, unless a child is born later.")
         priced: dict[float, dict] = {}
         growth = plan["ira"]["growth_rate"]
 

@@ -3816,16 +3816,94 @@ def _cached_figure(law: dict, block: str, *keys: str) -> float:
     return float(value)
 
 
+CHILD_CREDIT_AGE = 17  # IRC 24(c)(1): a child who has not reached it by the end of the year. Not indexed
+NOT_ELIGIBLE = {"no_ssn": "no Social Security number valid for work", "not_qualifying_child": "not a qualifying child, such as a parent or a child who lived elsewhere",
+                "taxpayer_no_ssn": "the taxpayer, or both of a joint return, has no such number",
+                "not_citizen_or_resident": "not a citizen, national or resident of the United States", "other_parent_claims": "the other parent claims the child"}
+_NOT_EVEN_500 = {"not_citizen_or_resident", "other_parent_claims"}  # IRC 24(h)(4)(B), 152(e): no credit for other dependents either
+
+
+def counts_for_500(person: object) -> bool:
+    """A dependent of the credit for other dependents: the answer is no, and its reason does not end this credit too. The template's blank row is nobody."""
+    return (isinstance(person, dict) and person.get("ctc_eligible") is False and not person.get("_template_placeholder")
+            and person.get("ctc_ineligible_reason") not in _NOT_EVEN_500)
+
+
+def _age_on_the_last_day(person: dict, year: int) -> "int | None":
+    """How old a dependent is on December 31 of the year, None where the profile has no date to say it."""
+    try:
+        return year - datetime.date.fromisoformat(str(person.get("dob"))).year
+    except ValueError:
+        return None
+
+
+def too_old_for_the_child_credit(profile: dict, year: int) -> list[int]:
+    """The numbers of the dependents whose answer says yes and whose date of birth says no."""
+    return [number for number, person in enumerate(profile.get("dependents") or [], 1)
+            if isinstance(person, dict) and person.get("ctc_eligible") and not person.get("_template_placeholder")
+            and (age := _age_on_the_last_day(person, year)) is not None and age >= CHILD_CREDIT_AGE]
+
+
+def child_age_problem(profile: dict, year: object) -> str:
+    """For the planners: a child who turns 17 in the year still had last year's yes, and every total of the plan then held 2,200 instead of 500."""
+    if type(year) is not int:
+        return ""
+    if unknown := [number for number, person in enumerate(profile.get("dependents") or [], 1)
+                   if isinstance(person, dict) and person.get("ctc_eligible") and person.get("dob") and not person.get("_template_placeholder")
+                   and _age_on_the_last_day(person, year) is None]:
+        return f"Dependent #{', #'.join(map(str, unknown))} of the profile has a date of birth that is not a date. Record `dependents[].dob` as 2015-05-11."
+    if not (old := too_old_for_the_child_credit(profile, year)):
+        return ""
+    return (f"Dependent #{', #'.join(map(str, old))} of the profile is marked `ctc_eligible` and is {CHILD_CREDIT_AGE} or older at the end of {year}. Correct "
+            "`dependents[].dob`, or set `dependents[].ctc_eligible` to false: the credit for other dependents is what is left.")
+
+
+def _child_answers(profile: dict, year: int) -> "tuple[list[str], list[str]]":
+    """Where `ctc_eligible` and the other facts of a dependent disagree. The age can end the credit and never gives it: a no at 16 needs its reason."""
+    stops, notes = [], []
+    old = too_old_for_the_child_credit(profile, year)
+    for number, person in enumerate(profile.get("dependents") or [], 1):
+        if not isinstance(person, dict) or person.get("_template_placeholder") or not isinstance(answer := person.get("ctc_eligible"), bool):
+            continue
+        age, reason, months = _age_on_the_last_day(person, year), person.get("ctc_ineligible_reason"), person.get("months_lived_with_you")
+        who = f"Dependent #{number} of the profile"
+        if age is None and person.get("dob"):
+            stops.append(f"{who} has a date of birth that is not a date. Record `dependents[].dob` as 2015-05-11.")
+        elif age is None and not answer and reason not in NOT_ELIGIBLE:
+            notes.append(f"{who} has no date of birth, and `ctc_eligible` is false. The credit is larger for a child under {CHILD_CREDIT_AGE}: ask the "
+                         "person, and record `dependents[].dob`.")
+        elif age is not None and age < 0:
+            stops.append(f"{who} has a date of birth after {year}. Correct `dependents[].dob`.")
+        elif answer and age is None:
+            notes.append(f"{who} is marked `ctc_eligible`, and the profile has no date of birth to show an age under {CHILD_CREDIT_AGE}. Ask for it, and record "
+                         "`dependents[].dob`.")
+        elif number in old:
+            stops.append(f"{who} is {age} at the end of {year}, and the child credit is only for a child under {CHILD_CREDIT_AGE}. Correct `dependents[].dob`, or set "
+                         "`dependents[].ctc_eligible` to false: the credit for other dependents is what is left.")
+        elif not answer and age is not None and age < CHILD_CREDIT_AGE and reason not in NOT_ELIGIBLE:
+            stops.append(f"{who} is {age} at the end of {year}, and `ctc_eligible` is false without a reason. Ask the person, and compare it with Schedule 8812. If the child "
+                         "counts, set it to true. If not, record why in `dependents[].ctc_ineligible_reason`: "
+                         + "; ".join(f"`{key}` ({text})" for key, text in NOT_ELIGIBLE.items()) + ".")
+        elif answer and age and type(months) in (int, float) and months <= 6:
+            notes.append(f"{who} counts for the child credit and lived with the taxpayer for {months:g} months. That needs more than half of the year, or a Form 8332 "
+                         "that the other parent signed.")
+    return stops, notes
+
+
 def _typed_child_credit(lines: dict, profile: dict, law: dict, status: str, year: int,
                         business_income: float) -> "tuple[list[str], list[str]]":
     """The credit is at least that of the children who surely count, and at most that of everyone who can."""
     from agents.lib.projection import joint_return_key
+    stops, asked = _child_answers(profile, year)
+    if stops:
+        return stops, []
     people = [person for person in profile.get("dependents") or [] if isinstance(person, dict) and not person.get("_template_placeholder")]
     sure = sum(person.get("ctc_eligible") is True for person in people)
-    others = sum(person.get("ctc_eligible") is False for person in people)
-    possible = len(people) - others
+    others = sum(map(counts_for_500, people))
+    possible = sum(person.get("ctc_eligible") is not False for person in people)
     claimed, refund = lines.get("line_19_ctc") or 0, lines.get("line_28_refundable_actc") or 0
-    notes = [f"The profile does not say if {possible - sure} dependent(s) count for the child credit. Answer `dependents[].ctc_eligible`."] if possible > sure else []
+    notes = asked + ([f"The profile does not say if {possible - sure} dependent(s) count for the child credit. Answer `dependents[].ctc_eligible`."]
+                     if possible > sure else [])
     if not sure and not claimed and not refund:
         return [], notes
     amount = _cached_figure(law, "child_tax_credit", "amount_per_child") if possible else 0.0

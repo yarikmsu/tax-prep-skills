@@ -24,8 +24,11 @@ hard-stop on a missing REQUIRED answer, never guess.
   `false` — no dependent, no Form 8615)
 - For each: name, SSN (last 4), DOB, relationship, months lived with taxpayer
 - Under 17 at end of tax year, with a Social Security number valid for work, and
-  meets the other rules of Schedule 8812? All yes: `ctc_eligible: true`. Any no
+  meets the other rules of Schedule 8812? From 2025 the filer (one of a joint
+  return) needs such a number too. All yes: `ctc_eligible: true`. Any no
   (an ITIN, for example): `false`. The final check of line 19 relies on it.
+  A `false` for a child under 17 needs the person's reason in `ctc_ineligible_reason`: `no_ssn`, `taxpayer_no_ssn` (the filer, or both on a joint return),
+  `not_qualifying_child`, `not_citizen_or_resident` or `other_parent_claims`. Never guess it.
 - Does any dependent have investment/unearned income over the kiddie-tax
   threshold (INDEXED — take it from the covered year's Form 8615 instructions;
   do not state a figure to the taxpayer)? → sets `has_dependent_unearned_income` (Form 8615 is

@@ -75,7 +75,7 @@ HOUSEHOLDS = {
 @pytest.mark.parametrize("status", ["MFJ", "Single"])
 @pytest.mark.parametrize("name", HOUSEHOLDS)
 def test_the_planners_start_from_the_projected_tax(name, status):
-    report, result, profile = _projected(status, [{"ctc_eligible": True}], **HOUSEHOLDS[name])
+    report, result, profile = _projected(status, [{"ctc_eligible": True, "dob": "2016-05-11"}], **HOUSEHOLDS[name])
     inputs = scenario.extract_baseline_inputs(result)
     planned = scenario.compute_scenario(
         inputs, {}, **scenario._rate_kwargs(profile, _law(), result["meta"]["filing_status"], result))

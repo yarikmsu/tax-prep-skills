@@ -45,7 +45,9 @@
       "dob": null,
       "relationship": null,
       "months_lived_with_you": 12,
-      "ctc_eligible": false
+      "ctc_eligible": false,
+      "_note_ctc_ineligible_reason": "Only for a child under 17 at the end of the year who does not count: no_ssn, taxpayer_no_ssn (the filer, or both on a joint return), not_qualifying_child, not_citizen_or_resident or other_parent_claims. The last two end the 500 credit too.",
+      "ctc_ineligible_reason": null
     }
   ],
   "ca_5805": {

@@ -4,9 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from agents.lib import return_builder
+from agents.lib import projection, return_builder
 from agents.lib.tax_computations import compare_typed_lines
 from agents.lib.tie_out import load_ledger
+from agents.lib.workspace import WorkspaceError, whole_interview
 from tests.test_ca_540_builder import workspace
 
 REPO = Path(__file__).resolve().parents[1]
@@ -15,7 +16,7 @@ LAW = {"federal": {
     "child_tax_credit": {"amount_per_child": 2200, "phase_out_start": {"single": 200000, "mfj": 400000}, "refundable_limit": 1700},
     "additional_medicare_tax": {"rate": .009, "threshold": {"single": 200000, "mfj": 250000, "mfs": 125000}},
     "niit": {"rate": .038, "threshold": {"single": 200000, "mfj": 250000, "mfs": 125000}}}}
-CHILD, TEEN, UNSURE = {"ctc_eligible": True}, {"ctc_eligible": False}, {"first_name": "Casey"}
+CHILD, TEEN, UNSURE = {"ctc_eligible": True, "dob": "2016-05-11"}, {"ctc_eligible": False, "dob": "2007-05-11"}, {"first_name": "Casey"}
 
 
 NO_TAX = {"line_19_ctc": 0, "line_18_tax_plus_schedule2": 0}
@@ -59,6 +60,63 @@ def test_the_credit_for_children_agrees_with_the_profile(lines, dependents, word
     stops, _ = _found(lines, dependents)
     assert bool(stops) is bool(word), stops
     assert word in " ".join(stops)
+
+
+@pytest.mark.parametrize("person, word", [
+    ({"dob": "2009-01-01"}, ""), ({"dob": "2008-12-31"}, "is 17 at the end of 2025"), ({"dob": "2007-06-15"}, "is 18 at the end of 2025"),
+    ({"dob": "June 2016"}, "is not a date"), ({"dob": "2026-01-01"}, "after 2025"),
+    ({"dob": "2008-12-31", "_template_placeholder": True}, "")])
+def test_a_yes_for_the_child_credit_needs_an_age_under_17(person, word):
+    """A yes for a child of 17 gave 2,200 instead of 500."""
+    claimed = 0 if "_template_placeholder" in person else 2200
+    stops, notes = _found({"line_19_ctc": claimed}, [{"ctc_eligible": True, **person}])
+    assert bool(stops) is bool(word) and word in " ".join(stops) and not notes
+
+
+def test_a_yes_without_a_date_is_said():
+    """No date is no proof that the answer is wrong. A planner asks for it, because a year later the same yes can be wrong."""
+    stops, notes = _found({"line_19_ctc": 2200}, [{"ctc_eligible": True}])
+    assert not stops and "no date of birth to show an age under 17" in " ".join(notes)
+    child = {"ctc_eligible": True, "dob": None}
+    with pytest.raises(WorkspaceError, match="Dependent #1 .* no date of birth"):
+        whole_interview({"dependents": [child]})
+    for person in (CHILD, TEEN, UNSURE, {**child, "_template_placeholder": True}):
+        assert whole_interview({"dependents": [person]})
+
+
+@pytest.mark.parametrize("reason", ["not_citizen_or_resident", "other_parent_claims"])
+def test_two_reasons_end_the_500_too(reason):
+    """IRC 24(h)(4)(B) and 152(e): a child of the other parent, or one who is no citizen, national or resident, gives no credit for other dependents."""
+    child = {"ctc_eligible": False, "dob": "2009-06-15", "ctc_ineligible_reason": reason}
+    assert "at most 0.00" in _found({"line_19_ctc": 500}, [child])[0][0] and _found({"line_19_ctc": 0}, [child]) == ([], [])
+    assert "at most 2,200.00" in _found({"line_19_ctc": 2700}, [CHILD, child])[0][0] and _found({"line_19_ctc": 2200}, [CHILD, child]) == ([], [])
+    assert projection.num_other_dependents({"dependents": [CHILD, child, TEEN]}) == 1
+
+
+def test_a_no_without_a_date_is_said():
+    """The template has no date and says no. Then a child of 9 lost 1,700 in silence."""
+    assert "has no date of birth" in " ".join(_found({"line_19_ctc": 500}, [{"ctc_eligible": False}])[1])
+    assert "is not a date" in _found({"line_19_ctc": 500}, [{"ctc_eligible": False, "dob": "05/11/2016"}])[0][0]
+    assert _found({"line_19_ctc": 500}, [{"ctc_eligible": False, "ctc_ineligible_reason": "not_qualifying_child"}]) == ([], []), "a parent"
+
+
+@pytest.mark.parametrize("reason, stops", [(None, True), ("", True), ("a long story", True), ("no_ssn", False), ("not_qualifying_child", False), ("taxpayer_no_ssn", False)])
+def test_a_no_for_a_child_under_17_needs_a_reason(reason, stops):
+    """A no for a child of 16 lost 1,700, and no line said so. The age alone gives no credit: only the person can answer."""
+    child = {"ctc_eligible": False, "dob": "2009-06-15", "ctc_ineligible_reason": reason}
+    found, _ = _found({"line_19_ctc": 500}, [child])
+    assert bool(found) is stops
+    assert not stops or "ctc_ineligible_reason" in found[0] and "`no_ssn`" in found[0]
+    assert not _found({"line_19_ctc": 500}, [child | {"dob": "2008-06-15"}])[0], "17 is reason enough"
+    assert not _found({"line_19_ctc": 500}, [child | {"dob": None}])[0], "a parent, without a date"
+
+
+@pytest.mark.parametrize("months, dob, noted", [(12, "2016-05-11", False), (7, "2016-05-11", False), (6, "2016-05-11", True), (0, "2016-05-11", True), (2, "2025-11-01", False),
+                                                (None, "2016-05-11", False)])
+def test_a_child_who_lived_elsewhere_is_a_note(months, dob, noted):
+    """Form 8332 can give the credit to the parent with fewer nights, and a child born in the year counts for all of it."""
+    stops, notes = _found({"line_19_ctc": 2200}, [{"ctc_eligible": True, "dob": dob, "months_lived_with_you": months}])
+    assert not stops and ("Form 8332" in " ".join(notes)) is noted
 
 
 def test_the_credit_that_the_toolkit_cannot_be_sure_of_does_not_stop():

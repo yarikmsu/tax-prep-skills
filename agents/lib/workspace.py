@@ -168,6 +168,10 @@ def whole_interview(profile):
         raise ShortInterviewError(
             "Only the short interview was asked, for the check of a software return. Ask the whole interview of `/tax-setup` step 2, "
             "also the questions that `answers.md` lists as open, then set `flags.short_interview` to `false` and run this again.")
+    for number, person in enumerate((profile.get("dependents") if isinstance(profile, dict) else None) or [], 1):
+        if isinstance(person, dict) and person.get("ctc_eligible") is True and not person.get("dob") and not person.get("_template_placeholder"):
+            raise WorkspaceError(f"Dependent #{number} of the profile is marked `ctc_eligible`, and no date of birth shows an age under 17 in the planned year. Ask for "
+                                 "it, and record `dependents[].dob` as 2015-05-11.")
     return profile
 
 

@@ -78,7 +78,7 @@ def test_a_missing_limit_stops_where_the_refund_matters():
         _price(law={**LAW, "ctc_refundable_limit": None}, wages=60000)
 
 
-CHILDREN = {**FAMILY, "dependents": [{"name": f"Synthetic Child {n}", "ctc_eligible": True} for n in range(3)]}
+CHILDREN = {**FAMILY, "dependents": [{"name": f"Synthetic Child {n}", "ctc_eligible": True, "dob": "2016-05-11"} for n in range(3)]}
 CONVERT = {"name": "Move 5,000 to a Roth IRA", "changes": {"ira_distribution": 5000}, "by": "2026-12-31",
            "later": "The money grows without tax."}
 
@@ -157,6 +157,21 @@ def test_the_planner_reads_both_from_the_return():
     start["form_1040"]["line_20_schedule3_line8"] = 900
     assert scenario.extract_baseline_inputs(start)["held"]["schedule_3_credits"] == 900
     assert scenario._rate_kwargs(profile, law, "MFJ", start)["num_other_dependents"] == 1
+
+
+@pytest.mark.parametrize("dob, too_old", [("2009-12-31", True), ("2010-01-01", False), (None, False), ("06/15/2009", True)])
+def test_a_child_who_turns_17_in_the_planned_year_has_no_child_credit(dob, too_old):
+    """Last year's yes stood in the December plan: each total had 2,200 for a child who counts for 500."""
+    start, profile, law = _family()
+    old = {**profile, "dependents": [{**profile["dependents"][0], "dob": dob}]}
+    if not too_old:
+        assert scenario._rate_kwargs(old, law, "MFJ", start)["num_ctc_children"] == 1 and _family(old)
+        return
+    said = "Dependent #1 .* 17 or older at the end of 2026" if dob == "2009-12-31" else "Dependent #1 .* is not a date"
+    with pytest.raises(scenario.ScenarioError, match=said):
+        scenario._rate_kwargs(old, law, "MFJ", start)
+    with pytest.raises(Exception, match=said):
+        _family(old)
 
 
 def test_each_total_is_line_24_less_the_refund():
