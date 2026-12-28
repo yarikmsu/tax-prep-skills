@@ -163,6 +163,7 @@ Read each reference file when you reach its steps; do not read them all up front
 | Steps | What they cover | Read |
 |---|---|---|
 | 1 – 4 | Load inputs, confidence check, applicable forms, income, AGI (1040 lines 1-11) | [references/income-and-agi.md](references/income-and-agi.md) |
+| Before Step 4, with a Schedule C | Self-employed retirement plans and medical premiums (Schedule 1 lines 16-17) | [references/self-employed-plans.md](references/self-employed-plans.md) |
 | 5 | Deductions and taxable income: standard or itemized, Schedule 1-A, QBI (1040 lines 12-15) | [references/taxable-income.md](references/taxable-income.md) |
 | Before AGI-dependent worksheets, when rentals apply | Reviewed TY2025 residential Schedule E, depreciation, passive losses and CA difference | [references/rental-income.md](references/rental-income.md) |
 | 6 – 8 | Tax, AMT, credits, other taxes (1040 lines 16-24) | [references/tax-and-credits.md](references/tax-and-credits.md) |
@@ -309,7 +310,8 @@ Record these outcomes when the corresponding worksheets apply:
   return, even when an exception leaves no additional tax.
 - `input.adjustments` for Form 1040 line 10 without half of the
   self-employment tax: an IRA or HSA deduction, student loan interest. Attach
-  the worksheet or the source, for example Form 1098-E.
+  the worksheet or the source, for example Form 1098-E, and write a row for each
+  amount in `schedule_1_support.rows`.
 - `input.other_withholding` for line 25c above what W-2Gs and the Additional
   Medicare withholding of box 6 explain, with `parse_ledger.json` as one more input.
 - `input.other_income_loss` for a negative amount in line 8 that no tracked

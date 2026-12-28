@@ -288,11 +288,8 @@ def _typed_without_a_document(result: dict, law: dict, ledger: list | None) -> s
         return value if _is_number(value) else 0.0
 
     form = result.get("form_1040") or {}
-    adjustments = form.get("line_10_adjustments")
+    adjustments = _typed_adjustments(result)
     sheet = result.get("schedule_se") or {}
-    if sheet.get("computed_tax_year"):  # the engine works out half of the tax, line 16 and line 17 from their own documents
-        adjustments = round((_get_path(sheet, "inputs.remaining_adjustments") or 0) - (sheet.get("schedule_1_line_16_retirement") or 0)
-                            - (sheet.get("schedule_1_line_17_health") or 0), 2)
     other = result.get("other_forms_withholding") or {}
     proved = (other.get("w2g_withholding") or 0) if other.get("computed_tax_year") else 0
     proved += additional_medicare_withheld([dict(row.key_boxes) for row in ledger or [] if row.skipped is None],
@@ -589,7 +586,7 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
                                "unrecaptured section 1250 gain or a Form 4952 election. Work the form in tax "
                                "software and record it as reviewed.")
                 continue
-            if detail := _schedule_3_problem(item_id, result, {name for name in inputs if not _RETURN_INPUT.fullmatch(name)}):
+            if detail := _typed_part_problem(item_id, result, {name for name in inputs if not _RETURN_INPUT.fullmatch(name)}):
                 reasons.append(f"{prefix} {detail}")
                 continue
             if item_id == EIC_ITEM and outcome != "reviewed":
@@ -628,30 +625,49 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
         return ["Could not validate the material filing inputs."]
 
 
-# The parts of Schedule 3 that no function computes and no box of the ledger shows: the item that reviews each, and its lines.
-_SCHEDULE_3_CLAIMS = {
-    "schedule_3_lines_4_to_7_other_credits": ("input.nonrefundable_credits", ("4", "5", "6", "7")),
-    "schedule_3_line_10_extension_payment": ("input.payments", ("10",)),
-    "schedule_3_lines_12_to_14_other_payments": ("input.payments", ("12", "13", "14"))}
+def _typed_adjustments(result: dict):
+    """Form 1040 line 10 without half of the self-employment tax, line 16 and line 17 where the engine works them out from their own documents."""
+    sheet = result.get("schedule_se") or {}
+    if not sheet.get("computed_tax_year"):
+        return (result.get("form_1040") or {}).get("line_10_adjustments")
+    return round(((sheet.get("inputs") or {}).get("remaining_adjustments") or 0) - (sheet.get("schedule_1_line_16_retirement") or 0)
+                 - (sheet.get("schedule_1_line_17_health") or 0), 2)
 
 
-def _schedule_3_problem(item_id: str, result: dict, sources) -> str:
-    """Why a typed part of Schedule 3 has no support. A review that names a paper does not say which amount stands on it: a worksheet of zeros
+def _form_line(row: dict) -> str:
+    """The number of a row's line, without the letter of its part."""
+    return str(row.get("line")).strip().rstrip(string.ascii_lowercase)
+
+
+# The typed amounts that no function computes and no box of the ledger shows: the item that reviews each, the section with its rows, and its lines.
+_TYPED_PARTS = {
+    "line_10_adjustments": (ADJUSTMENTS_ITEM, "schedule_1_support", tuple(str(line) for line in range(11, 25))),
+    "schedule_3_lines_4_to_7_other_credits": ("input.nonrefundable_credits", "schedule_3_support", ("4", "5", "6", "7")),
+    "schedule_3_line_10_extension_payment": ("input.payments", "schedule_3_support", ("10",)),
+    "schedule_3_lines_12_to_14_other_payments": ("input.payments", "schedule_3_support", ("12", "13", "14"))}
+
+
+def _typed_part_problem(item_id: str, result: dict, sources) -> str:
+    """Why a typed part of Schedule 1 or 3 has no support. A review that names a paper does not say which amount stands on it: a worksheet of zeros
     supported 3,400."""
-    form, rows = result["form_1040"], (result.get("schedule_3_support") or {}).get("rows") or []
-    for field, (item, lines) in _SCHEDULE_3_CLAIMS.items():
-        claimed = form.get(field)
+    for field, (item, section, lines) in _TYPED_PARTS.items():
+        claimed = _typed_adjustments(result) if item == ADJUSTMENTS_ITEM else result["form_1040"].get(field)
         if item != item_id or not _positive(claimed):
             continue
-        shown = [row for row in rows if isinstance(row, dict) and str(row.get("line")).strip().rstrip(string.ascii_lowercase) in lines]
+        rows = (result.get(section) or {}).get("rows") or []
+        shown = [row for row in rows if isinstance(row, dict) and _form_line(row) in lines]
         if any(not (type(row.get("amount")) in (int, float) and row["amount"] >= 0) for row in shown):
-            return f"Each row of schedule_3_support.rows for form_1040.{field} needs an amount of zero or more. Correct a wrong amount in its own row."
+            return f"Each row of {section}.rows for form_1040.{field} needs an amount of zero or more. Correct a wrong amount in its own row."
+        if item == ADJUSTMENTS_ITEM and (result.get("schedule_se") or {}).get("computed_tax_year") and any(_form_line(row) == "15" and row["amount"] for row in shown):
+            return ("schedule_1_support.rows has line 15, and schedule_se deducts half of the self-employment tax itself. Record all self-employment earnings of each "
+                    "spouse in schedule_se.inputs.by_owner, and delete the row. If remaining_adjustments holds that half too, take it out there, then build again.")
         total = sum(row["amount"] for row in shown)
         if abs(total - claimed) > 1:  # whole dollars beside cents
-            return (f"form_1040.{field} is {claimed:,.2f}, and schedule_3_support.rows has {total:,.2f} for it. Write a row with "
+            typed = f"The typed part of form_1040.{field}" if item == ADJUSTMENTS_ITEM else f"form_1040.{field}"
+            return (f"{typed} is {claimed:,.2f}, and {section}.rows has {total:,.2f} for it. Write a row with "
                     "line, amount and source_ref for each amount that a paper shows, or correct the field.")
         if loose := [row for row in shown if row.get("source_ref") not in sources]:
-            return f"The row of schedule_3_support.rows for line {loose[0]['line']} has no source_ref that this review names. Give that paper as an --input of this item."
+            return f"The row of {section}.rows for line {loose[0]['line']} has no source_ref that this review names. Give that paper as an --input of this item."
     return ""
 
 
