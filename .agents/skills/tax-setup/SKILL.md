@@ -150,8 +150,8 @@ applies to every question in them.
 #### Only a check of the software's return
 
 Somebody who files with tax software and wants only `/tax-verify` gets a shorter interview: the documents show the amounts.
-**Set `flags.short_interview` to `true`.** The gate of `/tax-compute` then stops until the whole interview is asked and the flag is `false` again.
-Ask the whole interview before any other skill than `/tax-verify` too: a planner takes an open question for a no.
+**Set `flags.short_interview` to `true`.** The gate of `/tax-compute` and the planning commands then stop until the whole interview is asked and the flag is `false` again.
+Ask the whole interview before any other skill than `/tax-verify` too: a plan would take an open question for a no.
 
 - **Ask in full who is on the return:** the first and last name, date of birth and last four digits of each person, the street, city and ZIP, the
   filing status with its tests, every dependent with the months at home, the home state, and the days and the home in another state. The papers of

@@ -103,6 +103,7 @@ from agents.lib.workspace import (  # noqa: E402
     add_workspace_argument,
     resolve_under_workspace,
     resolve_workspace,
+    whole_interview,
 )
 
 
@@ -4389,7 +4390,7 @@ def _main(argv: list) -> int:
         irmaa_law = (_read_json(premium_path)
                      if inputs.get("irmaa_projection") is not None and premium_path.exists()
                      else None)
-        profile = _read_json(workspace / "taxpayer_profile.json")
+        profile = whole_interview(_read_json(workspace / "taxpayer_profile.json"))
         prior = load_prior_baseline(workspace / "archive" / str(year - 1), year - 1)
         prior_law = _read_last_law(workspace, year - 1)
     except (WorkspaceError, ProjectionError) as e:

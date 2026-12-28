@@ -78,6 +78,7 @@ from agents.lib.workspace import (  # noqa: E402
     add_workspace_argument,
     resolve_under_workspace as _resolve_under,
     resolve_workspace,
+    whole_interview,
 )
 
 
@@ -2543,7 +2544,7 @@ def _main(argv: list) -> int:
         result = _read_json(result_path)
         read_tax_year(result, year, projection_allowed=True)
 
-        profile = _read_json(workspace / "taxpayer_profile.json")
+        profile = whole_interview(_read_json(workspace / "taxpayer_profile.json"))
         tax_law_path = workspace / f"tax_law_{year}.json"
         tax_law = _read_json(tax_law_path) if tax_law_path.exists() else {}
 

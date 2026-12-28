@@ -154,6 +154,23 @@ class WorkspaceError(Exception):
     """
 
 
+class ShortInterviewError(WorkspaceError):
+    """The profile was made for the check of a software return, so it cannot carry a plan."""
+
+
+def whole_interview(profile):
+    """The profile as given; refused when `/tax-setup` asked only the short interview.
+
+    A planner reads a flag that nobody asked about as a no, and its advice then misses income or a credit.
+    """
+    flags = profile.get("flags") if isinstance(profile, dict) else None
+    if isinstance(flags, dict) and flags.get("short_interview"):
+        raise ShortInterviewError(
+            "Only the short interview was asked, for the check of a software return. Ask the whole interview of `/tax-setup` step 2, "
+            "also the questions that `answers.md` lists as open, then set `flags.short_interview` to `false` and run this again.")
+    return profile
+
+
 def from_environment() -> "str | None":
     """`$TAX_WORKSPACE`, or None when it is unset or empty.
 
