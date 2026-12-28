@@ -2666,21 +2666,23 @@ def test_form_1116_filing_review_binds_each_category_source():
 def test_a_typed_part_of_schedule_3_names_its_paper(field, item, line, total):
     """A review with a worksheet of zeros supported a payment of 3,400, and the refund grew by it."""
     paper = "reviews/worksheet.json"
-    items = {**_deduction(), item: {"label": "Worksheets", "outcome": "reviewed", "names": [*_ALL, paper]}}
+    items = {**_deduction(), item: {"label": "Worksheets", "outcome": "reviewed", "names": [*dict.fromkeys((*_ALL, "parse_ledger.json", paper))]}}
 
-    def issues(*rows, claimed=3400, extended=line == "10"):
+    def issues(*rows, claimed=3400):
         form = {"line_12_standard_deduction": 30000, total: claimed, field: claimed}
-        profile = {"flags": {"filed_extension": extended}}
-        captured = _captured(form, copy.deepcopy(items), sections={"schedule_3_support": {"rows": list(rows)}}, profile=profile)
+        captured = _captured(form, copy.deepcopy(items), sections={"schedule_3_support": {"rows": list(rows)}}, extra_sources=("parse_ledger.json",))
         return " ".join(material_evidence.filing_input_issues(captured))
     row = {"line": line, "amount": 3400, "source_ref": paper}
     assert issues(row) == "" and issues({**row, "amount": 3400.4}) == ""
     assert issues({**row, "amount": 3000}, {**row, "amount": 400}) == ""
-    for wrong in ((), ({**row, "line": "11"},), ({**row, "amount": 0},), ({**row, "amount": None},), (row, row), ({"line": line},)):
+    for wrong in ((), ({**row, "line": "11"},), ({**row, "amount": 0},), (row, row)):
         assert f"{field} is 3,400.00" in issues(*wrong)
     assert "has no source_ref that this review names" in issues({**row, "source_ref": "reviews/other.json"})
     assert "has no source_ref that this review names" in issues({**row, "source_ref": "result.json"}), "the return is no paper"
-    assert ("filed_extension" in issues(row, extended=False)) is (line == "10")
+    assert "has no source_ref that this review names" in issues({**row, "source_ref": "parse_ledger.json"})
+    for amount in (-400, None, "400", True, float("nan")):
+        assert "needs an amount of zero or more" in issues(row, {**row, "amount": amount}), amount
+    assert "needs an amount of zero or more" in issues({"line": line})
 
 
 def test_outcome_checks_that_fixtures_cannot_reach():

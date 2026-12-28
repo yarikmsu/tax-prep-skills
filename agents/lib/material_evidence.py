@@ -589,7 +589,7 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
                                "unrecaptured section 1250 gain or a Form 4952 election. Work the form in tax "
                                "software and record it as reviewed.")
                 continue
-            if detail := _schedule_3_problem(item_id, result, profile, inputs.keys() - mandatory):
+            if detail := _schedule_3_problem(item_id, result, {name for name in inputs if not _RETURN_INPUT.fullmatch(name)}):
                 reasons.append(f"{prefix} {detail}")
                 continue
             if item_id == EIC_ITEM and outcome != "reviewed":
@@ -635,7 +635,7 @@ _SCHEDULE_3_CLAIMS = {
     "schedule_3_lines_12_to_14_other_payments": ("input.payments", ("12", "13", "14"))}
 
 
-def _schedule_3_problem(item_id: str, result: dict, profile: dict, sources) -> str:
+def _schedule_3_problem(item_id: str, result: dict, sources) -> str:
     """Why a typed part of Schedule 3 has no support. A review that names a paper does not say which amount stands on it: a worksheet of zeros
     supported 3,400."""
     form, rows = result["form_1040"], (result.get("schedule_3_support") or {}).get("rows") or []
@@ -644,14 +644,14 @@ def _schedule_3_problem(item_id: str, result: dict, profile: dict, sources) -> s
         if item != item_id or not _positive(claimed):
             continue
         shown = [row for row in rows if isinstance(row, dict) and str(row.get("line")).strip().rstrip(string.ascii_lowercase) in lines]
-        total = sum(row["amount"] for row in shown if _positive(row.get("amount")))
+        if any(not (type(row.get("amount")) in (int, float) and row["amount"] >= 0) for row in shown):
+            return f"Each row of schedule_3_support.rows for form_1040.{field} needs an amount of zero or more. Correct a wrong amount in its own row."
+        total = sum(row["amount"] for row in shown)
         if abs(total - claimed) > 1:  # whole dollars beside cents
             return (f"form_1040.{field} is {claimed:,.2f}, and schedule_3_support.rows has {total:,.2f} for it. Write a row with "
                     "line, amount and source_ref for each amount that a paper shows, or correct the field.")
         if loose := [row for row in shown if row.get("source_ref") not in sources]:
             return f"The row of schedule_3_support.rows for line {loose[0]['line']} has no source_ref that this review names. Give that paper as an --input of this item."
-        if lines == ("10",) and (profile.get("flags") or {}).get("filed_extension") is not True:
-            return "Schedule 3 line 10 has a payment with an extension, and flags.filed_extension in the profile is not true. Ask, and correct the one that is wrong."
     return ""
 
 

@@ -731,24 +731,40 @@ def _in_wages_already(ledger, section: dict, year: int) -> float:
     return float(told)
 
 
-def _with_pay_of_the_w2s(ledger, result: dict, inputs: dict) -> dict:
+def _own_business(result: dict, person: str) -> float:
+    """The earned income of one person from their own business: line 31 of their activities and other net earnings, less half of the self-employment tax."""
+    rows = (result.get("schedule_c") or {}).get("activities") or []
+    settled = ((result.get("schedule_se") or {}).get("by_owner") or {}).get(person) or {}
+    return (sum(float(row.get("line_31_net") or 0) for row in rows if row.get("person") == person)
+            + float(settled.get("other_net_profit") or 0) - float(settled.get("line_13_deductible_half") or 0))
+
+
+def _with_pay_of_the_papers(ledger, result: dict, profile: dict, inputs: dict) -> dict:
     """The inputs of Form 2441 with the pay that the papers can support, where they have another one. Lines 4, 5, 18 and 19."""
-    from agents.lib.tax_computations import _normalize_filing_status
-    records = [record for record in ledger if record.skipped is None and "wages" in dict(record.key_boxes)]
-    if any(record.person not in ("primary", "spouse") for record in records):
-        return inputs
-    form, section = result.get("form_1040") or {}, result.get("form_2441") or {}
-    others = [float(amount or 0) for amount in ((result.get("schedule_c") or {}).get("line_31_net"), form.get("schedule_e_k1_income"),
-                                                form.get("line_1h_other_earned_income"))]
+    from agents.lib.tax_computations import _DCC_DEEMED_MONTHLY_MULTI, _DCC_DEEMED_MONTHLY_ONE, _normalize_filing_status
+    form, section, business = result.get("form_1040") or {}, result.get("form_2441") or {}, result.get("schedule_c") or {}
     joint = _normalize_filing_status(inputs["filing_status"]) == "MFJ"
+    pay = {"primary": 0.0, "spouse": 0.0}
+    for record in ledger:
+        if record.skipped is None and (wages := dict(record.key_boxes).get("wages")):
+            if joint and record.person not in pay:
+                raise ValueError("say whose W-2 each one is (`person`): the credit is limited by the pay of the spouse who has less")
+            pay[record.person if record.person in pay else "primary"] += wages
+    # No field says whose these are, so either spouse can have them, and only once.
+    unnamed = float(business.get("line_31_net") or 0) - sum(float(row.get("line_31_net") or 0) for row in business.get("activities") or [])
+    shared = float(form.get("line_1h_other_earned_income") or 0) + max(unnamed, 0.0)
+    monthly = _DCC_DEEMED_MONTHLY_ONE if inputs.get("qualifying_persons") == 1 else _DCC_DEEMED_MONTHLY_MULTI
     fixed = dict(inputs)
     for who, person in (("taxpayer", "primary"), ("spouse", "spouse"))[:2 if joint else 1]:
-        more = _box_amount(section.get(f"{who}_pay_not_on_a_w2"), f"{who}_pay_not_on_a_w2")
-        if more and not str(section.get("pay_not_on_a_w2_source") or "").strip():
-            raise ValueError(f"{who}_pay_not_on_a_w2 needs pay_not_on_a_w2_source: which paper shows that pay")
-        pay = sum(dict(record.key_boxes)["wages"] for record in records if record.person == person) + more
+        change = float(section.get(f"{who}_pay_adjustment") or 0)
+        if change and not str(section.get("pay_adjustment_source") or "").strip():
+            raise ValueError(f"{who}_pay_adjustment needs pay_adjustment_source: which paper shows it")
+        shown = pay[person] + _own_business(result, person) + change
+        # Pay beside months as a student or disabled goes in as one sum by month, and the months then stay 0.
+        months = 0 if inputs.get(f"{who}_student_disabled_months") else (profile.get("dependent_care_detail") or {}).get(f"{who}_student_disabled_months") or 0
         used = _box_amount(inputs.get(f"{who}_earned_income"), f"{who}_earned_income")
-        supported = min(max(used, pay + sum(amount for amount in others if amount < 0)), pay + sum(amount for amount in others if amount > 0))
+        supported = min(max(used, shown + min(unnamed, 0.0), 0.0), max(shown, 0.0) + monthly * months + shared)
+        shared -= max(0.0, min(shared, supported - max(shown, 0.0) - monthly * months))
         if abs(supported - used) > _TOLERANCE:
             fixed[f"{who}_earned_income"] = round(supported, 2)
     return fixed
@@ -783,13 +799,14 @@ def care_stops(ledger, result: dict, profile: dict, year) -> list[str]:
         if (worked or excluded) and (profile.get("dependent_care_detail") or {}).get("work_related_confirmed") is not True:
             return ["Form 2441 gives a credit or tax-free care money, and dependent_care_detail.work_related_confirmed in the profile is not true. Both are only for care "
                     "that let the person, and a spouse, work or look for work. Ask, and correct the profile or the form."]
-        papers = _with_pay_of_the_w2s(ledger, result, inputs)
+        papers = _with_pay_of_the_papers(ledger, result, profile, inputs)
         if papers != inputs and (abs(compute_form_2441(**papers)["credit"] - worked) > _TOLERANCE
                                  or excluded and excluded - _tax_free_care_money(papers, year) > _TOLERANCE):
             wrong = " and ".join(f"{name} {inputs.get(name) or 0:,.2f} (the papers: {papers[name]:,.2f})" for name in papers if papers[name] != inputs.get(name))
-            return [f"Form 2441 was worked with {wrong}. Take box 1 of the W-2s of each person with their other earned income, and run compute_form_2441 again. Pay that no "
-                    "W-2 and no business of this return shows goes in form_2441.taxpayer_pay_not_on_a_w2 or spouse_pay_not_on_a_w2, with pay_not_on_a_w2_source."]
-    except (ValueError, TypeError, KeyError) as exc:
+            return [f"Form 2441 was worked with {wrong}. Take box 1 of the W-2s of each person with their own business, less half of the self-employment tax, and run "
+                    "compute_form_2441 again. Where a paper shows more pay, or box 1 holds money that is no pay for work of the year (box 11), write the difference in "
+                    "form_2441.taxpayer_pay_adjustment or spouse_pay_adjustment, with a minus for less, and the paper in pay_adjustment_source."]
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
         return [f"Form 2441: {exc}."]
     stops = []
     if abs(worked - _box_amount(section.get("credit"), "form_2441.credit")) > _TOLERANCE or abs(worked - credit) > _TOLERANCE:

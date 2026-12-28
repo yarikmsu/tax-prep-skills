@@ -1025,10 +1025,10 @@
     "_note_box_10_already_in_box_1": "Form 2441 line 12 leaves out the part of box 10 that box 1 already holds, which is any amount above the plan limit of that employer. Null means: what one W-2 shows above the limit of the year. Fill it, with its source, only when the employer says something else.",
     "box_10_already_in_box_1": null,
     "box_10_already_in_box_1_source": null,
-    "_note_pay_not_on_a_w2": "Earned income of a spouse that no W-2, business or line 1h of this return shows, with the paper that does.",
-    "taxpayer_pay_not_on_a_w2": 0,
-    "spouse_pay_not_on_a_w2": 0,
-    "pay_not_on_a_w2_source": null
+    "_note_pay_adjustment": "The check takes the pay of each spouse from W-2 box 1 and their own business. Here is the difference that another paper shows: more pay, or with a minus the part of box 1 that is no pay for work of the year, such as box 11.",
+    "taxpayer_pay_adjustment": 0,
+    "spouse_pay_adjustment": 0,
+    "pay_adjustment_source": null
   },
 
   "schedule_3_support": {
