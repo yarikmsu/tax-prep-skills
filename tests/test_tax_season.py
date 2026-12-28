@@ -10,6 +10,7 @@ import pytest
 
 from agents.lib import return_builder, rollover, tie_out
 from agents.lib.secure_fs import write_secure
+from agents.lib.tax_computations._shared import SCHEDULE_3A_NOTE
 from agents.lib.tax_computations.federal import applicable_law
 from agents.lib.tax_computations.federal.amt import compute_form_6251
 from agents.lib.tax_computations.federal.ira_basis import opening_basis
@@ -372,6 +373,8 @@ def test_the_check_asks_who_may_have_the_refund_of_a_credit():
     """With nothing written down, the reader called a 2026 return right in 5 of 5 runs whose refund can be 2,137 too high."""
     guide = _words(REPO / ".agents/skills/tax-verify/SKILL.md")
     assert 'a US citizen, a US national or a "qualified alien"' in guide and "Write only yes or no, never the kind of visa." in guide
+    for note in (guide, SCHEDULE_3A_NOTE):
+        assert "a permanent resident, a refugee or a person with asylum" in note and "on a joint return" in note.lower() and "above the total tax" in note
 
 
 def test_one_read_shows_a_whole_guide():

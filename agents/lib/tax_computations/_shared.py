@@ -416,5 +416,5 @@ def qdcg_worksheet_applies(
 
 # The IRS instructions for Form 1040 of 2026, "Instructions for Schedule 3-A", draft of November 24, 2026. Read the final ones at season open.
 _STATUS_FOR_A_REFUND = 'a US citizen, a US national or a "qualified alien", such as a permanent resident, a refugee or a person with asylum'
-SCHEDULE_3A_NOTE = (f"From 2026 this refund is lost when neither you nor your spouse is {_STATUS_FOR_A_REFUND}. A work or student visa alone is not "
-                    "enough (new Schedule 3-A, from the IRS draft of November 24, 2026).")
+SCHEDULE_3A_NOTE = (f"From 2026 the part of this credit above the total tax (line 24a) comes back only to {_STATUS_FOR_A_REFUND}. On a joint return one "
+                    "spouse is enough. A work or student visa alone is not enough (new Schedule 3-A, from the IRS draft of November 24, 2026).")

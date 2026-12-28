@@ -799,7 +799,7 @@ def child_refund_caveat(year: int, *refunds: float) -> "list[str]":
     lines = [f"- **The refund of the child credit goes from {_money(refunds[0])} to {_money(refunds[-1])}** (Schedule 8812). "
              "Every federal total here is line 24 less that refund."]
     if year >= 2026:
-        lines[0] += f" {SCHEDULE_3A_NOTE} Then a saving that raises the refund is too large here."
+        lines[0] += f" {SCHEDULE_3A_NOTE} For anyone else, a saving that raises the refund can be too large here."
     return lines
 
 

@@ -87,8 +87,9 @@ a time, and skip what `answers.md` or the profile already answers:
   hold on December 31?
 - Was any amount typed by hand over the software's own? Which, and why?
 - From 2026, when a credit for a child, for college, for an adoption or for low pay comes back as a refund (Form 1040 lines
-  27a to 30): is the person or the spouse a US citizen, a US national or a "qualified alien", such as a permanent resident?
-  Write only yes or no, never the kind of visa. With no, that refund is lost for the year. It stays lost when the status
+  27a to 30): is the person, or one spouse on a joint return, a US citizen, a US national or a "qualified alien", such as a
+  permanent resident, a refugee or a person with asylum? On a separate return the spouse does not count. Write only yes or no,
+  never the kind of visa. With no, the part above the total tax does not come back that year. That stays so when the status
   changes after the first return that claims the credit, so a person who expects a green card soon should ask a professional
   before they file.
 
