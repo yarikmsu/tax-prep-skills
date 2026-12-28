@@ -4404,3 +4404,9 @@ def test_a_lot_has_no_free_day_before_it_is_bought():
     lot, own = _losing_lot("A", "VTI", "2026-12-08", 10), _in_window_buy("VTI", 10, "Brokerage", "2026-12-08")
     days, _ = _free_days([lot], [own, _in_window_buy("VTI", 10, date="2026-12-10")], as_of="2026-12-15", today=datetime.date(2026, 11, 2))
     assert days == ("2027-01-11", None)
+
+
+def test_the_guide_takes_the_free_day_from_the_report():
+    """It told the agent to add 31 days by hand, which knows no planned purchase and no market holiday."""
+    guide = (Path(__file__).resolve().parents[1] / ".agents/skills/tax-harvest/SKILL.md").read_text(encoding="utf-8")
+    assert "the first day to sell" in guide and "31 days after the last purchase" not in guide
