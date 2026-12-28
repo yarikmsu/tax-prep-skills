@@ -368,6 +368,12 @@ def test_the_guides_name_what_two_live_runs_got_wrong():
     assert "run the builder again" in _words(REPO / ".agents/skills/tax-compute/references/finalize.md")
 
 
+def test_the_check_asks_who_may_have_the_refund_of_a_credit():
+    """With nothing written down, the reader called a 2026 return right in 5 of 5 runs whose refund can be 2,137 too high."""
+    guide = _words(REPO / ".agents/skills/tax-verify/SKILL.md")
+    assert 'a US citizen, a US national or a "qualified alien"' in guide and "Write only yes or no, never the kind of visa." in guide
+
+
 def test_one_read_shows_a_whole_guide():
     """An agent reads a file up to about 25,000 tokens, which was 52,000 bytes of these guides, and gets no error for the rest.
 

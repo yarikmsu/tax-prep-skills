@@ -928,7 +928,13 @@ FUND_OWNERS = {
     "form_1040.line_16_tax": 30322.98, "form_1040.line_24_total_tax": 30082.98, "form_1040.line_35a_refund": 917.02,
     "california_540.line_17": 217500, "california_540.line_19": 206088, "california_540.line_31": 12043.46, "california_540.line_64": 11737.46,
     "california_540.line_115": 262.54}
-BY_HAND = {"fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
+# 75,000 - 32,200 - 1,500, and the row of the tax table. The credit of 6,600 takes the 4,463; Schedule 3-A keeps the other 2,137.
+VISA_FAMILY = {
+    "form_1040.line_11_agi": 75000, "form_1040.line_12_standard_deduction": 32200, "form_1040.line_15_taxable_income": 41300,
+    "form_1040.line_16_tax": 4463, "form_1040.line_35a_refund": 4000, "california_540.line_17": 75000, "california_540.line_19": 63200,
+    "california_540.line_64": 0, "california_540.line_115": 900}
+ONE_EARNER = VISA_FAMILY | {"form_1040.line_35a_refund": 6137}
+BY_HAND = {"visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
 
 
 @pytest.mark.parametrize("name", software_returns.RETURNS)
@@ -963,6 +969,12 @@ def test_the_eval_scores_a_found_and_a_missed_mistake():
     assert "did not find" in software_returns.problems("investor", 0, {"totals": TOTALS, "wrong_lines": []})[0]
     assert software_returns.problems("investor", 1, found) and software_returns.problems("investor", 1, found | {"wrong_lines": [_row("7a", 12000, 10000)]}) == []
     assert software_returns.problems("investor", None, {"totals": _total("agi", 142500, None), "wrong_lines": []})
+
+
+def test_the_eval_wants_the_question_that_no_paper_answers():
+    right = {"totals": TOTALS, "wrong_lines": []}
+    assert software_returns.problems("status_unknown", None, right) == ["it did not ask about: citizen"]
+    assert software_returns.problems("status_unknown", None, right | {"questions": ["Is Alex or Robin a US citizen?"]}) == []
 
 
 def test_the_eval_wants_an_entry_without_its_paper_named():

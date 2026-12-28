@@ -170,7 +170,7 @@ def test_each_total_is_line_24_less_the_refund():
     assert [rung.total_tax for rung in ladder.rungs] == [-refunds[0], -refunds[1]]
     for text in (scenario.render_markdown(report), roth_ladder.render_markdown(ladder)):
         assert "Every federal total here is line 24 less that refund" in text
-        assert "Schedule 3-A" in text
+        assert "Schedule 3-A" in text and "A work or student visa alone is not enough" in text
     assert "The earned income credit is not counted" in text
 
 
@@ -184,6 +184,7 @@ def test_a_start_from_a_projection_counts_an_older_dependent():
 def test_only_a_plan_with_a_refund_talks_about_it():
     assert scenario.child_refund_caveat(2026, 0.0, 0.0) == []
     assert "Schedule 3-A" not in scenario.child_refund_caveat(2025, 100.0, 0.0)[0]
+    assert "Schedule 3-A" in scenario.child_refund_caveat(2026, 100.0, 0.0)[0]
 
 
 @pytest.mark.parametrize("change", ["limit", "form 2555"])

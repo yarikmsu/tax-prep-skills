@@ -31,6 +31,7 @@ from agents.lib.tax_computations import (  # noqa: E402
     SCENARIO_INPUT_KEYS, compute_form_8606, scenario_net_investment_income, compute_scenario,
     compute_se_tax, compute_taxable_ss,
 )
+from agents.lib.tax_computations._shared import SCHEDULE_3A_NOTE  # noqa: E402
 from agents.lib.tax_computations.federal.irmaa import (  # noqa: E402
     irmaa_status_key, irmaa_surcharge, read_irmaa_tiers, validate_irmaa_enrollment,
 )
@@ -769,7 +770,7 @@ def build_plan(plan: dict, result: dict, profile: dict, laws: dict[int, dict], *
             notes.append("NIIT not modeled; federal forecast excludes this cost")
         if row["ctc_children"]:
             notes.append("The federal tax is after the refund of an unused child credit (Schedule 8812), so it can be below zero"
-                         + (". From 2026 the new Schedule 3-A can lower this refund, and nothing here works it" if year >= 2026 else ""))
+                         + (f". {SCHEDULE_3A_NOTE.removesuffix('.')}" if year >= 2026 else ""))
         if selected["outcome"]["qbi_limit"] == "assumed":
             notes.append(QBI_WAGES_NOTE)
         elif selected["outcome"]["qbi_limit"]:
