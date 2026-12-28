@@ -245,6 +245,14 @@ conversion is $62,600 − $44,450 = $18,150, and not the $22,050 that fill the 1
   $30,000 with a gain of $18,000. [Rev. Proc. 2025-32](https://www.irs.gov/pub/irs-drop/rp-25-32.pdf)
 - **California** has no such rate: 4% × $1,311 + 6% × $16,637 + 8% × $52 = $1,054.82. In 2027 the same sale would cost about $4,374.
 
+`architects` earn $547,500 and own a home. Their limit for state and local tax has already shrunk, so $5,000 more to California lowers no
+federal tax, and each dollar less of income brings 30 cents of the limit back.
+
+- **Before any move.** $40,400 − 30% × ($547,500 − $505,000) = $27,650, of the $54,880 that they paid. With $28,000 of interest, $491,850 is
+  taxable. [§ 164(b)](https://www.law.cornell.edu/uscode/text/26/164)
+- **Together:** $6,000 into the 401(k) and a loss of $3,000 bring $2,700 of the limit back: 32% × $11,700 = $3,744.
+- **California.** 9.3% × ($9,000 + 6% × $9,000) = $887.22, and $48 of exemption credits come back, by last year's income limits.
+
 `holder` has 2,000 incentive stock options at $10, and a share is worth $60. The question is how many can be exercised in December with no
 alternative minimum tax. The exercise saves nothing now, so the page shows no change of tax.
 
@@ -284,7 +292,7 @@ python3 -m venv /path/outside/the/clone && /path/outside/the/clone/bin/pip insta
 sh agents/lib/run.sh -m evals.outside --python /path/outside/the/clone/bin/python
 ```
 
-On 2026-12-28 all twenty-three agreed within two cents: AGI, taxable income, line 24 and Form 540 line 64 of the nine whole returns, and the
+On 2026-12-28 all twenty-four agreed within two cents: AGI, taxable income, line 24 and Form 540 line 64 of the nine whole returns, and the
 start and both changes of the December plans. It prices the amounts that it is given. How much a plan may take, when a
 move must be made, wash sales, payments and penalties are not checked by it. Below $100,000 the Tax Table can differ from its exact rates
 by a few dollars; `TABLE` and `STATE_TABLE` in `evals/outside.py` hold that difference.
