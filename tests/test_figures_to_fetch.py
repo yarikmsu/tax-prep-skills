@@ -94,7 +94,7 @@ def test_freshness_says_first_if_this_persons_return_has_its_figures(tmp_path):
     cache.write_text(json.dumps(law))
     assert _freshness(tmp_path)["this_return"].startswith("Correct the wrong figures")
     path.write_text("{")
-    assert "this_return" not in _freshness(tmp_path)
+    assert _freshness(tmp_path)["this_return"].startswith("Cannot tell which figures this return needs")
     path.write_text(json.dumps(person))
     households.complete_law(tmp_path)
     old = json.loads(cache.read_text())
@@ -102,7 +102,35 @@ def test_freshness_says_first_if_this_persons_return_has_its_figures(tmp_path):
         entry.update({key: "2026-01-02T00:00:00" for key in ("fetched", "retrieved") if key in entry})
     cache.write_text(json.dumps(old))
     late = _freshness(tmp_path)
-    assert late["status"] == "STALE" and "this_return" not in late, "an old file needs a look for new law first"
+    assert late["status"] == "STALE" and "this_return" not in late, "nothing is missing: an old file needs a look for new law"
+    path.write_text(json.dumps(households.profile("MFJ", ALEX, has_student_loan_interest=True)))
+    late = _freshness(tmp_path)
+    assert late["status"] == "STALE" and "still needs: federal.student_loan_phaseout" in late["this_return"]
+
+
+def test_a_fresh_file_still_says_what_this_person_needs(tmp_path):
+    """No seed holds these limits, so a file without them is FRESH, and /tax-verify went on."""
+    households.complete_law(tmp_path)
+    path = tmp_path / "taxpayer_profile.json"
+    path.write_text(json.dumps(households.profile("Single", ALEX)))
+    plain = _freshness(tmp_path)
+    assert plain["status"] == "FRESH" and "this_return" not in plain
+    path.write_text(json.dumps(households.profile("Single", ALEX, has_student_loan_interest=True)))
+    lacks = _freshness(tmp_path)
+    assert "still needs: federal.student_loan_phaseout" in lacks["this_return"]
+    assert lacks["recommendation"].startswith("Fetch each figure") and "current" not in lacks["recommendation"]
+    path.write_text(json.dumps(households.profile("Single", ALEX, has_student_loan_interest=True) | {"filing_status": None}))
+    assert "Cannot tell" in _freshness(tmp_path)["this_return"]
+    path.write_text(json.dumps(households.profile("Single", ALEX, has_student_loan_interest=True)))
+    for edge, amount in (("end", 100000), ("start", 85000)):
+        set_figure(2025, f"federal.student_loan_phaseout.single.{edge}", amount, households.RP_2024_40, str(tmp_path), applies_to=2025)
+    done = _freshness(tmp_path)
+    assert done["status"] == "FRESH" and "this_return" not in done, "the column of a couple is for somebody else"
+    path.write_text(json.dumps(households.profile("Single", ALEX, has_employer_retirement_plan=True)))
+    assert "savers_credit" in _freshness(tmp_path)["this_return"]
+    for column, edge, amount in (("single", "start", 100000), ("mfj", "start", 80000), ("mfj", "end", 90000)):
+        with pytest.raises(ValueError, match="is not above|is below"):
+            set_figure(2025, f"federal.student_loan_phaseout.{column}.{edge}", amount, households.RP_2024_40, str(tmp_path), applies_to=2025)
 
 
 def test_freshness_answers_for_a_plan_too(tmp_path):
@@ -184,6 +212,28 @@ def test_an_ira_needs_its_income_limits_too():
     rows, _ = figures_to_fetch(households.profile("MFJ", ALEX, has_ira_contributions=True), create_empty_tax_law(2025))
     [limits] = [row["value"] for row in rows if "ira_limits" in row["path"]]
     assert {"contribution_limit", "catch_up_50_plus", "traditional_deduction_phaseout", "roth_income_phaseout"} <= set(limits)
+
+
+@pytest.mark.parametrize("status, column", [("MFJ", "mfj"), ("HOH", "single"), ("QSS", "single"), ("Single", "single"), ("MFS", None)])
+def test_a_student_loan_needs_its_income_limits(status, column):
+    """Without them the check of a software return could not say if the interest counts, and lost the total tax."""
+    for plan in (False, True):
+        rows, _ = figures_to_fetch(households.profile(status, ALEX, has_student_loan_interest=True), create_empty_tax_law(2025), plan=plan)
+        named = [row["path"] for row in rows if "student_loan" in row["path"]]
+        assert bool(named) is bool(column) and all(column in path or path.endswith("phaseout") for path in named)
+    assert not [path for path in _paths(households.profile(status, ALEX))[0] if "student_loan" in path]
+
+
+def test_a_return_with_a_401k_is_told_of_the_savers_credit():
+    def told(year=2025, flags=None, law=None, **more):
+        answers = households.profile("Single", ALEX, **({"has_employer_retirement_plan": True} if flags is None else flags)) | {"tax_year": year}
+        return any("savers_credit" in note for note in figures_to_fetch(answers, law or create_empty_tax_law(year), **more)[1])
+    assert told() and told(2026) and told(flags={"has_ira_contributions": True})
+    assert not told(2027), "its last year is 2026"
+    assert not told(flags={}) and not told(plan=True), "a plan lists the block itself"
+    law = create_empty_tax_law(2025)
+    law["federal"]["savers_credit"] = {"max_contribution": 2000}
+    assert not told(law=law)
 
 
 def test_a_half_written_table_is_listed_by_its_parts(tmp_path):

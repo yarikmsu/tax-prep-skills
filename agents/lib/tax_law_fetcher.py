@@ -1597,7 +1597,7 @@ def check_freshness(year: int, workspace: str = ".") -> dict:
     # (e.g., brackets: 0) or a type coercion failure (e.g., phase_out_start: "400000").
     _EXPECT_STRUCTURED = {"brackets", "threshold", "phaseout",
                           "phase_out_start", "roth_income_phaseout",
-                          "traditional_deduction_phaseout", "filing_statuses",
+                          "traditional_deduction_phaseout", "filing_statuses", "student_loan_phaseout",
                           "itemized_phaseout",
                           # FL-only (Codex round-17 P2): the FL-specific
                           # absent-key guard below (`"sales_tax" not in
@@ -1693,6 +1693,8 @@ def check_freshness(year: int, workspace: str = ".") -> dict:
                     continue
                 if path == "federal.additional_standard_deduction" and v is None:
                     continue  # A return needs one of the two amounts, and only for age 65 or blindness.
+                if path.startswith("federal.student_loan_phaseout.") and v is None:
+                    continue  # A return needs one of the two columns, and only with such interest.
                 if path == "federal.charitable_substantiation" and v is None:
                     continue  # Applicable filing law requires these for current itemized gifts.
                 if path.startswith("federal.premium_tax_credit") and v in (None, []):
@@ -2184,7 +2186,7 @@ def check_freshness(year: int, workspace: str = ".") -> dict:
         )
     else:
         status = "FRESH"
-        recommendation = "Tax law data is current. Proceed with computation."
+        recommendation = _ALL_CURRENT
 
     if unpinned_sources:
         # Advisory only — never flips FRESH (legacy caches predate _sources).
@@ -2255,6 +2257,8 @@ _HALF_YEAR = re.compile(r"^(19|20)[0-9]{2}-H[12]$")
 # derived from the schema by `_sibling_pairs`, so a block the table has not
 # met is covered the day it is seeded.
 _ORDERED_PAIRS = (
+    ("federal.student_loan_phaseout.mfj.start", "federal.student_loan_phaseout.single.start"),
+    ("federal.student_loan_phaseout.mfj.end", "federal.student_loan_phaseout.single.end"),
     ("state.estimated_tax_safe_harbor.prior_year_share_high_income",
      "state.estimated_tax_safe_harbor.prior_year_share"),
     # The four standard deductions sit transposed (filing_statuses.<status>.
@@ -2295,7 +2299,10 @@ _UNORDERED_STATUS_MAPS = frozenset()
 # separate filer is half of joint, strictly below single's. A copied `single`
 # column — the likeliest ingest slip, since many secondary tables print only
 # single/joint/separate — satisfies every non-strict pair and none of these.
+_ALL_CURRENT = "Tax law data is current. Proceed with computation."
 _STRICT_PAIRS = (
+    ("federal.student_loan_phaseout.single.end", "federal.student_loan_phaseout.single.start"),
+    ("federal.student_loan_phaseout.mfj.end", "federal.student_loan_phaseout.mfj.start"),
     ("federal.capital_gains_rates.zero_pct_limit.hoh",
      "federal.capital_gains_rates.zero_pct_limit.single"),
     ("federal.capital_gains_rates.fifteen_pct_limit.hoh",
@@ -2790,6 +2797,8 @@ def cache_schema(data: dict, year: int, *, requested_federal_block: str = "") ->
                 "tax_table": {"max_taxable_income": None, "worksheet_min_income": None,
                               "row_segments": [], "pinned_rows": []},
                 "additional_standard_deduction": {"married": None, "unmarried": None},
+                # Schedule 1 line 21, §221(b)(2). `single` is every status but a joint return; a separate return gets no deduction.
+                "student_loan_phaseout": {"single": {"start": None, "end": None}, "mfj": {"start": None, "end": None}},
                 "charitable_substantiation": dict.fromkeys((*SUBSTANTIATION_LIMITS, *PROPERTY_LIMITS.values())),
                 # Form 8880, line 9: the upper limit of each step, and its rate. `other` is Single, MFS and QSS.
                 # From 2027 the saver's match replaces this credit for 401(k) and IRA money (the 2026 form, "Reminders").
@@ -3006,9 +3015,9 @@ def _sanity(data: dict) -> None:
         hi, lo = _get_path(data, higher), _get_path(data, lower)
         if _is_number(hi) and _is_number(lo) and hi <= lo:
             raise TaxLawSetError(
-                f"{higher} ({hi}) is not above {lower} ({lo}) — §1(h) gives it "
-                "its own, strictly higher amount; a copied column is the usual "
-                "cause")
+                f"{higher} ({hi}) is not above {lower} ({lo}) — the law gives it "
+                "its own, strictly higher amount; a copied column or two "
+                "swapped amounts are the usual cause")
     for left, right in _EQUAL_PAIRS:
         a, b = _get_path(data, left), _get_path(data, right)
         if _is_number(a) and _is_number(b) and a != b:
@@ -3574,12 +3583,18 @@ def _needed_figures(workspace: str, year: int, *, plan: bool = False) -> tuple[l
 
 def _for_this_person(result: dict, workspace: str, year: int) -> dict:
     """The answer of `freshness` with one line on this person's own return, for the many empty figures that concern somebody else."""
-    if result["status"] != "INCOMPLETE":
+    if result["status"] == "NOT_FOUND" or not (Path(workspace) / "taxpayer_profile.json").is_file():
         return result
     try:
         rows, notes = _needed_figures(workspace, year)
-    except ValueError:  # no profile yet, or one of another year
+    except ValueError as e:
+        return {"status": result["status"], "this_return": f"Cannot tell which figures this return needs: {redact(e)}. Correct the profile with "
+                "/tax-setup, then run this again."} | result
+    if result["status"] != "INCOMPLETE" and not (rows or notes):
         return result
+    if result["status"] == "FRESH":
+        first = "Fetch each figure that `this_return` names and the file does not have. Then proceed with the computation."
+        result = result | {"recommendation": result["recommendation"].replace(_ALL_CURRENT, first)}
     if rows:
         said = "This person's return still needs: " + ", ".join(row["path"] for row in rows) + "."
     elif notes:

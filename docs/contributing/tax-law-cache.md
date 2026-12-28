@@ -46,6 +46,11 @@ map goes stale in a way the schema cannot.
   MFS and QSS: a surviving spouse does not read the column of a couple. The
   limits are indexed. The block is written as a whole, and only through TY2026:
   the saver's match replaces the credit after that. The planners read it to name a step that a move crosses.
+- `federal.student_loan_phaseout.{single,mfj}.{start,end}` — opt-in, added by
+  `cache_schema`. The modified AGI over which the student loan interest of
+  Schedule 1 line 21 shrinks, and where nothing is left (§221(b)(2)). `single`
+  is every status but a joint return; a separate return gets no deduction. The
+  engine takes line 21 as typed. The check of a software return reads the limits.
 - `federal.charitable_substantiation.{acknowledgment_minimum,form_8283_threshold,qualified_appraisal_threshold}`
   — amounts from the covered year's Schedule A and Form 8283 instructions.
   Required for current-year itemized gifts. The acknowledgment threshold is

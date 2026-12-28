@@ -508,6 +508,8 @@ def figures_to_fetch(profile: dict, law: dict, *, plan: bool = False) -> tuple[l
         fields |= {"federal.qbi_minimum.amount", "federal.qbi_minimum.income_threshold"}
     if plan or "has_ira_contributions" in flags:  # the last check asks for the first limit, the return also for those of the income
         fields |= _leaves(cache.create_empty_tax_law(year)["federal"]["ira_limits"], "federal.ira_limits")
+    if "has_student_loan_interest" in flags and status != "mfs":  # the deduction shrinks above an income, and a separate return has none
+        fields |= {f"federal.student_loan_phaseout.{'mfj' if status == 'mfj' else 'single'}.{edge}" for edge in ("start", "end")}
     answers = profile.get("flags") or {}
     if any(answers.get(f"has_employer_retirement_plan{who}") is not False for who in (("", "_spouse") if status == "mfj" else ("",))):
         # Two employers do not see each other's 401(k), and pay above the one limit of the person is taxable.
@@ -534,6 +536,10 @@ def figures_to_fetch(profile: dict, law: dict, *, plan: bool = False) -> tuple[l
     paths = _missing_rows(fields, law)
     if any(path.startswith("federal.tax_table") for path in paths):  # its rows are checked against the brackets of all four columns
         paths |= _missing_rows({f"federal.filing_statuses.{column}.brackets" for column in ("single", "mfj", "mfs", "hoh")}, law)
+    saves = flags & {"has_employer_retirement_plan", "has_employer_retirement_plan_spouse", "has_ira_contributions"}
+    if saves and not plan and year <= cache.SAVERS_CREDIT_LAST_YEAR and not (law.get("federal") or {}).get("savers_credit"):
+        notes.append("Not on this list: `federal.savers_credit`, a credit for a person of lower income who pays into a 401(k) or an IRA. Look at the last income "
+                     f"limit of Form 8880 for {year}. When the income can be under it, tax-law-fetch.md says how to add the limits.")
     notes += [f"Not on this list, and the profile says it can matter: {what}." for names, what in _NOT_LISTED.items() if flags & set(names)]
     if capabilities._form_8962_required(profile.get("flags") or {}):  # also while its two questions are open
         notes.append("Not on this list, and the profile says it can matter: `federal.premium_tax_credit` for Form 8962.")

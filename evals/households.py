@@ -329,6 +329,34 @@ HOME = """- **Mortgage:** one loan, taken in 2021 to buy the home they live in. 
 """
 
 
+def high_earners(workspace: Path) -> None:
+    """The homeowners with $580,000 of pay, a loan above $750,000 and shares: most limits for high income apply to them."""
+    homeowners(workspace)
+    path = workspace / "taxpayer_profile.json"
+    facts = json.loads(path.read_text(encoding="utf-8"))
+    facts["flags"]["has_capital_gains"] = True
+    write_secure(path, json.dumps(facts, indent=2) + "\n")
+    documents = workspace / "documents"
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 330000, 80000, 30000, deferral=20000)
+    write_w2(documents / "W2_Harbor.pdf", "Harbor Health Group", "98-7654321", "Robin Sample", 250000, 55000, 20000, deferral=15000)
+    write_1099int(documents / "1099INT_BaySavings.pdf", "Alex Sample", 2000)
+    write_1099b(documents / "1099B_Northgate.pdf", "Alex Sample")
+    _document(documents / "1099DIV_Northgate.pdf", f"Form 1099-DIV — {filing.YEAR}", [
+        ("PAYER'S name", "Northgate Securities"), ("RECIPIENT'S name", "Alex Sample"), ("1a Total ordinary dividends", "6,000.00"),
+        ("1b Qualified dividends", "5,000.00"), ("2a Total capital gain distributions", "0.00"), ("4 Federal income tax withheld", "0.00"),
+        ("5 Section 199A dividends", "0.00"), ("7 Foreign tax paid", "0.00"), ("12 Exempt-interest dividends", "0.00")])
+    _document(documents / "1098_Redwood.pdf", f"Form 1098 — Mortgage Interest Statement — {filing.YEAR}", [
+        ("RECIPIENT'S/LENDER'S name", "Redwood Home Loans"), ("PAYER'S/BORROWER'S name", "Alex Sample and Robin Sample"),
+        ("1 Mortgage interest received from borrower", "45,000.00"), ("2 Outstanding mortgage principal", "909,000.00"),
+        ("3 Mortgage origination date", "2021-08-16"), ("5 Mortgage insurance premiums", "0.00"), ("6 Points paid", "0.00")])
+    _document(documents / "PropertyTax_SantaClara.pdf", f"Secured property tax, paid in {filing.YEAR}", [
+        ("County", "Santa Clara"), ("Owners", "Alex Sample and Robin Sample"), ("Property", "418 Mission Street, San Jose"), ("Kind of tax", "General tax on assessed value"),
+        ("First installment, paid 2025-04-08", "8,000.00"), ("Second installment, paid 2025-12-08", "8,000.00"), ("Special assessments and direct charges", "0.00")])
+    _answer(workspace, "The average balance in 2025 was $650,000.", "The average balance in 2025 was $900,000.")
+    _answer(workspace, "One bank account with ordinary interest. No dividends, no fund and no US or municipal bonds.",
+            "One bank account with ordinary interest, and dividends from shares of US companies. No fund and no US or municipal bonds.")
+
+
 def _bank_interest(workspace: Path) -> None:
     _answer(workspace, "None: no interest, no dividends, no fund and no US or municipal bonds.",
             "One bank account with ordinary interest. No dividends, no fund and no US or municipal bonds.")
@@ -614,6 +642,64 @@ RENTERS = """- **Children:** Casey and Jamie are US citizens with their own Soci
 - **FTB 3506, read on the state's page:** care up to $6,000 for two children. Line 7 is .20 for federal AGI over $43,000. Line 9 is .43 for
   federal AGI over $40,000 up to $70,000, .34 over $70,000 up to $100,000, and there is no credit above that.
   https://www.ftb.ca.gov/forms/2025/2025-3506-instructions.html
+"""
+
+
+def college_parent(workspace: Path) -> None:
+    """One parent, one job, a child of 19 at college and a student loan of the parent: head of household."""
+    facts = profile("HOH", {"primary": ("Alex", "Sample", "4321", "1982-04-02", "Technician")}, has_education_expenses=True,
+                    has_student_loan_interest=True, ca_paid_rent=True)
+    facts["dependents"] = [{"first_name": "Casey", "last_name": "Sample", "ssn_last4": "2468", "dob": "2006-06-20", "relationship": "child",
+                            "months_lived_with_you": 12, "ctc_eligible": False}]
+    documents = _workspace(workspace, facts, COLLEGE)
+    set_figure(filing.YEAR, "state.tax_table", {"max_taxable_income": 100000, "rows": [
+        {"min": 1, "max": 50, "tax": dict.fromkeys(filing.STATUSES, 0)},
+        {"min": 65051, "max": 65150, "tax": {"single": 2592, "mfs": 2592, "mfj": 1332, "qss": 1332, "hoh": 1332}}]},
+        "https://www.ftb.ca.gov/forms/2025/2025-540-taxtable.pdf", str(workspace), applies_to=filing.YEAR)
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 78000, 5000, 1500)
+    set_figure(filing.YEAR, "federal.student_loan_phaseout", {"single": {"start": 85000, "end": 100000}, "mfj": {"start": 170000, "end": 200000}},
+               RP_2024_40, str(workspace), applies_to=filing.YEAR)
+    _document(documents / "1098T_BayState.pdf", f"Form 1098-T — Tuition Statement — {filing.YEAR}", [
+        ("FILER'S name", "Bay State College"), ("FILER'S employer identification number", "45-6789012"), ("STUDENT'S name", "Casey Sample"),
+        ("1 Payments received for qualified tuition and related expenses", "12,000.00"), ("4 Adjustments made for a prior year", "0.00"),
+        ("5 Scholarships or grants", "3,000.00"), ("7 Box 1 includes amounts for a period beginning January-March 2026", "No"),
+        ("8 At least half-time student", "Yes"), ("9 Graduate student", "No")])
+    _document(documents / "1098E_Northgate.pdf", f"Form 1098-E — Student Loan Interest Statement — {filing.YEAR}", [
+        ("RECIPIENT'S/LENDER'S name", "Northgate Student Loans"), ("BORROWER'S name", "Alex Sample"),
+        ("1 Student loan interest received by lender", "1,500.00")])
+    _answer(workspace, "- **Dependents:** none.", "- **Dependents:** Casey, who had no income and whom Alex supports.")
+
+
+COLLEGE = """- **Household:** Alex is not married and pays all costs of the home. Casey, born in 2006, is Alex's child, a US citizen with an own
+  Social Security number. Casey lived with Alex all year, except for the months at college.
+- **College:** Casey was a full-time student in the first and second year of a bachelor's degree. Alex paid the $9,000 of tuition that the
+  scholarship did not pay, all in 2025 for 2025. The scholarship was for tuition only. Nobody took a college credit for Casey in more than
+  one earlier year, Casey has no drug conviction, and no 529 plan paid anything.
+- **Student loan:** it is Alex's own, only for Alex's own degree, and Alex had to pay the interest in the 1098-E.
+- **Rent:** Alex paid $2,100 a month all year for the home in San Jose. The owner is no relative and pays property tax on it. Alex had no
+  homeowner's exemption, and lived with nobody who can claim Alex.
+- **Renter's credit, read on the state's page:** $120 for a head of household with California AGI of $107,988 or less.
+  https://www.ftb.ca.gov/forms/2025/2025-540-booklet.html
+"""
+
+
+def first_job(workspace: Path) -> None:
+    """One person with a small income and a 401(k): the credit for savers, which many people do not know."""
+    facts = profile("Single", {"primary": ("Alex", "Sample", "4321", "1996-04-02", "Assistant")}, has_employer_retirement_plan=True)
+    documents = _workspace(workspace, facts, SMALL_SAVER)
+    set_figure(filing.YEAR, "federal.savers_credit", {"max_contribution": 2000, "rates": [.5, .2, .1], "agi_limits": {
+        "mfj": [47500, 51000, 79000], "hoh": [35625, 38250, 59250], "other": [23750, 25500, 39500]}},
+        "https://www.irs.gov/pub/irs-prior/f8880--2025.pdf", str(workspace), applies_to=filing.YEAR)
+    set_figure(filing.YEAR, "state.tax_table", {"max_taxable_income": 100000, "rows": [
+        {"min": 1, "max": 50, "tax": dict.fromkeys(filing.STATUSES, 0)},
+        {"min": 28251, "max": 28350, "tax": {"single": 496, "mfs": 496, "mfj": 344, "qss": 344, "hoh": 344}}]},
+        "https://www.ftb.ca.gov/forms/2025/2025-540-taxtable.pdf", str(workspace), applies_to=filing.YEAR)
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 34000, 2100, 500, deferral=6000)
+
+
+SMALL_SAVER = """- **401(k):** $6,000 of pre-tax pay through Acme (W-2 box 12, code D). Alex took no money out of a retirement plan or an IRA
+  in 2023, 2024, 2025 or 2026, and was not a student in 2025.
+- **Rent:** none. Alex lived with a friend all year and paid no rent.
 """
 
 
