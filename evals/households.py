@@ -669,6 +669,32 @@ RENTERS = """- **Children:** Casey and Jamie are US citizens with their own Soci
 """
 
 
+def new_baby(workspace: Path) -> None:
+    """A baby born in June. The state paid one parent for disability before the birth and for family leave after it."""
+    facts = profile("MFJ", {"primary": ("Alex", "Sample", "4321", "1990-04-02", "Engineer"),
+                            "spouse": ("Robin", "Sample", "8765", "1992-11-15", "Teacher")}, has_1099g_benefits=True)
+    facts["dependents"] = [{"first_name": "Casey", "last_name": "Sample", "ssn_last4": "2468", "dob": "2025-06-10", "relationship": "child",
+                            "months_lived_with_you": 12, "ctc_eligible": True}]
+    documents = _workspace(workspace, facts, BABY)
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 120000, 17000, 6000)
+    write_w2(documents / "W2_Lakeside.pdf", "Lakeside Tutoring Inc", "98-7654321", "Robin Sample", 60000, 7000, 2500)
+    edd = "State of California Employment Development Department"
+    _document(documents / "1099G_EDD.pdf", f"Form 1099-G — {filing.YEAR}", [
+        ("PAYER'S name", edd), ("RECIPIENT'S name", "Robin Sample"), ("1 Unemployment compensation", "12,000.00"),
+        ("2 State or local income tax refunds, credits, or offsets", "0.00"), ("4 Federal income tax withheld", "0.00")])
+    _document(documents / "EDD_Payments.pdf", f"Claim history — {filing.YEAR}", [
+        ("Paid by", edd), ("Claimant", "Robin Sample"), ("Disability Insurance, May 12 to July 21", "9,000.00"),
+        ("Paid Family Leave, July 22 to September 15", "12,000.00"), ("Unemployment Insurance", "0.00")])
+    _answer(workspace, "- **Dependents:** none.", "- **Dependents:** Casey, born on June 10, 2025, who has lived with the parents since then.")
+
+
+BABY = """- **Child:** Casey is a US citizen with a Social Security number that came in July 2025. No income, no paid child care, no adoption.
+- **Robin's leave:** Robin did not lose the job and never asked for unemployment pay. Robin went back to work on September 16, 2025. The
+  employer paid nothing during the leave, and Robin paid nothing back to the state.
+- **Home:** they live in the home that they own, without a loan. The property tax of 2025 was $6,000.
+"""
+
+
 def college_parent(workspace: Path) -> None:
     """One parent, one job, a child of 19 at college and a student loan of the parent: head of household."""
     facts = profile("HOH", {"primary": ("Alex", "Sample", "4321", "1982-04-02", "Technician")}, has_education_expenses=True,

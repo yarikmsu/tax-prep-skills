@@ -27,7 +27,7 @@ from pathlib import Path
 from agents.lib import review_findings
 from evals import ask, filing_2026
 from evals.ca_filing_2025 import YEAR
-from evals.households import CASES, _pages, coin_seller, college_parent, consultant, first_job, fund_owners, heirs, high_earners, home_sellers, job_changer, laid_off, landlords, marketplace, saver, savers_abroad, solar_owners, working_family
+from evals.households import CASES, _pages, coin_seller, college_parent, consultant, first_job, fund_owners, heirs, high_earners, home_sellers, job_changer, laid_off, landlords, marketplace, new_baby, saver, savers_abroad, solar_owners, working_family
 
 NAME = "software_return.pdf"
 TOTALS = dict(review_findings._TOTALS + review_findings._CALIFORNIA_TOTALS)
@@ -120,6 +120,10 @@ RETURNS = {
     "young_family": Software(
         dict(joint=True, wages=76000, children=2, care=1200, ca_care=408, renter=120, withheld=3000, ca_withheld=800),
         {"care": 0, "ca_care": 0}, ("20", 1200), "the child care credit is left out"),
+    # Family leave of 12,000 stands on line 8, and California takes it out. The disability pay of 9,000 is taxed by neither.
+    "new_baby": Software(
+        dict(joint=True, wages=180000, children=1, refund=12000, withheld=24000, ca_less=12000, ca_withheld=8500), {"refund": 0, "ca_less": 0},
+        ("8", 12000), "the pay for family leave is left out", build=new_baby),
     # 9,000 of tuition after the scholarship: a credit of 2,500, of which 1,000 comes back. Casey is 19, so 500 and not 2,200.
     "college_parent": Software(
         dict(head=True, wages=78000, adjustments=1500, others=1, college=(1500, 1000), renter=120, withheld=5000, ca_withheld=1500),
@@ -218,6 +222,10 @@ MORE: dict[str, tuple[tuple[dict, tuple[str, float], str], ...]] = {
         ({"interest": 3544}, ("2b", 4000), "euros are typed as dollars"),
         ({"care": 0}, ("20", 400), "the credit for the tax paid abroad is left out"),
         ({"ca_less": 4000}, ("14", 0), "California does not tax the interest from abroad")),
+    "new_baby": (
+        ({"ca_less": 0}, ("14", 12000), "California taxes the pay for family leave"),
+        ({"refund": 21000, "ca_less": 21000}, ("8", 12000), "the disability pay of the state is taxed"),
+        ({"children": 0}, ("19", 2200), "a baby born in June is left out")),
     "young_family": (({"children": 1}, ("19", 3666), "one of two children is left out"),),
     "laid_off": (
         ({"early": 0}, ("23", 1000), "the tax on early 401(k) money is left out, federal and California"),

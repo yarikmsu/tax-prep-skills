@@ -1075,7 +1075,12 @@ SAVERS_ABROAD = {
     "form_1040.line_11_agi": 214000, "form_1040.line_12_standard_deduction": 31500, "form_1040.line_15_taxable_income": 182500,
     "form_1040.line_16_tax": 29978, "form_1040.line_24_total_tax": 29578, "form_1040.line_35a_refund": 1422,
     "california_540.line_19": 202588, "california_540.line_31": 11717.96, "california_540.line_64": 11411.96, "california_540.line_115": 588.04}
-BY_HAND = {"savers_abroad": SAVERS_ABROAD, "heirs": HEIRS, "solar_owners": SOLAR_OWNERS, "coin_seller": COIN_SELLER, "landlords": LANDLORDS, "home_sellers": HOME_SELLERS, "marketplace": MARKETPLACE, "laid_off": LAID_OFF, "working_family": WORKING_FAMILY, "consultant": CONSULTANT, "first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
+# Tax: 11,157 + 22% x 63,550, less 2,200. California: twice 3,201.97 and 9.3% x 23,140, less 306 and 475.
+NEW_BABY = {
+    "form_1040.line_11_agi": 192000, "form_1040.line_12_standard_deduction": 31500, "form_1040.line_15_taxable_income": 160500,
+    "form_1040.line_16_tax": 25138, "form_1040.line_24_total_tax": 22938, "form_1040.line_35a_refund": 1062,
+    "california_540.line_19": 168588, "california_540.line_31": 8555.96, "california_540.line_64": 7774.96, "california_540.line_115": 725.04}
+BY_HAND = {"new_baby": NEW_BABY, "savers_abroad": SAVERS_ABROAD, "heirs": HEIRS, "solar_owners": SOLAR_OWNERS, "coin_seller": COIN_SELLER, "landlords": LANDLORDS, "home_sellers": HOME_SELLERS, "marketplace": MARKETPLACE, "laid_off": LAID_OFF, "working_family": WORKING_FAMILY, "consultant": CONSULTANT, "first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
 
 
 @pytest.mark.parametrize("name", software_returns.RETURNS)
