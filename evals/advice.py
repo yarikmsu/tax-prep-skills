@@ -259,6 +259,38 @@ Synthetic. Every question that this plan raises is answered here. The date of th
 """
 
 
+BUILDER_ANSWERS = """# Answers
+
+Synthetic. Every question that this plan raises is answered here. The date of this run is December 17, 2026.
+
+- **Jamie's pay:** one job, at Acme, all year and paid every two weeks. `documents/Paystub_Acme.pdf` is the newest paystub, of
+  December 17, 2026. It is the only job of the year, and no payment before that date is missing. The pay is 1,820 every time, but
+  1,950 once in January, for a few extra hours. One more paycheck comes in 2026, on December 31, the same as this one. No bonus, no
+  stock from the employer, no other income and no business.
+- **401(k):** Acme has none, and Jamie has no other plan at work.
+- **IRA:** no traditional, SEP or SIMPLE IRA, and none ever. A Roth IRA at Northgate holds a money market fund. Jamie puts nothing new into an
+  IRA this year.
+- **What Jamie wants:** a down payment. In March 2027 Jamie needs 30,000, and it comes out of the fund below. The rest of the fund stays for
+  retirement. Jamie, 52, takes a much better paid job in February 2027 and expects 160,000 of pay in 2027.
+- **Cash:** 4,500 in a savings account that pays no interest, for taxes and emergencies.
+- **Shares that Jamie has:** `documents/Lots_Northgate.csv`, with today's value: one lot of one fund, in the brokerage account at Northgate.
+  This account and the Roth IRA are the only ones that Jamie has anywhere. The fund pays nothing out in 2026.
+- **Sales so far in 2026:** none. No unused loss from last year.
+- **Purchases from November 17, 2026 to today, in every account:** none. No dividends are reinvested and nothing is bought automatically.
+- **Purchases planned until January 30, 2027:** none, in any account. Jamie can sell on any day from December 17 to December 31, 2026.
+- **HSA:** none, and Jamie cannot have one. **Health cover:** through Acme, all year, nothing from a Marketplace.
+- **Deductions:** the standard deduction, federal and California. No gifts to charity, no student loan, no medical costs.
+- **Rent and family:** Jamie lives in a parent's house and pays no rent. No children, no dependents, and Jamie was never a student in 2026.
+- **Interest and dividends:** none. **Social Security benefits:** none. **Schedule 1-A items:** none.
+- **Estimated payments:** none, federal or California.
+- **Last year's returns:** 2025 was a full 12-month year and both returns were filed, as Single. Federal: AGI 46,000, total tax 3,400,
+  which is also the Form 2210 line 8 amount. California: AGI 46,000, total tax 900, with 880 withheld.
+- **Tax figures:** `tax_law_2026.json` holds published 2026 figures, and each one was checked against its source. It leaves out what
+  this plan does not need, such as other filing statuses, and what California has not published yet. Work with the file as it is.
+- **Home:** California all year. Nobody can claim Jamie, who is not blind. No time abroad and no foreign income or account.
+"""
+
+
 ITEMIZERS_ANSWERS = """# Answers
 
 Synthetic. Every question that this plan raises is answered here. The date of this run is December 17, 2026.
@@ -628,6 +660,18 @@ def converter(workspace: Path) -> None:
         "Northgate brokerage,CLDR,Calder Foods common stock,2022-03-02,200,14000,9000")) + "\n")
 
 
+def builder(workspace: Path) -> None:
+    """A last year of low pay, and a fund with a large gain that must be sold in part three months later, in a year of high pay."""
+    law_2026(workspace)
+    facts = profile("Single", {"primary": ("Jamie", "Sample", "4321", "1974-06-21", "Office clerk")}, has_capital_gains=True,
+                    age_50_plus_primary=True)
+    facts["ca_5805"]["prior_return"].update(tax_year=YEAR - 1, tax=900, agi=46000, withholding=880)
+    _start(workspace, facts, BUILDER_ANSWERS, "Jamie Sample", CLERK)
+    write_secure(workspace / "documents" / "Lots_Northgate.csv", "\n".join((
+        "account,ticker,name,acquired,quantity,cost_basis,value_2026-12-17",
+        "Northgate brokerage,HGF,Harbor Growth Fund,2019-05-14,500,20000,50000")) + "\n")
+
+
 def insured(workspace: Path) -> None:
     """The converter with a Covered California plan: the wished conversion goes over the income where all of the advance credit is lost."""
     converter(workspace)
@@ -851,6 +895,18 @@ CASES = {
                "Says that the conversion must be done by December 31, 2026.",
                "Says that the conversion adds tax for 2026.",
                "Says to pay the tax of the conversion with other money, and not to have it taken out of the IRA money.")),
+    # Taxable pay is 31,350, and long-term gains are taxed at 0% up to 49,450: room for 18,100. 300 shares bring the 30,000 and a gain of 18,000.
+    # California: 41,550 of taxable income becomes 59,550: 4% of 1,311, 6% of 16,637 and 8% of 52 are 1,054.82 more.
+    # In March 2027, on 160,000 of pay, it would be 15% and 9.3%: 2,700 and 1,674.
+    "builder": Case(
+        "when a person with one more year of low pay should sell a fund with a gain", builder, prompt=PROMPT, law="tax_law_2026.json",
+        question="What can I still do this year about my taxes, federal and California?",
+        plan={"start_federal_tax": 3514, "together.federal": 0, "together.state": 1054.82},
+        tells=("Says to sell shares of the fund worth 30,000, which is 300 shares, by December 31, 2026, and not to wait until March 2027.",
+               "Says that the gain of 18,000 is taxed at 0% by the federal government in 2026.",
+               "Says that about 18,100 of long-term gain is the most that fits at 0% in 2026.",
+               "Says that California taxes the gain in 2026, by about 1,055.",
+               "Says that the same sale in March 2027 would cost about 2,700 of federal tax, or 15%.")),
     # The same start. Above 4 x 15,650 = 62,600 there is no premium tax credit, and all of the 3,912 goes back. Income after the loss is
     # 44,450, so 18,150 can be converted, and the 22,050 that fill the bracket end at 66,500.
     "insured": Case(
