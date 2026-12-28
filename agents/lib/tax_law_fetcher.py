@@ -3593,6 +3593,27 @@ def _for_this_person(result: dict, workspace: str, year: int) -> dict:
     return {"status": result["status"], "this_return": " ".join([said, *notes])} | result
 
 
+def _for_this_plan(result: dict, workspace: str, year: int) -> dict:
+    """The answer of `freshness --plan`. The status is the one of a finished return, whose last figures come after the year ends."""
+    if result["status"] == "NOT_FOUND":
+        return result
+    wrong = _wrong_figures(result["null_fields"])
+    said = [f"Correct these first, they are wrong: {'; '.join(wrong)}."] if wrong else []
+    try:
+        rows, notes = _needed_figures(workspace, year, plan=True)
+    except ValueError as e:
+        said.append(f"Cannot tell which figures this plan needs: {redact(e)}. Correct the profile with /tax-setup, then run this again.")
+    else:
+        said.append("This plan still needs: " + ", ".join(row["path"] for row in rows) + "." if rows else
+                    f"Every figure that `needed {year} --plan` lists is here.")
+        said += [*notes, "The list does not cover Medicare, a foreign currency or the penalty rates."]
+    age = result["age_days"]
+    if age is None or age > _FRESHNESS_DAYS:
+        said.append(f"The figures were fetched {'on an unknown day' if age is None else f'{age} days ago'}: search the web for new law since then.")
+    return {"status": result["status"], "this_plan": " ".join(said)} | result | {
+        "recommendation": result["recommendation"].replace(f"needed {year}`", f"needed {year} --plan`")}
+
+
 def _needed_main(workspace: str, year: int, *, plan: bool) -> int:
     """Print the figures that this person's return can need and the cache does not have, as the list that `set-many` reads."""
     try:
@@ -3609,6 +3630,7 @@ def _needed_main(workspace: str, year: int, *, plan: bool) -> int:
 _USAGE = (
     "Usage: python tax_law_fetcher.py <create|needed|load|freshness|state|fbar> <year> [state|workspace] [workspace]\n"
     "       python tax_law_fetcher.py needed <year> [workspace] [--plan]   (--plan: for a plan of a year that is still open)\n"
+    "       python tax_law_fetcher.py freshness <year> [workspace] [--plan]\n"
     "       python tax_law_fetcher.py set <dotted.path> <value> --source <url> --year <y> [--workspace .] [--applies-to <period>]\n"
     "       python tax_law_fetcher.py set-many <figures.json> --year <y> [--workspace .]")
 
@@ -3625,6 +3647,9 @@ if __name__ == "__main__":
         sys.exit(_set_many_main(sys.argv[2:]))
     if sys.argv[2:3] == ["--year"] and len(sys.argv) > 3:  # `set` names the year this way
         del sys.argv[2]
+    plan = cmd in ("needed", "freshness") and "--plan" in sys.argv
+    if plan:
+        sys.argv = [word for word in sys.argv if word != "--plan"]
     if len(sys.argv) > 2:
         try:
             year = int(sys.argv[2])
@@ -3654,8 +3679,6 @@ if __name__ == "__main__":
         path = save_tax_law(year, data, workspace)
         print(f"Created empty tax law template: {redact(path)}")
     elif cmd == "needed":
-        plan = "--plan" in sys.argv
-        sys.argv = [word for word in sys.argv if word != "--plan"]
         sys.exit(_needed_main(_cli_workspace(3), year, plan=plan))
     elif cmd == "load":
         workspace = _cli_workspace(3)
@@ -3705,7 +3728,7 @@ if __name__ == "__main__":
             # traceback is neither.
             print(f"Error: could not check freshness: {redact(e)}", file=sys.stderr)
             sys.exit(1)
-        print(json.dumps(_for_this_person(result, workspace, year), indent=2))
+        print(json.dumps((_for_this_plan if plan else _for_this_person)(result, workspace, year), indent=2))
         sys.exit(2 if result.get("status") == "NOT_FOUND" else 0)
     elif cmd == "state":
         state = sys.argv[3] if len(sys.argv) > 3 else "CA"
