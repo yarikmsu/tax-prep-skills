@@ -224,7 +224,6 @@ docs/QUICKSTART.md
 docs/WHO-IT-FITS.md
 docs/contributing
 docs/ops
-docs/roadmap
 pyproject.toml
 requirements.in
 requirements.txt
@@ -354,7 +353,7 @@ exit 2
 # changes only when its words do.
 #
 # IT RECORDS COUNTS, RATIOS AND ORDERING, AND NO ABSOLUTE TIMING. That is the
-# owner's ruling Q13 (docs/roadmap/BACKLOG.md, 2026-09-21), and the reason is
+# owner's ruling Q13 (docs/contributing/decisions.md, 2026-09-21), and the reason is
 # the record this block used to carry. `pytest tests/` on one host read more
 # than a third slower from one sitting to the next, on a suite that had gained
 # six tests, with no code change to explain it. The gap between its slowest and
