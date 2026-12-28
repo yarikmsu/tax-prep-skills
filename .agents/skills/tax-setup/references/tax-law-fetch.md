@@ -322,7 +322,7 @@ a government source before it flows into a filed return.
 For `/tax-project` and the planners in the covered year, some state figures are not published yet, and
 `freshness` lists them as empty. Do not search long for them, and never fill one from last year. Run
 `needed {year} --plan`: it lists the federal and California figures that a plan of this person reads, without those that
-come after the year ends. `federal.savers_credit` may stay empty when the income is clearly over the limits of Form 8880.
+come after the year ends. `freshness {year} --plan` says in `this_plan` if one of them is still missing. `federal.savers_credit` may stay empty when the income is clearly over the limits of Form 8880.
 Fetch these, and go on:
 
 - **Federal:** brackets, standard deduction, capital gain breakpoints, the child credit, and `salt_cap`,

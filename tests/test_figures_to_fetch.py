@@ -105,6 +105,32 @@ def test_freshness_says_first_if_this_persons_return_has_its_figures(tmp_path):
     assert late["status"] == "STALE" and "this_return" not in late, "an old file needs a look for new law first"
 
 
+def test_freshness_answers_for_a_plan_too(tmp_path):
+    """Before the year ends some figures are not out, so the answer about a return names what no plan reads."""
+    households.complete_law(tmp_path)
+    cache = tmp_path / "tax_law_2025.json"
+    law = json.loads(cache.read_text())
+    law["federal"]["tax_table"] = dict.fromkeys(law["federal"]["tax_table"])  # comes with the instructions of the return
+    law["federal"]["hsa_limits"]["self_only"] = None  # for somebody else
+    (tmp_path / "taxpayer_profile.json").write_text(json.dumps(households.profile("MFJ", ALEX)))
+
+    def said(contribution_limit):
+        law["federal"]["ira_limits"]["contribution_limit"] = contribution_limit
+        cache.write_text(json.dumps(law))
+        done = _run_cli("freshness", "2025", str(tmp_path), "--plan")
+        assert done.returncode == 0, done.stderr
+        answer = json.loads(done.stdout)
+        assert "this_return" not in answer and list(answer)[1] == "this_plan"
+        return answer["this_plan"]
+
+    missing = {row["path"] for row in json.loads(_run_cli("needed", "2025", str(tmp_path), "--plan").stdout)}
+    lacking = said(contribution_limit=None)
+    assert missing == {"federal.savers_credit"} and "This person's plan still needs: federal.ira_limits.contribution_limit, federal.savers_credit." in lacking
+    assert "federal.tax_table" in _freshness(tmp_path)["this_return"] and "federal.tax_table" not in lacking
+    law["federal"]["savers_credit"] = {"filled": 1}
+    assert "Every figure that `needed --plan` lists is here." in said(contribution_limit=7000), "one block for a state is still a note"
+
+
 def test_a_finished_cache_has_an_empty_list(tmp_path):
     households.complete_law(tmp_path)
     law = json.loads((tmp_path / "tax_law_2025.json").read_text())

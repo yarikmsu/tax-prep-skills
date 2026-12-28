@@ -3572,25 +3572,28 @@ def _needed_figures(workspace: str, year: int, *, plan: bool = False) -> tuple[l
         raise ValueError(str(e)) from None
 
 
-def _for_this_person(result: dict, workspace: str, year: int) -> dict:
-    """The answer of `freshness` with one line on this person's own return, for the many empty figures that concern somebody else."""
+def _for_this_person(result: dict, workspace: str, year: int, *, plan: bool = False) -> dict:
+    """The answer of `freshness` with one line on this person's own return or plan, for the many empty figures that concern somebody else."""
     if result["status"] != "INCOMPLETE":
         return result
     try:
-        rows, notes = _needed_figures(workspace, year)
+        rows, notes = _needed_figures(workspace, year, plan=plan)
     except ValueError:  # no profile yet, or one of another year
         return result
     if rows:
-        said = "This person's return still needs: " + ", ".join(row["path"] for row in rows) + "."
+        said = f"This person's {'plan' if plan else 'return'} still needs: " + ", ".join(row["path"] for row in rows) + "."
     elif notes:
-        said = "Every figure that `needed` lists is here. That list cannot check these, so look for them in the file yourself:"
+        said = f"Every figure that `needed{' --plan' if plan else ''}` lists is here. That list cannot check these, so look for them in the file yourself:"
+    elif plan:
+        said = ("This person's plan has every figure that `needed --plan` lists. That list does not cover Medicare, a foreign currency or the penalty "
+                "rates. The other empty ones in `null_fields` concern these, a finished return, or other people.")
     else:
         said = ("This person's return has every figure that `needed` lists. That list does not cover a plan, Medicare, the limit for foreign accounts, "
                 "a foreign currency or the penalty rates for a person who paid too little during the year. The other empty ones in `null_fields` "
                 "concern these, or other people.")
     if _wrong_figures(result["null_fields"]):
         said = "Correct the wrong figures that `recommendation` names first. " + said
-    return {"status": result["status"], "this_return": " ".join([said, *notes])} | result
+    return {"status": result["status"], "this_plan" if plan else "this_return": " ".join([said, *notes])} | result
 
 
 def _needed_main(workspace: str, year: int, *, plan: bool) -> int:
@@ -3609,6 +3612,7 @@ def _needed_main(workspace: str, year: int, *, plan: bool) -> int:
 _USAGE = (
     "Usage: python tax_law_fetcher.py <create|needed|load|freshness|state|fbar> <year> [state|workspace] [workspace]\n"
     "       python tax_law_fetcher.py needed <year> [workspace] [--plan]   (--plan: for a plan of a year that is still open)\n"
+    "       python tax_law_fetcher.py freshness <year> [workspace] [--plan]\n"
     "       python tax_law_fetcher.py set <dotted.path> <value> --source <url> --year <y> [--workspace .] [--applies-to <period>]\n"
     "       python tax_law_fetcher.py set-many <figures.json> --year <y> [--workspace .]")
 
@@ -3625,6 +3629,9 @@ if __name__ == "__main__":
         sys.exit(_set_many_main(sys.argv[2:]))
     if sys.argv[2:3] == ["--year"] and len(sys.argv) > 3:  # `set` names the year this way
         del sys.argv[2]
+    plan = cmd in ("needed", "freshness") and "--plan" in sys.argv
+    if plan:
+        sys.argv = [word for word in sys.argv if word != "--plan"]
     if len(sys.argv) > 2:
         try:
             year = int(sys.argv[2])
@@ -3654,8 +3661,6 @@ if __name__ == "__main__":
         path = save_tax_law(year, data, workspace)
         print(f"Created empty tax law template: {redact(path)}")
     elif cmd == "needed":
-        plan = "--plan" in sys.argv
-        sys.argv = [word for word in sys.argv if word != "--plan"]
         sys.exit(_needed_main(_cli_workspace(3), year, plan=plan))
     elif cmd == "load":
         workspace = _cli_workspace(3)
@@ -3705,7 +3710,7 @@ if __name__ == "__main__":
             # traceback is neither.
             print(f"Error: could not check freshness: {redact(e)}", file=sys.stderr)
             sys.exit(1)
-        print(json.dumps(_for_this_person(result, workspace, year), indent=2))
+        print(json.dumps(_for_this_person(result, workspace, year, plan=plan), indent=2))
         sys.exit(2 if result.get("status") == "NOT_FOUND" else 0)
     elif cmd == "state":
         state = sys.argv[3] if len(sys.argv) > 3 else "CA"
