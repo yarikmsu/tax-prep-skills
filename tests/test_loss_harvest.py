@@ -4264,7 +4264,7 @@ def _free_days(lots, txns, pairs=(), as_of="2026-12-15", today=None, **more):
     ("2026-12-15", [("VTI", "2026-12-01")], (), "2027-01-04", None),  # the 31st day is New Year's Day, a Friday
     ("2026-12-15", [("VTI", "2026-12-10")], (), "2027-01-11", None),  # and here a Sunday
     # A planned purchase replaces a sale up to 30 days before it, so the free days end.
-    ("2026-11-25", [("VTI", "2026-11-20"), ("VTI", "2027-01-25")], (), "2026-12-21", "2026-12-25"),
+    ("2026-11-25", [("VTI", "2026-11-20"), ("VTI", "2027-01-25")], (), "2026-12-21", "2026-12-24"),  # the market is closed on Christmas
     ("2026-11-25", [("VTI", "2026-11-20"), ("VTI", "2027-01-20")], (), "2027-02-22", None),
     ("2026-12-15", [("VTI", "2026-11-20"), ("ITOT", "2026-12-05")], [("VTI", "ITOT", "identical")], "2027-01-05", None),
     ("2026-12-15", [("VTI", "2026-11-20"), ("AGG", "2026-12-05")], [("VTI", "AGG", "not_identical")], "2026-12-21", None),
@@ -4273,7 +4273,8 @@ def test_a_blocked_lot_names_the_days_when_its_sale_is_free(as_of, purchases, pa
     """The page said "31 days or more after the last purchase", and left the date to the reader in the last week of the year."""
     days, page = _free_days([_losing_lot("A", "VTI", "2024-01-01", 10)], [_in_window_buy(ticker, 10, date=date) for ticker, date in purchases], pairs, as_of)
     assert days == (first, last) and "This counts" not in page
-    assert f"**A: the first day to sell is {first}{f', and the last is {last}' if last else ''}** (the" in page
+    assert f"**A: the first day to sell is {first}{f', and the last is {last}' if last else ''}** by the" in page
+    assert ("take the next open day for the first, and the open day before it for the last" in page) is bool(last)
     assert ("The loss then counts for 2027, not for 2026." in page) is ("The loss then counts" in page) is (first > "2026-12-31")
 
 
@@ -4297,7 +4298,7 @@ def test_no_day_is_named_without_the_history():
 def test_an_unreviewed_later_purchase_is_named_beside_the_day():
     lot = _losing_lot("A", "VTI", "2024-01-01", 10)
     days, page = _free_days([lot], [_in_window_buy("VTI", 10, date="2026-11-20"), _in_window_buy("CORP", 10, date="2027-01-15")], as_of="2026-12-01")
-    assert days == ("2027-02-15", None), page
+    assert days == ("2027-02-16", None), page  # the 15th is a holiday
     assert "This counts CORP as a replacement. If it is not substantially identical to VTI" in page
 
 
@@ -4315,12 +4316,12 @@ def test_no_order_of_a_days_purchases_changes_the_free_day():
         holdings["transaction_coverage"]["from"] = "2026-10-01"
         (parsed, _, _), decisions = lh.parse_holdings(holdings, today=as_of), lh._wash_sale_classifications(holdings)
         for lot in parsed:
-            days = [lh._free_sale_days(lot, parsed, list(order), as_of, as_of, holdings, spouse_excluded=False) for order in itertools.permutations(txns)]
+            days = [lh._free_sale_days(lot, parsed, list(order), as_of, holdings, spouse_excluded=False) for order in itertools.permutations(txns)]
             assert all(found == days[0] for found in days), (lots, txns)
             if lh._coverage_gap(lh.parse_transaction_coverage(holdings), parsed, txns, True, as_of, as_of):
                 assert days[0] is None
                 continue
-            planner = next((sale for sale in (as_of + datetime.timedelta(days=number) for number in range(45)) if sale.weekday() < 5 and _planner_frees(
+            planner = next((sale for sale in (as_of + datetime.timedelta(days=number) for number in range(45)) if lh.next_business_day(sale) == sale and _planner_frees(
                 lot, parsed, txns, sale, decisions, holdings)), None)
             assert (days[0] and days[0]["first"]) == (planner and planner.isoformat()), (lots, txns)
             seen.add(days[0] and days[0]["first"])
@@ -4331,3 +4332,44 @@ def _planner_frees(lot, lots, txns, sale, decisions, holdings):
     """The planner's own answer for a sale of this lot alone, over every order of the purchases."""
     plan = lh._apply_wash_sale_prorate(lots, txns, sale, decisions, holdings | {"planned_sales": [lot.id]}, None)
     return lot.id in plan.sales and not next(other for other in plan.lots if other.id == lot.id).wash_sale_adjustments
+
+
+def test_the_days_start_today():
+    """A file from November named days that had passed, and a plan for December 31 hid that today was free."""
+    lot, bought = _losing_lot("A", "VTI", "2024-01-01", 10), [_in_window_buy("VTI", 10, date=date) for date in ("2026-11-20", "2027-01-25")]
+    coverage = _holdings_with([lot], bought)["transaction_coverage"] | {"from": "2026-10-01", "through": "2026-12-28"}
+    days, _ = _free_days([lot], bought, as_of="2026-11-25", today=datetime.date(2026, 12, 28), transaction_coverage=coverage)
+    assert days == ("2027-02-25", None)
+    days, _ = _free_days([lot], [_in_window_buy("VTI", 10, date="2026-12-28")], as_of="2026-12-31", today=datetime.date(2026, 11, 25))
+    assert days == ("2026-11-25", "2026-11-27")
+
+
+@pytest.mark.parametrize("through, confirmed", [(None, False), ("2027-01-19", False), ("2027-01-20", True)])
+def test_a_day_that_a_new_purchase_can_spoil_says_so(through, confirmed):
+    more = {"planned_purchases_through": through} if through else {}
+    page = _free_days([_losing_lot("A", "VTI", "2024-01-01", 10)], [_in_window_buy("VTI", 10, date="2026-11-20")], **more)[1]
+    assert "the first day to sell is 2026-12-21" in page
+    assert ("only if nobody buys VTI or the like from now through 2027-01-20" in page) is not confirmed
+
+
+@pytest.mark.parametrize("later", [{"date": "9999-12-31"}, {"date": "2206-01-20"}, {"date": "2027-02-01", "ticker": None}, {"date": "2027-02-01", "quantity": "many"}])
+def test_a_later_row_that_is_wrong_stops_no_report(later):
+    lot = _losing_lot("A", "VTI", "2024-01-01", 10)
+    days, page = _free_days([lot], [_in_window_buy("VTI", 10, date="2026-11-20"), _in_window_buy("VTI", 10) | later])
+    assert "Fully wash-sale blocked lots" in page and days in (None, ("2026-12-21", None), ("2026-12-21", "2026-12-31"))
+
+
+def test_a_lot_with_the_loss_of_another_names_no_day():
+    """It stands at its cost, so alone it has nothing to block."""
+    lots = [_losing_lot("A", "VTI", "2024-01-01", 10), _losing_lot("B", "VTI", "2026-12-08", 10) | {"cost_basis": 1000}]
+    bought = [_in_window_buy("VTI", 10, "Brokerage", "2026-12-08"), _in_window_buy("VTI", 10, "Traditional IRA", "2026-12-10"), _in_window_buy("CORP", 5, date="2026-12-09")]
+    holdings = _holdings_with(lots, bought) | {"planned_sales": ["A", "B"], "wash_sale_classifications": []}
+    holdings["transaction_coverage"]["from"] = "2026-10-01"
+    report = _build(holdings=holdings)
+    assert {lot.id: lot.wash_sale_status for lot in report.lots}["B"] == "fully_blocked" and "B" not in report.free_from
+
+
+def test_a_lot_has_no_free_day_before_it_is_bought():
+    lot, own = _losing_lot("A", "VTI", "2026-12-08", 10), _in_window_buy("VTI", 10, "Brokerage", "2026-12-08")
+    days, _ = _free_days([lot], [own, _in_window_buy("VTI", 10, date="2026-12-10")], as_of="2026-12-15", today=datetime.date(2026, 11, 2))
+    assert days == ("2027-01-11", None)

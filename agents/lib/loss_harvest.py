@@ -52,6 +52,7 @@ from typing import Literal, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from agents.lib.capabilities import CapabilityError, in_community_property_state  # noqa: E402
+from agents.lib.irs_dates import next_business_day  # noqa: E402
 from agents.lib.projection import (  # noqa: E402
     ProjectionError,
     _cache_state_code,
@@ -1773,7 +1774,7 @@ class HarvestReport:
     # against a stale cache for the WRONG state (round-6 P2) — see
     # _resolve_state_no_income_tax.
     state_no_income_tax: bool = False
-    # For each fully blocked lot, `_free_sale_days`.
+    # For each fully blocked lot with a loss of its own, `_free_sale_days`.
     free_from: 'dict[str, dict]' = field(default_factory=dict)
     # Set when tax_law.state.code (normalized) and the taxpayer's resident
     # state (taxpayer_profile.json address.state) are BOTH known and
@@ -1969,38 +1970,44 @@ def _first_later_purchase(sold: 'list[HoldingLot]', txns: 'list[dict]',
     return min(later, default=None)
 
 
-def _free_sale_days(lot: HoldingLot, lots: 'list[HoldingLot]', txns: 'list[dict]', as_of: datetime.date, today: datetime.date,
+def _free_sale_days(lot: HoldingLot, lots: 'list[HoldingLot]', txns: 'list[dict]', today: datetime.date,
                     holdings: dict, *, spouse_excluded: bool) -> 'dict | None':
-    """The first weekday from `as_of` on when the matcher blocks nothing of a sale of this lot alone, and the last one in a row.
+    """The first business day from today on when the matcher blocks nothing of a sale of this lot alone, and the last one in a row.
 
-    `last` is None when no listed purchase ends those days. None in place of
-    all: the history does not confirm the days, or no such day comes. The order of one day's purchases decides which of them
-    replaces a sale, never if one of them does, so one order is enough here.
+    `last` is None when no listed purchase ends those days, and `confirmed` is True when the file says that it lists every purchase
+    that can still replace a sale on the first day. None in place of all: the history does not confirm the days, a later row cannot
+    be read, or no such day comes within a year. The order of one day's purchases decides which of them replaces a sale, never if
+    one of them does, so one order is enough here.
     """
     coverage, classifications = parse_transaction_coverage(holdings), _wash_sale_classifications(holdings)
-    buys = [(str(txn.get("ticker") or "").strip().upper(), _parse_txn_date(txn.get("date"), label="recent_transactions"))
-            for index, txn in enumerate(txns) if _txn_kind(txn, f"recent_transactions[{index}]") == "buy"]
     window = datetime.timedelta(days=WASH_SALE_WINDOW_DAYS)
-    end = max([as_of, *(day for _, day in buys)]) + window + datetime.timedelta(days=5)
+    year_on = today + datetime.timedelta(days=365)
     first = last = None
-    for sale in (as_of + datetime.timedelta(days=number) for number in range((end - as_of).days + 1)):
-        if sale.weekday() >= 5 or (sale.month, sale.day) == (1, 1):
-            continue
-        gap = _coverage_gap(coverage, lots, txns, holdings.get("recent_transactions") is not None, sale, today)
-        if gap is not None:
-            return None
-        replacements = _replacement_shares(lots, _replacement_purchases(lots, txns, sale), spouse_excluded=spouse_excluded)
-        sold = _match_sales([lot], replacements, sale, classifications)[lot.id].lot
-        if not sold.classification_gaps and not sold.wash_sale_adjustments:
-            first, last = first or sale, sale
-        elif first:
-            break
-    else:
-        last = None
+    try:
+        buys = [(str(txn.get("ticker") or "").strip().upper(), _parse_txn_date(txn.get("date"), label="recent_transactions"))
+                for index, txn in enumerate(txns) if _txn_kind(txn, f"recent_transactions[{index}]") == "buy"]
+        end = min(year_on, max([today, *(day for _, day in buys if day <= year_on)]) + window + datetime.timedelta(days=5))
+        for sale in (today + datetime.timedelta(days=number) for number in range((end - today).days + 1)):
+            if next_business_day(sale) != sale or sale <= lot.acquired:
+                continue
+            if _coverage_gap(coverage, lots, txns, holdings.get("recent_transactions") is not None, sale, today) is not None:
+                return None
+            replacements = _replacement_shares(lots, _replacement_purchases(lots, txns, sale), spouse_excluded=spouse_excluded)
+            sold = _match_sales([lot], replacements, sale, classifications)[lot.id].lot
+            if not sold.classification_gaps and not sold.wash_sale_adjustments:
+                first, last = first or sale, sale
+            elif first:
+                break
+        else:
+            last = None
+    except LossHarvestError:
+        return None
     if first is None:
         return None
-    unreviewed = {ticker for ticker, day in buys if day >= as_of - window and _decision(lot.ticker, ticker, classifications) is None}
-    return {"first": first.isoformat(), "last": last and last.isoformat(), "unreviewed": sorted(unreviewed)}
+    through = _parse_txn_date(holdings["planned_purchases_through"], "planned_purchases_through") if holdings.get("planned_purchases_through") else None
+    unreviewed = {ticker for ticker, day in buys if today - window <= day <= year_on and _decision(lot.ticker, ticker, classifications) is None}
+    return {"first": first.isoformat(), "last": last and last.isoformat(), "unreviewed": sorted(unreviewed),
+            "confirmed": through is not None and through >= first + window}
 
 
 def _latest_covered_sale(coverage: 'dict | None', gap: 'str | None', as_of: datetime.date,
@@ -2171,8 +2178,8 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
     priced = _apply_wash_sale_prorate(
         lots, txns, as_of, classifications, holdings, history_gap,
         spouse_excluded=spouse_excluded)
-    free_from = {lot.id: days for lot in priced.lots if lot.wash_sale_status == "fully_blocked"
-                 and (days := _free_sale_days(lot, lots, txns, as_of, today, holdings, spouse_excluded=spouse_excluded))}
+    free_from = {lot.id: days for lot in priced.lots if lot.wash_sale_status == "fully_blocked" and lot.unrealized_loss > 0
+                 and (days := _free_sale_days(lot, lots, txns, today, holdings, spouse_excluded=spouse_excluded))}
     lots, planned_sales = priced.lots, priced.sales
     if priced.order_matters:
         # Which purchase's shares took which loss is one order's assignment,
@@ -2531,9 +2538,12 @@ def _pct(v) -> str:
 
 
 def _free_sale_line(lot: HoldingLot, r: HarvestReport) -> str:
-    first, last, unreviewed = (r.free_from[lot.id][key] for key in ("first", "last", "unreviewed"))
-    return (f"- **{lot.id}: the first day to sell is {first}{f', and the last is {last}' if last else ''}** (the market must be open), "
-            "by the purchases in `holdings.json`. A new purchase moves it."
+    first, last, unreviewed, confirmed = (r.free_from[lot.id][key] for key in ("first", "last", "unreviewed", "confirmed"))
+    window_closes = datetime.date.fromisoformat(first) + datetime.timedelta(days=WASH_SALE_WINDOW_DAYS)
+    return (f"- **{lot.id}: the first day to sell is {first}{f', and the last is {last}' if last else ''}** by the purchases in `holdings.json`. "
+            f"If the market is closed that day, take the next open day{' for the first, and the open day before it for the last' if last else ''}."
+            + ("" if confirmed else f" **This holds only if nobody buys {lot.ticker} or the like from now through {window_closes}**, also not with dividends, "
+               "in a 401(k), or as shares from work: `planned_purchases_through` does not say so.")
             + (f" The loss then counts for {first[:4]}, not for {r.tax_year}." if first > f"{r.tax_year}-12-31" else "")
             + (f" This counts {', '.join(unreviewed)} as a replacement. If it is not substantially identical to {lot.ticker}, "
                "write that in `wash_sale_classifications`: the days can change." if unreviewed else ""))
