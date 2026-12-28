@@ -902,7 +902,7 @@ def test_sweep_truncates_at_ira_balance():
     amounts = [x.amount for x in r.rungs]
     assert amounts == [0, 50000, 100000]  # 150000 dropped, no impossible conversion
     assert all(x.amount <= 100000 for x in r.rungs)
-    flagged = [x for x in r.rungs if any("Full IRA balance" in f for f in x.flags)]
+    flagged = [x for x in r.rungs if any("Convert no more than the IRAs hold" in f for f in x.flags)]
     assert len(flagged) == 1 and flagged[0].amount == 100000
 
 
@@ -923,7 +923,7 @@ def test_no_truncation_when_max_within_balance():
     # value (100K) >= max (50K): sweep doesn't reach balance, no truncation, no flag.
     r = _build_basis(ira_value=100000, max_amount=50000, step=25000)
     assert [x.amount for x in r.rungs] == [0, 25000, 50000]
-    assert not any("Full IRA balance" in f for x in r.rungs for f in x.flags)
+    assert not any("Convert no more than the IRAs hold" in f for x in r.rungs for f in x.flags)
 
 
 def test_basis_exceeds_value_is_fully_nontaxable():
@@ -1370,3 +1370,5 @@ def test_a_new_payment_converted_at_once_counts_in_value_and_basis(value, taxabl
 def test_the_guide_defines_the_value_of_the_iras_as_the_form_does():
     guide = (Path(__file__).resolve().parents[1] / ".agents/skills/tax-roth-convert/SKILL.md").read_text(encoding="utf-8")
     assert "beginning-of-year" not in guide and "lines 6 to 8" in guide and "backdoor Roth" in guide
+    for rule in ("Never add money that left for a rollover", "will still come this year", "no more than these IRAs hold now", "belongs in the ladder of the new year"):
+        assert rule in guide

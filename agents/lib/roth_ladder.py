@@ -591,7 +591,7 @@ def build_ladder(result: dict, profile: dict, tax_law: dict, year: int, *,
         # When the sweep was truncated at the IRA balance (--max ran past B), flag the
         # final rung so the user sees the sweep stopped at their balance, not at --max.
         if truncated_at_balance and amt == amounts[-1]:
-            flags.append(f"Full IRA balance reached (max convertible {_money(value)})")
+            flags.append(f"The whole `--ira-value` of {_money(value)} is reached. Convert no more than the IRAs hold on that day")
 
         state_tax = state_cost = combined_cost = combined_marginal = None
         if state_effect["modeled"]:
@@ -849,7 +849,7 @@ def _main(argv: list) -> int:
                         help="individual whose IRA balance/basis is modeled; required for joint pro-rata")
     parser.add_argument("--ira-value", default=None,
                         help="what all traditional, SEP and SIMPLE IRAs hold on December 31, plus what was withdrawn or converted "
-                             "this year (Form 8606 lines 6 to 8); required to apply Form 8606 pro-rata")
+                             "this year, but not rollovers, gifts straight to charity or returned payments (Form 8606 lines 6 to 8); required to apply Form 8606 pro-rata")
     parser.add_argument("--medicare-enrollees", type=int, choices=(0, 1, 2),
                         help="beneficiaries in the premium year, with two allowed on a joint return")
     parser.add_argument("--medicare-months", type=months_arg,

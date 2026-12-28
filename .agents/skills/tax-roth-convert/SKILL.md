@@ -75,9 +75,11 @@ defines its own explicit annual income and law requirements.
   2a (0 when there is none). Without any `--medicare-*` option, the premium
   cost column shows "—" and a banner asks for the enrollment.
 - **For Form 8606 basis pro-rata (optional):** pass `--ira-value` to dilute each rung's taxable conversion by the basis
-  ratio. It is what all traditional, SEP and SIMPLE IRAs will hold on December 31, plus what was withdrawn or converted
-  this year (Form 8606 lines 6 to 8). Before December 31, use today's balance plus those amounts. `--ira-basis` is line 14
-  of last year's Form 8606 plus the payments for this year, made by December 31, that are not deducted. On a joint return pass
+  ratio. It is the sum of lines 6 to 8 of Form 8606: what all traditional, SEP and SIMPLE IRAs will hold on December 31, plus
+  what was withdrawn or converted this year. Before December 31, start from today's balance, and add each payment and
+  each rollover into these IRAs that will still come this year. Never add money that left for a rollover, a gift straight to
+  charity (QCD), an HSA, or as a returned payment. Set `--max` to no more than these IRAs hold now: the ladder stops only at `--ira-value`.
+  `--ira-basis` is line 14 of last year's Form 8606 plus the payments for this year, made by December 31, that are not deducted. On a joint return pass
   `--ira-owner primary|spouse`; the value and basis are only that person's traditional/SEP/SIMPLE pool. Without `--ira-basis`,
   the ladder takes the owner's opening basis from `prior_year.ira_basis_by_taxpayer` (legacy scalars follow the confirmed-owner
   migration rule), which holds no payment of this year. Without `--ira-value` it treats the full conversion as taxable (v1 default).
@@ -118,6 +120,8 @@ missing fetched law without the user's explicit plan selection.
      `--ira-value` and `--ira-basis`, and set `--max` to it. Without other money in such an IRA, only what the payment earned
      before the conversion is taxed. With other pre-tax money in one, most of the conversion can be taxable: show that before the
      person pays in. The return needs Form 8606.
+     A conversion counts in the calendar year in which it is made, also when the payment is for last year: a payment made and
+     converted in January to April belongs in the ladder of the new year.
 
 1. **Validate prerequisites.** Confirm `result.json` (or the saved projection), `taxpayer_profile.json`, and
    `tax_law_{year}.json` exist. If `result.json` lacks a computed line 11, 12 or 24,
