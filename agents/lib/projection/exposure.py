@@ -203,8 +203,8 @@ def apply_projected_amt(federal: FederalProjection, proj: ProjectedInputs,
     if raw is None:
         _unmodeled_credit_screen(profile, foreign_credit_reviewed=regular is not None)
         ftc = 0.0 if regular is None else _regular_foreign_tax_credit(regular, federal, profile, fs, year)
-        # An unanswered question about options is no "none".
-        asked = (profile.get("flags") or {}).get("has_iso_exercise") is False
+        # An unanswered question about options, or an answer for another year, is no "none".
+        asked = (profile.get("flags") or {}).get("has_iso_exercise") is False and profile.get("tax_year") == year
         room = _amt_room(federal, proj, tax_law, fs, year, ftc, net_ltcg, cg_zero, cg_fifteen) if asked else 0.0
         note = AMT_ROOM.format(room=room) if room else AMT_NOT_MODELED
         if regular is None:

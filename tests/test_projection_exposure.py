@@ -108,9 +108,11 @@ def test_the_room_is_what_a_worksheet_finds(income, worksheet, credit):
         assert bool(price(dataclasses.replace(proj, amt_projection=filled, foreign_tax_credit_projection=None), profile, law).amt) is owed
 
 
-@pytest.mark.parametrize("damage", ["exercised", "never asked", "no figures", "tax already near"])
+@pytest.mark.parametrize("damage", ["exercised", "never asked", "last year", "no figures", "tax already near"])
 def test_the_plain_warning_stays_when_the_room_cannot_be_said(damage):
     proj, profile, law = _without_worksheet({"has_iso_exercise": {"exercised": True, "never asked": None}.get(damage, False)})
+    if damage == "last year":
+        profile["tax_year"] = 2025
     if damage == "no figures":
         law["federal"]["amt"]["rate_28_breakpoint"] = None
     if damage == "tax already near":
