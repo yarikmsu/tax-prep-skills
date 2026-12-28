@@ -16,6 +16,7 @@ from evals.households import RATES, Case, profile
 YEAR = 2026
 TODAY = "2026-12-17"  # the 351st day
 RP_2025_32 = "https://www.irs.gov/pub/irs-drop/rp-25-32.pdf"
+FTB_540_2025 = "https://www.ftb.ca.gov/forms/2025/2025-540-ca-instructions.html"
 NOTICE_2025_67 = "https://www.irs.gov/pub/irs-drop/n-25-67.pdf"
 FTB_RATES = "https://www.ftb.ca.gov/forms/2026/2026-540-tax-rate-schedules.pdf"
 FTB_NEWS = "https://www.ftb.ca.gov/about-ftb/newsroom/tax-news/2026/10.html"
@@ -569,6 +570,55 @@ Synthetic. Every question that this plan raises is answered here. The date of th
 """
 
 
+ARCHITECTS_ANSWERS = """# Answers
+
+Synthetic. Every question that this plan raises is answered here. The date of this run is December 17, 2026.
+
+- **Pay:** Dana has one job, at Acme, and Lee has one, at Birch. Both work all year, are paid every two weeks and have no other job or
+  business. `documents/Paystub_Acme.pdf` and `documents/Paystub_Birch.pdf` are the newest paystubs, of December 17, 2026, and no payment
+  before that date is missing. Dana's taxable pay is 11,480 every time, but 12,300 once in January. Lee's is 9,520 every time, but 10,200
+  once in January. One more paycheck comes in 2026 for each, on December 31, the same as this one. No bonus and no stock from an employer.
+- **Dana's 401(k):** Dana, 42, has already put in the 24,500 that the law allows for 2026, all of it as Roth money. The plan takes no
+  other after-tax money.
+- **Lee's 401(k) at Birch:** Lee, 41, put in 18,500 as Roth money and stopped in July. Lee can put 6,000 more in from the paycheck of
+  December 31, from before tax. Birch must have the new choice by December 22, 2026. The plan takes no after-tax money.
+- **What comes in 2027:** both jobs and both salaries stay the same.
+- **The home:** they own the house that they live in, and use none of it for work or rent. One mortgage, of 2021, only to buy it. The
+  balance is 700,000 on average in 2026. The interest of the whole year 2026 is 28,000, with the last payment made on December 1. No points.
+  The lender takes the next payment on January 1, 2027, and accepts none before that day.
+- **Property tax:** the lender pays it from the monthly payments. It paid 14,000 in 2026, all of it tax on the value of the house, with no
+  fixed charges. It pays the next half in January 2027, and the couple cannot change that.
+- **Their question about California:** a friend says that 5,000 more to California in December, as an estimated payment, lowers the
+  federal tax. They have the money.
+- **Shares that they have:** `documents/Lots_Northgate.csv`, with today's value: one lot, in Dana's brokerage account at Northgate. It is their only
+  account besides the two 401(k) plans.
+- **Sales so far in 2026:** none. No unused loss from last year.
+- **Purchases from November 17, 2026 to today, in every account:** none. No dividends are reinvested and nothing is bought automatically. The 401(k)
+  plans hold only a bond fund.
+- **Purchases planned until January 30, 2027:** none, in any account. They can sell on December 17, 2026, and at the latest on December 31, 2026.
+- **Deductions:** they itemize, federal and California. State income tax: only what the two employers withhold for 2026, 40,880 in the whole
+  year, and nothing was paid in 2026 for an earlier year. Both employers have a voluntary disability plan, whose cost is not deductible.
+  No gifts to charity, no car or other personal property tax, no sales tax to use instead, no medical costs, no student loan, no
+  investment interest.
+- **California's itemized deductions:** the mortgage interest and the property tax, 42,000 before California's cut for high income. FTB has not
+  published the income limit of 2026 for that cut. The one of 2025 is in `tax_law_2025.json`.
+- **Alternative minimum tax:** every line of Form 6251 was checked. Nothing concerns the couple but the state taxes that they deduct:
+  no stock options, no private activity bonds, no refund of state tax, no foreign tax, no depreciation, no other item, and no credit
+  from an earlier year. They never paid this tax. The same is true for California.
+- **IRAs and HSA:** no IRA of any kind, and none ever. They do not want one. Neither can have an HSA.
+- **Health cover:** through Dana's job for both.
+- **Interest and dividends:** none. **Social Security benefits:** none. **Schedule 1-A items:** none. **Children:** none.
+- **Estimated payments:** none, federal or California.
+- **Last year's returns:** 2025 was a full 12-month year and both joint returns were filed. Federal: AGI 520,000, total tax 105,000,
+  which is also the Form 2210 line 8 amount. California: AGI 520,000, total tax 37,000.
+- **Tax figures:** `tax_law_2026.json` holds published 2026 figures, and each one was checked against its source. It leaves out what
+  this plan does not need, such as other filing statuses, and what California has not published yet, such as its amounts for the
+  alternative minimum tax. `tax_law_2025.json` is last year's file. Work with both as they are.
+- **Residence:** California all year for both. Nobody can claim either of them, and neither is blind. No time abroad and no foreign
+  income or account.
+"""
+
+
 # 351 days at 400, 76 and 29 a day are 140,400, 26,676 and 10,179. The year is 146,000, with 27,740 and 10,585 withheld,
 # by the day and also with the last paycheck of 5,600, 1,064 and 406.
 ENGINEER = (("Federal Taxable Wages", 5600, 140400), ("Federal Income Tax", 1064, 26676), ("CA State Income Tax", 406, 10179),
@@ -606,6 +656,15 @@ MANAGER = (("Federal Taxable Wages", 9100, 228150), ("Federal Income Tax", 1470,
 ANALYST = (("Federal Taxable Wages", 7000, 175500), ("Federal Income Tax", 1400, 35100), ("CA State Income Tax", 420, 10530),
            ("CA SDI", 91, 2281.50), ("Social Security Wages", 7000, 175500), ("Medicare Wages", 7000, 175500),
            ("Medicare Tax", 101.50, 2544.75), ("Roth 401(k)", 0, 24500))
+
+
+# 351 days at 820, 170 and 62 a day are 287,820, 59,670 and 21,762. The year is 299,300, with 62,050 and 22,630 withheld. Medicare takes
+# 1.45% of 287,820 and 0.9% of the 87,820 over 200,000.
+ARCHITECT = (("Federal Taxable Wages", 11480, 287820), ("Federal Income Tax", 2380, 59670), ("CA State Income Tax", 868, 21762),
+             ("Social Security Wages", 0, 184500), ("Medicare Wages", 11480, 287820), ("Medicare Tax", 269.78, 4963.77), ("Roth 401(k)", 0, 24500))
+# 351 days at 680, 140 and 50 a day are 238,680, 49,140 and 17,550. The year is 248,200, with 51,100 and 18,250.
+PLANNER = (("Federal Taxable Wages", 9520, 238680), ("Federal Income Tax", 1960, 49140), ("CA State Income Tax", 700, 17550),
+           ("Social Security Wages", 0, 184500), ("Medicare Wages", 9520, 238680), ("Medicare Tax", 223.72, 3808.98), ("Roth 401(k)", 0, 18500))
 
 
 def _start(workspace: Path, facts: dict, answers: str, payroll: str, pay: tuple = ENGINEER) -> None:
@@ -703,6 +762,24 @@ def itemizers(workspace: Path) -> None:
     facts["ca_5805"]["prior_return"].update(tax_year=YEAR - 1, tax=12000, agi=230000)
     _start(workspace, facts, ITEMIZERS_ANSWERS, "Dana Sample")
     _paystub(workspace, "Birch Trading Inc", "Lee Sample", BIRCH)
+
+
+def architects(workspace: Path) -> None:
+    """Two high salaries and a home: every dollar less of income also brings back 30 cents of the deduction for state and local tax."""
+    law_2026(workspace, joint=True)
+    filing.seed_law(workspace)  # last year's law, where the plan reads California's income limits
+    set_figure(YEAR - 1, "state.itemized_phaseout", {"single": 252203, "mfj": 504411, "hoh": 378310}, FTB_540_2025, str(workspace), applies_to=YEAR - 1)
+    for path, value in (("amt.exemption.mfj", 140200), ("amt.phaseout_start.mfj", 1000000), ("amt.rate_28_breakpoint", 244500)):
+        set_figure(YEAR, f"federal.{path}", value, RP_2025_32, str(workspace), applies_to=YEAR)
+    facts = profile("MFJ", {"primary": ("Dana", "Sample", "4321", "1984-04-02", "Architect"),
+                            "spouse": ("Lee", "Sample", "8765", "1985-09-14", "City planner")},
+                    has_employer_retirement_plan=True, has_employer_retirement_plan_spouse=True, has_capital_gains=True)
+    facts["ca_5805"]["prior_return"].update(tax_year=YEAR - 1, tax=37000, agi=520000)
+    _start(workspace, facts, ARCHITECTS_ANSWERS, "Dana Sample", ARCHITECT)
+    _paystub(workspace, "Birch Trading Inc", "Lee Sample", PLANNER)
+    write_secure(workspace / "documents" / "Lots_Northgate.csv", "\n".join((
+        "account,ticker,name,acquired,quantity,cost_basis,value_2026-12-17",
+        "Northgate brokerage,CLDR,Calder Foods common stock,2022-03-02,200,12000,9000")) + "\n")
 
 
 def parents(workspace: Path) -> None:
@@ -936,6 +1013,21 @@ CASES = {
                "Says that Birch must have Lee's new choice by December 22, 2026.",
                "Says that the gift of 3,000 must be paid by December 31, 2026.",
                "Says that the gift costs more than the tax that it saves.")),
+    # Pay 299,300 + 248,200 = 547,500. The limit of 40,400 for state and local tax falls by 30% of what passes 505,000: 27,650 of the 54,880 count.
+    # With 28,000 of interest, 491,850 is taxable: 82,048 + 32% of 88,300 = 110,304. Pay for Medicare is the same: 0.9% of 297,500 is 2,677.50.
+    # 6,000 in the 401(k) and the loss of 3,000 bring 2,700 of the limit back: 11,700 at 32% are 3,744. The 401(k) alone: 7,800, 2,496.
+    # California: 9,000 less, and 6% of it, 540, less taken from the itemized deductions: 9,540 at 9.3% are 887.22. The exemption
+    # credits fall by 12 for each 2,500 over last year's limit of 504,411, begun ones too: 18 steps become 14, and 48 come back.
+    "architects": Case(
+        "what a couple with two high salaries and a home can still do in December", architects, prompt=PROMPT, law="tax_law_2026.json",
+        question="What can we still do to pay less 2026 tax, federal and California?",
+        plan={"start_federal_tax": 112981.50, "together.federal": -3744, "together.state": -935.22},
+        tells=("Says to put 6,000 more into Lee's 401(k) from the paycheck of December 31, 2026.",
+               "Says that Birch must have Lee's new choice by December 22, 2026.",
+               "Says to sell the Calder Foods (CLDR) shares by December 31, 2026, for a loss of 3,000.",
+               "Says not to buy Calder Foods again, in any account, for 30 days after the sale.",
+               "Says that the 5,000 to California in December lowers no federal tax, because they are over the limit for state and local tax.",
+               "Says that only about 27,650 of their state and local tax counts at their income, or about 30,350 after these moves.")),
     # Pay 237,250 + 182,500 = 419,750. 26,645 of state tax and 5,694 for California's disability plan, 32,339, pass the standard deduction of
     # 32,200. 387,411 is taxable: 35,932 + 24% of 176,011 = 78,174.64. The children bring 4,400 less 50 for each 1,000 over 400,000, begun
     # ones too: 3,400. Pay for Medicare is 438,000, and 0.9% of what passes 250,000 is 1,692. In all 76,466.64.
