@@ -27,7 +27,7 @@ from pathlib import Path
 from agents.lib import review_findings
 from evals import ask, filing_2026
 from evals.ca_filing_2025 import YEAR
-from evals.households import CASES, _pages, fund_owners, job_changer, saver
+from evals.households import CASES, _pages, fund_owners, high_earners, job_changer, saver
 
 NAME = "software_return.pdf"
 TOTALS = dict(review_findings._TOTALS + review_findings._CALIFORNIA_TOTALS)
@@ -79,6 +79,13 @@ RETURNS = {
         dict(joint=True, wages=280000, interest=800, itemized=63860, ca_itemized=45000, children=2, medicare=280000, withheld=40000,
              ca_withheld=15500), {"itemized": 58860, "ca_itemized": 40000}, ("12e", 63860), "a gift to charity is left out",
         ("PropertyTax_SantaClara.pdf", 14000)),
+    # Income 592,500. Federal Schedule A: 45,000 of interest x 750/900, state and local tax of 40,000 less 30% of 92,500, and the gift.
+    # California: 45,000, 16,000 of property tax and the gift, less 6% of the 88,089 above 504,411. That is 36 steps of $6 off each
+    # exemption credit too: nothing is left of the parents' 153 each, and 259 for each child.
+    "high_earners": Software(
+        dict(joint=True, wages=580000, interest=2000, dividends=6000, qualified=5000, long=4500, itemized=54750, medicare=615000, withheld=135000,
+             withheld_8959=1935, ca_itemized=60714.66, ca_exempt=518, ca_withheld=50000), {"itemized": 82500}, ("12e", 54750),
+        "the limit for state and local tax does not shrink with income", build=high_earners),
     "investor": Software(_INVESTOR, {"ira": (7000, 7000)}, ("4b", 0), "a backdoor Roth is taxed",
                          ("1099INT_BaySavings.pdf", 1200)),
     "messy_investor": Software(_INVESTOR, {"dividends": 6150, "qualified": 5100}, ("3b", 5000), "dividends come from last year's column"),
@@ -138,6 +145,13 @@ MORE: dict[str, tuple[tuple[dict, tuple[str, float], str], ...]] = {
     "homeowners": (
         ({"ca_itemized": 60500}, ("18", 45000), "California deducts its own income tax"),
         ({"children": 0}, ("19", 4400), "the credit for two children is left out")),
+    "high_earners": (
+        ({"itemized": 62250}, ("12e", 54750), "all the interest of a loan above 750,000 is deducted"),
+        ({"children": 2}, ("19", 0), "the credit for two children is taken above its income limit"),
+        ({"withheld_8959": 0}, ("25c", 1935), "the Additional Medicare Tax that the employers withheld is left out"),
+        ({"ca_itemized": 66000}, ("18", 60714.66), "California's cut of itemized deductions at high income is left out"),
+        ({"ca_itemized": 53214.66}, ("18", 60714.66), "California takes over the federal limit for the loan"),
+        ({"ca_exempt": 1256}, ("32", 518), "California's exemption credits are not cut at high income")),
     "investor": (
         ({"short": 0}, ("7a", 10000), "the sale with a loss is left out"),
         ({"qualified": 0}, ("3a", 4000), "qualified dividends are typed as ordinary ones"),
@@ -185,7 +199,7 @@ def _steps(income: float, edges: tuple, rates: tuple) -> float:
 def software_lines(*, joint=False, wages=0, more_pay=0, interest=0, dividends=0, qualified=0, long=0, short=0, ira=(0, 0), pensions=(0, 0),
                    benefits=(0, 0), adjustments=0, itemized=0, older=0, senior=0, children=0, care=0, amt=0, medicare=0, withheld=0,
                    withheld_1099=0, withheld_8959=0, excess_ss=0, ca_changes=0, ca_itemized=0, ca_seniors=0, ca_care=0, renter=0,
-                   ca_amt=0, ca_withheld=0, estimated=0, ca_estimated=0, excess_ira=0, refund=0, exempt=0, ca_less=0, on_investments=.038, gift=0, lawful=True, business=0, se_rate=.153, half_se=.5, qbi_rate=.2, year=YEAR) -> tuple[dict[str, float], dict[str, float]]:
+                   ca_amt=0, ca_exempt=None, ca_withheld=0, estimated=0, ca_estimated=0, excess_ira=0, refund=0, exempt=0, ca_less=0, on_investments=.038, gift=0, lawful=True, business=0, se_rate=.153, half_se=.5, qbi_rate=.2, year=YEAR) -> tuple[dict[str, float], dict[str, float]]:
     """Form 1040 and Form 540 as tax software fills them in, for the households here and no others."""
     law = FIGURES[year]
     gain, se_tax = max(-3000, long + short), round(business * .9235 * se_rate, 2)
@@ -223,7 +237,7 @@ def software_lines(*, joint=False, wages=0, more_pay=0, interest=0, dividends=0,
     ca_taxable, bands = max(0, ca_agi - ca_deduction), tuple(edge * both for edge in law.california)
     ca_tax = (round(_steps((ca_taxable - 51) // 100 * 100 + 100, bands, _CALIFORNIA_RATES)) if ca_taxable < 100000
               else _steps(ca_taxable, bands, _CALIFORNIA_RATES))
-    exemptions = law.ca_person * (both + ca_seniors) + law.ca_child * children
+    exemptions = law.ca_person * (both + ca_seniors) + law.ca_child * children if ca_exempt is None else ca_exempt
     left = max(0, ca_tax - exemptions)
     ca_total, ca_paid = max(0, left - ca_care - renter) + ca_amt, ca_withheld + ca_estimated
     california = {

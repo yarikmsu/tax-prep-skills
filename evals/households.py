@@ -329,6 +329,34 @@ HOME = """- **Mortgage:** one loan, taken in 2021 to buy the home they live in. 
 """
 
 
+def high_earners(workspace: Path) -> None:
+    """The homeowners with $580,000 of pay, a loan above $750,000 and shares: most limits for high income apply to them."""
+    homeowners(workspace)
+    path = workspace / "taxpayer_profile.json"
+    facts = json.loads(path.read_text(encoding="utf-8"))
+    facts["flags"]["has_capital_gains"] = True
+    write_secure(path, json.dumps(facts, indent=2) + "\n")
+    documents = workspace / "documents"
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 330000, 80000, 30000, deferral=20000)
+    write_w2(documents / "W2_Harbor.pdf", "Harbor Health Group", "98-7654321", "Robin Sample", 250000, 55000, 20000, deferral=15000)
+    write_1099int(documents / "1099INT_BaySavings.pdf", "Alex Sample", 2000)
+    write_1099b(documents / "1099B_Northgate.pdf", "Alex Sample")
+    _document(documents / "1099DIV_Northgate.pdf", f"Form 1099-DIV — {filing.YEAR}", [
+        ("PAYER'S name", "Northgate Securities"), ("RECIPIENT'S name", "Alex Sample"), ("1a Total ordinary dividends", "6,000.00"),
+        ("1b Qualified dividends", "5,000.00"), ("2a Total capital gain distributions", "0.00"), ("4 Federal income tax withheld", "0.00"),
+        ("5 Section 199A dividends", "0.00"), ("7 Foreign tax paid", "0.00"), ("12 Exempt-interest dividends", "0.00")])
+    _document(documents / "1098_Redwood.pdf", f"Form 1098 — Mortgage Interest Statement — {filing.YEAR}", [
+        ("RECIPIENT'S/LENDER'S name", "Redwood Home Loans"), ("PAYER'S/BORROWER'S name", "Alex Sample and Robin Sample"),
+        ("1 Mortgage interest received from borrower", "45,000.00"), ("2 Outstanding mortgage principal", "909,000.00"),
+        ("3 Mortgage origination date", "2021-08-16"), ("5 Mortgage insurance premiums", "0.00"), ("6 Points paid", "0.00")])
+    _document(documents / "PropertyTax_SantaClara.pdf", f"Secured property tax, paid in {filing.YEAR}", [
+        ("County", "Santa Clara"), ("Owners", "Alex Sample and Robin Sample"), ("Property", "418 Mission Street, San Jose"), ("Kind of tax", "General tax on assessed value"),
+        ("First installment, paid 2025-04-08", "8,000.00"), ("Second installment, paid 2025-12-08", "8,000.00"), ("Special assessments and direct charges", "0.00")])
+    _answer(workspace, "The average balance in 2025 was $650,000.", "The average balance in 2025 was $900,000.")
+    _answer(workspace, "One bank account with ordinary interest. No dividends, no fund and no US or municipal bonds.",
+            "One bank account with ordinary interest, and dividends from shares of US companies. No fund and no US or municipal bonds.")
+
+
 def _bank_interest(workspace: Path) -> None:
     _answer(workspace, "None: no interest, no dividends, no fund and no US or municipal bonds.",
             "One bank account with ordinary interest. No dividends, no fund and no US or municipal bonds.")

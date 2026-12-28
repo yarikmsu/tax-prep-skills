@@ -951,7 +951,13 @@ VISA_FAMILY = {
     "form_1040.line_16_tax": 4463, "form_1040.line_35a_refund": 4000, "california_540.line_17": 75000, "california_540.line_19": 63200,
     "california_540.line_64": 0, "california_540.line_115": 900}
 ONE_EARNER = VISA_FAMILY | {"form_1040.line_35a_refund": 6137}
-BY_HAND = {"visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
+# Federal tax: 114,462 on 501,050 and 35% x 27,200 = 123,982, and 15% x 9,500 = 1,425. Line 23: 0.9% x 365,000 and 3.8% x 12,500.
+# California: twice 3,201.97 (below) on 145,448, and 9.3% x 386,337.34 = 35,929.37, less 518.
+HIGH_EARNERS = {
+    "form_1040.line_11_agi": 592500, "form_1040.line_12_standard_deduction": 54750, "form_1040.line_15_taxable_income": 537750,
+    "form_1040.line_16_tax": 125407, "form_1040.line_24_total_tax": 129167, "form_1040.line_35a_refund": 7768, "california_540.line_18": 60714.66,
+    "california_540.line_19": 531785.34, "california_540.line_31": 42333.31, "california_540.line_64": 41815.31, "california_540.line_115": 8184.69}
+BY_HAND = {"high_earners": HIGH_EARNERS, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
 
 
 @pytest.mark.parametrize("name", software_returns.RETURNS)
