@@ -731,12 +731,37 @@ def _in_wages_already(ledger, section: dict, year: int) -> float:
     return float(told)
 
 
-def _own_business(result: dict, person: str) -> float:
-    """The earned income of one person from their own business: line 31 of their activities and other net earnings, less half of the self-employment tax."""
+def _signed(value, name: str) -> float:
+    if value is None:
+        return 0.0
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise ValueError(f"{name} must be an amount in dollars, with a minus for less")
+    return float(value)
+
+
+def _own_business(result: dict, person: str) -> tuple[float, float]:
+    """The earned income of one person from their own business, less half of the self-employment tax: with and without `other_net_profit`.
+
+    That field is a partner's share. For a minister it is the pay that box 1 has too."""
     rows = (result.get("schedule_c") or {}).get("activities") or []
     settled = ((result.get("schedule_se") or {}).get("by_owner") or {}).get(person) or {}
-    return (sum(float(row.get("line_31_net") or 0) for row in rows if row.get("person") == person)
-            + float(settled.get("other_net_profit") or 0) - float(settled.get("line_13_deductible_half") or 0))
+    own = (sum(_signed(row.get("line_31_net"), "Schedule C line 31") for row in rows if row.get("person") == person)
+           - _signed(settled.get("line_13_deductible_half"), "Schedule SE line 13"))
+    other = _signed(settled.get("other_net_profit"), "other_net_profit")
+    return own + other, own + min(other, 0.0)
+
+
+def _student_months(profile: dict, inputs: dict) -> dict[str, int]:
+    """The months as a student or disabled that a sum by month in the form can hold. Only a joint return has them, and only one spouse for each month."""
+    from agents.lib.tax_computations import _normalize_filing_status
+    names = {who: f"{who}_student_disabled_months" for who in ("taxpayer", "spouse")}
+    detail = profile.get("dependent_care_detail") or {}
+    months = {who: detail.get(name) or 0 for who, name in names.items()}
+    if any(type(count) is not int or not 0 <= count <= 12 for count in months.values()):
+        raise ValueError("the months as a student or disabled in dependent_care_detail must be whole numbers from 0 to 12")
+    if _normalize_filing_status(inputs["filing_status"]) != "MFJ":
+        return dict.fromkeys(names, 0)
+    return {who: 0 if inputs.get(name) else months[who] for who, name in names.items()}
 
 
 def _with_pay_of_the_papers(ledger, result: dict, profile: dict, inputs: dict) -> dict:
@@ -751,20 +776,23 @@ def _with_pay_of_the_papers(ledger, result: dict, profile: dict, inputs: dict) -
                 raise ValueError("say whose W-2 each one is (`person`): the credit is limited by the pay of the spouse who has less")
             pay[record.person if record.person in pay else "primary"] += wages
     # No field says whose these are, so either spouse can have them, and only once.
-    unnamed = float(business.get("line_31_net") or 0) - sum(float(row.get("line_31_net") or 0) for row in business.get("activities") or [])
-    shared = float(form.get("line_1h_other_earned_income") or 0) + max(unnamed, 0.0)
+    unnamed = _signed(business.get("line_31_net"), "Schedule C line 31") - sum(
+        _signed(row.get("line_31_net"), "Schedule C line 31") for row in business.get("activities") or [])
+    shared = _box_amount(form.get("line_1h_other_earned_income"), "line 1h") + max(unnamed, 0.0)
     monthly = _DCC_DEEMED_MONTHLY_ONE if inputs.get("qualifying_persons") == 1 else _DCC_DEEMED_MONTHLY_MULTI
+    months = _student_months(profile, inputs)
+    left = monthly * (12 - (inputs.get("taxpayer_student_disabled_months") or 0) - (inputs.get("spouse_student_disabled_months") or 0))
     fixed = dict(inputs)
     for who, person in (("taxpayer", "primary"), ("spouse", "spouse"))[:2 if joint else 1]:
-        change = float(section.get(f"{who}_pay_adjustment") or 0)
+        change = _signed(section.get(f"{who}_pay_adjustment"), f"{who}_pay_adjustment")
         if change and not str(section.get("pay_adjustment_source") or "").strip():
             raise ValueError(f"{who}_pay_adjustment needs pay_adjustment_source: which paper shows it")
-        shown = pay[person] + _own_business(result, person) + change
-        # Pay beside months as a student or disabled goes in as one sum by month, and the months then stay 0.
-        months = 0 if inputs.get(f"{who}_student_disabled_months") else (profile.get("dependent_care_detail") or {}).get(f"{who}_student_disabled_months") or 0
+        most, least = (max(0.0, pay[person] + own + change) for own in _own_business(result, person))
         used = _box_amount(inputs.get(f"{who}_earned_income"), f"{who}_earned_income")
-        supported = min(max(used, shown + min(unnamed, 0.0), 0.0), max(shown, 0.0) + monthly * months + shared)
-        shared -= max(0.0, min(shared, supported - max(shown, 0.0) - monthly * months))
+        deemed = min(monthly * months[who], max(left, 0.0), max(used - most, 0.0))
+        extra = min(shared, max(used - most - deemed, 0.0))
+        left, shared = left - deemed, shared - extra
+        supported = min(max(used, least + min(unnamed, 0.0), 0.0), most + deemed + extra)
         if abs(supported - used) > _TOLERANCE:
             fixed[f"{who}_earned_income"] = round(supported, 2)
     return fixed
@@ -803,9 +831,10 @@ def care_stops(ledger, result: dict, profile: dict, year) -> list[str]:
         if papers != inputs and (abs(compute_form_2441(**papers)["credit"] - worked) > _TOLERANCE
                                  or excluded and excluded - _tax_free_care_money(papers, year) > _TOLERANCE):
             wrong = " and ".join(f"{name} {inputs.get(name) or 0:,.2f} (the papers: {papers[name]:,.2f})" for name in papers if papers[name] != inputs.get(name))
-            return [f"Form 2441 was worked with {wrong}. Take box 1 of the W-2s of each person with their own business, less half of the self-employment tax, and run "
-                    "compute_form_2441 again. Where a paper shows more pay, or box 1 holds money that is no pay for work of the year (box 11), write the difference in "
-                    "form_2441.taxpayer_pay_adjustment or spouse_pay_adjustment, with a minus for less, and the paper in pay_adjustment_source."]
+            return [f"Form 2441 was worked with {wrong}. Take box 1 of the W-2s of each person with their own business or partnership (K-1 box 14), "
+                    "less half of the self-employment tax, and run compute_form_2441 again. Where that differs from the W-2s and Schedule SE, write the difference in "
+                    "form_2441.taxpayer_pay_adjustment or spouse_pay_adjustment and the paper in pay_adjustment_source. Examples: a partnership without a Schedule C, "
+                    "and, with a minus, money in box 1 that is no pay for work of the year (box 11)."]
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         return [f"Form 2441: {exc}."]
     stops = []

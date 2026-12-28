@@ -231,6 +231,10 @@ _LETTER = {"pay_adjustment_source": "A letter of the employer"}
     # Profit of a partnership counts where Schedule SE has it. Profit of an S corporation is no pay.
     ((70000, 30000), (70000, 1000), _business(se={"spouse": {"other_net_profit": 29000}}), {}, True),
     ((70000, 30000), (70000, 0), {}, {"schedule_e_k1_income": 40000}, False),
+    # A minister has the same pay in box 1 and in other_net_profit.
+    ((70000, 3000), (70000, 3000), _business(se={"spouse": {"other_net_profit": 3000}}), {}, True),
+    ((70000, 1000), (70000, 3000), _business(se={"spouse": {"other_net_profit": -2000}}), {}, True),
+    ((70000, 3000), (70000, 3000), _business(se={"spouse": {"other_net_profit": -2000}}), {}, False),
     # Amounts with no owner count once.
     ((70000, 30000), (70000, 1000), {"schedule_c": {"line_31_net": 29000}}, {}, True), ((70000, 1000), (70000, 30000), {"schedule_c": {"line_31_net": -29000}}, {}, True),
     ((70000, 30000), (70000, 1000), {}, {"line_1h_other_earned_income": 29000}, True),
@@ -255,6 +259,13 @@ def test_months_as_a_student_beside_pay_count_as_one_sum():
         return [lambda _, profile: profile["dependent_care_detail"].update(spouse_student_disabled_months=months)]
     assert not _care((), pay=(70000, 3000), spouse_earned_income=7500, changes=student(9))
     assert "spouse_earned_income" in _care((), pay=(70000, 1000), spouse_earned_income=7500, changes=student(2))[0]
+    # One month counts for one spouse, and only on a joint return.
+    both = [lambda _, profile: profile["dependent_care_detail"].update(taxpayer_student_disabled_months=12, spouse_student_disabled_months=12)]
+    assert "spouse_earned_income" in _care((), pay=(0, 0), taxpayer_earned_income=6000, spouse_earned_income=6000, changes=both)[0]
+    assert not _care((), pay=(0, 0), taxpayer_earned_income=3000, spouse_earned_income=3000, changes=both)
+    assert "taxpayer_earned_income" in _care((), pay=(0, 0), filing_status="HOH", taxpayer_earned_income=6000, spouse_earned_income=None, changes=both)[0]
+    for months in (90, -1, 2.5, True):
+        assert "whole numbers from 0 to 12" in _care((), pay=(70000, 0), changes=student(months))[0]
     # With months in the form too, they would count twice.
     twice = {"filing_status": "MFJ", "taxpayer_earned_income": 0, "spouse_earned_income": 4500, "spouse_student_disabled_months": 9, "qualifying_persons": 2}
     profile = {"dependent_care_detail": {"spouse_student_disabled_months": 9}}
@@ -264,6 +275,14 @@ def test_months_as_a_student_beside_pay_count_as_one_sum():
 def test_the_pay_limits_the_care_money_too_and_a_separate_return_has_one_w2():
     assert "spouse_earned_income" in _care((5000,), paid=10000, pay=(70000, 1000))[0]
     assert not _care((2500,), paid=10000, filing_status="MFS", pay=(70000, 0)), "the W-2 of the spouse stands on the other return"
+
+
+@pytest.mark.parametrize("amount", [float("nan"), float("inf"), "29000", True])
+def test_a_change_of_the_pay_is_an_amount(amount):
+    for name in ("form_2441", "schedule_se"):
+        fields = {"spouse_pay_adjustment": amount, **_LETTER} if name == "form_2441" else {"by_owner": {"spouse": {"other_net_profit": amount}}}
+        said = _care((), pay=(70000, 1000), changes=[lambda result, _, name=name, fields=fields: result.setdefault(name, {}).update(fields)])
+        assert "must be an amount in dollars" in said[0]
 
 
 def test_pay_needs_its_person_only_where_there_are_two():

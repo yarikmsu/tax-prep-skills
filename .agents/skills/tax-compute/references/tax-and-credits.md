@@ -565,7 +565,7 @@ paid back: the function takes that part out, Form 2441 line 30), `employer_dcb`
 as `dependent_care_benefits` (the part of W-2 box 10 that is excluded), the
 `taxpayer_student_disabled_months` / `spouse_student_disabled_months`, and
 `mfs_lived_apart_exception` as `lived_apart_exception`; plus `taxpayer_earned_income` / `spouse_earned_income`
-(W-2 box 1 and the person's own business less half of the self-employment tax, without box 11 money for work of
+(W-2 box 1 and the person's own business or partnership (K-1 box 14) less half of the self-employment tax, without box 11 money for work of
 earlier years; with care money from a job also on a separate return), `agi` (0 for a loss), `filing_status`, `tax_year` (the rates changed in
 2026, and a year that nobody reviewed is refused), and `tax_liability` (the
 Credit Limit Worksheet amount — it is NONREFUNDABLE). The GATES stay step 0:
