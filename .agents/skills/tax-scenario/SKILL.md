@@ -173,7 +173,8 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    never does (Pub. 936). Ask what the page asks, add `"mortgage_interest_confirmed": true` only when all of it is so, and say in `later` that next
    year holds one payment less.
    With health insurance from a Marketplace such as Covered California, no row holds the premium tax credit. The page names the household income where
-   it ends, once `federal.premium_tax_credit.poverty_lines` is in the law file. Keep the income after all moves at or below that line, or tell the user
+   it ends, once `federal.premium_tax_credit.poverty_lines` is in the law file. The income of a dependent who must file counts too (Form 8962 line 2b): when the page says
+   that it is not in the figure, ask for it and add it. Keep the income after all moves at or below that line, or tell the user
    what going over costs: the credit of the whole year. Below the line, work out Form 8962 before and after the moves, and give the difference in `later`.
    Read the applicable percentage in the IRS table for the year (for 2026, Rev. Proc. 2025-25), never from memory, and note it in `answers.md` with its link.
    For an income a little above the line, a deduction that brings it below can save the whole credit, so look for one first.

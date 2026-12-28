@@ -42,11 +42,13 @@ def test_no_credit_no_word_and_no_end_from_2021_to_2025():
         scenario.health_credit_facts(_family(has_advance_premium_credit="yes"), _law(), 2026)
 
 
-def _page(family, *incomes, **start):
+def _page(family, *incomes, of_dependents=0, **start):
     moves = [{"name": f"Move {number}", "changes": {"roth_conversion": income} if income > 0 else {"deduction": income}, "by": "2026-12-31",
               "later": "x", "cash": 0, "state_follows": True} for number, income in enumerate(incomes, 1)]
     result = _start()
     result["form_1040"].update({"line_2a_tax_exempt_interest": 0} | start)
+    if of_dependents is not None:
+        result["form_8962"] = {"line_2b_dependents_modified_agi": of_dependents}
     return scenario.render_year_end(scenario.build_year_end(result, family, _law(), 2026, moves, DAY))
 
 
@@ -90,10 +92,32 @@ def test_a_start_without_tax_exempt_interest_gets_no_all_clear():
     assert "**Together they go over that line and lose the credit.**" in over
 
 
+def test_the_income_of_a_dependent_counts():
+    """Form 8962 line 3 is line 2a and line 2b together."""
+    family, room = _room()
+    below, over = (_page(family, room - 1000, of_dependents=income) for income in (1000, 1001))
+    assert "It does not go over that line." in below and "**Together they go over that line and lose the credit.**" in over
+    assert "**It stays over that line, so there is no credit.**" in _page(family, 1, of_dependents=room + 1)
+
+
+def test_a_start_without_the_income_of_a_dependent_gets_no_all_clear():
+    family, room = _room()
+    below, over = (_page(family, income, of_dependents=None) for income in (room, room + 1))
+    assert "It does not go over that line." not in below and "Without such income it does not go over that line." in below
+    assert "**Together they go over that line and lose the credit.**" in over
+    back = _page(family, -1000, of_dependents=None, line_2a_tax_exempt_interest=room + 1000)
+    assert "can save the whole credit" not in back and "Without such income it comes back to that line or below it." in back
+
+
+def test_a_household_without_dependents_needs_no_answer_about_them():
+    page = _facts(50000, 1)
+    assert "It does not go over that line." in page and "dependent who must file" not in page
+
+
 def _facts(start, change, limit=62600, known=True):
     row = {"name": "IRA", "household_change": change, "problem": ""}
-    return "".join(scenario._health_insurance({"health_credit": {"people": 1, "ends": True, "limit": limit}, "start_household_income": start,
-                                               "exempt_interest_known": known, "moves": [row], "together": row}))
+    return "".join(scenario._health_insurance({"health_credit": {"people": 1, "dependents": 0, "ends": True, "limit": limit},
+                                               "start_household_income": start, "dependent_income_known": False, "exempt_interest_known": known, "moves": [row], "together": row}))
 
 
 def test_a_cent_of_rounding_does_not_lose_the_credit():
