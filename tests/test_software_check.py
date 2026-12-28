@@ -831,8 +831,12 @@ def test_a_wrong_line_whose_right_amount_waits_for_a_figure_is_shown(workspace, 
     waits = [_row("12e", 61250, 57939), _row("18", 65000, None, "540")]
     code, said = _check(workspace, capsys, waits, _total("state_tax", 4949, None))
     assert code == 0 and "Form 1040 line 12e: 61,250.00 on the software return, 57,939.00 from the check" in said
-    assert "Form 540 line 18: 65,000.00 on the software return, and the check could not work out the right amount" in said
+    assert "NOT CHECKED: Form 540 line 18: 65,000.00 on the software return, and the check could not work out the right amount" in said
+    assert "found 1 wrong lines" in said
     assert "NOT CHECKED: California total tax" in said and CLEAN not in said
+    # Alone, it is no wrong line, and the return is not called right.
+    said = _check(workspace, capsys, waits[1:])[1]
+    assert "NOT CHECKED: Form 540 line 18" in said and "wrong lines" not in said and "can be wrong" not in said and CLEAN not in said
     # Such a line explains no total that differs.
     said = _check(workspace, capsys, [_row("24", 13933, None)], _total("total_tax", 13933, 15000))[1]
     assert "it does not name that line" in said

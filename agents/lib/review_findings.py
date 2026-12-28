@@ -329,7 +329,8 @@ Say which lines of the software return are wrong and why. End with one block lik
 - totals: {titles}. "right" is what you worked out yourself, or null when you could not. "software" is what the software return prints on
   that very line, or null when it has no such line.
 - wrong_lines: each wrong line, in the order of the forms, with 0 for an empty one. An empty list when the return is right.
-  When a figure that you need is not in the papers, "right" is null: name only the line that needs it, not those that follow from it.
+  When a line needs a tax figure of the year that is not in the papers, "right" is null: that line counts as not checked. Name only the
+  line that needs the figure, not those that follow from it.
 - causes: what went wrong, one short sentence for each mistake, also for one that has no line, such as a form that the
   return should have. Empty when nothing is wrong. A lost paper of the household is no mistake: it goes in no_paper.
 - no_paper: each such entry, with its amount and nothing else, such as "1,200 of taxable interest". Empty when there is none.
@@ -984,6 +985,10 @@ def _other_years(source: parse_utils.SourceText, names: tuple[str, ...], key: st
     return " and ".join(sorted(found - {str(year)}))
 
 
+def _line_of(row: dict) -> str:
+    return f"Form {_one_line(str(row['form']))[:40]} line {_one_line(str(row['line']))[:60]}"
+
+
 def _unchecked(workspace: Path, names: tuple[str, ...], reply: dict, totals: dict[str, str], state: str, year: int) -> list[str]:
     """Why "no wrong line" would say more than the check knows: a total nobody compared, an entry with no paper, a paper nobody read."""
     source, open_points = parse_utils.SourceText(workspace), [f"the {state} return: this check covers Form 1040 and California Form 540"] if state else []
@@ -1030,6 +1035,8 @@ def _unchecked(workspace: Path, names: tuple[str, ...], reply: dict, totals: dic
         elif problem and not read:
             open_points.append(f"{_one_line(file)}: {problem}. A person reads it and writes into answers.md: {_one_line(file)}, box 1: 900.00")
     open_points += [f"the end of {part}: too long to give whole" for part in cut]
+    open_points += [f"{_line_of(row)}: {row['software']:,.2f} on the software return, and the check could not work out the right amount"
+                    for row in reply["wrong_lines"] if row["right"] is None]
     open_points += [f"{entry}: no paper and no answer supports it" for entry in _words(reply.get("no_paper"))]
     return open_points + [f"{paper}: the check could not read it" for paper in _words(reply.get("unread"))]
 
@@ -1111,7 +1118,7 @@ def _compare_check(workspace: Path, given: list[str]) -> None:
     secure_path(path)
     totals, state = _totals(workspace)
     reply = _check_reply(path.read_text(encoding="utf-8"), papers_mark(workspace, year, *names), totals)
-    wrong, causes = reply["wrong_lines"], _words(reply.get("causes"))
+    wrong, causes = [row for row in reply["wrong_lines"] if row["right"] is not None], _words(reply.get("causes"))
     unchecked = _unchecked(workspace, names, reply, totals, state, year)
     for cause in causes:
         print(f"It found, in its words: {cause}")
@@ -1120,9 +1127,7 @@ def _compare_check(workspace: Path, given: list[str]) -> None:
                   else "Start with the first: the others can follow from it.")
         print(f"The check found {len(wrong)} wrong lines on the software return. {follow}")
         for row in wrong:
-            right = "and the check could not work out the right amount" if row["right"] is None else f"{row['right']:,.2f} from the check"
-            print(f"  - Form {_one_line(str(row['form']))[:40]} line {_one_line(str(row['line']))[:60]}: "
-                  f"{row['software']:,.2f} on the software return, {right}")
+            print(f"  - {_line_of(row)}: {row['software']:,.2f} on the software return, {row['right']:,.2f} from the check")
     if wrong or causes:
         print("Either one can be wrong. Find the cause in a document or in the form's instructions before you change anything.")
     for point in unchecked:
