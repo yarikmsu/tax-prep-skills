@@ -407,8 +407,8 @@ unrelated code-B correction on another lot from corrupting the total).
 
 **Pay above the 401(k) limit of a person:** two employers do not see each other. Add the pre-tax and Roth pay put
 into 401(k) and 403(b) plans (W-2 box 12 D, E, AA, BB) over all jobs of one person. What is above
-`federal.retirement_401k.elective_deferral`, with the catch-up of their age, goes on **1040 line 1h**, also when a
-plan pays it back by April 15. Tell the person to ask one plan to pay it back by then. A part that is Roth money, or
+`federal.retirement_401k.elective_deferral`, with the catch-up of their age, goes on **1040 line 1h** and in
+`form_1040.deferrals_above_limit_on_line_1h`, also when a plan pays it back by April 15. Tell the person to ask one plan to pay it back by then. A part that is Roth money, or
 a 403(b) catch-up of 15 years, goes in `form_1040.deferrals_above_limit_not_on_line_1h` and not on line 1h.
 
 **ESPP §423 disposition split (J2):** For ESPP sales, use

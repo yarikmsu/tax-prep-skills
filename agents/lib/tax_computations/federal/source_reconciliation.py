@@ -621,8 +621,10 @@ def _limit(profile: dict, person: str, limits: dict, year: int) -> float:
         age = year - int(str(birth)[:4])
     except ValueError:
         raise ValueError(f"{person}.dob in taxpayer_profile.json is needed: the limit of the pay put into 401(k) and 403(b) plans depends on it") from None
-    keys = ("catch_up_60_63", "catch_up_50_plus") if 60 <= age <= 63 else ("catch_up_50_plus",) if age >= 50 else ()
-    return normal + max([_box_amount(limits.get(key), key) for key in keys], default=0.0)
+    key = "catch_up_60_63" if 60 <= age <= 63 and year >= 2025 else "catch_up_50_plus" if age >= 50 else ""
+    if key and not limits.get(key):
+        raise ValueError(f"fetch federal.retirement_401k.{key} with /tax-setup: the limit of a person of {age} years depends on it")
+    return normal + (_box_amount(limits[key], key) if key else 0.0)
 
 
 def deferral_stops(ledger, result: dict, profile: dict, tax_law: dict, year) -> list[str]:
@@ -647,14 +649,16 @@ def deferral_stops(ledger, result: dict, profile: dict, tax_law: dict, year) -> 
             if total > limits["elective_deferral"]:
                 above[person] = round(total - _limit(profile, "primary" if person == "joint" else person, limits, year), 2)
         excess = round(sum(amount for amount in above.values() if amount > 0), 2)
-        shown = _box_amount(form.get("line_1h_other_earned_income"), "line 1h")
+        shown = _box_amount(form.get("deferrals_above_limit_on_line_1h"), "deferrals_above_limit_on_line_1h")
+        if shown - _box_amount(form.get("line_1h_other_earned_income"), "line 1h") > _TOLERANCE:
+            return [f"form_1040.deferrals_above_limit_on_line_1h is a part of line 1h: {shown:,.2f} is more than the whole line."]
     except ValueError as exc:
         return [f"Pay above the 401(k) limit: {exc}."]
     if excess - shown - elsewhere <= _TOLERANCE:
         return []
-    return [f"The W-2s of one person show {excess:,.2f} more pay put into 401(k) and 403(b) plans than the yearly limit allows, and Form 1040 line 1h "
-            f"has {shown:,.2f}. The part above the limit is taxable this year, also when the plan pays it back by April 15: add it to line 1h and "
-            "tell the person to ask one plan to pay it back. For Roth money, or a 403(b) catch-up of 15 years, record that part in "
+    return [f"The W-2s of one person show {excess:,.2f} more pay put into 401(k) and 403(b) plans than the yearly limit allows, and the return has "
+            f"{shown:,.2f} of it (form_1040.deferrals_above_limit_on_line_1h). The part above the limit is taxable this year, also when the plan pays it back by "
+            "April 15: record it in that field, add it to line 1h, and tell the person to ask one plan to pay it back. For Roth money, or a 403(b) catch-up of 15 years, record that part in "
             "form_1040.deferrals_above_limit_not_on_line_1h."]
 
 
@@ -665,10 +669,15 @@ def _care_is_claimed(profile: dict) -> bool:
 
 
 def _old_inputs(inputs: dict, result: dict, profile: dict, year) -> list[str]:
-    """The inputs of Form 2441 that the return or the profile no longer has."""
+    """The inputs of Form 2441 that the return or the profile no longer has. A loss as AGI is 0 there."""
+    from agents.lib.tax_computations import _normalize_filing_status
     detail = profile.get("dependent_care_detail") or {}
     status = (result.get("meta") or {}).get("filing_status") or profile.get("filing_status")
-    now = {"agi": (result.get("form_1040") or {}).get("line_11_agi"), "filing_status": status, "tax_year": year}
+    agi = (result.get("form_1040") or {}).get("line_11_agi")
+    if isinstance(agi, (int, float)) and agi < 0:
+        agi = 0
+    now = {"agi": agi, "filing_status": _normalize_filing_status(status), "tax_year": year}
+    inputs = {**inputs, "filing_status": _normalize_filing_status(inputs.get("filing_status"))}
     now |= {name: detail[name] for name in ("qualifying_persons", "qualified_expenses") if detail.get(name)}
 
     def same(name: str, old, new) -> bool:
@@ -679,16 +688,16 @@ def _old_inputs(inputs: dict, result: dict, profile: dict, year) -> list[str]:
 
 def _tax_free_care_money(inputs: dict, year: int) -> float:
     """The most that Form 2441 lines 16 to 25 can keep out of income: the care paid, the pay of each spouse, the limit."""
-    from agents.lib.tax_computations import _normalize_filing_status, care_money_limit
+    from agents.lib.tax_computations import _DCC_DEEMED_MONTHLY_MULTI, _DCC_DEEMED_MONTHLY_ONE, _normalize_filing_status, care_money_limit
     status = _normalize_filing_status(inputs["filing_status"])
-    most = [care_money_limit(year) / (2 if status == "MFS" and not inputs.get("lived_apart_exception") else 1),
-            _box_amount(inputs.get("qualified_expenses"), "qualified_expenses")]
-    # The form counts some pay for the months of a student or a disabled spouse. Then the person works out lines 19 and 20.
-    if not inputs.get("taxpayer_student_disabled_months"):
-        most.append(_box_amount(inputs.get("taxpayer_earned_income"), "taxpayer_earned_income"))
-    if status == "MFJ" and not inputs.get("spouse_student_disabled_months"):
-        most.append(_box_amount(inputs.get("spouse_earned_income"), "spouse_earned_income"))
-    return min(most)
+    together = status == "MFJ" or status == "MFS" and not inputs.get("lived_apart_exception")
+    if together and inputs.get("spouse_earned_income") is None:
+        raise ValueError("spouse_earned_income is needed: line 19 limits the tax-free care money by the pay of the spouse, also on a separate return")
+    # The form counts some pay for each month of a student or a disabled spouse. This is the most that it can count.
+    monthly = _DCC_DEEMED_MONTHLY_ONE if inputs.get("qualifying_persons") == 1 else _DCC_DEEMED_MONTHLY_MULTI
+    pay = [_box_amount(inputs.get(f"{who}_earned_income"), f"{who}_earned_income") + monthly * (inputs.get(f"{who}_student_disabled_months") or 0)
+           for who in (("taxpayer", "spouse") if together else ("taxpayer",))]
+    return min(care_money_limit(year) / (2 if together and status == "MFS" else 1), _box_amount(inputs.get("qualified_expenses"), "qualified_expenses"), *pay)
 
 
 def care_stops(ledger, result: dict, profile: dict, year) -> list[str]:
@@ -701,6 +710,10 @@ def care_stops(ledger, result: dict, profile: dict, year) -> list[str]:
         taxable = _box_amount(form.get("line_1e_taxable_dependent_care_benefits"), "line 1e")
         received = round(boxes + _box_amount(section.get("line_13_benefits_carried_in"), "line 13")
                          - _box_amount(section.get("line_14_benefits_forfeited_or_carried_on"), "line 14"), 2)
+        told = _box_amount((profile.get("dependent_care_detail") or {}).get("employer_dcb"), "dependent_care_detail.employer_dcb")
+        if told and not boxes:
+            return [f"The profile has {told:,.2f} of care money from a job (dependent_care_detail.employer_dcb), and no W-2 record has box 10. "
+                    f"Record the box as {CARE_MONEY}, or correct the profile."]
         inputs = section.get("inputs")
         if not isinstance(inputs, dict):
             if not (boxes or credit or taxable or _care_is_claimed(profile)):
@@ -710,8 +723,8 @@ def care_stops(ledger, result: dict, profile: dict, year) -> list[str]:
         if old := _old_inputs(inputs, result, profile, year):
             return [f"Form 2441 was worked with another {', '.join(old)} than the return has now. Run compute_form_2441 again and record its whole output."]
         worked = compute_form_2441(**inputs)["credit"]
-        most = _tax_free_care_money(inputs, year)
         excluded = _box_amount(inputs.get("dependent_care_benefits"), "dependent_care_benefits")
+        most = _tax_free_care_money(inputs, year) if excluded else 0.0
     except (ValueError, TypeError, KeyError) as exc:
         return [f"Form 2441: {exc}."]
     stops = []

@@ -3489,9 +3489,9 @@ def _blank_person(person: dict) -> dict:
     return {"name": name or None} | {key: person.get(key) for key in ("ssn_last4", "dob", "occupation")}
 
 
-def _people_of(profile: dict) -> dict:
+def _people_of(profile: dict, status: str) -> dict:
     """The filers as the return prints them, from the profile."""
-    couple = _canonical_status(profile["filing_status"], "filing_status") in ("MFJ", "MFS")
+    couple = _canonical_status(status, "filing_status") in ("MFJ", "MFS")
     people = {who: profile[who] for who in (("primary", "spouse") if couple else ("primary",)) if (profile.get(who) or {}).get("first_name")}
     address = profile.get("address") or {}
     place = " ".join(part for part in (address.get("state"), address.get("zip")) if part)
@@ -3504,7 +3504,11 @@ def _old_people(result: dict, profile: dict) -> "tuple[dict | None, list[str]]":
     printed = result.get("taxpayers")
     if not isinstance(printed, dict) or not (profile.get("primary") or {}).get("first_name"):
         return None, []
-    now = _people_of(profile)
+    try:
+        now = _people_of(profile, _filing_status(profile, result))
+    except (ReturnBuilderError, ProjectionError):
+        return None, []  # the build itself says what is wrong with the status
+    _check_four_digits(profile)
     old = [f"{who}.{key}" for who in ("primary", "spouse") for key in ("name", "ssn_last4", "dob", "occupation")
            if ((printed.get(who) or {}).get(key) or None) != ((now.get(who) or {}).get(key) or None)]
     old += ["address"] if (printed.get("address") or "") != now["address"] else []
@@ -3516,6 +3520,10 @@ def _check_the_people(profile: dict) -> None:
     for who in ("primary", "spouse") if joint else ("primary",):
         if not (profile.get(who) or {}).get("first_name"):
             raise ReturnBuilderError(f"Set {who}.first_name in taxpayer_profile.json")
+    _check_four_digits(profile)
+
+
+def _check_four_digits(profile: dict) -> None:
     for person in (profile["primary"], profile.get("spouse") or {}, *(profile.get("dependents") or [])):
         if person.get("ssn_last4") is not None and not re.fullmatch(r"(XXX-XX-)?[0-9]{4}", str(person["ssn_last4"])):
             raise ReturnBuilderError("An ssn_last4 in taxpayer_profile.json holds more than the last four digits. Correct it there first")
@@ -3567,7 +3575,7 @@ def blank_result(template: dict, profile: dict, ca_status: str | None = None) ->
     result["meta"].update(tax_year=profile["tax_year"], filing_status=profile["filing_status"])
     if variant == "IT203":
         result["meta"]["ny_return_type"] = variant
-    result["taxpayers"] = _people_of(profile)
+    result["taxpayers"] = _people_of(profile, profile["filing_status"])
     people = {who: profile[who] for who in ("primary", "spouse") if who in result["taxpayers"]}
     result["dependents"] = _real_dependents(profile.get("dependents") or [])
     income = result["income_summary_by_person"]
@@ -3823,6 +3831,9 @@ def _main(argv: list) -> int:
         # is fine — as the only way past. BUILDING is still refused: the whole
         # point is that this module must not write these lines here.
         if not args.check:
+            if people:
+                write_secure(workspace / RESULT_NAME, json.dumps({**original_result, "taxpayers": people}, indent=2) + "\n")
+                print(f"Took the corrected person from taxpayer_profile.json: {', '.join(old_people)}.")
             print(f"BLOCKED: {redact(e)}", file=sys.stderr)
             return 2
         # On STDOUT, and that is deliberate: the run SUCCEEDED, so a reader
@@ -3841,7 +3852,7 @@ def _main(argv: list) -> int:
         # fixed.
         print(f"BLOCKED: {redact(e)}", file=sys.stderr)
         return _record_the_check(workspace, inputs, "BLOCKED", 2)
-    except (ReturnBuilderError, receipt.ReceiptError) as e:
+    except (ReturnBuilderError, receipt.ReceiptError, ProjectionError) as e:
         # Could not RUN — no verdict, so nothing is recorded. A receipt written
         # here would say the gate ran and disagreed, sending the agent to look
         # for a wrong line when the input is what is missing.

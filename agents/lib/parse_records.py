@@ -38,7 +38,7 @@ if _ROOT not in sys.path:
 from agents.lib.parse_utils import SourceText  # noqa: E402
 from agents.lib.secure_fs import atomic_path, redact, secure_path  # noqa: E402
 from agents.lib.tax_computations.federal.source_reconciliation import CARE_MONEY  # noqa: E402
-from agents.lib.tie_out import LedgerRecord, TieOutError, load_ledger, unprinted_amounts  # noqa: E402
+from agents.lib.tie_out import LedgerRecord, TieOutError, _is_w2c, _w2_form, load_ledger, unprinted_amounts  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
     SourceInventory,
     WorkspaceError,
@@ -229,8 +229,8 @@ _BOX_NUMBER = re.compile(r"\W*(?:box\W*)?(\d{1,2})(?![\w.,])", re.IGNORECASE)
 
 def _boxes_that_disagree(record: dict) -> list[str]:
     """The categories of a W-2 whose amount is not the one that the record itself read beside the number of the box."""
-    boxes, key_boxes = record.get("boxes"), record.get("key_boxes") or {}
-    if not isinstance(boxes, dict) or record.get("skipped") or not re.fullmatch(r"W-?2", str(record.get("form_type")).strip(), re.IGNORECASE):
+    boxes, key_boxes, form = record.get("boxes"), {CARE_MONEY: 0} | (record.get("key_boxes") or {}), str(record.get("form_type"))
+    if not isinstance(boxes, dict) or record.get("skipped") or _w2_form(form) is None or _is_w2c(form):
         return []
     read: dict[str, list[float]] = {}
     for label, value in boxes.items():
@@ -248,7 +248,7 @@ def _boxes_that_disagree(record: dict) -> list[str]:
 def _require_printed_amounts(workspace: Path) -> None:
     """The tie-out asks this again. Here the document is still open."""
     wrong = [f"{source_display_name(record['file'])}: the record read another amount beside the box of {', '.join(names)} than it has in key_boxes. "
-             "Read the box again and correct the one that is wrong" for _, record in read_records(workspace) if (names := _boxes_that_disagree(record))]
+             "Read the box again and correct the one that is wrong, or add it" for _, record in read_records(workspace) if (names := _boxes_that_disagree(record))]
     if wrong:
         raise ParseRecordError("\n  ".join(wrong))
     ledger = load_ledger(build_ledger(workspace))

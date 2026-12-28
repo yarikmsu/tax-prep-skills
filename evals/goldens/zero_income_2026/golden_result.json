@@ -29,6 +29,7 @@
     "line_1a_wages": 0,
     "line_1e_taxable_dependent_care_benefits": 0,
     "line_1h_other_earned_income": 0,
+    "deferrals_above_limit_on_line_1h": 0,
     "deferrals_above_limit_not_on_line_1h": 0,
     "line_1z_total_wages": 0,
     "line_2a_tax_exempt_interest": 0,
