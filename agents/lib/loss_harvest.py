@@ -1972,10 +1972,21 @@ def _first_later_purchase(sold: 'list[HoldingLot]', txns: 'list[dict]',
     return min(later, default=None)
 
 
+def _good_friday(year: int) -> datetime.date:
+    """Two days before Easter (the Gregorian rule of Meeus, "Astronomical Algorithms", chapter 8). No federal holiday, but the exchange is closed."""
+    a, (b, c) = year % 19, divmod(year, 100)
+    d, e = divmod(b, 4)
+    h = (19 * a + b - d - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
+    i, k = divmod(c, 4)
+    m = (32 + 2 * e + 2 * i - h - k) % 7
+    month, day = divmod(h + m - 7 * ((a + 11 * h + 22 * m) // 451) + 114, 31)
+    return datetime.date(year, month, day + 1) - datetime.timedelta(days=2)
+
+
 def _market_open(day: datetime.date) -> bool:
-    """False on weekends and on the holidays of the stock exchange. Good Friday is not known here: the page says what to do on a closed day."""
+    """False on weekends and on the yearly holidays of the stock exchange. A closing that nobody planned is not known here, and the page says so."""
     open_anyway = day.month in (4, 10) or (day.month == 11 and day.day <= 12) or (day.month, day.day) == (12, 31)  # Emancipation, Columbus, Veterans Day
-    return day.weekday() < 5 and (open_anyway or day not in dc_legal_holidays(day.year))
+    return day.weekday() < 5 and day != _good_friday(day.year) and (open_anyway or day not in dc_legal_holidays(day.year))
 
 
 def _ira_takes(lot: HoldingLot, lots: 'list[HoldingLot]', buys: 'list[ReplacementPurchase]',
@@ -2564,7 +2575,7 @@ def _pct(v) -> str:
 def _free_sale_line(lot: HoldingLot, r: HarvestReport) -> str:
     first, last, unreviewed, confirmed = (r.free_from[lot.id][key] for key in ("first", "last", "unreviewed", "confirmed"))
     return (f"- **{lot.id}: the first day to sell is {first}{f', and the last is {last}' if last else ''}** by the purchases in `holdings.json`. "
-            f"If the market is closed that day, take the next open day{' for the first, and the open day before it for the last' if last else ''}."
+            "If the exchange is closed that day for another reason, do not take the day beside it: write the next open day in `as_of` and run this again."
             + ("" if confirmed and last and last <= confirmed else
                f" **A sale{f' after {confirmed}' if confirmed else ''} is free only if nobody buys {lot.ticker} or the like from now until 30 days after it**, "
                "also not with dividends, in a 401(k), or as shares from work: `planned_purchases_through` does not cover that.")

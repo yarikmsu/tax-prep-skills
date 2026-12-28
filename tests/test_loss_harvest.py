@@ -4276,7 +4276,7 @@ def test_a_blocked_lot_names_the_days_when_its_sale_is_free(as_of, purchases, pa
     days, page = _free_days([_losing_lot("A", "VTI", "2024-01-01", 10)], [_in_window_buy(ticker, 10, date=date) for ticker, date in purchases], pairs, as_of)
     assert days == (first, last) and "This counts" not in page
     assert f"**A: the first day to sell is {first}{f', and the last is {last}' if last else ''}** by the" in page
-    assert ("take the next open day for the first, and the open day before it for the last" in page) is bool(last)
+    assert "do not take the day beside it: write the next open day in `as_of` and run this again" in page
     assert ("The loss then counts for 2027, not for 2026." in page) is ("The loss then counts" in page) is (first > "2026-12-31")
 
 
@@ -4381,9 +4381,20 @@ def test_the_free_days_need_history_only_for_themselves():
 
 @pytest.mark.parametrize("day, is_open", [
     ("2027-12-31", True), ("2026-12-24", True), ("2026-12-25", False), ("2027-01-01", False), ("2027-01-18", False), ("2026-11-11", True), ("2026-10-12", True),
-    ("2026-11-26", False), ("2027-04-16", True), ("2026-07-03", False), ("2026-12-26", False), ("2027-06-18", False)])
+    ("2026-11-26", False), ("2027-04-16", True), ("2026-07-03", False), ("2026-12-26", False), ("2027-06-18", False),
+    # Good Friday, by the calendar of the exchange: https://www.nyse.com/markets/hours-calendars
+    ("2026-04-03", False), ("2027-03-26", False), ("2028-04-14", False), ("2027-03-25", True), ("2027-03-29", True), ("2028-04-17", True)])
 def test_the_days_of_an_open_market(day, is_open):
     assert lh._market_open(datetime.date.fromisoformat(day)) is is_open
+
+
+@pytest.mark.parametrize("april, first", [("2027-04-26", "2027-05-27"), ("2027-04-29", "2027-03-29")])
+def test_a_closed_day_between_two_purchases_is_no_day_to_sell(april, first):
+    """March 26, 2027 is free of both purchases, and it is Good Friday. The open days beside it are free only by the later second one."""
+    lot = _losing_lot("A", "VTI", "2024-01-02", 10)
+    days, page = _free_days([lot], [_in_window_buy("VTI", 10, date=date) for date in ("2026-12-28", "2027-02-23", april)])
+    assert days[0] == first and "2027-03-26" not in page
+
 
 @pytest.mark.parametrize("later", [{"date": "9999-12-31"}, {"date": "2206-01-20"}, {"date": "2027-02-01", "ticker": None}, {"date": "2027-02-01", "quantity": "many"}])
 def test_a_later_row_that_is_wrong_stops_no_report(later):
