@@ -62,6 +62,7 @@ from agents.lib.workspace import (  # noqa: E402
     add_workspace_argument,
     resolve_under_workspace,
     resolve_workspace,
+    whole_interview,
 )
 
 
@@ -1993,7 +1994,7 @@ def _main(argv: "list[str]") -> int:
         except RolloverError as e:
             raise RetirementError(str(e)) from e
 
-        profile = _read_json(profile_path)
+        profile = whole_interview(_read_json(profile_path))
         inputs = _read_json(inputs_path)
         law = _read_json(law_path)
         report = build_dashboard(

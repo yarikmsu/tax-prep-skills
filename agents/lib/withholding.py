@@ -100,6 +100,7 @@ from agents.lib.workspace import (  # noqa: E402
     add_workspace_argument,
     resolve_under_workspace,
     resolve_workspace,
+    whole_interview,
 )
 
 
@@ -1219,7 +1220,7 @@ def _main(argv: list) -> int:
         if tax_law is not None:
             _validate_tax_law_year(tax_law, year)
         profile_path = workspace / "taxpayer_profile.json"
-        profile = _read_json(profile_path) if profile_path.exists() else None
+        profile = whole_interview(_read_json(profile_path)) if profile_path.exists() else None
     except (WorkspaceError, WithholdingError, ProjectionError, RolloverError) as e:
         print(f"ERROR: {redact(e)}", file=sys.stderr)
         return 1

@@ -25,7 +25,7 @@ from agents.lib.tax_computations.federal.government_benefits import _money
 from agents.lib.tax_law_fetcher import _get_path
 from agents.lib.tax_computations.state.registry import CA_FAMILY_CREDIT_LINES, STATE_SECTIONS, ca_section_key
 from agents.lib.tie_out import _qtp_filing_status, ca_values_agree
-from agents.lib.workspace import WorkspaceError, add_workspace_argument, resolve_under_workspace, resolve_workspace
+from agents.lib.workspace import WorkspaceError, add_workspace_argument, resolve_under_workspace, resolve_workspace, whole_interview
 from agents.lib.yoy_diff import _section_present
 
 
@@ -656,7 +656,7 @@ def _main(argv: list) -> int:
         name = args.name
         baseline_path = resolve_under_workspace(args.result, workspace)
         result = _read_json(baseline_path)
-        profile = _read_json(workspace / "taxpayer_profile.json")
+        profile = whole_interview(_read_json(workspace / "taxpayer_profile.json"))
         law = _read_json(workspace / f"tax_law_{year}.json")
         report = build_education_plan(result, profile, law, year, name=name, today=datetime.date.today())
         if not args.no_save:

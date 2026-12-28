@@ -873,7 +873,7 @@ def fresh_laws(plan: dict, workspace: Path) -> dict[int, dict]:
 
 
 def _main(argv=None) -> int:
-    from agents.lib.workspace import WorkspaceError, add_workspace_argument, resolve_workspace
+    from agents.lib.workspace import ShortInterviewError, WorkspaceError, add_workspace_argument, resolve_workspace, whole_interview
     parser = argparse.ArgumentParser(description=__doc__)
     add_workspace_argument(parser)
     parser.add_argument("--name", required=True)
@@ -885,7 +885,7 @@ def _main(argv=None) -> int:
         scenarios = workspace / "scenarios"
         secure_path(scenarios)  # inspect raw path: refuse an internal symlink/junction too
         plan = _read(scenarios / f"roth_plan_{args.name}.input.json")
-        result, profile = _read(workspace / "result.json"), _read(workspace / "taxpayer_profile.json")
+        result, profile = _read(workspace / "result.json"), whole_interview(_read(workspace / "taxpayer_profile.json"))
         plan = validate_plan(plan, result.get("meta", {}).get("tax_year"))
         if plan["name"] != args.name:
             raise PlanError("Plan name differs from its input filename")
@@ -900,6 +900,9 @@ def _main(argv=None) -> int:
         write_secure(scenarios / f"roth_plan_{args.name}.md", render_markdown(report))
         print("Saved the reviewed Roth plan JSON and Markdown under scenarios/.")
         return 0
+    except ShortInterviewError as exc:
+        print(f"Roth plan refused: {exc}", file=sys.stderr)
+        return 2
     except WorkspaceError:
         print("Roth plan refused: workspace unavailable.", file=sys.stderr)
         return 2

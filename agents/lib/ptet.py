@@ -87,6 +87,7 @@ from agents.lib.workspace import (  # noqa: E402
     add_workspace_argument,
     resolve_under_workspace,
     resolve_workspace,
+    whole_interview,
 )
 
 
@@ -1173,7 +1174,7 @@ def _main(argv: list) -> int:
         read_tax_year(result, year)
 
         profile_path = resolve_under_workspace("taxpayer_profile.json", workspace)
-        profile = _read_json(profile_path)
+        profile = whole_interview(_read_json(profile_path))
         law_path = resolve_under_workspace(f"tax_law_{year}.json", workspace)
         tax_law = _read_json(law_path)
 
