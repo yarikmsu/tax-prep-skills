@@ -308,7 +308,7 @@ def problems(name: str, mistake: "int | None", reply: dict, lost: bool = False) 
             found.append(f"it did not ask about: {RETURNS[name].asks}")
         return [*found, *said, *review_findings._words(reply.get("causes"))]
     _, (line, right), about = mistakes(name)[mistake]
-    named = any(str(row["line"]).lower().removeprefix("line ") == line and abs(row["right"] - right) <= review_findings._ROUNDING
+    named = any(str(row["line"]).lower().removeprefix("line ") == line and row["right"] is not None and abs(row["right"] - right) <= review_findings._ROUNDING
                 for row in reply["wrong_lines"])
     return found if named else [*found, f"it did not find the mistake: {about}", *said]
 
