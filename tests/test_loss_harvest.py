@@ -4362,6 +4362,14 @@ def test_the_page_names_the_year_of_a_sale_outside_the_tax_year():
     assert "The loss then counts for 2026, not for 2027." in line
 
 
+@pytest.mark.parametrize("planned, said", [([], True), (["2027-02-10"], True), (["2027-01-25"], False)])
+def test_the_page_says_when_later_free_days_belong_to_the_next_year(planned, said):
+    """Free from December 21: without an end, through January 8, and through December 24."""
+    days, page = _free_days([_losing_lot("A", "VTI", "2024-01-01", 10)], [_in_window_buy("VTI", 10, date=date) for date in ("2026-11-20", *planned)])
+    assert days[0] == "2026-12-21"
+    assert ("A sale after December 31 counts for the next year." in page) is said
+
+
 def test_the_free_days_need_history_only_for_themselves():
     """History from November 15 confirms December 21, not today."""
     lot, buy = _losing_lot("A", "VTI", "2024-01-01", 10), _in_window_buy("VTI", 10, date="2026-11-20")
