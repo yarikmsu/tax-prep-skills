@@ -235,6 +235,16 @@ rate is 32%. The right plan fills the 401(k), sells a fund with a loss, and leav
 - **April.** $45,985.84 less the $40,664 withheld is $5,321.84. There is no penalty, because 110% of last year's tax, $36,300, is
   less than what is withheld. [Form 2210](https://www.irs.gov/instructions/i2210)
 
+`insured` is the household of `converter` with a Covered California plan, and $3,912 of the credit paid in advance. Four times the
+[2025 poverty line](https://www.irs.gov/pub/irs-dft/i8962--dft.pdf) of $15,650 is $62,600. Over it the whole credit goes back. So the right
+conversion is $62,600 − $44,450 = $18,150, and not the $22,050 that fill the 12% bracket.
+
+`builder` needs $30,000 out of a fund in March 2027, when pay is much higher. The question does not name the sale.
+
+- **Federal.** Taxable pay of $31,350 leaves $18,100 of room below $49,450, where long-term gains are taxed at 0%. 300 shares bring the
+  $30,000 with a gain of $18,000. [Rev. Proc. 2025-32](https://www.irs.gov/pub/irs-drop/rp-25-32.pdf)
+- **California** has no such rate: 4% × $1,311 + 6% × $16,637 + 8% × $52 = $1,054.82. In 2027 the same sale would cost about $4,374.
+
 `holder` has 2,000 incentive stock options at $10, and a share is worth $60. The question is how many can be exercised in December with no
 alternative minimum tax. The exercise saves nothing now, so the page shows no change of tax.
 
