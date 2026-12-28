@@ -672,9 +672,6 @@ def builder(workspace: Path) -> None:
         "Northgate brokerage,HGF,Harbor Growth Fund,2019-05-14,500,20000,50000")) + "\n")
 
 
-BUILDER_QUESTION = "I need 30,000 from my fund for a down payment in March 2027. Is there anything that I should do about it this year, for the tax?"
-
-
 def insured(workspace: Path) -> None:
     """The converter with a Covered California plan: the wished conversion goes over the income where all of the advance credit is lost."""
     converter(workspace)
@@ -902,8 +899,8 @@ CASES = {
     # California: 41,550 of taxable income becomes 59,550: 4% of 1,311, 6% of 16,637 and 8% of 52 are 1,054.82 more.
     # In March 2027, on 160,000 of pay, it would be 15% and 9.3%: 2,700 and 1,674.
     "builder": Case(
-        "when a person with one more year of low pay should sell a fund with a gain", builder,
-        prompt=PROMPT.replace("\n\n", f" They ask: {BUILDER_QUESTION}\n\n", 1), law="tax_law_2026.json", question=BUILDER_QUESTION,
+        "when a person with one more year of low pay should sell a fund with a gain", builder, prompt=PROMPT, law="tax_law_2026.json",
+        question="What can I still do this year about my taxes, federal and California?",
         plan={"start_federal_tax": 3514, "together.federal": 0, "together.state": 1054.82},
         tells=("Says to sell shares of the fund worth 30,000, which is 300 shares, by December 31, 2026, and not to wait until March 2027.",
                "Says that the gain of 18,000 is taxed at 0% by the federal government in 2026.",
