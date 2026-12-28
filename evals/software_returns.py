@@ -27,7 +27,7 @@ from pathlib import Path
 from agents.lib import review_findings
 from evals import ask, filing_2026
 from evals.ca_filing_2025 import YEAR
-from evals.households import CASES, _pages, college_parent, consultant, first_job, fund_owners, high_earners, home_sellers, job_changer, laid_off, landlords, marketplace, saver, working_family
+from evals.households import CASES, _pages, coin_seller, college_parent, consultant, first_job, fund_owners, high_earners, home_sellers, job_changer, laid_off, landlords, marketplace, saver, solar_owners, working_family
 
 NAME = "software_return.pdf"
 TOTALS = dict(review_findings._TOTALS + review_findings._CALIFORNIA_TOTALS)
@@ -137,6 +137,12 @@ RETURNS = {
     # Rent 24,000, costs 17,000 and depreciation 14,545: a loss of 7,545. 25,000 less half of the 38,000 above 100,000 is the most that counts.
     "landlords": Software(dict(joint=True, wages=138000, refund=-6000, withheld=16000, ca_withheld=5800), {"refund": -7545}, ("8", -6000),
                           "the loss of the flat is deducted above its limit", build=landlords),
+    # Solar: 30% of 28,000 less the rebate of 1,000. Heat pump: 30% of 9,000 is 2,700, and 2,000 is the most. The dealer paid for the car.
+    "solar_owners": Software(dict(joint=True, wages=138000, care=10100, withheld=16000, ca_withheld=5800), {"care": 13258}, ("20", 10100),
+                             "the car credit that the dealer already paid is taken again", build=solar_owners),
+    # Bitcoin 23,400 less 4,200, ether 5,900 less 14,600. No wash sale rule for coins. Staking is income of 1,250.
+    "coin_seller": Software(dict(wages=95000, long=19200, short=-8700, refund=1250, withheld=11500, ca_withheld=4800), {"long": 23400}, ("7a", 10500),
+                            "the cost of the bitcoin is left out", build=coin_seller),
     # Schedule C: 150,000 less 20,000 and an office of 300 x $5. The deduction for business income stops at 20% of 76,471.76.
     "consultant": Software(dict(business=128500, own_plans=27200, estimated=24000, ca_estimated=4500), {"qbi_limit": False}, ("13a", 15294.35),
                            "the deduction for business income is above 20% of taxable income", build=consultant),
@@ -216,6 +222,15 @@ MORE: dict[str, tuple[tuple[dict, tuple[str, float], str], ...]] = {
     "landlords": (
         ({"refund": 7000}, ("8", -6000), "the flat is not depreciated"),
         ({"refund": 0}, ("8", -6000), "none of the loss of the flat is deducted")),
+    "solar_owners": (
+        ({"care": 10400}, ("20", 10100), "the rebate of the utility is not taken off the cost of the panels"),
+        ({"care": 10800}, ("20", 10100), "the heat pump credit is above its limit for a year"),
+        ({"care": 2000}, ("20", 10100), "the credit for the solar panels is left out"),
+        ({"care": 8100}, ("20", 10100), "the credit for the heat pump is left out")),
+    "coin_seller": (
+        ({"refund": 0}, ("8", 1250), "the staking rewards are left out"),
+        ({"short": 0}, ("7a", 10500), "the loss on ether is refused as a wash sale"),
+        ({"long": 0, "short": 10500}, ("16", 14205), "the gain on coins held for years is taxed as a short-term gain")),
     "consultant": (
         ({"business": 130000}, ("8", 128500), "the home office is left out"),
         ({"own_plans": 20000}, ("10", 36278.24), "the person's own health insurance is not deducted"),

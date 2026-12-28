@@ -823,6 +823,62 @@ FLAT = """- **Flat:** Alex and Robin bought 77 Oak Street, Unit 4 together in Fe
 """
 
 
+def solar_owners(workspace: Path) -> None:
+    """Two jobs, solar panels, a heat pump, and an electric car whose credit the dealer already took off the price."""
+    documents = _workspace(workspace, profile("MFJ", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer"),
+                                                      "spouse": ("Robin", "Sample", "8765", "1986-11-15", "Nurse")},
+                                              has_energy_credits=True, has_ev_purchase=True), GREEN_HOME)
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 81000, 10000, 3100)
+    write_w2(documents / "W2_Harbor.pdf", "Harbor Health Group", "98-7654321", "Robin Sample", 57000, 6000, 2700)
+    _document(documents / "Solar_Invoice.pdf", "Final invoice, 2025-05-22", [
+        ("Contractor", "Bay Sun Electric"), ("Work", "Solar panels on the roof of 418 Mission Street, 7 kW, labor included"),
+        ("Permission to operate from the utility", "2025-06-03"), ("Paid in full by the owners", "28,000.00")])
+    _document(documents / "Solar_Rebate.pdf", "Rebate letter, 2025-07-01", [
+        ("From", "City Municipal Power, a public utility"), ("Program", "Rooftop solar rebate for residential customers"),
+        ("Paid to", "Alex Sample and Robin Sample"), ("Amount", "1,000.00")])
+    _document(documents / "Heat_Pump_Invoice.pdf", "Final invoice, 2025-10-09", [
+        ("Contractor", "Redwood Heating"), ("Work", "Electric air-source heat pump for the whole house, labor included, in use since 2025-10-09"),
+        ("Manufacturer code (QMID)", "K7M2"), ("Efficiency", "Highest CEE tier of January 1, 2025"), ("Paid in full by the owners", "9,000.00")])
+    _document(documents / "Car_Sellers_Report.pdf", "Clean vehicle seller's report, accepted by the IRS on 2025-08-14", [
+        ("Dealer", "South Bay Motors"), ("Buyers", "Alex Sample and Robin Sample"), ("Vehicle", "New electric sedan, model year 2025"),
+        ("Date of sale and delivery", "2025-08-14"), ("Manufacturer's suggested price", "46,500.00"), ("Maximum credit", "7,500.00"),
+        ("Credit transferred to the dealer at the sale", "Yes, 7,500.00, taken off the price")])
+    _answer(workspace, "No mortgage, property tax, medical or other itemized cost.",
+            "The house has no mortgage. Property tax of $6,200 and state tax are the only itemized costs, so the standard deduction is larger.")
+
+
+GREEN_HOME = """- **House:** 418 Mission Street, their own and only home since 2016. It is not new. No work space and no tenant.
+- **Panels and heat pump:** new, paid in 2025 with their own savings, no loan and no other rebate. No energy credit is carried over from 2024,
+  and they made no other improvement for energy.
+- **Car:** for the family only, never for work. Their 2024 income was $131,000. They bought no other electric car in 2025.
+"""
+
+
+def coin_seller(workspace: Path) -> None:
+    """A job, and coins sold through an exchange whose form gives no cost: a long gain, a short loss bought back, and staking."""
+    documents = _workspace(workspace, profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer")},
+                                              has_capital_gains=True, has_crypto=True), COINS)
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 95000, 11500, 4800)
+    for number, (coin, units, sold, proceeds) in enumerate((("BTC", "0.20000000", "2025-07-15", "23,400.00"), ("ETH", "4.00000000", "2025-04-08", "5,900.00")), 1):
+        _document(documents / f"1099DA_Pacific_{number}.pdf", f"Form 1099-DA — Digital Asset Proceeds From Broker Transactions — {filing.YEAR}", [
+            ("FILER'S name", "Pacific Coin Exchange"), ("RECIPIENT'S name", "Alex Sample"), ("1b Name of digital asset", coin), ("1c Number of units", units),
+            ("1d Date acquired", ""), ("1e Date sold or disposed of", sold), ("1f Proceeds", proceeds), ("1g Cost or other basis", ""),
+            ("2 Check if basis reported to IRS", "No"), ("4 Federal income tax withheld", "0.00"), ("9 Check if a noncovered security", "Yes")])
+    write_secure(documents / "coins_all_years.csv", "date,action,coin,units,usd_with_fees,note\n"
+                 "2022-11-21,buy,BTC,0.20000000,4200.00,\n2025-01-06,buy,ETH,4.00000000,14600.00,\n2025-04-08,sell,ETH,4.00000000,5900.00,\n"
+                 "2025-04-10,buy,ETH,4.00000000,6300.00,\n2025-07-15,sell,BTC,0.20000000,23400.00,\n"
+                 "2025-12-31,staking reward,ETH,0.38000000,1250.00,sum of the year at the price of each day it was received\n")
+    _answer(workspace, "**Digital assets:** no.", "**Digital assets:** yes, see below.")
+
+
+COINS = """- **Coins:** everything is in one account at Pacific Coin Exchange. `coins_all_years.csv` is the whole history since the account was opened, with
+  every fee already in the amounts. Alex never moved a coin in or out, and has no other wallet, coin or token.
+- **Staking:** the $1,250 comes from holding the coins, not from a business. The exchange sends no form for it. None of these rewards was sold.
+- **No loss is carried over** from 2024, federal or California. No other sale in 2025.
+- **Rent:** California AGI is over the renter's credit limit of 2025 for one person ($53,994).
+"""
+
+
 def consultant(workspace: Path) -> None:
     """One person who lives from a business: home office, own health insurance, a SEP-IRA and payments during the year."""
     documents = _workspace(workspace, profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Consultant")},

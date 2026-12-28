@@ -1040,7 +1040,17 @@ LANDLORDS = {
     "form_1040.line_11_agi": 132000, "form_1040.line_12_standard_deduction": 31500, "form_1040.line_15_taxable_income": 100500,
     "form_1040.line_16_tax": 11938, "form_1040.line_24_total_tax": 11938, "form_1040.line_35a_refund": 4062,
     "california_540.line_19": 120588, "california_540.line_31": 4415.14, "california_540.line_64": 4109.14, "california_540.line_115": 1690.86}
-BY_HAND = {"landlords": LANDLORDS, "home_sellers": HOME_SELLERS, "marketplace": MARKETPLACE, "laid_off": LAID_OFF, "working_family": WORKING_FAMILY, "consultant": CONSULTANT, "first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
+# Tax: 2,385 + 12% x 73,100 + 22% x 9,550. California: twice 1,987.41 and 8% x 11,504, less 306.
+SOLAR_OWNERS = {
+    "form_1040.line_11_agi": 138000, "form_1040.line_12_standard_deduction": 31500, "form_1040.line_15_taxable_income": 106500,
+    "form_1040.line_16_tax": 13258, "form_1040.line_24_total_tax": 3158, "form_1040.line_35a_refund": 12842,
+    "california_540.line_19": 126588, "california_540.line_31": 4895.14, "california_540.line_64": 4589.14, "california_540.line_115": 1210.86}
+# Tax: the table's 12,630 on 80,500 and 15% x 10,500. California: 3,201.97 and 9.3% x 28,320, less 153.
+COIN_SELLER = {
+    "form_1040.line_11_agi": 106750, "form_1040.line_12_standard_deduction": 15750, "form_1040.line_15_taxable_income": 91000,
+    "form_1040.line_16_tax": 14205, "form_1040.line_24_total_tax": 14205, "form_1040.line_37_amount_owed": 2705,
+    "california_540.line_19": 101044, "california_540.line_31": 5835.73, "california_540.line_64": 5682.73, "california_540.line_111": 882.73}
+BY_HAND = {"solar_owners": SOLAR_OWNERS, "coin_seller": COIN_SELLER, "landlords": LANDLORDS, "home_sellers": HOME_SELLERS, "marketplace": MARKETPLACE, "laid_off": LAID_OFF, "working_family": WORKING_FAMILY, "consultant": CONSULTANT, "first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
 
 
 @pytest.mark.parametrize("name", software_returns.RETURNS)
