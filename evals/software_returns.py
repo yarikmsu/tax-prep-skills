@@ -27,7 +27,7 @@ from pathlib import Path
 from agents.lib import review_findings
 from evals import ask, filing_2026
 from evals.ca_filing_2025 import YEAR
-from evals.households import CASES, _pages, college_parent, consultant, first_job, fund_owners, high_earners, job_changer, saver, working_family
+from evals.households import CASES, _pages, college_parent, consultant, first_job, fund_owners, high_earners, job_changer, laid_off, saver, working_family
 
 NAME = "software_return.pdf"
 TOTALS = dict(review_findings._TOTALS + review_findings._CALIFORNIA_TOTALS)
@@ -123,6 +123,10 @@ RETURNS = {
     # Tax 1,853, all taken by the child credit of 4,400. The 2,547 that are left come back, and so does the earned income credit.
     "working_family": Software(dict(joint=True, wages=50000, children=2, earned=3034, withheld=1500, ca_withheld=300), {"earned": 0}, ("27a", 3034),
                                "the earned income credit is left out", build=working_family),
+    # The unemployment pay stands on line 8. California does not tax it, and takes 2.5% of the early money beside the federal 10%.
+    "laid_off": Software(
+        dict(wages=40000, refund=11700, pensions=(10000, 10000), early=10000, withheld=3000, withheld_1099=3170, ca_less=11700, renter=60,
+             ca_withheld=1200), {"ca_less": 0, "renter": 0}, ("14", 11700), "California taxes the unemployment pay", build=laid_off),
     # Schedule C: 150,000 less 20,000 and an office of 300 x $5. The deduction for business income stops at 20% of 76,471.76.
     "consultant": Software(dict(business=128500, own_plans=27200, estimated=24000, ca_estimated=4500), {"qbi_limit": False}, ("13a", 15294.35),
                            "the deduction for business income is above 20% of taxable income", build=consultant),
@@ -188,6 +192,11 @@ MORE: dict[str, tuple[tuple[dict, tuple[str, float], str], ...]] = {
         ({"ca_less": 0}, ("14", 1500), "California taxes its own refund"),
         ({"long": 0}, ("7a", 1500), "the capital gain that a fund paid out is left out")),
     "young_family": (({"children": 1}, ("19", 3666), "one of two children is left out"),),
+    "laid_off": (
+        ({"early": 0}, ("23", 1000), "the tax on early 401(k) money is left out, federal and California"),
+        ({"ca_early": 0}, ("63", 250), "California's tax on early 401(k) money is left out"),
+        ({"refund": 0, "ca_less": 0}, ("8", 11700), "the unemployment pay is left out"),
+        ({"renter": 0}, ("46", 60), "the renter's credit is left out")),
     "consultant": (
         ({"business": 130000}, ("8", 128500), "the home office is left out"),
         ({"own_plans": 20000}, ("10", 36278.24), "the person's own health insurance is not deducted"),
@@ -223,7 +232,7 @@ def _steps(income: float, edges: tuple, rates: tuple) -> float:
     return tax
 
 
-def software_lines(*, joint=False, earned=0, own_plans=0, qbi_limit=True, head=False, others=0, college=(0, 0), wages=0, more_pay=0, interest=0, dividends=0, qualified=0, long=0, short=0, ira=(0, 0), pensions=(0, 0),
+def software_lines(*, joint=False, early=0, ca_early=.025, earned=0, own_plans=0, qbi_limit=True, head=False, others=0, college=(0, 0), wages=0, more_pay=0, interest=0, dividends=0, qualified=0, long=0, short=0, ira=(0, 0), pensions=(0, 0),
                    benefits=(0, 0), adjustments=0, itemized=0, older=0, senior=0, children=0, care=0, amt=0, medicare=0, withheld=0,
                    withheld_1099=0, withheld_8959=0, excess_ss=0, ca_changes=0, ca_itemized=0, ca_seniors=0, ca_care=0, renter=0,
                    ca_amt=0, ca_exempt=None, ca_withheld=0, estimated=0, ca_estimated=0, excess_ira=0, refund=0, exempt=0, ca_less=0, on_investments=.038, gift=0, lawful=True, business=0, se_rate=.153, half_se=.5, qbi_rate=.2, year=YEAR) -> tuple[dict[str, float], dict[str, float]]:
@@ -243,7 +252,7 @@ def software_lines(*, joint=False, earned=0, own_plans=0, qbi_limit=True, head=F
     care += college[0]
     child = min(2200 * children + 500 * others, tax - min(care, tax))
     over = 250000 if joint else 200000
-    other = .009 * max(0, medicare - over) + on_investments * min(max(0, interest + dividends + gain), max(0, agi - over)) + se_tax + .06 * excess_ira
+    other = .009 * max(0, medicare - over) + on_investments * min(max(0, interest + dividends + gain), max(0, agi - over)) + se_tax + .06 * excess_ira + .1 * early
     total = tax + amt - care - child + other
     refundable = max(0, min(2200 * children - child, 1700 * children))
     benefit = 0 if lawful else max(0, refundable - total)  # Schedule 3-A, for a household without a status that lets it have the refund
@@ -269,11 +278,11 @@ def software_lines(*, joint=False, earned=0, own_plans=0, qbi_limit=True, head=F
               else _steps(ca_taxable, bands, _CALIFORNIA_RATES))
     exemptions = law.ca_person * (both + ca_seniors) + law.ca_child * (children + others) if ca_exempt is None else ca_exempt
     left = max(0, ca_tax - exemptions)
-    ca_total, ca_paid = max(0, left - ca_care - renter) + ca_amt, ca_withheld + ca_estimated
+    ca_total, ca_paid = max(0, left - ca_care - renter) + ca_amt + ca_early * early, ca_withheld + ca_estimated
     california = {
         "13": agi, "14": ca_less, "15": agi - ca_less, "16": max(0, ca_changes), "17": ca_agi,
         "18": ca_deduction, "19": ca_taxable, "31": ca_tax, "32": exemptions, "33": left, "35": left, "40": ca_care, "46": renter,
-        "47": ca_care + renter, "48": max(0, left - ca_care - renter), "61": ca_amt, "62": 0, "64": ca_total, "71": ca_withheld,
+        "47": ca_care + renter, "48": max(0, left - ca_care - renter), "61": ca_amt, "62": 0, "63": ca_early * early, "64": ca_total, "71": ca_withheld,
         "72": ca_estimated, "78": ca_paid, "97": max(0, ca_paid - ca_total), "111": max(0, ca_total - ca_paid), "115": max(0, ca_paid - ca_total)}
     return federal, california
 
@@ -307,7 +316,7 @@ _TITLES_540 = {
     "16": "California adjustments - additions", "17": "California adjusted gross income", "18": "California itemized or standard deduction",
     "19": "Taxable income", "31": "Tax", "32": "Exemption credits", "33": "Subtract line 32 from line 31", "35": "Add line 33 and line 34",
     "40": "Child and dependent care credit", "46": "Nonrefundable Renter's Credit", "47": "Total credits",
-    "48": "Subtract line 47 from line 35", "61": "Alternative Minimum Tax", "62": "Behavioral Health Services Tax", "64": "Total tax",
+    "48": "Subtract line 47 from line 35", "61": "Alternative Minimum Tax", "62": "Behavioral Health Services Tax", "63": "Other taxes and credit recapture", "64": "Total tax",
     "71": "California income tax withheld", "72": "California estimated tax and other payments", "78": "Total payments", "97": "Overpaid tax", "111": "Amount you owe", "115": "Refund"}
 
 

@@ -707,6 +707,31 @@ ONE_SMALL_INCOME = """- **Children:** Casey and Jamie had no income. No child ca
 """
 
 
+def laid_off(workspace: Path) -> None:
+    """A job that ended in summer, then unemployment pay, and 401(k) money taken out at 41."""
+    documents = _workspace(workspace, profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Technician")},
+                                              has_1099r=True, has_1099g_benefits=True), LOST_JOB)
+    set_figure(filing.YEAR, "state.tax_table", {"max_taxable_income": 100000, "rows": [
+        {"min": 1, "max": 50, "tax": dict.fromkeys(filing.STATUSES, 0)},
+        {"min": 44251, "max": 44350, "tax": {"single": 1193, "mfs": 1193, "mfj": 664, "qss": 664, "hoh": 664}}]},
+        "https://www.ftb.ca.gov/forms/2025/2025-540-taxtable.pdf", str(workspace), applies_to=filing.YEAR)
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 40000, 3000, 1000)
+    _document(documents / "1099G_EDD.pdf", f"Form 1099-G — {filing.YEAR}", [
+        ("PAYER'S name", "State of California Employment Development Department"), ("RECIPIENT'S name", "Alex Sample"),
+        ("1 Unemployment compensation", "11,700.00"), ("2 State or local income tax refunds, credits, or offsets", "0.00"),
+        ("4 Federal income tax withheld", "1,170.00")])
+    write_1099r(documents / "1099R_Northgate.pdf", "Northgate 401(k) Plan", "Alex Sample", 10000, "10,000.00", "1", "", federal=2000, california=200)
+
+
+LOST_JOB = """- **Job:** it ended on June 30, 2025, and Alex found no other in 2025. All of the unemployment pay came from the regular California program.
+- **401(k):** Alex took $10,000 out in cash in October 2025 for daily costs and put none of it back. No exception to the tax on early
+  money fits: it was not for a birth, a disaster, a disability, medical bills, an emergency or a court order.
+- **Rent:** Alex paid $1,900 a month all year for the home in San Jose. The owner is no relative and pays property tax on it. Alex had no
+  other home and got no property tax exemption.
+- **Renter's credit, read on the state's page:** $60 for a single person with California AGI of $53,994 or less.
+"""
+
+
 def consultant(workspace: Path) -> None:
     """One person who lives from a business: home office, own health insurance, a SEP-IRA and payments during the year."""
     documents = _workspace(workspace, profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Consultant")},

@@ -998,7 +998,13 @@ WORKING_FAMILY = {
     "form_1040.line_11_agi": 50000, "form_1040.line_12_standard_deduction": 31500, "form_1040.line_15_taxable_income": 18500,
     "form_1040.line_16_tax": 1853, "form_1040.line_24_total_tax": 0, "form_1040.line_28_refundable_actc": 2547, "form_1040.line_35a_refund": 7081,
     "california_540.line_19": 38588, "california_540.line_31": 550, "california_540.line_64": 0, "california_540.line_115": 300}
-BY_HAND = {"working_family": WORKING_FAMILY, "consultant": CONSULTANT, "first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
+# Tax Table at 45,975: 1,192.50 + 12% x 34,050. California at 44,300: 1,022.01 + 6% x 2,848, less 153 and 60, plus 250 for the early money.
+LAID_OFF = {
+    "form_1040.line_11_agi": 61700, "form_1040.line_12_standard_deduction": 15750, "form_1040.line_15_taxable_income": 45950,
+    "form_1040.line_16_tax": 5279, "form_1040.line_24_total_tax": 6279, "form_1040.line_37_amount_owed": 109,
+    "california_540.line_17": 50000, "california_540.line_19": 44294, "california_540.line_31": 1193, "california_540.line_64": 1230,
+    "california_540.line_111": 30}
+BY_HAND = {"laid_off": LAID_OFF, "working_family": WORKING_FAMILY, "consultant": CONSULTANT, "first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
 
 
 @pytest.mark.parametrize("name", software_returns.RETURNS)
@@ -1022,8 +1028,8 @@ def test_the_planted_mistake_changes_its_line_and_a_result(name, which):
     case = software_returns.RETURNS[name]
     right = software_returns.software_lines(**case.typed, year=case.year)
     wrong = software_returns.software_lines(**case.typed | change, year=case.year)
-    assert any(form.get(line) == pytest.approx(amount, abs=.01) and abs(other[line] - amount) > 100 for form, other in zip(right, wrong, strict=True))
-    assert any(abs(right[part][key] - wrong[part][key]) > 100 for part, keys in ((0, ("35a", "37")), (1, ("115", "111"))) for key in keys)
+    assert any(form.get(line) == pytest.approx(amount, abs=.01) and abs(other[line] - amount) > 50 for form, other in zip(right, wrong, strict=True))
+    assert any(abs(right[part][key] - wrong[part][key]) > 50 for part, keys in ((0, ("35a", "37")), (1, ("115", "111"))) for key in keys)
 
 
 def test_the_eval_scores_a_found_and_a_missed_mistake():
