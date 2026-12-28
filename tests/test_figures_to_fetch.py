@@ -121,12 +121,21 @@ def test_freshness_answers_for_a_plan_too(tmp_path):
         assert done.returncode == 0, done.stderr
         answer = json.loads(done.stdout)
         assert answer["status"] == status and list(answer)[1] == "this_plan" and "this_return" not in answer
-        assert answer["recommendation"].startswith("Follow `this_plan`") and "needed 2025`" not in answer["recommendation"]
+        assert "needed 2025`" not in answer["recommendation"] and ("needed 2025 --plan`" in answer["recommendation"]) is (status == "INCOMPLETE")
+        assert ("from an IRS draft: federal.salt_cap.amount" in answer["recommendation"]) is draft
         return answer["this_plan"]
 
-    assert said().startswith("Cannot tell which figures this plan needs: "), "no profile yet"
+    draft = False
+    assert said().startswith("Cannot tell which figures this plan needs: ") and "Correct the profile with /tax-setup" in said(), "no profile yet"
     person.write_text(json.dumps(households.profile("MFJ", ALEX)))
     assert said().startswith("Every figure that `needed 2025 --plan` lists is here.") and "days ago" not in said() and "look for them" not in said()
+    assert "does not cover Medicare, a foreign currency" in said() and "`retirement_conformity.CA`" in said()
+    source, draft = law["_provenance"].get("federal.salt_cap.amount"), True
+    law["_provenance"]["federal.salt_cap.amount"] = {**next(iter(law["_provenance"].values())), "source": "https://www.irs.gov/pub/irs-dft/f1040sa--dft.pdf"}
+    assert said()
+    law["_provenance"]["federal.salt_cap.amount"], draft = source, False
+    if source is None:
+        del law["_provenance"]["federal.salt_cap.amount"]
     assert "federal.tax_table" in _freshness(tmp_path)["this_return"]
     law["federal"]["ira_limits"]["contribution_limit"] = None
     assert said().startswith("This plan still needs: federal.ira_limits.contribution_limit.")

@@ -3602,16 +3602,16 @@ def _for_this_plan(result: dict, workspace: str, year: int) -> dict:
     try:
         rows, notes = _needed_figures(workspace, year, plan=True)
     except ValueError as e:
-        said.append(f"Cannot tell which figures this plan needs: {redact(e)}")
+        said.append(f"Cannot tell which figures this plan needs: {redact(e)}. Correct the profile with /tax-setup, then run this again.")
     else:
         said.append("This plan still needs: " + ", ".join(row["path"] for row in rows) + "." if rows else
                     f"Every figure that `needed {year} --plan` lists is here.")
-        said += notes
+        said += [*notes, "The list does not cover Medicare, a foreign currency or the penalty rates."]
     age = result["age_days"]
     if age is None or age > _FRESHNESS_DAYS:
         said.append(f"The figures were fetched {'on an unknown day' if age is None else f'{age} days ago'}: search the web for new law since then.")
     return {"status": result["status"], "this_plan": " ".join(said)} | result | {
-        "recommendation": "Follow `this_plan`. The status and `null_fields` are about a finished return: do not fetch the other empty fields for a plan."}
+        "recommendation": result["recommendation"].replace(f"needed {year}`", f"needed {year} --plan`")}
 
 
 def _needed_main(workspace: str, year: int, *, plan: bool) -> int:
