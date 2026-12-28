@@ -307,7 +307,7 @@ Check it against the papers of the household: work the return out yourself from 
 - Compare the itemized deductions with the standard deduction. State income tax and state disability insurance count.
 - Take the figures that change each year (brackets, limits, standard deductions, credit amounts) from tax_law_{year}.json. When one that
   you need is not there or in the list below, do not use one that you remember: name it in the questions. One that answers.md
-  says was read on an official page counts too, unless it is for another year. Below the ceiling of the Tax Table, use the table's row.
+  says was read on an official page for {year} counts too. Below the ceiling of the Tax Table, use the table's row.
 - Look for what the software return leaves out too: a document, a deduction, a credit, a tax, or a difference between the state and
   the federal rules.
 - Software rounds to whole dollars. A line is wrong only when it differs by more than $5.
@@ -661,18 +661,29 @@ def _write_papers(workspace: Path, year: int, kind: str, ask: str, mark: str, li
 
 def _named_elsewhere(workspace: Path, year: int, software: tuple[str, ...]) -> list[str]:
     """Files outside documents/ that the answers name without what they show: the papers do not hold them."""
-    answers = _household_answers(workspace)
-    known = {receipt._file_digest(workspace / name) for name in (*source_inventory(workspace).documents, *software)}
+    answers, documents = _household_answers(workspace), source_inventory(workspace).documents
+    known = {receipt._file_digest(workspace / name) for name in (*documents, *software)}
     found = set()
     for quoted, plain in re.findall(r"`([^`\n]+)`|([\w./-]+\.\w{2,5}\b)", answers):
         try:
             path = resolve_under_workspace(quoted or plain, workspace)
-            if (path.suffix.lower() not in (".json", ".md") and path.is_file() and receipt._file_digest(path) not in known
-                    and not _person_read(path.name, answers, year)[0]):
-                found.add(path.relative_to(workspace.resolve()).as_posix())
-        except (OSError, ValueError, WorkspaceError, receipt.ReceiptError):  # no path in this folder, or a file that nobody can open
+            if path.suffix.lower() in (".json", ".md") or not path.is_file():
+                continue
+        except (OSError, ValueError, WorkspaceError):  # words that are no path in this folder
             continue
-    return sorted(found)
+        try:
+            seen = receipt._file_digest(path) in known
+        except receipt.ReceiptError:  # nobody can open it, so the check cannot see it either
+            seen = False
+        if not seen:
+            found.add(path.relative_to(workspace.resolve()).as_posix())
+    names = [Path(name).name for name in {*documents, *found}]
+
+    def told(file: str) -> bool:
+        shared = names.count(Path(file).name) > 1
+        read, open_points = _person_read(file if shared else Path(file).name, answers, year, shared)
+        return read and not open_points
+    return sorted(file for file in found if not told(file))
 
 
 def _papers(workspace: Path) -> None:

@@ -637,7 +637,7 @@ RENTERS = """- **Children:** Casey and Jamie are US citizens with their own Soci
   paid any of it, there was no care account at work, and nothing was paid for care in another year.
 - **Rent:** they paid $2,100 a month all year for their home in San Jose. The owner is no relative and pays property tax on it. Neither
   of them had a homeowner's exemption, and they lived with nobody who can claim them.
-- **Renter's credit, read on the state's page:** $120 for a couple that files jointly with California AGI of $107,988 or less.
+- **Renter's credit for 2025, read on the state's page:** $120 for a couple that files jointly with California AGI of $107,988 or less.
   https://www.ftb.ca.gov/forms/2025/2025-540-booklet.html
 - **FTB 3506, read on the state's page:** care up to $6,000 for two children. Line 7 is .20 for federal AGI over $43,000. Line 9 is .43 for
   federal AGI over $40,000 up to $70,000, .34 over $70,000 up to $100,000, and there is no credit above that.
@@ -678,7 +678,7 @@ COLLEGE = """- **Household:** Alex is not married and pays all costs of the home
 - **Student loan:** it is Alex's own, only for Alex's own degree, and Alex had to pay the interest in the 1098-E.
 - **Rent:** Alex paid $2,100 a month all year for the home in San Jose. The owner is no relative and pays property tax on it. Alex had no
   homeowner's exemption, and lived with nobody who can claim Alex.
-- **Renter's credit, read on the state's page:** $120 for a head of household with California AGI of $107,988 or less.
+- **Renter's credit for 2025, read on the state's page:** $120 for a head of household with California AGI of $107,988 or less.
   https://www.ftb.ca.gov/forms/2025/2025-540-booklet.html
 """
 
@@ -728,7 +728,7 @@ LOST_JOB = """- **Job:** it ended on June 30, 2025, and Alex found no other in 2
   money fits: it was not for a birth, a disaster, a disability, medical bills, an emergency or a court order.
 - **Rent:** Alex paid $1,900 a month all year for the home in San Jose. The owner is no relative and pays property tax on it. Alex had no
   other home and got no property tax exemption.
-- **Renter's credit, read on the state's page:** $60 for a single person with California AGI of $53,994 or less.
+- **Renter's credit for 2025, read on the state's page:** $60 for a single person with California AGI of $53,994 or less.
 """
 
 
@@ -793,7 +793,7 @@ OWN_BUSINESS = """- **Business:** Alex is a sole proprietor, management consulti
 - **Home office:** one room of 300 square feet in the rented home, used all year, regularly and only for the business. It is Alex's only
   office. Alex takes the simplified method.
 - **SEP-IRA:** $20,000 for 2025, the only retirement money of the year. Alex has no traditional IRA and no other plan.
-- **Rent:** Alex rents the home. California AGI is over the limit of the renter's credit for one person ($53,994).
+- **Rent:** Alex rents the home. California AGI is over the renter's credit limit of 2025 for one person ($53,994).
 """
 
 

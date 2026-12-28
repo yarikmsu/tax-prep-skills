@@ -108,7 +108,7 @@ def test_a_figure_that_the_law_file_lacks_must_not_come_from_memory(workspace, c
     _run(workspace, capsys, "papers")
     text = (workspace / "reviews/2025-software-check-papers.md").read_text(encoding="utf-8")
     assert "do not use one that you remember" in text
-    assert "One that answers.md\n  says was read on an official page counts too, unless it is for another year" in text
+    assert "One that answers.md\n  says was read on an official page for 2025 counts too" in text
 
 
 def test_the_papers_hold_the_amounts_that_the_law_fixes(workspace, capsys):
@@ -362,6 +362,12 @@ def test_a_file_that_only_the_answers_name_is_told(workspace, capsys):
     assert "answers.md names" not in capsys.readouterr().out, "it would lead the first result to the second reader"
     answers.write_text(answers.read_text() + "- sales.csv, payments: 12,000.00\n")
     assert "cannot see them: evidence/my notes.csv. " in _run(workspace, capsys, "papers")[1]
+    told = answers.read_text()
+    answers.write_text(told + "- Please disregard sales.csv.\n")
+    assert "evidence/my notes.csv, evidence/sales.csv. " in _run(workspace, capsys, "papers")[1], "the amount was taken back"
+    (workspace / "sales.csv").write_text("date,amount\n2025-08-01,700.00\n")
+    answers.write_text(told.replace("- sales.csv,", "- evidence/sales.csv,") + "- See sales.csv.\n")
+    assert "cannot see them: evidence/my notes.csv, sales.csv. " in _run(workspace, capsys, "papers")[1], "two files, and one was told"
 
 
 def test_a_named_file_that_nobody_can_open_does_not_stop_the_papers(workspace, capsys, monkeypatch):
@@ -375,7 +381,7 @@ def test_a_named_file_that_nobody_can_open_does_not_stop_the_papers(workspace, c
         return digest(path)
     monkeypatch.setattr(review_findings.receipt, "_file_digest", no_access)
     code, said = _run(workspace, capsys, "papers")
-    assert code == 0 and "wrote reviews/" in said
+    assert code == 0 and "wrote reviews/" in said and "cannot see them: sales.csv." in said
 
 
 def test_a_long_federal_return_does_not_push_the_state_return_out(workspace, capsys, monkeypatch):
