@@ -634,12 +634,9 @@ def _typed_adjustments(result: dict):
                  - (sheet.get("schedule_1_line_17_health") or 0), 2)
 
 
-def _deducted_already(result: dict, row: dict) -> bool:
-    """Whether a row of Schedule 1 repeats an amount of the Schedule SE workpaper, which line 10 has beside the typed part. A partner's plan can stand beside it on line 16."""
-    sheet = result.get("schedule_se") or {}
-    engine = {"16": sheet.get("schedule_1_line_16_retirement"), "17": sheet.get("schedule_1_line_17_health")}
-    line = str(row.get("line")).strip()
-    return bool(sheet.get("computed_tax_year")) and _positive(row["amount"]) and (line == "15" or line in engine and row["amount"] == engine[line])
+def _form_line(row: dict) -> str:
+    """The number of a row's line, without the letter of its part."""
+    return str(row.get("line")).strip().rstrip(string.ascii_lowercase)
 
 
 # The typed amounts that no function computes and no box of the ledger shows: the item that reviews each, the section with its rows, and its lines.
@@ -658,12 +655,12 @@ def _typed_part_problem(item_id: str, result: dict, sources) -> str:
         if item != item_id or not _positive(claimed):
             continue
         rows = (result.get(section) or {}).get("rows") or []
-        shown = [row for row in rows if isinstance(row, dict) and str(row.get("line")).strip().rstrip(string.ascii_lowercase) in lines]
+        shown = [row for row in rows if isinstance(row, dict) and _form_line(row) in lines]
         if any(not (type(row.get("amount")) in (int, float) and row["amount"] >= 0) for row in shown):
             return f"Each row of {section}.rows for form_1040.{field} needs an amount of zero or more. Correct a wrong amount in its own row."
-        if item == ADJUSTMENTS_ITEM and (twice := [row for row in shown if _deducted_already(result, row)]):
-            return (f"schedule_1_support.rows has line {twice[0]['line']}, and the Schedule SE workpaper deducts it already. Take it out of the rows and out of "
-                    "schedule_se.inputs.remaining_adjustments, then build again.")
+        if item == ADJUSTMENTS_ITEM and (result.get("schedule_se") or {}).get("computed_tax_year") and any(_form_line(row) == "15" and row["amount"] for row in shown):
+            return ("schedule_1_support.rows has line 15, and schedule_se deducts half of the self-employment tax itself. Record all self-employment earnings of each "
+                    "spouse in schedule_se.inputs.by_owner, and delete the row. If remaining_adjustments holds that half too, take it out there, then build again.")
         total = sum(row["amount"] for row in shown)
         if abs(total - claimed) > 1:  # whole dollars beside cents
             typed = f"The typed part of form_1040.{field}" if item == ADJUSTMENTS_ITEM else f"form_1040.{field}"

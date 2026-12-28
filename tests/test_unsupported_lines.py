@@ -236,10 +236,13 @@ def test_the_typed_part_of_line_10_is_the_one_without_the_engine():
     ira = {"line": "20", "amount": 800, "source_ref": "reviews/ira.md"}
     assert problem(ira) == ""
     assert "is 800.00, and schedule_1_support.rows has 1,506.00" in problem(ira, {**ira, "line": "13", "amount": 706})
-    # The workpaper deducts these already, so a second one would pass with the right sum.
-    for line, amount in (("15", 100), ("16", 1000), ("17", 200)):
-        assert f"has line {line}, and the Schedule SE workpaper deducts it already" in problem({**ira, "line": line, "amount": amount})
+    # The workpaper deducts line 15 for each owner, so a second one would pass with the right sum.
+    for line in ("15", "15a"):
+        assert "Record all self-employment earnings of each spouse" in problem({**ira, "line": line})
+    assert problem(ira, {**ira, "line": "15", "amount": 0}) == ""
     assert problem({**ira, "line": "16"}) == "", "the plan of a partnership"
+    result["schedule_se"]["inputs"]["remaining_adjustments"] = 2200
+    assert problem({**ira, "line": "16", "amount": 1000}) == "", "a second plan of the same size"
     del result["schedule_se"]
     result["form_1040"]["line_10_adjustments"] = 1506
     assert problem(ira, {**ira, "line": "15", "amount": 706}) == "", "a partner without a Schedule C"
