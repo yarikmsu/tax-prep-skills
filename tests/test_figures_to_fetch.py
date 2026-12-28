@@ -108,27 +108,42 @@ def test_freshness_says_first_if_this_persons_return_has_its_figures(tmp_path):
 def test_freshness_answers_for_a_plan_too(tmp_path):
     """Before the year ends some figures are not out, so the answer about a return names what no plan reads."""
     households.complete_law(tmp_path)
-    cache = tmp_path / "tax_law_2025.json"
+    cache, person = tmp_path / "tax_law_2025.json", tmp_path / "taxpayer_profile.json"
     law = json.loads(cache.read_text())
     law["federal"]["tax_table"] = dict.fromkeys(law["federal"]["tax_table"])  # comes with the instructions of the return
     law["federal"]["hsa_limits"]["self_only"] = None  # for somebody else
-    (tmp_path / "taxpayer_profile.json").write_text(json.dumps(households.profile("MFJ", ALEX)))
+    law["federal"]["savers_credit"] = {"max_contribution": 2000, "rates": [0.5, 0.2, 0.1],
+                                       "agi_limits": {"mfj": [47500, 51000, 79000], "hoh": [35625, 38250, 59250], "other": [23750, 25500, 39500]}}
 
-    def said(contribution_limit):
-        law["federal"]["ira_limits"]["contribution_limit"] = contribution_limit
+    def said(status="INCOMPLETE"):
         cache.write_text(json.dumps(law))
         done = _run_cli("freshness", "2025", str(tmp_path), "--plan")
         assert done.returncode == 0, done.stderr
         answer = json.loads(done.stdout)
-        assert "this_return" not in answer and list(answer)[1] == "this_plan"
+        assert answer["status"] == status and list(answer)[1] == "this_plan" and "this_return" not in answer
+        assert answer["recommendation"].startswith("Follow `this_plan`") and "needed 2025`" not in answer["recommendation"]
         return answer["this_plan"]
 
-    missing = {row["path"] for row in json.loads(_run_cli("needed", "2025", str(tmp_path), "--plan").stdout)}
-    lacking = said(contribution_limit=None)
-    assert missing == {"federal.savers_credit"} and "This person's plan still needs: federal.ira_limits.contribution_limit, federal.savers_credit." in lacking
-    assert "federal.tax_table" in _freshness(tmp_path)["this_return"] and "federal.tax_table" not in lacking
-    law["federal"]["savers_credit"] = {"filled": 1}
-    assert "Every figure that `needed --plan` lists is here." in said(contribution_limit=7000), "one block for a state is still a note"
+    assert said().startswith("Cannot tell which figures this plan needs: "), "no profile yet"
+    person.write_text(json.dumps(households.profile("MFJ", ALEX)))
+    assert said().startswith("Every figure that `needed 2025 --plan` lists is here.") and "days ago" not in said() and "look for them" not in said()
+    assert "federal.tax_table" in _freshness(tmp_path)["this_return"]
+    law["federal"]["ira_limits"]["contribution_limit"] = None
+    assert said().startswith("This plan still needs: federal.ira_limits.contribution_limit.")
+    law["federal"]["qbi_threshold"]["single"] = -5
+    assert said().startswith("Correct these first, they are wrong: ") and "This plan still needs" in said()
+    law["federal"]["ira_limits"]["contribution_limit"], law["federal"]["qbi_threshold"]["single"] = 7000, 197300
+    for entry in (law["_meta"], *law["_provenance"].values()):
+        entry.update({key: "2026-01-02T00:00:00" for key in ("fetched", "retrieved") if key in entry})
+    assert "days ago: search the web for new law" in said()
+    # A figure that the return's check does not count as empty.
+    law["federal"]["hsa_limits"]["self_only"] = 4300
+    person.write_text(json.dumps(households.profile("MFJ", ALEX, has_charitable_giving=True)))
+    law["federal"]["charitable_substantiation"] = dict.fromkeys(law["federal"]["charitable_substantiation"])
+    assert "This plan still needs: federal.charitable_substantiation" in said("STALE")
+    cache.unlink()
+    gone = _run_cli("freshness", "2025", str(tmp_path), "--plan")
+    assert gone.returncode == 2 and json.loads(gone.stdout)["status"] == "NOT_FOUND" and "/tax-setup" in json.loads(gone.stdout)["recommendation"]
 
 
 def test_a_finished_cache_has_an_empty_list(tmp_path):

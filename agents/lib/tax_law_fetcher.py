@@ -3572,28 +3572,46 @@ def _needed_figures(workspace: str, year: int, *, plan: bool = False) -> tuple[l
         raise ValueError(str(e)) from None
 
 
-def _for_this_person(result: dict, workspace: str, year: int, *, plan: bool = False) -> dict:
-    """The answer of `freshness` with one line on this person's own return or plan, for the many empty figures that concern somebody else."""
+def _for_this_person(result: dict, workspace: str, year: int) -> dict:
+    """The answer of `freshness` with one line on this person's own return, for the many empty figures that concern somebody else."""
     if result["status"] != "INCOMPLETE":
         return result
     try:
-        rows, notes = _needed_figures(workspace, year, plan=plan)
+        rows, notes = _needed_figures(workspace, year)
     except ValueError:  # no profile yet, or one of another year
         return result
     if rows:
-        said = f"This person's {'plan' if plan else 'return'} still needs: " + ", ".join(row["path"] for row in rows) + "."
+        said = "This person's return still needs: " + ", ".join(row["path"] for row in rows) + "."
     elif notes:
-        said = f"Every figure that `needed{' --plan' if plan else ''}` lists is here. That list cannot check these, so look for them in the file yourself:"
-    elif plan:
-        said = ("This person's plan has every figure that `needed --plan` lists. That list does not cover Medicare, a foreign currency or the penalty "
-                "rates. The other empty ones in `null_fields` concern these, a finished return, or other people.")
+        said = "Every figure that `needed` lists is here. That list cannot check these, so look for them in the file yourself:"
     else:
         said = ("This person's return has every figure that `needed` lists. That list does not cover a plan, Medicare, the limit for foreign accounts, "
                 "a foreign currency or the penalty rates for a person who paid too little during the year. The other empty ones in `null_fields` "
                 "concern these, or other people.")
     if _wrong_figures(result["null_fields"]):
         said = "Correct the wrong figures that `recommendation` names first. " + said
-    return {"status": result["status"], "this_plan" if plan else "this_return": " ".join([said, *notes])} | result
+    return {"status": result["status"], "this_return": " ".join([said, *notes])} | result
+
+
+def _for_this_plan(result: dict, workspace: str, year: int) -> dict:
+    """The answer of `freshness --plan`. The status is the one of a finished return, whose last figures come after the year ends."""
+    if result["status"] == "NOT_FOUND":
+        return result
+    wrong = _wrong_figures(result["null_fields"])
+    said = [f"Correct these first, they are wrong: {'; '.join(wrong)}."] if wrong else []
+    try:
+        rows, notes = _needed_figures(workspace, year, plan=True)
+    except ValueError as e:
+        said.append(f"Cannot tell which figures this plan needs: {redact(e)}")
+    else:
+        said.append("This plan still needs: " + ", ".join(row["path"] for row in rows) + "." if rows else
+                    f"Every figure that `needed {year} --plan` lists is here.")
+        said += notes
+    age = result["age_days"]
+    if age is None or age > _FRESHNESS_DAYS:
+        said.append(f"The figures were fetched {'on an unknown day' if age is None else f'{age} days ago'}: search the web for new law since then.")
+    return {"status": result["status"], "this_plan": " ".join(said)} | result | {
+        "recommendation": "Follow `this_plan`. The status and `null_fields` are about a finished return: do not fetch the other empty fields for a plan."}
 
 
 def _needed_main(workspace: str, year: int, *, plan: bool) -> int:
@@ -3710,7 +3728,7 @@ if __name__ == "__main__":
             # traceback is neither.
             print(f"Error: could not check freshness: {redact(e)}", file=sys.stderr)
             sys.exit(1)
-        print(json.dumps(_for_this_person(result, workspace, year, plan=plan), indent=2))
+        print(json.dumps((_for_this_plan if plan else _for_this_person)(result, workspace, year), indent=2))
         sys.exit(2 if result.get("status") == "NOT_FOUND" else 0)
     elif cmd == "state":
         state = sys.argv[3] if len(sys.argv) > 3 else "CA"
