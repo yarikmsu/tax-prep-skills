@@ -12,6 +12,7 @@ build the ledger again. Use a field below only when the record is right.
 |---|---|
 | A sum of printed amounts (1099-INT box 1 + box 3, two W-2 copies in one file) | `"amount_parts": {"taxable_interest": [1000.00, 250.00]}`. The parts must add up, and each must be printed in the document. Repeat a part that counts more than once (twelve equal premiums). |
 | A printed amount less one that another document already reports (Form 5498-SA box 2 less W-2 code W) | A negative part: `"amount_parts": {"hsa_contributions": [4300.00, -2000.00]}`. The negative part may be printed in any document of the return. |
+| Interest or a dividend less than its box: the part of a nominee, a bond premium, a dividend that is not qualified because the shares were held too short | The box and what comes off, with a minus: `"amount_parts": {"taxable_interest": [1000.00, -250.00]}`. The build compares the positive parts with 1099-INT boxes 1 and 3, with 1099-OID boxes 1, 2 and 8, and with 1099-DIV boxes 1a and 1b. Tax withheld, foreign tax and the penalty for an early withdrawal never come off here: they have their own lines. When no paper prints what comes off, ask the person and list the category in `read_by_person`. |
 | A share of one printed box that goes to two categories (Form 1099-MISC box 3: part business, part other income) | The box less the other share, for each: `"amount_parts": {"self_employment_gross": [10000.00, -4000.00], "miscellaneous_other_income": [10000.00, -6000.00]}`. |
 | In a document with no readable text: a photo, a scan, an old `.xls` | Ask for the PDF from the payroll, bank or broker site, or save the `.xls` as `.xlsx`. If there is none, **ask the person** to read each amount to you, record it, and list its name in `"read_by_person": ["wages", "federal_withholding_w2"]`. Name a zero and a blank box too, but not a box marked `unread`. For an amount worked out or converted, they read you the printed figures behind it. For lots the name is `broker_sales`. |
 | In a skipped document, or a page of it, with no readable text | Ask the person what it is. If it holds tax amounts, record them. If not, add `"read_by_person": ["skipped"]`. An exact copy or a replaced form whose `source_form` names the record that counts needs nothing. |
@@ -36,4 +37,5 @@ These need no extra field:
   missing.
 
 **What it cannot see.** A number from the wrong box is also printed, so it passes. So does
-an amount recorded as 0 or left out. The second read (step 6.7) is for those.
+an amount recorded as 0 or left out. The second read (step 6.7) is for those. Where the record keeps its `boxes`, the build
+also compares pay, tax withheld, interest and dividends with their own box.

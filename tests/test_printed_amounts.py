@@ -343,6 +343,10 @@ def test_a_share_of_a_printed_box_is_the_box_less_the_other_share(workspace):
     # Half of a box cannot be its own other half.
     half = {"key_boxes": {"taxable_interest": 5000.0}, "amount_parts": {"taxable_interest": [10000, -5000]}}
     assert _review(workspace, record | half)[0]
+    # All of a box can belong to a nominee. The amount that comes off stands on a paper too, or the box itself does not.
+    none = {"key_boxes": {"taxable_interest": 0}, "amount_parts": {"taxable_interest": [10000, -10000]}}
+    assert _review(workspace, record | none) == ([], [])
+    assert _review(workspace, record | none | {"amount_parts": {"taxable_interest": [9999, -9999]}})[0]
     # 9,000 and 4,000 do not add up to the printed 10,000.
     wrong = {"state_refund_1099g": [13000, -4000], "taxable_interest": [10000, -6000]}
     assert _review(workspace, record | {"key_boxes": shares | {"state_refund_1099g": 9000.0}, "amount_parts": wrong})[0]

@@ -83,11 +83,13 @@ def test_pay_above_the_limit_of_a_person_goes_on_line_1h(rows, birth, year, exce
 
 
 @pytest.mark.parametrize("codes, most", [({}, 0), ({"w2_roth_deferrals": 2000}, 4000), ({"w2_403b_deferrals": 1500}, 3000), ({"w2_roth_deferrals": 9000}, 6500),
-                                         ({"w2_roth_deferrals": 1000, "w2_403b_deferrals": 1000}, 4000)])  # on each of two W-2s
+                                         ({"w2_roth_deferrals": 1000, "w2_403b_deferrals": 1000}, 4000), ({"w2_403b_deferrals": 1000}, 2000),
+                                         ({"w2_403b_deferrals": 12000}, 3000), ({"w2_roth_deferrals": 1000, "w2_403b_deferrals": 9000}, 5000)])  # on each of two W-2s
 def test_only_roth_money_and_a_403b_plan_stay_off_line_1h(codes, most):
     """The whole 6,500 stood in the exception field for two ordinary 401(k) plans, and nothing asked why."""
     for kept in (most, most + 5):
-        form = {"line_1h_other_earned_income": 6500 - kept, "deferrals_above_limit_on_line_1h": 6500 - kept, "deferrals_above_limit_not_on_line_1h": kept}
+        form = {"line_1h_other_earned_income": 6500 - kept, "deferrals_above_limit_on_line_1h": 6500 - kept, "deferrals_above_limit_not_on_line_1h": kept,
+                "deferrals_403b_catch_up_source": "reviews/pub_571.md"}
         said = _deferral([("primary", 12000), ("primary", 18000)], form, **codes)
         assert bool(said) is (kept > most or kept > 6500), said
     other = [("primary", 12000), ("primary", 18000), ("spouse", 20000)]
@@ -95,6 +97,26 @@ def test_only_roth_money_and_a_403b_plan_stay_off_line_1h(codes, most):
     rows = _records(*[(who, {"w2_elective_deferrals": amount, "w2_roth_deferrals": amount if who == "spouse" else 0}) for who, amount in other])
     people = {"primary": {"dob": "1985-07-01"}, "spouse": {"dob": "1985-07-01"}}
     assert "the W-2s support 0.00" in deferral_stops(rows, {"form_1040": form}, people, LAW, 2025)[0], "the Roth money of a spouse says nothing about this person"
+
+
+def test_the_catch_up_of_a_403b_plan_names_its_worksheet():
+    """Code E says that the plan is a 403(b), and nothing about 15 years at one school. 402(g)(7): at most 3,000 a year."""
+    rows, form = [("primary", 12000), ("primary", 18000)], {"line_1h_other_earned_income": 3500, "deferrals_above_limit_on_line_1h": 3500, "deferrals_above_limit_not_on_line_1h": 3000}
+    for source in (None, "", "  "):
+        assert "3,000.00 as the catch-up of 15 years" in _deferral(rows, form | {"deferrals_403b_catch_up_source": source}, w2_403b_deferrals=12000)[0]
+    assert not _deferral(rows, form | {"deferrals_403b_catch_up_source": "reviews/pub_571.md"}, w2_403b_deferrals=12000)
+    assert not _deferral(rows, form, w2_403b_deferrals=9000, w2_roth_deferrals=1500), "Roth money needs no worksheet"
+
+
+def test_roth_money_is_not_taxed_again():
+    """Box 1 has it. All of the pay was Roth money, and 6,500 of it stood on line 1h too."""
+    def said(amount, first, second):
+        rows = _records(("primary", {"w2_elective_deferrals": 12000, "w2_roth_deferrals": first}), ("primary", {"w2_elective_deferrals": 18000, "w2_roth_deferrals": second}))
+        form = {"line_1h_other_earned_income": amount, "deferrals_above_limit_on_line_1h": amount, "deferrals_above_limit_not_on_line_1h": 6500 - amount}
+        return deferral_stops(rows, {"form_1040": form}, {"primary": {"dob": "1985-07-01"}}, LAW, 2025)
+    assert "only 0.00 of that pay was not taxed yet" in said(6500, 12000, 18000)[0] and not said(0, 12000, 18000)
+    assert "only 4,000.00" in said(4500, 12000, 14000)[0] and not said(4000, 12000, 14000)
+    assert not said(6500, 0, 18000), "the 12,000 before tax can be the part above the limit"
 
 
 def test_a_part_without_its_total_is_refused():
@@ -381,7 +403,7 @@ def _said(folder, capsys):
     return code, capsys.readouterr().err
 
 
-@pytest.mark.parametrize("boxes", [None, {"Box 2 Federal income tax withheld": "17,000.00"}, {"2": 17000}, {"box 2": "$17,000"}])
+@pytest.mark.parametrize("boxes", [None, {"Box 2 Federal income tax withheld": "17,000.00"}, {"2": 17000}, {"box 2": "$17,000"}, {"2. Federal income tax withheld": 17000}])
 def test_the_right_box_2_passes(tmp_path, capsys, boxes):
     _w2(tmp_path, [], boxes)
     assert _said(tmp_path, capsys)[0] == 0
@@ -389,7 +411,7 @@ def test_the_right_box_2_passes(tmp_path, capsys, boxes):
 
 @pytest.mark.parametrize("form, boxes, wrong", [
     ("Form W-2", {"Box 2": "17,000"}, ["federal_withholding_w2"]), ("W-2 2025 (Copy B)", {"Box 2": "17,000"}, ["federal_withholding_w2"]),
-    ("W-2", {"Box 10": "7,500"}, ["dependent_care_benefits"]), ("W-2", {"Box 10": "0.00", "Box 2": 22500}, []), ("W-2c", {"Box 2": "17,000"}, []),
+    ("W-2", {"Box 10": "7,500"}, ["dependent_care_benefits"]), ("W-2", {"2. Federal income tax withheld": "17,000"}, ["federal_withholding_w2"]), ("W-2", {"Box 10": "0.00", "Box 2": 22500}, []), ("W-2c", {"Box 2": "17,000"}, []),
     ("1099-INT", {"Box 2": "17,000"}, []), ("W-2G", {"Box 2": "17,000"}, []), ("W-2", {"Box 3": "90,000", "Box 5": "90,000"}, [])])
 def test_the_boxes_of_every_w2_are_compared(form, boxes, wrong):
     record = {"form_type": form, "boxes": boxes, "key_boxes": {"wages": 85000, "federal_withholding_w2": 22500}, "skipped": None}
@@ -457,6 +479,64 @@ def test_the_withholding_of_every_1099_is_compared(form, boxes, recorded, wrong)
     record = {"form_type": form, "boxes": boxes, "key_boxes": {} if recorded is None else {"federal_withholding_1099": recorded}, "skipped": None}
     assert parse_records._boxes_that_disagree(record) == (["federal_withholding_1099"] if wrong else [])
     assert not parse_records._boxes_that_disagree({**record, "read_by_person": ["federal_withholding_1099"]})
+
+
+INTEREST, ORDINARY, QUALIFIED = "taxable_interest", "ordinary_dividends", "qualified_dividends"
+
+
+@pytest.mark.parametrize("form, boxes, key_boxes, wrong", [
+    ("1099-INT", {"Box 1 Interest income": "2,000.00", "Box 4": "480.00"}, {INTEREST: 2000}, []), ("1099-INT", {"1": 2000}, {INTEREST: 480}, [INTEREST]),
+    ("1099-INT", {"1": 2000}, {INTEREST: 0}, [INTEREST]), ("1099-INT", {"Box 1": 2000}, {}, [INTEREST]), ("1099-INT", {"Box 1": "0.00"}, {}, []),
+    ("1099-INT", {"Box 1": 2000, "Box 3 Interest on U.S. Savings Bonds": 300}, {INTEREST: 2300}, []), ("1099-INT", {"Box 1": 2000, "Box 3": 300}, {INTEREST: 2000}, [INTEREST]),
+    ("1099-INT", {"Box 1": 2000, "Box 2 Early withdrawal penalty": 85, "Box 8 Tax-exempt interest": 700}, {INTEREST: 2000}, []),
+    ("1099-INT", {"Box 1": 2000, "Box 10 Market discount": 40}, {INTEREST: 2040}, []), ("1099-INT", {"Box 1": 2000, "Box 10 Market discount": 40}, {INTEREST: 2000}, []),
+    ("1099-OID", {"Box 1": 500}, {INTEREST: 0}, [INTEREST]), ("1099-OID", {"Box 1": 500, "Box 5 Market discount": 40, "Box 8": 60}, {INTEREST: 560}, []),
+    ("Consolidated 1099", {"1099-INT box 1": 50, "1099-OID box 1": 3000}, {INTEREST: 50}, [INTEREST]),
+    ("1099-DIV", {"1a. Total ordinary dividends": 900}, {}, [ORDINARY]), ("1099-INT", {"1,5": 900, "1.5": 900}, {}, []),
+    ("1099-DIV", {"1a": 900, "1b": 700}, {ORDINARY: 900, QUALIFIED: 700}, []), ("1099-DIV", {"1a": 900, "1b": 700}, {ORDINARY: 900}, [QUALIFIED]),
+    ("1099-DIV", {"Box 1a Total ordinary dividends": 900, "Box 1b Qualified dividends": 0}, {ORDINARY: 900, QUALIFIED: 900}, [QUALIFIED]),
+    ("1099-DIV", {"Box 1a": 900, "Box 1b": 700}, {ORDINARY: 700, QUALIFIED: 700}, [ORDINARY]),
+    ("1099-DIV", {"1a Total ordinary dividends (fund A)": 900, "1a Total ordinary dividends (fund B)": 100}, {ORDINARY: 1000}, []),
+    ("1099-DIV", {"Box 3 Nondividend distributions": 60, "Box 5 Section 199A dividends": 20}, {}, []),
+    ("Consolidated 1099", {"1099-INT box 1": 50, "1099-DIV box 1a": 900, "1099-DIV box 1b": 700}, {INTEREST: 50, ORDINARY: 900, QUALIFIED: 700}, []),
+    ("Consolidated 1099", {"1099-INT box 1": 50, "1099-OID box 1": 30, "1099-OID box 2": 5}, {INTEREST: 85}, []),
+    ("Consolidated 1099", {"1099-INT box 1": 50, "1099-DIV box 1a": 900}, {INTEREST: 900, ORDINARY: 900}, [INTEREST]),
+    # A label without its form can be the box of either one.
+    ("1099-DIV/INT", {"Box 1": 50, "Box 3": 60}, {INTEREST: 50}, []), ("1099-DIV/INT", {"1a": 900}, {}, []), ("1099-DIV/INT", {"1099-INT box 1": 50, "Box 3": 60}, {INTEREST: 900}, [INTEREST])])
+def test_interest_and_dividends_are_those_of_their_own_box(form, boxes, key_boxes, wrong):
+    """The tax withheld stood there as interest, and 20,000 of interest was 0: the refund was 4,800 too high."""
+    record = {"form_type": form, "boxes": boxes, "key_boxes": key_boxes | ({"federal_withholding_1099": 480} if "Box 4" in boxes else {}), "skipped": None}
+    assert parse_records._boxes_that_disagree(record) == wrong
+    assert not parse_records._boxes_that_disagree({**record, "read_by_person": [INTEREST, ORDINARY, QUALIFIED]})
+    assert not parse_records._boxes_that_disagree({**record, "skipped": "duplicate"})
+
+
+def test_interest_beside_a_1099_misc_is_compared_too():
+    record = {"form_type": "Consolidated 1099 (DIV, INT, MISC, B)", "boxes": {"1099-INT box 1": 20000, "1099-INT box 4": 480}, "key_boxes": {INTEREST: 0},
+              "misc_income": {"box_1": 0}, "skipped": None}
+    assert parse_records._boxes_that_disagree(record) == [INTEREST]
+
+
+@pytest.mark.parametrize("form, box, off", [("1099-INT", "Box 4", True), ("1099-INT", "Box 2 Early withdrawal penalty", True), ("1099-INT", "Box 11 Bond premium", False),
+                                            ("1099-DIV", "Box 7 Foreign tax paid", True), ("1099-DIV", "Box 5", False), ("1099-OID", "Box 6 Acquisition premium", False)])
+def test_tax_or_a_penalty_does_not_make_the_income_less(form, box, off):
+    """It is printed on the paper too, so the check of printed amounts accepts it."""
+    category, first = (ORDINARY, "1a") if form == "1099-DIV" else (INTEREST, "1")
+    record = {"form_type": form, "boxes": {first: 2000, box: 85}, "key_boxes": {category: 1915, "federal_withholding_1099": 85}, "skipped": None,
+              "amount_parts": {category: [2000, -85]}}
+    assert (category in parse_records._boxes_that_disagree(record)) is off
+
+
+@pytest.mark.parametrize("recorded, parts, wrong", [(1500, [2000, -500], False), (0, [2000, -2000], False), (1500, None, True), (1500, [1000, 500], True), (1500, [1800, -300], True)])
+def test_interest_below_its_box_says_what_comes_off(recorded, parts, wrong):
+    """The half of a nominee, or a bond premium."""
+    record = {"form_type": "1099-INT", "boxes": {"Box 1": 2000}, "key_boxes": {INTEREST: recorded}, "skipped": None, "amount_parts": {INTEREST: parts} if parts else {}}
+    assert parse_records._boxes_that_disagree(record) == [INTEREST] * wrong
+
+
+def test_tax_withheld_does_not_become_less_with_a_part():
+    record = {"form_type": "1099-INT", "boxes": {"Box 4": 480}, "key_boxes": {"federal_withholding_1099": 400}, "skipped": None, "amount_parts": {"federal_withholding_1099": [480, -80]}}
+    assert parse_records._boxes_that_disagree(record) == ["federal_withholding_1099"]
 
 
 def test_two_w2s_in_one_file_are_one_sum():

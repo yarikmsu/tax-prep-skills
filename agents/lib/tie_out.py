@@ -911,14 +911,14 @@ def _unprinted(record: LedgerRecord, printed: set[int], everywhere: set[int]) ->
     split_of_gross = gross is not None and printed_cents(sum(boxes.get(route, 0) for route in routes)) == printed_cents(gross)
 
     def explained(category: str, value: float) -> bool:
-        if not value or printed_cents(value) in printed:
+        parts = [part for part in _breakdown(record, category) if part]
+        if value and printed_cents(value) in printed or not value and not parts:  # a box less all of it is 0, and its parts are no less an entry
             return True
         if category == "capital_proceeds" and record.broker_sales is not None:
             # Its lots and its digital part add up to it, and the lots are held to the document below.
             return not record.digital_proceeds or printed_cents(record.digital_proceeds) in printed
         if category in routes and split_of_gross:
             return True  # how much was business is the person's answer; the gross is printed
-        parts = [part for part in _breakdown(record, category) if part]
         # What a box leaves for another category of the same record: the two shares are held to the box.
         subtractable = everywhere | {printed_cents(other) for name, other in boxes.items() if name != category}
         return bool(parts) and all(printed_cents(part) in (subtractable if part < 0 else printed) for part in parts)
