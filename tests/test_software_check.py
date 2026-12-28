@@ -496,7 +496,7 @@ def test_a_total_on_another_form_is_not_the_line_of_the_return(workspace, capsys
     # The form shows the line, and its amount cannot be read: the worksheet does not say what it is.
     _pages(workspace / RETURN, ("Form 1040 (2025)", [*lines, ("24 Total tax", "")]), (title, [("24 Total tax", f"{tax:,}.")]))
     said = _check(workspace, capsys, totals=_total("total_tax", tax, tax))[1]
-    assert "for that line, but on no page that is named Form 1040 for 2025" in said and CLEAN not in said
+    assert ("for that line, but on no page that is named Form 1040 for 2025" in said) is (CLEAN not in said) is (tax != 0), "a blank line is a zero"
 
 
 @pytest.mark.parametrize("line, form", [
@@ -544,6 +544,9 @@ def test_a_zero_needs_its_line_on_the_return(workspace, capsys, shown):
     _document(workspace / RETURN, "Form 1040", lines)
     said = _check(workspace, capsys, totals=_total("total_tax", 0, 0))[1]
     assert (CLEAN in said) is shown and ("does not show that line" in said) is not shown
+    # A worksheet that prints the 0 is not the reason to doubt a line that the form shows blank.
+    _pages(workspace / RETURN, ("Form 1040 (2025)", lines), ("Tax planning worksheet (2025)", [("24 Total tax", "0")]))
+    assert (CLEAN in _check(workspace, capsys, totals=_total("total_tax", 0, 0))[1]) is shown
 
 
 @pytest.mark.parametrize("line", [
@@ -716,6 +719,11 @@ def test_a_scan_is_not_checked_until_a_person_has_read_it(workspace, capsys):
                        ("late.pdf, box 1 85000 box 2 2050", True), ("late.pdf, Box 1 Wages, tips, other compensation: 85,000.00", True),
                        ("late.pdf, box 1: 900.00, box 4 is still open", False), ("late.pdf, box 1: 900.00, box 2 to follow", False),
                        ("late.pdf, box 1: 900.00, box 2 I can not make out", False), ("late.pdf, box 1: 900.00, that was a typo", False),
+                       ("late.pdf, box 1 I think 900.00", False), ("late.pdf, box 1 around 900.00", False), ("late.pdf, box 1 should be: 900.00", False),
+                       ("late.pdf, estimated interest: 900.00", False), ("late.pdf, unknown amount: 4,210.00", False), ("late.pdf, box 1 2025", False),
+                       ("late.pdf: box 1 900.00 and box 2 80.00", True), ("late.pdf, W-2: box 1: 900.00, box 15 CA, box 16 900.00", True),
+                       ("late.pdf, box 1: 900.00, box 7: 7D, box 13 X, box 20: LOS ANGELES", True), ("late.pdf, box 1: 2020, box 2: 300", True),
+                       ("late.pdf, box 1 wages 85,000.00, box 2 tax withheld 0", True), ("late.pdf, Open Bank 1099-INT, box 1: 900.00", True),
                        ("late.pdf, last year property tax: 4,210.00", False), ("late.pdf, box 1 my estimate: 900.00", False),
                        ("late.pdf, my estimate: 900.00", False),
                        ("late.pdf, box 1: 900.00; box 5, prior year refund: 0", True),
@@ -733,6 +741,7 @@ def test_a_scan_is_not_checked_until_a_person_has_read_it(workspace, capsys):
     (["boxes 3 and 5 missing, box 1: 9.00", "box 3: 1.00"], "box 5"), (["box 1: 900.00, disregard that number", "box 2: 85.00"], "box 1"),
     (["box 1: 900.00", "box 1: 900.00 is last year's amount"], "box 1"), (["box 1: 900.00, box 13 missing", "box 13: X"], ""),
     (["box 1: 900.00, box 15 missing", "box 15: CA, box 12c: D 500, box 2: -85.00"], ""), (["box 1: 900.00", "it came by mail"], ""),
+    (["box 1: 900.00", "amount unknown"], "box 1"),
     (["property tax: 900.00, disregard that", "box 1: 85.00"], ""), (["property tax: 900.00, disregard that"], "the whole paper"),
     (["box 1: 900.00", "box 2: 85.00", "please disregard both"], "box 1 and box 2"),
     (["unread", "box 1: 900.00"], ""), (["box 1: 900.00 is an estimate, box 2 is missing", "box 2: 85.00"], "box 1"),
@@ -744,6 +753,16 @@ def test_what_an_answer_leaves_open_is_named_until_a_later_line_settles_it(works
         answers.writelines(f"\n- late.pdf, {line}" for line in lines)
     said = _check(workspace, capsys)[1]
     assert (CLEAN in said) == (open_boxes == "") and (f"answers.md leaves {open_boxes} open. Write what the paper shows" in said) == (open_boxes != "")
+
+
+@pytest.mark.parametrize("line, is_open", [
+    ("Please disregard late.pdf, it is wrong", True), ("Box 1 of late.pdf was my estimate only", True),
+    ("other.pdf and late.pdf: other.pdf is missing", False), ("Did you read late.pdf? Yes.", False), ("late.pdf came by mail", False)])
+def test_a_later_sentence_can_take_an_amount_back(workspace, capsys, line, is_open):
+    _scan(workspace / "documents/late.pdf")
+    with (workspace / "answers.md").open("a") as answers:
+        answers.write(f"\n- late.pdf, box 1: 900.00\n- {line}\n")
+    assert (CLEAN in _check(workspace, capsys)[1]) is not is_open
 
 
 def test_one_answer_does_not_cover_two_scans_with_the_same_name(workspace, capsys):

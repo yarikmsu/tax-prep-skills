@@ -388,16 +388,23 @@ _CLEAR_MONEY = r"\$?\(?-?\$?(?:\d{1,3}(?:,\d{3})+(?:\.\d\d)?|\d+\.\d\d|(?!20\d\d
 _TYPED_AMOUNT = re.compile(rf"(.*)[:=]\s*{_CLEAR_MONEY}\s*")
 _BOX_NAME = re.compile(r"\bbox(?:es)?\s+\d", re.IGNORECASE)
 _BOX_NUMBERS = r"\d{1,2}[a-z]?(?![\w.]|,\d)(?:(?:\s*,\s*|\s*&\s*|\s+(?:and|or)\s+)\d{1,2}[a-z]?(?![\w.]|,\d))*"
-# "box 1 wages, tips: 85,000.00", "box 12a DD 85", "box 13: X", "box 4 empty". With words in front of it an amount needs a colon, or cents.
-_A_BOX = re.compile(rf"box(?:es)?\s+(?P<numbers>{_BOX_NUMBERS})(?P<label>(?:[^\d:=]|\b20\d\d\b)*?)(?:"
-                    rf"[:=]\s*(?P<money>(?:[A-Z]{{1,2}}\s+)?{_MONEY})|(?<=\s)(?P<clear>{_CLEAR_MONEY})"
-                    r"|[:=\s]\s*(?P<other>empty|blank|none|nothing)|[:=]\s*(?P<mark>[A-Za-z]{1,2}|yes|no))(?=[\s,;.]|$)(?P<rest>.*)", re.IGNORECASE)
-_A_SMALL_BOX = re.compile(rf"box\s+(?P<numbers>\d{{1,2}}[a-z]?)(?P<label>(?:\s+(?-i:[A-Z]{{1,2}}))?)\s+(?P<money>{_MONEY})(?=[\s,;.]|$)(?P<rest>.*)", re.IGNORECASE)
+# "box 1 wages, tips: 85,000.00", "box 12a DD 85", "box 13: X", "box 15 CA", "box 4 empty". Without a colon only the words of a tax form
+# can stand in front of the amount: "box 1 I think 900.00" is no amount of a paper.
+_FORM_WORDS = (r"(?:\s+(?:(?-i:[A-Z]{1,2})|code|is|are|shows?|has|(?:of|and|the|on|in|for|your)(?!\s+\d)|total|other|gross|net|amount|wages?|tips|compensation|federal|state|local|income"
+               r"|tax(?:able|es)?|(?:tax-?)?exempt|withheld|withholding|social|security|medicare|dependent|care|benefits|nonqualified|plans?|interest|ordinary|qualified"
+               r"|dividends?|capital|gains?|losses|proceeds|cost|basis|distributions?|foreign|paid|rents?|royalties|nonemployee|mortgage|points|premiums?|real|estate"
+               r"|property|refunds?|unemployment|payments?|savings|bonds?|treasury|obligations)\b,?)*")
+_A_BOX = re.compile(rf"box(?:es)?\s+(?P<numbers>{_BOX_NUMBERS})(?:"
+                    rf"(?P<label>(?:[^\d:=]|\b20\d\d\b)*?)[:=]\s*(?P<money>(?:[A-Z]{{1,2}}\s+)?{_MONEY})|{_FORM_WORDS}\s+(?P<bare>{_MONEY})"
+                    r"|(?:[^\d:=])*?[:=\s]\s*(?:empty|blank|none|nothing)|(?:[^\d:=])*?[:=]\s*(?:yes|no|\d?(?-i:[A-Z][A-Z .&-]*))|\s+(?-i:\d?[A-Z]{1,2}))"
+                    r"(?=[\s,;.]|$)(?P<rest>.*)", re.IGNORECASE)
 # What says, in front of an amount, that it is not settled. "Estimated tax" is the name of a payment. After an amount any word does.
-_IN_DOUBT = re.compile(r"\?|\b(?:unread|illegible|missing|(?:a)?waiting|pending|unsure|uncertain|unconfirmed|tentative|tbd|guess\w*|approx\w*|roughly|maybe|perhaps"
-                       r"|probably|disregard|ignore|withdr[ae]w\w*|retract\w*|wrong|incorrect|mistaken?|still|open)\b|\bto (?:be )?(?:confirm|check|follow)"
-                       r"|\bestimates?\b(?! (?:\w+ )?(?:tax|payment|voucher))|\bestimated\W*(?:$|amount|value|box|at\b)"
+_IN_DOUBT = re.compile(r"\?|\b(?:unread|illegible|missing|(?:a)?waiting|pending|(?<!payer )unknown|unsure|uncertain|unconfirmed|tentative|tbd|guess\w*|approx\w*|roughly"
+                       r"|maybe|perhaps|probably|think|believe|around|about|should|disregard|ignore|withdr[ae]w\w*|retract\w*|wrong|incorrect|mistaken?)\b"
+                       r"|\b(?:is|are|still|left|remains?) open\b|\bstill (?:to|needs?)\b|\bto (?:be )?(?:confirm|check|follow)"
+                       r"|\bestimate[sd]?\b(?! (?:\w+ ){0,2}(?:tax|payment|voucher)|-tax)"
                        r"|(?:not|n['\u2019]t) (?:be )?(?:read|see|clear|sure|certain|final|confirmed|right|correct|known|use|count|rely)", re.IGNORECASE)
+_A_FILE = re.compile(r"[\w)-]\.(?:pdf|png|jpe?g|heic|tiff?|csv|xlsx?|txt|docx?)\b", re.IGNORECASE)
 _PRIOR_YEAR = re.compile(r"\b(?:last|previous|prior|earlier) year", re.IGNORECASE)
 _END_OF_CLAUSE = re.compile(r",(?!\d)|;|\.(?!\d)")
 _A_YEAR = re.compile(r"(?<![\d,.$])20\d\d(?![\d,.]*\d)")
@@ -992,7 +999,7 @@ def _unchecked(workspace: Path, names: tuple[str, ...], reply: dict, totals: dic
         elif not one:
             open_points.append(f"{title}: the PDF prints more than one amount for that line ({', '.join(f'{amount:,.2f}' for amount in dict.fromkeys(there))}). "
                                f"The check read {software:,.2f}. Look which one is on the return for {year}, and save the PDF without the pages of another year")
-        elif there and not any(abs(amount - software) <= 1 for amount in on_form or []):
+        elif there and (software or on_form is None) and not any(abs(amount - software) <= 1 for amount in on_form or []):
             open_points.append(f"{title}: the PDF has {software:,.2f} for that line, but on no page that is named Form {_FORM_OF[key]} for {year}. "
                                "Look at that line on the form, and save the PDF with the whole form")
         elif on_form is None and (other := _other_years(source, names, key, year)):
@@ -1039,8 +1046,12 @@ def _person_read(file: str, answers: str, year: int, shared: bool = False) -> tu
     its_line = re.compile(rf"\W*(?:\d{{1,2}}[.)]\s+)?\W*{folder}{re.escape(file)}(?![\w-]|\.\w)(.*)")
     left: set[str] = set()
     known: set[str] = set()
+    named = re.compile(rf"(?<![\w-]){re.escape(file)}(?![\w-]|\.\w)")
     for line in answers.splitlines():
-        if found := its_line.match(line):
+        found = its_line.match(line)
+        if not found and known and named.search(line) and len(_A_FILE.findall(line)) == 1 and _IN_DOUBT.search(line.replace("?", "")):
+            left |= known  # "Please disregard late.pdf": it takes back what the lines above say
+        if found:
             settled, doubted = _said_of_boxes(found[1], year)
             if _THE_PAPER in doubted and not settled and known:
                 doubted = doubted - {_THE_PAPER} | known  # "disregard that number": which one, only the lines above can say
@@ -1063,6 +1074,7 @@ def _said_of_boxes(text: str, year: int) -> tuple[set[str], set[str]]:
         return bool(_PRIOR_YEAR.search(words) or years and max(years) < year)
 
     def remarks(words: str) -> None:
+        words = re.sub(r"\b(?:and|plus)\s*$", "", words)  # box 1 900.00 and box 2 80.00
         for clause in filter(re.compile(r"\w").search, _END_OF_CLAUSE.split(words)):
             amount = _TYPED_AMOUNT.fullmatch(_FORM_NAME.sub("", clause))
             doubt = _IN_DOUBT.search(clause)
@@ -1074,15 +1086,15 @@ def _said_of_boxes(text: str, year: int) -> tuple[set[str], set[str]]:
     remarks(text[:starts[0]] if starts else text)
     for start, end in zip(starts, [*starts[1:], len(text)]):
         part = text[start:end]
-        found = _A_SMALL_BOX.match(part) or _A_BOX.match(part)
+        found = _A_BOX.match(part)
         numbers = re.match(rf"box(?:es)?\s+({_BOX_NUMBERS})", part, re.IGNORECASE)
         boxes = {f"box {number.lower()}" for number in re.findall(r"\d+[a-z]?", numbers[1], re.IGNORECASE)} if numbers else {_THE_PAPER}
-        said = found.groupdict() if found else {}
-        if not found or _IN_DOUBT.search(found["label"]) or (said.get("money") or "").strip() in map(str, range(year - 10, year + 2)):
+        label = (found["label"] or "") if found else ""
+        if not found or _IN_DOUBT.search(label) or found["bare"] in map(str, range(year - 10, year + 2)):
             doubted |= boxes  # nothing, a doubt, or the year of the paper: "box 1 2025"
             continue
-        if not other_year(found["label"]):
-            settled |= boxes | ({_THE_PAPER} if said.get("money") or said.get("clear") else set())
+        if not other_year(label):
+            settled |= boxes | ({_THE_PAPER} if found["money"] or found["bare"] else set())
         remarks(found["rest"])
     return settled, doubted
 
