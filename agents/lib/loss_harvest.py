@@ -52,7 +52,7 @@ from typing import Literal, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from agents.lib.capabilities import CapabilityError, in_community_property_state  # noqa: E402
-from agents.lib.irs_dates import next_business_day  # noqa: E402
+from agents.lib.irs_dates import dc_legal_holidays  # noqa: E402
 from agents.lib.projection import (  # noqa: E402
     ProjectionError,
     _cache_state_code,
@@ -1970,13 +1970,19 @@ def _first_later_purchase(sold: 'list[HoldingLot]', txns: 'list[dict]',
     return min(later, default=None)
 
 
+def _market_open(day: datetime.date) -> bool:
+    """False on weekends and on the holidays of the stock exchange. Good Friday is not known here: the page says what to do on a closed day."""
+    open_anyway = day.month in (4, 10) or (day.month == 11 and day.day <= 12) or (day.month, day.day) == (12, 31)  # Emancipation, Columbus, Veterans Day
+    return day.weekday() < 5 and (open_anyway or day not in dc_legal_holidays(day.year))
+
+
 def _free_sale_days(lot: HoldingLot, lots: 'list[HoldingLot]', txns: 'list[dict]', today: datetime.date,
                     holdings: dict, *, spouse_excluded: bool) -> 'dict | None':
-    """The first business day from today on when the matcher blocks nothing of a sale of this lot alone, and the last one in a row.
+    """The first day with an open market from today on when the matcher blocks nothing of a sale of this lot alone, and the last one in a row.
 
-    `last` is None when no listed purchase ends those days, and `confirmed` is True when the file says that it lists every purchase
-    that can still replace a sale on the first day. None in place of all: the history does not confirm the days, a later row cannot
-    be read, or no such day comes within a year. The order of one day's purchases decides which of them replaces a sale, never if
+    `last` is None when no listed purchase ends those days. `confirmed` is the last sale date for which the file says that it lists
+    every purchase of the 30 days after it, or None. None in place of all: the history confirms no such day, a later row cannot be
+    read, or none comes within a year. The order of one day's purchases decides which of them replaces a sale, never if
     one of them does, so one order is enough here.
     """
     coverage, classifications = parse_transaction_coverage(holdings), _wash_sale_classifications(holdings)
@@ -1988,13 +1994,12 @@ def _free_sale_days(lot: HoldingLot, lots: 'list[HoldingLot]', txns: 'list[dict]
                 for index, txn in enumerate(txns) if _txn_kind(txn, f"recent_transactions[{index}]") == "buy"]
         end = min(year_on, max([today, *(day for _, day in buys if day <= year_on)]) + window + datetime.timedelta(days=5))
         for sale in (today + datetime.timedelta(days=number) for number in range((end - today).days + 1)):
-            if next_business_day(sale) != sale or sale <= lot.acquired:
+            if not _market_open(sale) or sale <= lot.acquired:
                 continue
-            if _coverage_gap(coverage, lots, txns, holdings.get("recent_transactions") is not None, sale, today) is not None:
-                return None
+            gap = _coverage_gap(coverage, lots, txns, holdings.get("recent_transactions") is not None, sale, today)
             replacements = _replacement_shares(lots, _replacement_purchases(lots, txns, sale), spouse_excluded=spouse_excluded)
             sold = _match_sales([lot], replacements, sale, classifications)[lot.id].lot
-            if not sold.classification_gaps and not sold.wash_sale_adjustments:
+            if not gap and not sold.classification_gaps and not sold.wash_sale_adjustments:
                 first, last = first or sale, sale
             elif first:
                 break
@@ -2007,7 +2012,7 @@ def _free_sale_days(lot: HoldingLot, lots: 'list[HoldingLot]', txns: 'list[dict]
     through = _parse_txn_date(holdings["planned_purchases_through"], "planned_purchases_through") if holdings.get("planned_purchases_through") else None
     unreviewed = {ticker for ticker, day in buys if today - window <= day <= year_on and _decision(lot.ticker, ticker, classifications) is None}
     return {"first": first.isoformat(), "last": last and last.isoformat(), "unreviewed": sorted(unreviewed),
-            "confirmed": through is not None and through >= first + window}
+            "confirmed": (through - window).isoformat() if through and through >= first + window else None}
 
 
 def _latest_covered_sale(coverage: 'dict | None', gap: 'str | None', as_of: datetime.date,
@@ -2539,12 +2544,13 @@ def _pct(v) -> str:
 
 def _free_sale_line(lot: HoldingLot, r: HarvestReport) -> str:
     first, last, unreviewed, confirmed = (r.free_from[lot.id][key] for key in ("first", "last", "unreviewed", "confirmed"))
-    window_closes = datetime.date.fromisoformat(first) + datetime.timedelta(days=WASH_SALE_WINDOW_DAYS)
     return (f"- **{lot.id}: the first day to sell is {first}{f', and the last is {last}' if last else ''}** by the purchases in `holdings.json`. "
             f"If the market is closed that day, take the next open day{' for the first, and the open day before it for the last' if last else ''}."
-            + ("" if confirmed else f" **This holds only if nobody buys {lot.ticker} or the like from now through {window_closes}**, also not with dividends, "
-               "in a 401(k), or as shares from work: `planned_purchases_through` does not say so.")
-            + (f" The loss then counts for {first[:4]}, not for {r.tax_year}." if first > f"{r.tax_year}-12-31" else "")
+            + ("" if confirmed and last and last <= confirmed else
+               f" **A sale{f' after {confirmed}' if confirmed else ''} is free only if nobody buys {lot.ticker} or the like from now until 30 days after it**, "
+               "also not with dividends, in a 401(k), or as shares from work: `planned_purchases_through` does not cover that.")
+            + (f" The loss then counts for {first[:4]}, not for {r.tax_year}." if first[:4] != str(r.tax_year) else
+               " A sale after December 31 counts for the next year." if not last or last[:4] != first[:4] else "")
             + (f" This counts {', '.join(unreviewed)} as a replacement. If it is not substantially identical to {lot.ticker}, "
                "write that in `wash_sale_classifications`: the days can change." if unreviewed else ""))
 
@@ -2826,7 +2832,7 @@ def render_markdown(r: HarvestReport) -> str:
                          and (not r.spouse_excluded or a["owner_is_taxpayer"] is not False) for a in l.wash_sale_adjustments)]
         lost = [l.id for l in blocked if any(a["permanent_loss"] for a in l.wash_sale_adjustments)]
         lines += ["## Fully wash-sale blocked lots", "",
-                  *([f"_**Do not sell {', '.join(lost)} now: an IRA bought the replacement, so the loss would be gone for good.**_", ""]
+                  *([f"_**Do not sell {', '.join(lost)} on {r.as_of}: an IRA bought the replacement, so the loss would be gone for good.**_", ""]
                     if lost else []),
                   "_The loss can count again for a sale 31 days or more after the last purchase of these or substantially identical shares, "
                   "in any of the accounts, with no such purchase for 30 days after the sale. In which year it counts follows that sale._", "",

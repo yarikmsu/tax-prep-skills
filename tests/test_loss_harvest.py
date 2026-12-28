@@ -1801,7 +1801,7 @@ def test_render_surfaces_1091d_basis_shift_for_fully_blocked():
     assert "§1223" in md
     assert "31 days or more after the last purchase" in md and "gone for good" not in md
     h = _holdings_with(lots=h["lots"], txns=[h["recent_transactions"][0] | {"account": "Roth", "account_type": "ira", "owner_is_taxpayer": True}])
-    assert "Do not sell X now: an IRA bought the replacement, so the loss would be gone for good" in lh.render_markdown(_build(holdings=h))
+    assert "Do not sell X on 2026-12-15: an IRA bought the replacement, so the loss would be gone for good" in lh.render_markdown(_build(holdings=h))
     assert "PERMANENTLY lost" in md  # the IRA exception
 
 
@@ -4318,10 +4318,7 @@ def test_no_order_of_a_days_purchases_changes_the_free_day():
         for lot in parsed:
             days = [lh._free_sale_days(lot, parsed, list(order), as_of, holdings, spouse_excluded=False) for order in itertools.permutations(txns)]
             assert all(found == days[0] for found in days), (lots, txns)
-            if lh._coverage_gap(lh.parse_transaction_coverage(holdings), parsed, txns, True, as_of, as_of):
-                assert days[0] is None
-                continue
-            planner = next((sale for sale in (as_of + datetime.timedelta(days=number) for number in range(45)) if lh.next_business_day(sale) == sale and _planner_frees(
+            planner = next((sale for sale in (as_of + datetime.timedelta(days=number) for number in range(45)) if lh._market_open(sale) and _planner_frees(
                 lot, parsed, txns, sale, decisions, holdings)), None)
             assert (days[0] and days[0]["first"]) == (planner and planner.isoformat()), (lots, txns)
             seen.add(days[0] and days[0]["first"])
@@ -4330,7 +4327,8 @@ def test_no_order_of_a_days_purchases_changes_the_free_day():
 
 def _planner_frees(lot, lots, txns, sale, decisions, holdings):
     """The planner's own answer for a sale of this lot alone, over every order of the purchases."""
-    plan = lh._apply_wash_sale_prorate(lots, txns, sale, decisions, holdings | {"planned_sales": [lot.id]}, None)
+    plan = lh._apply_wash_sale_prorate(lots, txns, sale, decisions, holdings | {"planned_sales": [lot.id]},
+                                        lh._coverage_gap(lh.parse_transaction_coverage(holdings), lots, txns, True, sale, datetime.date(2026, 12, 15)))
     return lot.id in plan.sales and not next(other for other in plan.lots if other.id == lot.id).wash_sale_adjustments
 
 
@@ -4344,13 +4342,38 @@ def test_the_days_start_today():
     assert days == ("2026-11-25", "2026-11-27")
 
 
-@pytest.mark.parametrize("through, confirmed", [(None, False), ("2027-01-19", False), ("2027-01-20", True)])
-def test_a_day_that_a_new_purchase_can_spoil_says_so(through, confirmed):
+@pytest.mark.parametrize("through, planned, warning", [
+    (None, [], "**A sale is free only if nobody buys VTI"), ("2027-01-19", [], "**A sale is free only if nobody buys VTI"),
+    ("2027-01-20", [], "**A sale after 2026-12-21 is free only if nobody buys VTI"),
+    ("2027-01-22", ["2027-01-25"], "**A sale after 2026-12-23 is free only"), ("2027-01-23", ["2027-01-25"], None)])
+def test_a_day_that_a_new_purchase_can_spoil_says_so(through, planned, warning):
     more = {"planned_purchases_through": through} if through else {}
-    page = _free_days([_losing_lot("A", "VTI", "2024-01-01", 10)], [_in_window_buy("VTI", 10, date="2026-11-20")], **more)[1]
-    assert "the first day to sell is 2026-12-21" in page
-    assert ("only if nobody buys VTI or the like from now through 2027-01-20" in page) is not confirmed
+    days, page = _free_days([_losing_lot("A", "VTI", "2024-01-01", 10)], [_in_window_buy("VTI", 10, date=date) for date in ("2026-11-20", *planned)], **more)
+    assert days == ("2026-12-21", "2026-12-24" if planned else None)
+    assert (warning in page) if warning else ("is free only if" not in page)
 
+
+def test_the_page_names_the_year_of_a_sale_outside_the_tax_year():
+    lot, bought = _losing_lot("A", "VTI", "2024-01-01", 10), [_in_window_buy("VTI", 10, "Roth", "2026-12-28") | {"account_type": "ira", "owner_is_taxpayer": True}]
+    days, page = _free_days([lot], bought, as_of="2026-12-31", today=datetime.date(2026, 11, 25))
+    assert days == ("2026-11-25", "2026-11-27") and "Do not sell A on 2026-12-31" in page and "then counts for" not in page and "after December 31 counts" not in page
+    line = lh._free_sale_line(lh.parse_holdings(_holdings_with([lot]), today=datetime.date(2026, 12, 15))[0][0], dataclasses.replace(
+        _build(holdings=_holdings_with([lot])), tax_year=2027, free_from={"A": {"first": "2026-12-28", "last": "2026-12-28", "unreviewed": [], "confirmed": None}}))
+    assert "The loss then counts for 2026, not for 2027." in line
+
+
+def test_the_free_days_need_history_only_for_themselves():
+    """History from November 15 confirms December 21, not today."""
+    lot, buy = _losing_lot("A", "VTI", "2024-01-01", 10), _in_window_buy("VTI", 10, date="2026-11-20")
+    coverage = _holdings_with([lot], [buy])["transaction_coverage"] | {"through": "2026-12-01"}
+    assert _free_days([lot], [buy], today=datetime.date(2026, 12, 1), transaction_coverage=coverage)[0] == ("2026-12-21", None)
+
+
+@pytest.mark.parametrize("day, is_open", [
+    ("2027-12-31", True), ("2026-12-24", True), ("2026-12-25", False), ("2027-01-01", False), ("2027-01-18", False), ("2026-11-11", True), ("2026-10-12", True),
+    ("2026-11-26", False), ("2027-04-16", True), ("2026-07-03", False), ("2026-12-26", False), ("2027-06-18", False)])
+def test_the_days_of_an_open_market(day, is_open):
+    assert lh._market_open(datetime.date.fromisoformat(day)) is is_open
 
 @pytest.mark.parametrize("later", [{"date": "9999-12-31"}, {"date": "2206-01-20"}, {"date": "2027-02-01", "ticker": None}, {"date": "2027-02-01", "quantity": "many"}])
 def test_a_later_row_that_is_wrong_stops_no_report(later):
