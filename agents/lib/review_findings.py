@@ -13,6 +13,7 @@ import re
 import stat
 import sys
 import unicodedata
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Never
 from urllib.parse import urlsplit
@@ -378,6 +379,11 @@ _NO_AMOUNT = re.compile(r"(?<![\w.])\d{12,}(?!\w)")  # no amount of a household 
 _IBAN = re.compile(r"\b[A-Z]{2}\d\d(?: ?[A-Z\d]{4}){2,7}(?: ?[A-Z\d]{1,3})?\b")
 # The name of a sheet or of a file, where a bank writes the number too. A date stays.
 _NUMBER_IN_A_NAME = re.compile(r"(?<!\d)(?!(?:19|20)\d\d[01]\d[0-3]\d(?!\d))\d{7,}")
+# The groups of a name that hold digits, one character apart: Z12-345678. What a form, a year or a day adds to them is no account number.
+_GROUPS_IN_A_NAME = re.compile(r"(?:[A-Z]*\d[A-Z\d]*)(?:[-_ .][A-Z]*\d[A-Z\d]*)*", re.IGNORECASE)
+_FOURS_IN_A_NAME = re.compile(r"(?<![A-Z\d])\d{4}(?:[-_ ]\d{4}){2,}(?![A-Z\d])", re.IGNORECASE)  # one of the groups can look like a year
+_NO_ACCOUNT_IN_A_NAME = re.compile(r"(?:19|20)\d\d[-_ .]?[01]\d[-_ .]?[0-3]\d(?!\d)|(?<!\d)[01]?\d[-_ .]?[0-3]?\d[-_ .]?(?:19|20)\d\d(?!\d)|(?<!\d)(?:19|20)\d\d(?!\d)"
+                                   r"|(?<!\d)(?:10(?:40|42|65|95|98|99)|1120|2210|2439|2441|3514|3921|3922|4868|5498|540|568|89\d\d|W-?2|K-?1)(?!\d)", re.IGNORECASE)
 _LONG_NUMBER = re.compile(rf"(?<![\d,.-]){_NOT_A_DATE}(?:\d(?:-?\d){{6,}}|\d(?:[ \xa0]\d(?!\d)){{6,}}|\d{{3,6}}(?:[ \xa0]\d{{3,6}}){{2,}})(?![\d,.-]*\d)")
 # A number with letters in it. Right behind its label a short one counts too; the form can print it with a space after each character.
 _LETTERED = r"(?=[A-Z\d-]*[A-Z])(?=[A-Z\d-]*\d)"
@@ -417,6 +423,7 @@ _OTHER_LINES = re.compile(r"\blines? \d\d?[a-z]?\b(?:(?:,|,? (?:and|or|through|t
 # Last year's form names this year too, and a page can hold the day when it was printed.
 _NO_YEAR_OF_THE_PAGE = re.compile(r"\bapplied to (?:your )?20\d\d|\b20\d\d estimated|\b\d\d?[/.-]\d\d?[/.-]20\d\d|\b20\d\d-\d\d-\d\d"
                                   rf"|\b{_MONTH}[a-z]*\.? \d\d?, 20\d\d", re.IGNORECASE)
+_MONTH_OF_A_YEAR = re.compile(rf"\b{_MONTH}[a-z]*\.? 20\d\d", re.IGNORECASE)
 # The own title of a page of the return. "Schedule D (Form 1040)" and "Form 1040, line 11" on a worksheet are not one, and Form 1040-ES and Form 540 2EZ are other forms.
 # On its first page the word Form stands on its side, and the text has it backwards.
 _OTHER_FORM = re.compile(r"\bform (?:1040-(?!SR\b)[A-Z]+|540(?:-[A-Z]+| ?2EZ| ?NR))\b\W*(?:20\d\d\b)?", re.IGNORECASE)
@@ -457,12 +464,17 @@ def papers_mark(workspace: Path, year: int, *software: str) -> str:
     inventory = source_inventory(workspace)
     if inventory.refused:
         raise ReviewFindingError("Refused source entries: " + "; ".join(entry.diagnostic() for entry in inventory.refused))
-    digests = {receipt._file_digest(workspace / name) for name in inventory.documents}
-    read = _read_by_person([data for _, data in parse_records.read_records(workspace)])
+    # An answer names a paper by its file name, so two papers that swap their names are other papers.
+    same = _same_documents(workspace, inventory.documents)
+    titles = _titles([names[0] for names in same.values()])
+    documents = [f"{titles[names[0]]}\n{digest}" for digest, names in same.items()]
+    read = [f"{data['file']}\n{by_person}" for _, data in parse_records.read_records(workspace) if (by_person := _read_by_person([data]))]
     limits = f"{_DOCUMENT_CHARACTERS} {_ALL_CHARACTERS} {_SOFTWARE_CHARACTERS}"  # another limit cuts another part of a long paper
-    seen = [*sorted(digests), *_facts(workspace, year), _household_answers(workspace), read, limits]
+    seen = [*documents, *_facts(workspace, year), _household_answers(workspace), *read, limits]
     if software:
-        seen += [*sorted(receipt._file_digest(workspace / name) for name in software), _CHECK]  # older papers ask for another reply
+        several = len(software) > 1  # one file stands in the papers without its name
+        seen += [*sorted((f"{Path(name).name}\n" if several else "") + receipt._file_digest(workspace / name) for name in software),
+                 _CHECK]  # older papers ask for another reply
     return hashlib.sha256("\0".join(seen).encode()).hexdigest()[:16]
 
 
@@ -545,7 +557,7 @@ def _document_text(source: parse_utils.SourceText, name: str) -> str:
     try:
         if kind == ".csv":
             return _table(parse_utils.extract_csv(path, workspace=root))
-        return "\n".join(f"[sheet {_NUMBER_IN_A_NAME.sub('X', sheet)}]\n{_table(rows)}" for sheet, rows in parse_utils.extract_excel(path, workspace=root).items()
+        return "\n".join(f"[sheet {_without_numbers(sheet, dict.fromkeys(_account_numbers_in(sheet), 'X'))}]\n{_table(rows)}" for sheet, rows in parse_utils.extract_excel(path, workspace=root).items()
                          if any(cell not in (None, "") for row in rows for cell in row))
     except Exception:
         # Never pass a parser's message on: it can quote the document.
@@ -592,9 +604,7 @@ def _document(source: parse_utils.SourceText, names: list[str], text: str, recor
 def _documents(workspace: Path, source: parse_utils.SourceText, say: str = "notes") -> list[tuple[str, str, str]]:
     """Each document once: its name, its text for the agent, and why the agent cannot see all of it, "" when it can."""
     records = [data for _, data in parse_records.read_records(workspace)]
-    same: dict[str, list[str]] = {}
-    for name in sorted(source_inventory(workspace).documents):
-        same.setdefault(receipt._file_digest(workspace / name), []).append(name)
+    same = _same_documents(workspace, source_inventory(workspace).documents)
     texts = {names[0]: _document_text(source, names[0]) for names in same.values()}
     room, given = _room([len(text) for text in texts.values()]), []
     for names in same.values():
@@ -609,16 +619,44 @@ def _documents(workspace: Path, source: parse_utils.SourceText, say: str = "note
     return given
 
 
+def _same_documents(workspace: Path, documents: list[str]) -> dict[str, list[str]]:
+    """The names of each document by its digest: a copy under another name is the same one."""
+    same: dict[str, list[str]] = {}
+    for name in sorted(documents):
+        same.setdefault(receipt._file_digest(workspace / name), []).append(name)
+    return same
+
+
 def _titles(names: list[str]) -> dict[str, str]:
     """Each document by its file name, and with its folder only where two have the same name."""
     alone = [Path(name).name for name in names]
     return {name: Path(name).name if alone.count(Path(name).name) == 1 else Path(name).relative_to("documents").as_posix() for name in names}
 
 
+def _account_numbers_in(name: str) -> list[str]:
+    """What the name of a file or a sheet holds that can be an account number: seven digits, or five with letters in them."""
+    found = [fours[0] for fours in _FOURS_IN_A_NAME.finditer(name) if len(_NO_ACCOUNT_IN_A_NAME.findall(fours[0])) < 2]
+    name = _without_numbers(name, dict.fromkeys(found, "/"))
+    # The same length, so that a place in one is a place in the other.
+    left = _NO_ACCOUNT_IN_A_NAME.sub(lambda known: "/" * len(known[0]), name)
+    for groups in _GROUPS_IN_A_NAME.finditer(left):
+        letters = any(re.search(r"[A-Z]", group, re.IGNORECASE) and sum(map(str.isdigit, group)) >= 5 for group in re.split(r"[-_ .]", groups[0]))
+        if letters or sum(map(str.isdigit, groups[0])) >= 7:
+            found.append(name[groups.start():groups.end()])
+    return found + _NUMBER_IN_A_NAME.findall(_without_numbers(name, dict.fromkeys(found, "/")))
+
+
+def _without_numbers(text: str, marks: dict[str, str]) -> str:
+    """A text with a mark in place of each of these numbers, the longest first."""
+    for number in sorted(marks, key=len, reverse=True):
+        text = re.sub(rf"(?<![A-Z\d]){re.escape(number)}(?![A-Z\d])" if not number.isdigit() else rf"(?<!\d){number}(?!\d)", marks[number], text, flags=re.IGNORECASE)
+    return text
+
+
 def _hide_names(text: str, names: list[str]) -> str:
-    """A text without the account numbers that the names of these documents hold, each with a mark of its own."""
-    numbers = list(dict.fromkeys(number for name in names for number in _NUMBER_IN_A_NAME.findall(name)))
-    return _NUMBER_IN_A_NAME.sub(lambda found: f"X{numbers.index(found[0]) + 1}" if found[0] in numbers else found[0], text)
+    """A text without the account numbers that the names of these files hold, each with a mark of its own."""
+    numbers = dict.fromkeys(number for name in names for number in _account_numbers_in(name))
+    return _without_numbers(text, {number: f"X{place}" for place, number in enumerate(numbers, 1)})
 
 
 # The title of a federal schedule, which names its form: not "attach Schedule B", a schedule of Form 540 or a Schedule K-1.
@@ -633,7 +671,7 @@ def _write_papers(workspace: Path, year: int, kind: str, ask: str, mark: str, li
     titles = _titles(names)
     cut = [_one_line(titles[name]) for name, _, problem in given if problem.startswith("too long")]
     for number, (name, text, _) in enumerate(given, 1):
-        title = _one_line(_hide_names(titles[name], names))
+        title = _one_line(_hide_names(titles[name], [*names, *software]))
         parts.append(f"=== BEGIN DOCUMENT {mark} {number} ===\nFile: {title}\n{text}\n=== END DOCUMENT {mark} {number} ===")
     parts += _facts(workspace, year)
     printed = set().union(*(source.amounts(name) for name, _, _ in given))
@@ -641,7 +679,7 @@ def _write_papers(workspace: Path, year: int, kind: str, ask: str, mark: str, li
     if software:
         if not given:
             raise ReviewFindingError("There is nothing to check the return against: put the W-2, the 1099 and the other papers in documents/")
-        text, long = _software_text(source, software)
+        text, long = _software_text(source, software, names)
         if not _SCHEDULE_TITLE.search(text):
             print("The software return holds no federal schedule. That is right only when the return has none. If the software can print more forms, "
                   "save the PDF again with every form and schedule: the check cannot see what they hold.")
@@ -780,7 +818,7 @@ def _without_long_numbers(line: str, shortest: int = 7) -> str:
     return _LONG_RUN.sub(lambda found: "X" if sum(map(str.isdigit, found[0])) >= shortest else found[0], _LETTERED_BESIDE.sub("X", line))
 
 
-def _software_text(source: parse_utils.SourceText, names: tuple[str, ...]) -> tuple[str, list[str]]:
+def _software_text(source: parse_utils.SourceText, names: tuple[str, ...], documents: Sequence[str] = ()) -> tuple[str, list[str]]:
     """The masked text of the software's return, from one file or from a federal and a state one, and what was cut."""
     pages, cut, several = [_software_pages(source, name) for name in names], [], len(names) > 1
     room = _room([len(text) for text in pages], _SOFTWARE_CHARACTERS)
@@ -790,7 +828,8 @@ def _software_text(source: parse_utils.SourceText, names: tuple[str, ...]) -> tu
             pages[number] = pages[number][:room] + _CUT
             cut.append("the software return" + (f", {title}" if several else ""))
         if several:
-            pages[number] = f"File {number + 1}: {title}\n{pages[number]}"
+            hidden = _one_line(_hide_names(Path(name).name, [*documents, *names]))
+            pages[number] = f"File {number + 1}: {hidden}\n{pages[number]}"
     return "\n".join(pages), cut
 
 
@@ -1132,7 +1171,9 @@ def _said_of_boxes(text: str, year: int) -> tuple[set[str], set[str]]:
 
     def other_year(words: str) -> bool:
         years = [int(named) for named in _A_YEAR.findall(words)]
-        return bool(_PRIOR_YEAR.search(words) or years and max(years) < year)
+        # The day when a person read the paper is in a later year, and is no year of the paper.
+        its_own = [int(named) for named in _A_YEAR.findall(_MONTH_OF_A_YEAR.sub("", _NO_YEAR_OF_THE_PAGE.sub("", words)))]
+        return bool(_PRIOR_YEAR.search(words) or years and max(years) < year or its_own and year not in its_own)
 
     def remarks(words: str) -> None:
         words = re.sub(r"\b(?:and|plus)\s*$", "", words)  # box 1 900.00 and box 2 80.00

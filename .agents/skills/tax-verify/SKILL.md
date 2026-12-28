@@ -117,7 +117,7 @@ sh agents/lib/run.sh -m agents.lib.review_findings papers --software 'return.pdf
 
 This writes `reviews/{year}-software-check-papers.md`: the masked text of each document and of
 the software's return, the answers, the profile and the year's figures. It hides Social Security
-and bank numbers. It also hides last names, the home address, contacts and passport numbers as well as
+and bank numbers, also in the name of a file, where X1 stands for the first one. It also hides last names, the home address, contacts and passport numbers as well as
 it can find them: a rare spelling or a name in another alphabet stays. First names, dates of birth and
 the city always stay. The command stops when
 a page of the return cannot be read. If it says that something was cut, tell the person which
@@ -148,7 +148,7 @@ mistake without calling it wrong. Offer a second run, for the same cost again, w
 from another country, relocation pay or stock pay, or when the reply asks about an amount on a paper.
 - Until it ends, change nothing that the papers hold: the documents, the software's PDF, `answers.md`,
   the profile, `tax_law_{year}.json`, and the records in `summaries/` (so no `/tax-parse`). If one of
-  them changed, go on from 2 instead.
+  them changed or a document has another name, go on from 2 instead.
 - Keep the first reply under another name, `reviews/{year}-software-check-first.md`, by moving it. Then
   do 3 and 4 again. If the second run fails, move the first reply back.
 - Then take the list below for both results. What only one of them names, a wrong line, a part NOT
