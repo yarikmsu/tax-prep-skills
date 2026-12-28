@@ -156,6 +156,12 @@ def test_a_typed_amount_files_only_with_its_worksheet(workspace, field, item, la
         _review(workspace, item, sheets=["parse_ledger.json", "PARSE_LEDGER.json"])
         assert label in _reasons(workspace)
     _review(workspace, item)
+    if item == ADJUSTMENTS:
+        assert "schedule_1_support.rows has 0.00" in _reasons(workspace), "the sheet does not say which amount it shows"
+        result = release.read_json(workspace / "result.json")
+        result["schedule_1_support"] = {"rows": [{"line": "21", "amount": 1500, "source_ref": "reviews/sheet.md"}]}
+        release.write_json(workspace / "result.json", result)
+        _review(workspace, item)
     assert label not in _reasons(workspace)
 
 
@@ -215,3 +221,18 @@ def test_the_last_check_says_that_it_left_a_note(workspace, monkeypatch, capsys)
     assert finalize._main(["--workspace", str(workspace)]) == 0
     said = capsys.readouterr()
     assert "return_builder --check" in said.out and "1,234" not in said.out + said.err
+
+
+def test_the_typed_part_of_line_10_is_the_one_without_the_engine():
+    """Half of the self-employment tax, and a business's plan and health insurance, have their own workpaper."""
+    result = {"form_1040": {"line_10_adjustments": 2706}, **_business(2000)}
+    assert material_evidence._typed_adjustments(result) == 2000
+    result["schedule_se"] |= {"schedule_1_line_16_retirement": 1000, "schedule_1_line_17_health": 200}
+    assert material_evidence._typed_adjustments(result) == 800
+    assert material_evidence._typed_adjustments({"form_1040": {"line_10_adjustments": 2500}, "schedule_se": {"inputs": None}}) == 2500
+
+    def problem(*rows):
+        return material_evidence._typed_part_problem(ADJUSTMENTS, {**result, "schedule_1_support": {"rows": list(rows)}}, {"reviews/ira.md"})
+    ira = {"line": "20", "amount": 800, "source_ref": "reviews/ira.md"}
+    assert problem(ira) == ""
+    assert "is 800.00, and schedule_1_support.rows has 1,506.00" in problem(ira, {"line": "15", "amount": 706, "source_ref": "reviews/ira.md"})

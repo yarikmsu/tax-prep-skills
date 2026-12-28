@@ -2660,22 +2660,23 @@ def test_form_1116_filing_review_binds_each_category_source():
 
 
 @pytest.mark.parametrize("field, item, line, total", [
+    ("line_10_adjustments", "input.adjustments", "24z", "line_10_adjustments"),
     ("schedule_3_lines_4_to_7_other_credits", "input.nonrefundable_credits", "5a", "line_20_schedule3_line8"),
     ("schedule_3_line_10_extension_payment", "input.payments", "10", "line_31_schedule3_part2"),
     ("schedule_3_lines_12_to_14_other_payments", "input.payments", "13z", "line_31_schedule3_part2")])
-def test_a_typed_part_of_schedule_3_names_its_paper(field, item, line, total):
+def test_a_typed_part_of_schedule_1_or_3_names_its_paper(field, item, line, total):
     """A review with a worksheet of zeros supported a payment of 3,400, and the refund grew by it."""
-    paper = "reviews/worksheet.json"
+    paper, section = "reviews/worksheet.json", "schedule_1_support" if item == "input.adjustments" else "schedule_3_support"
     items = {**_deduction(), item: {"label": "Worksheets", "outcome": "reviewed", "names": [*dict.fromkeys((*_ALL, "parse_ledger.json", paper))]}}
 
     def issues(*rows, claimed=3400):
         form = {"line_12_standard_deduction": 30000, total: claimed, field: claimed}
-        captured = _captured(form, copy.deepcopy(items), sections={"schedule_3_support": {"rows": list(rows)}}, extra_sources=("parse_ledger.json",))
+        captured = _captured(form, copy.deepcopy(items), sections={section: {"rows": list(rows)}}, extra_sources=("parse_ledger.json",))
         return " ".join(material_evidence.filing_input_issues(captured))
     row = {"line": line, "amount": 3400, "source_ref": paper}
     assert issues(row) == "" and issues({**row, "amount": 3400.4}) == ""
     assert issues({**row, "amount": 3000}, {**row, "amount": 400}) == ""
-    for wrong in ((), ({**row, "line": "11"},), ({**row, "amount": 0},), (row, row)):
+    for wrong in ((), ({**row, "line": "25"},), ({**row, "amount": 0},), (row, row)):
         assert f"{field} is 3,400.00" in issues(*wrong)
     assert "has no source_ref that this review names" in issues({**row, "source_ref": "reviews/other.json"})
     assert "has no source_ref that this review names" in issues({**row, "source_ref": "result.json"}), "the return is no paper"

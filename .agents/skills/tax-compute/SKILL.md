@@ -309,7 +309,8 @@ Record these outcomes when the corresponding worksheets apply:
   return, even when an exception leaves no additional tax.
 - `input.adjustments` for Form 1040 line 10 without half of the
   self-employment tax: an IRA or HSA deduction, student loan interest. Attach
-  the worksheet or the source, for example Form 1098-E.
+  the worksheet or the source, for example Form 1098-E, and write a row for each
+  amount in `schedule_1_support.rows`.
 - `input.other_withholding` for line 25c above what W-2Gs and the Additional
   Medicare withholding of box 6 explain, with `parse_ledger.json` as one more input.
 - `input.other_income_loss` for a negative amount in line 8 that no tracked
