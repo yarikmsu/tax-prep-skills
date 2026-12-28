@@ -1354,3 +1354,19 @@ def test_loss_year_schedule_a_uses_full_conversion():
     assert report.schedule_a_repriced
     assert report.rungs[-1].taxable_income == 70500
     assert report.rungs[-1].cumulative_cost == 4623
+
+
+@pytest.mark.parametrize("value, taxable", [
+    (7500, 0.0),          # only the new payment: 7,500 / 7,500, nothing is taxed
+    (7600, 98.68),        # it earned 100 before the conversion: 7,500 x (1 - 7,500 / 7,600)
+    (100000, 6937.5),     # 92,500 of old pre-tax money beside it: 7,500 x 92.5%
+])
+def test_a_new_payment_converted_at_once_counts_in_value_and_basis(value, taxable):
+    """Form 8606 lines 5 to 11. The guide said to give the balance of January 1, which has no part of the payment."""
+    rung = _build_basis(ira_basis=7500, ira_value=value, max_amount=7500, step=7500).rungs[-1]
+    assert rung.amount == 7500 and rung.taxable_conversion == pytest.approx(taxable, abs=0.05)
+
+
+def test_the_guide_defines_the_value_of_the_iras_as_the_form_does():
+    guide = (Path(__file__).resolve().parents[1] / ".agents/skills/tax-roth-convert/SKILL.md").read_text(encoding="utf-8")
+    assert "beginning-of-year" not in guide and "lines 6 to 8" in guide and "backdoor Roth" in guide

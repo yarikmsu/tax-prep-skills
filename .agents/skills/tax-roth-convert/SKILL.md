@@ -74,10 +74,13 @@ defines its own explicit annual income and law requirements.
   beneficiary entered and the table available, `result.json` must record line
   2a (0 when there is none). Without any `--medicare-*` option, the premium
   cost column shows "—" and a banner asks for the enrollment.
-- **For Form 8606 basis pro-rata (optional):** pass `--ira-value` (total beginning-of-year
-  traditional/SEP/SIMPLE IRA balance) to dilute each rung's taxable conversion by the basis
-  ratio. On a joint return pass `--ira-owner primary|spouse`; the value and basis are only that person's traditional/SEP/SIMPLE pool. `--ira-basis` defaults to the selected owner in `prior_year.ira_basis_by_taxpayer` (legacy scalars follow the confirmed-owner migration rule). Without
-  `--ira-value` the ladder treats the full conversion as taxable (v1 default).
+- **For Form 8606 basis pro-rata (optional):** pass `--ira-value` to dilute each rung's taxable conversion by the basis
+  ratio. It is what all traditional, SEP and SIMPLE IRAs will hold on December 31, plus what was withdrawn or converted
+  this year (Form 8606 lines 6 to 8). Before December 31, use today's balance plus those amounts. `--ira-basis` is line 14
+  of last year's Form 8606 plus the payments for this year, made by December 31, that are not deducted. On a joint return pass
+  `--ira-owner primary|spouse`; the value and basis are only that person's traditional/SEP/SIMPLE pool. Without `--ira-basis`,
+  the ladder takes the owner's opening basis from `prior_year.ira_basis_by_taxpayer` (legacy scalars follow the confirmed-owner
+  migration rule), which holds no payment of this year. Without `--ira-value` it treats the full conversion as taxable (v1 default).
 
 ## Steps
 
@@ -107,9 +110,14 @@ assumptions, keeps individual basis/balances between years and prices Medicare
 against the premium year two years later. Never substitute a hypothetical for
 missing fetched law without the user's explicit plan selection.
 
-0. **Is there something to convert?** Ask if the person has money in a traditional, SEP or SIMPLE IRA. With none, say
-   so and stop: there is no conversion to price. Old 401(k) money can also be converted, through that plan's own rules: the
-   plan's administrator says if it allows it. For a new payment that is converted at once (backdoor Roth), go to `/tax-retirement`.
+0. **What could be converted?** Ask about money in a traditional, SEP or SIMPLE IRA, about old pre-tax 401(k) money, and
+   about a new payment that would be converted at once. With none of these, say so and stop.
+   - **Only old 401(k) money:** it can go to a Roth IRA if the plan pays it out; the plan's administrator says if and how.
+     The ladder prices it as fully taxable. Leave out `--ira-value`: this money does not count in the IRA share below.
+   - **A new payment converted at once (backdoor Roth):** `/tax-retirement` shows the room. Count the payment in both
+     `--ira-value` and `--ira-basis`, and set `--max` to it. Without other money in such an IRA, only what the payment earned
+     before the conversion is taxed. With other pre-tax money in one, most of the conversion can be taxable: show that before the
+     person pays in. The return needs Form 8606.
 
 1. **Validate prerequisites.** Confirm `result.json` (or the saved projection), `taxpayer_profile.json`, and
    `tax_law_{year}.json` exist. If `result.json` lacks a computed line 11, 12 or 24,
