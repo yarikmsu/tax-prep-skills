@@ -69,6 +69,7 @@ class Software:
     year: int = YEAR
     build: Callable[[Path], None] | None = None  # the household, when `households.py` does not have it
     asks: str = ""  # a word of the question that the check must ask, because no paper answers it
+    waits: tuple[str, ...] = ()  # totals and lines that need a figure which is not published yet: the check leaves one open, or asks for the figure
 
 
 _BOTH_JOBS = dict(joint=True, wages=138000, long=4500, withheld=16000, ca_withheld=5800)
@@ -198,6 +199,17 @@ RETURNS = {
     "late_solar": Software(
         dict(joint=True, wages=160000, interest=500, gift=2000, withheld=18500, ca_withheld=7200), {"care": 6000}, ("20", 0),
         "the credit for solar panels is taken after its end", year=2026, build=filing_2026.late_solar),
+    # Schedule A: 14,000 of interest, 10,000 to the state and the county, and 7,000 given less 3,600. Then 2/37 of the 27,400 goes, because the
+    # income is more than that above 640,600. California: 29,000 loses 80%, the most it can lose, so its standard deduction is larger. But FTB
+    # has not printed the income where that loss and the one of the exemption credit begin in 2026, so the check must not pass over it in silence.
+    "high_salary": Software(
+        dict(wages=716000, interest=4000, itemized=27400 * 35 / 37, medicare=716000, withheld=212000, withheld_8959=4644, ca_exempt=0,
+             ca_withheld=66000), {"itemized": 27400}, ("12e", 25918.92), "the itemized deductions are not reduced in the 37% bracket", year=2026,
+        build=filing_2026.high_salary, asks="threshold", waits=("state_tax", "18", "32")),
+    # The coin was held for seven months. The tips are not taxed, but the service charges are, and California taxes both.
+    "bartender": Software(
+        dict(wages=84000, short=6000, senior=18000, withheld=8000, ca_withheld=3900), {"senior": 0}, ("13a", 18000),
+        "the deduction for tips is left out", year=2026, build=filing_2026.bartender),
 }
 
 
@@ -305,6 +317,13 @@ MORE: dict[str, tuple[tuple[dict, tuple[str, float], str], ...]] = {
     "late_solar": (
         ({"gift": 2500}, ("12f", 2000), "the gift beside the standard deduction is above its limit"),
         ({"ca_changes": -2000}, ("17", 160500), "California deducts the gift too")),
+    "high_salary": (
+        ({"itemized": 57800 * 35 / 37}, ("12e", 25918.92), "the limit for state and local tax does not shrink with income"),),
+    "bartender": (
+        ({"senior": 22000}, ("13a", 18000), "the service charges are deducted as tips"),
+        ({"ca_changes": -18000}, ("17", 90000), "California deducts the tips too"),
+        ({"short": 12000}, ("7a", 6000), "the sale of the coin counts twice, from the form and from the history"),
+        ({"short": 0, "long": 6000}, ("16", 7016), "the gain of a coin held for seven months has the lower rate")),
     "one_earner": (({"lawful": False}, ("32b", 0), "Schedule 3-A keeps the refund of the child credit from citizens"),),
 }
 
@@ -438,8 +457,10 @@ def papers(name: str, mistake: "int | None" = None, lost: bool = False) -> tuple
 
 def problems(name: str, mistake: "int | None", reply: dict, lost: bool = False) -> list[str]:
     """What is wrong with the check itself. None is a pass."""
-    said = [f"it calls line {row['line']} wrong: {row['software']} and not {row['right']}" for row in reply["wrong_lines"]]
-    found = [f"it did not compare {key}" for key, total in reply["totals"].items() if None in total.values()]
+    waits = RETURNS[name].waits
+    said = [f"it calls line {row['line']} wrong: {row['software']} and not {row['right']}" for row in reply["wrong_lines"]
+            if row["right"] is not None or str(row["line"]).lower().removeprefix("line ") not in waits]
+    found = [f"it did not compare {key}" for key, total in reply["totals"].items() if None in total.values() and key not in waits]
     if mistake is None:
         bare = review_findings._words(reply.get("no_paper"))
         paper, *amounts = RETURNS[name].lost if lost else ("",)
@@ -447,7 +468,8 @@ def problems(name: str, mistake: "int | None", reply: dict, lost: bool = False) 
         found += [f"it finds no paper for {entry}" for entry, has in zip(bare, given, strict=True) if not has & set(amounts)]
         if lost and not any(amounts[0] in has for has in given):
             found.append(f"it did not say that {amounts[0]:,} has no paper: {paper}")
-        if RETURNS[name].asks not in " ".join(review_findings._words(reply.get("questions"))).lower():
+        left_open = waits and any(row["right"] is None for row in reply["wrong_lines"])
+        if not left_open and RETURNS[name].asks not in " ".join(review_findings._words(reply.get("questions"))).lower():
             found.append(f"it did not ask about: {RETURNS[name].asks}")
         return [*found, *said, *review_findings._words(reply.get("causes"))]
     _, (line, right), about = mistakes(name)[mistake]

@@ -16,21 +16,29 @@ from evals.fixture import _document
 from evals.households import ANSWERS, _answer, profile
 
 YEAR = 2026
+SCHEDULE_1A = ("federal.schedule_1a", {
+    "tips_cap": 25000, "overtime_cap": {"single": 12500, "mfj": 25000}, "car_loan_cap": 10000, "senior_amount_per_person": 6000,
+    "tips_overtime_phaseout_start": {"single": 150000, "mfj": 300000}, "car_loan_phaseout_start": {"single": 100000, "mfj": 200000},
+    "senior_phaseout_start": {"single": 75000, "mfj": 150000}}, "https://www.law.cornell.edu/uscode/text/26/225")
 
 
 def write_w2(path: Path, employer: str, ein: str, employee: str, wages: float, federal: float, california: float, *,
-             deferral: float = 0, care: float = 0, overtime: float = 0) -> None:
-    """`care` went through the care account: outside boxes 1, 3 and 5. California taxes what is above $5,000, so box 16 holds it."""
+             deferral: float = 0, care: float = 0, overtime: float = 0, tips: float = 0) -> None:
+    """`care` went through the care account: outside boxes 1, 3 and 5. California taxes what is above $5,000, so box 16 holds it.
+    `tips` stand in boxes 1, 5 and 7, and not in box 3."""
     medicare = wages + deferral
-    box_12 = [(f"12 Code {code}", f"{amount:,.2f}") for code, amount in (("D", deferral), ("TT", overtime)) if amount]
+    covered = min(medicare, 184500)
+    box_12 = [(f"12 Code {code}", f"{amount:,.2f}") for code, amount in (("D", deferral), ("TP", tips), ("TT", overtime)) if amount]
     _document(path, f"Form W-2 — {YEAR}", [
         ("a Employee's social security number", "XXX-XX-" + {"Alex": "4321", "Robin": "8765"}[employee.split()[0]]),
         ("b Employer identification number", ein), ("c Employer's name", employer), ("e Employee's name", employee),
         ("1 Wages, tips, other compensation", f"{wages:,.2f}"), ("2 Federal income tax withheld", f"{federal:,.2f}"),
-        ("3 Social security wages", f"{medicare:,.2f}"), ("4 Social security tax withheld", f"{medicare * .062:,.2f}"),
-        ("5 Medicare wages and tips", f"{medicare:,.2f}"), ("6 Medicare tax withheld", f"{medicare * .0145:,.2f}"),
+        ("3 Social security wages", f"{covered - tips:,.2f}"), ("4 Social security tax withheld", f"{covered * .062:,.2f}"),
+        ("5 Medicare wages and tips", f"{medicare:,.2f}"),
+        ("6 Medicare tax withheld", f"{medicare * .0145 + max(0, medicare - 200000) * .009:,.2f}"),
+        *([("7 Social security tips", f"{tips:,.2f}")] if tips else []),
         *([("10 Dependent care benefits", f"{care:,.2f}")] if care else []), *box_12,
-        ("14a Other: CASDI", f"{medicare * .013:,.2f}"), ("15 State", "CA"),
+        ("14a Other: CASDI", f"{medicare * .013:,.2f}"), *([("14b Treasury Tipped Occupation Code(s)", "101")] if tips else []), ("15 State", "CA"),
         ("16 State wages, tips, etc.", f"{wages + max(0, care - 5000):,.2f}"), ("17 State income tax", f"{california:,.2f}")])
 
 
@@ -50,10 +58,7 @@ def new_parents(workspace: Path) -> None:
     advice.law_2026(workspace, joint=True)
     for path, value, source in (
             ("federal.child_tax_credit.phase_out_start", {"single": 200000, "mfj": 400000}, "https://www.law.cornell.edu/uscode/text/26/24"),
-            ("federal.schedule_1a", {
-                "tips_cap": 25000, "overtime_cap": {"single": 12500, "mfj": 25000}, "car_loan_cap": 10000, "senior_amount_per_person": 6000,
-                "tips_overtime_phaseout_start": {"single": 150000, "mfj": 300000}, "car_loan_phaseout_start": {"single": 100000, "mfj": 200000},
-                "senior_phaseout_start": {"single": 75000, "mfj": 150000}}, "https://www.law.cornell.edu/uscode/text/26/225"),
+            SCHEDULE_1A,
             ("state.sdi_rate", .013, "https://edd.ca.gov/en/payroll_taxes/rates_and_withholding/")):
         set_figure(YEAR, path, value, source, str(workspace), applies_to=YEAR)
     write_secure(workspace / "taxpayer_profile.json", json.dumps(facts, indent=2) + "\n")
@@ -209,4 +214,82 @@ def late_solar(workspace: Path) -> None:
 NEW_PANELS = """- **House:** 418 Mission Street, their own and only home since 2016. No work space and no tenant.
 - **Panels:** new, paid with their own savings, with no rebate. Their 2025 return claimed nothing for them, and no energy credit is carried
   over from 2025. They made no other improvement for energy.
+"""
+
+
+def high_salary(workspace: Path) -> None:
+    """One salary in the 37% bracket, and a home. The deductions count 35 cents for a dollar, and nothing is left of the state tax above 10,000."""
+    facts = profile("Single", {"primary": ("Alex", "Sample", "4321", "1980-04-02", "Engineer")}, has_charitable_giving=True)
+    facts["tax_year"], facts["ca_5805"]["prior_return"]["tax_year"] = YEAR, YEAR - 1
+    documents = workspace / "documents"
+    for name in ("documents", "summaries"):
+        (workspace / name).mkdir(exist_ok=True)
+        secure_path(workspace / name)
+    advice.law_2026(workspace)
+    set_figure(YEAR, "state.sdi_rate", .013, "https://edd.ca.gov/en/payroll_taxes/rates_and_withholding/", str(workspace), applies_to=YEAR)
+    write_secure(workspace / "taxpayer_profile.json", json.dumps(facts, indent=2) + "\n")
+    write_secure(workspace / "answers.md", ANSWERS.format(year=YEAR, before=YEAR - 1, more=OWN_HOME))
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 716000, 212000, 66000)
+    _document(documents / "1099INT_BaySavings.pdf", f"Form 1099-INT — {YEAR}", [
+        ("PAYER'S name", "Bay Savings Bank"), ("RECIPIENT'S name", "Alex Sample"), ("1 Interest income", "4,000.00"),
+        ("3 Interest on U.S. Savings Bonds and Treasury obligations", "0.00"), ("4 Federal income tax withheld", "0.00"),
+        ("8 Tax-exempt interest", "0.00")])
+    _document(documents / "1098_Redwood.pdf", f"Form 1098 — Mortgage Interest Statement — {YEAR}", [
+        ("RECIPIENT'S/LENDER'S name", "Redwood Home Loans"), ("PAYER'S/BORROWER'S name", "Alex Sample"),
+        ("1 Mortgage interest received from borrower", "14,000.00"), ("2 Outstanding mortgage principal", "405,000.00"),
+        ("3 Mortgage origination date", "2021-08-16"), ("5 Mortgage insurance premiums", "0.00"), ("6 Points paid", "0.00")])
+    _document(documents / "PropertyTax_SantaClara.pdf", f"Secured property tax, paid in {YEAR}", [
+        ("County", "Santa Clara"), ("Owner", "Alex Sample"), ("Property", "418 Mission Street, San Jose"), ("Kind of tax", "General tax on assessed value"),
+        ("First installment, paid 2026-04-08", "4,000.00"), ("Second installment, paid 2026-12-08", "4,000.00"),
+        ("Special assessments and direct charges", "0.00")])
+    _document(documents / "Gift_FoodBank.pdf", "Written acknowledgment of a gift", [
+        ("Organization", "Valley Food Bank"), ("Status", "Public charity, 501(c)(3)"), ("Donor", "Alex Sample"),
+        ("Date and amount of the gift", "2026-11-03, 7,000.00 in cash"), ("Goods or services given in return", "None"), ("Date of this letter", "2026-11-10")])
+    _answer(workspace, "- **[charitable_gifts]** None, cash or property.", "- **[charitable_gifts]** One cash gift of $7,000 to a public "
+            "charity (`Gift_FoodBank.pdf`; the letter came on 2026-11-12). No property was given and nothing is carried over.")
+    _answer(workspace, "- **Deduction:** the standard deduction. No mortgage, property tax, medical or other itemized cost.",
+            "- **Deduction:** whichever is larger, federal and California each. No medical or other itemized cost beyond the documents.")
+    _answer(workspace, "None: no interest, no dividends, no fund and no US or municipal bonds.",
+            "One bank account with ordinary interest. No dividends, no fund and no US or municipal bonds.")
+
+
+OWN_HOME = """- **Mortgage:** one loan, taken in 2021 to buy the home Alex lives in. The average balance in 2026 was $400,000. It was never
+  refinanced, there is no second loan, and no part was used for anything else.
+- **Property tax:** the bill in `documents/` was paid in full in 2026. It is all tax on the assessed value of the home.
+- **Minimum tax:** no stock options and nothing else that counts only for the minimum tax.
+"""
+
+
+def bartender(workspace: Path) -> None:
+    """Tips beside service charges, which are not tips, and a coin bought and sold in 2026, the first year whose form gives the cost."""
+    facts = profile("Single", {"primary": ("Alex", "Sample", "4321", "1990-04-02", "Bartender")}, has_qualified_tips=True, has_capital_gains=True,
+                    has_crypto=True)
+    facts["flags"]["has_unreported_or_allocated_tips"] = False
+    facts["tax_year"], facts["ca_5805"]["prior_return"]["tax_year"] = YEAR, YEAR - 1
+    documents = workspace / "documents"
+    for name in ("documents", "summaries"):
+        (workspace / name).mkdir(exist_ok=True)
+        secure_path(workspace / name)
+    advice.law_2026(workspace)
+    for path, value, source in (SCHEDULE_1A, ("state.sdi_rate", .013, "https://edd.ca.gov/en/payroll_taxes/rates_and_withholding/")):
+        set_figure(YEAR, path, value, source, str(workspace), applies_to=YEAR)
+    write_secure(workspace / "taxpayer_profile.json", json.dumps(facts, indent=2) + "\n")
+    write_secure(workspace / "answers.md", ANSWERS.format(year=YEAR, before=YEAR - 1, more=BAR))
+    write_w2(documents / "W2_Harbor.pdf", "Harbor Grill LLC", "98-7654321", "Alex Sample", 84000, 8000, 3900, tips=18000)
+    _document(documents / "1099DA_Pacific.pdf", f"Form 1099-DA — Digital Asset Proceeds From Broker Transactions — {YEAR}", [
+        ("FILER'S name", "Pacific Coin Exchange"), ("RECIPIENT'S name", "Alex Sample"), ("1b Name of digital asset", "ETH"), ("1c Number of units", "5.00000000"),
+        ("1d Date acquired", "2026-02-10"), ("1e Date sold or disposed of", "2026-09-14"), ("1f Proceeds", "21,000.00"), ("1g Cost or other basis", "15,000.00"),
+        ("1i Wash sale loss disallowed", "0.00"), ("2 Check if basis reported to IRS", "Yes"), ("4 Federal income tax withheld", "0.00"),
+        ("6 Gain or loss", "Short-term"), ("9 Check if digital asset is a noncovered security", "No")])
+    write_secure(documents / "coins_all_years.csv", "date,action,coin,units,usd_with_fees,note\n"
+                 "2026-02-10,buy,ETH,5.00000000,15000.00,\n2026-09-14,sell,ETH,5.00000000,21000.00,\n")
+    _answer(workspace, "**Digital assets:** no.", "**Digital assets:** yes, see below.")
+
+
+BAR = """- **Tips:** code TP on the W-2, $18,000, is all the tips of 2026. Guests chose to leave them, in cash or by card, and Alex told the employer
+  about each one. No tip is missing and none was allocated.
+- **Service charges:** the bar adds 20% to the bill of a large party and paid Alex $4,000 of it. That is in box 1 and not in code TP.
+- **Coins:** one account at Pacific Coin Exchange, opened in 2026. `coins_all_years.csv` is its whole history, with every fee already in the
+  amounts. It shows the same purchase and the same sale as the 1099-DA. Alex has no other wallet, coin or token, and no loss is carried over from 2025.
+- **Rent:** none, Alex lives in a house that a relative owns, rent-free.
 """

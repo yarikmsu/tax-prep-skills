@@ -1103,7 +1103,20 @@ LATE_SOLAR = {
     "form_1040.line_11_agi": 160500, "form_1040.line_12_standard_deduction": 32200, "form_1040.line_15_taxable_income": 126300,
     "form_1040.line_16_tax": 17210, "form_1040.line_24a": 17210, "form_1040.line_35a_refund": 1290, "california_540.line_17": 160500,
     "california_540.line_19": 148700, "california_540.line_31": 6486.24, "california_540.line_64": 6170.24, "california_540.line_115": 1029.76}
-BY_HAND = {"late_solar": LATE_SOLAR, "first_home": FIRST_HOME, "divorced_parent": DIVORCED_PARENT, "share_givers": SHARE_GIVERS, "new_baby": NEW_BABY, "savers_abroad": SAVERS_ABROAD, "heirs": HEIRS, "solar_owners": SOLAR_OWNERS, "coin_seller": COIN_SELLER, "landlords": LANDLORDS, "home_sellers": HOME_SELLERS, "marketplace": MARKETPLACE, "laid_off": LAID_OFF, "working_family": WORKING_FAMILY, "consultant": CONSULTANT, "first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
+# 2026, worked by hand. Taxable: 720,000 - 27,400 + 2/37 of 27,400. Tax: 1,240 + 4,560 + 12,166 + 23,058 + 17,424 + 134,531.25 + 37% of 53,481.08.
+# Line 23: 0.9% of 516,000 and 3.8% of 4,000. No minimum tax: 26% of 244,500 and 28% of the rest of 702,600 is 191,838, with no exemption left.
+# California: 720,000 - 5,900. Tax: 114.56 + 314.02 + 628.16 + 998.22 + 1,255.92 + 28,728.82 + 7,912.25 + 11.3% of 253,173, and no exemption credit.
+HIGH_SALARY = {
+    "form_1040.line_11_agi": 720000, "form_1040.line_12_standard_deduction": 25918.92, "form_1040.line_15_taxable_income": 694081.08,
+    "form_1040.line_16_tax": 212767.25, "form_1040.line_24a": 217563.25, "form_1040.line_37_amount_owed": 919.25, "california_540.line_17": 720000,
+    "california_540.line_19": 714100, "california_540.line_31": 68560.50, "california_540.line_64": 68560.50, "california_540.line_111": 2560.50}
+# 2026, worked by hand. Taxable: 90,000 - 16,100 - 18,000. Tax: 1,240 + 4,560 + 22% of 5,525, the middle of the row in the Tax Table.
+# California: 90,000 - 5,900. Tax: 114.56 + 314.02 + 628.16 + 998.22 + 1,255.92 + 9.3% of 8,903, less 158.
+BARTENDER = {
+    "form_1040.line_11_agi": 90000, "form_1040.line_12_standard_deduction": 16100, "form_1040.line_15_taxable_income": 55900,
+    "form_1040.line_16_tax": 7016, "form_1040.line_24a": 7016, "form_1040.line_35a_refund": 984, "california_540.line_17": 90000,
+    "california_540.line_19": 84100, "california_540.line_31": 4139, "california_540.line_64": 3981, "california_540.line_111": 81}
+BY_HAND = {"high_salary": HIGH_SALARY, "bartender": BARTENDER, "late_solar": LATE_SOLAR, "first_home": FIRST_HOME, "divorced_parent": DIVORCED_PARENT, "share_givers": SHARE_GIVERS, "new_baby": NEW_BABY, "savers_abroad": SAVERS_ABROAD, "heirs": HEIRS, "solar_owners": SOLAR_OWNERS, "coin_seller": COIN_SELLER, "landlords": LANDLORDS, "home_sellers": HOME_SELLERS, "marketplace": MARKETPLACE, "laid_off": LAID_OFF, "working_family": WORKING_FAMILY, "consultant": CONSULTANT, "first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
 
 
 @pytest.mark.parametrize("name", software_returns.RETURNS)
@@ -1145,6 +1158,18 @@ def test_the_eval_wants_the_question_that_no_paper_answers():
     right = {"totals": TOTALS, "wrong_lines": []}
     assert software_returns.problems("status_unknown", None, right) == ["it did not ask about: citizen"]
     assert software_returns.problems("status_unknown", None, right | {"questions": ["Is Alex or Robin a US citizen?"]}) == []
+
+
+def test_the_eval_lets_only_the_lines_wait_that_need_an_unpublished_figure():
+    reply = {"totals": TOTALS | {"state_tax": {"software": 68560, "right": None}}, "wrong_lines": [_row("18", 5900, None)]}
+    assert software_returns.problems("high_salary", None, reply) == []
+    silent = {"totals": TOTALS, "wrong_lines": []}
+    assert software_returns.problems("high_salary", None, silent) == ["it did not ask about: threshold"]
+    assert software_returns.problems("high_salary", None, silent | {"questions": ["Which threshold has FTB printed for 2026?"]}) == []
+    assert software_returns.problems("high_salary", None, reply | {"wrong_lines": [_row("18", 5900, 29000)]})  # a guess
+    assert software_returns.problems("high_salary", None, reply | {"wrong_lines": [_row("16", 212767, None)]})
+    assert software_returns.problems("high_salary", None, reply | {"totals": TOTALS | {"total_tax": {"software": 217563, "right": None}}})
+    assert software_returns.problems("bartender", None, reply)
 
 
 def test_the_eval_wants_an_entry_without_its_paper_named():
