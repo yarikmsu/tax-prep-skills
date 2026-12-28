@@ -27,7 +27,7 @@ from pathlib import Path
 from agents.lib import review_findings
 from evals import ask, filing_2026
 from evals.ca_filing_2025 import YEAR
-from evals.households import CASES, _pages, coin_seller, college_parent, consultant, first_job, fund_owners, high_earners, home_sellers, job_changer, laid_off, landlords, marketplace, saver, solar_owners, working_family
+from evals.households import CASES, _pages, coin_seller, college_parent, consultant, first_job, fund_owners, heirs, high_earners, home_sellers, job_changer, laid_off, landlords, marketplace, saver, solar_owners, working_family
 
 NAME = "software_return.pdf"
 TOTALS = dict(review_findings._TOTALS + review_findings._CALIFORNIA_TOTALS)
@@ -140,6 +140,9 @@ RETURNS = {
     # Solar: 30% of 28,000 less the rebate of 1,000. Heat pump: 30% of 9,000 is 2,700, and 2,000 is the most. The dealer paid for the car.
     "solar_owners": Software(dict(joint=True, wages=138000, care=10100, withheld=16000, ca_withheld=5800), {"care": 13258}, ("20", 10100),
                              "the car credit that the dealer already paid is taken again", build=solar_owners),
+    # Of the 20,000 moved to Roth only the growth of 35 is income. Car loan: 2,650 less 200 for each 1,000 of 4,500 over the limit, begun ones too.
+    "heirs": Software(dict(joint=True, wages=198465, pensions=(20000, 35), ira=(6000, 6000), senior=1650, withheld=26000, withheld_1099=600, ca_withheld=10800),
+                      {"pensions": (20000, 20000), "senior": 0}, ("5b", 35), "after-tax money of a 401(k) that went to Roth is taxed", build=heirs),
     # Bitcoin 23,400 less 4,200, ether 5,900 less 14,600. No wash sale rule for coins. Staking is income of 1,250.
     "coin_seller": Software(dict(wages=95000, long=19200, short=-8700, refund=1250, withheld=11500, ca_withheld=4800), {"long": 23400}, ("7a", 10500),
                             "the cost of the bitcoin is left out", build=coin_seller),
@@ -227,6 +230,10 @@ MORE: dict[str, tuple[tuple[dict, tuple[str, float], str], ...]] = {
         ({"care": 10800}, ("20", 10100), "the heat pump credit is above its limit for a year"),
         ({"care": 2000}, ("20", 10100), "the credit for the solar panels is left out"),
         ({"care": 8100}, ("20", 10100), "the credit for the heat pump is left out")),
+    "heirs": (
+        ({"early": 6000}, ("23", 0), "the 10% tax on early money is charged on an inherited IRA"),
+        ({"senior": 2650}, ("13b", 1650), "the car loan interest is not cut above the income limit"),
+        ({"senior": 0}, ("13b", 1650), "the car loan interest is left out")),
     "coin_seller": (
         ({"refund": 0}, ("8", 1250), "the staking rewards are left out"),
         ({"short": 0}, ("7a", 10500), "the loss on ether is refused as a wash sale"),

@@ -854,6 +854,32 @@ GREEN_HOME = """- **House:** 418 Mission Street, their own and only home since 2
 """
 
 
+def heirs(workspace: Path) -> None:
+    """After-tax 401(k) money moved to Roth, an IRA inherited from a parent, and a loan for a new car, a little above the income limit."""
+    documents = _workspace(workspace, profile("MFJ", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer"),
+                                                      "spouse": ("Robin", "Sample", "8765", "1986-11-15", "Nurse")},
+                                              has_employer_retirement_plan=True, has_1099r=True, has_car_loan_interest=True), HEIRS)
+    for name, value in (("car_loan_cap", 10000), ("car_loan_phaseout_start", {"single": 100000, "mfj": 200000})):
+        set_figure(filing.YEAR, f"federal.schedule_1a.{name}", value, "https://www.irs.gov/pub/irs-prior/f1040s1a--2025.pdf", str(workspace), applies_to=filing.YEAR)
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 118465, 17000, 6500)
+    write_w2(documents / "W2_Harbor.pdf", "Harbor Health Group", "98-7654321", "Robin Sample", 80000, 9000, 4300)
+    write_1099r(documents / "1099R_AcmePlan.pdf", "Acme Widgets 401(k) Plan", "Alex Sample", 20000, "35.00", "G", "")
+    write_1099r(documents / "1099R_Northgate.pdf", "Northgate Securities, inherited IRA of Pat Sample", "Robin Sample", 6000, "6,000.00", "4", "X", federal=600)
+    _document(documents / "Car_Loan_2025.pdf", "Yearly statement of a vehicle loan, 2025", [
+        ("Lender", "Bay Credit Union"), ("Borrowers", "Alex Sample and Robin Sample"), ("Vehicle", "New car, model year 2025, final assembly in Fremont, California"),
+        ("Loan opened", "2025-02-10, a first loan with a lien on the car"), ("Amount borrowed", "44,000.00"), ("Interest paid in 2025", "2,650.00")])
+
+
+HEIRS = """- **Alex's 401(k):** in 2025 Alex put 19,965 of after-tax money into the plan at Acme, and nothing before tax. In December the plan moved
+  that money and 35 of growth into the Roth part of the same plan. Nothing was paid out to Alex. The traditional money in the plan is zero.
+- **Robin's inherited IRA:** Robin's parent, Pat, died in 2023 at 79. Robin took the 6,000 that had to be taken for 2025, on time. Pat never
+  made a nondeductible contribution. Alex and Robin have no other IRA, and put nothing into one for 2025.
+- **Car:** for the family only, never for work, bought new in February 2025. The dealer's papers show the VIN, which Alex types into the software.
+  They have no other car loan.
+- **Rent:** California AGI is over the renter's credit limit of 2025 for a couple ($107,988).
+"""
+
+
 def coin_seller(workspace: Path) -> None:
     """A job, and coins sold through an exchange whose form gives no cost: a long gain, a short loss bought back, and staking."""
     documents = _workspace(workspace, profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer")},
