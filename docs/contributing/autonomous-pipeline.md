@@ -130,9 +130,9 @@ merge before checks pass whoever runs it.
 
 ## The usage budget
 
-The owner keeps **10% of each 5-hour window and 20% of each week** free on Codex and on
-Claude (Q27), unless they say otherwise for a day. Read the usage before each step, and
-start one only when it should end within 90% and 80%. A step is never cut off midway.
+The owner keeps **20% of each 5-hour window and 50% of each week** free on Codex and on
+Claude (Q27, limits of 2026-12-28), unless they say otherwise for a day. Read the usage before each step, and
+start one only when it should end within 80% and 50%. A step is never cut off midway.
 
 - **Where to read it.** Claude: `/usage`, or the `rate_limits` the status line receives, where
   the owner's script saves them (`~/.claude/statusline-last.json`). Save the limits ALONE and
