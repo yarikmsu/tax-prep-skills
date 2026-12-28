@@ -492,7 +492,11 @@ def test_a_total_on_another_form_is_not_the_line_of_the_return(workspace, capsys
     lines = [row for row in _FIVE_LINES if row[0] != "24 Total tax"]
     _pages(workspace / RETURN, ("Form 1040 (2025)", lines), (title, [("24 Total tax", f"{tax:,}.")]))
     said = _check(workspace, capsys, totals=_total("total_tax", tax, tax))[1]
-    assert "federal total tax (Form 1040 line 24): that line stands on no page that is named Form 1040 for 2025" in said and CLEAN not in said
+    assert "for that line, but on no page that is named Form 1040 for 2025" in said and CLEAN not in said
+    # The form shows the line, and its amount cannot be read: the worksheet does not say what it is.
+    _pages(workspace / RETURN, ("Form 1040 (2025)", [*lines, ("24 Total tax", "")]), (title, [("24 Total tax", f"{tax:,}.")]))
+    said = _check(workspace, capsys, totals=_total("total_tax", tax, tax))[1]
+    assert "for that line, but on no page that is named Form 1040 for 2025" in said and CLEAN not in said
 
 
 @pytest.mark.parametrize("line, form", [
@@ -501,7 +505,7 @@ def test_a_total_on_another_form_is_not_the_line_of_the_return(workspace, capsys
     ("For Disclosure, Privacy Act, and Paperwork Reduction Act Notice, see separate instructions. Cat. No. 11320B Form 1040 (2025) Created 9/5/25", "1040"),
     ("Go to www.irs.gov/Form1040 for instructions and the latest information. Form 1040 (2025)", "1040"), ("333 3103253 Form 540 2025 Side 3", "540"),
     ("13 Enter federal adjusted gross income (AGI) from federal Form 1040 or 1040-SR, line 11b... 13", ""), ("SCHEDULE A (Form 1040)", ""),
-    ("Attach to Form 1040 or 1040-SR.", ""), ("Form 540NR 2025 Side 3", ""), ("Go to www.irs.gov/Form1040 for instructions", "")])
+    ("Attach to Form 1040 or 1040-SR.", ""), ("Form 540NR 2025 Side 3", ""), ("Form 540-ES 2025", ""), ("Form 540-X 2025", ""), ("Form 540 2EZ 2025", ""), ("Go to www.irs.gov/Form1040 for instructions", "")])
 def test_a_page_is_known_by_the_title_of_its_form(line, form):
     assert [name for name in ("1040", "540") if review_findings._titles_of(line, name)] == ([form] if form else [])
 
@@ -706,7 +710,14 @@ def test_a_scan_is_not_checked_until_a_person_has_read_it(workspace, capsys):
                        ("late.pdf, box 1: 900.00, box 4 is missing", False), ("late.pdf, box 1: 900.00, box 4: empty", True), ("late.pdf, box 1: 900.00, box 4 blank", True),
                        ("late.pdf, box 4: empty", False), ("late.pdf, box 1: 900.00 was my estimate only", False), ("late.pdf, box 1: about 900.00?", False),
                        ("late.pdf, box 1: 900.00, please disregard that number", False), ("late.pdf, box 1: 900.00, not sure", False),
-                       ("late.pdf, estimated tax payment: 900.00", True), ("late.pdf, my estimate: 900.00", False),
+                       ("late.pdf, estimated tax payment: 900.00", True), ("late.pdf, estimated quarterly tax: 900.00", True), ("late.pdf, estimated federal tax payment: 900.00", True),
+                       ("late.pdf, payer unknown, box 1: 900.00", True), ("Did you read late.pdf? box 1: 900.00", False), ("a.pdf and late.pdf, box 1: 900.00", False),
+                       ("documents/late.pdf, box 1: 900.00", True), ("1. `late.pdf`: box 1: 900.00", True), ("late.pdf, box 1 of 2", False),
+                       ("late.pdf, box 1 85000 box 2 2050", True), ("late.pdf, Box 1 Wages, tips, other compensation: 85,000.00", True),
+                       ("late.pdf, box 1: 900.00, box 4 is still open", False), ("late.pdf, box 1: 900.00, box 2 to follow", False),
+                       ("late.pdf, box 1: 900.00, box 2 I can not make out", False), ("late.pdf, box 1: 900.00, that was a typo", False),
+                       ("late.pdf, last year property tax: 4,210.00", False), ("late.pdf, box 1 my estimate: 900.00", False),
+                       ("late.pdf, my estimate: 900.00", False),
                        ("late.pdf, box 1: 900.00; box 5, prior year refund: 0", True),
                        ("late.pdf, last year, box 1: 1480.00", False), ("late.pdf, box 1: 1,480.00 last year", False),
                        ("late.pdf, box 1: 1,480.00 is still pending", False), ("late.pdf, box 1: 1,480.00, that is last year's amount", False),
@@ -718,16 +729,21 @@ def test_a_scan_is_not_checked_until_a_person_has_read_it(workspace, capsys):
 
 @pytest.mark.parametrize("lines, open_boxes", [
     (["box 1: 900.00, box 2 still missing"], "box 2"), (["box 1: 900.00, box 2 still missing", "box 2: 85.00"], ""), (["box 1: 900.00, box 2 still missing", "box 2: empty"], ""),
-    (["box 1: 900.00, box 2 still missing", "box 4: 85.00"], "box 2"), (["box 1: 900.00", "disregard that number"], "the whole paper"),
+    (["box 1: 900.00, box 2 still missing", "box 4: 85.00"], "box 2"), (["box 1: 900.00", "disregard that number"], "box 1"),
+    (["boxes 3 and 5 missing, box 1: 9.00", "box 3: 1.00"], "box 5"), (["box 1: 900.00, disregard that number", "box 2: 85.00"], "box 1"),
+    (["box 1: 900.00", "box 1: 900.00 is last year's amount"], "box 1"), (["box 1: 900.00, box 13 missing", "box 13: X"], ""),
+    (["box 1: 900.00, box 15 missing", "box 15: CA, box 12c: D 500, box 2: -85.00"], ""), (["box 1: 900.00", "it came by mail"], ""),
+    (["property tax: 900.00, disregard that", "box 1: 85.00"], ""), (["property tax: 900.00, disregard that"], "the whole paper"),
+    (["box 1: 900.00", "box 2: 85.00", "please disregard both"], "box 1 and box 2"),
     (["unread", "box 1: 900.00"], ""), (["box 1: 900.00 is an estimate, box 2 is missing", "box 2: 85.00"], "box 1"),
     (["box 1: 900.00 is an estimate", "box 1: 912.00"], ""), (["box 1: 900.00, waiting for a better copy", "box 1: 912.00"], ""),
-    (["box 1: 900.00", "that was last year"], "the whole paper")])
+    (["box 1: 900.00", "that was last year"], "box 1")])
 def test_what_an_answer_leaves_open_is_named_until_a_later_line_settles_it(workspace, capsys, lines, open_boxes):
     _scan(workspace / "documents/late.pdf")
     with (workspace / "answers.md").open("a") as answers:
         answers.writelines(f"\n- late.pdf, {line}" for line in lines)
     said = _check(workspace, capsys)[1]
-    assert (CLEAN in said) == (open_boxes == "") and (f"answers.md leaves {open_boxes} open. Write the amount" in said) == (open_boxes != "")
+    assert (CLEAN in said) == (open_boxes == "") and (f"answers.md leaves {open_boxes} open. Write what the paper shows" in said) == (open_boxes != "")
 
 
 def test_one_answer_does_not_cover_two_scans_with_the_same_name(workspace, capsys):
