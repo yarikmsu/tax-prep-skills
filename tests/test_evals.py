@@ -78,7 +78,7 @@ _INAPPLICABLE_SECTIONS = (
     "schedule_ca_itemized", "form_6251", "form_2210", "schedule_c", "schedule_se",
     "form_8949", "crypto_summary", "form_8889_hsa", "section_988_fx",
     "form_8621_pfic", "form_1116_ftc", "form_8938_fatca", "fbar_fincen_114",
-    "form_1099r_401k_rollover", "form_8959_additional_medicare",
+    "retirement_support", "form_8959_additional_medicare",
     "form_8995_qbi", "florida_state", "form_2441", "schedule_1_support", "schedule_3_support", "form_8863", "form_8606",
     "ira_contribution",
     "form_8962",  # Neither golden household has Marketplace coverage.

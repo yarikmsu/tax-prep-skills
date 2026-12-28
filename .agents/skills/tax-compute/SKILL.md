@@ -365,7 +365,7 @@ Prove every parsed document landed on the return — the CP2000 killer:
 2. Act on the exit code:
    - **0:** Tied out. If the report lists ⚠ unverifiable categories or ⚠
      advisory items (a possibly-taxable state refund, a personal-item 1099-K,
-     a recomputed 1099-R box 2a, a net-negative SSA-1099, **an EIC line still
+     a net-negative SSA-1099, **an EIC line still
      at 0**), surface them to the user — they passed the gate but need a
      manual look before filing. The EIC one carries the largest dollars of
      the set and is the only one no other check can raise: nothing here

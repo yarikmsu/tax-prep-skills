@@ -249,3 +249,71 @@ def tie_individual_8606(ledger, result):
         covered.add(record.doc_id)
     if covered != set(allocations):
         raise ValueError("IRA worksheet names a source with no eligible IRA distribution record")
+
+
+# Why the taxable amount of a Form 1099-R is not its box 2a. A direct rollover alone is no reason: into a Roth account the untaxed money is income.
+TAXABLE_REASONS = {
+    "rollover": "moved to an account of the same tax kind", "qcd": "paid from an IRA straight to a charity", "simplified_method": "part of each pension payment is own money",
+    "after_tax_money": "own money that was taxed before", "qualified_roth": "a qualified distribution of a Roth account",
+    "insurance_premiums": "health premiums of a retired public safety officer", "other": "another reason that its paper explains"}
+ROLLOVER_DESTINATIONS = {"traditional_ira", "employer_plan_pre_tax", "roth_from_roth"}
+
+
+def _row_problem(row, record, gross):
+    """Why a row of retirement_support cannot stand for the taxable amount of its document."""
+    taxable, reason = row.get("taxable"), row.get("reason")
+    if isinstance(taxable, bool) or not isinstance(taxable, (int, float)) or not 0 <= taxable <= gross + .01:
+        return f"taxable must be from 0 to box 1, {gross:,.2f}"
+    if reason not in TAXABLE_REASONS:
+        return f"reason must be one of {', '.join(TAXABLE_REASONS)}"
+    if reason == "qcd" and record.retirement_kind == "pension":
+        return "a qcd comes only from an IRA"
+    if reason == "rollover" and row.get("destination") not in ROLLOVER_DESTINATIONS:
+        return (f"a rollover needs its destination: {', '.join(sorted(ROLLOVER_DESTINATIONS))}. Untaxed money that goes into a Roth IRA or a Roth plan "
+                "is taxable, so ask the person or the plan where it went")
+    if not isinstance(row.get("source_ref"), str) or not row["source_ref"].strip():
+        return "source_ref must name the paper that shows it"
+    return ""
+
+
+def taxable_by_document(ledger, result):
+    """What lines 4b and 5b must come to, from each Form 1099-R, and what is still open. None when no document pays from a retirement account.
+
+    Box 2a stands unless a row of `retirement_support` names the document, its own taxable amount and why, or the individual Form 8606 worksheets hold it."""
+    sheet = result.get("form_8606") or {}
+    by_sheet = isinstance(sheet, dict) and sheet.get("schema") == SCHEMA
+    rows, problems = {}, []
+    for row in (result.get("retirement_support") or {}).get("rows") or []:
+        doc = row.get("doc_id") if isinstance(row, dict) else None
+        if not isinstance(doc, str) or doc in rows:
+            problems.append("retirement_support.rows: each row needs its own doc_id of the ledger")
+            continue
+        rows[doc] = row
+    expected, documents, from_sheet = 0.0, 0, False
+    for record in ledger:
+        boxes = dict(record.key_boxes)
+        gross = boxes.get("retirement_gross", 0)
+        if record.skipped is not None or not {"retirement_gross", "retirement_taxable"} & boxes.keys():
+            continue
+        documents += 1
+        row = rows.pop(record.doc_id, None)
+        if by_sheet and record.retirement_kind in IRA_KINDS:
+            from_sheet = True
+            if row:
+                problems.append(f"retirement_support.rows: the Form 8606 worksheets already hold {record.doc_id}. Delete its row")
+        elif row:
+            if problem := _row_problem(row, record, gross):
+                problems.append(f"retirement_support.rows for {record.doc_id}: {problem}")
+            else:
+                expected += row["taxable"]
+        elif "retirement_taxable" in boxes:
+            expected += boxes["retirement_taxable"]
+        elif gross:
+            problems.append(f"{record.doc_id}: the record has no box 2a of this Form 1099-R. Record it when the form prints it, also 0.00. When the box is blank, work out the "
+                            "taxable amount and write a row in retirement_support.rows: doc_id, taxable, reason and source_ref")
+    problems += [f"retirement_support.rows names {doc}, and no active record of a retirement payment has that doc_id" for doc in rows]
+    if not documents:
+        return None, problems
+    if from_sheet:
+        expected += amount(sheet.get("taxable_to_1040"), "form_8606 taxable_to_1040")
+    return round(expected, 2), problems

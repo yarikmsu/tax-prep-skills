@@ -438,8 +438,7 @@ def _w2(folder, printed, boxes=None, **more):
                                                                  ("Box 12 D", "22500"), *printed])
     record = {"doc_id": "w2", "file": "documents/w2.pdf", "form_type": "W-2", "payer": "Employer", "person": "primary", "skipped": None,
               "key_boxes": {"wages": 120000, "federal_withholding_w2": 17000}, **more}
-    if boxes:
-        record["boxes"] = boxes
+    record["boxes"] = {"1": "120,000.00", **(boxes or {"2": "17,000.00"})}
     parse_records.write_record(folder, record)
     return record
 
@@ -615,9 +614,13 @@ def test_parts_of_a_sum_do_not_hide_a_part_that_was_left_out():
 @pytest.mark.parametrize("boxes, says", [
     ({"Box 2 Federal income tax withheld": "17,000.00"}, "beside the box of federal_withholding_w2"), (None, "prints another amount beside")])
 def test_an_amount_of_another_box_is_not_the_withholding(tmp_path, capsys, boxes, says):
-    _w2(tmp_path, [], boxes, key_boxes={"wages": 120000, "federal_withholding_w2": 22500})
-    code, said = _said(tmp_path, capsys)
-    assert code == 2 and says in said
+    record = _w2(tmp_path, [], boxes, key_boxes={"wages": 120000, "federal_withholding_w2": 22500})
+    if not boxes:  # the tie-out has no boxes, and reads the document itself
+        ledger = tie_out.load_ledger({"records": [{name: value for name, value in record.items() if name != "boxes"}]})
+        assert says in " ".join(tie_out.unprinted_amounts(ledger, SourceText(tmp_path), 2025)[0])
+    else:
+        code, said = _said(tmp_path, capsys)
+        assert code == 2 and says in said
     _w2(tmp_path, [], boxes, key_boxes={"wages": 120000, "federal_withholding_w2": 22500},
         read_by_person=["federal_withholding_w2"])
     assert _said(tmp_path, capsys)[0] == 0
