@@ -108,6 +108,7 @@ def test_a_figure_that_the_law_file_lacks_must_not_come_from_memory(workspace, c
     _run(workspace, capsys, "papers")
     text = (workspace / "reviews/2025-software-check-papers.md").read_text(encoding="utf-8")
     assert "do not use one that you remember" in text
+    assert "One that answers.md\n  says was read on an official page counts too, unless it is for another year" in text
 
 
 def test_the_papers_hold_the_amounts_that_the_law_fixes(workspace, capsys):
@@ -357,6 +358,24 @@ def test_a_file_that_only_the_answers_name_is_told(workspace, capsys):
     code, said = _run(workspace, capsys, "papers")
     assert code == 0
     assert "answers.md names files that are not in documents/, so the check cannot see them: evidence/my notes.csv, evidence/sales.csv." in said
+    review_findings._write_papers(workspace, 2025, "second-reader", "Work it out.", "mark", [])
+    assert "answers.md names" not in capsys.readouterr().out, "it would lead the first result to the second reader"
+    answers.write_text(answers.read_text() + "- sales.csv, payments: 12,000.00\n")
+    assert "cannot see them: evidence/my notes.csv. " in _run(workspace, capsys, "papers")[1]
+
+
+def test_a_named_file_that_nobody_can_open_does_not_stop_the_papers(workspace, capsys, monkeypatch):
+    (workspace / "sales.csv").write_text("1")
+    (workspace / "answers.md").write_text((workspace / "answers.md").read_text() + "\n- See sales.csv.\n")
+    digest = review_findings.receipt._file_digest
+
+    def no_access(path):
+        if path.name == "sales.csv":
+            raise review_findings.receipt.ReceiptError("no access")
+        return digest(path)
+    monkeypatch.setattr(review_findings.receipt, "_file_digest", no_access)
+    code, said = _run(workspace, capsys, "papers")
+    assert code == 0 and "wrote reviews/" in said
 
 
 def test_a_long_federal_return_does_not_push_the_state_return_out(workspace, capsys, monkeypatch):

@@ -121,8 +121,9 @@ and bank numbers. It also hides last names, the home address, contacts and passp
 it can find them: a rare spelling or a name in another alphabet stays. First names, dates of birth and
 the city always stay. The command stops when
 a page of the return cannot be read. If it says that something was cut, tell the person which
-paper was not read to its end. If it names files that are not in `documents/`, open each one with
-`parse_utils.py extract` (or `csv`), write what it shows in `answers.md`, and run the command again. If it says that the return holds no schedule, ask the person to save the PDF
+paper was not read to its end. If it names files that are not in `documents/`, read each one with
+`parse_utils.py extract`, `csv` or `excel`, and a picture only as in 1: the person reads it to you. Write what it shows
+in `answers.md`, on a line that starts with its file name, then run the `secure_fs` line of 1 and this command again. If it says that the return holds no schedule, ask the person to save the PDF
 again with every form, and only when the software cannot, go on and say which forms were not seen. Skip this only when the documents and
 answers show nothing but wages, a little interest and the standard deduction: that return is complete without a schedule.
 
@@ -170,7 +171,7 @@ from another country, relocation pay or stock pay, or when the reply asks about 
 - **It asks.** A tax figure that `tax_law_{year}.json` lacks is yours to answer: look it up on the
   IRS or state site, name the year it is for, and say if it changes a line. When it can, add it: with
   `tax_law_fetcher.py set` where the file has a place for it, and where it has none, such as a row of the
-  earned income credit table, in `answers.md` with its year and its link. Then check again. When the state has
+  earned income credit table or of Table 2 of Form 8962, in `answers.md` with its year and its link. Then check again. When the state has
   not published it yet, that part is not checked. Put each other question to the person. An answer that can change a
   line goes into `answers.md`.
 - **To check again,** write above any section of results in `answers.md`, since the papers leave
