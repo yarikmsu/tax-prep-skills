@@ -665,6 +665,8 @@ Line 11: AGI = Line 9 - Line 10
 
 Write a row in `schedule_1_support.rows` for each of these: the Schedule 1 `line`
 (13 HSA, 20 IRA, 21 student loan interest), the `amount`, and as `source_ref` the paper or worksheet that shows it.
+Student loan interest is what the worksheet of Schedule 1 allows, not what Form 1098-E shows: at most $2,500, less above
+`federal.student_loan_phaseout.{single|mfj}.start`, nothing from `end` on or on a married separate return. Between the two, write what was paid (1098-E box 1) as `paid` in the row too. The review checks it.
 Give that paper to the review `input.adjustments`. Leave out what `schedule_se` works out: line 15, and its part of
 lines 16 and 17. A row for line 16 or 17 is for another plan or policy, never the same one again. When only one
 spouse has a Schedule C, a partnership's earnings of the other go in `by_owner` too. A partner without any

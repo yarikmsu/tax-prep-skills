@@ -155,7 +155,7 @@ def _care(box_10=(3000,), paid=6000, taxable=0, line_2=None, agi=100000, year=20
         "line_11_agi": agi, "line_18_tax_plus_schedule2": tax, "line_1e_taxable_dependent_care_benefits": taxable,
         "schedule_3_line_2_child_care_credit": section["credit"] if line_2 is None else line_2}}
     profile = {"flags": {"has_dependent_care": True}, "dependent_care_detail": {
-        "qualifying_persons": 2, "qualified_expenses": paid, "work_related_confirmed": True}}
+        "qualifying_persons": 2, "qualified_expenses": paid, "work_related_confirmed": True} | {name: count for name, count in facts.items() if "_months" in name}}
     for change in changes or ():
         change(result, profile)
     wages = pay or (facts["taxpayer_earned_income"], facts["spouse_earned_income"] or 0)
@@ -292,6 +292,52 @@ def test_months_as_a_student_beside_pay_count_as_one_sum():
     twice = {"filing_status": "MFJ", "taxpayer_earned_income": 0, "spouse_earned_income": 4500, "spouse_student_disabled_months": 9, "qualifying_persons": 2}
     profile = {"dependent_care_detail": {"spouse_student_disabled_months": 9}}
     assert source_reconciliation._with_pay_of_the_papers([], {}, profile, twice)["spouse_earned_income"] == 0
+
+
+def _months(**months):
+    return [lambda _, profile: profile["dependent_care_detail"].update({f"{who}_student_disabled_months": count for who, count in months.items()})]
+
+
+@pytest.mark.parametrize("in_the_form, in_the_profile, right", [(12, 12, True), (12, 0, False), (12, None, False), (12, 9, False), (9, 12, False), (0, 12, False), (0, 0, True)])
+def test_the_months_of_the_form_are_those_of_the_profile(in_the_form, in_the_profile, right):
+    """The last answer was no student at all, and the credit of 1,200 stayed. The other way round the household lost it."""
+    said = _care((), pay=(70000, 0), spouse_earned_income=0, spouse_student_disabled_months=in_the_form, changes=_months(spouse=in_the_profile))
+    assert (said == []) is right, said
+    assert right or "dependent_care_detail.spouse_student_disabled_months" in said[0]
+
+
+def test_months_that_cannot_change_the_credit_are_not_asked_for():
+    assert not _care((), changes=_months(spouse=9)), "30,000 of pay is more than the care"
+    assert not _care((), paid=10000, filing_status="HOH", spouse_earned_income=None, changes=_months(taxpayer=9)), "only a joint return counts them"
+    # Pay of 3,000 in nine months of study: the function asks for a sum by month. When each month had more than 500, that sum is the pay, and the person says so.
+    few = {"pay": (70000, 3000), "spouse_earned_income": 3000}
+    assert "sum by month" in _care((), changes=_months(spouse=9), **few)[0]
+    told = [*_months(spouse=9), lambda result, _: result["form_2441"].update(student_months_pay_source="answers.md: 600 in each of five months")]
+    assert not _care((), changes=told, **few)
+    # The K-1 of one spouse explains nothing about the months of the other.
+    partner = [*_months(spouse=12), lambda result, _: result["form_2441"].update(taxpayer_pay_adjustment=70000, pay_adjustment_source="K-1 box 14")]
+    assert "worked without them" in _care((), pay=(0, 0), spouse_earned_income=0, changes=partner)[0]
+
+
+def test_a_sum_by_month_has_its_months_in_it():
+    assert not _care((), pay=(70000, 0), spouse_earned_income=4500, changes=_months(spouse=9))
+    assert "worked without them" in _care((), pay=(70000, 0), spouse_earned_income=0, changes=_months(spouse=9))[0]
+
+
+def test_months_of_both_spouses_count_for_one():
+    form = {"pay": (0, 0), "taxpayer_earned_income": 3000, "spouse_earned_income": 0}
+    assert not _care((), changes=_months(taxpayer=12, spouse=12), spouse_student_disabled_months=6, **form)
+    assert "for the taxpayer" in _care((), changes=_months(taxpayer=0, spouse=12), taxpayer_student_disabled_months=1, spouse_student_disabled_months=11, **form)[0]
+
+
+def test_months_that_make_care_money_tax_free_are_asked_for():
+    """No credit is left, and 5,000 of care money was taxed for a spouse who studied all year."""
+    form = {"pay": (70000, 0), "spouse_earned_income": 0, "taxable": 5000, "agi": 105000}
+    assert "worked without them" in _care((5000,), paid=5000, changes=_months(spouse=12), **form)[0]
+    assert "worked without them" in _care((5000,), paid=5000, tax=0, changes=_months(spouse=12), **form)[0], "no credit in either case"
+    assert not _care((5000,), paid=5000, changes=_months(spouse=0), **form)
+    alone = {"filing_status": "HOH", "pay": (3000, 0), "taxpayer_earned_income": 3000, "spouse_earned_income": None, "taxable": 2000, "agi": 105000}
+    assert not _care((5000,), paid=5000, changes=_months(taxpayer=9), **alone), "a month counts only on a joint return"
 
 
 def test_the_pay_limits_the_care_money_too_and_a_separate_return_has_one_w2():

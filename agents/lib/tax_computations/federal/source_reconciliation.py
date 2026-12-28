@@ -777,6 +777,39 @@ def _student_months(profile: dict, inputs: dict) -> dict[str, int]:
     return {who: 0 if inputs.get(name) else months[who] for who, name in names.items()}
 
 
+def _months_problem(ledger, result: dict, profile: dict, inputs: dict, taxable: float) -> str:
+    """Form 2441 worked with other months as a student or disabled than the profile has. A sum by month in the pay holds them too."""
+    from agents.lib.tax_computations import _normalize_filing_status, compute_form_2441
+    detail = profile.get("dependent_care_detail") or {}
+    _student_months(profile, inputs)  # refuses months that are no number of months
+    names = {who: f"{who}_student_disabled_months" for who in ("taxpayer", "spouse")}
+    told, used = ({who: source.get(name) or 0 for who, name in names.items()} for source in (detail, inputs))
+    for who, name in names.items():
+        # One month counts for one spouse only, so with months of both the form can hold fewer.
+        if used[who] > told[who] or 0 < used[who] < told[who] and not all(told.values()):
+            return (f"Form 2441 counts {used[who]} months as a student or disabled for the {who}, and the profile has {told[who]} (dependent_care_detail.{name}). "
+                    "Correct the one that is wrong and run compute_form_2441 again.")
+    if _normalize_filing_status(inputs["filing_status"]) != "MFJ" or str((result.get("form_2441") or {}).get("student_months_pay_source") or "").strip():
+        return ""
+    alone = _with_pay_of_the_papers(ledger, result, {**profile, "dependent_care_detail": {**detail, **dict.fromkeys(names.values(), 0)}}, inputs)
+    for who, name in names.items():
+        pay = f"{who}_earned_income"
+        months = min(told[who], 12 - sum(used.values()))
+        if used[who] or months <= 0 or (inputs.get(pay) or 0) - (alone.get(pay) or 0) > _TOLERANCE:
+            continue
+        with_months = {**inputs, name: months}
+        try:
+            more = compute_form_2441(**with_months)["credit"] - compute_form_2441(**inputs)["credit"] > _TOLERANCE
+        except ValueError:  # the credit depends on a sum by month
+            more = True
+        year = inputs["tax_year"]
+        if more or taxable > _TOLERANCE and _tax_free_care_money(with_months, year) - _tax_free_care_money(inputs, year) > _TOLERANCE:
+            return (f"The profile has {told[who]} months as a student or disabled for the {who} (dependent_care_detail.{name}), and Form 2441 was worked without them, which "
+                    "can cost a part of the credit. Run compute_form_2441 again with the months, or with the sum by month that it asks for. If the pay of each of those months "
+                    "was higher than the amount of the form, name the paper that shows it in form_2441.student_months_pay_source.")
+    return ""
+
+
 def _with_pay_of_the_papers(ledger, result: dict, profile: dict, inputs: dict) -> dict:
     """The inputs of Form 2441 with the pay that the papers can support, where they have another one. Lines 4, 5, 18 and 19."""
     from agents.lib.tax_computations import _DCC_DEEMED_MONTHLY_MULTI, _DCC_DEEMED_MONTHLY_ONE, _normalize_filing_status
@@ -840,6 +873,8 @@ def care_stops(ledger, result: dict, profile: dict, year) -> list[str]:
         if (worked or excluded) and (profile.get("dependent_care_detail") or {}).get("work_related_confirmed") is not True:
             return ["Form 2441 gives a credit or tax-free care money, and dependent_care_detail.work_related_confirmed in the profile is not true. Both are only for care "
                     "that let the person, and a spouse, work or look for work. Ask, and correct the profile or the form."]
+        if problem := _months_problem(ledger, result, profile, inputs, taxable):
+            return [problem]
         papers = _with_pay_of_the_papers(ledger, result, profile, inputs)
         if papers != inputs and (abs(compute_form_2441(**papers)["credit"] - worked) > _TOLERANCE
                                  or excluded and excluded - _tax_free_care_money(papers, year) > _TOLERANCE):

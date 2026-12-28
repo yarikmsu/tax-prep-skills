@@ -2676,7 +2676,7 @@ def test_a_typed_part_of_schedule_1_or_3_names_its_paper(field, item, line, tota
     row = {"line": line, "amount": 3400, "source_ref": paper}
     assert issues(row) == "" and issues({**row, "amount": 3400.4}) == ""
     assert issues({**row, "amount": 3000}, {**row, "amount": 400}) == ""
-    for wrong in ((), ({**row, "line": "25"},), ({**row, "amount": 0},), (row, row)):
+    for wrong in ((), ({**row, "line": "25"},), ({**row, "amount": 0},), (row, {**row, "amount": 3000})):
         assert f"{field} is 3,400.00" in issues(*wrong)
     assert "has no source_ref that this review names" in issues({**row, "source_ref": "reviews/other.json"})
     assert "has no source_ref that this review names" in issues({**row, "source_ref": "result.json"}), "the return is no paper"
@@ -2684,6 +2684,84 @@ def test_a_typed_part_of_schedule_1_or_3_names_its_paper(field, item, line, tota
     for amount in (-400, None, "400", True, float("nan")):
         assert "needs an amount of zero or more" in issues(row, {**row, "amount": amount}), amount
     assert "needs an amount of zero or more" in issues({"line": line})
+    # The same row twice doubled the money, and the review of its paper covered both.
+    assert "twice from the same paper" in issues(row, row, claimed=6800) and "twice from the same paper" in issues(row, {**row, "line": f" {line} "}, claimed=6800)
+    assert issues(row, {**row, "amount": 0}, {**row, "amount": 0}) == ""
+    # The rows show the money, and the return lost it.
+    for lost in (0, None):
+        assert f"3,400.00 for line {line}, and form_1040.{field} has nothing" in issues(row, claimed=lost)
+    assert issues({**row, "amount": 0}, claimed=0) == issues({**row, "line": "1"}, claimed=0) == ""
+    for same in (line.upper(), f"Line {line}"):
+        assert issues({**row, "line": same}) == "" and "has nothing" in issues({**row, "line": same}, claimed=0)
+    for unknown in ("27", "13(b)", None):
+        assert "is no line of that schedule" in issues({**row, "line": unknown}, claimed=0)
+
+
+def test_a_row_for_a_line_that_schedule_se_works_out_is_deleted():
+    """The message said to add the 4,000 to line 10, which holds it already."""
+    result = {"form_1040": {"line_10_adjustments": 4000}, "schedule_se": {"computed_tax_year": 2025, "inputs": {"remaining_adjustments": 4000}, "schedule_1_line_16_retirement": 4000},
+              "schedule_1_support": {"rows": [{"line": "16", "amount": 4000, "source_ref": "reviews/sep.md"}]}}
+    [said] = material_evidence._rows_without_their_field(result)
+    assert "Delete the row" in said and "Add it" not in said
+    result["schedule_1_support"]["rows"].append({"line": "20", "amount": 500, "source_ref": "reviews/ira.md"})
+    assert "Add it there" in material_evidence._rows_without_their_field(result)[0]
+
+
+@pytest.mark.parametrize("field, item, parts, total_line, total", [
+    ("schedule_3_lines_4_to_7_other_credits", "input.nonrefundable_credits", ("6b", "6f"), "7", "line_20_schedule3_line8"),
+    ("schedule_3_lines_12_to_14_other_payments", "input.payments", ("13b", "13z"), "14", "line_31_schedule3_part2")])
+def test_a_sum_line_of_schedule_3_does_not_count_its_parts_again(field, item, parts, total_line, total):
+    """Line 7 adds up 6a to 6z. With both in the rows, one credit of 3,400 lowered the tax by 6,800."""
+    paper = "reviews/worksheet.json"
+    items = {**_deduction(), item: {"label": "Worksheets", "outcome": "reviewed", "names": [*dict.fromkeys((*_ALL, "parse_ledger.json", paper))]}}
+
+    def issues(claimed, *rows):
+        form = {"line_12_standard_deduction": 30000, total: claimed, field: claimed}
+        shown = [{"line": line, "amount": amount, "source_ref": paper} for line, amount in rows]
+        return " ".join(material_evidence.filing_input_issues(_captured(form, copy.deepcopy(items), sections={"schedule_3_support": {"rows": shown}},
+                                                                        extra_sources=("parse_ledger.json",))))
+    first, second = parts
+    whole = ((first, 3000), (second, 400), (total_line, 3400))
+    assert issues(3400, *whole) == issues(3400, *whole[:2]) == issues(3400, whole[2]) == ""
+    assert f"{field} is 6,800.00" in issues(6800, *whole)
+    assert f"line {total_line} adds up lines" in issues(3400, (first, 3000), (total_line, 3400)) and "adds up lines" in issues(6400, (first, 3000), (total_line, 3400))
+    other = "5b" if total_line == "7" else "12"
+    assert issues(3900, *whole, (other, 500)) == ""
+
+
+def _student_loan(claimed, agi, status="Single", law=None, paid_row=True, paid=2500):
+    figures = {"single": {"start": 85000, "end": 100000}, "mfj": {"start": 170000, "end": 200000}} if law is None else law  # Rev. Proc. 2024-40
+    rows = [{"line": "21", "amount": claimed, "paid": paid, "source_ref": "reviews/loan.md"}] if paid_row else [{"line": "20", "amount": claimed, "source_ref": "reviews/loan.md"}]
+    result = {"meta": {"filing_status": status}, "form_1040": {"line_10_adjustments": claimed, "line_11_agi": agi}, "schedule_1_support": {"rows": rows}}
+    return material_evidence._typed_part_problem("input.adjustments", result, {"reviews/loan.md"}, {}, {"federal": {"student_loan_phaseout": figures}})
+
+
+@pytest.mark.parametrize("claimed, agi, status, most", [
+    (2500, 82500, "Single", 2500), (2500, 135500, "Single", 0), (1250, 91250, "Single", 1250), (1251, 91250, "Single", 1250), (1256, 91250, "HOH", 1249), (2500, 91250, "QSS", 1041.67),
+    (2500, 167500, "MFJ", 2500), (2500, 182500, "MFJ", 1250), (3000, 50000, "Single", 2500), (100, 99900, "Single", 0)])
+def test_student_loan_interest_shrinks_with_the_income(claimed, agi, status, most):
+    """2,500 x (100,000 - income) / 15,000. The income is AGI with the deduction itself added back. A row of 2,500 at 138,000 passed, and 0 counts."""
+    said = _student_loan(claimed, agi, status)
+    assert bool(said) is (claimed - most > 2), said
+    assert not said or f"at most {most:,.2f} counts" in said
+
+
+def test_student_loan_interest_that_was_paid_shrinks_and_not_the_cap():
+    """1,000 paid at an income of 92,500: half of it counts. Against 2,500 the whole 1,000 passed."""
+    assert "at most 500.00 counts" in _student_loan(1000, 91500, paid=1000) and _student_loan(500, 92000, paid=1000) == ""
+    assert "at most 1,250.00 counts" in _student_loan(1500, 91000, paid=4000)
+    for paid in (None, "1000", -1):
+        assert "as `paid` in the row" in _student_loan(500, 92000, paid=paid)
+    assert _student_loan(1000, 50000, paid=None) == "" and "at most 0.00" in _student_loan(1000, 138000, paid=None)
+    assert "at most 800.00" in _student_loan(1000, 50000, paid=800)
+
+
+def test_student_loan_interest_needs_its_status_and_its_figures():
+    assert "separate return cannot deduct it" in _student_loan(100, 50000, "MFS")
+    for law in ({}, {"single": {"start": None, "end": None}}, {"single": {"start": 85000, "end": 85000}}):
+        assert "Fetch federal.student_loan_phaseout.single" in _student_loan(100, 50000, law=law)
+    assert "Fetch" in _student_loan(100, None)
+    assert _student_loan(2500, 138000, paid_row=False) == "", "an IRA row is another matter"
 
 
 def test_outcome_checks_that_fixtures_cannot_reach():

@@ -159,7 +159,7 @@ def test_a_typed_amount_files_only_with_its_worksheet(workspace, field, item, la
     if item == ADJUSTMENTS:
         assert "schedule_1_support.rows has 0.00" in _reasons(workspace), "the sheet does not say which amount it shows"
         result = release.read_json(workspace / "result.json")
-        result["schedule_1_support"] = {"rows": [{"line": "21", "amount": 1500, "source_ref": "reviews/sheet.md"}]}
+        result["schedule_1_support"] = {"rows": [{"line": "20", "amount": 1500, "source_ref": "reviews/sheet.md"}]}
         release.write_json(workspace / "result.json", result)
         _review(workspace, item)
     assert label not in _reasons(workspace)

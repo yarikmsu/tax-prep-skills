@@ -573,7 +573,8 @@ only run it when `work_related_confirmed` and a qualifying person exist, and
 confirm the provider name/TIN is on file (due diligence). MFS gets $0 unless
 `lived_apart_exception`. When a person had pay beside months as a student or
 disabled, the function can refuse and say which sum by month it needs: ask for it, and leave
-the months in the profile. The tie-out compares the pay with the papers. A difference that another
+the months in the profile. The tie-out compares the months with the profile and the pay with the papers.
+When the pay of each of those months was higher than the amount of the form, name the paper that shows it in `form_2441.student_months_pay_source`. A difference that another
 paper shows goes in `form_2441.taxpayer_pay_adjustment` or `spouse_pay_adjustment`, with `pay_adjustment_source`.
 Surface the notes (deemed-income both-spouses caveat, nonrefundable limit).
 Record the whole output, with its `inputs`, in `form_2441`, the credit in
@@ -592,7 +593,8 @@ goes in `form_2441.line_13_benefits_carried_in`; money lost or kept for next yea
 **Other credits:** energy/EV/etc. as applicable (manual worksheets — see the limitations manifest).
 Record their sum in `form_1040.schedule_3_lines_4_to_7_other_credits` and include it in line 20: the
 builder refuses a line 20 that its parts do not explain. Write a row in `schedule_3_support.rows` for each
-credit, with `line`, `amount` and the worksheet as `source_ref`, and give it to `input.nonrefundable_credits`.
+credit, with `line`, `amount` and the worksheet as `source_ref`, and give it to `input.nonrefundable_credits`. Line 7 only adds up
+lines 6a to 6z, so write either its parts or the sum. With both, the check counts the parts once and they must add up to line 7.
 
 ### Step 8: Compute Other Taxes (Form 1040 Line 23)
 
