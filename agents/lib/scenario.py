@@ -2137,9 +2137,54 @@ def build_year_end(result: dict, profile: dict, tax_law: dict, year: int, moves:
     rows.sort(key=lambda row: (row["total"] is None, row["total"] or 0))
     return {"schema": YEAR_END_SCHEMA, "tax_year": year, "created": today.isoformat(), "projected": projected_start(result),
             "state": start.state_effect.get("state") or "", "start_federal_tax": start.anchor["line_24"],
-            "start_agi": _known_amount(_get(result, "form_1040.line_11_agi", default=None)), "moves": rows, "together": together, "notes": _page_notes(
+            "start_agi": _known_amount(_get(result, "form_1040.line_11_agi", default=None)),
+            "health_credit": health_credit_facts(profile, tax_law, year), "moves": rows, "together": together, "notes": _page_notes(
                 start, read, bool(_known_amount(_get(result, "schedule_se.schedule_1_line_16_retirement", default=None))),
                 year, bool(solo["deferral"] or solo["catch_up"]))}
+
+
+def health_credit_facts(profile: dict, tax_law: dict, year: int) -> "dict | None":
+    """The income where the premium tax credit ends, None for a household that needs no Form 8962.
+
+    IRC 36B(c)(1): no credit above 400% of the poverty line. The years 2021 to 2025 had no such end, 36B(c)(1)(E). `limit` is None in those
+    years and when the file has no poverty lines."""
+    from agents.lib.capabilities import CapabilityError, _form_8962_required
+
+    try:
+        if not _form_8962_required(profile.get("flags") or {}):
+            return None
+    except CapabilityError as exc:
+        raise ScenarioError(str(exc)) from None
+    people = 1 + (_normalize_filing_status(profile.get("filing_status")) == "MFJ") + len(profile.get("dependents") or [])
+    region = {"AK": "alaska", "HI": "hawaii"}.get(str(_get(profile, "address.state", default="")).strip().upper(), "contiguous")
+    table = _get(tax_law, f"federal.premium_tax_credit.poverty_lines.{region}", default=None) or {}
+    rows, more = table.get("rows") or [], table.get("each_additional")
+    line = rows[people - 1] if people <= len(rows) else rows[-1] + more * (people - len(rows)) if rows and more else None
+    ends = not 2021 <= year <= 2025
+    return {"people": people, "ends": ends, "limit": 4 * line if ends and line else None}
+
+
+def health_credit_end(facts: "dict | None") -> str:
+    """Where the premium tax credit ends, in words. Empty in a year without an end."""
+    if facts is None or not facts["ends"]:
+        return ""
+    end = "four times the poverty line" if facts["limit"] is None else f"{_money(facts['limit'])} (four times the poverty line, tax family of {facts['people']})"
+    return (f" Above a household income of {end} there is no credit at all, and what was paid in advance goes back.")
+
+
+def _health_insurance(report: dict) -> "list[str]":
+    """The premium tax credit follows the income, and no row holds it."""
+    facts, start, change = report["health_credit"], report["start_agi"], report["together"]["agi_change"]
+    if facts is None:
+        return []
+    text = ("**The premium tax credit for Marketplace health insurance is not in these figures.** It follows the income: a move that raises income "
+            "makes it smaller, and one that lowers income can make it larger. Work out Form 8962 before and after the moves.")
+    text += health_credit_end(facts)
+    if facts["limit"] is not None and start is not None and change is not None and not report["together"]["problem"]:
+        text += (f" **The moves together go over that line: adjusted gross income {_money(start + change)}.**" if start <= facts["limit"] < start + change else
+                 f" The adjusted gross income after all moves is {_money(start + change)}.")
+        text += " Household income also counts tax-exempt interest, untaxed Social Security, excluded foreign income and the income of a dependent who must file."
+    return [text, ""]
 
 
 def _change(value: "float | None") -> str:
@@ -2208,6 +2253,7 @@ def render_year_end(report: dict) -> str:
                   "another one saves or costs.", ""]
     if together["state"] is None and not together["problem"]:
         lines += ["**The last row is federal tax only.** " + " ".join(together["state_notes"]), ""]
+    lines += _health_insurance(report)
     lines += _income_after(report)
     lines += _savers_together(rows, together)
     lines += ["## Each move", ""]
