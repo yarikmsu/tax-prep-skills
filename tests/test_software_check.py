@@ -819,10 +819,23 @@ def test_a_paper_that_was_cut_is_not_checked(workspace, capsys, monkeypatch, lim
 @pytest.mark.parametrize("more", [{"totals": None}, {"totals": {"agi": TOTALS["agi"]}}, {"totals": TOTALS | {"agi": 142500}},
                                   {"totals": TOTALS | {"agi": {"right": 142500}}}, {"totals": _total("agi", "142,500", 142500)},
                                   {"wrong_lines": None}, {"wrong_lines": ["2b"]}, {"wrong_lines": [_row("2b", None, 1)]},
+                                  {"wrong_lines": [{"form": "1040", "line": "2b", "software": 1}]}, {"wrong_lines": [_row("2b", 1, "1")]},
                                   {"totals": _total("agi", 142500, float("nan"))}])
 def test_half_a_reply_is_no_check(workspace, capsys, more):
     code, said = _check(workspace, capsys, **more)
     assert code == 1 and "no block with usable lines" in said
+
+
+def test_a_wrong_line_whose_right_amount_waits_for_a_figure_is_shown(workspace, capsys):
+    """California publishes some limits of the year in December or later. The whole reply was refused then, with each other mistake in it."""
+    waits = [_row("12e", 61250, 57939), _row("18", 65000, None, "540")]
+    code, said = _check(workspace, capsys, waits, _total("state_tax", 4949, None))
+    assert code == 0 and "Form 1040 line 12e: 61,250.00 on the software return, 57,939.00 from the check" in said
+    assert "Form 540 line 18: 65,000.00 on the software return, and the check could not work out the right amount" in said
+    assert "NOT CHECKED: California total tax" in said and CLEAN not in said
+    # Such a line explains no total that differs.
+    said = _check(workspace, capsys, [_row("24", 13933, None)], _total("total_tax", 13933, 15000))[1]
+    assert "it does not name that line" in said
 
 
 def test_a_reply_without_a_block_is_no_check(workspace, capsys):
@@ -968,6 +981,7 @@ def test_the_eval_scores_a_found_and_a_missed_mistake():
     assert software_returns.problems("investor", None, found)
     assert "did not find" in software_returns.problems("investor", 0, {"totals": TOTALS, "wrong_lines": []})[0]
     assert software_returns.problems("investor", 1, found) and software_returns.problems("investor", 1, found | {"wrong_lines": [_row("7a", 12000, 10000)]}) == []
+    assert software_returns.problems("investor", 1, found | {"wrong_lines": [_row("7a", 12000, None)]})  # it names no right amount
     assert software_returns.problems("investor", None, {"totals": _total("agi", 142500, None), "wrong_lines": []})
 
 

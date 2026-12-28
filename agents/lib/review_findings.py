@@ -329,6 +329,7 @@ Say which lines of the software return are wrong and why. End with one block lik
 - totals: {titles}. "right" is what you worked out yourself, or null when you could not. "software" is what the software return prints on
   that very line, or null when it has no such line.
 - wrong_lines: each wrong line, in the order of the forms, with 0 for an empty one. An empty list when the return is right.
+  When a figure that you need is not in the papers, "right" is null: name only the line that needs it, not those that follow from it.
 - causes: what went wrong, one short sentence for each mistake, also for one that has no line, such as a form that the
   return should have. Empty when nothing is wrong. A lost paper of the household is no mistake: it goes in no_paper.
 - no_paper: each such entry, with its amount and nothing else, such as "1,200 of taxable interest". Empty when there is none.
@@ -908,7 +909,8 @@ def _check_reply(text: str, mark: str, totals: dict[str, str]) -> dict:
             isinstance(given.get(key), dict) and all(side in given[key] and (given[key][side] is None or _number(given[key][side]))
                                                      for side in ("software", "right")) for key in totals)
             or not isinstance(wrong, list) or not all(
-                isinstance(row, dict) and row.get("form") and row.get("line") and _number(row.get("software")) and _number(row.get("right"))
+                isinstance(row, dict) and row.get("form") and row.get("line") and _number(row.get("software"))
+                and "right" in row and (row["right"] is None or _number(row["right"]))
                 for row in wrong)
             or not all(isinstance(reply.get(words), list) and all(isinstance(word, str) and word.strip() for word in reply[words])
                        for words in ("causes", "no_paper", "unread", "questions"))):  # an unread list would count as an empty one
@@ -986,7 +988,7 @@ def _unchecked(workspace: Path, names: tuple[str, ...], reply: dict, totals: dic
     """Why "no wrong line" would say more than the check knows: a total nobody compared, an entry with no paper, a paper nobody read."""
     source, open_points = parse_utils.SourceText(workspace), [f"the {state} return: this check covers Form 1040 and California Form 540"] if state else []
     cut, printed = _software_text(source, names)[1], set().union(*map(source.amounts, names))
-    named = [(row["software"], row["right"]) for row in reply["wrong_lines"]]
+    named = [(row["software"], row["right"]) for row in reply["wrong_lines"] if row["right"] is not None]
     for key, title in totals.items():
         software, right = reply["totals"][key]["software"], reply["totals"][key]["right"]
         there, on_form, one = _printed_there(source, names, key, year)
@@ -1118,8 +1120,9 @@ def _compare_check(workspace: Path, given: list[str]) -> None:
                   else "Start with the first: the others can follow from it.")
         print(f"The check found {len(wrong)} wrong lines on the software return. {follow}")
         for row in wrong:
+            right = "and the check could not work out the right amount" if row["right"] is None else f"{row['right']:,.2f} from the check"
             print(f"  - Form {_one_line(str(row['form']))[:40]} line {_one_line(str(row['line']))[:60]}: "
-                  f"{row['software']:,.2f} on the software return, {row['right']:,.2f} from the check")
+                  f"{row['software']:,.2f} on the software return, {right}")
     if wrong or causes:
         print("Either one can be wrong. Find the cause in a document or in the form's instructions before you change anything.")
     for point in unchecked:
