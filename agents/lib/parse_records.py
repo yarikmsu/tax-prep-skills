@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from itertools import combinations
 from pathlib import Path
 
 _ROOT = str(Path(__file__).resolve().parent.parent.parent)
@@ -38,8 +39,8 @@ if _ROOT not in sys.path:
 from agents.lib.parse_utils import SourceText  # noqa: E402
 from agents.lib.secure_fs import atomic_path, redact, secure_path  # noqa: E402
 from agents.lib.tax_computations.federal.business_deductions import W2_DEFERRAL  # noqa: E402
-from agents.lib.tax_computations.federal.source_reconciliation import CARE_MONEY, W2_403B_DEFERRAL, W2_ROTH_DEFERRAL, _base_form  # noqa: E402
-from agents.lib.tie_out import WITHHELD_1099, LedgerRecord, TieOutError, _is_w2c, _w2_form, load_ledger, unprinted_amounts  # noqa: E402
+from agents.lib.tax_computations.federal.source_reconciliation import CARE_MONEY, W2_403B_DEFERRAL, W2_ROTH_DEFERRAL  # noqa: E402
+from agents.lib.tie_out import WITHHELD_1099, LedgerRecord, TieOutError, _is_w2c, _w2_form, load_ledger, totals_of, unprinted_amounts  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
     SourceInventory,
     WorkspaceError,
@@ -227,12 +228,15 @@ _W2_BOXES = {1: "wages", 2: "federal_withholding_w2", 3: "ss_wages", 4: "ss_tax_
              10: CARE_MONEY}
 _ALWAYS_NEEDED = {"wages", "federal_withholding_w2", WITHHELD_1099, CARE_MONEY, W2_DEFERRAL}
 _BOX_NUMBER = re.compile(r"\W*(?:box\W*)?(\d{1,2})(?![\w.,])", re.IGNORECASE)
-# The codes of box 12 for pay that shares the one yearly limit of a person. The letter behind 12 is the row: 12a D.
-_BOX_12 = re.compile(r"\W*(?:[Bb][Oo][Xx]\W*)?12[a-dA-D]?(?!\w)(?:\W+(?:[Cc]ode\W+)?([A-Z]{1,2})\b)?")
+# The codes of box 12 for pay that shares the one yearly limit of a person. "12a" is a row and "12AA" a code; "12D" can be either.
+_BOX_12 = re.compile(r"\W*(?:[Bb][Oo][Xx]\W*)?12([A-Za-z]{0,2})(?![A-Za-z\d])(?:\W+(?:[Cc]ode\W+)?([A-Z]{1,2})\b)?")
+_A_CODE = re.compile(r"\W*(?:[Cc]ode\W+)?([A-Z]{1,2})\W*")
 _CODED_AMOUNT = re.compile(r"\b([A-Z]{1,2})\b[^A-Za-z\d]*(?:amount[^A-Za-z\d]*)?(\d[\d,]*(?:\.\d+)?)")
-_BOX_12_CODES = {W2_DEFERRAL: ("D", "E", "AA", "BB"), W2_ROTH_DEFERRAL: ("AA", "BB"), W2_403B_DEFERRAL: ("E", "BB")}
+_PLAN_NAME = re.compile(r"\b4\d\d[A-Za-z]?\s*\([a-z]\)(?:\(\d+\))?|\b4\d\d[a-z]\b")  # 401(k) is no amount
+_BOX_12_CODES = {W2_DEFERRAL: ("D", "E", "F", "S", "AA", "BB"), W2_ROTH_DEFERRAL: ("AA", "BB"), W2_403B_DEFERRAL: ("E",)}
 _FEDERAL_WITHHELD = re.compile(r"\bfederal\W+(?:income\W+)?(?:tax\W+)?withh", re.IGNORECASE)
-_BOX_4_IS_WITHHELD = {f"1099{name}" for name in ("INT", "DIV", "OID", "R", "B", "G", "MISC", "NEC", "K", "DA")}
+_FORM_1099 = re.compile(r"1099\W?(?:INT|DIV|OID|R|B|G|MISC|NEC|K|DA)(?![A-Z])|SSA\W?1099", re.IGNORECASE)
+_LABEL_1099 = re.compile(rf"\W*(?:form\W*)?(?:{_FORM_1099.pattern})?\W*(?:box\W*)?(\d{{1,2}})(?![\w.,])", re.IGNORECASE)
 
 
 def _number_of(value: object) -> float | None:
@@ -242,29 +246,56 @@ def _number_of(value: object) -> float | None:
         return None
 
 
+def _deferrals_in(boxes: dict, recorded: bool) -> dict[str, list[float]]:
+    """What box 12 can hold for each category of pay put into a plan. An amount without a code counts as either, once the record has the category."""
+    coded: list[tuple[str, float]] = []
+    codes: dict[str, str] = {}
+    bare: dict[str, float] = {}
+    for label, value in boxes.items():
+        if not (found := _BOX_12.match(str(label))):
+            continue
+        letters, code, amount = found[1], found[2], _number_of(value)
+        row = "" if letters in ("AA", "BB", "DD", "E", "F", "S", "W") else letters.lower()
+        if amount is not None and (code or letters and not row):
+            coded.append((code or letters, amount))
+        elif amount is not None:
+            bare[row] = amount
+        elif alone := _A_CODE.fullmatch(str(value)):
+            codes[row] = alone[1]
+        else:
+            coded += [(name, _number_of(printed) or 0.0) for name, printed in _CODED_AMOUNT.findall(_PLAN_NAME.sub(" ", str(value)))]
+    coded += [(codes[row], bare.pop(row)) for row in list(bare) if row in codes]
+    if not coded and not bare:
+        return {}
+    unknown = [amount for amount in bare.values() if amount]
+    known = {category: round(sum(amount for code, amount in coded if code in names), 2) for category, names in _BOX_12_CODES.items()}
+    if not unknown:
+        return {category: [amount] for category, amount in known.items()}
+    sums = [round(known[W2_DEFERRAL] + sum(some), 2) for size in range(0 if recorded else 1, len(unknown) + 1) for some in combinations(unknown, size)]
+    return {W2_DEFERRAL: sums}
+
+
 def _read_in_boxes(record: dict) -> dict[str, list[float]]:
-    """The amounts that the record read beside its boxes, by the category that each of them has."""
+    """What the record read beside its boxes, by the category that each amount has: the totals that agree with it."""
     boxes, form = record.get("boxes"), str(record.get("form_type"))
     read: dict[str, list[float]] = {}
     if not isinstance(boxes, dict) or record.get("skipped"):
         return read
+    amounts = {str(label): amount for label, value in boxes.items() if (amount := _number_of(value)) is not None}
     if _w2_form(form) is not None and not _is_w2c(form):
-        coded: list[tuple[str, float]] = []
-        for label, value in boxes.items():
-            number, amount, row = _BOX_NUMBER.match(str(label)), _number_of(value), _BOX_12.match(str(label))
-            if number and int(number[1]) in _W2_BOXES and amount is not None:
+        for label, amount in amounts.items():
+            if (number := _BOX_NUMBER.match(label)) and int(number[1]) in _W2_BOXES:
                 read.setdefault(_W2_BOXES[int(number[1])], []).append(amount)
-            elif row and row[1] and amount is not None:
-                coded.append((row[1], amount))
-            elif row:
-                coded += [(code, _number_of(printed) or 0.0) for code, printed in _CODED_AMOUNT.findall(str(value))]
-        if coded:
-            read |= {category: [sum(amount for code, amount in coded if code in codes)] for category, codes in _BOX_12_CODES.items()}
-    elif "1099" in form and not record.get("misc_income"):  # Form 1099-MISC has an inventory of its own
-        withheld = [amount for label, value in boxes.items() if (amount := _number_of(value)) is not None and (
-            _FEDERAL_WITHHELD.search(str(label)) or _base_form(form) in _BOX_4_IS_WITHHELD and re.fullmatch(r"\W*(?:box\W*)?4\W*", str(label), re.IGNORECASE))]
+        read |= _deferrals_in(boxes, W2_DEFERRAL in (record.get("key_boxes") or {}))
+    elif "1099" in form:
+        withheld = []
+        for label, amount in amounts.items():
+            number, kind = _LABEL_1099.match(label), _FORM_1099.search(label) or _FORM_1099.search(form)
+            its_box = kind and number and int(number[1]) == (6 if kind[0].upper().startswith("SSA") else 4)
+            if its_box or _FEDERAL_WITHHELD.search(label):
+                withheld.append(amount)
         if withheld:
-            read[WITHHELD_1099] = [*withheld, sum(withheld)]  # one statement can hold several forms
+            read[WITHHELD_1099] = totals_of(withheld)
     return read
 
 
@@ -272,9 +303,9 @@ def _boxes_that_disagree(record: dict) -> list[str]:
     """The categories whose amount is not the one that the record itself read beside the box.
 
     A category that the record lost counts as 0 where the return needs it: pay, tax withheld, care money and pay put into a 401(k)."""
-    key_boxes, explained = record.get("key_boxes") or {}, [*(record.get("amount_parts") or {}), *(record.get("read_by_person") or [])]
+    key_boxes, read_by_person = record.get("key_boxes") or {}, record.get("read_by_person") or []
     return [category for category, amounts in _read_in_boxes(record).items()
-            if category not in explained and (category in key_boxes or category in _ALWAYS_NEEDED)
+            if category not in read_by_person and (category in key_boxes or category in _ALWAYS_NEEDED)
             and all(abs(amount - key_boxes.get(category, 0)) > 1 for amount in amounts)]
 
 

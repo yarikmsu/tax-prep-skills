@@ -82,7 +82,7 @@ def test_pay_above_the_limit_of_a_person_goes_on_line_1h(rows, birth, year, exce
 
 
 @pytest.mark.parametrize("codes, most", [({}, 0), ({"w2_roth_deferrals": 2000}, 4000), ({"w2_403b_deferrals": 1500}, 3000), ({"w2_roth_deferrals": 9000}, 6500),
-                                         ({"w2_roth_deferrals": 1000, "w2_403b_deferrals": 1000}, 4000)])
+                                         ({"w2_roth_deferrals": 1000, "w2_403b_deferrals": 1000}, 4000)])  # on each of two W-2s
 def test_only_roth_money_and_a_403b_plan_stay_off_line_1h(codes, most):
     """The whole 6,500 stood in the exception field for two ordinary 401(k) plans, and nothing asked why."""
     for kept in (most, most + 5):
@@ -94,6 +94,11 @@ def test_only_roth_money_and_a_403b_plan_stay_off_line_1h(codes, most):
     rows = _records(*[(who, {"w2_elective_deferrals": amount, "w2_roth_deferrals": amount if who == "spouse" else 0}) for who, amount in other])
     people = {"primary": {"dob": "1985-07-01"}, "spouse": {"dob": "1985-07-01"}}
     assert "the W-2s support 0.00" in deferral_stops(rows, {"form_1040": form}, people, LAW, 2025)[0], "the Roth money of a spouse says nothing about this person"
+
+
+def test_a_part_without_its_total_is_refused():
+    said = _deferral([("primary", 15000), ("primary", 0)], w2_403b_deferrals=15000)
+    assert "are parts of w2_elective_deferrals" in said[0]
 
 
 def test_an_excess_that_is_gone_is_not_taxed():
@@ -287,7 +292,14 @@ def test_withholding_that_the_record_lost_is_asked_for(key_boxes):
     ({"12a": "D 23,500.00"}, None, True), ({"12a": "D 23,500.00"}, 23500, False), ({"Box 12 D": "23,500.00"}, None, True), ({"box 12a D": 23500}, 23500, False),
     ({"12a": "D 12,000.00", "12b": "AA 5,000.00", "12c": "DD 9,000.00"}, 17000, False), ({"12a": "D 12,000.00", "12b": "AA 5,000.00"}, 12000, True),
     ({"Box 12": "D 12,000.00, E 1,000.00, BB 500.00, W 3,000.00"}, 13500, False), ({"12a": "DD 9,000.00", "12b": "W 3,000.00", "12c": "C 85.00"}, None, False),
-    ({"12a": "Code D: $23,500.00"}, None, True), ({"12a code": "D", "12a amount": 23500}, None, False), ({"12d": 23500}, None, False)])
+    ({"12a": "Code D: $23,500.00"}, None, True),
+    # The code and the amount as two entries, and an amount whose code nobody wrote down: only the person can say what that one is.
+    ({"12a code": "D", "12a amount": 23500}, None, True), ({"12a code": "D", "12a amount": 23500}, 23500, False), ({"12a code": "DD", "12a amount": 9000}, None, False),
+    ({"12d": 23500}, None, True), ({"12d": 23500}, 23500, False), ({"12d": 23500}, 0, False), ({"12d": 23500}, 5000, True), ({"12d": "0.00"}, None, False),
+    ({"Box 12D": 23500}, None, True), ({"Box 12AA": 5000}, None, True), ({"12a": "D 12,000", "12AA": 5000}, 17000, False),
+    # The name of a plan is no amount, and SIMPLE and SEP plans share the limit.
+    ({"12a": "D 401(k) 23,500.00"}, 23500, False), ({"12a": "E 403(b) 5,000"}, None, True), ({"12a": "D 401k 23,500"}, 23500, False),
+    ({"12a": "D 12,000.00", "12b": "S 10,000.00"}, 22000, False), ({"12a": "G 9,000.00"}, None, False), ({"12DD": 9000}, None, False)])
 def test_the_codes_of_box_12_are_added_up(boxes, amount, wrong):
     record = {"form_type": "W-2", "boxes": boxes, "key_boxes": {"wages": 85000} | ({} if amount is None else {"w2_elective_deferrals": amount}), "skipped": None}
     assert parse_records._boxes_that_disagree(record) == (["w2_elective_deferrals"] if wrong else [])
@@ -304,14 +316,26 @@ def test_the_roth_part_is_the_one_of_box_12(roth, wrong):
 @pytest.mark.parametrize("form, boxes, recorded, wrong", [
     ("1099-INT", {"Box 4": "1,200.00"}, None, True), ("1099-INT", {"Box 4": "1,200.00"}, 1200, False), ("1099-INT", {"4": 1200}, 5000, True),
     ("1099-DIV", {"Box 4 Federal income tax withheld": "85.00"}, 0, True), ("SSA-1099", {"Box 6 Voluntary federal income tax withheld": "960.00"}, None, True),
-    ("1099-R", {"Federal tax withheld": "85.00"}, 85, False), ("SSA-1099", {"Box 4": "300.00"}, None, False), ("1099-SA", {"Box 4": "300.00"}, None, False),
+    ("1099-R", {"Federal tax withheld": "85.00"}, 85, False), ("SSA-1099", {"Box 4": "300.00"}, None, False), ("SSA-1099", {"6": "960.00"}, None, True),
+    ("1099-INT 2025", {"Box 4": "85.00"}, None, True), ("Form 1099-R (Copy B)", {"Box 4": "85.00"}, None, True), ("Consolidated 1099", {"1099-INT box 4": 85}, None, True),
+    ("1099-SA", {"Box 4": "300.00"}, None, False),
     ("1099-Q", {"Box 4": "300.00"}, None, False), ("1099-INT", {"Box 14": "300.00", "Box 17 State tax withheld": "85.00"}, None, False),
     ("Consolidated 1099", {"1099-DIV federal tax withheld": 85, "1099-INT federal tax withheld": 15}, 100, False),
-    ("Consolidated 1099", {"1099-DIV federal tax withheld": 85, "1099-INT federal tax withheld": 15}, 40, True), ("1098", {"Box 4": "300.00"}, None, False)])
+    ("Consolidated 1099", {"1099-DIV federal tax withheld": 85, "1099-INT federal tax withheld": 15}, 40, True),
+    ("Consolidated 1099", {"1099-DIV federal tax withheld": 85, "1099-INT federal tax withheld": 15}, 85, True),
+    ("Consolidated 1099", {"1099-DIV box 4": 85, "1099-INT box 4": 85, "1099-B box 4": 15}, 100, True),
+    ("Consolidated 1099", {"1099-DIV federal tax withheld": 0, "1099-INT federal tax withheld": 85}, None, True),
+    ("Consolidated 1099", {"1099-DIV box 4": 85, "1099-INT box 4": 15, "Total federal tax withheld": 100}, 100, False), ("1098", {"Box 4": "300.00"}, None, False)])
 def test_the_withholding_of_every_1099_is_compared(form, boxes, recorded, wrong):
     record = {"form_type": form, "boxes": boxes, "key_boxes": {} if recorded is None else {"federal_withholding_1099": recorded}, "skipped": None}
     assert parse_records._boxes_that_disagree(record) == (["federal_withholding_1099"] if wrong else [])
-    assert not parse_records._boxes_that_disagree({**record, "amount_parts": {"federal_withholding_1099": [1, 2]}})
+    assert not parse_records._boxes_that_disagree({**record, "read_by_person": ["federal_withholding_1099"]})
+
+
+def test_parts_of_a_sum_do_not_hide_a_part_that_was_left_out():
+    record = {"form_type": "W-2", "boxes": {"12a": "D 12,000.00", "12b": "AA 5,000.00", "12c": "E 4,000.00"}, "skipped": None,
+              "key_boxes": {"wages": 85000, "w2_elective_deferrals": 17000}, "amount_parts": {"w2_elective_deferrals": [12000, 5000]}}
+    assert parse_records._boxes_that_disagree(record) == ["w2_elective_deferrals"]
 
 
 @pytest.mark.parametrize("boxes, says", [
@@ -362,8 +386,15 @@ def test_a_printed_amount_that_the_record_lost_is_asked_for(tmp_path):
     both = [*interest, "4 Federal income tax withheld 15.00"]
     assert _problem(tmp_path, both, "1099-CONSOLIDATED", federal_withholding_1099=100) == ""
     assert "prints another amount" in _problem(tmp_path, both, "1099-CONSOLIDATED", federal_withholding_1099=40)
-    parts = {"amount_parts": {"federal_withholding_1099": (25, 15)}}  # their own check looks each part up in the document
-    assert _problem(tmp_path, both, "1099-CONSOLIDATED", parts, federal_withholding_1099=40) == ""
+    parts = {"amount_parts": {"federal_withholding_1099": (85, 15, 25)}}  # their own check looks each part up in the document
+    assert _problem(tmp_path, both, "1099-CONSOLIDATED", parts, federal_withholding_1099=125) == ""
+    assert "prints another amount" in _problem(tmp_path, [*both, "4 Federal income tax withheld 1,200.00"], "1099-CONSOLIDATED", parts, federal_withholding_1099=125)
+    assert _problem(tmp_path, ["No label"], "1099-CONSOLIDATED", parts, taxable_interest=125, federal_withholding_1099=125) == ""
+    for lines in (both * 2, [*both, "Federal income tax withheld 100.00"]):  # a summary, and the pages of the forms
+        assert _problem(tmp_path, lines, "1099-CONSOLIDATED", federal_withholding_1099=100) == ""
+    assert "prints another amount" in _problem(tmp_path, [*interest, "4 Federal income tax withheld 0.00"], "1099-CONSOLIDATED", taxable_interest=1200)
+    assert _problem(tmp_path, line, record={"key_boxes": (("wages", 85000),), "w2_box_status": {"2": "unread"}}) == ""
+    assert "prints another" in _problem(tmp_path, line, record={"key_boxes": (("wages", 85000),), "w2_box_status": {"2": "blank"}})
     assert _problem(tmp_path, ["4 Federal income tax withheld 1,200.00"], "1099-R", retirement_gross=1200, federal_withholding_1099=1200) == ""
 
 

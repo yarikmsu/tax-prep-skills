@@ -374,7 +374,7 @@ Rules:
   |---|---|
   | W-2 box 1 | `wages` |
   | W-2 box 2 | `federal_withholding_w2` |
-  | W-2 box 12 elective deferrals sharing the individual limit | `w2_elective_deferrals` (codes D, E, AA and BB) for each employee, with its Roth part (AA, BB) as `w2_roth_deferrals` and its 403(b) part (E, BB) as `w2_403b_deferrals`, including a confirmed zero for each W-2 when reviewing a self-employed plan. Identify the plan, owner and covered year. Separate plans with independent limits for manual review. |
+  | W-2 box 12 elective deferrals sharing the individual limit | `w2_elective_deferrals` (codes D, E, F, S, AA and BB) for each employee, with its Roth part (AA, BB) as `w2_roth_deferrals` and its pre-tax 403(b) part (E) as `w2_403b_deferrals`, including a confirmed zero for each W-2 when reviewing a self-employed plan. Identify the plan, owner and covered year. Separate plans with independent limits for manual review. |
   | Business health plan | Record `se_health_premiums` by policy and owner. Keep the monthly breakdown for Form 7206. Record `pub_974_eligible_premiums` from a separate reviewed coordination worksheet when applicable. Keep covered year and source digest for both. |
   | Self-employed plan statement | `solo_401k_deferrals` (pre-tax only) with `solo_401k_roth_deferrals` (0 when none), `solo_401k_employer`, or `sep_employer`, by owner. Record the signed-off Pub. 560 deduction worksheet separately as `plan_deduction_reviewed`. Each document needs its own digest and source year. |
   | W-2 box 3 / box 7 / box 5 | `ss_wages` / `ss_tips` / `medicare_wages` (informational — box 7 social-security tips are their own category, not folded into box 3) |

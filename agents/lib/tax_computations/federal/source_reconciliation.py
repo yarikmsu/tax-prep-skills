@@ -635,10 +635,13 @@ def deferral_stops(ledger, result: dict, profile: dict, tax_law: dict, year) -> 
     excused: dict[str, float] = {}
     for record in ledger:
         boxes = dict(record.key_boxes)
+        apart = boxes.get(W2_ROTH_DEFERRAL, 0) + boxes.get(W2_403B_DEFERRAL, 0)
+        if record.skipped is None and apart - boxes.get(W2_DEFERRAL, 0) > _TOLERANCE:
+            return [f"{record.doc_id}: {W2_ROTH_DEFERRAL} and {W2_403B_DEFERRAL} are parts of {W2_DEFERRAL}, and they add up to more than it. Record all of that pay there."]
         if record.skipped is None and (amount := boxes.get(W2_DEFERRAL)):
             by_person.setdefault(record.person, []).append(amount)
-            # Roth money was taxed already, and only a 403(b) plan has the catch-up of 15 years. A Roth 403(b) is both, once.
-            excused[record.person] = excused.get(record.person, 0.0) + min(amount, boxes.get(W2_ROTH_DEFERRAL, 0) + boxes.get(W2_403B_DEFERRAL, 0))
+            # Roth money was taxed already, and only a 403(b) plan has the catch-up of 15 years. A Roth 403(b) counts as Roth money.
+            excused[record.person] = excused.get(record.person, 0.0) + apart
     try:
         shown = _box_amount(form.get("deferrals_above_limit_on_line_1h"), "deferrals_above_limit_on_line_1h")
         elsewhere = _box_amount(form.get("deferrals_above_limit_not_on_line_1h"), "deferrals_above_limit_not_on_line_1h")
@@ -663,7 +666,7 @@ def deferral_stops(ledger, result: dict, profile: dict, tax_law: dict, year) -> 
                 "Correct the field and line 1h, or the person pays tax on income that they do not have."]
     if elsewhere - most > _TOLERANCE:
         return [f"form_1040.deferrals_above_limit_not_on_line_1h keeps {elsewhere:,.2f} of pay above the 401(k) limit off line 1h, and the W-2s support {most:,.2f} "
-                f"of that. Only Roth money (box 12 codes AA and BB, recorded as {W2_ROTH_DEFERRAL}) and the catch-up of 15 years of a 403(b) plan (codes E and BB, "
+                f"of that. Only Roth money (box 12 codes AA and BB, recorded as {W2_ROTH_DEFERRAL}) and the catch-up of 15 years of a 403(b) plan (code E, "
                 f"recorded as {W2_403B_DEFERRAL}) stay off line 1h. Record the codes, or put the rest on line 1h."]
     if excess - shown - elsewhere <= _TOLERANCE:
         return []

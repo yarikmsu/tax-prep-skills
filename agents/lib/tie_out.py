@@ -939,6 +939,14 @@ _WITHHELD_W2, WITHHELD_1099 = "federal_withholding_w2", "federal_withholding_109
 _OTHER_W2_BOXES = (W2_DEFERRAL, "wages", "ss_wages", "medicare_wages", "ss_tax_withheld", "medicare_tax_withheld", source_reconciliation.CARE_MONEY)
 
 
+def totals_of(amounts: list[float], repeated: bool = False) -> list[float]:
+    """What a statement that holds several forms can have withheld in all: the sum of its lines, or one line that is that sum already.
+
+    `repeated` for the text of a document, where a summary can print a line again."""
+    choices = [amounts, sorted(set(amounts))] if repeated else [amounts]
+    return [round(total, 2) for some in choices for total in (sum(some), *([max(some)] if abs(2 * max(some) - sum(some)) <= 1 else []))]
+
+
 def _other_box_as_withholding(record: LedgerRecord, sources: parse_utils.SourceText) -> str:
     """Why the federal tax withheld of a W-2 or a 1099 is not what its paper shows, "" when nothing says so.
 
@@ -947,15 +955,21 @@ def _other_box_as_withholding(record: LedgerRecord, sources: parse_utils.SourceT
     wages = _is_w2(record.form_type, boxes)
     name = _WITHHELD_W2 if wages else WITHHELD_1099
     recorded = boxes.get(name, 0)
-    if name in record.read_by_person or name in (record.amount_parts or {}) or name not in boxes and (
-            _is_w2c(record.form_type) or not wages and "1099" not in record.form_type):
+    # A box 2 that is marked unread has a stop of its own when the return is made final.
+    silent = _is_w2c(record.form_type) or (record.w2_box_status or {}).get("2") == "unread" or not wages and "1099" not in record.form_type
+    if name in record.read_by_person or name not in boxes and silent:
         return ""
     pages = sources.pages(record.file).values() if _is_pdf(record) else []
     printed = [float(amount.replace(",", "")) for page in pages for amount in _WITHHELD.findall(page)]
+    parts = (record.amount_parts or {}).get(name)
     if printed:
-        # A statement can hold several forms, each with its own line.
-        there = any(abs(amount - recorded) <= 1 for amount in [*printed, *([] if wages else [sum(printed)])])
+        if parts:  # their own check looks for each of them in the document: here none may be missing
+            there = all(any(abs(amount - known) <= 1 for known in (*parts, recorded)) for amount in printed if amount)
+        else:
+            there = any(abs(amount - recorded) <= 1 for amount in (printed if wages else totals_of(printed, repeated=True)))
         return "" if there else f"the document prints another amount beside \"Federal income tax withheld\" than the recorded {name}"
+    if parts:
+        return ""
     others = _OTHER_W2_BOXES if wages else [category for category in boxes if category != name]
     twin = next((other for other in others if recorded and boxes.get(other) == recorded), None)
     return f"the record has the same amount for {name} and {twin}" if twin else ""
