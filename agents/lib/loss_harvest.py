@@ -1776,6 +1776,8 @@ class HarvestReport:
     state_no_income_tax: bool = False
     # For each fully blocked lot with a loss of its own, `_free_sale_days`.
     free_from: 'dict[str, dict]' = field(default_factory=dict)
+    # For each fully blocked lot, `_ira_takes`.
+    ira_takes: 'dict[str, str]' = field(default_factory=dict)
     # Set when tax_law.state.code (normalized) and the taxpayer's resident
     # state (taxpayer_profile.json address.state) are BOTH known and
     # DIFFERENT — a stale cache for the wrong state (round-6 P2, the
@@ -1974,6 +1976,20 @@ def _market_open(day: datetime.date) -> bool:
     """False on weekends and on the holidays of the stock exchange. Good Friday is not known here: the page says what to do on a closed day."""
     open_anyway = day.month in (4, 10) or (day.month == 11 and day.day <= 12) or (day.month, day.day) == (12, 31)  # Emancipation, Columbus, Veterans Day
     return day.weekday() < 5 and (open_anyway or day not in dc_legal_holidays(day.year))
+
+
+def _ira_takes(lot: HoldingLot, lots: 'list[HoldingLot]', buys: 'list[ReplacementPurchase]',
+               classifications: 'dict[tuple[str, str], str]') -> str:
+    """If an IRA can take a blocked lot's loss for good: "all", "none", or "open" when the file does not settle it.
+
+    Which purchase takes the loss depends on the order of one day's purchases and on the other sales, and the file has neither the time of day
+    nor what the person will sell. So this asks only who bought, and not which purchase the plan happened to match.
+    """
+    not_ira = {_account_key(held.account) for held in lots if not held.tax_advantaged}
+    kinds = {"own IRA" if buy.account_type in ("ira", "roth_ira") and buy.owner_is_taxpayer is True else
+             "taxable" if buy.account_type == "taxable" or buy.account_type is None and buy.account_key in not_ira else "unsettled"
+             for buy in buys if _decision(lot.ticker, buy.ticker, classifications) == "identical"}
+    return "all" if kinds == {"own IRA"} else "none" if kinds == {"taxable"} else "open"
 
 
 def _free_sale_days(lot: HoldingLot, lots: 'list[HoldingLot]', txns: 'list[dict]', today: datetime.date,
@@ -2185,6 +2201,9 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
         spouse_excluded=spouse_excluded)
     free_from = {lot.id: days for lot in priced.lots if lot.wash_sale_status == "fully_blocked" and lot.unrealized_loss > 0
                  and (days := _free_sale_days(lot, lots, txns, today, holdings, spouse_excluded=spouse_excluded))}
+    window_buys = _replacement_purchases(lots, txns, as_of)
+    ira_takes = {lot.id: _ira_takes(lot, lots, window_buys, classifications)
+                 for lot in priced.lots if lot.wash_sale_status == "fully_blocked"}
     lots, planned_sales = priced.lots, priced.sales
     if priced.order_matters:
         # Which purchase's shares took which loss is one order's assignment,
@@ -2425,7 +2444,7 @@ def build_harvest(result: dict, profile: dict, tax_law: dict, holdings: dict,
             order_matters=priced.order_matters,
         ).isoformat(),
         no_buy_tickers=_no_buy_tickers(sold, classifications),
-        free_from=free_from,
+        free_from=free_from, ira_takes=ira_takes,
         filing_status=filing_status, anchor=anchor,
         lots=sorted_lots, eligible_lot_ids=[l.id for l in eligible],
         planned_sale_lot_ids=planned_sales,
@@ -2490,7 +2509,7 @@ def _report_to_dict(r: HarvestReport) -> dict:
         "created": r.created, "projected": r.projected, "as_of": r.as_of, "as_of_source": r.as_of_source,
         "planned_purchases_through": r.planned_purchases_through,
         "window_closes": r.window_closes, "sale_valid_through": r.sale_valid_through,
-        "no_buy_tickers": r.no_buy_tickers, "free_from": r.free_from, "filing_status": r.filing_status,
+        "no_buy_tickers": r.no_buy_tickers, "free_from": r.free_from, "ira_takes": r.ira_takes, "filing_status": r.filing_status,
         "anchor": r.anchor,
         "lots": [_lot_to_dict(l) for l in r.lots],
         "eligible_lot_ids": r.eligible_lot_ids,
@@ -2826,20 +2845,24 @@ def render_markdown(r: HarvestReport) -> str:
     blocked = [l for l in r.lots if l.wash_sale_status == "fully_blocked" and l.id not in sold_ids]
     if blocked:
         # The loss comes back only through newer shares that are sold this year in a taxable account, on the same return.
-        freed = [l.id for l in blocked if l.wash_sale_adjustments
+        freed = [l.id for l in blocked if l.wash_sale_adjustments and r.ira_takes[l.id] == "none"
                  and all(a["complete"] and not a["permanent_loss"] and a["basis_increase"]
                          and l.acquired.isoformat() <= a["replacement_acquired"] <= f"{r.tax_year}-12-31"
                          and (not r.spouse_excluded or a["owner_is_taxpayer"] is not False) for a in l.wash_sale_adjustments)]
-        lost = [l.id for l in blocked if any(a["permanent_loss"] for a in l.wash_sale_adjustments)]
+        lost, perhaps = ([l.id for l in blocked if r.ira_takes[l.id] == takes] for takes in ("all", "open"))
         lines += ["## Fully wash-sale blocked lots", "",
                   *([f"_**Do not sell {', '.join(lost)} on {r.as_of}: an IRA bought the replacement, so the loss would be gone for good.**_", ""]
                     if lost else []),
+                  *([f"_**Do not sell {', '.join(perhaps)} on {r.as_of} before you know which purchase takes the loss.** One was made in an IRA, or the file does not "
+                     "say what kind of account made it. If an IRA takes the loss, yours or your spouse's, it would be gone for good. Which one does depends on the order of one "
+                     "day's purchases and on your other sales. Where it is missing, add `account_type` and `owner_is_taxpayer` to the purchase._", ""] if perhaps else []),
                   "_The loss can count again for a sale 31 days or more after the last purchase of these or substantially identical shares, "
                   "in any of the accounts, with no such purchase for 30 days after the sale. In which year it counts follows that sale._", "",
                   *(_free_sale_line(lot, r) for lot in blocked if lot.id in r.free_from), "",
                   "_These lots have replacement purchases matching at least the lot's "
                   "share count in the ±30-day §1091 window. Selling one calls for "
                   "repricing the plan with its lot ID included._", "",
+                  *([] if len(lost) == len(blocked) else [
                   "_**For taxable replacements, the disallowed loss is DEFERRED, not lost** (§1091(d)): it is added "
                   "to the cost basis of the replacement shares, and the original holding "
                   "period tacks on (§1223), so the tax benefit is recovered when those "
@@ -2847,7 +2870,7 @@ def render_markdown(r: HarvestReport) -> str:
                   "basis plan above records the adjustment where its inputs are known. "
                   "Future-year tax savings depend on later trades. **Exception:** if the replacement was bought inside the "
                   "seller's own IRA/Roth (Rev. Rul. 2008-5), the loss is PERMANENTLY lost — an IRA has "
-                  "no adjustable basis to absorb it._", "",
+                  "no adjustable basis to absorb it._", ""]),
                   *([f"_**Lots {', '.join(freed)}, if you can sell the replacement shares too:** sell all of them, old and new, this year, after "
                      "the new ones came in, and buy none for 30 days. Then the loss can count this year. To price it, list the new shares "
                      "as a lot (one lot for the shares of one day), set `as_of` to that sale and name both lots in `planned_sales`. New shares "
