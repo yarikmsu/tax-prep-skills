@@ -71,7 +71,7 @@ def test_missing_amended_inputs_are_unmodeled_never_zero():
 
 def _without_worksheet(flags=None, **income):
     proj, profile, law = amt_case()
-    profile["flags"] = flags or {}
+    profile["flags"] = {"has_iso_exercise": False} | (flags or {})
     law["federal"]["amt"]["exemption"]["mfj"] = 150000
     return dataclasses.replace(proj, amt_projection=None, **income), profile, law
 
@@ -81,7 +81,7 @@ def test_a_plan_without_a_worksheet_says_how_far_away_the_minimum_tax_is():
     case = _without_worksheet()
     f = price(*case)
     assert "about $71,000 of other items" in f.amt_note and f.amt is None and f.total_tax == 32000
-    assert "exclude AMT" in f.amt_note and "may be too low" in f.amt_note
+    assert "exclude AMT" in f.amt_note and "may be too low" in f.amt_note and "California, can start sooner" in f.amt_note
     # The same amount in a worksheet has no tax, and 1,000 more has.
     for items, owed in ((71000, False), (72000, True)):
         proj, profile, law = amt_case(iso_bargain_element=items)
@@ -108,9 +108,9 @@ def test_the_room_is_what_a_worksheet_finds(income, worksheet, credit):
         assert bool(price(dataclasses.replace(proj, amt_projection=filled, foreign_tax_credit_projection=None), profile, law).amt) is owed
 
 
-@pytest.mark.parametrize("damage", ["exercised", "no figures", "tax already near"])
+@pytest.mark.parametrize("damage", ["exercised", "never asked", "no figures", "tax already near"])
 def test_the_plain_warning_stays_when_the_room_cannot_be_said(damage):
-    proj, profile, law = _without_worksheet({"has_iso_exercise": damage == "exercised"})
+    proj, profile, law = _without_worksheet({"has_iso_exercise": {"exercised": True, "never asked": None}.get(damage, False)})
     if damage == "no figures":
         law["federal"]["amt"]["rate_28_breakpoint"] = None
     if damage == "tax already near":

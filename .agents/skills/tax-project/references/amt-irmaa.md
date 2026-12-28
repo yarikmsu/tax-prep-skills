@@ -7,8 +7,10 @@ a projected AMT credit into the return or rollover records.
 
 ## Form 6251 forecast
 
-Without a worksheet, the page says how much of such items would fit before this tax starts, from the amounts that the plan
-knows. With no stock options and none of the other items below, a person can leave the worksheet out.
+Without a worksheet, and with `has_iso_exercise: false` in the profile, the page says how much of such items would fit before the
+federal tax starts. When it shows an amount and the person has none of the items below, the worksheet can stay out. When it says
+"This is not a zero-AMT finding", work the worksheet: the plan's own amounts can already bring this tax. The amount never
+answers for California, whose own minimum tax can start sooner.
 
 Ask about every Form 6251 preference, AMT basis difference and special method,
 using the covered year's [IRS instructions](https://www.irs.gov/instructions/i6251).

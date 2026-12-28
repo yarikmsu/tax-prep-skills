@@ -30,9 +30,10 @@ AMT_NOT_MODELED = (
 )
 
 AMT_ROOM = (
-    "AMT NOT MODELED. The amounts that this plan knows bring none: about ${room:,.0f} of other items, such as the paper gain of incentive "
-    "stock options that you exercise and keep, would have to come on top before this tax starts. The plan does not know such items. With "
-    "any of them, complete amt_projection: the federal tax and the payments here exclude AMT, and then they may be too low."
+    "FEDERAL AMT NOT MODELED. The amounts that this plan knows bring none: about ${room:,.0f} of other items, such as the paper gain of "
+    "incentive stock options that you exercise and keep, would have to come on top before the federal tax starts. That holds for the income "
+    "and deductions of the projection: a later move can change it, and a state's own minimum tax, as in California, can start sooner. With any "
+    "such item, complete amt_projection first: the federal tax and the payments here exclude AMT, and then they may be too low."
 )
 
 AMT_HELD = ("The projection worked the alternative minimum tax and found none. A plan does not work it again, and a large "
@@ -202,8 +203,9 @@ def apply_projected_amt(federal: FederalProjection, proj: ProjectedInputs,
     if raw is None:
         _unmodeled_credit_screen(profile, foreign_credit_reviewed=regular is not None)
         ftc = 0.0 if regular is None else _regular_foreign_tax_credit(regular, federal, profile, fs, year)
-        exercised = (profile.get("flags") or {}).get("has_iso_exercise") is True
-        room = 0.0 if exercised else _amt_room(federal, proj, tax_law, fs, year, ftc, net_ltcg, cg_zero, cg_fifteen)
+        # An unanswered question about options is no "none".
+        asked = (profile.get("flags") or {}).get("has_iso_exercise") is False
+        room = _amt_room(federal, proj, tax_law, fs, year, ftc, net_ltcg, cg_zero, cg_fifteen) if asked else 0.0
         note = AMT_ROOM.format(room=room) if room else AMT_NOT_MODELED
         if regular is None:
             return replace(federal, amt_note=note)
