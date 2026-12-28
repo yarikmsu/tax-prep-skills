@@ -274,7 +274,7 @@ python3 -m venv /path/outside/the/clone && /path/outside/the/clone/bin/pip insta
 sh agents/lib/run.sh -m evals.outside --python /path/outside/the/clone/bin/python
 ```
 
-On 2026-12-28 all twenty-two agreed within two cents: AGI, taxable income, line 24 and Form 540 line 64 of the nine whole returns, and the
+On 2026-12-28 all twenty-three agreed within two cents: AGI, taxable income, line 24 and Form 540 line 64 of the nine whole returns, and the
 start and both changes of the December plans. It prices the amounts that it is given. How much a plan may take, when a
 move must be made, wash sales, payments and penalties are not checked by it. Below $100,000 the Tax Table can differ from its exact rates
 by a few dollars; `TABLE` and `STATE_TABLE` in `evals/outside.py` hold that difference.

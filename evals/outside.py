@@ -77,6 +77,7 @@ PLANS: "dict[str, tuple[tuple[list[dict], dict], tuple[list[dict], dict]]]" = {
     "exerciser": (([{"age": 42, "employment_income": 166300}], {}), ([{"age": 42, "employment_income": 166300}], {})),
     # The exercise is no income for the regular tax, so PolicyEngine prices the pay alone.
     "holder": (([{"age": 42, **ACME}], {}), ([{"age": 42, **ACME}], {})),
+    "builder": (([{"age": 52, "employment_income": 47450}], {}), ([{"age": 52, "employment_income": 47450, "long_term_capital_gains": 18000}], {})),
     # The premium tax credit stands beside these figures, not in them.
     "insured": (([{"age": 52, "employment_income": 47450}], {}),
                 ([{"age": 52, "employment_income": 47450, "long_term_capital_gains": -5000, "taxable_ira_distributions": 18150}], {})),
