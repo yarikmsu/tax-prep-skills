@@ -1799,7 +1799,9 @@ def test_render_surfaces_1091d_basis_shift_for_fully_blocked():
     assert "DEFERRED, not lost" in md
     assert "§1091(d)" in md
     assert "§1223" in md
-    assert "31 days or more after the last purchase" in md and "gone for good" not in md
+    assert "31 days or more after the last purchase" in md and "Do not sell X on 2026-12-15 before you know" in md
+    h["recent_transactions"][0]["account_type"] = "taxable"
+    assert "gone for good" not in lh.render_markdown(_build(holdings=h))
     h = _holdings_with(lots=h["lots"], txns=[h["recent_transactions"][0] | {"account": "Roth", "account_type": "ira", "owner_is_taxpayer": True}])
     assert "Do not sell X on 2026-12-15: an IRA bought the replacement, so the loss would be gone for good" in lh.render_markdown(_build(holdings=h))
     assert "PERMANENTLY lost" in md  # the IRA exception
@@ -4410,3 +4412,62 @@ def test_the_guide_takes_the_free_day_from_the_report():
     """It told the agent to add 31 days by hand, which knows no planned purchase and no market holiday."""
     guide = (Path(__file__).resolve().parents[1] / ".agents/skills/tax-harvest/SKILL.md").read_text(encoding="utf-8")
     assert "the first day to sell" in guide and "31 days after the last purchase" not in guide
+
+
+def test_a_loss_that_an_ira_takes_for_good_is_not_called_deferred():
+    """The page said in bold "DEFERRED, not lost" right below "gone for good"."""
+    lots = [_losing_lot("A", "VTI", "2024-01-01", 10), _losing_lot("B", "ABC", "2024-01-01", 10)]
+    ira = _in_window_buy("VTI", 10, "Roth", "2026-12-01") | {"account_type": "ira", "owner_is_taxpayer": True}
+    page = _free_days(lots[:1], [ira])[1]
+    assert "gone for good" in page and "DEFERRED, not lost" not in page
+    page = _free_days(lots, [ira, _in_window_buy("ABC", 10, date="2026-12-01")])[1]
+    assert "Do not sell A on" in page and "DEFERRED, not lost" in page
+    half = [ira | {"quantity": 5}, _in_window_buy("VTI", 5, date="2026-12-02")]
+    assert "DEFERRED, not lost" in _free_days(lots[:1], half)[1]
+
+
+OPEN = "Do not sell {} on 2026-12-15 before you know which purchase takes the loss"
+OWN_IRA = {"account_type": "ira", "owner_is_taxpayer": True}
+
+
+def _bought(shares, date, account="Broker", **kind):
+    return _in_window_buy("VTI", shares, account, date) | (kind or {"account_type": "taxable", "cost_basis": 900})
+
+
+@pytest.mark.parametrize("ira, broker", [("Aira", "Broker"), ("Zira", "Broker")])
+@pytest.mark.parametrize("kind", [OWN_IRA, {"account_type": "roth_ira", "owner_is_taxpayer": True}, {"account_type": "ira", "owner_is_taxpayer": False},
+                                  {"account_type": "ira"}, {"account_type": "other_tax_advantaged"}, {"account_type": None}])
+def test_a_purchase_that_can_be_an_iras_is_warned_about_in_every_order(ira, broker, kind):
+    """The names of the accounts and the order of the rows decided if the page said "do not sell"."""
+    lot, taxable, other = _losing_lot("A", "VTI", "2024-01-01", 10), _bought(10, "2026-12-01", broker), _bought(10, "2026-12-01", ira, **kind)
+    assert "sell all of them, old and new" in _free_days([lot], [taxable])[1] and "Do not sell" not in _free_days([lot], [taxable])[1]
+    for buys in ([other, taxable], [taxable, other]):
+        page = _free_days([lot], buys)[1]
+        assert OPEN.format("A") in page and "DEFERRED, not lost" in page and "sell all of them, old and new" not in page
+
+
+def test_an_ira_purchase_that_another_sale_leaves_to_a_lot_is_warned_about():
+    """Alone, each lot meets a taxable purchase. Sold after the others, it meets the one of the IRA."""
+    older = _losing_lot("P", "VTI", "2023-01-01", 10)
+    for ira in ("Roth", "ZRoth"):
+        lots = [older, _losing_lot("A", "VTI", "2024-01-01", 10)]
+        buys = [_bought(10, "2026-12-01"), _bought(10, "2026-12-02", "Schwab"), _bought(10, "2026-12-02", ira, **OWN_IRA)]
+        assert OPEN.format("P, A") in lh.render_markdown(_build(holdings=_holdings_with(lots, buys) | {"as_of": "2026-12-15"}))
+
+
+def test_who_bought_decides_if_a_loss_can_be_gone_for_good():
+    def takes(*buys, lots=(), pairs=()):
+        holdings = _holdings_with([_losing_lot("A", "VTI", "2024-01-01", 10), *lots], list(buys)) | {
+            "as_of": "2026-12-15", "wash_sale_classifications": [_review_pair(*pair) for pair in pairs]}
+        report = _build(holdings=holdings)
+        assert report.ira_takes == lh._report_to_dict(report)["ira_takes"]
+        return report.ira_takes["A"]
+    roth, broker = _bought(10, "2026-12-01", "Roth", **OWN_IRA), _bought(10, "2026-12-01")
+    assert takes(roth) == takes(roth, _bought(10, "2026-12-03", "Roth2", **OWN_IRA)) == "all" and takes(broker) == "none"
+    assert takes(roth, _bought(10, "2026-12-02")) == "open"
+    assert takes(roth | {"owner_is_taxpayer": False}) == "open", "Rev. Rul. 2008-5 names only the seller's own IRA"
+    # An account that holds a taxable lot is taxable, and a purchase of another fund replaces nothing.
+    untyped = _in_window_buy("VTI", 10, "Broker", "2026-12-01")
+    assert takes(untyped) == "open" and takes(untyped, lots=[_losing_lot("B", "ABC", "2024-01-01", 10) | {"account": "Broker"}]) == "none"
+    assert takes(untyped, lots=[_losing_lot("B", "ABC", "2024-01-01", 10) | {"account": "Broker", "tax_advantaged": True}]) == "open"
+    assert takes(broker, _in_window_buy("ABC", 10, "Roth", "2026-12-01") | OWN_IRA, pairs=[("VTI", "ABC", "not_identical")]) == "none"
