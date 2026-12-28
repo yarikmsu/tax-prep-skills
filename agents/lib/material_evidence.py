@@ -7,7 +7,6 @@ import json
 import math
 import re
 import stat
-import string
 import sys
 from pathlib import Path
 
@@ -636,8 +635,10 @@ def _typed_adjustments(result: dict):
 
 
 def _form_line(row: dict) -> str:
-    """The number of a row's line, without the letter of its part."""
-    return str(row.get("line")).strip().rstrip(string.ascii_lowercase)
+    """The number of a row's line, without the letter of its part: "13b", "13B" and "Line 13b" are line 13."""
+    line = str(row.get("line")).strip().lower()
+    number = re.fullmatch(r"(?:line\s*)?(\d{1,2})[a-z]{0,2}", line)
+    return number[1] if number else line
 
 
 # The typed amounts that no function computes and no box of the ledger shows: the item that reviews each, the section with its rows, and its lines.
@@ -680,17 +681,31 @@ def _counted_once(shown: list[dict], section: str) -> tuple[list[dict], str]:
 def _rows_without_their_field(result: dict) -> list[str]:
     """A paper shows an amount, and the return lost it: a paid extension of 3,400 was in the rows, and line 10 was 0."""
     problems = []
+
+    def amounts(section: str, lines: tuple[str, ...] | None) -> list[dict]:
+        rows = (result.get(section) or {}).get("rows") or []
+        return [row for row in rows if isinstance(row, dict) and type(row.get("amount")) in (int, float) and row["amount"] > 1
+                and (lines is None or _form_line(row) in lines)]
+    for section, last in (("schedule_1_support", 26), ("schedule_3_support", 15)):
+        known = {str(line) for line in range(1, last + 1)}
+        problems += [f"{section}.rows has {row['amount']:,.2f} for line {row.get('line')}, which is no line of that schedule. Write the line as 13b."
+                     for row in amounts(section, None) if _form_line(row) not in known]
+    engine = bool((result.get("schedule_se") or {}).get("computed_tax_year"))
     for field, (item, section, lines) in _TYPED_PARTS.items():
         claimed = _typed_adjustments(result) if item == ADJUSTMENTS_ITEM else result["form_1040"].get(field)
-        shown = [row for row in _rows_of(result, section, lines) if type(row.get("amount")) in (int, float) and row["amount"] > 1]
-        if shown and not _positive(claimed):
+        shown = amounts(section, lines)
+        if shown and not _positive(claimed) and engine and item == ADJUSTMENTS_ITEM and all(_form_line(row) in ("15", "16", "17") for row in shown):
+            problems.append(f"{_FILING_INPUT_LABELS[item]}: {section}.rows has {shown[0]['amount']:,.2f} for line {shown[0]['line']}, and schedule_se works that line out "
+                            "itself. Delete the row: the deduction is in line 10 already.")
+        elif shown and not _positive(claimed):
             problems.append(f"{_FILING_INPUT_LABELS[item]}: {section}.rows has {shown[0]['amount']:,.2f} for line {shown[0]['line']}, and form_1040.{field} has nothing "
                             "for it. Add it there and to the total, or give the row the amount that the line can take.")
     return problems
 
 
-def _student_loan_problem(claimed: float, result: dict, profile: dict, law: dict) -> str:
+def _student_loan_problem(rows: list[dict], result: dict, profile: dict, law: dict) -> str:
     """Schedule 1 line 21 above what the income allows. The 1098-E shows what was paid, and not what counts."""
+    claimed = sum(row["amount"] for row in rows)
     from agents.lib.tax_computations import _normalize_filing_status
     from agents.lib.tax_law_fetcher import _get_path, _is_number
 
@@ -703,7 +718,12 @@ def _student_loan_problem(claimed: float, result: dict, profile: dict, law: dict
     if not (_is_number(start) and _is_number(end) and _is_number(agi) and start < end):
         return f"Schedule 1 line 21 has student loan interest, which shrinks above an income. Fetch {path} with /tax-setup and build the return first."
     income = agi + claimed  # the worksheet adds the deduction itself back, and foreign income only raises it
-    most = round(_STUDENT_LOAN_CAP * min(1.0, max(0.0, (end - income) / (end - start))), 2)
+    share = min(1.0, max(0.0, (end - income) / (end - start)))
+    paid = [float(row["paid"]) for row in rows if _is_number(row.get("paid")) and row["paid"] >= 0]
+    if 0 < share < 1 and len(paid) < len(rows):
+        return ("Schedule 1 line 21 has student loan interest at an income where only a part of it counts. Write the interest that was paid (Form 1098-E box 1) "
+                "as `paid` in the row, beside the amount that the worksheet allows.")
+    most = round(min(_STUDENT_LOAN_CAP, sum(paid) if len(paid) == len(rows) else _STUDENT_LOAN_CAP) * share, 2)
     if claimed - most <= 2:  # the worksheet rounds the share to three places
         return ""
     return (f"Schedule 1 line 21 has {claimed:,.2f} of student loan interest, and at an income of {income:,.2f} at most {most:,.2f} counts: it shrinks from "
@@ -733,7 +753,7 @@ def _typed_part_problem(item_id: str, result: dict, sources, profile: dict | Non
                     "line, amount and source_ref for each amount that a paper shows, or correct the field.")
         if loose := [row for row in shown if row.get("source_ref") not in sources]:
             return f"The row of {section}.rows for line {loose[0]['line']} has no source_ref that this review names. Give that paper as an --input of this item."
-        interest = sum(row["amount"] for row in shown if _form_line(row) == "21")
+        interest = [row for row in shown if _form_line(row) == "21" and row["amount"]]
         if item == ADJUSTMENTS_ITEM and interest and (problem := _student_loan_problem(interest, result, profile or {}, law or {})):
             return problem
     return ""

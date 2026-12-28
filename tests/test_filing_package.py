@@ -2690,7 +2690,21 @@ def test_a_typed_part_of_schedule_1_or_3_names_its_paper(field, item, line, tota
     # The rows show the money, and the return lost it.
     for lost in (0, None):
         assert f"3,400.00 for line {line}, and form_1040.{field} has nothing" in issues(row, claimed=lost)
-    assert issues({**row, "amount": 0}, claimed=0) == issues({**row, "line": "25"}, claimed=0) == ""
+    assert issues({**row, "amount": 0}, claimed=0) == issues({**row, "line": "1"}, claimed=0) == ""
+    for same in (line.upper(), f"Line {line}"):
+        assert issues({**row, "line": same}) == "" and "has nothing" in issues({**row, "line": same}, claimed=0)
+    for unknown in ("27", "13(b)", None):
+        assert "is no line of that schedule" in issues({**row, "line": unknown}, claimed=0)
+
+
+def test_a_row_for_a_line_that_schedule_se_works_out_is_deleted():
+    """The message said to add the 4,000 to line 10, which holds it already."""
+    result = {"form_1040": {"line_10_adjustments": 4000}, "schedule_se": {"computed_tax_year": 2025, "inputs": {"remaining_adjustments": 4000}, "schedule_1_line_16_retirement": 4000},
+              "schedule_1_support": {"rows": [{"line": "16", "amount": 4000, "source_ref": "reviews/sep.md"}]}}
+    [said] = material_evidence._rows_without_their_field(result)
+    assert "Delete the row" in said and "Add it" not in said
+    result["schedule_1_support"]["rows"].append({"line": "20", "amount": 500, "source_ref": "reviews/ira.md"})
+    assert "Add it there" in material_evidence._rows_without_their_field(result)[0]
 
 
 @pytest.mark.parametrize("field, item, parts, total_line, total", [
@@ -2715,9 +2729,9 @@ def test_a_sum_line_of_schedule_3_does_not_count_its_parts_again(field, item, pa
     assert issues(3900, *whole, (other, 500)) == ""
 
 
-def _student_loan(claimed, agi, status="Single", law=None, paid_row=True):
+def _student_loan(claimed, agi, status="Single", law=None, paid_row=True, paid=2500):
     figures = {"single": {"start": 85000, "end": 100000}, "mfj": {"start": 170000, "end": 200000}} if law is None else law  # Rev. Proc. 2024-40
-    rows = [{"line": "21", "amount": claimed, "source_ref": "reviews/loan.md"}] if paid_row else [{"line": "20", "amount": claimed, "source_ref": "reviews/loan.md"}]
+    rows = [{"line": "21", "amount": claimed, "paid": paid, "source_ref": "reviews/loan.md"}] if paid_row else [{"line": "20", "amount": claimed, "source_ref": "reviews/loan.md"}]
     result = {"meta": {"filing_status": status}, "form_1040": {"line_10_adjustments": claimed, "line_11_agi": agi}, "schedule_1_support": {"rows": rows}}
     return material_evidence._typed_part_problem("input.adjustments", result, {"reviews/loan.md"}, {}, {"federal": {"student_loan_phaseout": figures}})
 
@@ -2730,6 +2744,16 @@ def test_student_loan_interest_shrinks_with_the_income(claimed, agi, status, mos
     said = _student_loan(claimed, agi, status)
     assert bool(said) is (claimed - most > 2), said
     assert not said or f"at most {most:,.2f} counts" in said
+
+
+def test_student_loan_interest_that_was_paid_shrinks_and_not_the_cap():
+    """1,000 paid at an income of 92,500: half of it counts. Against 2,500 the whole 1,000 passed."""
+    assert "at most 500.00 counts" in _student_loan(1000, 91500, paid=1000) and _student_loan(500, 92000, paid=1000) == ""
+    assert "at most 1,250.00 counts" in _student_loan(1500, 91000, paid=4000)
+    for paid in (None, "1000", -1):
+        assert "as `paid` in the row" in _student_loan(500, 92000, paid=paid)
+    assert _student_loan(1000, 50000, paid=None) == "" and "at most 0.00" in _student_loan(1000, 138000, paid=None)
+    assert "at most 800.00" in _student_loan(1000, 50000, paid=800)
 
 
 def test_student_loan_interest_needs_its_status_and_its_figures():

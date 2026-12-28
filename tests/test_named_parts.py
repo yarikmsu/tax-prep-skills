@@ -312,8 +312,11 @@ def test_months_that_cannot_change_the_credit_are_not_asked_for():
     # Pay of 3,000 in nine months of study: the function asks for a sum by month. When each month had more than 500, that sum is the pay, and the person says so.
     few = {"pay": (70000, 3000), "spouse_earned_income": 3000}
     assert "sum by month" in _care((), changes=_months(spouse=9), **few)[0]
-    told = [*_months(spouse=9), lambda result, _: result["form_2441"].update(pay_adjustment_source="answers.md: 600 in each of five months")]
+    told = [*_months(spouse=9), lambda result, _: result["form_2441"].update(student_months_pay_source="answers.md: 600 in each of five months")]
     assert not _care((), changes=told, **few)
+    # The K-1 of one spouse explains nothing about the months of the other.
+    partner = [*_months(spouse=12), lambda result, _: result["form_2441"].update(taxpayer_pay_adjustment=70000, pay_adjustment_source="K-1 box 14")]
+    assert "worked without them" in _care((), pay=(0, 0), spouse_earned_income=0, changes=partner)[0]
 
 
 def test_a_sum_by_month_has_its_months_in_it():

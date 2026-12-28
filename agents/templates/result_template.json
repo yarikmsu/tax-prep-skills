@@ -1029,7 +1029,9 @@
     "_note_pay_adjustment": "The check takes the pay of each spouse from W-2 box 1 and their own business. Here is the difference that another paper shows: more pay, or with a minus the part of box 1 that is no pay for work of the year, such as box 11.",
     "taxpayer_pay_adjustment": 0,
     "spouse_pay_adjustment": 0,
-    "pay_adjustment_source": null
+    "pay_adjustment_source": null,
+    "_note_student_months_pay_source": "Only when the profile has months as a student or disabled and Form 2441 was rightly worked without them: the paper that shows that the pay of each of those months was higher than the amount of the form.",
+    "student_months_pay_source": null
   },
 
   "schedule_1_support": {

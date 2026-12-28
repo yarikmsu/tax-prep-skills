@@ -789,7 +789,7 @@ def _months_problem(ledger, result: dict, profile: dict, inputs: dict, taxable: 
         if used[who] > told[who] or 0 < used[who] < told[who] and not all(told.values()):
             return (f"Form 2441 counts {used[who]} months as a student or disabled for the {who}, and the profile has {told[who]} (dependent_care_detail.{name}). "
                     "Correct the one that is wrong and run compute_form_2441 again.")
-    if _normalize_filing_status(inputs["filing_status"]) != "MFJ" or str((result.get("form_2441") or {}).get("pay_adjustment_source") or "").strip():
+    if _normalize_filing_status(inputs["filing_status"]) != "MFJ" or str((result.get("form_2441") or {}).get("student_months_pay_source") or "").strip():
         return ""
     alone = _with_pay_of_the_papers(ledger, result, {**profile, "dependent_care_detail": {**detail, **dict.fromkeys(names.values(), 0)}}, inputs)
     for who, name in names.items():
@@ -806,7 +806,7 @@ def _months_problem(ledger, result: dict, profile: dict, inputs: dict, taxable: 
         if more or taxable > _TOLERANCE and _tax_free_care_money(with_months, year) - _tax_free_care_money(inputs, year) > _TOLERANCE:
             return (f"The profile has {told[who]} months as a student or disabled for the {who} (dependent_care_detail.{name}), and Form 2441 was worked without them, which "
                     "can cost a part of the credit. Run compute_form_2441 again with the months, or with the sum by month that it asks for. If the pay of each of those months "
-                    "was higher than the amount of the form, name the paper that shows it in form_2441.pay_adjustment_source.")
+                    "was higher than the amount of the form, name the paper that shows it in form_2441.student_months_pay_source.")
     return ""
 
 

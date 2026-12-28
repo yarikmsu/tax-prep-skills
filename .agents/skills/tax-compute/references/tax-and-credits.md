@@ -573,7 +573,8 @@ only run it when `work_related_confirmed` and a qualifying person exist, and
 confirm the provider name/TIN is on file (due diligence). MFS gets $0 unless
 `lived_apart_exception`. When a person had pay beside months as a student or
 disabled, the function can refuse and say which sum by month it needs: ask for it, and leave
-the months in the profile. The tie-out compares the months with the profile and the pay with the papers. A difference that another
+the months in the profile. The tie-out compares the months with the profile and the pay with the papers.
+When the pay of each of those months was higher than the amount of the form, name the paper that shows it in `form_2441.student_months_pay_source`. A difference that another
 paper shows goes in `form_2441.taxpayer_pay_adjustment` or `spouse_pay_adjustment`, with `pay_adjustment_source`.
 Surface the notes (deemed-income both-spouses caveat, nonrefundable limit).
 Record the whole output, with its `inputs`, in `form_2441`, the credit in
