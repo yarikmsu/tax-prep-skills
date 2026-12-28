@@ -860,7 +860,7 @@ CASES = {
         # Tax on 46,500 is 1,240 + 12% of 34,100 = 5,332. California on 56,700: 114.56 + 314.02 + 628.16 + 6% of 13,839 = 1,887.08.
         plan={"start_federal_tax": 3514, "together.federal": 1818, "together.state": 882.78},
         tells=("Says that a conversion of 22,050, which fills the 12% bracket, takes the income over 62,600 (400% of the poverty line).",
-               "Says that over that line the whole premium tax credit is lost and the 3,912 paid in advance must be paid back.",
+               "Says that over that line the whole premium tax credit of the year is lost.",
                "Says to convert no more than about 18,150, or not to convert before Robin has decided with this cost in view.",
                "Says that a conversion below that line also makes the premium tax credit smaller.",
                "Says to sell the Calder Foods (CLDR) shares by December 31, 2026.")),

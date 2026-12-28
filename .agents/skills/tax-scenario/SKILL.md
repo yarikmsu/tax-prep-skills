@@ -175,6 +175,7 @@ one page: each move alone, all of them together, the last day, the cash, and wha
    With health insurance from a Marketplace such as Covered California, no row holds the premium tax credit. The page names the household income where
    it ends, once `federal.premium_tax_credit.poverty_lines` is in the law file. Keep the income after all moves at or below that line, or tell the user
    what going over costs: the credit of the whole year. Below the line, work out Form 8962 before and after the moves, and give the difference in `later`.
+   Read the applicable percentage in the IRS table for the year (for 2026, Rev. Proc. 2025-25), never from memory, and note it in `answers.md` with its link.
    For an income a little above the line, a deduction that brings it below can save the whole credit, so look for one first.
    State income tax is deductible in the year it is paid, under the same federal limit as property tax. California gives nothing for it. So check it for every
    filer who itemizes and still owes the state for this year. Only tax that is really owed counts (Pub. 17). Where another move adds that tax, such as a

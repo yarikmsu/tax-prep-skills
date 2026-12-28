@@ -41,19 +41,50 @@ def test_no_credit_no_word_and_no_end_from_2021_to_2025():
         scenario.health_credit_facts(_family(has_advance_premium_credit="yes"), _law(), 2026)
 
 
-def _page(income_added, family, law):
-    move = {"name": "Convert", "changes": {"roth_conversion": income_added}, "by": "2026-12-31", "later": "x", "cash": 0}
-    return scenario.render_year_end(scenario.build_year_end(_start(), family, law, 2026, [move], DAY))
+def _page(family, *incomes, **start):
+    moves = [{"name": f"Move {number}", "changes": {"roth_conversion": income} if income > 0 else {"deduction": income}, "by": "2026-12-31",
+              "later": "x", "cash": 0, "state_follows": True} for number, income in enumerate(incomes, 1)]
+    result = _start()
+    result["form_1040"].update(start)
+    return scenario.render_year_end(scenario.build_year_end(result, family, _law(), 2026, moves, DAY))
+
+
+def _room():
+    """A family that starts below its line, and how far below."""
+    before = _start()["form_1040"]["line_11_agi"]
+    people = next(count for count in range(20) if scenario.health_credit_facts(_family(dependents=count), _law(), 2026)["limit"] > before)
+    family = _family(dependents=people)
+    return family, scenario.health_credit_facts(family, _law(), 2026)["limit"] - before
 
 
 def test_the_page_says_when_the_moves_go_over_the_line():
-    before = scenario._get(_start(), "form_1040.line_11_agi", default=None)
-    people = next(count for count in range(20) if scenario.health_credit_facts(_family(dependents=count), _law(), 2026)["limit"] > before)
-    family = _family(dependents=people)
-    room = scenario.health_credit_facts(family, _law(), 2026)["limit"] - before
-    assert "go over that line" not in _page(room, family, _law()) and "is not in these figures" in _page(room, family, _law())
-    assert "**The moves together go over that line" in _page(room + 1, family, _law())
-    assert "premium tax credit" not in _page(room + 1, copy.deepcopy(FAMILY), _law())
+    family, room = _room()
+    below, over = _page(family, room), _page(family, room + 1)
+    assert "It stays under that line." in below and "Alone, this goes" not in below
+    assert "**Together they go over that line and lose the credit.**" in over and "loses the credit:** Move 1." in over
+    assert "premium tax credit" not in _page(copy.deepcopy(FAMILY), room + 1)
+
+
+def test_a_deduction_beside_it_does_not_hide_a_move_that_goes_over():
+    family, room = _room()
+    page = _page(family, room + 1000, -2000)
+    assert "loses the credit:** Move 1." in page and "It stays under that line." in page
+
+
+def test_a_household_that_starts_over_the_line():
+    family, room = _room()
+    exempt = {"line_2a_tax_exempt_interest": room + 1000}  # it counts, although it is not in the adjusted gross income
+    assert "**That brings it back under that line, which can save the whole credit.**" in _page(family, -1000, **exempt)
+    assert "**It stays over that line, so there is no credit.**" in _page(family, -999, **exempt)
+    benefits = {"line_6a_social_security": 9000, "line_6b_taxable_ss": 4000}
+    assert scenario._household_income({"form_1040": {"line_11_agi": 10000} | benefits}) == 15000
+
+
+def test_the_empty_row_of_the_template_is_no_person():
+    family = _family(status="Single") | {"dependents": [{"_template_placeholder": True}]}
+    assert scenario.health_credit_facts(family, _law(), 2026)["limit"] == 62600
+    with pytest.raises(scenario.ScenarioError, match="confirmed dependent list"):
+        scenario.health_credit_facts(family | {"dependents": "two"}, _law(), 2026)
 
 
 def test_the_roth_ladder_names_the_same_line():

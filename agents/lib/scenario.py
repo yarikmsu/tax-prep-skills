@@ -2138,7 +2138,7 @@ def build_year_end(result: dict, profile: dict, tax_law: dict, year: int, moves:
     return {"schema": YEAR_END_SCHEMA, "tax_year": year, "created": today.isoformat(), "projected": projected_start(result),
             "state": start.state_effect.get("state") or "", "start_federal_tax": start.anchor["line_24"],
             "start_agi": _known_amount(_get(result, "form_1040.line_11_agi", default=None)),
-            "health_credit": health_credit_facts(profile, tax_law, year), "moves": rows, "together": together, "notes": _page_notes(
+            "start_household_income": _household_income(result), "health_credit": health_credit_facts(profile, tax_law, year), "moves": rows, "together": together, "notes": _page_notes(
                 start, read, bool(_known_amount(_get(result, "schedule_se.schedule_1_line_16_retirement", default=None))),
                 year, bool(solo["deferral"] or solo["catch_up"]))}
 
@@ -2149,19 +2149,30 @@ def health_credit_facts(profile: dict, tax_law: dict, year: int) -> "dict | None
     IRC 36B(c)(1): no credit above 400% of the poverty line. The years 2021 to 2025 had no such end, 36B(c)(1)(E). `limit` is None in those
     years and when the file has no poverty lines."""
     from agents.lib.capabilities import CapabilityError, _form_8962_required
+    from agents.lib.return_builder import confirmed_dependents
 
     try:
         if not _form_8962_required(profile.get("flags") or {}):
             return None
     except CapabilityError as exc:
         raise ScenarioError(str(exc)) from None
-    people = 1 + (_normalize_filing_status(profile.get("filing_status")) == "MFJ") + len(profile.get("dependents") or [])
+    try:
+        people = 1 + (_normalize_filing_status(profile.get("filing_status")) == "MFJ") + confirmed_dependents(profile.get("dependents") or [])
+    except ValueError as exc:
+        raise ScenarioError(str(exc)) from None
     region = {"AK": "alaska", "HI": "hawaii"}.get(str(_get(profile, "address.state", default="")).strip().upper(), "contiguous")
     table = _get(tax_law, f"federal.premium_tax_credit.poverty_lines.{region}", default=None) or {}
     rows, more = table.get("rows") or [], table.get("each_additional")
     line = rows[people - 1] if people <= len(rows) else rows[-1] + more * (people - len(rows)) if rows and more else None
     ends = not 2021 <= year <= 2025
     return {"people": people, "ends": ends, "limit": 4 * line if ends and line else None}
+
+
+def _household_income(result: dict) -> "float | None":
+    """IRC 36B(d)(2)(B) from the return: a move that makes more of the Social Security taxable is counted a little too high, never too low."""
+    agi, exempt, benefits, taxed = (_known_amount(_get(result, f"form_1040.line_{line}", default=None)) for line in (
+        "11_agi", "2a_tax_exempt_interest", "6a_social_security", "6b_taxable_ss"))
+    return None if agi is None else round(agi + (exempt or 0) + max(0, (benefits or 0) - (taxed or 0)), 2)
 
 
 def health_credit_end(facts: "dict | None") -> str:
@@ -2174,17 +2185,27 @@ def health_credit_end(facts: "dict | None") -> str:
 
 def _health_insurance(report: dict) -> "list[str]":
     """The premium tax credit follows the income, and no row holds it."""
-    facts, start, change = report["health_credit"], report["start_agi"], report["together"]["agi_change"]
+    facts, start, together = report["health_credit"], report["start_household_income"], report["together"]
     if facts is None:
         return []
-    text = ("**The premium tax credit for Marketplace health insurance is not in these figures.** It follows the income: a move that raises income "
-            "makes it smaller, and one that lowers income can make it larger. Work out Form 8962 before and after the moves.")
-    text += health_credit_end(facts)
-    if facts["limit"] is not None and start is not None and change is not None and not report["together"]["problem"]:
-        text += (f" **The moves together go over that line: adjusted gross income {_money(start + change)}.**" if start <= facts["limit"] < start + change else
-                 f" The adjusted gross income after all moves is {_money(start + change)}.")
-        text += " Household income also counts tax-exempt interest, untaxed Social Security, excluded foreign income and the income of a dependent who must file."
-    return [text, ""]
+    lines = ["**The premium tax credit for Marketplace health insurance is not in these figures.** It follows the income: a move that raises income "
+             "makes it smaller, and one that lowers income can make it larger. Work out Form 8962 before and after the moves." + health_credit_end(facts)]
+    limit = facts["limit"]
+    if limit is not None and start is not None:
+        over = [row["name"] for row in report["moves"] if row["agi_change"] is not None and not row["problem"] and start <= limit < start + row["agi_change"]]
+        if over:
+            lines.append(f"**Alone, this goes over that line and loses the credit:** {'; '.join(over)}.")
+        said = f"The household income is {_money(start)} before the moves"
+        if together["agi_change"] is None or together["problem"]:
+            said += ", and there is no figure after all of them."
+        else:
+            after = start + together["agi_change"]
+            said += f" and {_money(after)} after all of them. " + (
+                ("**It stays over that line, so there is no credit.**" if after > limit else "**That brings it back under that line, which can save the whole credit.**")
+                if start > limit else "**Together they go over that line and lose the credit.**" if after > limit else "It stays under that line.")
+        lines.append(said + " It is the adjusted gross income with the tax-exempt interest and the untaxed Social Security of the start. Add excluded "
+                     "foreign income and the income of a dependent who must file.")
+    return [" ".join(lines), ""]
 
 
 def _change(value: "float | None") -> str:
