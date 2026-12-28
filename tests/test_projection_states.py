@@ -42,7 +42,7 @@ def forecast(code="NC", agi=60000, status="MFJ"):
         law["state"]["estimated_tax"] = dict(required_threshold=1000, current_year_rate=.9,
                                               prior_year_rate=1, farmer_rate=2/3)
     profile = {"tax_year": 2025, "filing_status": status, "address": {"state": code},
-               "dependents": [{"ctc_eligible": True}] if code == "NC" else []}
+               "dependents": [{"ctc_eligible": True, "dob": "2016-05-11"}] if code == "NC" else []}
     inputs = dict(tax_year=2025, ytd={"state_withholding": 0}, estimated_payments_made={"state": 0})
     proj = _proj(wages=agi, state_withholding=0)
     return plan, proj, SimpleNamespace(agi=agi), inputs, profile, law

@@ -358,7 +358,7 @@ def test_negative_form6251_line1_preserves_deduction_shortfall():
 
 def test_ctc_offsets_amt_instead_of_being_discarded_at_regular_floor():
     proj, profile, law = amt_case(federal_agi_at_review=50000)
-    profile["dependents"] = [{"ctc_eligible":True},{"ctc_eligible":True}]
+    profile["dependents"] = [{"ctc_eligible": True, "dob": "2016-05-11"},{"ctc_eligible": True, "dob": "2016-05-11"}]
     f = price(dataclasses.replace(proj,wages=50000),profile,law)
     # Regular2K, TMT40K, AMT38K, CTC4K. 2+38-4=36K, not38K.
     assert f.amt == 38000 and f.ctc == 4000 and f.total_tax == 36000

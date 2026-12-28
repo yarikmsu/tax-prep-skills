@@ -634,11 +634,40 @@ def _typed_adjustments(result: dict):
                  - (sheet.get("schedule_1_line_17_health") or 0), 2)
 
 
-def _form_line(row: dict) -> str:
-    """The number of a row's line, without the letter of its part: "13b", "13B" and "Line 13b" are line 13."""
+def _line_name(row: dict) -> str:
+    """One spelling for each line of a form: "13B", "Line 13b", "line 13 (b)" and "13b" are all "13b"."""
     line = str(row.get("line")).strip().lower()
-    number = re.fullmatch(r"(?:line\s*)?(\d{1,2})[a-z]{0,2}", line)
-    return number[1] if number else line
+    found = re.fullmatch(r"(?:lines?\W*)?0?(\d{1,2})[\s.(-]*([a-z]{0,2})[\s.):]*", line)
+    return found[1] + found[2] if found else line
+
+
+def _form_line(row: dict) -> str:
+    """The number of a row's line, without the letter of its part: "13b" is of line 13."""
+    name = _line_name(row)
+    number = re.fullmatch(r"(\d{1,2})[a-z]{0,2}", name)
+    return number[1] if number else name
+
+
+def _with_letters(number: int, last: str, reserved: str = "") -> set[str]:
+    """6a to 6m and 6z. The letters between are on no form."""
+    return {f"{number}{chr(letter)}" for letter in range(ord("a"), ord(last) + 1) if chr(letter) not in reserved} | {f"{number}z"}
+
+
+# The lines that take an amount, read from the forms of 2024 and 2025, which have the same ones. Left out: a line that is "Reserved for future use"
+# (Schedule 1 line 22, Schedule 3 line 6e), a heading (24) and a line for a date or a number (19b).
+_SCHEDULE_1_LINES = {"1", "2a", *map(str, range(3, 8)), *_with_letters(8, "v"), *map(str, range(9, 19)), "19a", "20", "21", "23",
+                     *_with_letters(24, "k"), "25", "26"}
+_SCHEDULE_3_LINES = {"1", "2", "3", "4", "5a", "5b", *_with_letters(6, "m", "e"), *map(str, range(7, 13)), *_with_letters(13, "d"), "14", "15"}
+_LINES_OF_THE_YEAR = {year: {"schedule_1_support": _SCHEDULE_1_LINES, "schedule_3_support": _SCHEDULE_3_LINES} for year in (2024, 2025)}
+_LAST_LINE = {"schedule_1_support": 26, "schedule_3_support": 15}
+
+
+def _no_such_line(row: dict, section: str, year: object) -> bool:
+    """A year whose form is not in the table yet is held to the numbers of its lines alone."""
+    lines = _LINES_OF_THE_YEAR.get(year) if isinstance(year, int) else None
+    if lines is not None:
+        return _line_name(row) not in lines[section]
+    return _form_line(row) not in {str(line) for line in range(1, _LAST_LINE[section] + 1)}
 
 
 # The typed amounts that no function computes and no box of the ledger shows: the item that reviews each, the section with its rows, and its lines.
@@ -654,6 +683,12 @@ _SUM_LINES = {"7": "6", "14": "13"}
 _STUDENT_LOAN_CAP = 2500.0  # section 221(b)(1), not indexed
 
 
+def _one_line(first: str, second: str) -> bool:
+    """The same line, or "13" beside "13b": a year whose form is not in the table yet takes both."""
+    short, long = sorted((first, second), key=len)
+    return short == long or short.isdigit() and long.rstrip("abcdefghijklmnopqrstuvwxyz") == short
+
+
 def _rows_of(result: dict, section: str, lines: tuple[str, ...]) -> list[dict]:
     rows = (result.get(section) or {}).get("rows") or []
     return [row for row in rows if isinstance(row, dict) and _form_line(row) in lines]
@@ -661,10 +696,11 @@ def _rows_of(result: dict, section: str, lines: tuple[str, ...]) -> list[dict]:
 
 def _counted_once(shown: list[dict], section: str) -> tuple[list[dict], str]:
     """The rows that add up to the field, and why they cannot. A schedule that is copied whole has a credit twice: on its own line and in the sum."""
-    seen = set()
+    seen: set[tuple] = set()
     for row in shown:
-        its = str(row["line"]).strip().lower(), row["amount"], str(row.get("source_ref"))
-        if row["amount"] and its in seen:
+        name = _line_name(row)
+        its = name, row["amount"], str(row.get("source_ref"))
+        if row["amount"] and any(its[1:] == other[1:] and _one_line(name, other[0]) for other in seen):
             return [], (f"{section}.rows has line {row['line']} with {row['amount']:,.2f} twice from the same paper. Delete the copy. "
                         "If the paper shows two such amounts, write one row with their sum.")
         seen.add(its)
@@ -686,10 +722,11 @@ def _rows_without_their_field(result: dict) -> list[str]:
         rows = (result.get(section) or {}).get("rows") or []
         return [row for row in rows if isinstance(row, dict) and type(row.get("amount")) in (int, float) and row["amount"] > 1
                 and (lines is None or _form_line(row) in lines)]
-    for section, last in (("schedule_1_support", 26), ("schedule_3_support", 15)):
-        known = {str(line) for line in range(1, last + 1)}
-        problems += [f"{section}.rows has {row['amount']:,.2f} for line {row.get('line')}, which is no line of that schedule. Write the line as 13b."
-                     for row in amounts(section, None) if _form_line(row) not in known]
+    year = (result.get("meta") or {}).get("tax_year")
+    for section in _LAST_LINE:
+        problems += [f"{section}.rows has {row['amount']:,.2f} for line {row.get('line')}, which takes no amount on that schedule"
+                     f"{f' for {year}' if year in _LINES_OF_THE_YEAR else ''}. Read the line on the form again, and write it with its letter, such as 13b."
+                     for row in amounts(section, None) if _no_such_line(row, section, year)]
     engine = bool((result.get("schedule_se") or {}).get("computed_tax_year"))
     for field, (item, section, lines) in _TYPED_PARTS.items():
         claimed = _typed_adjustments(result) if item == ADJUSTMENTS_ITEM else result["form_1040"].get(field)

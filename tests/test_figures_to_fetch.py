@@ -35,7 +35,7 @@ def _paths(profile, law=None):
                                    {"has_foreign_tax_paid": True, "age_65_plus_primary": True, "has_qualified_overtime": True}])
 def test_the_list_holds_what_the_last_check_asks_for(status, flags):
     """The last check reads the finished return. The list is made before it, so it may ask for more and never for less."""
-    person = households.profile(status, ALEX, **flags) | {"dependents": [{"first_name": "Casey", "ctc_eligible": True}]}
+    person = households.profile(status, ALEX, **flags) | {"dependents": [{"first_name": "Casey", "ctc_eligible": True, "dob": "2016-05-11"}]}
     law = create_empty_tax_law(2025) | {"state": create_state_template("CA", 2025)}
     listed, _ = _paths(person, law)
     result = {
@@ -368,7 +368,7 @@ def test_the_listed_figures_are_enough_to_finish_a_return(tmp_path, joint):
 @pytest.mark.parametrize("status, key, investment_key", [("MFJ", "mfj", "mfj"), ("QSS", "single", "mfj"), ("HoH", "single", "single"), ("MFS", "single", "mfs")])
 def test_a_surviving_spouse_has_the_limits_of_a_joint_return_only_where_the_form_says_so(status, key, investment_key):
     """Schedule 8812 line 9 and Schedule 1-A lines 9 and 17 name the joint return alone. IRC 1411(b) names the surviving spouse too."""
-    person = households.profile(status, ALEX, has_qualified_overtime=True) | {"dependents": [{"first_name": "Casey", "ctc_eligible": True}]}
+    person = households.profile(status, ALEX, has_qualified_overtime=True) | {"dependents": [{"first_name": "Casey", "ctc_eligible": True, "dob": "2016-05-11"}]}
     law = create_empty_tax_law(2025)
     law["federal"]["niit"]["threshold"] = dict.fromkeys(("single", "mfj", "mfs"))  # fixed by law, so the empty file holds them
     listed, _ = _paths(person, law)

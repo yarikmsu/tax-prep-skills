@@ -133,7 +133,7 @@ def investor(tmp_path):
 def homeowners(tmp_path):
     """Married, two W-2s, a mortgage and two children; itemizes on both returns."""
     profile, law, template, result = _start(tmp_path, "MFJ")
-    profile["dependents"] = [{"first_name": name, "relationship": "child", "ctc_eligible": True} for name in "AB"]
+    profile["dependents"] = [{"first_name": name, "relationship": "child", "ctc_eligible": True, "dob": "2016-05-11"} for name in "AB"]
     paid = {"state_local_income_taxes": 15500, "real_estate_taxes": 14000, "mortgage_interest": 26000,
             "average_mortgage_balance": 650000, "charitable_cash": 5000}
     itemized = compute_schedule_a(280800, "MFJ", 2025, 31500, 40000, charitable_over_250_substantiated=True,

@@ -595,6 +595,7 @@ Record their sum in `form_1040.schedule_3_lines_4_to_7_other_credits` and includ
 builder refuses a line 20 that its parts do not explain. Write a row in `schedule_3_support.rows` for each
 credit, with `line`, `amount` and the worksheet as `source_ref`, and give it to `input.nonrefundable_credits`. Line 7 only adds up
 lines 6a to 6z, so write either its parts or the sum. With both, the check counts the parts once and they must add up to line 7.
+Write a line with its letter, such as `6b`. A line that is reserved or not on the form of that year is refused.
 
 ### Step 8: Compute Other Taxes (Form 1040 Line 23)
 

@@ -38,7 +38,7 @@ def test_status_key_helpers():
 def test_a_surviving_spouse_has_the_lower_limit_of_the_child_credit():
     """Schedule 8812 line 9. 45 steps of 50 take 2,250 from 2,200, and 2,000 of this law."""
     law = _tax_law_2026()
-    profile = {"filing_status": "QSS", "dependents": [{"ctc_eligible": True}]}
+    profile = {"filing_status": "QSS", "dependents": [{"ctc_eligible": True, "dob": "2016-05-11"}]}
     assert P.project_federal_tax(_proj(wages=245000, medicare_wages=245000, ss_wages=176100), profile, law).ctc == 0
     assert P.project_federal_tax(_proj(wages=245000, medicare_wages=245000, ss_wages=176100), profile | {"filing_status": "MFJ"}, law).ctc == 2000
 
@@ -979,7 +979,7 @@ def test_annualize_rejects_legacy_and_split_capital_gains_together():
 
 def test_project_federal_applies_ctc():
     fed = P.project_federal_tax(_proj(federal_withholding=0),
-                                _profile_mfj([{"ctc_eligible": True}, {"ctc_eligible": True}]),
+                                _profile_mfj([{"ctc_eligible": True, "dob": "2016-05-11"}, {"ctc_eligible": True, "dob": "2016-05-11"}]),
                                 _tax_law_2026())
     # 2 kids * 2000 = 4000 credit; tax_before_credits 12000 -> total 8000
     assert fed.ctc == 4000

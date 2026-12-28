@@ -2693,8 +2693,35 @@ def test_a_typed_part_of_schedule_1_or_3_names_its_paper(field, item, line, tota
     assert issues({**row, "amount": 0}, claimed=0) == issues({**row, "line": "1"}, claimed=0) == ""
     for same in (line.upper(), f"Line {line}"):
         assert issues({**row, "line": same}) == "" and "has nothing" in issues({**row, "line": same}, claimed=0)
-    for unknown in ("27", "13(b)", None):
-        assert "is no line of that schedule" in issues({**row, "line": unknown}, claimed=0)
+    for unknown in ("27", "22b", "6(e)", None):
+        assert "takes no amount on that schedule for 2025" in issues({**row, "line": unknown}, claimed=0)
+
+
+@pytest.mark.parametrize("line", ["13b", "13B", " 13b ", "Line 13b", "line 13 (b)", "13(b)", "13.b", "Line 13b.", "lines 13b"])
+def test_every_spelling_of_a_line_is_the_same_line(line):
+    """"13b" beside "Line 13b", from one worksheet, gave 6,800 for a payment of 3,400."""
+    assert material_evidence._line_name({"line": line}) == "13b" and material_evidence._form_line({"line": line}) == "13"
+    rows = [{"line": name, "amount": 3400, "source_ref": "reviews/sheet.md"} for name in ("13b", line)]
+    assert "twice from the same paper" in material_evidence._counted_once(rows, "schedule_3_support")[1]
+    rows[1]["line"] = "13"  # both pass in a year whose form is not read yet
+    assert "twice from the same paper" in material_evidence._counted_once(rows, "schedule_3_support")[1]
+    for other in ("13a", "1", "3"):
+        rows[1]["line"] = other
+        assert material_evidence._counted_once(rows, "schedule_3_support") == (rows, "")
+
+
+@pytest.mark.parametrize("year", [2024, 2025])
+@pytest.mark.parametrize("section, good, bad", [
+    ("schedule_1_support", ["1", "2a", "8a", "8v", "8z", "11", "19a", "21", "23", "24a", "24k", "24z", "26"], ["2", "2b", "8", "8w", "19", "19b", "22", "24", "24l", "24y", "27", "0", "x"]),
+    ("schedule_3_support", ["1", "4", "5a", "5b", "6a", "6d", "6f", "6m", "6z", "7", "12", "13a", "13d", "13z", "15"], ["5", "5c", "6", "6e", "6n", "6x", "7a", "13", "13e", "16"])])
+def test_an_amount_stands_only_on_a_line_that_the_form_has(year, section, good, bad):
+    """Read from the forms of 2024 and 2025: line 22 of Schedule 1 and line 6e of Schedule 3 are "Reserved for future use"."""
+    def refused(line, year=year):
+        result = {"meta": {"tax_year": year}, "form_1040": {}, section: {"rows": [{"line": line, "amount": 3400, "source_ref": "reviews/sheet.md"}]}}
+        return "takes no amount on that schedule" in " ".join(material_evidence._rows_without_their_field(result))
+    assert [line for line in good if refused(line)] == [] and [line for line in bad if not refused(line)] == []
+    assert not refused("6e" if section == "schedule_3_support" else "22", year=2026), "the form of 2026 is not read yet: only the numbers count"
+    assert refused("27", year=2026)
 
 
 def test_a_row_for_a_line_that_schedule_se_works_out_is_deleted():

@@ -9,7 +9,8 @@
   "dependents": [
     {
       "first_name": "Kid",
-      "ctc_eligible": true
+      "ctc_eligible": true,
+      "dob": "2016-05-11"
     }
   ],
   "flags": {

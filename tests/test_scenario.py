@@ -304,7 +304,7 @@ def test_only_a_joint_return_has_the_higher_child_credit_limit(status, start):
     assert sc._rate_kwargs({}, law, status, _RETURN)["ctc_phase_out_start"] is None, "nobody needs it"
     for eligible in (True, False):  # an empty limit would shrink the credit from the first dollar
         with pytest.raises(sc.ScenarioError, match="phase_out_start"):
-            sc._rate_kwargs({"dependents": [{"first_name": "Casey", "ctc_eligible": eligible}]}, law, status, _RETURN)
+            sc._rate_kwargs({"dependents": [{"first_name": "Casey", "ctc_eligible": eligible, "dob": "2016-05-11"}]}, law, status, _RETURN)
 
 
 def test_rate_kwargs_sets_mfs_capital_loss_limit():
