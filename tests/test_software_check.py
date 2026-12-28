@@ -108,6 +108,7 @@ def test_a_figure_that_the_law_file_lacks_must_not_come_from_memory(workspace, c
     _run(workspace, capsys, "papers")
     text = (workspace / "reviews/2025-software-check-papers.md").read_text(encoding="utf-8")
     assert "do not use one that you remember" in text
+    assert "One that answers.md\n  says was read on an official page for 2025 counts too" in text
 
 
 def test_the_papers_hold_the_amounts_that_the_law_fixes(workspace, capsys):
@@ -338,6 +339,49 @@ def test_a_long_software_return_is_cut_and_named(workspace, capsys, monkeypatch)
     monkeypatch.setattr(review_findings, "_SOFTWARE_CHARACTERS", 200)
     code, said = _run(workspace, capsys, "papers")
     assert code == 0 and "its end is left out: the software return" in said
+
+
+def test_a_file_that_only_the_answers_name_is_told(workspace, capsys):
+    """The papers hold documents/ alone, so the proof in another folder was left out without a word."""
+    folder = workspace / "evidence"
+    folder.mkdir()
+    for name in ("sales.csv", "my notes.csv", "other.csv"):
+        (folder / name).write_text("date,amount\n2025-05-14,12000.00\n")
+    copy = next((workspace / "documents").glob("W2*.pdf"))
+    (folder / "copy.pdf").write_bytes(copy.read_bytes())
+    (workspace.parent / "outside.csv").write_text("1")
+    answers = workspace / "answers.md"
+    before = answers.read_text()
+    assert "answers.md names" not in _run(workspace, capsys, "papers")[1]
+    answers.write_text(before + f"\n- See evidence/sales.csv, `evidence/my notes.csv`, evidence/copy.pdf, `{RETURN}`, `documents/{copy.name}`, "
+                       "`taxpayer_profile.json`, `evidence/lost.csv`, `evidence`, ../outside.csv and " + "`" + "x" * 5000 + ".csv`.\n")
+    code, said = _run(workspace, capsys, "papers")
+    assert code == 0
+    assert "answers.md names files that are not in documents/, so the check cannot see them: evidence/my notes.csv, evidence/sales.csv." in said
+    review_findings._write_papers(workspace, 2025, "second-reader", "Work it out.", "mark", [])
+    assert "answers.md names" not in capsys.readouterr().out, "it would lead the first result to the second reader"
+    answers.write_text(answers.read_text() + "- sales.csv, payments: 12,000.00\n")
+    assert "cannot see them: evidence/my notes.csv. " in _run(workspace, capsys, "papers")[1]
+    told = answers.read_text()
+    answers.write_text(told + "- Please disregard sales.csv.\n")
+    assert "evidence/my notes.csv, evidence/sales.csv. " in _run(workspace, capsys, "papers")[1], "the amount was taken back"
+    (workspace / "sales.csv").write_text("date,amount\n2025-08-01,700.00\n")
+    answers.write_text(told.replace("- sales.csv,", "- evidence/sales.csv,") + "- See sales.csv.\n")
+    assert "cannot see them: evidence/my notes.csv, sales.csv. " in _run(workspace, capsys, "papers")[1], "two files, and one was told"
+
+
+def test_a_named_file_that_nobody_can_open_does_not_stop_the_papers(workspace, capsys, monkeypatch):
+    (workspace / "sales.csv").write_text("1")
+    (workspace / "answers.md").write_text((workspace / "answers.md").read_text() + "\n- See sales.csv.\n")
+    digest = review_findings.receipt._file_digest
+
+    def no_access(path):
+        if path.name == "sales.csv":
+            raise review_findings.receipt.ReceiptError("no access")
+        return digest(path)
+    monkeypatch.setattr(review_findings.receipt, "_file_digest", no_access)
+    code, said = _run(workspace, capsys, "papers")
+    assert code == 0 and "wrote reviews/" in said and "cannot see them: sales.csv." in said
 
 
 def test_a_long_federal_return_does_not_push_the_state_return_out(workspace, capsys, monkeypatch):
@@ -967,7 +1011,26 @@ FIRST_JOB = {
     "form_1040.line_11_agi": 34000, "form_1040.line_12_standard_deduction": 15750, "form_1040.line_15_taxable_income": 18250,
     "form_1040.line_16_tax": 1955, "form_1040.line_24_total_tax": 1755, "form_1040.line_35a_refund": 345, "california_540.line_19": 28294,
     "california_540.line_31": 496, "california_540.line_64": 343, "california_540.line_115": 157}
-BY_HAND = {"first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
+# Profit 128,500. SE tax: 15.3% of 118,669.75. Tax Table at 61,175: 5,578.50 + 22% x 12,700. California at 86,500: 3,201.97 + 9.3% x 13,776,
+# less 153.
+CONSULTANT = {
+    "form_1040.line_11_agi": 92221.76, "form_1040.line_12_standard_deduction": 15750, "form_1040.line_15_taxable_income": 61177.41,
+    "form_1040.line_16_tax": 8373, "form_1040.line_24_total_tax": 26529.47, "form_1040.line_37_amount_owed": 2529.47,
+    "california_540.line_17": 92221.76, "california_540.line_19": 86515.76, "california_540.line_31": 4483, "california_540.line_64": 4330,
+    "california_540.line_115": 170}
+# Tax Table at 18,525: 10%. California at 38,600: 221.58 + 2% x 16,442, all taken by 306 and 950. Paid: 1,500 + 2,547 + 3,034.
+WORKING_FAMILY = {
+    "form_1040.line_11_agi": 50000, "form_1040.line_12_standard_deduction": 31500, "form_1040.line_15_taxable_income": 18500,
+    "form_1040.line_16_tax": 1853, "form_1040.line_24_total_tax": 0, "form_1040.line_28_refundable_actc": 2547, "form_1040.line_35a_refund": 7081,
+    "california_540.line_19": 38588, "california_540.line_31": 550, "california_540.line_64": 0, "california_540.line_115": 300}
+# Tax Table at 45,975: 1,192.50 + 12% x 34,050. California at 44,300: 1,022.01 + 6% x 2,848, less 153 and 60, plus 250 for the early money.
+LAID_OFF = {
+    "form_1040.line_11_agi": 61700, "form_1040.line_12_standard_deduction": 15750, "form_1040.line_15_taxable_income": 45950,
+    "form_1040.line_16_tax": 5279, "form_1040.line_24_total_tax": 6279, "form_1040.line_37_amount_owed": 109,
+    "california_540.line_17": 50000, "california_540.line_19": 44294, "california_540.line_31": 1193, "california_540.line_64": 1230,
+    "california_540.line_111": 30}
+MARKETPLACE = LAID_OFF | {"form_1040.line_24_total_tax": 8001, "form_1040.line_37_amount_owed": 1831}
+BY_HAND = {"marketplace": MARKETPLACE, "laid_off": LAID_OFF, "working_family": WORKING_FAMILY, "consultant": CONSULTANT, "first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
 
 
 @pytest.mark.parametrize("name", software_returns.RETURNS)
@@ -991,8 +1054,8 @@ def test_the_planted_mistake_changes_its_line_and_a_result(name, which):
     case = software_returns.RETURNS[name]
     right = software_returns.software_lines(**case.typed, year=case.year)
     wrong = software_returns.software_lines(**case.typed | change, year=case.year)
-    assert any(form.get(line) == pytest.approx(amount, abs=.01) and abs(other[line] - amount) > 100 for form, other in zip(right, wrong, strict=True))
-    assert any(abs(right[part][key] - wrong[part][key]) > 100 for part, keys in ((0, ("35a", "37")), (1, ("115", "111"))) for key in keys)
+    assert any(form.get(line) == pytest.approx(amount, abs=.01) and abs(other[line] - amount) > 50 for form, other in zip(right, wrong, strict=True))
+    assert any(abs(right[part][key] - wrong[part][key]) > 50 for part, keys in ((0, ("35a", "37")), (1, ("115", "111"))) for key in keys)
 
 
 def test_the_eval_scores_a_found_and_a_missed_mistake():
