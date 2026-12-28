@@ -353,7 +353,7 @@ _BANK_NUMBER = re.compile(rf"(?<![\d,.$]){_NOT_A_DATE}\d(?:[ \xa0-]?\d){{4,}}(?!
 # In a paper an amount can stand near the word account, so only the number right behind the label is taken: one of five digits
 # or more, one with letters in it, or one printed in short groups.
 _AFTER_LABEL = re.compile(r"(?:[\s:#.=-]|\(see instructions\)|\b(?:is|was|of|for)\b)*+", re.IGNORECASE)
-_LETTERED_FOURS = r"(?=(?:\d{4}[ \xa0])*(?=[A-Z]*\d)\d*[A-Z])(?=[A-Z]*\d)[A-Z\d]{4}(?:[ \xa0](?=[A-Z]*\d)[A-Z\d]{4}(?!\w)){2,3}"  # ZK54 2173 8501
+_LETTERED_FOURS = r"(?=(?:\d{4}[ \xa0])*(?=[A-Z]*\d)\d*[A-Z])(?=[A-Z]*\d)[A-Z\d]{4}(?:[ \xa0](?=[A-Z]*\d)[A-Z\d]{4}(?!\w)){2,8}"  # ZK54 2173 8501
 _ACCOUNT_NUMBER = re.compile(rf"""(?!{_A_DATE})(?:
     {_LETTERED_FOURS}
     |(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z\d]{{3,6}}(?:[ \xa0]\d{{2,4}}(?![\d,.])){{2,6}}  # ZK54 21 73 85 01
@@ -379,7 +379,7 @@ _SPACED = r"(?=(?:[A-Z][ \xa0])*\d)(?=(?:\d[ \xa0])*[A-Z])(?:[A-Z\d][ \xa0]){7,}
 _GROUP = r"(?=[A-Z-]*\d)[A-Z\d-]{3,}(?![\w-]|[,.]\d)"  # of three characters or more: a shorter one can be the number of a line
 _LETTERED_BEHIND = re.compile(rf"(?:{_SPACED}|(?=(?:\d{{3,}}[ \xa0])*(?=[A-Z-]*\d)[\d-]*[A-Z])(?=[A-Z\d-]{{4,}}|{_GROUP}[ \xa0]{_GROUP})(?:[A-Z\d-]{{7,}}(?![\w-])|{_GROUP}(?:[ \xa0]{_GROUP}){{0,3}}))(?!\w)",
                               re.IGNORECASE)
-_LETTERED_BESIDE = re.compile(rf"(?<![\w-])(?!\d\d?-?{_MONTH}[a-z]*-?\d|(?:USD|EUR|GBP|CHF|CAD|AUD|JPY)\d)(?:{_SPACED}|{_LETTERED_FOURS}|{_LETTERED}(?=(?:[A-Z-]*\d){{5}})[A-Z\d-]{{8,}})(?!\w)", re.IGNORECASE)
+_LETTERED_BESIDE = re.compile(rf"(?<![\w-])(?!\d\d?-?{_MONTH}[a-z]*-?(?:20)?\d\d(?![\w-])|(?:USD|EUR|GBP|CHF|CAD|AUD|JPY)\d+\.\d\d(?!\d))(?:{_SPACED}|{_LETTERED_FOURS}|{_LETTERED}(?=(?:[A-Z-]*\d){{5}})[A-Z\d-]{{8,}})(?!\w)", re.IGNORECASE)
 # An amount as a person types it, with what it is in front: "box 1: 900.00", "property tax: 4,210.00". Not the number of a form.
 _FORM_NAME = re.compile(r"\bform \d{3,4}\b|\b(?:W-?\d|\d{3,4}-[A-Z]+|(?:1095|1098|1099|3921|3922|5498)(?!\.\d))\b", re.IGNORECASE)
 _TYPED_AMOUNT = re.compile(r"[:=]\s*\$?(?:\d{1,3}(?:,\d{3})+|\d+\.\d\d\b|(?!20\d\d\b)\d{4,}\b)(?!\s*[x\u00d7])")
