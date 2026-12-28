@@ -653,12 +653,24 @@ def _write_papers(workspace: Path, year: int, kind: str, ask: str, mark: str, li
     profile = json.loads(resolve_under_workspace("taxpayer_profile.json", workspace).read_text(encoding="utf-8"))
     write_secure(path, _without_identity("\n\n".join(parts), profile) + "\n")
     print(f"wrote reviews/{year}-{kind}-papers.md. Give it to a fresh agent with no tools and save its reply as "
-          f"reviews/{year}-{kind}.md")
+          f"reviews/{year}-{kind}.md. The command is in docs/contributing/agents-compat.md, \"A second reader\". Put these lines before it:")
+    # The shell looks the folder up: its name can hold a person's, so it is not printed.
+    print(("WS=$(sh agents/lib/run.sh -m agents.lib.workspace --path)" if _is_the_default(workspace) else
+           "WS=  # write here the folder that you gave as --workspace, in quotes") + "\n"
+          f'PAPERS="$WS/reviews/{year}-{kind}-papers.md"\nREPLY="$WS/reviews/{year}-{kind}.md"')
     if cut:
         print(f"Too long to give whole, so its end is left out: {', '.join(cut)}. Lines that rest on it can differ.")
     if software and (elsewhere := _named_elsewhere(workspace, year, software)):
         print(f"answers.md names files that are not in documents/, so the check cannot see them: {', '.join(map(_one_line, elsewhere))}. "
               "Write in answers.md what each one shows, on a line like: - sales.csv, payments: 12,000.00")
+
+
+def _is_the_default(workspace: Path) -> bool:
+    """If the next command, which has no --workspace, finds the same folder. Another household's papers can stand in the other one."""
+    try:
+        return resolve_workspace().resolve() == workspace.resolve()
+    except WorkspaceError:
+        return False
 
 
 def _named_elsewhere(workspace: Path, year: int, software: tuple[str, ...]) -> list[str]:

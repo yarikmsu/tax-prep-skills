@@ -1210,3 +1210,19 @@ def test_a_report_about_an_account_abroad_is_late_after_october():
     assert "everybody has until October 15, 2026" in said[0] and "as soon as possible" not in said[0]
     assert "it was due by October 15, 2026" in said[1] and "as soon as possible" in said[1] and "has until" not in said[1]
     assert "left off a return that is filed" in said[1]
+
+
+def test_the_papers_command_prints_the_names_that_the_next_command_needs(workspace, capsys, monkeypatch):
+    """The guide had the names of another skill in its example, and both agents that tried it pointed at a file that is not there."""
+    def names():
+        said = _run(workspace, capsys, "papers")[1]
+        assert str(workspace) not in said and str(workspace.resolve()) not in said  # the name of the folder can be a person's
+        return dict(line.split("=", 1) for line in said.splitlines() if line.startswith(("WS=", "PAPERS=", "REPLY=")))
+    monkeypatch.setenv("TAX_WORKSPACE", str(workspace))
+    assert names() == {"WS": "$(sh agents/lib/run.sh -m agents.lib.workspace --path)", "PAPERS": '"$WS/reviews/2025-software-check-papers.md"',
+                       "REPLY": '"$WS/reviews/2025-software-check.md"'}
+    # The next command would find another household there, and its papers.
+    monkeypatch.setenv("TAX_WORKSPACE", str(workspace.parent))
+    assert names()["WS"].startswith("  # write here the folder")
+    monkeypatch.setenv("TAX_WORKSPACE", str(workspace / "gone"))
+    assert names()["WS"].startswith("  # write here the folder")

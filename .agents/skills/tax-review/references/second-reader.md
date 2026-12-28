@@ -28,7 +28,7 @@ because the papers hold text from other people's files.
 most of all on California, while a full-size one was right on all of them.
 
 The command for your agent is in `docs/contributing/agents-compat.md`, under "A second reader".
-It saves the reply as `reviews/{year}-second-reader.md`. Never write that reply yourself, and
+Put the `WS=`, `PAPERS=` and `REPLY=` lines that the command above printed before it. It saves the reply as `reviews/{year}-second-reader.md`. Never write that reply yourself, and
 never use a sub-task that inherits this conversation.
 
 **If your agent has no such command,** ask the person to open a new chat, attach the papers
