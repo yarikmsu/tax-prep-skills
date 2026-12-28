@@ -9,6 +9,7 @@ from agents.lib import filing_package as FP
 from agents.lib import parse_records, return_builder, tie_out
 from agents.lib.parse_utils import SourceText
 from agents.lib.tax_computations import compute_form_2441
+from agents.lib.tax_computations.federal import source_reconciliation
 from agents.lib.tax_computations.federal.source_reconciliation import care_stops, deferral_stops
 from evals import ca_filing_2025 as filing
 from evals.fixture import _document
@@ -123,8 +124,8 @@ def test_an_age_or_a_limit_that_is_missing_is_asked_for():
 
 # Form 2441 for 2025: the limit on care money from a job is 5,000 for both spouses together; two or more persons: 6,000 of costs, 20% above $43,000.
 
-def _care(box_10=(3000,), paid=6000, taxable=0, line_2=None, agi=100000, year=2025, tax=7746, changes=None, **more):
-    """A couple with pay of 70,000 and 30,000 and two children in care."""
+def _care(box_10=(3000,), paid=6000, taxable=0, line_2=None, agi=100000, year=2025, tax=7746, changes=None, pay=(), **more):
+    """A couple with pay of 70,000 and 30,000 and two children in care. `pay` is what the W-2s show, where the form has something else."""
     facts = {"qualifying_persons": 2, "qualified_expenses": paid, "taxpayer_earned_income": 70000, "agi": agi, "filing_status": "MFJ",
              "spouse_earned_income": 30000, "dependent_care_benefits": sum(box_10) - taxable, "tax_liability": tax, "tax_year": year, **more}
     section = compute_form_2441(**facts)
@@ -135,7 +136,9 @@ def _care(box_10=(3000,), paid=6000, taxable=0, line_2=None, agi=100000, year=20
         "qualifying_persons": 2, "qualified_expenses": paid, "work_related_confirmed": True}}
     for change in changes or ():
         change(result, profile)
-    ledger = _records(*[(who, {"wages": 50000, "dependent_care_benefits": amount}) for who, amount in zip(("primary", "spouse"), box_10, strict=False)])
+    wages = pay or (facts["taxpayer_earned_income"], facts["spouse_earned_income"] or 0)
+    ledger = _records(*[(who, {"wages": earned} | ({"dependent_care_benefits": amount} if amount is not None else {}))
+                        for who, earned, amount in zip(("primary", "spouse"), wages, (*box_10, None, None), strict=False)])
     return care_stops(ledger, result, profile, year)
 
 
@@ -155,7 +158,7 @@ def test_care_money_above_the_limit_is_taxable(box_10, taxable, right):
 
 
 def test_the_limit_is_the_one_of_the_year_and_of_the_status():
-    assert not _care((7500,), paid=10000, year=2026) and _care((7500,), paid=10000)
+    assert not _care((7500,), paid=10000, year=2026) and _care((3750, 3750), paid=10000)
     apart = {"filing_status": "MFS"}
     assert "at most 2,500.00" in _care((5000,), paid=10000, **apart)[0]
     assert not _care((5000,), paid=10000, lived_apart_exception=True, spouse_earned_income=None, **apart)
@@ -172,6 +175,122 @@ def test_care_money_is_no_more_tax_free_than_the_care_or_the_pay():
     assert "at most 1,000.00" in _care((5000,), paid=10000, spouse_earned_income=0, spouse_student_disabled_months=2)[0]
     assert "at most 500.00" in _care((5000,), paid=10000, spouse_earned_income=0, spouse_student_disabled_months=2, qualifying_persons=1,
                                      changes=[lambda _, profile: profile["dependent_care_detail"].update(qualifying_persons=1)])[0]
+
+
+def test_care_money_above_the_limit_of_one_job_is_wages_already():
+    """The W-2 says it on its back: "Any amount over your employer's plan limit is also included in box 1"."""
+    def two_plans(result, _):
+        result["form_2441"] |= {"box_10_already_in_box_1": 2000, "box_10_already_in_box_1_source": "The plan of this employer stops at 3,000"}
+
+    def without_a_source(result, _):
+        result["form_2441"]["box_10_already_in_box_1"] = 3000
+
+    def a_wrong_w2(result, _):
+        result["form_2441"] |= {"box_10_already_in_box_1": 0, "box_10_already_in_box_1_source": "The payroll office wrote that box 1 leaves it out"}
+    assert not _care((8000,), paid=10000, dependent_care_benefits=5000)
+    twice = _care((8000,), paid=10000, taxable=3000, agi=103000)
+    assert "leaves 5,000.00 of care money" in twice[0] and "3,000.00 of box 10 is in box 1 already" in twice[0]
+    # Two jobs with 5,000 each: nobody has taxed the second 5,000.
+    assert "leaves 10,000.00" in _care((5000, 5000), paid=10000, dependent_care_benefits=5000)[0]
+    assert not _care((8000, 5000), paid=10000, taxable=5000, agi=105000, dependent_care_benefits=5000)
+    assert not _care((5000,), paid=10000, dependent_care_benefits=3000, changes=[two_plans])
+    assert not _care((8000,), paid=10000, dependent_care_benefits=5000, changes=[without_a_source]), "the W-2 itself says so"
+    assert "box_10_already_in_box_1_source" in _care((5000,), paid=10000, dependent_care_benefits=2000, changes=[without_a_source])[0]
+    assert not _care((8000,), paid=10000, taxable=3000, agi=103000, changes=[a_wrong_w2])
+    assert "box_10_already_in_box_1" in _care((1000,), paid=10000, dependent_care_benefits=0, changes=[two_plans])[0], "more than the whole box"
+
+
+@pytest.mark.parametrize("change, says", [
+    (lambda _, profile: profile["dependent_care_detail"].update(qualified_expenses=0), "worked with another qualified_expenses"),
+    (lambda _, profile: profile["dependent_care_detail"].update(qualifying_persons=0), "worked with another qualifying_persons"),
+    (lambda _, profile: profile["dependent_care_detail"].update(work_related_confirmed=False), "work_related_confirmed"),
+    (lambda _, profile: profile["dependent_care_detail"].pop("work_related_confirmed"), "work_related_confirmed")])
+def test_care_that_was_not_for_work_gives_no_credit(change, says):
+    for facts in ({"box_10": ()}, {}):
+        assert says in _care(changes=[change], **facts)[0]
+
+
+def _business(*rows, se=None):
+    return {"schedule_c": {"line_31_net": sum(net for _, net in rows), "activities": [{"person": person, "line_31_net": net} for person, net in rows]},
+            "schedule_se": {"by_owner": se or {}}}
+
+
+_LETTER = {"pay_adjustment_source": "A letter of the employer"}
+
+
+@pytest.mark.parametrize("formed, pay, section, form, right", [
+    ((70000, 30000), (99000, 1000), {}, {}, False),  # the credit is at most 20% of the pay of the second spouse
+    ((99000, 1000), (99000, 1000), {}, {}, True), ((99000, 1000), (70000, 30000), {}, {}, False),
+    ((70000, 30000), (60000, 40000), {}, {}, True),  # another amount with the same credit
+    # A business belongs to one spouse, and it is less half of its tax.
+    ((70000, 30000), (70000, 1000), _business(("spouse", 29000)), {}, True), ((70000, 30000), (70000, 1000), _business(("primary", 29000)), {}, False),
+    ((70000, 30000), (70000, 1000), _business(("spouse", 2000)), {}, False), ((70000, 1000), (70000, 30000), _business(("spouse", -29000)), {}, True),
+    ((70000, 1000), (70000, 30000), _business(("primary", -29000)), {}, False),
+    ((70000, 4000), (70000, 0), _business(("spouse", 4000), se={"spouse": {"line_13_deductible_half": 283}}), {}, False),
+    ((70000, 3717), (70000, 0), _business(("spouse", 4000), se={"spouse": {"line_13_deductible_half": 283}}), {}, True),
+    # Profit of a partnership counts where Schedule SE has it. Profit of an S corporation is no pay.
+    ((70000, 30000), (70000, 1000), _business(se={"spouse": {"other_net_profit": 29000}}), {}, True),
+    ((70000, 30000), (70000, 0), {}, {"schedule_e_k1_income": 40000}, False),
+    # A minister has the same pay in box 1 and in other_net_profit.
+    ((70000, 3000), (70000, 3000), _business(se={"spouse": {"other_net_profit": 3000}}), {}, True),
+    ((70000, 1000), (70000, 3000), _business(se={"spouse": {"other_net_profit": -2000}}), {}, True),
+    ((70000, 3000), (70000, 3000), _business(se={"spouse": {"other_net_profit": -2000}}), {}, False),
+    # Amounts with no owner count once.
+    ((70000, 30000), (70000, 1000), {"schedule_c": {"line_31_net": 29000}}, {}, True), ((70000, 1000), (70000, 30000), {"schedule_c": {"line_31_net": -29000}}, {}, True),
+    ((70000, 30000), (70000, 1000), {}, {"line_1h_other_earned_income": 29000}, True),
+    ((30000, 30000), (1000, 1000), {}, {"line_1h_other_earned_income": 29000}, False),
+    ((70000, 30000), (70000, 1000), {"form_2441": {"spouse_pay_adjustment": 29000, **_LETTER}}, {}, True),
+    ((70000, 30000), (70000, 1000), {"form_2441": {"spouse_pay_adjustment": 29000}}, {}, False),
+    ((70000, 2000), (70000, 30000), {"form_2441": {"spouse_pay_adjustment": -28000, **_LETTER}}, {}, True),  # box 11
+    ((70000, 30000), (70000, 30000), {"form_2441": {"spouse_pay_adjustment": -28000, **_LETTER}}, {}, False)])
+def test_the_pay_of_each_spouse_is_the_one_of_the_papers(formed, pay, section, form, right):
+    def more(result, _):
+        for name, fields in section.items():
+            result.setdefault(name, {}).update(fields)
+        result["form_1040"].update(form)
+    said = _care((), pay=pay, taxpayer_earned_income=formed[0], spouse_earned_income=formed[1], changes=[more])
+    assert (said == []) is right, said
+    assert right or "pay_adjustment_source" in said[0]
+
+
+def test_months_as_a_student_beside_pay_count_as_one_sum():
+    """Nine months of 500 and pay of 3,000 in the other three: the function takes 7,500 and no months."""
+    def student(months):
+        return [lambda _, profile: profile["dependent_care_detail"].update(spouse_student_disabled_months=months)]
+    assert not _care((), pay=(70000, 3000), spouse_earned_income=7500, changes=student(9))
+    assert "spouse_earned_income" in _care((), pay=(70000, 1000), spouse_earned_income=7500, changes=student(2))[0]
+    # One month counts for one spouse, and only on a joint return.
+    both = [lambda _, profile: profile["dependent_care_detail"].update(taxpayer_student_disabled_months=12, spouse_student_disabled_months=12)]
+    assert "spouse_earned_income" in _care((), pay=(0, 0), taxpayer_earned_income=6000, spouse_earned_income=6000, changes=both)[0]
+    assert not _care((), pay=(0, 0), taxpayer_earned_income=3000, spouse_earned_income=3000, changes=both)
+    assert "taxpayer_earned_income" in _care((), pay=(0, 0), filing_status="HOH", taxpayer_earned_income=6000, spouse_earned_income=None, changes=both)[0]
+    for months in (90, -1, 2.5, True):
+        assert "whole numbers from 0 to 12" in _care((), pay=(70000, 0), changes=student(months))[0]
+    # With months in the form too, they would count twice.
+    twice = {"filing_status": "MFJ", "taxpayer_earned_income": 0, "spouse_earned_income": 4500, "spouse_student_disabled_months": 9, "qualifying_persons": 2}
+    profile = {"dependent_care_detail": {"spouse_student_disabled_months": 9}}
+    assert source_reconciliation._with_pay_of_the_papers([], {}, profile, twice)["spouse_earned_income"] == 0
+
+
+def test_the_pay_limits_the_care_money_too_and_a_separate_return_has_one_w2():
+    assert "spouse_earned_income" in _care((5000,), paid=10000, pay=(70000, 1000))[0]
+    assert not _care((2500,), paid=10000, filing_status="MFS", pay=(70000, 0)), "the W-2 of the spouse stands on the other return"
+
+
+@pytest.mark.parametrize("amount", [float("nan"), float("inf"), "29000", True])
+def test_a_change_of_the_pay_is_an_amount(amount):
+    for name in ("form_2441", "schedule_se"):
+        fields = {"spouse_pay_adjustment": amount, **_LETTER} if name == "form_2441" else {"by_owner": {"spouse": {"other_net_profit": amount}}}
+        said = _care((), pay=(70000, 1000), changes=[lambda result, _, name=name, fields=fields: result.setdefault(name, {}).update(fields)])
+        assert "must be an amount in dollars" in said[0]
+
+
+def test_pay_needs_its_person_only_where_there_are_two():
+    whose = [replace(_records(("primary", {"wages": 1000}))[0], person="joint")]
+    inputs = {"filing_status": "HOH", "taxpayer_earned_income": 70000, "qualifying_persons": 2}
+    assert source_reconciliation._with_pay_of_the_papers(whose, {}, {}, inputs)["taxpayer_earned_income"] == 1000
+    with pytest.raises(ValueError, match="say whose W-2"):
+        source_reconciliation._with_pay_of_the_papers(whose, {}, {}, {**inputs, "filing_status": "MFJ", "spouse_earned_income": 30000})
 
 
 def test_a_loss_and_another_spelling_of_the_status_are_no_change():

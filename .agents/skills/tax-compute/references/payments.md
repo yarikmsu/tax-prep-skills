@@ -100,7 +100,9 @@ instructions):
 - Line 26 = max(0, 24 - 25), the net credit, except under Part V as above.
   It goes on Schedule 3 line 9: include it in `line_31_schedule3_part2`. Fuel tax and other payments
   of Schedule 3 lines 12 to 14 go in `schedule_3_lines_12_to_14_other_payments` and in line 31 too. The
-  builder refuses a line 31 that lines 9 to 14 do not explain.
+  builder refuses a line 31 that lines 9 to 14 do not explain. For line 10 and lines 12 to 14 write a row in
+  `schedule_3_support.rows` for each amount: `line`, `amount`, and as `source_ref` the paper that shows it. Give that
+  paper to `input.payments`.
 - `has_advance_premium_credit` true needs advance payments on line 25 and in
   the ledger: a 0 in either is refused, so re-read column C or correct the
   answer.

@@ -565,19 +565,24 @@ paid back: the function takes that part out, Form 2441 line 30), `employer_dcb`
 as `dependent_care_benefits` (the part of W-2 box 10 that is excluded), the
 `taxpayer_student_disabled_months` / `spouse_student_disabled_months`, and
 `mfs_lived_apart_exception` as `lived_apart_exception`; plus `taxpayer_earned_income` / `spouse_earned_income`
-(computed earned income; with care money from a job also on a separate return), `agi` (0 for a loss), `filing_status`, `tax_year` (the rates changed in
+(W-2 box 1 and the person's own business or partnership (K-1 box 14) less half of the self-employment tax, without box 11 money for work of
+earlier years; with care money from a job also on a separate return), `agi` (0 for a loss), `filing_status`, `tax_year` (the rates changed in
 2026, and a year that nobody reviewed is refused), and `tax_liability` (the
 Credit Limit Worksheet amount — it is NONREFUNDABLE). The GATES stay step 0:
 only run it when `work_related_confirmed` and a qualifying person exist, and
 confirm the provider name/TIN is on file (due diligence). MFS gets $0 unless
 `lived_apart_exception`. When a person had pay beside months as a student or
-disabled, the function can refuse and say which sum by month it needs: ask for it.
+disabled, the function can refuse and say which sum by month it needs: ask for it, and leave
+the months in the profile. The tie-out compares the pay with the papers. A difference that another
+paper shows goes in `form_2441.taxpayer_pay_adjustment` or `spouse_pay_adjustment`, with `pay_adjustment_source`.
 Surface the notes (deemed-income both-spouses caveat, nonrefundable limit).
 Record the whole output, with its `inputs`, in `form_2441`, the credit in
 `form_1040.schedule_3_line_2_child_care_credit`, and include it in line 20.
 
 **Care money from a job (Form 2441 Part III)** needs the form even with no credit. Add box 10 of
-every W-2. Tax-free is the smallest of: the yearly limit (`care_money_limit(year)`: one for both
+every W-2, but leave out what one W-2 shows above the yearly limit: that employer has put it in
+box 1 already (the back of the W-2 says so), and line 1e would tax it twice. With a lower plan limit, or
+a W-2 that left it out, fill `form_2441.box_10_already_in_box_1` and its source. Tax-free is the smallest of: the yearly limit (`care_money_limit(year)`: one for both
 spouses, half on a separate return), the care paid, and the pay of each spouse. Pass that
 part as `dependent_care_benefits`. Put the rest in `form_1040.line_1e_taxable_dependent_care_benefits`
 (line 26), run the builder, and work the form again with the new AGI. Money left over from last year
@@ -586,7 +591,8 @@ goes in `form_2441.line_13_benefits_carried_in`; money lost or kept for next yea
 
 **Other credits:** energy/EV/etc. as applicable (manual worksheets — see the limitations manifest).
 Record their sum in `form_1040.schedule_3_lines_4_to_7_other_credits` and include it in line 20: the
-builder refuses a line 20 that its parts do not explain.
+builder refuses a line 20 that its parts do not explain. Write a row in `schedule_3_support.rows` for each
+credit, with `line`, `amount` and the worksheet as `source_ref`, and give it to `input.nonrefundable_credits`.
 
 ### Step 8: Compute Other Taxes (Form 1040 Line 23)
 
