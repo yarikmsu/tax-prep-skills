@@ -189,6 +189,15 @@ RETURNS = {
         _ONE_EARNER | {"lawful": False}, {"lawful": True}, ("32b", 2137),
         "the refund of the child credit goes to a couple whose status does not allow it", year=2026,
         build=partial(filing_2026.one_earner, status=filing_2026.VISAS)),
+    # Schedule A: 19,000 of interest, 12,004 to the state and the county, and 1,800 of mortgage insurance less 40%: the income is 3,400
+    # above 100,000, which is four steps of 10%. California allows no mortgage insurance.
+    "first_home": Software(
+        dict(wages=103000, interest=400, itemized=32084, medicare=108000, withheld=11000, ca_itemized=24600, ca_withheld=5000),
+        {"itemized": 32804}, ("12e", 32084), "the mortgage insurance is not reduced for the income", year=2026, build=filing_2026.first_home),
+    # Section 25D ended with 2025, and panels count on the day when they are installed. The gift beside the standard deduction stops at 2,000.
+    "late_solar": Software(
+        dict(joint=True, wages=160000, interest=500, gift=2000, withheld=18500, ca_withheld=7200), {"care": 6000}, ("20", 0),
+        "the credit for solar panels is taken after its end", year=2026, build=filing_2026.late_solar),
 }
 
 
@@ -290,6 +299,12 @@ MORE: dict[str, tuple[tuple[dict, tuple[str, float], str], ...]] = {
         ({"itemized": 54594}, ("12e", 53449), "the gift is deducted without its floor"),
         ({"ca_itemized": 36855}, ("18", 38000), "California takes over the federal floor under gifts"),
         ({"care": 600}, ("20", 0), "a care credit is taken for what the care account paid")),
+    "first_home": (
+        ({"itemized": 31004}, ("12e", 32084), "the mortgage insurance is left out"),
+        ({"ca_itemized": 25680}, ("18", 24600), "California deducts the mortgage insurance")),
+    "late_solar": (
+        ({"gift": 2500}, ("12f", 2000), "the gift beside the standard deduction is above its limit"),
+        ({"ca_changes": -2000}, ("17", 160500), "California deducts the gift too")),
     "one_earner": (({"lawful": False}, ("32b", 0), "Schedule 3-A keeps the refund of the child credit from citizens"),),
 }
 

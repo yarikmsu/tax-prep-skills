@@ -1090,7 +1090,20 @@ DIVORCED_PARENT = {
     "form_1040.line_11_agi": 95000, "form_1040.line_12_standard_deduction": 23625, "form_1040.line_15_taxable_income": 71375,
     "form_1040.line_16_tax": 8878, "form_1040.line_24_total_tax": 8878, "form_1040.line_35a_refund": 2122,
     "california_540.line_19": 95588, "california_540.line_31": 3345, "california_540.line_64": 3192, "california_540.line_115": 1308}
-BY_HAND = {"divorced_parent": DIVORCED_PARENT, "share_givers": SHARE_GIVERS, "new_baby": NEW_BABY, "savers_abroad": SAVERS_ABROAD, "heirs": HEIRS, "solar_owners": SOLAR_OWNERS, "coin_seller": COIN_SELLER, "landlords": LANDLORDS, "home_sellers": HOME_SELLERS, "marketplace": MARKETPLACE, "laid_off": LAID_OFF, "working_family": WORKING_FAMILY, "consultant": CONSULTANT, "first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
+# 2026, worked by hand. Income: 103,000 + 400. Taxable: 103,400 - 19,000 - 5,000 - 1,404 - 5,600 - 60% of 1,800. Tax: 1,240 + 4,560 + 22% of 20,925,
+# the middle of the row in the Tax Table.
+# California: 103,400 - 24,600. Tax: 114.56 + 314.02 + 628.16 + 998.22 + 1,255.92 + 9.3% of 3,603, less 158.
+FIRST_HOME = {
+    "form_1040.line_11_agi": 103400, "form_1040.line_12_standard_deduction": 32084, "form_1040.line_15_taxable_income": 71316,
+    "form_1040.line_16_tax": 10404, "form_1040.line_24a": 10404, "form_1040.line_35a_refund": 596, "california_540.line_17": 103400,
+    "california_540.line_19": 78800, "california_540.line_31": 3645.96, "california_540.line_64": 3487.96, "california_540.line_115": 1512.04}
+# 2026, worked by hand. Taxable: 160,500 - 32,200 - 2,000. Tax: 2,480 + 9,120 + 22% of 25,500.
+# California: 160,500 - 11,800. Tax: 229.12 + 628.04 + 1,256.32 + 1,996.44 + 8% of 29,704, less two people at 158.
+LATE_SOLAR = {
+    "form_1040.line_11_agi": 160500, "form_1040.line_12_standard_deduction": 32200, "form_1040.line_15_taxable_income": 126300,
+    "form_1040.line_16_tax": 17210, "form_1040.line_24a": 17210, "form_1040.line_35a_refund": 1290, "california_540.line_17": 160500,
+    "california_540.line_19": 148700, "california_540.line_31": 6486.24, "california_540.line_64": 6170.24, "california_540.line_115": 1029.76}
+BY_HAND = {"late_solar": LATE_SOLAR, "first_home": FIRST_HOME, "divorced_parent": DIVORCED_PARENT, "share_givers": SHARE_GIVERS, "new_baby": NEW_BABY, "savers_abroad": SAVERS_ABROAD, "heirs": HEIRS, "solar_owners": SOLAR_OWNERS, "coin_seller": COIN_SELLER, "landlords": LANDLORDS, "home_sellers": HOME_SELLERS, "marketplace": MARKETPLACE, "laid_off": LAID_OFF, "working_family": WORKING_FAMILY, "consultant": CONSULTANT, "first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
 
 
 @pytest.mark.parametrize("name", software_returns.RETURNS)

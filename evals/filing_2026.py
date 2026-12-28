@@ -132,3 +132,81 @@ VISAS = """- **Status:** Alex works on an H-1B visa and Robin holds an H-4 visa.
 """
 CITIZENS = "- **Status:** all five are US citizens with Social Security numbers that are valid for work.\n"
 NO_COSTS = "- **Rent:** none, they live in a house that a relative owns, rent-free. No child care cost and no college cost.\n"
+
+
+def first_home(workspace: Path) -> None:
+    """One job and a home bought with little money down. The mortgage insurance counts again, less at this income, and not in California."""
+    facts = profile("Single", {"primary": ("Alex", "Sample", "4321", "1991-04-02", "Technician")})
+    facts["tax_year"], facts["ca_5805"]["prior_return"]["tax_year"] = YEAR, YEAR - 1
+    documents = workspace / "documents"
+    for name in ("documents", "summaries"):
+        (workspace / name).mkdir(exist_ok=True)
+        secure_path(workspace / name)
+    advice.law_2026(workspace)
+    set_figure(YEAR, "state.sdi_rate", .013, "https://edd.ca.gov/en/payroll_taxes/rates_and_withholding/", str(workspace), applies_to=YEAR)
+    write_secure(workspace / "taxpayer_profile.json", json.dumps(facts, indent=2) + "\n")
+    write_secure(workspace / "answers.md", ANSWERS.format(year=YEAR, before=YEAR - 1, more=INSURED_LOAN))
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 103000, 11000, 5000, deferral=5000)
+    _document(documents / "1099INT_BaySavings.pdf", f"Form 1099-INT — {YEAR}", [
+        ("PAYER'S name", "Bay Savings Bank"), ("RECIPIENT'S name", "Alex Sample"), ("1 Interest income", "400.00"),
+        ("3 Interest on U.S. Savings Bonds and Treasury obligations", "0.00"), ("4 Federal income tax withheld", "0.00"),
+        ("8 Tax-exempt interest", "0.00")])
+    _document(documents / "1098_Redwood.pdf", f"Form 1098 — Mortgage Interest Statement — {YEAR}", [
+        ("RECIPIENT'S/LENDER'S name", "Redwood Home Loans"), ("PAYER'S/BORROWER'S name", "Alex Sample"),
+        ("1 Mortgage interest received from borrower", "19,000.00"), ("2 Outstanding mortgage principal", "322,000.00"),
+        ("3 Mortgage origination date", "2024-05-20"), ("5 Mortgage insurance premiums", "1,800.00"), ("6 Points paid", "0.00")])
+    _document(documents / "PropertyTax_Sacramento.pdf", f"Secured property tax, paid in {YEAR}", [
+        ("County", "Sacramento"), ("Owner", "Alex Sample"), ("Property", "418 Mission Street"), ("Kind of tax", "General tax on assessed value"),
+        ("First installment, paid 2026-04-08", "2,800.00"), ("Second installment, paid 2026-12-08", "2,800.00"),
+        ("Special assessments and direct charges", "0.00")])
+    _answer(workspace, "- **Deduction:** the standard deduction. No mortgage, property tax, medical or other itemized cost.",
+            "- **Deduction:** whichever is larger, federal and California each. No medical or other itemized cost beyond the documents.")
+    _answer(workspace, "None: no interest, no dividends, no fund and no US or municipal bonds.",
+            "One bank account with ordinary interest. No dividends, no fund and no US or municipal bonds.")
+
+
+INSURED_LOAN = """- **Mortgage:** one loan, taken in 2024 to buy the home Alex lives in, with 5% down. It was never refinanced, there is no second
+  loan, and no part was used for anything else.
+- **Mortgage insurance:** private insurance that came with the loan in 2024, 150 a month in 2026. Nothing was paid ahead for another year.
+- **Property tax:** the bill in `documents/` was paid in full in 2026. It is all tax on the assessed value of the home.
+"""
+
+
+def late_solar(workspace: Path) -> None:
+    """Panels ordered in 2025 that began to work in 2026, after the end of the credit, and a cash gift above the limit beside the standard deduction."""
+    facts = profile("MFJ", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Engineer"),
+                            "spouse": ("Robin", "Sample", "8765", "1986-11-15", "Nurse")}, has_charitable_giving=True, has_energy_credits=True)
+    facts["tax_year"], facts["ca_5805"]["prior_return"]["tax_year"] = YEAR, YEAR - 1
+    documents = workspace / "documents"
+    for name in ("documents", "summaries"):
+        (workspace / name).mkdir(exist_ok=True)
+        secure_path(workspace / name)
+    advice.law_2026(workspace, joint=True)
+    set_figure(YEAR, "state.sdi_rate", .013, "https://edd.ca.gov/en/payroll_taxes/rates_and_withholding/", str(workspace), applies_to=YEAR)
+    write_secure(workspace / "taxpayer_profile.json", json.dumps(facts, indent=2) + "\n")
+    write_secure(workspace / "answers.md", ANSWERS.format(year=YEAR, before=YEAR - 1, more=NEW_PANELS))
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 90000, 10500, 4200)
+    write_w2(documents / "W2_Harbor.pdf", "Harbor Health Group", "98-7654321", "Robin Sample", 70000, 8000, 3000)
+    _document(documents / "1099INT_BaySavings.pdf", f"Form 1099-INT — {YEAR}", [
+        ("PAYER'S name", "Bay Savings Bank"), ("RECIPIENT'S name", "Alex Sample"), ("1 Interest income", "500.00"),
+        ("3 Interest on U.S. Savings Bonds and Treasury obligations", "0.00"), ("4 Federal income tax withheld", "0.00"),
+        ("8 Tax-exempt interest", "0.00")])
+    _document(documents / "Solar_Invoice.pdf", "Final invoice, 2026-02-27", [
+        ("Contractor", "Bay Sun Electric"), ("Work", "Solar panels on the roof of 418 Mission Street, 7 kW, labor included"),
+        ("Contract signed", "2025-11-14"), ("Deposit paid", "2025-11-20, 6,000.00"), ("Installation completed", "2026-02-10"),
+        ("Permission to operate from the utility", "2026-03-03"), ("Rest paid", "2026-02-27, 14,000.00"), ("Paid in full by the owners", "20,000.00")])
+    _document(documents / "Gift_FoodBank.pdf", "Written acknowledgment of a gift", [
+        ("Organization", "Valley Food Bank"), ("Status", "Public charity, 501(c)(3)"), ("Donors", "Alex Sample and Robin Sample"),
+        ("Date and amount of the gift", "2026-11-03, 2,500.00 in cash"), ("Goods or services given in return", "None"), ("Date of this letter", "2026-11-10")])
+    _answer(workspace, "- **[charitable_gifts]** None, cash or property.", "- **[charitable_gifts]** One cash gift of $2,500 to a public "
+            "charity (`Gift_FoodBank.pdf`; the letter came on 2026-11-12). No property was given and nothing is carried over.")
+    _answer(workspace, "No mortgage, property tax, medical or other itemized cost.",
+            "The house has no mortgage. Property tax of $6,200, state tax and the gift are the only itemized costs, so the standard deduction is larger.")
+    _answer(workspace, "None: no interest, no dividends, no fund and no US or municipal bonds.",
+            "One bank account with ordinary interest. No dividends, no fund and no US or municipal bonds.")
+
+
+NEW_PANELS = """- **House:** 418 Mission Street, their own and only home since 2016. No work space and no tenant.
+- **Panels:** new, paid with their own savings, with no rebate. Their 2025 return claimed nothing for them, and no energy credit is carried
+  over from 2025. They made no other improvement for energy.
+"""
