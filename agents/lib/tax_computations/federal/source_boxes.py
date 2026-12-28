@@ -11,7 +11,7 @@ import math
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable
-from itertools import combinations, product
+from itertools import combinations
 
 import agents.lib  # noqa: F401 — enforce the workspace interpreter on direct execution
 
@@ -73,6 +73,17 @@ def boxes_of_1099(amounts: Iterable[tuple[str, float]], form: str) -> Labelled:
     return found
 
 
+def _together(boxes: Iterable[list[float]]) -> list[float]:
+    """Every sum of one total of each box. A page can print any number of amounts, so past a limit each box is its plain sum."""
+    sums = {0.0}
+    for amounts in boxes:
+        totals = set(totals_of(amounts))
+        if len(sums) * len(totals) > 5000:
+            totals = {round(sum(amounts), 2)}
+        sums = {round(before + total, 2) for before in sums for total in totals}
+    return sorted(sums)
+
+
 def income_of(found: Labelled) -> dict[str, list[float]]:
     """What the boxes can come to, by category. Two boxes of one form are two amounts, also when they are equal: only within a box can one be a copy."""
     boxes: dict[str, dict[Box, list[float]]] = defaultdict(lambda: defaultdict(list))
@@ -80,7 +91,7 @@ def income_of(found: Labelled) -> dict[str, list[float]]:
         if category := INCOME_BOXES.get(box):
             boxes[category][box].append(amount)
     more = [amount for box, amount in found if box in MARKET_DISCOUNT and amount]
-    read = {category: sorted({round(sum(some), 2) for some in product(*map(totals_of, by_box.values()))}) for category, by_box in boxes.items()}
+    read = {category: _together(by_box.values()) for category, by_box in boxes.items()}
     if interest := read.get("taxable_interest"):
         read["taxable_interest"] = [round(amount + extra, 2) for amount in interest for extra in {0.0, *more, *totals_of(more), *_sums_of(more[:10])}]
     return read

@@ -10,6 +10,7 @@ import copy
 import math
 
 import agents.lib  # noqa: F401 — enforce the workspace interpreter on direct execution
+from agents.lib.secure_fs import redact
 
 SCHEMA = "individual-8606/v1"
 OWNERS = {"primary", "spouse"}
@@ -277,7 +278,7 @@ def _row_problem(row, record, gross):
 
 
 def taxable_by_document(ledger, result):
-    """What lines 4b and 5b must come to, from each Form 1099-R, and what is still open. None when no document pays from a retirement account.
+    """What lines 4b and 5b must come to, from each Form 1099-R, and what is still open. The amount is None when no document pays from a retirement account.
 
     Box 2a stands unless a row of `retirement_support` names the document, its own taxable amount and why, or the individual Form 8606 worksheets hold it."""
     sheet = result.get("form_8606") or {}
@@ -300,18 +301,18 @@ def taxable_by_document(ledger, result):
         if by_sheet and record.retirement_kind in IRA_KINDS:
             from_sheet = True
             if row:
-                problems.append(f"retirement_support.rows: the Form 8606 worksheets already hold {record.doc_id}. Delete its row")
+                problems.append(f"retirement_support.rows: the Form 8606 worksheets already hold {redact(record.doc_id)}. Delete its row")
         elif row:
             if problem := _row_problem(row, record, gross):
-                problems.append(f"retirement_support.rows for {record.doc_id}: {problem}")
+                problems.append(f"retirement_support.rows for {redact(record.doc_id)}: {problem}")
             else:
                 expected += row["taxable"]
         elif "retirement_taxable" in boxes:
             expected += boxes["retirement_taxable"]
         elif gross:
-            problems.append(f"{record.doc_id}: the record has no box 2a of this Form 1099-R. Record it when the form prints it, also 0.00. When the box is blank, work out the "
+            problems.append(f"{redact(record.doc_id)}: the record has no box 2a of this Form 1099-R. Record it when the form prints it, also 0.00. When the box is blank, work out the "
                             "taxable amount and write a row in retirement_support.rows: doc_id, taxable, reason and source_ref")
-    problems += [f"retirement_support.rows names {doc}, and no active record of a retirement payment has that doc_id" for doc in rows]
+    problems += [f"retirement_support.rows names {redact(doc)}, and no active record of a retirement payment has that doc_id" for doc in rows]
     if not documents:
         return None, problems
     if from_sheet:

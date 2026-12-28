@@ -1,5 +1,6 @@
 """A record is held to the labelled boxes of its own paper: the box, the sale and the year. A misreading that every record repeats agrees with every record."""
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -271,6 +272,23 @@ def test_the_taxable_part_of_a_payment_is_box_2a_or_has_its_reason(row, expected
     total, problems = ira_basis.taxable_by_document([_paid(retirement_gross=40000, retirement_taxable=32000)], result)
     assert problem in " ".join(problems) and bool(problems) is bool(problem)
     assert expected is None or total == expected
+
+
+def test_a_number_in_a_document_name_is_not_repeated():
+    name = "plan-" + "-".join(("900", "12", "3456"))
+    said = [ira_basis.taxable_by_document([_paid(name, retirement_gross=9)], {})[1], ira_basis.taxable_by_document([], {"retirement_support": {"rows": [_row(doc_id=name)]}})[1],
+            ira_basis.taxable_by_document([_paid(name, retirement_gross=9)], {"retirement_support": {"rows": [_row(doc_id=name, reason="x")]}})[1],
+            [material_evidence._typed_part_problem(material_evidence.RETIREMENT_ITEM, {"retirement_support": {"rows": [_row(doc_id=name)]}}, set())]]
+    assert all(lines and name not in " ".join(lines) for lines in said)
+
+
+def test_a_page_of_many_amounts_is_read_in_time():
+    """A page can be made to print any number of amounts. The sums stay few."""
+    boxes = [box for box, category in source_boxes.INCOME_BOXES.items() if category == INTEREST]
+    many = [(box, float(2 ** power)) for box in boxes for power in range(10)] + [(box, float(amount)) for box in boxes for amount in (1, 2, 3, 3, 5, 6, 8, 9, 11, 14)]
+    started = time.perf_counter()
+    assert len(source_boxes.income_of(many[:50])[INTEREST]) <= 5000 and len(source_boxes.income_of(many[50:])[INTEREST]) <= 5000
+    assert time.perf_counter() - started < 20
 
 
 def test_a_blank_box_2a_is_worked_out():

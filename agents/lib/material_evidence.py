@@ -775,7 +775,7 @@ def _typed_part_problem(item_id: str, result: dict, sources, profile: dict | Non
     """Why a typed part of Schedule 1 or 3 has no support. A review that names a paper does not say which amount stands on it: a worksheet of zeros
     supported 3,400."""
     if item_id == RETIREMENT_ITEM and (loose := [row for row in result["retirement_support"]["rows"] if row.get("source_ref") not in sources]):
-        return f"The row of retirement_support.rows for {loose[0].get('doc_id')} has no source_ref that this review names. Give that paper as an --input of this item."
+        return f"The row of retirement_support.rows for {redact(str(loose[0].get('doc_id')))} has no source_ref that this review names. Give that paper as an --input of this item."
     for field, (item, section, lines) in _TYPED_PARTS.items():
         claimed = _typed_adjustments(result) if item == ADJUSTMENTS_ITEM else result["form_1040"].get(field)
         if item != item_id or not _positive(claimed):
