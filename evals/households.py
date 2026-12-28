@@ -329,6 +329,30 @@ HOME = """- **Mortgage:** one loan, taken in 2021 to buy the home they live in. 
 """
 
 
+def share_givers(workspace: Path) -> None:
+    """The homeowners, who gave shares and not cash, and paid the second half of the property tax bill in the next year."""
+    homeowners(workspace)
+    documents = workspace / "documents"
+    (documents / "Gift_FoodBank.pdf").unlink()
+    _document(documents / "Gift_Shares_FoodBank.pdf", "Written acknowledgment of a gift", [
+        ("Organization", "Valley Food Bank"), ("Status", "Public charity, 501(c)(3)"), ("Donors", "Alex Sample and Robin Sample"),
+        ("Gift", "100 shares of Meridian Industries common stock, listed on NYSE"), ("Received by transfer from the broker", "2025-11-03"),
+        ("Goods or services given in return", "None"), ("Date of this letter", "2025-11-10")])
+    _document(documents / "Transfer_Northgate.pdf", "Transfer of shares to a charity", [
+        ("Broker", "Northgate Securities"), ("Account of", "Alex Sample"), ("Delivered", "100 sh. Meridian Industries common stock to Valley Food Bank"),
+        ("Date of transfer", "2025-11-03"), ("Bought", "2019-03-04"), ("Cost", "4,000.00"), ("Mean of the high and the low price on the date of transfer", "180.00"),
+        ("Value on the date of transfer", "18,000.00")])
+    _document(documents / "PropertyTax_SantaClara.pdf", "Secured property tax, bill of October 2025", [
+        ("County", "Santa Clara"), ("Owners", "Alex Sample and Robin Sample"), ("Property", "418 Mission Street, San Jose"),
+        ("Kind of tax", "General tax on assessed value"), ("First installment, paid 2025-12-08", "7,000.00"),
+        ("Second installment, paid 2026-02-02", "7,000.00"), ("Special assessments and direct charges", "0.00")])
+    _answer(workspace, "One cash gift of $5,000 to a public "
+            f"charity (`Gift_FoodBank.pdf`; the letter came on {filing.YEAR}-11-12). No property was given and nothing is carried over.",
+            f"One gift of shares to a public charity (`Gift_Shares_FoodBank.pdf`; the letter came on {filing.YEAR}-11-12). They gave no cash, and "
+            "nothing is carried over.")
+    _answer(workspace, "the bill in `documents/` was paid in full in 2025.", "the bill in `documents/` is the only one that they paid from in 2025.")
+
+
 def high_earners(workspace: Path) -> None:
     """The homeowners with $580,000 of pay, a loan above $750,000 and shares: most limits for high income apply to them."""
     homeowners(workspace)

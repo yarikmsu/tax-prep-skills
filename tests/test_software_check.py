@@ -1080,7 +1080,12 @@ NEW_BABY = {
     "form_1040.line_11_agi": 192000, "form_1040.line_12_standard_deduction": 31500, "form_1040.line_15_taxable_income": 160500,
     "form_1040.line_16_tax": 25138, "form_1040.line_24_total_tax": 22938, "form_1040.line_35a_refund": 1062,
     "california_540.line_19": 168588, "california_540.line_31": 8555.96, "california_540.line_64": 7774.96, "california_540.line_115": 725.04}
-BY_HAND = {"new_baby": NEW_BABY, "savers_abroad": SAVERS_ABROAD, "heirs": HEIRS, "solar_owners": SOLAR_OWNERS, "coin_seller": COIN_SELLER, "landlords": LANDLORDS, "home_sellers": HOME_SELLERS, "marketplace": MARKETPLACE, "laid_off": LAID_OFF, "working_family": WORKING_FAMILY, "consultant": CONSULTANT, "first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
+# Tax: 35,302 on 206,700 and 24% x 4,240, less 4,400. Line 23: 0.9% x 30,000 and 3.8% x 800. California: 6,403.94 and 9.3% x 84,352, less 1,256.
+SHARE_GIVERS = {
+    "form_1040.line_11_agi": 280800, "form_1040.line_12_standard_deduction": 69860, "form_1040.line_15_taxable_income": 210940,
+    "form_1040.line_16_tax": 36319.60, "form_1040.line_24_total_tax": 32220, "form_1040.line_35a_refund": 7780,
+    "california_540.line_19": 229800, "california_540.line_31": 14248.68, "california_540.line_64": 12992.68, "california_540.line_115": 2507.32}
+BY_HAND = {"share_givers": SHARE_GIVERS, "new_baby": NEW_BABY, "savers_abroad": SAVERS_ABROAD, "heirs": HEIRS, "solar_owners": SOLAR_OWNERS, "coin_seller": COIN_SELLER, "landlords": LANDLORDS, "home_sellers": HOME_SELLERS, "marketplace": MARKETPLACE, "laid_off": LAID_OFF, "working_family": WORKING_FAMILY, "consultant": CONSULTANT, "first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
 
 
 @pytest.mark.parametrize("name", software_returns.RETURNS)

@@ -27,7 +27,7 @@ from pathlib import Path
 from agents.lib import review_findings
 from evals import ask, filing_2026
 from evals.ca_filing_2025 import YEAR
-from evals.households import CASES, _pages, coin_seller, college_parent, consultant, first_job, fund_owners, heirs, high_earners, home_sellers, job_changer, laid_off, landlords, marketplace, new_baby, saver, savers_abroad, solar_owners, working_family
+from evals.households import CASES, _pages, coin_seller, college_parent, consultant, first_job, fund_owners, heirs, high_earners, home_sellers, job_changer, laid_off, landlords, marketplace, new_baby, saver, savers_abroad, share_givers, solar_owners, working_family
 
 NAME = "software_return.pdf"
 TOTALS = dict(review_findings._TOTALS + review_findings._CALIFORNIA_TOTALS)
@@ -83,6 +83,11 @@ RETURNS = {
         dict(joint=True, wages=280000, interest=800, itemized=63860, ca_itemized=45000, children=2, medicare=280000, withheld=40000,
              ca_withheld=15500), {"itemized": 58860, "ca_itemized": 40000}, ("12e", 63860), "a gift to charity is left out",
         ("PropertyTax_SantaClara.pdf", 14000)),
+    # Schedule A: 26,000 of interest, 18,860 to the state, the 7,000 of property tax paid in 2025, and shares worth 18,000.
+    "share_givers": Software(
+        dict(joint=True, wages=280000, interest=800, itemized=69860, ca_itemized=51000, children=2, medicare=280000, withheld=40000,
+             ca_withheld=15500), {"itemized": 55860, "ca_itemized": 37000}, ("12e", 69860), "the gift of shares is deducted at its cost",
+        build=share_givers),
     # Income 592,500. Federal Schedule A: 45,000 of interest x 750/900, state and local tax of 40,000 less 30% of 92,500, and the gift.
     # California: 45,000, 16,000 of property tax and the gift, less 6% of the 88,089 above 504,411. That is 36 steps of $6 off each
     # exemption credit too: nothing is left of the parents' 153 each, and 259 for each child.
@@ -193,6 +198,9 @@ MORE: dict[str, tuple[tuple[dict, tuple[str, float], str], ...]] = {
     "homeowners": (
         ({"ca_itemized": 60500}, ("18", 45000), "California deducts its own income tax"),
         ({"children": 0}, ("19", 4400), "the credit for two children is left out")),
+    "share_givers": (
+        ({"itemized": 76860, "ca_itemized": 58000}, ("12e", 69860), "the property tax paid in the next year is deducted"),
+        ({"long": 14000}, ("7a", 0), "the growth of the shares that were given is taxed")),
     "high_earners": (
         ({"itemized": 62250}, ("12e", 54750), "all the interest of a loan above 750,000 is deducted"),
         ({"children": 2}, ("19", 0), "the credit for two children is taken above its income limit"),
