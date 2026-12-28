@@ -107,6 +107,10 @@ assumptions, keeps individual basis/balances between years and prices Medicare
 against the premium year two years later. Never substitute a hypothetical for
 missing fetched law without the user's explicit plan selection.
 
+0. **Is there something to convert?** Ask if the person has money in a traditional, SEP or SIMPLE IRA. With none, say
+   so and stop: there is no conversion to price. Old 401(k) money can also be converted, through that plan's own rules: the
+   plan's administrator says if it allows it. For a new payment that is converted at once (backdoor Roth), go to `/tax-retirement`.
+
 1. **Validate prerequisites.** Confirm `result.json` (or the saved projection), `taxpayer_profile.json`, and
    `tax_law_{year}.json` exist. If `result.json` lacks a computed line 11, 12 or 24,
    stop and tell the user to run `/tax-compute`, or `/tax-project` step 8 before the return exists. Check that `tax_law_{year+2}.json`

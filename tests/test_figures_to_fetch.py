@@ -368,3 +368,17 @@ def test_the_amounts_that_the_law_fixes_stand_in_words():
     for part in ("over 500,000, but not below 10,000", "The rate is 35%; one point less for each 2,000 of AGI, or part of it, over 15,000", "tax-free up to 5,000"):
         assert part in old, part
     assert "gifts" not in old and figures_fixed_by_law(2027, "MFJ") == [] == figures_fixed_by_law(2024, "MFJ")
+
+
+def test_a_plan_names_the_state_row_of_the_savings_page():
+    """Without it /tax-retirement counts no California saving for a 401(k), and nothing said so before that page."""
+    def said(code, **more):
+        person = households.profile("Single", ALEX) | {"tax_year": 2026, "address": {"state": code}, "residency": {}}
+        law = create_empty_tax_law(2026) | {"state": create_state_template(code, 2026)} | more
+        return ["retirement_conformity." + code in " ".join(figures_to_fetch(person, law, plan=plan)[1]) for plan in (True, False)]
+    assert said("CA") == [True, False] and said("NY") == [True, False]
+    assert said("CA", retirement_conformity={"CA": {"tax_year": 2025}}) == [True, False]
+    assert said("CA", retirement_conformity={"CA": {"tax_year": 2026}}) == [False, False]
+    assert said("FL") == [False, False]
+    guide = (Path(__file__).resolve().parents[1] / ".agents/skills/tax-retirement/SKILL.md").read_text(encoding="utf-8")
+    assert "State savings require" in guide and "set retirement_conformity." in guide
