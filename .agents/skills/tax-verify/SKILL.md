@@ -86,6 +86,12 @@ a time, and skip what `answers.md` or the profile already answers:
 - With a Roth conversion or an IRA contribution: what did all traditional, SEP and SIMPLE IRAs
   hold on December 31?
 - Was any amount typed by hand over the software's own? Which, and why?
+- From 2026, when a credit for a child, for college, for an adoption or for low pay comes back as a refund (Form 1040 lines
+  27a to 30): is the person, or one spouse on a joint return, a US citizen, a US national or a "qualified alien", such as a
+  permanent resident, a refugee or a person with asylum? On a separate return the spouse does not count. Write only yes or no,
+  never the kind of visa. With no, what these credits together have above the total tax does not come back that year. That stays so when the status
+  changes after the first return that claims the credit, so a person who expects a green card soon should ask a professional
+  before they file.
 
 A document that is a photo or a scan has no text for the check. Ask the person to read its boxes
 to you, and write them in `answers.md`, one line for each document that starts with its file

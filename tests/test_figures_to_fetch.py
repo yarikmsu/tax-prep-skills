@@ -417,6 +417,7 @@ def test_the_amounts_that_the_law_fixes_stand_in_words():
         assert part in apart, part
     for part in ("over 500,000, but not below 10,000", "The rate is 35%; one point less for each 2,000 of AGI, or part of it, over 15,000", "tax-free up to 5,000"):
         assert part in old, part
+    assert "Schedule 3-A" in joint and "A work or student visa alone is not enough" in joint and "Schedule 3-A" not in old
     assert "gifts" not in old and figures_fixed_by_law(2027, "MFJ") == [] == figures_fixed_by_law(2024, "MFJ")
 
 

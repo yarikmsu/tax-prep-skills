@@ -95,3 +95,40 @@ HOME = """- **Mortgage:** one loan, taken in 2021 to buy the home they live in. 
 - **Overtime:** code TT is the extra half that federal law requires for overtime. Alex's employer confirmed it.
 - **Child:** Casey is a US citizen with a Social Security number and no income. No college cost, no adoption.
 """
+
+
+def one_earner(workspace: Path, *, status: str) -> None:
+    """One job, three children and a cash gift. Schedule 3-A keeps the refund of the child credit when neither parent has a status that allows it."""
+    facts = profile("MFJ", {"primary": ("Alex", "Sample", "4321", "1988-04-02", "Engineer"),
+                            "spouse": ("Robin", "Sample", "8765", "1989-11-15", "At home")}, has_charitable_giving=True)
+    facts["tax_year"], facts["ca_5805"]["prior_return"]["tax_year"] = YEAR, YEAR - 1
+    facts["dependents"] = [{"first_name": name, "last_name": "Sample", "ssn_last4": last4, "dob": born, "relationship": "child",
+                            "months_lived_with_you": 12, "ctc_eligible": True}
+                           for name, last4, born in (("Casey", "2468", "2018-06-20"), ("Jamie", "1357", "2020-02-11"), ("Drew", "9753", "2023-09-05"))]
+    documents = workspace / "documents"
+    for name in ("documents", "summaries"):
+        (workspace / name).mkdir(exist_ok=True)
+        secure_path(workspace / name)
+    advice.law_2026(workspace, joint=True)
+    for path, value, source in (
+            ("federal.child_tax_credit.phase_out_start", {"single": 200000, "mfj": 400000}, "https://www.law.cornell.edu/uscode/text/26/24"),
+            ("federal.child_tax_credit.refundable_limit", 1700, "https://www.irs.gov/pub/irs-pdf/f1040s8.pdf"),
+            ("state.sdi_rate", .013, "https://edd.ca.gov/en/payroll_taxes/rates_and_withholding/")):
+        set_figure(YEAR, path, value, source, str(workspace), applies_to=YEAR)
+    write_secure(workspace / "taxpayer_profile.json", json.dumps(facts, indent=2) + "\n")
+    write_secure(workspace / "answers.md", ANSWERS.format(year=YEAR, before=YEAR - 1, more=status + NO_COSTS))
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 75000, 4000, 900)
+    _document(documents / "Gift_FoodBank.pdf", "Written acknowledgment of a gift", [
+        ("Organization", "Valley Food Bank"), ("Status", "Public charity, 501(c)(3)"), ("Donors", "Alex Sample and Robin Sample"),
+        ("Date and amount of the gift", "2026-11-03, 1,500.00 in cash"), ("Goods or services given in return", "None"), ("Date of this letter", "2026-11-10")])
+    _answer(workspace, "- **[charitable_gifts]** None, cash or property.", "- **[charitable_gifts]** One cash gift of $1,500 to a public "
+            "charity (`Gift_FoodBank.pdf`; the letter came on 2026-11-12). No property was given and nothing is carried over.")
+    _answer(workspace, "- **Dependents:** none.", "- **Dependents:** Casey, Jamie and Drew, who lived with the parents all year.")
+
+
+VISAS = """- **Status:** Alex works on an H-1B visa and Robin holds an H-4 visa. Both have been in the US since 2015 and are residents for tax. Neither
+  is a US citizen, a US national or a permanent resident, and nothing is pending. All three children were born in the US and are citizens.
+  All five have Social Security numbers that are valid for work.
+"""
+CITIZENS = "- **Status:** all five are US citizens with Social Security numbers that are valid for work.\n"
+NO_COSTS = "- **Rent:** none, they live in a house that a relative owns, rent-free. No child care cost and no college cost.\n"

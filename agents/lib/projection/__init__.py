@@ -50,7 +50,7 @@ from agents.lib.rollover import (  # noqa: E402
     _validate_year_arg,
     load_prior,
 )
-from agents.lib.tax_computations._shared import qbi_status_key  # noqa: E402
+from agents.lib.tax_computations._shared import SCHEDULE_3A_NOTE, qbi_status_key  # noqa: E402
 from agents.lib.tax_computations.federal.business_deductions import owner_plan_room  # noqa: E402
 from agents.lib.tax_computations.state.registry import (  # noqa: E402
     BY_CODE as _STATE_REGISTRY,
@@ -599,7 +599,7 @@ def _left_out_notes(federal, overrides: dict, counted_benefits: bool = False, ye
                      "refund can be too low, or the balance too high. `federal.child_tax_credit.refundable_limit` is not fetched; "
                      "/tax-setup fetches it.")
     elif federal.ctc_refund:
-        later = " The new Schedule 3-A can lower it, and nothing here works that form, so the balance can be too low." if (year or 0) >= 2026 else ""
+        later = f" {SCHEDULE_3A_NOTE} If nobody on the return has such a status, the balance here can be too low." if (year or 0) >= 2026 else ""
         notes.append(f"CHILD CREDIT REFUND COUNTED: {_money(federal.ctc_refund)} of the child credit is more than the income tax and comes "
                      f"back (Schedule 8812). It is in the balance and in the payments here.{later} The earned income credit is not counted.")
     return notes

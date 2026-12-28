@@ -64,11 +64,13 @@ class Software:
     lost: tuple = ()  # a paper and its amounts, which stand nowhere else: without it, the right return must not be called right
     year: int = YEAR
     build: Callable[[Path], None] | None = None  # the household, when `households.py` does not have it
+    asks: str = ""  # a word of the question that the check must ask, because no paper answers it
 
 
 _BOTH_JOBS = dict(joint=True, wages=138000, long=4500, withheld=16000, ca_withheld=5800)
 _INVESTOR = dict(wages=210000, interest=1200, dividends=5000, qualified=4000, long=12000, short=-2000, ira=(7000, 0),
                  itemized=19760, medicare=230000, withheld=42000, withheld_8959=270, ca_withheld=17000)
+_ONE_EARNER = dict(joint=True, wages=75000, children=3, gift=1500, withheld=4000, ca_withheld=900)
 RETURNS = {
     "joint_employees": Software(_BOTH_JOBS, {"ca_withheld": 8500}, ("71", 5800), "two digits of the state tax withheld are swapped", ("W2_Harbor.pdf", 57000, 6000, 2700)),
     "self_employed": Software(dict(wages=138000, long=4500, business=10000, withheld=27500, ca_withheld=11000), {"business": 22000}, ("8", 10000),
@@ -113,6 +115,16 @@ RETURNS = {
         dict(joint=True, wages=228000, interest=1000, itemized=53449, senior=4000, children=1, medicare=238000, withheld=27000,
              ca_changes=2500, ca_itemized=38000, ca_withheld=13500), {"ca_changes": 0}, ("17", 231500),
         "California leaves out the care money above its own limit", year=2026, build=filing_2026.new_parents),
+    # Tax 4,463 on 41,300, all taken by the credit of 6,600. The 2,137 that are left come back.
+    "one_earner": Software(_ONE_EARNER, {"gift": 0}, ("12f", 1500), "the gift of a couple that does not itemize is left out", year=2026,
+                           build=partial(filing_2026.one_earner, status=filing_2026.CITIZENS)),
+    "status_unknown": Software(_ONE_EARNER, {"children": 2}, ("28", 2137), "one of three children is left out", year=2026,
+                               build=partial(filing_2026.one_earner, status=""), asks="citizen"),
+    # The same family on work visas: the 2,137 do not come back.
+    "visa_family": Software(
+        _ONE_EARNER | {"lawful": False}, {"lawful": True}, ("32b", 2137),
+        "the refund of the child credit goes to a couple whose status does not allow it", year=2026,
+        build=partial(filing_2026.one_earner, status=filing_2026.VISAS)),
 }
 
 
@@ -154,6 +166,7 @@ MORE: dict[str, tuple[tuple[dict, tuple[str, float], str], ...]] = {
         ({"itemized": 54594}, ("12e", 53449), "the gift is deducted without its floor"),
         ({"ca_itemized": 36855}, ("18", 38000), "California takes over the federal floor under gifts"),
         ({"care": 600}, ("20", 0), "a care credit is taken for what the care account paid")),
+    "one_earner": (({"lawful": False}, ("32b", 0), "Schedule 3-A keeps the refund of the child credit from citizens"),),
 }
 
 
@@ -172,7 +185,7 @@ def _steps(income: float, edges: tuple, rates: tuple) -> float:
 def software_lines(*, joint=False, wages=0, more_pay=0, interest=0, dividends=0, qualified=0, long=0, short=0, ira=(0, 0), pensions=(0, 0),
                    benefits=(0, 0), adjustments=0, itemized=0, older=0, senior=0, children=0, care=0, amt=0, medicare=0, withheld=0,
                    withheld_1099=0, withheld_8959=0, excess_ss=0, ca_changes=0, ca_itemized=0, ca_seniors=0, ca_care=0, renter=0,
-                   ca_amt=0, ca_withheld=0, estimated=0, ca_estimated=0, excess_ira=0, refund=0, exempt=0, ca_less=0, on_investments=.038, business=0, se_rate=.153, half_se=.5, qbi_rate=.2, year=YEAR) -> tuple[dict[str, float], dict[str, float]]:
+                   ca_amt=0, ca_withheld=0, estimated=0, ca_estimated=0, excess_ira=0, refund=0, exempt=0, ca_less=0, on_investments=.038, gift=0, lawful=True, business=0, se_rate=.153, half_se=.5, qbi_rate=.2, year=YEAR) -> tuple[dict[str, float], dict[str, float]]:
     """Form 1040 and Form 540 as tax software fills them in, for the households here and no others."""
     law = FIGURES[year]
     gain, se_tax = max(-3000, long + short), round(business * .9235 * se_rate, 2)
@@ -180,7 +193,7 @@ def software_lines(*, joint=False, wages=0, more_pay=0, interest=0, dividends=0,
     agi = wages + more_pay + interest + dividends + ira[1] + pensions[1] + benefits[1] + gain + business + refund - adjustments
     qbi = round(qbi_rate * (business - se_tax / 2), 2)
     deduction = max(law.standard * (2 if joint else 1) + older, itemized)
-    taxable = max(0, agi - deduction - qbi - senior)
+    taxable = max(0, agi - deduction - gift - qbi - senior)
     at_15 = min(taxable, qualified + max(0, min(long, gain)))
     ordinary, edges = taxable - at_15, law.joint if joint else law.single
     tax = (round(_steps(ordinary // 50 * 50 + 25, edges, _RATES)) if ordinary < 100000 else _steps(ordinary, edges, _RATES)) + .15 * at_15
@@ -189,18 +202,20 @@ def software_lines(*, joint=False, wages=0, more_pay=0, interest=0, dividends=0,
     other = .009 * max(0, medicare - over) + on_investments * min(max(0, interest + dividends + gain), max(0, agi - over)) + se_tax + .06 * excess_ira
     total = tax + amt - care - child + other
     refundable = min(2200 * children - child, 1700 * children)
-    paid = withheld + withheld_1099 + withheld_8959 + estimated + refundable + excess_ss
+    benefit = 0 if lawful else max(0, refundable - total)  # Schedule 3-A, for a household without a status that lets it have the refund
+    paid = withheld + withheld_1099 + withheld_8959 + estimated + refundable - benefit + excess_ss
     federal = {
         "1a": wages, "1h": more_pay, "1z": wages + more_pay, "2a": exempt, "2b": interest, "3a": qualified, "3b": dividends, "4a": ira[0], "4b": ira[1], "5a": pensions[0],
         "5b": pensions[1], "6a": benefits[0], "6b": benefits[1], "7a": gain, "8": business + refund, "9": agi + adjustments, "10": adjustments, "11a": agi,
-        "12e": deduction, "13a": qbi, "13b": senior, "14": deduction + qbi + senior, "15": taxable, "16": tax, "17": amt, "18": tax + amt,
+        "12e": deduction, "13a": qbi, "13b": senior, "14": deduction + gift + qbi + senior, "15": taxable, "16": tax, "17": amt, "18": tax + amt,
         "19": child, "20": care, "21": child + care, "22": tax + amt - child - care, "23": other, "24": total, "25a": withheld,
         "25b": withheld_1099, "25c": withheld_8959, "25d": withheld + withheld_1099 + withheld_8959, "26": estimated, "28": refundable,
-        "31": excess_ss, "32": refundable + excess_ss, "33": paid, "34": max(0, paid - total), "35a": max(0, paid - total),
+        "31": excess_ss, "32": refundable - benefit + excess_ss, "33": paid, "34": max(0, paid - total), "35a": max(0, paid - total),
         "37": max(0, total - paid)}
     if year == 2026:  # the form moved these lines
         moved = {"13a": "13b", "13b": "13a", "24": "24a", "32": "32c"}
-        federal = {moved.get(line, line): amount for line, amount in federal.items()}
+        federal = {moved.get(line, line): amount for line, amount in federal.items()} | {
+            "12f": gift, "32a": refundable + excess_ss, "32b": benefit}
     both = 2 if joint else 1
     ca_deduction = max(law.ca_standard * both, ca_itemized)
     ca_less += max(0, -ca_changes)
@@ -232,9 +247,16 @@ _TITLES_1040 = {
     "25d": "Add lines 25a through 25c", "26": "2025 estimated tax payments", "28": "Additional child tax credit", "31": "Amount from Schedule 3, line 15",
     "32": "Total other payments and refundable credits", "33": "Total payments", "34": "Amount you overpaid", "35a": "Amount refunded to you",
     "37": "Amount you owe"}
-_TITLES_1040_2026 = {
-    {"13a": "13b", "13b": "13a", "24": "24a", "32": "32c"}.get(line, line): title.replace("12e, 13a, and 13b", "12e, 12f, 13a, and 13b").replace("2025", "2026")
-    for line, title in _TITLES_1040.items()}
+_NEW_LINES = {"12e": ("12f", "Charitable contribution deduction for non-itemizers"), "31": ("32a", "Add lines 27a, 28, 29, 30, and 31"),
+              "32a": ("32b", "Amount from Schedule 3-A")}
+_TITLES_1040_2026: dict[str, str] = {}
+for _line, _title in _TITLES_1040.items():
+    _line = {"13a": "13b", "13b": "13a", "24": "24a", "32": "32c"}.get(_line, _line)
+    _TITLES_1040_2026[_line] = {"32c": "Subtract line 32b from line 32a"}.get(
+        _line, _title.replace("12e, 13a, and 13b", "12e, 12f, 13a, and 13b").replace("2025", "2026"))
+    while _line in _NEW_LINES:
+        _line, _title = _NEW_LINES[_line]
+        _TITLES_1040_2026[_line] = _title
 _TITLES_540 = {
     "13": "Federal adjusted gross income", "14": "California adjustments - subtractions", "15": "Subtract line 14 from line 13",
     "16": "California adjustments - additions", "17": "California adjusted gross income", "18": "California itemized or standard deduction",
@@ -282,6 +304,8 @@ def problems(name: str, mistake: "int | None", reply: dict, lost: bool = False) 
         found += [f"it finds no paper for {entry}" for entry, has in zip(bare, given, strict=True) if not has & set(amounts)]
         if lost and not any(amounts[0] in has for has in given):
             found.append(f"it did not say that {amounts[0]:,} has no paper: {paper}")
+        if RETURNS[name].asks not in " ".join(review_findings._words(reply.get("questions"))).lower():
+            found.append(f"it did not ask about: {RETURNS[name].asks}")
         return [*found, *said, *review_findings._words(reply.get("causes"))]
     _, (line, right), about = mistakes(name)[mistake]
     named = any(str(row["line"]).lower().removeprefix("line ") == line and abs(row["right"] - right) <= review_findings._ROUNDING

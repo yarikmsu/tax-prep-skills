@@ -5,7 +5,7 @@ import re
 
 from agents.lib import capabilities, tax_law_fetcher as cache
 from agents.lib.projection import _full_status_key, _section_computed
-from agents.lib.tax_computations._shared import _normalize_filing_status, filing_status_conflict, qbi_status_key  # noqa: E402
+from agents.lib.tax_computations._shared import _STATUS_FOR_A_REFUND, SCHEDULE_3A_NOTE, _normalize_filing_status, filing_status_conflict, qbi_status_key  # noqa: E402
 from agents.lib.tax_computations.state.registry import CA_FAMILY_CREDIT_LINES, STATE_SECTIONS, ca_section_key
 from agents.lib.yoy_diff import _section_present
 
@@ -21,8 +21,8 @@ def schedule_3a_issue(result: dict, year, flags) -> list[str]:
             "line_27_eic", "line_28_refundable_actc", "line_29_refundable_aotc"))
             or isinstance(flags, dict) and flags.get("has_adoption_expenses") is True):
         return []
-    return ["Schedule 3-A lowers the refundable credits of Form 1040 lines 27a, 28, 29 and 30 from 2026, and this "
-            "toolkit does not compute it: the refund here can be too high. File with tax software."]
+    return ["This toolkit does not compute Schedule 3-A, for the refund that comes from the credits of Form 1040 lines 27a, 28, 29 and 30, so the refund here "
+            f"can be too high. {SCHEDULE_3A_NOTE} File with tax software."]
 
 
 def _state_figures(result: dict, profile: dict, law: dict, year: int, status: str) -> tuple[set[str], list[str]]:
@@ -467,6 +467,10 @@ def figures_fixed_by_law(year: int, filing_status: str) -> list[str]:
     ]
     if year >= engine._CHARITY_OBBBA_FLOOR_FROM:
         lines.append(f"Schedule A counts only the gifts over {engine._CHARITY_OBBBA_FLOOR_RATE:.1%} of AGI.")
+    if year >= 2026:
+        lines.append("Schedule 3-A, Form 1040 line 32b: the credits of lines 27a, 28, 29 and 30 above the total tax come back only when the person, or one spouse "
+                     f"on a joint return, is {_STATUS_FOR_A_REFUND}, on the day of the first return for the year that claims the credit. A work or student visa "
+                     "alone is not enough. When the return has such a refund and the papers do not say this, always ask it.")
     return lines
 
 

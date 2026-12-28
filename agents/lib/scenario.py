@@ -58,7 +58,7 @@ from agents.lib.tax_computations import (  # noqa: E402
     net_capital_gains,
     rerun_schedule_a,
 )
-from agents.lib.tax_computations._shared import _normalize_filing_status, filing_status_conflict, qbi_status_key  # noqa: E402
+from agents.lib.tax_computations._shared import SCHEDULE_3A_NOTE, _normalize_filing_status, filing_status_conflict, qbi_status_key  # noqa: E402
 from agents.lib.tax_computations.federal import government_benefits, misc_income, salt  # noqa: E402
 from agents.lib.tax_computations.federal.business_deductions import EMPLOYER_SHARE, owner_plan_room  # noqa: E402
 from agents.lib.tax_computations.federal.gambling_income import WORKSHEET_NOTE  # noqa: E402
@@ -799,8 +799,7 @@ def child_refund_caveat(year: int, *refunds: float) -> "list[str]":
     lines = [f"- **The refund of the child credit goes from {_money(refunds[0])} to {_money(refunds[-1])}** (Schedule 8812). "
              "Every federal total here is line 24 less that refund."]
     if year >= 2026:
-        lines[0] += (" From 2026 the new Schedule 3-A can lower this refund, and nothing here works it: a saving that raises "
-                     "the refund can be too large.")
+        lines[0] += f" {SCHEDULE_3A_NOTE} If nobody on the return has such a status, a saving that raises the refund can be too large here."
     return lines
 
 
