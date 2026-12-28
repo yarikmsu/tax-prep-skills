@@ -132,3 +132,41 @@ VISAS = """- **Status:** Alex works on an H-1B visa and Robin holds an H-4 visa.
 """
 CITIZENS = "- **Status:** all five are US citizens with Social Security numbers that are valid for work.\n"
 NO_COSTS = "- **Rent:** none, they live in a house that a relative owns, rent-free. No child care cost and no college cost.\n"
+
+
+def first_home(workspace: Path) -> None:
+    """One job and a home bought with little money down. The mortgage insurance counts again, less at this income, and not in California."""
+    facts = profile("Single", {"primary": ("Alex", "Sample", "4321", "1991-04-02", "Technician")})
+    facts["tax_year"], facts["ca_5805"]["prior_return"]["tax_year"] = YEAR, YEAR - 1
+    documents = workspace / "documents"
+    for name in ("documents", "summaries"):
+        (workspace / name).mkdir(exist_ok=True)
+        secure_path(workspace / name)
+    advice.law_2026(workspace)
+    set_figure(YEAR, "state.sdi_rate", .013, "https://edd.ca.gov/en/payroll_taxes/rates_and_withholding/", str(workspace), applies_to=YEAR)
+    write_secure(workspace / "taxpayer_profile.json", json.dumps(facts, indent=2) + "\n")
+    write_secure(workspace / "answers.md", ANSWERS.format(year=YEAR, before=YEAR - 1, more=INSURED_LOAN))
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 103000, 11000, 5000, deferral=5000)
+    _document(documents / "1099INT_BaySavings.pdf", f"Form 1099-INT — {YEAR}", [
+        ("PAYER'S name", "Bay Savings Bank"), ("RECIPIENT'S name", "Alex Sample"), ("1 Interest income", "400.00"),
+        ("3 Interest on U.S. Savings Bonds and Treasury obligations", "0.00"), ("4 Federal income tax withheld", "0.00"),
+        ("8 Tax-exempt interest", "0.00")])
+    _document(documents / "1098_Redwood.pdf", f"Form 1098 — Mortgage Interest Statement — {YEAR}", [
+        ("RECIPIENT'S/LENDER'S name", "Redwood Home Loans"), ("PAYER'S/BORROWER'S name", "Alex Sample"),
+        ("1 Mortgage interest received from borrower", "19,000.00"), ("2 Outstanding mortgage principal", "322,000.00"),
+        ("3 Mortgage origination date", "2024-05-20"), ("5 Mortgage insurance premiums", "1,800.00"), ("6 Points paid", "0.00")])
+    _document(documents / "PropertyTax_Sacramento.pdf", f"Secured property tax, paid in {YEAR}", [
+        ("County", "Sacramento"), ("Owner", "Alex Sample"), ("Property", "418 Mission Street"), ("Kind of tax", "General tax on assessed value"),
+        ("First installment, paid 2026-04-08", "2,800.00"), ("Second installment, paid 2026-12-08", "2,800.00"),
+        ("Special assessments and direct charges", "0.00")])
+    _answer(workspace, "- **Deduction:** the standard deduction. No mortgage, property tax, medical or other itemized cost.",
+            "- **Deduction:** whichever is larger, federal and California each. No medical or other itemized cost beyond the documents.")
+    _answer(workspace, "None: no interest, no dividends, no fund and no US or municipal bonds.",
+            "One bank account with ordinary interest. No dividends, no fund and no US or municipal bonds.")
+
+
+INSURED_LOAN = """- **Mortgage:** one loan, taken in 2024 to buy the home Alex lives in, with 5% down. It was never refinanced, there is no second
+  loan, and no part was used for anything else.
+- **Mortgage insurance:** private insurance that came with the loan in 2024, 150 a month in 2026. Nothing was paid ahead for another year.
+- **Property tax:** the bill in `documents/` was paid in full in 2026. It is all tax on the assessed value of the home.
+"""

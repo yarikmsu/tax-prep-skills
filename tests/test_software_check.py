@@ -1090,7 +1090,14 @@ DIVORCED_PARENT = {
     "form_1040.line_11_agi": 95000, "form_1040.line_12_standard_deduction": 23625, "form_1040.line_15_taxable_income": 71375,
     "form_1040.line_16_tax": 8878, "form_1040.line_24_total_tax": 8878, "form_1040.line_35a_refund": 2122,
     "california_540.line_19": 95588, "california_540.line_31": 3345, "california_540.line_64": 3192, "california_540.line_115": 1308}
-BY_HAND = {"divorced_parent": DIVORCED_PARENT, "share_givers": SHARE_GIVERS, "new_baby": NEW_BABY, "savers_abroad": SAVERS_ABROAD, "heirs": HEIRS, "solar_owners": SOLAR_OWNERS, "coin_seller": COIN_SELLER, "landlords": LANDLORDS, "home_sellers": HOME_SELLERS, "marketplace": MARKETPLACE, "laid_off": LAID_OFF, "working_family": WORKING_FAMILY, "consultant": CONSULTANT, "first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
+# 2026, worked by hand. Income: 103,000 + 400. Taxable: 103,400 - 19,000 - 5,000 - 1,404 - 5,600 - 60% of 1,800. Tax: 1,240 + 4,560 + 22% of 20,925,
+# the middle of the row in the Tax Table.
+# California: 103,400 - 24,600. Tax: 114.56 + 314.02 + 628.16 + 998.22 + 1,255.92 + 9.3% of 3,603, less 158.
+FIRST_HOME = {
+    "form_1040.line_11_agi": 103400, "form_1040.line_12_standard_deduction": 32084, "form_1040.line_15_taxable_income": 71316,
+    "form_1040.line_16_tax": 10404, "form_1040.line_24a": 10404, "form_1040.line_35a_refund": 596, "california_540.line_17": 103400,
+    "california_540.line_19": 78800, "california_540.line_31": 3645.96, "california_540.line_64": 3487.96, "california_540.line_115": 1512.04}
+BY_HAND = {"first_home": FIRST_HOME, "divorced_parent": DIVORCED_PARENT, "share_givers": SHARE_GIVERS, "new_baby": NEW_BABY, "savers_abroad": SAVERS_ABROAD, "heirs": HEIRS, "solar_owners": SOLAR_OWNERS, "coin_seller": COIN_SELLER, "landlords": LANDLORDS, "home_sellers": HOME_SELLERS, "marketplace": MARKETPLACE, "laid_off": LAID_OFF, "working_family": WORKING_FAMILY, "consultant": CONSULTANT, "first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
 
 
 @pytest.mark.parametrize("name", software_returns.RETURNS)
