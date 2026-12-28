@@ -2145,6 +2145,7 @@ def build_year_end(result: dict, profile: dict, tax_law: dict, year: int, moves:
             "start_household_income": _household_income(result),
             # A projection has no line 2a: no answer is not a zero.
             "exempt_interest_known": _known_amount(_get(result, "form_1040.line_2a_tax_exempt_interest", default=None)) is not None,
+            "dependent_income_known": _dependent_income(result) is not None,
             "health_credit": health_credit_facts(profile, tax_law, year), "moves": rows, "together": together, "notes": _page_notes(
                 start, read, bool(_known_amount(_get(result, "schedule_se.schedule_1_line_16_retirement", default=None))),
                 year, bool(solo["deferral"] or solo["catch_up"]))}
@@ -2164,21 +2165,27 @@ def health_credit_facts(profile: dict, tax_law: dict, year: int) -> "dict | None
     except CapabilityError as exc:
         raise ScenarioError(str(exc)) from None
     try:
-        people = 1 + (_normalize_filing_status(profile.get("filing_status")) == "MFJ") + confirmed_dependents(profile.get("dependents") or [])
+        dependents = confirmed_dependents(profile.get("dependents") or [])
+        people = 1 + (_normalize_filing_status(profile.get("filing_status")) == "MFJ") + dependents
     except ValueError as exc:
         raise ScenarioError(str(exc)) from None
     table = _get(tax_law, f"{POVERTY_LINES}.{poverty_region(profile)}", default=None) or {}
     rows, more = table.get("rows") or [], table.get("each_additional")
     line = rows[people - 1] if people <= len(rows) else rows[-1] + more * (people - len(rows)) if rows and more else None
     ends = not 2021 <= year <= 2025
-    return {"people": people, "ends": ends, "limit": 4 * line if ends and line else None}
+    return {"people": people, "dependents": dependents, "ends": ends, "limit": 4 * line if ends and line else None}
+
+
+def _dependent_income(result: dict) -> "float | None":
+    """Form 8962 line 2b: the income of the dependents who must file, None when the start does not say."""
+    return _known_amount(_get(result, "form_8962.line_2b_dependents_modified_agi", default=None))
 
 
 def _household_income(result: dict) -> "float | None":
-    """IRC 36B(d)(2)(B), from the lines of the return."""
+    """IRC 36B(d)(2), from the lines of the return: of the filers, and of the dependents where the start has it."""
     agi, exempt, benefits, taxed = (_known_amount(_get(result, f"form_1040.line_{line}", default=None)) for line in (
         "11_agi", "2a_tax_exempt_interest", "6a_social_security", "6b_taxable_ss"))
-    return None if agi is None else round(agi + (exempt or 0) + max(0, (benefits or 0) - (taxed or 0)), 2)
+    return None if agi is None else round(agi + (exempt or 0) + max(0, (benefits or 0) - (taxed or 0)) + (_dependent_income(result) or 0), 2)
 
 
 def health_credit_end(facts: "dict | None") -> str:
@@ -2197,13 +2204,14 @@ def _health_insurance(report: dict) -> "list[str]":
     lines = ["**The premium tax credit for Marketplace health insurance is not in these figures.** It follows the income: a move that raises income "
              "makes it smaller, and one that lowers income can make it larger. Work out Form 8962 before and after the moves." + health_credit_end(facts)]
     limit, known = facts["limit"], report["exempt_interest_known"]
+    without = bool(facts["dependents"]) and not report["dependent_income_known"]  # their income can only be missing, so a warning stays
     if limit is not None and start is not None:
         alone = {row["name"]: round(start + row["household_change"], 2) for row in report["moves"] if not row["problem"]}
         over = [name for name, after in alone.items() if start <= limit < after]
         back = [name for name, after in alone.items() if after <= limit < start]
         if over:
             lines.append(f"**Alone, this goes over that line and loses the credit:** {'; '.join(over)}.")
-        if back and known:
+        if back and known and not without:
             lines.append(f"**Alone, this brings the income back to that line or below it, which can save the whole credit:** {'; '.join(back)}.")
         said = f"The household income is {_money(start)} before the moves"
         if together["problem"]:
@@ -2213,11 +2221,14 @@ def _health_insurance(report: dict) -> "list[str]":
             said += f" and {_money(after)} after all of them."
             if after > limit:
                 said += " **It stays over that line, so there is no credit.**" if start > limit else " **Together they go over that line and lose the credit.**"
+            elif known and without:
+                said += " **The income of a dependent who must file is not in it, because this start has no figure for it.** Without such income it " + (
+                    "comes back to that line or below it." if start > limit else "does not go over that line.")
             elif known:
                 said += " **That brings it back to that line or below it, which can save the whole credit.**" if start > limit else " It does not go over that line."
         said += (" It counts the tax-exempt interest and all of the Social Security of the start." if known else
                  " **Tax-exempt interest is not in it, because this start has no figure for it. Add it before you compare.**")
-        lines.append(said + " Add excluded foreign income and the income of a dependent who must file.")
+        lines.append(said + " Add excluded foreign income" + (" and the income of a dependent who must file." if without else "."))
     return [" ".join(lines), ""]
 
 
