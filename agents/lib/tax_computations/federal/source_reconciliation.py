@@ -603,6 +603,7 @@ def review(ledger: list[LedgerRecord], tax_year: object, *,
 # Two boxes of a W-2 that have a limit: pay put into a retirement plan (box 12) and care money (box 10). Two employers do not see
 # each other. Each keeps its own W-2 under the yearly limit, and the return owes tax on what is above the limit of the person or the couple.
 CARE_MONEY = "dependent_care_benefits"
+W2_ROTH_DEFERRAL, W2_403B_DEFERRAL = "w2_roth_deferrals", "w2_403b_deferrals"  # parts of W2_DEFERRAL
 _TOLERANCE = 1.0  # a form in whole dollars beside papers in cents
 
 
@@ -631,9 +632,17 @@ def deferral_stops(ledger, result: dict, profile: dict, tax_law: dict, year) -> 
     """Pay above the one limit of a person must be on line 1h."""
     form, limits = result.get("form_1040") or {}, (tax_law.get("federal") or {}).get("retirement_401k") or {}
     by_person: dict[str, list[float]] = {}
+    excused: dict[str, float] = {}
     for record in ledger:
-        if record.skipped is None and (amount := dict(record.key_boxes).get(W2_DEFERRAL)):
+        boxes = dict(record.key_boxes)
+        apart = boxes.get(W2_ROTH_DEFERRAL, 0) + boxes.get(W2_403B_DEFERRAL, 0)
+        if record.skipped is None and apart - boxes.get(W2_DEFERRAL, 0) > _TOLERANCE:
+            return [f"{record.doc_id}: {W2_ROTH_DEFERRAL} and {W2_403B_DEFERRAL} are parts of {W2_DEFERRAL}, and they add up to more than it. Record all of that pay there, and "
+                    f"a Roth 403(b) (code BB) only as {W2_ROTH_DEFERRAL}."]
+        if record.skipped is None and (amount := boxes.get(W2_DEFERRAL)):
             by_person.setdefault(record.person, []).append(amount)
+            # Roth money was taxed already, and only a 403(b) plan has the catch-up of 15 years. A Roth 403(b) counts as Roth money.
+            excused[record.person] = excused.get(record.person, 0.0) + apart
     try:
         shown = _box_amount(form.get("deferrals_above_limit_on_line_1h"), "deferrals_above_limit_on_line_1h")
         elsewhere = _box_amount(form.get("deferrals_above_limit_not_on_line_1h"), "deferrals_above_limit_not_on_line_1h")
@@ -648,6 +657,7 @@ def deferral_stops(ledger, result: dict, profile: dict, tax_law: dict, year) -> 
             if total > limits["elective_deferral"]:
                 above[person] = round(total - _limit(profile, "primary" if person == "joint" else person, limits, year), 2)
         excess = round(sum(amount for amount in above.values() if amount > 0), 2)
+        most = round(sum(min(amount, excused[person]) for person, amount in above.items() if amount > 0), 2)
         if shown - _box_amount(form.get("line_1h_other_earned_income"), "line 1h") > _TOLERANCE:
             return [f"form_1040.deferrals_above_limit_on_line_1h is a part of line 1h: {shown:,.2f} is more than the whole line."]
     except ValueError as exc:
@@ -655,12 +665,16 @@ def deferral_stops(ledger, result: dict, profile: dict, tax_law: dict, year) -> 
     if shown and shown + elsewhere - excess > _TOLERANCE:
         return [f"form_1040.deferrals_above_limit_on_line_1h taxes {shown:,.2f} of pay as above the 401(k) limit, and the W-2s show {excess:,.2f} above it. "
                 "Correct the field and line 1h, or the person pays tax on income that they do not have."]
+    if elsewhere - most > _TOLERANCE:
+        return [f"form_1040.deferrals_above_limit_not_on_line_1h keeps {elsewhere:,.2f} of pay above the 401(k) limit off line 1h, and the W-2s support {most:,.2f} "
+                f"of that. Only Roth money (box 12 codes AA and BB, recorded as {W2_ROTH_DEFERRAL}) and the catch-up of 15 years of a 403(b) plan (code E, "
+                f"recorded as {W2_403B_DEFERRAL}) stay off line 1h. Record the codes, or put the rest on line 1h."]
     if excess - shown - elsewhere <= _TOLERANCE:
         return []
     return [f"The W-2s of one person show {excess:,.2f} more pay put into 401(k) and 403(b) plans than the yearly limit allows, and the return has "
             f"{shown:,.2f} of it (form_1040.deferrals_above_limit_on_line_1h). The part above the limit is taxable this year, also when the plan pays it back by "
             "April 15: record it in that field, add it to line 1h, and tell the person to ask one plan to pay it back. For Roth money, or a 403(b) catch-up of 15 years, record that part in "
-            "form_1040.deferrals_above_limit_not_on_line_1h."]
+            f"form_1040.deferrals_above_limit_not_on_line_1h, and the codes of box 12 as {W2_ROTH_DEFERRAL} or {W2_403B_DEFERRAL}."]
 
 
 def _care_is_claimed(profile: dict) -> bool:

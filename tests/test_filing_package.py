@@ -1432,9 +1432,9 @@ def test_w2_box_outcomes_reach_the_filing_gate(tmp_path, wage, box1_status):
     documents.mkdir()
     wage_doc = documents / "w2.pdf"
     interest_doc = documents / "interest.pdf"
-    _document(wage_doc, "Form W-2", [("1 Wages", "38,000.00"), ("2 Federal income tax withheld", "500.00")])
-    _document(interest_doc, "Form 1099-INT", [("1 Interest income", "200.00")])
     withholding = 500 if wage is None else 0
+    _document(wage_doc, "Form W-2", [("1 Wages", "38,000.00"), ("2 Federal income tax withheld", f"{withholding}.00")])
+    _document(interest_doc, "Form 1099-INT", [("1 Interest income", "200.00")])
     source = {"doc_id": "w2-sample", "file": "documents/w2.pdf", "form_type": "Form W-2",
               "payer": "Example employer", "person": "spouse",
               "source_sha256": sha256(wage_doc.read_bytes()).hexdigest(),

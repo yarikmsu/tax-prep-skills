@@ -67,7 +67,7 @@ import json
 import math
 import re
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from itertools import combinations
 from pathlib import Path
@@ -190,7 +190,8 @@ _SPECIAL_RATE_GAIN_CATEGORIES = {
 }
 _INFORMATIONAL.update(CA_INVESTMENT_COMPONENTS, _SPECIAL_RATE_GAIN_CATEGORIES)
 _INFORMATIONAL.add(source_reconciliation.BOOK_GROSS)
-_INFORMATIONAL.update(HEALTH_BOXES, PLAN_BOXES, {W2_DEFERRAL, source_reconciliation.CARE_MONEY, "qbi_dividends"})
+_INFORMATIONAL.update(HEALTH_BOXES, PLAN_BOXES, {W2_DEFERRAL, source_reconciliation.W2_ROTH_DEFERRAL, source_reconciliation.W2_403B_DEFERRAL,
+                                                 source_reconciliation.CARE_MONEY, "qbi_dividends"})
 _INFORMATIONAL.update({"rrta_compensation", "rrta_tier1_tax_withheld"})
 # Each Schedule A paper category and the `compute_schedule_a` inputs it supports.
 _DEDUCTION_PAPERS = {
@@ -933,24 +934,62 @@ def _unprinted(record: LedgerRecord, printed: set[int], everywhere: set[int]) ->
 
 
 # A label with its own amount behind it. On the form itself the amounts stand under a row of labels: "2 Federal income tax withheld 3 Social".
-_WITHHELD = re.compile(r"federal income tax withheld[ \t:.$]*(\d{1,3}(?:,\d{3})+(?:\.\d\d)?|\d+\.\d\d|\d{3,})(?![\d,.]*\d)(?![ \t]*[a-z])", re.IGNORECASE)
-_WITHHELD_W2 = "federal_withholding_w2"
+_WITHHELD = re.compile(r"federal income tax withheld[ \t:.$]*(?!20\d\d(?![\d,.]))(\d{1,3}(?:,\d{3})+(?:\.\d\d)?|\d+\.\d\d|\d{3,})(?![\d,.]*\d)(?![ \t]*[a-z])", re.IGNORECASE)
+_WITHHELD_W2, WITHHELD_1099 = "federal_withholding_w2", "federal_withholding_1099"
 _OTHER_W2_BOXES = (W2_DEFERRAL, "wages", "ss_wages", "medicare_wages", "ss_tax_withheld", "medicare_tax_withheld", source_reconciliation.CARE_MONEY)
 
 
+def _sums_of(amounts) -> set[float]:
+    """Every sum of two or more of these amounts."""
+    return {round(sum(some), 2) for size in range(2, len(amounts) + 1) for some in combinations(amounts, size)}
+
+
+def totals_of(amounts: list[float], copies: bool = True) -> list[float]:
+    """What these lines can come to in all: their sum, where a line that is itself the sum of others is a subtotal.
+
+    With `copies`, lines that are all there again count once: a document prints them so in a summary, and a W-2 on each of its copies."""
+    lines = Counter(amount for amount in amounts if amount)
+    times = math.gcd(*lines.values()) if lines and copies else 1
+    found = [0.0] if not lines else []
+    for repeats in {1, times}:
+        some = sorted(amount for amount, count in lines.items() for _ in range(count // repeats))
+        found.append(round(sum(some), 2))
+        if len(some) > 10:  # too many to try each combination
+            continue
+        for size in range(2, len(some)):
+            for kept in set(combinations(some, size)):
+                rest = Counter(some) - Counter(kept)
+                if all(any(abs(amount - known) <= 1 for known in _sums_of(kept)) for amount in rest):
+                    found.append(round(sum(kept), 2))
+    return found
+
+
 def _other_box_as_withholding(record: LedgerRecord, sources: parse_utils.SourceText) -> str:
-    """Why box 2 of a W-2 looks copied from another box, "" when it does not. Such a mistake is a refund of money that nobody withheld."""
+    """Why the federal tax withheld of a W-2 or a 1099 is not what its paper shows, "" when nothing says so.
+
+    An amount of another box is a refund of money that nobody withheld. An amount that the record lost is a bill for tax that was paid."""
     boxes = dict(record.key_boxes)
-    recorded = boxes.get(_WITHHELD_W2)
-    if not recorded or _WITHHELD_W2 in record.read_by_person or _WITHHELD_W2 in (record.amount_parts or {}) or not _is_w2(record.form_type, boxes):
+    wages = _is_w2(record.form_type, boxes)
+    name = _WITHHELD_W2 if wages else WITHHELD_1099
+    recorded = boxes.get(name, 0)
+    # A box 2 that is marked unread has a stop of its own when the return is made final.
+    silent = _is_w2c(record.form_type) or (record.w2_box_status or {}).get("2") == "unread" or not wages and "1099" not in record.form_type
+    if name in record.read_by_person or name not in boxes and silent:
         return ""
-    if twin := next((name for name in _OTHER_W2_BOXES if boxes.get(name) == recorded), None):
-        return f"the record has the same amount for {_WITHHELD_W2} and {twin}"
     pages = sources.pages(record.file).values() if _is_pdf(record) else []
     printed = [float(amount.replace(",", "")) for page in pages for amount in _WITHHELD.findall(page)]
-    if printed and all(abs(amount - recorded) > 1 for amount in printed):
-        return f"the document prints another amount beside \"Federal income tax withheld\" than the recorded {_WITHHELD_W2}"
-    return ""
+    parts = (record.amount_parts or {}).get(name)
+    if printed:
+        if parts:  # their own check looks for each of them in the document: here none may be missing
+            there = all(any(abs(amount - known) <= 1 for known in (*parts, *_sums_of(parts[:10]), recorded)) for amount in printed if amount)
+        else:
+            there = any(abs(amount - recorded) <= 1 for amount in (printed if wages else totals_of(printed)))
+        return "" if there else f"the document prints another amount beside \"Federal income tax withheld\" than the recorded {name}"
+    if parts:
+        return ""
+    others = _OTHER_W2_BOXES if wages else [category for category in boxes if category != name]
+    twin = next((other for other in others if recorded and boxes.get(other) == recorded), None)
+    return f"the record has the same amount for {name} and {twin}" if twin else ""
 
 
 def _unseen(record: LedgerRecord) -> list[str]:
@@ -1297,9 +1336,9 @@ def unprinted_amounts(ledger: list[LedgerRecord], sources: parse_utils.SourceTex
                          "correction does not change them.")
         if worked_out:
             notes.append(f"{name}: worked out or converted, not printed in the document: {', '.join(worked_out)}.")
-        if readable and _WITHHELD_W2 not in wrong and (problem := _other_box_as_withholding(record, sources)):
-            stops.append(f"{name}: {problem}. Read box 2 again. If the record is right, ask the person to read box 2 from the document, "
-                         "then name it in read_by_person.")
+        if readable and not {_WITHHELD_W2, WITHHELD_1099} & set(wrong) and (problem := _other_box_as_withholding(record, sources)):
+            stops.append(f"{name}: {problem}. Read the box for federal income tax withheld again. If the record is right, ask the person to read that box "
+                         "from the document, then name it in read_by_person (record 0 for an empty box).")
         if wrong and readable:
             stops.append(f"{name}: the document does not print the recorded {', '.join(wrong)}. {_READ_AGAIN}.")
         elif wrong:
