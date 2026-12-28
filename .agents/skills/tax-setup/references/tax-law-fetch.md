@@ -118,6 +118,8 @@ published yet, and the plan reads others.
   from the same instructions' Tables 1-1, 1-2 and 1-3 (TY2025 prints the 2024
   lines): `rows`, the eight amounts for a family of one to eight, and
   `each_additional`, the amount added for each person above eight.
+  The file has no place for Table 2: write the applicable figure for the line 5 percentage
+  in `answers.md`, with its year and link, so that `/tax-verify` can check Form 8962.
 - Search: `"IRS {year} capital gains tax brackets"` — populate
   `federal.capital_gains_rates.zero_pct_limit` and `fifteen_pct_limit` for ALL
   FOUR statuses (`single`, `mfj`, `mfs`, `hoh`; QSS reads `mfj`) from the Rev.

@@ -27,7 +27,7 @@ from pathlib import Path
 from agents.lib import review_findings
 from evals import ask, filing_2026
 from evals.ca_filing_2025 import YEAR
-from evals.households import CASES, _pages, college_parent, consultant, first_job, fund_owners, high_earners, job_changer, laid_off, saver, working_family
+from evals.households import CASES, _pages, college_parent, consultant, first_job, fund_owners, high_earners, job_changer, laid_off, marketplace, saver, working_family
 
 NAME = "software_return.pdf"
 TOTALS = dict(review_findings._TOTALS + review_findings._CALIFORNIA_TOTALS)
@@ -127,6 +127,10 @@ RETURNS = {
     "laid_off": Software(
         dict(wages=40000, refund=11700, pensions=(10000, 10000), early=10000, withheld=3000, withheld_1099=3170, ca_less=11700, renter=60,
              ca_withheld=1200), {"ca_less": 0, "renter": 0}, ("14", 11700), "California taxes the unemployment pay", build=laid_off),
+    # 61,700 is above four times 15,060. 8.5% of it is 437 a month, so each of six months allows 500 - 437 = 63 of the 350 that was paid.
+    "marketplace": Software(
+        dict(wages=40000, refund=11700, pensions=(10000, 10000), early=10000, amt=1722, withheld=3000, withheld_1099=3170, ca_less=11700,
+             renter=60, ca_withheld=1200), {"amt": 0}, ("17", 1722), "the advance credit for health insurance is not paid back", build=marketplace),
     # Schedule C: 150,000 less 20,000 and an office of 300 x $5. The deduction for business income stops at 20% of 76,471.76.
     "consultant": Software(dict(business=128500, own_plans=27200, estimated=24000, ca_estimated=4500), {"qbi_limit": False}, ("13a", 15294.35),
                            "the deduction for business income is above 20% of taxable income", build=consultant),

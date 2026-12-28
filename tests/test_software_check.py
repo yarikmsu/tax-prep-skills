@@ -1004,7 +1004,8 @@ LAID_OFF = {
     "form_1040.line_16_tax": 5279, "form_1040.line_24_total_tax": 6279, "form_1040.line_37_amount_owed": 109,
     "california_540.line_17": 50000, "california_540.line_19": 44294, "california_540.line_31": 1193, "california_540.line_64": 1230,
     "california_540.line_111": 30}
-BY_HAND = {"laid_off": LAID_OFF, "working_family": WORKING_FAMILY, "consultant": CONSULTANT, "first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
+MARKETPLACE = LAID_OFF | {"form_1040.line_24_total_tax": 8001, "form_1040.line_37_amount_owed": 1831}
+BY_HAND = {"marketplace": MARKETPLACE, "laid_off": LAID_OFF, "working_family": WORKING_FAMILY, "consultant": CONSULTANT, "first_job": FIRST_JOB, "high_earners": HIGH_EARNERS, "college_parent": COLLEGE_PARENT, "visa_family": VISA_FAMILY, "one_earner": ONE_EARNER, "status_unknown": ONE_EARNER, "fund_owners": FUND_OWNERS, "new_parents": NEW_PARENTS, "two_plans": TWO_PLANS, "saver": SAVER}
 
 
 @pytest.mark.parametrize("name", software_returns.RETURNS)

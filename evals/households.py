@@ -732,6 +732,32 @@ LOST_JOB = """- **Job:** it ended on June 30, 2025, and Alex found no other in 2
 """
 
 
+def marketplace(workspace: Path) -> None:
+    """The person who lost a job, with a Covered California plan for the rest of the year: too much credit was paid in advance."""
+    laid_off(workspace)
+    path = workspace / "taxpayer_profile.json"
+    facts = json.loads(path.read_text(encoding="utf-8"))
+    facts["flags"].update(has_marketplace_insurance=True, has_advance_premium_credit=True, claims_premium_tax_credit=True)
+    write_secure(path, json.dumps(facts, indent=2) + "\n")
+    for name, value in (("repayment_limitation_applies", True), ("poverty_lines.contiguous", {
+            "rows": [15060, 20440, 25820, 31200, 36580, 41960, 47340, 52720], "each_additional": 5380})):
+        set_figure(filing.YEAR, f"federal.premium_tax_credit.{name}", value, FORM_8962, str(workspace), applies_to=filing.YEAR)
+    _document(workspace / "documents" / "1095A_CoveredCalifornia.pdf", f"Form 1095-A — {filing.YEAR}", [
+        ("Marketplace", "Covered California"), ("Recipient", "Alex Sample"), ("Covered", "Alex Sample only"),
+        ("Policy start and end", "2025-07-01 to 2025-12-31"),
+        ("Columns", "A monthly premium / B second lowest cost silver plan / C advance payment of the credit"),
+        *((f"{line} {month}", "480.00 / 500.00 / 350.00" if line > 26 else "0.00 / 0.00 / 0.00") for line, month in enumerate((
+            "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"), 21)),
+        ("33 Annual totals", "2,880.00 / 3,000.00 / 2,100.00")])
+    _answer(workspace, "- **Health coverage:** full-year coverage through work, nothing from a Marketplace.",
+            "- **Health coverage:** through work from January to June, then the plan on the 1095-A from July to December. No job and no other "
+            "plan could cover Alex in those months.\n"
+            f"- **Form 8962 for 2025, read in its instructions (Table 2):** the applicable figure is 0.0850 when line 5 is 400 or more. {FORM_8962}")
+
+
+FORM_8962 = "https://www.irs.gov/pub/irs-prior/i8962--2025.pdf"
+
+
 def consultant(workspace: Path) -> None:
     """One person who lives from a business: home office, own health insurance, a SEP-IRA and payments during the year."""
     documents = _workspace(workspace, profile("Single", {"primary": ("Alex", "Sample", "4321", "1984-04-02", "Consultant")},
