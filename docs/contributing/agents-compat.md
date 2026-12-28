@@ -57,17 +57,10 @@ probe is in `docs/ops/review-subagent-acceptance.md`.
 ## A second reader
 
 `/tax-review` gives the masked documents to a fresh agent with no tools and compares its lines
-with the return. `/tax-verify` does the same with the return of tax software: there `KIND` is
-`software-check`. Run the command from the toolkit's folder, with the year of the return. It
-starts in an empty folder, so the reader does not load this repository's instructions.
-
-```bash
-YEAR=2025
-KIND=second-reader
-WS="$(sh agents/lib/run.sh -m agents.lib.workspace --path)"
-PAPERS="$WS/reviews/$YEAR-$KIND-papers.md"
-REPLY="$WS/reviews/$YEAR-$KIND.md"
-```
+with the return. `/tax-verify` does the same with the return of tax software. The `papers`
+command of each skill prints three lines, `WS=`, `PAPERS=` and `REPLY=`. In the toolkit's folder,
+run them and then the command of your agent, in one shell. It starts in an empty folder, so the
+reader does not load this repository's instructions.
 
 | Agent | Command | No tools? |
 |---|---|---|

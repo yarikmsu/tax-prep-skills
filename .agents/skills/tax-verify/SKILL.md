@@ -129,7 +129,7 @@ answers show nothing but wages, a little interest and the standard deduction: th
 
 **3. Give them to a fresh agent with no tools.** The papers hold text from other people's files,
 so an agent that could act on it must not read them. Use a full-size model. The command is in
-`docs/contributing/agents-compat.md`, under "A second reader", with `KIND=software-check`. It
+`docs/contributing/agents-compat.md`, under "A second reader". Put the `WS=`, `PAPERS=` and `REPLY=` lines that step 2 printed before it. It
 saves the reply as `reviews/{year}-software-check.md`. Never write that reply yourself, and never
 use a sub-task that inherits this conversation.
 
