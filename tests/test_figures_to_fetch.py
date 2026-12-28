@@ -94,7 +94,7 @@ def test_freshness_says_first_if_this_persons_return_has_its_figures(tmp_path):
     cache.write_text(json.dumps(law))
     assert _freshness(tmp_path)["this_return"].startswith("Correct the wrong figures")
     path.write_text("{")
-    assert "this_return" not in _freshness(tmp_path)
+    assert _freshness(tmp_path)["this_return"].startswith("Cannot tell which figures this return needs")
     path.write_text(json.dumps(person))
     households.complete_law(tmp_path)
     old = json.loads(cache.read_text())
@@ -102,7 +102,10 @@ def test_freshness_says_first_if_this_persons_return_has_its_figures(tmp_path):
         entry.update({key: "2026-01-02T00:00:00" for key in ("fetched", "retrieved") if key in entry})
     cache.write_text(json.dumps(old))
     late = _freshness(tmp_path)
-    assert late["status"] == "STALE" and "this_return" not in late, "an old file needs a look for new law first"
+    assert late["status"] == "STALE" and "this_return" not in late, "nothing is missing: an old file needs a look for new law"
+    path.write_text(json.dumps(households.profile("MFJ", ALEX, has_student_loan_interest=True)))
+    late = _freshness(tmp_path)
+    assert late["status"] == "STALE" and "still needs: federal.student_loan_phaseout" in late["this_return"]
 
 
 def test_a_fresh_file_still_says_what_this_person_needs(tmp_path):
@@ -113,7 +116,12 @@ def test_a_fresh_file_still_says_what_this_person_needs(tmp_path):
     plain = _freshness(tmp_path)
     assert plain["status"] == "FRESH" and "this_return" not in plain
     path.write_text(json.dumps(households.profile("Single", ALEX, has_student_loan_interest=True)))
-    assert "still needs: federal.student_loan_phaseout" in _freshness(tmp_path)["this_return"]
+    lacks = _freshness(tmp_path)
+    assert "still needs: federal.student_loan_phaseout" in lacks["this_return"]
+    assert lacks["recommendation"].startswith("Fetch each figure") and "current" not in lacks["recommendation"]
+    path.write_text(json.dumps(households.profile("Single", ALEX, has_student_loan_interest=True) | {"filing_status": None}))
+    assert "Cannot tell" in _freshness(tmp_path)["this_return"]
+    path.write_text(json.dumps(households.profile("Single", ALEX, has_student_loan_interest=True)))
     for edge, amount in (("end", 100000), ("start", 85000)):
         set_figure(2025, f"federal.student_loan_phaseout.single.{edge}", amount, households.RP_2024_40, str(tmp_path), applies_to=2025)
     done = _freshness(tmp_path)

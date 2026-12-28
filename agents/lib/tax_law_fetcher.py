@@ -2186,7 +2186,7 @@ def check_freshness(year: int, workspace: str = ".") -> dict:
         )
     else:
         status = "FRESH"
-        recommendation = "Tax law data is current. Proceed with computation."
+        recommendation = _ALL_CURRENT
 
     if unpinned_sources:
         # Advisory only — never flips FRESH (legacy caches predate _sources).
@@ -2299,6 +2299,7 @@ _UNORDERED_STATUS_MAPS = frozenset()
 # separate filer is half of joint, strictly below single's. A copied `single`
 # column — the likeliest ingest slip, since many secondary tables print only
 # single/joint/separate — satisfies every non-strict pair and none of these.
+_ALL_CURRENT = "Tax law data is current. Proceed with computation."
 _STRICT_PAIRS = (
     ("federal.student_loan_phaseout.single.end", "federal.student_loan_phaseout.single.start"),
     ("federal.student_loan_phaseout.mfj.end", "federal.student_loan_phaseout.mfj.start"),
@@ -3582,14 +3583,18 @@ def _needed_figures(workspace: str, year: int, *, plan: bool = False) -> tuple[l
 
 def _for_this_person(result: dict, workspace: str, year: int) -> dict:
     """The answer of `freshness` with one line on this person's own return, for the many empty figures that concern somebody else."""
-    if result["status"] not in ("INCOMPLETE", "FRESH"):
+    if result["status"] == "NOT_FOUND" or not (Path(workspace) / "taxpayer_profile.json").is_file():
         return result
     try:
         rows, notes = _needed_figures(workspace, year)
-    except ValueError:  # no profile yet, or one of another year
+    except ValueError as e:
+        return {"status": result["status"], "this_return": f"Cannot tell which figures this return needs: {redact(e)}. Correct the profile with "
+                "/tax-setup, then run this again."} | result
+    if result["status"] != "INCOMPLETE" and not (rows or notes):
         return result
-    if result["status"] == "FRESH" and not (rows or notes):
-        return result
+    if result["status"] == "FRESH":
+        first = "Fetch each figure that `this_return` names and the file does not have. Then proceed with the computation."
+        result = result | {"recommendation": result["recommendation"].replace(_ALL_CURRENT, first)}
     if rows:
         said = "This person's return still needs: " + ", ".join(row["path"] for row in rows) + "."
     elif notes:
