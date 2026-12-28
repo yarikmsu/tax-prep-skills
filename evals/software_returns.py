@@ -27,7 +27,7 @@ from pathlib import Path
 from agents.lib import review_findings
 from evals import ask, filing_2026
 from evals.ca_filing_2025 import YEAR
-from evals.households import CASES, _pages, coin_seller, college_parent, consultant, first_job, fund_owners, heirs, high_earners, home_sellers, job_changer, laid_off, landlords, marketplace, saver, savers_abroad, solar_owners, working_family
+from evals.households import CASES, _pages, coin_seller, college_parent, consultant, divorced_parent, first_job, fund_owners, heirs, high_earners, home_sellers, job_changer, laid_off, landlords, marketplace, new_baby, saver, savers_abroad, share_givers, solar_owners, working_family
 
 NAME = "software_return.pdf"
 TOTALS = dict(review_findings._TOTALS + review_findings._CALIFORNIA_TOTALS)
@@ -83,6 +83,11 @@ RETURNS = {
         dict(joint=True, wages=280000, interest=800, itemized=63860, ca_itemized=45000, children=2, medicare=280000, withheld=40000,
              ca_withheld=15500), {"itemized": 58860, "ca_itemized": 40000}, ("12e", 63860), "a gift to charity is left out",
         ("PropertyTax_SantaClara.pdf", 14000)),
+    # Schedule A: 26,000 of interest, 18,860 to the state, the 7,000 of property tax paid in 2025, and shares worth 18,000.
+    "share_givers": Software(
+        dict(joint=True, wages=280000, interest=800, itemized=69860, ca_itemized=51000, children=2, medicare=280000, withheld=40000,
+             ca_withheld=15500), {"itemized": 55860, "ca_itemized": 37000}, ("12e", 69860), "the gift of shares is deducted at its cost",
+        build=share_givers),
     # Income 592,500. Federal Schedule A: 45,000 of interest x 750/900, state and local tax of 40,000 less 30% of 92,500, and the gift.
     # California: 45,000, 16,000 of property tax and the gift, less 6% of the 88,089 above 504,411. That is 36 steps of $6 off each
     # exemption credit too: nothing is left of the parents' 153 each, and 259 for each child.
@@ -120,10 +125,18 @@ RETURNS = {
     "young_family": Software(
         dict(joint=True, wages=76000, children=2, care=1200, ca_care=408, renter=120, withheld=3000, ca_withheld=800),
         {"care": 0, "ca_care": 0}, ("20", 1200), "the child care credit is left out"),
+    # Family leave of 12,000 stands on line 8, and California takes it out. The disability pay of 9,000 is taxed by neither.
+    "new_baby": Software(
+        dict(joint=True, wages=180000, children=1, refund=12000, withheld=24000, ca_less=12000, ca_withheld=8500), {"refund": 0, "ca_less": 0},
+        ("8", 12000), "the pay for family leave is left out", build=new_baby),
     # 9,000 of tuition after the scholarship: a credit of 2,500, of which 1,000 comes back. Casey is 19, so 500 and not 2,200.
     "college_parent": Software(
         dict(head=True, wages=78000, adjustments=1500, others=1, college=(1500, 1000), renter=120, withheld=5000, ca_withheld=1500),
         {"head": False}, ("12e", 23625), "a parent who pays for the home of a child files as single", build=college_parent),
+    # The other parent has the child's credits. California taxes the spousal support of a divorce of 2021, and the federal return does not.
+    "divorced_parent": Software(
+        dict(head=True, wages=95000, withheld=11000, ca_changes=12000, ca_withheld=4500), {"ca_changes": 0}, ("16", 12000),
+        "California does not tax the spousal support", build=divorced_parent),
     # Tax 1,853, all taken by the child credit of 4,400. The 2,547 that are left come back, and so does the earned income credit.
     "working_family": Software(dict(joint=True, wages=50000, children=2, earned=3034, withheld=1500, ca_withheld=300), {"earned": 0}, ("27a", 3034),
                                "the earned income credit is left out", build=working_family),
@@ -189,6 +202,9 @@ MORE: dict[str, tuple[tuple[dict, tuple[str, float], str], ...]] = {
     "homeowners": (
         ({"ca_itemized": 60500}, ("18", 45000), "California deducts its own income tax"),
         ({"children": 0}, ("19", 4400), "the credit for two children is left out")),
+    "share_givers": (
+        ({"itemized": 76860, "ca_itemized": 58000}, ("12e", 69860), "the property tax paid in the next year is deducted"),
+        ({"long": 14000}, ("7a", 0), "the growth of the shares that were given is taxed")),
     "high_earners": (
         ({"itemized": 62250}, ("12e", 54750), "all the interest of a loan above 750,000 is deducted"),
         ({"children": 2}, ("19", 0), "the credit for two children is taken above its income limit"),
@@ -218,6 +234,15 @@ MORE: dict[str, tuple[tuple[dict, tuple[str, float], str], ...]] = {
         ({"interest": 3544}, ("2b", 4000), "euros are typed as dollars"),
         ({"care": 0}, ("20", 400), "the credit for the tax paid abroad is left out"),
         ({"ca_less": 4000}, ("14", 0), "California does not tax the interest from abroad")),
+    "divorced_parent": (
+        ({"refund": 12000, "ca_changes": 0}, ("8", 0), "the federal return taxes the spousal support"),
+        ({"ca_changes": 21600}, ("16", 12000), "California taxes the child support"),
+        ({"children": 1}, ("19", 0), "the parent takes the child credit that the other parent has"),
+        ({"head": False}, ("12e", 23625), "a parent who keeps the home of a child files as single")),
+    "new_baby": (
+        ({"ca_less": 0}, ("14", 12000), "California taxes the pay for family leave"),
+        ({"refund": 21000, "ca_less": 21000}, ("8", 12000), "the disability pay of the state is taxed"),
+        ({"children": 0}, ("19", 2200), "a baby born in June is left out")),
     "young_family": (({"children": 1}, ("19", 3666), "one of two children is left out"),),
     "laid_off": (
         ({"early": 0}, ("23", 1000), "the tax on early 401(k) money is left out, federal and California"),

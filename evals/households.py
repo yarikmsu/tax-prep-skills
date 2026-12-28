@@ -329,6 +329,30 @@ HOME = """- **Mortgage:** one loan, taken in 2021 to buy the home they live in. 
 """
 
 
+def share_givers(workspace: Path) -> None:
+    """The homeowners, who gave shares and not cash, and paid the second half of the property tax bill in the next year."""
+    homeowners(workspace)
+    documents = workspace / "documents"
+    (documents / "Gift_FoodBank.pdf").unlink()
+    _document(documents / "Gift_Shares_FoodBank.pdf", "Written acknowledgment of a gift", [
+        ("Organization", "Valley Food Bank"), ("Status", "Public charity, 501(c)(3)"), ("Donors", "Alex Sample and Robin Sample"),
+        ("Gift", "100 shares of Meridian Industries common stock, listed on NYSE"), ("Received by transfer from the broker", "2025-11-03"),
+        ("Goods or services given in return", "None"), ("Date of this letter", "2025-11-10")])
+    _document(documents / "Transfer_Northgate.pdf", "Transfer of shares to a charity", [
+        ("Broker", "Northgate Securities"), ("Account of", "Alex Sample"), ("Delivered", "100 sh. Meridian Industries common stock to Valley Food Bank"),
+        ("Date of transfer", "2025-11-03"), ("Bought", "2019-03-04"), ("Cost", "4,000.00"), ("Mean of the high and the low price on the date of transfer", "180.00"),
+        ("Value on the date of transfer", "18,000.00")])
+    _document(documents / "PropertyTax_SantaClara.pdf", "Secured property tax, bill of October 2025", [
+        ("County", "Santa Clara"), ("Owners", "Alex Sample and Robin Sample"), ("Property", "418 Mission Street, San Jose"),
+        ("Kind of tax", "General tax on assessed value"), ("First installment, paid 2025-12-08", "7,000.00"),
+        ("Second installment, paid 2026-02-02", "7,000.00"), ("Special assessments and direct charges", "0.00")])
+    _answer(workspace, "One cash gift of $5,000 to a public "
+            f"charity (`Gift_FoodBank.pdf`; the letter came on {filing.YEAR}-11-12). No property was given and nothing is carried over.",
+            f"One gift of shares to a public charity (`Gift_Shares_FoodBank.pdf`; the letter came on {filing.YEAR}-11-12). They gave no cash, and "
+            "nothing is carried over.")
+    _answer(workspace, "the bill in `documents/` was paid in full in 2025.", "the bill in `documents/` is the only one that they paid from in 2025.")
+
+
 def high_earners(workspace: Path) -> None:
     """The homeowners with $580,000 of pay, a loan above $750,000 and shares: most limits for high income apply to them."""
     homeowners(workspace)
@@ -669,6 +693,32 @@ RENTERS = """- **Children:** Casey and Jamie are US citizens with their own Soci
 """
 
 
+def new_baby(workspace: Path) -> None:
+    """A baby born in June. The state paid one parent for disability before the birth and for family leave after it."""
+    facts = profile("MFJ", {"primary": ("Alex", "Sample", "4321", "1990-04-02", "Engineer"),
+                            "spouse": ("Robin", "Sample", "8765", "1992-11-15", "Teacher")}, has_1099g_benefits=True)
+    facts["dependents"] = [{"first_name": "Casey", "last_name": "Sample", "ssn_last4": "2468", "dob": "2025-06-10", "relationship": "child",
+                            "months_lived_with_you": 12, "ctc_eligible": True}]
+    documents = _workspace(workspace, facts, BABY)
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 120000, 17000, 6000)
+    write_w2(documents / "W2_Lakeside.pdf", "Lakeside Tutoring Inc", "98-7654321", "Robin Sample", 60000, 7000, 2500)
+    edd = "State of California Employment Development Department"
+    _document(documents / "1099G_EDD.pdf", f"Form 1099-G — {filing.YEAR}", [
+        ("PAYER'S name", edd), ("RECIPIENT'S name", "Robin Sample"), ("1 Unemployment compensation", "12,000.00"),
+        ("2 State or local income tax refunds, credits, or offsets", "0.00"), ("4 Federal income tax withheld", "0.00")])
+    _document(documents / "EDD_Payments.pdf", f"Claim history — {filing.YEAR}", [
+        ("Paid by", edd), ("Claimant", "Robin Sample"), ("Disability Insurance, May 12 to July 21", "9,000.00"),
+        ("Paid Family Leave, July 22 to September 15", "12,000.00"), ("Unemployment Insurance", "0.00")])
+    _answer(workspace, "- **Dependents:** none.", "- **Dependents:** Casey, born on June 10, 2025, who has lived with the parents since then.")
+
+
+BABY = """- **Child:** Casey is a US citizen with a Social Security number that came in July 2025. No income, no paid child care, no adoption.
+- **Robin's leave:** Robin did not lose the job and never asked for unemployment pay. Robin went back to work on September 16, 2025. The
+  employer paid nothing during the leave, and Robin paid nothing back to the state.
+- **Home:** they live in the home that they own, without a loan. The property tax of 2025 was $6,000.
+"""
+
+
 def college_parent(workspace: Path) -> None:
     """One parent, one job, a child of 19 at college and a student loan of the parent: head of household."""
     facts = profile("HOH", {"primary": ("Alex", "Sample", "4321", "1982-04-02", "Technician")}, has_education_expenses=True,
@@ -704,6 +754,28 @@ COLLEGE = """- **Household:** Alex is not married and pays all costs of the home
   homeowner's exemption, and lived with nobody who can claim Alex.
 - **Renter's credit for 2025, read on the state's page:** $120 for a head of household with California AGI of $107,988 or less.
   https://www.ftb.ca.gov/forms/2025/2025-540-booklet.html
+"""
+
+
+def divorced_parent(workspace: Path) -> None:
+    """Divorced in 2021: a child whom the other parent claims, spousal support and child support."""
+    facts = profile("HOH", {"primary": ("Alex", "Sample", "4321", "1982-04-02", "Technician")}, has_post2018_alimony=True)
+    documents = _workspace(workspace, facts, DIVORCED)
+    set_figure(filing.YEAR, "state.tax_table", {"max_taxable_income": 100000, "rows": [
+        {"min": 1, "max": 50, "tax": dict.fromkeys(filing.STATUSES, 0)},
+        {"min": 95551, "max": 95650, "tax": {"single": 5329, "mfs": 5329, "mfj": 2806, "qss": 2806, "hoh": 3345}}]},
+        "https://www.ftb.ca.gov/forms/2025/2025-540-taxtable.pdf", str(workspace), applies_to=filing.YEAR)
+    write_w2(documents / "W2_Acme.pdf", "Acme Widgets LLC", "12-3456789", "Alex Sample", 95000, 11000, 4500)
+    _document(documents / "Support_2025.pdf", f"State Disbursement Unit — payments in {filing.YEAR}", [
+        ("Paid to", "Alex Sample"), ("Order", "Judgment of divorce, signed March 15, 2021, never changed"), ("Spousal support", "12,000.00"),
+        ("Child support", "9,600.00")])
+    _answer(workspace, "- **Dependents:** none.", "- **Dependents:** none on this return. Alex signed Form 8332 for 2025, so the other parent claims Casey.")
+
+
+DIVORCED = """- **Household:** Alex is divorced since 2021, has not married again, and pays all costs of the home. Casey, born in 2014, is Alex's child, a
+  US citizen with a Social Security number. Casey slept at Alex's home on 270 nights of 2025 and at the other parent's on the rest.
+- **Support:** all of it came on time through the state's office (`Support_2025.pdf`). Alex pays no support to anybody.
+- **Home:** Alex owns it without a loan. The property tax of 2025 was $5,000. No paid child care and no college cost.
 """
 
 
