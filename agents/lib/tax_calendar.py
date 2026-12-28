@@ -207,6 +207,22 @@ def late_return_notes(profile: dict, result: dict, today: datetime.date) -> list
     return notes
 
 
+def late_check_note(year: int, today: datetime.date) -> str:
+    """The same for a person who only has the software's return checked, "" in time: nobody asked about an extension, and no balance is known here."""
+    from agents.lib.tax_computations.federal.international import _return_due_date
+
+    due, claim_by = _return_due_date(year), _fed_due(year + 4, 4, 15)
+    if today <= due:
+        return ""
+    refund = f"A refund is lost when nobody claims it in time, usually by {_long_date(claim_by)}" if today <= claim_by else (
+        f"The time to claim a refund usually ended on {_long_date(claim_by)}: ask a tax professional")
+    return (f"The {year} return was due {_long_date(due)}, or {_long_date(_fed_due(year + 1, 10, 15))} with an extension that was asked for "
+            "in time. California gives the later day to everybody, but only to file, not to pay. A person who lived and worked outside the United "
+            f"States on the first day has until {_long_date(_fed_due(year + 1, 6, 15))}. If the return is not filed yet, file it as soon as it is right, and pay a balance now: "
+            f"penalties and interest grow. {refund}. IRS and the state give more time after a disaster in the person's county. "
+            "If the return is filed already, correct a wrong line with an amended return.")
+
+
 def _observed_note(statutory: datetime.date, observed: datetime.date,
                    *, state: "str | None" = None) -> str:
     """A description suffix naming the observed shift, empty when none.

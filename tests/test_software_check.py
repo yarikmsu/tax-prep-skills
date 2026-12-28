@@ -1,5 +1,6 @@
 """/tax-verify's short check: a fresh agent gets the documents and the software's return, and needs no computed return."""
 
+import datetime
 import json
 import re
 import stat
@@ -9,6 +10,7 @@ import pytest
 from reportlab.pdfgen import canvas
 
 from agents.lib import capabilities, parse_utils, review_findings
+from agents.lib.tax_calendar import late_check_note
 from evals import ca_filing_2025 as filing
 from evals import software_returns
 from evals.fixture import _document
@@ -120,6 +122,19 @@ def test_the_papers_hold_the_amounts_that_the_law_fixes(workspace, capsys):
     (workspace / "taxpayer_profile.json").write_text(json.dumps(profile), encoding="utf-8")
     code, said = _run(workspace, capsys, "papers")
     assert code == 1 and "filing_status must be Single, MFJ" in said and "4321" not in said
+
+
+@pytest.mark.parametrize("today, late", [((2026, 4, 15), False), ((2026, 4, 16), True), ((2026, 12, 28), True)])
+def test_a_check_after_the_filing_date_says_so(workspace, capsys, monkeypatch, today, late):
+    """The final package says it too, but a person who only wants the check never makes one."""
+    monkeypatch.setattr(review_findings.datetime, "date", type("Day", (datetime.date,), {"today": classmethod(lambda cls: cls(*today))}))
+    code, said = _run(workspace, capsys, "papers")
+    assert code == 0 and ("The 2025 return was due April 15, 2026, or October 15, 2026 with an extension" in said) == ("pay a balance now" in said) == late
+    assert ("amended return" in said) == ("usually by April 17, 2029" in said) == late
+
+
+def test_a_check_years_later_does_not_promise_a_refund():
+    assert "usually ended on April 15, 2026" in late_check_note(2022, datetime.date(2026, 12, 28))
 
 
 def test_a_return_without_its_schedules_says_what_the_check_cannot_see(workspace, capsys):
@@ -1133,3 +1148,37 @@ def test_the_papers_of_next_year_are_for_that_year():
 
 def test_the_eval_keeps_the_year_of_the_households():
     assert software_returns.YEAR == filing.YEAR
+
+
+def test_the_short_interview_stops_a_computed_return_and_not_the_check(workspace, capsys):
+    """An open question whose flag ships as false would pass as a no."""
+    path = workspace / "taxpayer_profile.json"
+    profile = json.loads(path.read_text(encoding="utf-8"))
+
+    def stops(value):
+        profile["flags"]["short_interview"] = value
+        return "Only the short interview was asked" in str(capabilities.evaluate(profile))
+    assert not stops(False) and stops(True)
+    path.write_text(json.dumps(profile), encoding="utf-8")
+    assert _run(workspace, capsys, "papers")[0] == 0
+
+
+def test_an_open_question_about_another_state_leaves_the_state_unchecked(workspace, capsys):
+    path = workspace / "taxpayer_profile.json"
+    profile = json.loads(path.read_text(encoding="utf-8"))
+    profile["flags"] |= {"short_interview": True, "has_nonresident_source_income": None}
+    path.write_text(json.dumps(profile), encoding="utf-8")
+    assert "NOT CHECKED" in _check(workspace, capsys)[1]
+    profile["flags"]["has_nonresident_source_income"] = False
+    path.write_text(json.dumps(profile), encoding="utf-8")
+    assert "NOT CHECKED" not in _check(workspace, capsys)[1]
+
+
+@pytest.mark.parametrize("part, field", [("primary", "last_name"), ("spouse", "last_name"), ("address", "street")])
+def test_papers_that_cannot_hide_the_person_are_not_written(workspace, capsys, part, field):
+    path = workspace / "taxpayer_profile.json"
+    profile = json.loads(path.read_text(encoding="utf-8"))
+    profile[part][field] = None
+    path.write_text(json.dumps(profile), encoding="utf-8")
+    code, said = _run(workspace, capsys, "papers")
+    assert code != 0 and "can hide only what it names" in said and not list((workspace / "reviews").glob("*papers*"))

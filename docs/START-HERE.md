@@ -97,7 +97,7 @@ is too late.
 
 1. `/tax-setup 2026`, if you have not done it for that year. Write the year of the forms:
    the year in which you earned the money, not the year in which you file. It makes a private
-   `documents/` folder and tells you where.
+   `documents/` folder and tells you where. Say that you only want your software's return checked: it then asks fewer questions.
 2. If you have last year's return as a PDF, ask the agent to make `documents/prior_return/`
    and put it there. Then `/tax-rollover 2025`: brings in its unused losses and credits. It
    shows you each figure that it read, and uses them only after you confirm them.

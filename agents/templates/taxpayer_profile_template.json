@@ -79,6 +79,7 @@
     "spouse_blind": null
   },
   "flags": {
+    "short_interview": false,
     "ca_has_blind_exemption": null,
     "ca_has_us_obligation_income": null,
     "ca_has_nonca_muni_interest": null,
