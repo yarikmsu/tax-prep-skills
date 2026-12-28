@@ -658,11 +658,13 @@ def _with_letters(number: int, last: str, reserved: str = "") -> set[str]:
 
 
 # The lines that take an amount, read from the forms of 2024 and 2025, which have the same ones. Left out: a line that is "Reserved for future use"
-# (Schedule 1 line 22, Schedule 3 line 6e), a heading (24) and a line for a date or a number (19b).
+# (Schedule 1 line 22, Schedule 3 line 6e), a heading (24) and a line for a date or a number (19b). For 2026 Schedule 1 is the same, and Schedule 3 reserves
+# line 5b and has a new line 13e.
 _SCHEDULE_1_LINES = {"1", "2a", *map(str, range(3, 8)), *_with_letters(8, "v"), *map(str, range(9, 19)), "19a", "20", "21", "23",
                      *_with_letters(24, "k"), "25", "26"}
 _SCHEDULE_3_LINES = {"1", "2", "3", "4", "5a", "5b", *_with_letters(6, "m", "e"), *map(str, range(7, 13)), *_with_letters(13, "d"), "14", "15"}
 _LINES_OF_THE_YEAR = {year: {"schedule_1_support": _SCHEDULE_1_LINES, "schedule_3_support": _SCHEDULE_3_LINES} for year in (2024, 2025)}
+_LINES_OF_THE_YEAR[2026] = {"schedule_1_support": _SCHEDULE_1_LINES, "schedule_3_support": _SCHEDULE_3_LINES - {"5b"} | {"13e"}}
 _LAST_LINE = {"schedule_1_support": 26, "schedule_3_support": 15}
 
 
