@@ -381,9 +381,12 @@ _IBAN = re.compile(r"\b[A-Z]{2}\d\d(?: ?[A-Z\d]{4}){2,7}(?: ?[A-Z\d]{1,3})?\b")
 _NUMBER_IN_A_NAME = re.compile(r"(?<!\d)(?!(?:19|20)\d\d[01]\d[0-3]\d(?!\d))\d{7,}")
 # The groups of a name that hold digits, one character apart: Z12-345678. What a form, a year or a day adds to them is no account number.
 _GROUPS_IN_A_NAME = re.compile(r"(?:[A-Z]*\d[A-Z\d]*)(?:[-_ .][A-Z]*\d[A-Z\d]*)*", re.IGNORECASE)
-_FOURS_IN_A_NAME = re.compile(r"(?<![A-Z\d])\d{4}(?:[-_ ]\d{4}){2,}(?![A-Z\d])", re.IGNORECASE)  # one of the groups can look like a year
-_NO_ACCOUNT_IN_A_NAME = re.compile(r"(?:19|20)\d\d[-_ .]?[01]\d[-_ .]?[0-3]\d(?!\d)|(?<!\d)[01]?\d[-_ .]?[0-3]?\d[-_ .]?(?:19|20)\d\d(?!\d)|(?<!\d)(?:19|20)\d\d(?!\d)"
-                                   r"|(?<!\d)(?:10(?:40|42|65|95|98|99)|1120|2210|2439|2441|3514|3921|3922|4868|5498|540|568|89\d\d|W-?2|K-?1)(?!\d)", re.IGNORECASE)
+_FOURS_IN_A_NAME = re.compile(r"(?<!\d)\d{4}(?:[-_ .]\d{4}){2,}(?!\d)")  # one of the groups can look like a year
+_MONTH_NUMBER, _DAY_NUMBER = r"(?:0[1-9]|1[0-2])", r"(?:0[1-9]|[12]\d|3[01])"
+_YEAR_OR_FORM = r"(?:(?:19|20)\d\d|10(?:40|42|65|95|98|99)|1120|2210|2439|2441|3514|3921|3922|4868|5498|540|568|89\d\d)"
+_NO_ACCOUNT_IN_A_NAME = re.compile(rf"(?<!\d)(?:(?:19|20)\d\d[-_ .]?{_MONTH_NUMBER}[-_ .]?{_DAY_NUMBER}|{_MONTH_NUMBER}{_DAY_NUMBER}(?:19|20)\d\d"
+                                   rf"|[01]?\d[-_ .][0-3]?\d[-_ .](?:19|20)\d\d|{_YEAR_OR_FORM}|W-?2|K-?1)(?!\d)", re.IGNORECASE)
+_ENDS_OF_FOURS = re.compile(rf"^(?:{_YEAR_OR_FORM}[-_ .])+|(?:[-_ .]{_YEAR_OR_FORM})+$")
 _LONG_NUMBER = re.compile(rf"(?<![\d,.-]){_NOT_A_DATE}(?:\d(?:-?\d){{6,}}|\d(?:[ \xa0]\d(?!\d)){{6,}}|\d{{3,6}}(?:[ \xa0]\d{{3,6}}){{2,}})(?![\d,.-]*\d)")
 # A number with letters in it. Right behind its label a short one counts too; the form can print it with a space after each character.
 _LETTERED = r"(?=[A-Z\d-]*[A-Z])(?=[A-Z\d-]*\d)"
@@ -635,22 +638,30 @@ def _titles(names: list[str]) -> dict[str, str]:
 
 def _account_numbers_in(name: str) -> list[str]:
     """What the name of a file or a sheet holds that can be an account number: seven digits, or five with letters in them."""
-    found = [fours[0] for fours in _FOURS_IN_A_NAME.finditer(name) if len(_NO_ACCOUNT_IN_A_NAME.findall(fours[0])) < 2]
+    # A year or a form in front of the number or behind it is no part of it: 2025-6253-8909-6356.
+    fours = [_ENDS_OF_FOURS.sub("", run[0]) for run in _FOURS_IN_A_NAME.finditer(name)]
+    found = [run for run in fours if len(re.findall(r"\d{4}", run)) >= 3]
     name = _without_numbers(name, dict.fromkeys(found, "/"))
     # The same length, so that a place in one is a place in the other.
     left = _NO_ACCOUNT_IN_A_NAME.sub(lambda known: "/" * len(known[0]), name)
     for groups in _GROUPS_IN_A_NAME.finditer(left):
-        letters = any(re.search(r"[A-Z]", group, re.IGNORECASE) and sum(map(str.isdigit, group)) >= 5 for group in re.split(r"[-_ .]", groups[0]))
-        if letters or sum(map(str.isdigit, groups[0])) >= 7:
-            found.append(name[groups.start():groups.end()])
+        # A number that stands alone is hidden alone, so that an answer can name it without the "_2" of the file.
+        alone = [part for part in re.split(r"[-_ .]", groups[0]) if sum(map(str.isdigit, part)) >= (7 if part.isdigit() else 5)]
+        rest = sum(map(str.isdigit, groups[0])) - sum(map(str.isdigit, "".join(alone)))
+        found += alone
+        if rest >= (4 if alone else 7):
+            found.append(groups[0])
     return found + _NUMBER_IN_A_NAME.findall(_without_numbers(name, dict.fromkeys(found, "/")))
 
 
 def _without_numbers(text: str, marks: dict[str, str]) -> str:
-    """A text with a mark in place of each of these numbers, the longest first."""
-    for number in sorted(marks, key=len, reverse=True):
-        text = re.sub(rf"(?<![A-Z\d]){re.escape(number)}(?![A-Z\d])" if not number.isdigit() else rf"(?<!\d){number}(?!\d)", marks[number], text, flags=re.IGNORECASE)
-    return text
+    """A text with a mark in place of each of these numbers, the longest first and all in one pass, so that a mark hides no other number.
+    One with letters can stand right behind a year: 2025AB12345."""
+    if not marks:
+        return text
+    by_text = {number.lower(): mark for number, mark in marks.items()}
+    ways = "|".join(rf"(?<!\d){number}(?!\d)" if number.isdigit() else re.escape(number) for number in sorted(marks, key=len, reverse=True))
+    return re.sub(ways, lambda number: by_text[number[0].lower()], text, flags=re.IGNORECASE)
 
 
 def _hide_names(text: str, names: list[str]) -> str:

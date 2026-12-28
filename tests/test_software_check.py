@@ -880,6 +880,17 @@ def test_which_part_of_a_file_name_is_an_account_number(name, hidden):
     assert review_findings._account_numbers_in(name) == [hidden] * bool(hidden)
 
 
+@pytest.mark.parametrize("name, answer, hidden", [
+    ("56428173_2.pdf", "56428173 is my savings account", ("X1_2.pdf", "X1 is my savings account")),
+    ("2025ZK5421R7385.pdf", "zk5421r7385: 900.00", ("2025X1.pdf", "X1: 900.00")), ("1099INTZK5421R7385_2025.pdf", "2025", ("1099X1_2025.pdf", "2025")),
+    ("2025-6253-8909-6356.pdf", "6253-8909-6356", ("2025-X1.pdf", "X1")), ("7997-1961-5293statement 2024.pdf", "2024", ("X1statement 2024.pdf", "2024")),
+    ("Z80-372068.pdf", "Z80-372068", ("X1.pdf", "X1")), ("ZK54217S3042025.pdf", "2025", ("X1.pdf", "2025")),  # 3/7/2068 and 3/04/2025 are no dates of a name
+    ("ZK5421R7385-001.pdf", "ZK5421R7385", ("X1-001.pdf", "X1")), ("56428173-5421.pdf", "56428173 and 56428173-5421", ("X2.pdf", "X1 and X2")),
+    ("acct5642817x.pdf", "15642817 or 5,421", ("X1.pdf", "15642817 or 5,421")), ("5642817.pdf", "15642817 or 5642817", ("X1.pdf", "15642817 or X1"))])
+def test_what_is_found_in_a_name_is_hidden_there_and_in_an_answer(name, answer, hidden):
+    assert tuple(review_findings._hide_names(text, [name]) for text in (name, answer)) == hidden
+
+
 def test_an_account_number_with_letters_in_a_name_is_hidden(workspace, capsys):
     """In the heading of a source document, in the answers, and in the headings of a return in two files."""
     account, other = "ZK5421" + "R7385", "ZK5421" + "R7399"
