@@ -203,13 +203,17 @@ def test_an_amount_beside_a_bank_number_stays(given, left):
     assert review_findings._without_bank_numbers(given.format("01234" + "5678")) == left
 
 
-@pytest.mark.parametrize("number", ["ZK" + "5421" + "R" + "7385", "zk-" + "5421" + "-" + "7385", "AB" + "123", " ".join("ZK" + "5421" + "R" + "7385")])
+@pytest.mark.parametrize("number", ["ZK" + "5421" + "R" + "7385", "zk-" + "5421" + "-" + "7385", "AB" + "123", " ".join("ZK" + "5421" + "R" + "7385"),
+                                    "ZK54" + " 2173 8501", "2173" + " ZK54 8501", "ZK54" + " 21 73 85 01"])
 def test_an_account_number_with_letters_is_hidden(number):
     """The instructions of line 35d: "The number can be up to 17 characters (both numbers and letters)"."""
     given = "35a Refund 2,067.\n35b Routing number {0} c Type: Checking 35d Account number {1}\n36 Applied to 2026 512."
     said = review_findings._without_bank_numbers(given.format("01234" + "5678", number))
     assert said == given.format("X", "X")
-    if len(number) > 5:  # drawn on the line above its label
+    if len(number) > 5 and " 21 " not in number:  # drawn on the line above its label, or in front of it
+        assert review_findings._without_bank_numbers(f"{number} 35d Account number") == "X 35d Account number"
+        plain = "01234" + "5678"
+        assert review_findings._without_bank_numbers(f"35b Routing number\n{number} 35d Account number {plain}") == "35b Routing number\nX 35d Account number X"
         assert review_findings._without_bank_numbers(f"{number}\n35d Account number\n36 Form 1040-ES 512.") == "X\n35d Account number\n36 Form 1040-ES 512."
 
 
@@ -229,7 +233,10 @@ ACCOUNT = "5642" + "8173" + "2056"  # an invented number, in parts so that no sc
     ("Account number 56428173 85000", "Account number X 85000"), ("Account number\n5642 8173 2056\n1200", "Account number\nX\n1200"),
     ("Account number (see instructions) 56428-17 is open", "Account number (see instructions) X is open"),
     ("Account No. Z12-345678 Phone", "Account No. X Phone"), ("Account: 56a-78901, wages 85000", "Account: X, wages 85000"),
-    ("Account number 1 2 3 4 b5 6 7", "Account number X"),
+    ("Account number 1 2 3 4 b5 6 7", "Account number X"), ("Account number ZK54 2173 8501 pays 85,000", "Account number X pays 85,000"),
+    ("Account No. 2722 9838 F325\nBox 1 512.", "Account No. X\nBox 1 512."),
+    ("Account number\nZ12-345678 Bay Bank", "Account number\nX Bay Bank"), ("Account number (see instructions)\nZK5421R7385", "Account number (see instructions)\nX"),
+    ("Account number\n1099-INT 2025 box 1 900.00", "Account number\n1099-INT 2025 box 1 900.00"),
     ("Account number 56428173, 78129945 routing number", "Account number X, X routing number"), ("Account number 12-3456789", "Account number X"),
     ("Account number\nPayer\n56428173 Bank", "Account number\nPayer\nX Bank"), ("Acct. 56428173", "Acct. X"), ("Account ending 56428173", "Account ending X"),
     ("BE68 5390 0754 7034 8500 EUR interest", "X 8500 EUR interest"), ("AT61 1904 3002 3457 3201 8500 EUR", "X 8500 EUR"),
@@ -404,7 +411,7 @@ _FIVE_LINES = [("11a Adjusted gross income", "142,500."), ("24 Total tax", "15,9
 
 
 @pytest.mark.parametrize("title, one_year", [("Prior year comparison - Form 1040 (2024)", True), ("Form 1040 (2024), applied to your 2025 tax", False),
-                                             ("Comparison 2024 and 2025", False), ("Worksheet", False)])
+                                             ("Comparison 2024 and 2025", False), ("Worksheet", False), ("Form 1040-ES 2024", True)])
 def test_the_total_of_another_year_is_not_this_years(workspace, capsys, title, one_year):
     _pages(workspace / RETURN, ("Form 1040 (2025)", _FIVE_LINES), (title, [("24 Total tax", "13,933.")]))
     said = _check(workspace, capsys)[1]
@@ -434,6 +441,37 @@ def test_the_title_says_the_year_of_a_page(workspace, capsys):
     assert CLEAN in _check(workspace, capsys, totals=_total("total_tax", 15933, 15933))[1]
 
 
+@pytest.mark.parametrize("title", ["Form 1040", "Form 1040 - Form 1040-ES 2026", "Form 1040 (2025)"])
+def test_next_year_on_a_page_does_not_make_it_another_year(workspace, capsys, title):
+    lines = [(name, "13,933." if name == "24 Total tax" else amount) for name, amount in _FIVE_LINES]
+    _document(workspace / RETURN, title, [("Refund of your 2024 Form 1040", "300."), ("Tax year", "2025"), *lines, ("36 Applied to your 2026 estimated tax", "500.")])
+    assert CLEAN in _check(workspace, capsys)[1]
+
+
+@pytest.mark.parametrize("page", ["11 Modified adjusted gross income 150,000.", "Worksheet line 11 is the adjusted gross income of 150,000."])
+def test_the_line_of_another_worksheet_is_no_second_total(workspace, capsys, page):
+    lines = [(name, "13,933." if name == "24 Total tax" else amount) for name, amount in _FIVE_LINES]
+    _pages(workspace / RETURN, ("Form 1040 (2025)", lines), ("IRA worksheet", [(page, "")]))
+    assert CLEAN in _check(workspace, capsys)[1]
+    _document(workspace / RETURN, "Form 1040 (2025)", [*lines, (page, "")])
+    assert CLEAN in _check(workspace, capsys)[1]
+
+
+@pytest.mark.parametrize("read", [13933, 15933])
+def test_a_drawn_amount_and_a_printed_one_are_two(workspace, capsys, read):
+    """The amount over the form has no line in the text, and a worksheet with another one took its place."""
+    page = canvas.Canvas(str(workspace / RETURN))
+    for number, line in enumerate(("Form 1040 (2025)", "11a Adjusted gross income 142,500.", "33 Total payments 16,000.", "64 Total tax 4,949.",
+                                   "78 Total payments 5,800.", "24 This is your total tax ....")):
+        page.drawString(40, 700 - 24 * number, line)
+    page.drawString(400, 580, "24")
+    page.drawString(480, 585, "15,933.")
+    page.showPage()
+    page.drawString(40, 700, "24 Total tax 13,933.")
+    page.save()
+    assert "more than one amount for that line (15,933.00, 13,933.00)" in _check(workspace, capsys, totals=_total("total_tax", read, read))[1]
+
+
 @pytest.mark.parametrize("shown", [True, False])
 def test_a_zero_needs_its_line_on_the_return(workspace, capsys, shown):
     lines = [row for row in _FIVE_LINES if row[0] != "24 Total tax"] + ([("24 Total tax", "")] if shown else [])
@@ -444,7 +482,9 @@ def test_a_zero_needs_its_line_on_the_return(workspace, capsys, shown):
 
 @pytest.mark.parametrize("line", [
     "24 Add lines 22 and 23. This is your total tax . . . . . . 24 13,933.", "24a Add lines 22 and 23. This is your total tax . . . . 24a 13,933.",
-    "24 This is your total tax 24 13,933 . 00", "24 Total tax 13,932.60"])
+    "24 This is your total tax 24 13,933 . 00", "24 Total tax 13,932.60",
+    "24 Total tax. Add lines 22 and 23 13,933.", "24 Total tax. Add lines 16, 17, and 23 13,933.", "24 Total tax (line 22 plus line 23) 24 13,933",
+    "24 Total tax, lines 16 through 23 13,933."])
 def test_a_total_is_read_as_the_forms_print_it(line):
     assert review_findings._line_amounts("total_tax", line) == [pytest.approx(13933, abs=.5)]
 
@@ -597,7 +637,11 @@ def test_a_scan_is_not_checked_until_a_person_has_read_it(workspace, capsys):
                        ("late.pdf, box 1 in 2024: 1480.00", False), ("late.pdf: 1480.00 in 2024", False),
                        ("late.pdf, waiting for a clearer copy. Page size 2550 x 3300", False), ("late.pdf: 2550 x 3300", False),
                        ("late.pdf, waiting for box 1: 900.00", False), ("late.pdf, property tax: $4,210", True), ("late.pdf: 900.00", True),
-                       ("late.pdf, box 1 for 2025: 900.00", True)):
+                       ("late.pdf, box 1 for 2025: 900.00", True), ("late.pdf, read 2026-01-20: box 1 900.00", True),
+                       ("late.pdf, 2024-2025 property tax: 4,210.00", True), ("late.pdf, W-2: box 1 85000, box 2 2050", True),
+                       ("late.pdf, box 1: 900.00, box 4 is missing", True), ("late.pdf, box 1: 900.00; box 5, prior year refund: 0", True),
+                       ("late.pdf, last year, box 1: 1480.00", False), ("late.pdf, box 1: 1,480.00 last year", False),
+                       ("late.pdf, box 1: 1,480.00 is still pending", False)):
         (workspace / "answers.md").write_text(f"{before}\n- {line}\n")
         assert (CLEAN in _check(workspace, capsys)[1]) is read, line
 

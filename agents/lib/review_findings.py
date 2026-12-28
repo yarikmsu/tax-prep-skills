@@ -337,7 +337,7 @@ Say which lines of the software return are wrong and why. End with one block lik
 """
 _TOTALS = (("agi", "adjusted gross income (Form 1040 line 11)"), ("total_tax", "federal total tax (Form 1040 line 24)"),
            ("federal_payments", "federal total payments (Form 1040 line 33)"))
-_PRINTED_AS = {"agi": r"\b(11)[ab]?\b.*adjusted gross income", "total_tax": r"\b(24)a?\b.*total tax", "federal_payments": r"\b(33)\b.*total payments",
+_PRINTED_AS = {"agi": r"\b(11)[ab]?\b(?:(?!modified).)*adjusted gross income", "total_tax": r"\b(24)a?\b.*total tax", "federal_payments": r"\b(33)\b.*total payments",
                "state_tax": r"\b(64)\b.*total tax", "state_payments": r"\b(78)\b.*total payments"}
 # What a profile says about a return of a second state, or of a part of the year.
 _OTHER_STATE_FLAGS = ("has_nonresident_source_income", "statutory_resident_of_another_state", "moved_states_this_year", "moved_abroad_this_year")
@@ -352,8 +352,10 @@ _BANK_NUMBER = re.compile(rf"(?<![\d,.$]){_NOT_A_DATE}\d(?:[ \xa0-]?\d){{4,}}(?!
 # In a paper an amount can stand near the word account, so only the number right behind the label is taken: one of five digits
 # or more, one with letters in it, or one printed in short groups.
 _AFTER_LABEL = re.compile(r"(?:[\s:#.=-]|\(see instructions\)|\b(?:is|was|of|for)\b)*+", re.IGNORECASE)
+_LETTERED_FOURS = r"(?=(?:\d{4}[ \xa0])*(?=[A-Z]*\d)\d*[A-Z])(?=[A-Z]*\d)[A-Z\d]{4}(?:[ \xa0](?=[A-Z]*\d)[A-Z\d]{4}(?!\w)){2,}"  # ZK54 2173 8501
 _ACCOUNT_NUMBER = re.compile(rf"""(?!{_A_DATE})(?:
-    (?=[\d-]*[A-Z])(?=(?:[A-Z-]*\d){{5}})[A-Z\d]+(?:-[A-Z\d]+)*  # Z12-345678
+    {_LETTERED_FOURS}
+    |(?=[\d-]*[A-Z])(?=(?:[A-Z-]*\d){{5}})[A-Z\d]+(?:-[A-Z\d]+)*  # Z12-345678
     |\d(?:[ \xa0-][A-Z]?\d(?!\d)){{4,}}                       # 5 6 4 2 8 1 7 3
     |\d{{4}}(?:[ \xa0]\d{{4}}){{1,6}}(?:[ \xa0]\d{{1,3}})?(?![ \xa0]?\d)|\d{{2,4}}(?:[ \xa0]\d{{2,4}}(?!\d)){{2,7}}
     |\d+(?:-\d+)*)(?![\d,.]*\d)(?!\w)""", re.IGNORECASE | re.VERBOSE)
@@ -372,15 +374,19 @@ _LONG_NUMBER = re.compile(rf"(?<![\d,.-]){_NOT_A_DATE}(?:\d(?:-?\d){{6,}}|\d(?:[
 # A number with letters in it. Right behind its label a short one counts too; the form can print it with a space after each character.
 _LETTERED = r"(?=[A-Z\d-]*[A-Z])(?=[A-Z\d-]*\d)"
 _SPACED = r"(?=(?:[A-Z][ \xa0])*\d)(?=(?:\d[ \xa0])*[A-Z])(?:[A-Z\d][ \xa0]){7,}[A-Z\d]"
-_LETTERED_BEHIND = re.compile(rf"(?:{_SPACED}|{_LETTERED}[A-Z\d-]{{4,}})(?!\w)", re.IGNORECASE)
-_LETTERED_BESIDE = re.compile(rf"(?<![\w-])(?:{_SPACED}|{_LETTERED}(?=(?:[A-Z-]*\d){{5}})[A-Z\d-]{{8,}})(?!\w)", re.IGNORECASE)
+_GROUP = r"(?=[A-Z-]*\d)[A-Z\d-]{3,}(?![\w-]|[,.]\d)"  # of three characters or more: a shorter one can be the number of a line
+_LETTERED_BEHIND = re.compile(rf"(?:{_SPACED}|(?=(?:\d{{3,}}[ \xa0])*(?=[A-Z-]*\d)[\d-]*[A-Z])(?=[A-Z\d-]{{4,}}|{_GROUP}[ \xa0]{_GROUP}){_GROUP}(?:[ \xa0]{_GROUP})*)(?!\w)",
+                              re.IGNORECASE)
+_LETTERED_BESIDE = re.compile(rf"(?<![\w-])(?:{_SPACED}|{_LETTERED_FOURS}|{_LETTERED}(?=(?:[A-Z-]*\d){{5}})[A-Z\d-]{{8,}})(?!\w)", re.IGNORECASE)
 # An amount as a person types it, with what it is in front: "box 1: 900.00", "property tax: 4,210.00". Not the number of a form.
 _FORM_NAME = re.compile(r"\bform \d{3,4}\b|\b(?:W-?\d|\d{3,4}-[A-Z]+|(?:1095|1098|1099|3921|3922|5498)(?!\.\d))\b", re.IGNORECASE)
 _TYPED_AMOUNT = re.compile(r"[:=]\s*\$?(?:\d{1,3}(?:,\d{3})+|\d+\.\d\d\b|(?!20\d\d\b)\d{4,}\b)(?!\s*[x\u00d7])")
 _BOX_AMOUNT = re.compile(r"\b[Bb](?:ox|OX) \d+[a-z]?(?: [A-Z]{1,2}\b)?[ :=]+\$?(?!20\d\d\b(?![.,]\d))\d")  # box 12a DD 85, and not box 1 of 2
-_NOT_READ = re.compile(r"\bunread|\billegible|(?:not|n't|n\u2019t) (?:be )?(?:read|see|clear)"
-                       r"|\b(?:missing|waiting|pending|awaiting)\b|\b(?:last|previous|prior|earlier) year", re.IGNORECASE)
+_NOT_READ = re.compile(r"\bunread|\billegible|(?:not|n't|n\u2019t) (?:be )?(?:read|see|clear)", re.IGNORECASE)
+_NOT_ITS_AMOUNT = re.compile(r"\b(?:missing|waiting|pending|awaiting)\b|\b(?:last|previous|prior|earlier) year", re.IGNORECASE)
+_END_OF_CLAUSE = re.compile(r",(?!\d)|;|\.(?!\d)|$")
 _A_YEAR = re.compile(r"(?<![\d,.$])20\d\d(?![\d,.]*\d)")
+_OTHER_LINES = re.compile(r"\blines? \d\d?[a-z]?\b(?:(?:,|,? (?:and|or|through|to|plus))? (?:line )?\d\d?[a-z]?(?![\w.]|,\d))*", re.IGNORECASE)  # Add lines 22 and 23
 _LINE_AMOUNT = re.compile(r"(?<![\w.,])([-(]?) ?\$? ?(\d{1,3}(?:,\d{3})+|\d+)(\.\d\d)?(?![\w,])")
 
 
@@ -631,7 +637,8 @@ def _papers(workspace: Path) -> None:
 def _without_bank_numbers(text: str) -> str:
     """The lines of a direct deposit without its routing and account numbers, which no check needs."""
     lines = text.splitlines()
-    for number, line in enumerate(text.splitlines()):
+    for number in range(len(lines)):
+        line = lines[number]  # as the line above it left it
         labels = list(_BANK_LABEL.finditer(line))
         if not labels:
             continue
@@ -640,12 +647,13 @@ def _without_bank_numbers(text: str) -> str:
         for label in reversed(labels):
             behind = _AFTER_LABEL.match(line, label.end()).end()  # type: ignore[union-attr]  # it matches nothing too
             if found := _LETTERED_BEHIND.match(line, behind):
-                line, hidden = line[:behind] + "X" + line[found.end():], hidden + 1
+                rest = _BANK_NUMBER.match(line, _AFTER_LABEL.match(line, found.end()).end()) or found  # type: ignore[union-attr]
+                line, hidden = line[:behind] + "X" + line[rest.end():], hidden + 1
         after, more = _BANK_NUMBER.subn("X", line[start:], count=len(labels) - hidden) if hidden < len(labels) else (line[start:], 0)
         hidden += more
         lines[number] = _LONG_NUMBER.sub("X", line[:start] + after)
         if hidden < len(labels):  # The numbers of a form can stand on the line above or below their labels.
-            for beside in {number - 1, number + 1} & set(range(len(lines))):
+            for beside in {number - 1, number, number + 1} & set(range(len(lines))):
                 lines[beside] = _LETTERED_BESIDE.sub("X", _LONG_NUMBER.sub("X", lines[beside]))
     return "\n".join(lines)
 
@@ -691,7 +699,7 @@ def _without_account_numbers(text: str) -> str:
 def _without_long_numbers(line: str, shortest: int = 7) -> str:
     if _ALONE_IN_GROUPS.fullmatch(line):
         return "X\n"
-    return _LONG_RUN.sub(lambda found: "X" if sum(map(str.isdigit, found[0])) >= shortest else found[0], line)
+    return _LONG_RUN.sub(lambda found: "X" if sum(map(str.isdigit, found[0])) >= shortest else found[0], _LETTERED_BESIDE.sub("X", line))
 
 
 def _software_text(source: parse_utils.SourceText, names: tuple[str, ...]) -> tuple[str, list[str]]:
@@ -881,7 +889,7 @@ def _line_amounts(key: str, line: str) -> list[float]:
     """The amounts, with their signs, that a line of text has behind the name of a total."""
     if not (found := re.search(_PRINTED_AS[key], line, re.IGNORECASE)):
         return []
-    after = re.sub(r"(?<=\d) ?\. ?(\d\d)(?![\d,])", r".\1", line[found.end():])  # Form 540 prints "4,949 . 00"
+    after = re.sub(r"(?<=\d) ?\. ?(\d\d)(?![\d,])", r".\1", _OTHER_LINES.sub("", line[found.end():]))  # Form 540 prints "4,949 . 00"
     amounts = _amounts_of(after)
     if float(found[1]) in amounts:  # the number of the line, which a form prints once more before the amount
         amounts.remove(float(found[1]))
@@ -893,10 +901,12 @@ def _amounts_of(text: str) -> list[float]:
 
 
 def _of_year(text: str, year: int) -> bool:
-    """False for a page of another year, such as last year's form beside this one. The title of the form decides, where there is one."""
-    titles = "\n".join(line for line in text.splitlines() if re.search(r"\bform (?:1040|540)\b", line, re.IGNORECASE))
-    years = set(_A_YEAR.findall(titles) or _A_YEAR.findall(text))
-    return not years or str(year) in years
+    """False for a page of an earlier year, such as last year's form beside this one. The title of the form decides, where there is one.
+
+    Next year stands on a page of this year too: "Applied to your 2026 estimated tax"."""
+    titles = "\n".join(line for line in text.splitlines() if re.match(r"\W*form (?:1040|540)\b", line, re.IGNORECASE))
+    years = _A_YEAR.findall(titles) or _A_YEAR.findall(text)
+    return not years or int(max(years)) >= year
 
 
 def _printed_there(source: parse_utils.SourceText, names: tuple[str, ...], key: str, year: int) -> tuple[list[float], bool, bool]:
@@ -911,12 +921,13 @@ def _printed_there(source: parse_utils.SourceText, names: tuple[str, ...], key: 
             lines = [line for line in _without_bank_numbers(text).splitlines() if re.search(_PRINTED_AS[key], line, re.IGNORECASE)]
             shown = shown or bool(lines)
             # Another form can quote the total, with an amount of its own beside it. The line itself starts with its number.
-            own += [amount for line in lines if re.match(rf"\W*{_PRINTED_AS[key]}", line, re.IGNORECASE) for amount in _line_amounts(key, line)]
-            there = [amount for line in lines for amount in _line_amounts(key, line)]
+            its_own = [line for line in lines if re.match(rf"\W*{_PRINTED_AS[key]}", line, re.IGNORECASE)]
+            there = [amount for line in its_own or lines for amount in _line_amounts(key, line)]
             if lines and not there:
                 number = re.search(_PRINTED_AS[key], lines[0], re.IGNORECASE)
                 there = _amounts_of(" ".join(source.beside(name, page, rf"{number[1]}[ab]?"))) if number else []
             amounts += there
+            own += there if its_own else []
     return own or amounts, shown, not own or max(own) - min(own) <= 1
 
 
@@ -970,8 +981,15 @@ def _person_read(file: str, answers: str, year: int, shared: bool = False) -> bo
     before = r"(?<![\w./-])(?:documents/)?" if shared else r"(?<![\w.-])"
     whole_name = re.compile(rf"{before}{re.escape(file)}(?![\w-]|\.\w)")
     said = [whole_name.sub("", line) for line in answers.splitlines() if whole_name.search(line)]
-    said = [line for line in said if not _NOT_READ.search(line) and set(_A_YEAR.findall(line)) <= {str(year)}]
-    return any(_BOX_AMOUNT.search(line) or _TYPED_AMOUNT.search(_FORM_NAME.sub("", line)) for line in said)
+    for line in said:
+        years = [int(named) for named in _A_YEAR.findall(line)]
+        if _NOT_READ.search(line) or years and min(years) < year not in years:
+            continue
+        for amount, text in ((_BOX_AMOUNT, line), (_TYPED_AMOUNT, _FORM_NAME.sub("", line))):
+            # "box 1: 900.00, box 4 is missing" is read. "Still missing, last year box 1: 900.00" is not.
+            if (found := amount.search(text)) and not _NOT_ITS_AMOUNT.search(text[:_END_OF_CLAUSE.search(text, found.end()).start()]):  # type: ignore[union-attr]
+                return True
+    return False
 
 
 def _compare_check(workspace: Path, given: list[str]) -> None:
