@@ -3,6 +3,7 @@
 import datetime
 import json
 import re
+import shutil
 import stat
 
 import openpyxl
@@ -768,6 +769,8 @@ def test_a_scan_is_not_checked_until_a_person_has_read_it(workspace, capsys):
                        ("late.pdf, waiting for a clearer copy. Page size 2550 x 3300", False), ("late.pdf: 2550 x 3300", False),
                        ("late.pdf, waiting for box 1: 900.00", False), ("late.pdf, property tax: $4,210", True), ("late.pdf: 900.00", True),
                        ("late.pdf, box 1 for 2025: 900.00", True), ("late.pdf, read 2026-01-20: box 1 900.00", True),
+                       ("late.pdf, 2026 W-2, box 1: 900.00", False), ("late.pdf, box 1 for 2026: 900.00", False), ("late.pdf, 2024 W-2 read 2026-01-20, box 1: 900.00", False),
+                       ("late.pdf, came in January 2026, box 1: 900.00", True), ("late.pdf, 2025 W-2 from 2026, box 1: 900.00", True),
                        ("late.pdf, 2024-2025 property tax: 4,210.00", True), ("late.pdf, W-2: box 1 85000, box 2 2050", True),
                        ("late.pdf, box 1: 900.00, box 4 is missing", False), ("late.pdf, box 1: 900.00, box 4: empty", True), ("late.pdf, box 1: 900.00, box 4 blank", True),
                        ("late.pdf, box 4: empty", False), ("late.pdf, box 1: 900.00 was my estimate only", False), ("late.pdf, box 1: about 900.00?", False),
@@ -868,6 +871,41 @@ def test_an_account_number_in_a_name_is_hidden(workspace, capsys):
     assert CLEAN in _check(workspace, capsys)[1]  # the person's answer still counts for the file
 
 
+@pytest.mark.parametrize("name, hidden", [
+    ("Account_ZK5421R7385.pdf", "ZK5421R7385"), ("Statement_Z12-345678_2025.pdf", "Z12-345678"), ("AB12345 March.pdf", "AB12345"), ("5421-7385-2546.pdf", "5421-7385-2546"),
+    ("acct 5421 7385.pdf", "5421 7385"), ("5421_2024_7385.pdf", "5421_2024_7385"), ("2025-1099-Z9988X771.csv", "Z9988X771"), ("20250301_56428173.xlsx", "56428173"),
+    ("W2Rivera2025.pdf", ""), ("1099INT2025.pdf", ""), ("1099-INT_2025-12-31.pdf", ""), ("statement_12-31-2025.pdf", ""), ("Form 8949 2025 (1).pdf", ""),
+    ("IMG_20250301_143522.pdf", ""), ("XXXX1234_2025.pdf", ""), ("tax_bill_2025-26.pdf", ""), ("2025_Form_1099-B_1099-DIV.pdf", ""), ("1099_2025_0001.pdf", "")])
+def test_which_part_of_a_file_name_is_an_account_number(name, hidden):
+    assert review_findings._account_numbers_in(name) == [hidden] * bool(hidden)
+
+
+@pytest.mark.parametrize("name, answer, hidden", [
+    ("56428173_2.pdf", "56428173 is my savings account", ("X1_2.pdf", "X1 is my savings account")),
+    ("2025ZK5421R7385.pdf", "zk5421r7385: 900.00", ("2025X1.pdf", "X1: 900.00")), ("1099INTZK5421R7385_2025.pdf", "2025", ("1099X1_2025.pdf", "2025")),
+    ("2025-6253-8909-6356.pdf", "6253-8909-6356", ("2025-X1.pdf", "X1")), ("7997-1961-5293statement 2024.pdf", "2024", ("X1statement 2024.pdf", "2024")),
+    ("Z80-372068.pdf", "Z80-372068", ("X1.pdf", "X1")), ("ZK54217S3042025.pdf", "2025", ("X1.pdf", "2025")),  # 3/7/2068 and 3/04/2025 are no dates of a name
+    ("ZK5421R7385-001.pdf", "ZK5421R7385", ("X1-001.pdf", "X1")), ("56428173-5421.pdf", "56428173 and 56428173-5421", ("X2.pdf", "X1 and X2")),
+    ("acct5642817x.pdf", "15642817 or 5,421", ("X1.pdf", "15642817 or 5,421")), ("5642817.pdf", "15642817 or 5642817", ("X1.pdf", "15642817 or X1"))])
+def test_what_is_found_in_a_name_is_hidden_there_and_in_an_answer(name, answer, hidden):
+    assert tuple(review_findings._hide_names(text, [name]) for text in (name, answer)) == hidden
+
+
+def test_an_account_number_with_letters_in_a_name_is_hidden(workspace, capsys):
+    """In the heading of a source document, in the answers, and in the headings of a return in two files."""
+    account, other = "ZK5421" + "R7385", "ZK5421" + "R7399"
+    _scan(workspace / f"documents/Account_{account}.pdf", heading="Scan")
+    with (workspace / "answers.md").open("a") as answers:
+        answers.write(f"\n- Account_{account}.pdf, box 1: 123.45\n- {account.lower()} is my savings account.\n")
+    shutil.copy(workspace / RETURN, workspace / f"federal_{other}.pdf")
+    _document(workspace / "state 5421-7386.pdf", "Form 540 (2025)", [("64 Total tax", "4,949.")])
+    assert review_findings._main(["--workspace", str(workspace), "papers", "--software", f"federal_{other}.pdf", "state 5421-7386.pdf"]) == 0
+    text = (workspace / "reviews/2025-software-check-papers.md").read_text(encoding="utf-8")
+    assert account.lower() not in text.lower() and other not in text and "7386" not in text
+    assert "File: Account_X1.pdf" in text and "- Account_X1.pdf, box 1: 123.45" in text and "- X1 is my savings account." in text
+    assert "File 1: federal_X2.pdf" in text and "File 2: state X3.pdf" in text  # one mark for one number in all of the papers
+
+
 @pytest.mark.parametrize("limit", ["_SOFTWARE_CHARACTERS", "_DOCUMENT_CHARACTERS"])
 def test_a_paper_that_was_cut_is_not_checked(workspace, capsys, monkeypatch, limit):
     monkeypatch.setattr(review_findings, limit, 200)
@@ -917,6 +955,34 @@ def test_a_reply_about_other_papers_is_no_check(workspace, capsys, change):
         _document(workspace / "documents/late.pdf", "Form 1099-INT", [("1 Interest income", "900.00")])
     code, said = _check(workspace, capsys, papers=mark)
     assert code == 1 and "other papers" in said
+
+
+def test_two_papers_that_swap_their_names_are_other_papers(workspace, capsys):
+    """An answer says by its file name which statement belongs to an IRA."""
+    taxable, ira = workspace / "documents/taxable.pdf", workspace / "documents/ira.pdf"
+    for path, amount in ((taxable, "0.00"), (ira, "900.00")):
+        _document(path, "Interest statement", [("Interest", amount)])
+    mark = review_findings.papers_mark(workspace, 2025, RETURN)
+    shutil.copy(ira, workspace / "documents/ira_copy.pdf")  # the papers show a copy once
+    assert _check(workspace, capsys, papers=mark)[0] == 0
+    (workspace / "documents/ira_copy.pdf").unlink()
+    ira.rename(workspace / "documents/ira_2.pdf")
+    assert _check(workspace, capsys, papers=mark)[0] == 1
+    (workspace / "documents/ira_2.pdf").rename(ira)
+    assert _check(workspace, capsys, papers=mark)[0] == 0
+    held = taxable.read_bytes()
+    taxable.write_bytes(ira.read_bytes())
+    ira.write_bytes(held)
+    code, said = _check(workspace, capsys, papers=mark)
+    assert code == 1 and "other papers" in said
+
+
+def test_the_name_of_a_software_return_counts_only_where_the_papers_show_it(workspace):
+    shutil.copy(workspace / RETURN, workspace / "state.pdf")
+    shutil.copy(workspace / RETURN, workspace / "again.pdf")
+    def mark(*names):
+        return review_findings.papers_mark(workspace, 2025, *names)
+    assert mark(RETURN) == mark("again.pdf") and mark(RETURN, "state.pdf") != mark("again.pdf", "state.pdf")
 
 
 def test_papers_from_before_an_update_are_written_again(workspace, capsys, monkeypatch):
