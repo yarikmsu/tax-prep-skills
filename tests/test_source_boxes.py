@@ -1,5 +1,6 @@
 """A record is held to the labelled boxes of its own paper: the box, the sale and the year. A misreading that every record repeats agrees with every record."""
 import json
+import re
 import time
 import types
 from types import SimpleNamespace
@@ -480,7 +481,10 @@ OWNER = _bank("owner", key_boxes={}, skipped="the form that the person gave to t
     (_bank(interest=31000, parts=[40000, -9000], taken=_less(9000, doc_id="nobody")), [], "not in the ledger"), (_bank(interest=39999, parts=[40000, -1], taken=_less(1, doc_id="bank")), [], "does not print"),
     (_bank(interest=0, parts=[40000, -40000], taken=_less(40000)), [], ""),
     # Another record counts it: the same amount, in the same category, and once.
-    (_bank(interest=0, parts=[40000, -40000], taken=_less(40000, "counted_in", doc_id="broker")), [_bank("broker")], ""),
+    (_bank(interest=0, parts=[40000, -40000], taken=_less(40000, "counted_in", doc_id="broker")), [_bank("broker", payer="Bank")], ""),
+    # Two payers with an equal amount are two payments, unless the person says otherwise.
+    (_bank(interest=0, parts=[40000, -40000], taken=_less(40000, "counted_in", doc_id="broker")), [_bank("broker")], "different payers"),
+    (_bank(interest=0, parts=[40000, -40000], taken=_less(40000, "counted_in", doc_id="broker", confirmed_by_person=True)), [_bank("broker")], ""),
     (_bank(interest=0, parts=[40000, -40000], taken=_less(40000, "counted_in", doc_id="bank")), [], "count its own amount"),
     (_bank(interest=0, parts=[40000, -40000], taken=_less(40000, "counted_in", doc_id="broker")), [], "names has no"),
     (_bank(interest=10000, parts=[40000, -30000], taken=_less(30000, "counted_in", doc_id="pay")), [PAY], "names has no"),
@@ -509,6 +513,7 @@ def test_a_deduction_can_be_less_than_its_box_without_a_reason():
 @pytest.mark.parametrize("taken, says", [
     ([], "an object of lists"), ({"wages": {}}, "a list of rows"), ({"real_estate_taxes": []}, "a category of income"), ({"salary": []}, "a category of income"),
     ({INTEREST: [{"amount": 250, "reason": "nominee"}]}, "either doc_id"), ({INTEREST: [{"amount": 250, "reason": "nominee", "doc_id": "a", "confirmed_by_person": True}]}, "either doc_id"),
+    ({INTEREST: [{"amount": 250, "reason": "counted_in", "doc_id": "a", "confirmed_by_person": "yes"}]}, "is true, or"),
     (_less(250, "a mistake"), "must be one of"), (_less(250, ["nominee"]), "must be one of"), (_less(250, confirmed_by_person="yes"), "is true, or"), (_less(250, "counted_in"), "needs the doc_id"),
     (_less(250, doc_id=7), "must be a string"), (_less("250"), "more than zero"), (_less(-250), "more than zero"), (_less(float("nan")), "more than zero"), (_less(300), "with a minus"), (_less(10 ** 400), "amount of money"),
     ({INTEREST: 2 * _less(250)[INTEREST]}, "with a minus"), (_less(250, category="ordinary_dividends"), "with a minus")])
@@ -759,3 +764,159 @@ def test_the_premium_limit_needs_the_person_on_a_joint_return():
     result = {"retirement_support": {"rows": [_row(doc_id=name, reason="insurance_premiums", taxable=6000) for name in "ab"]}}
     assert "at most 3,000" in ira_basis._limits_of_a_person(paid, result, {})[0], "one person, whatever the record says"
     assert "record whose pension" in ira_basis._limits_of_a_person(paid, {**result, "meta": {"filing_status": "MFJ"}}, {})[0]
+
+
+# The ninth review: what an equal or a printed amount does not prove.
+
+@pytest.mark.parametrize("reason, text, lines", [
+    ("bond_premium", "11 Bond premium 250.00", 1), ("bond_premium", "Account closing value 250.00", 0), ("bond_premium", "Bond premium 0.00\nAccount closing value 250.00", 0),
+    # The form prints its amounts under a row of labels, and a broker prints a column.
+    ("bond_premium", "11 Bond premium 12 Bond premium on Treasury obligations\n$ 250.00 $ 0.00", 1), ("bond_premium", "Security Interest Bond premium\nXYZ Corp 1,000.00 250.00", 1),
+    ("bond_premium", "11 Bond premium\n250.00", 1), ("bond_premium", "Bond premium\nMarket value\n250.00", 0), ("bond_premium", "Bond premium\nMarket value 250.00", 0),
+    ("bond_premium", "Bond premium 250.00\nBond premium 250.00", 1), ("bond_premium", "Bond premium A 250.00\nBond premium B 250.00", 2),
+    ("accrued_interest", "Accrued interest paid 250.00", 1), ("oid_adjustment", "Acquisition premium 250.00", 1), ("held_too_short", "Nonqualified dividends 250.00", 1),
+    ("reported_before", "Interest reported in earlier years 250.00", 1), ("in_wages", "Dividends on restricted stock 250.00", 1), ("nominee", "Market value 250.00", 0),
+    # Other boxes of the form never lower the taxable interest.
+    ("bond_premium", "13 Bond premium on tax-exempt bond 250.00", 0), ("oid_adjustment", "10 Market discount 250.00", 0), ("nominee", "2 Early withdrawal penalty 250.00", 0), ("oid_adjustment", "Original issue discount 250.00", 1),
+    # The word of the income itself is no reason, and a table ends at the next heading.
+    ("nominee", "Interest checking 250.00", 0), ("nominee", "Interest of the other owner 250.00", 1), ("reported_before", "Interest reported to the IRS 250.00", 0), ("in_wages", "Ordinary dividends 250.00", 0),
+    ("bond_premium", "Bond premium\nAccount value 280.00 250.00", 0), ("bond_premium", "Security Interest Bond premium\nXYZ Corp 10.00 5.00\nYour account\nValue 280.00 250.00", 0)])
+def test_the_label_of_an_amount_names_the_reason(reason, text, lines):
+    assert T._lines_with_the_reason(reason, 250, text) == lines
+    assert T._lines_with_the_reason("nominee", 250, "Interest 250.00", True) == 1 and T._lines_with_the_reason("bond_premium", 250, "Interest 250.00", True) == 0
+    assert T._lines_with_the_reason("nominee", 250, "9 Specified private activity bond interest 250.00", True) == 0
+    assert T._lines_with_the_reason("bond_premium", 250, "13 Bond premium on tax-exempt bond 250.00", taxable=False) == 1
+    assert T._LABEL_OF_A_REASON.keys() == {name for names in T._TAKEN_OFF_REASONS.values() for name in names}
+
+
+def _paper(tmp_path, name, *lines, title="Form 1099-INT"):
+    (tmp_path / "documents").mkdir(exist_ok=True)
+    _document(tmp_path / f"documents/{name}.pdf", title, list(lines))
+
+
+def _said_of(tmp_path, *records):
+    return " ".join(T.unprinted_amounts(T.load_ledger({"records": list(records)}), parse_utils.SourceText(tmp_path))[0])
+
+
+def test_one_bond_premium_comes_off_once(tmp_path):
+    """A premium of 12,000 came off three times, and the closing value of the account came off as one."""
+    _paper(tmp_path, "bank", ("Interest", "40,000.00"), ("Bond premium", "12,000.00"), ("Account closing value", "30,000.00"))
+    for parts, problem in (((12000,), ""), ((12000, 12000), "fewer rows"), ((30000,), "not as bond premium")):
+        taken = {INTEREST: [{"amount": part, "reason": "bond_premium", "doc_id": "bank"} for part in parts]}
+        said = _said_of(tmp_path, _bank(interest=40000 - sum(parts), parts=[40000, *(-part for part in parts)], taken=taken))
+        assert problem in said and bool(said) is bool(problem), said
+
+
+@pytest.mark.parametrize("here, there, payer, problem", [
+    ([], [], "Bank", ""), ([], [], "Broker", "different payers"), ([], [("Fund", "North Bond Fund")], "Broker", ""), ([("Broker", "Eastside Brokerage")], [], "Eastside", ""),
+    ([("Account", "1111-2222")], [("Account number", "3333-4444")], "North Fund", "different accounts"), ([("Account", "1111-2222")], [("Account number", "XXXX-2222")], "North Fund", ""),
+    ([("Account", "Alpha")], [("Account closing value", "30.00")], "North Fund", ""),
+    ([("Paid", "2025-04-01")], [("Paid", "2025-08-05")], "North Fund", "different days"), ([("Paid", "2025-04-01")], [("Paid on", "04/01/2025")], "North Fund", "")])
+def test_two_papers_count_the_same_money_only_with_a_link(tmp_path, here, there, payer, problem):
+    """Two payers paid 20,000 each, and the second payment was taken off as a copy of the first."""
+    _paper(tmp_path, "bank", ("Interest", "20,000.00"), *here)
+    _paper(tmp_path, "broker", ("Interest", "20,000.00"), *there)
+    mine = "Bank" if payer == "Bank" else "North Trust"
+    said = _said_of(tmp_path, _bank(interest=0, parts=[20000, -20000], taken=_less(20000, "counted_in", doc_id="broker"), payer=mine), _bank("broker", 20000, payer=payer))
+    assert problem in said and bool(said) is bool(problem), said
+
+
+@pytest.mark.parametrize("category, days, taken, problem", [
+    ("qualified_dividends", 10, None, ""), ("qualified_dividends", 60, None, ""), ("qualified_dividends", 61, None, "without a reason"), ("qualified_dividends", None, None, "without a reason"),
+    ("qbi_dividends", 45, None, ""), ("qbi_dividends", 46, None, "without a reason"), ("qualified_dividends", None, {}, ""),
+    ("qualified_dividends", 10, {"doc_id": "fund"}, ""), ("qualified_dividends", 121, {"doc_id": "fund"}, "is the box itself")])
+def test_dividends_lose_the_lower_rate_only_for_a_reason(tmp_path, category, days, taken, problem):
+    """40,000 of qualified dividends were taxed at the full rate, with 121 days on the paper and no word about it."""
+    label = "Qualified dividends" if category == "qualified_dividends" else "Section 199A dividends"
+    _paper(tmp_path, "fund", ("Ordinary dividends", "40,000.00"), (label, "40,000.00"), *([("Days held in 121-day window", str(days))] if days is not None else []), title="Form 1099-DIV")
+    record = _bank("fund", form_type="1099-DIV", key_boxes={"ordinary_dividends": 40000, category: 0}, amount_parts={category: [40000, -40000]},
+                   **({"taken_off": _less(40000, "held_too_short", category, **taken)} if taken is not None else {}))
+    said = _said_of(tmp_path, record)
+    assert problem in said and bool(said) is bool(problem), said
+
+
+def test_the_premium_of_a_tax_exempt_bond_comes_off_its_own_interest(tmp_path):
+    _paper(tmp_path, "bank", ("8 Tax-exempt interest", "4,000.00"), ("13 Bond premium on tax-exempt bond", "250.00"))
+    record = _bank(interest=3750, parts=[4000, -250], category="tax_exempt_interest", taken=_less(250, "bond_premium", "tax_exempt_interest", doc_id="bank"))
+    assert not _said_of(tmp_path, record)
+
+
+def _listed(*sales):
+    return "\n".join(line for name, day, proceeds, cost, term in sales for line in (
+        f"Box 1b Date acquired {name} {day}", f"Box 1c Date sold {name} 12/03/2025", f"Box 1d Proceeds {name} {proceeds:,.2f}", f"Box 1e Cost or other basis {name} {cost:,.2f}",
+        *([f"Box 2 Type of gain {name} {term}"] if term else [])))
+
+
+LISTED = _listed(("A", "02/03/2025", 35000, 5000, "Short-term"), ("B", "02/01/2024", 35000, 30000, "Long-term"))
+BY_DATES = _listed(("A", "02/03/2025", 35000, 5000, ""), ("B", "02/01/2024", 35000, 30000, ""))
+BY_BOX = "\n".join(sorted(BY_DATES.splitlines(), key=lambda line: line[:6]))
+ONE_LINE = "1d Proceeds 35,000.00 1e Cost 5,000.00\n2 Short-term\n1d Proceeds 35,000.00 1e Cost 30,000.00\n2 Long-term"
+
+
+@pytest.mark.parametrize("text", [LISTED, BY_DATES, BY_BOX, ONE_LINE, LISTED + "\n" + LISTED])
+@pytest.mark.parametrize("lots, wrong", [
+    ([("A", 5000), ("D", 30000)], []), ([("A", 30000), ("D", 5000)], True), ([("D", 5000), ("A", 30000)], True), ([("D", 5000), ("D", 30000)], True), ([("A", 5000), ("A", 30000)], True)])
+def test_sales_that_stand_as_lists_of_boxes(text, lots, wrong):
+    """Each sale stood as a list of its boxes, and two of them could change their cost and their term: 2,700 less tax."""
+    sales = [_sale(box, 35000, cost, name=name) for name, (box, cost) in zip("ab", lots, strict=True)]
+    assert bool(source_boxes.lots_in_text(sales, text)) is bool(wrong)
+    pairs = [tuple(re.fullmatch(r"(.*?) ?(\S+)", line).groups()) for line in text.splitlines()]
+    if text != ONE_LINE:  # a record keeps one box in each label
+        assert bool(source_boxes.lots_beside_labels(sales, pairs)) is bool(wrong)
+
+
+def test_a_wash_sale_in_a_list_belongs_to_its_own_sale():
+    """Only the second sale has a box 1g, so the boxes cannot be paired by their number."""
+    text = LISTED + "\nBox 1g Wash sale loss disallowed B 700.00"
+    right, lost = ([_sale("A", 35000, 5000, name="a"), _sale("D", 35000, 30000, wash, name="b")] for wash in (700, 0))
+    assert source_boxes.lots_in_text(right, text) == [] and WASH in source_boxes.lots_in_text(lost, text)
+    first = text.replace("loss disallowed B", "loss disallowed A").splitlines()
+    first.insert(5, first.pop())
+    moved = [_sale("A", 35000, 5000, name="a"), _sale("D", 35000, 30000, 700, name="b")]
+    assert WASH in source_boxes.lots_in_text(moved, "\n".join(first))
+
+
+@pytest.mark.parametrize("bought", ["", "Various"])
+def test_a_blank_date_does_not_take_the_date_of_the_next_sale(bought):
+    text = (f"1b Date acquired {bought}\n1c Date sold 12/03/2025\n1d Proceeds 35,000.00\n1e Cost 5,000.00\n"
+            "1b Date acquired 02/03/2025\n1c Date sold 12/03/2025\n1d Proceeds 36,000.00\n1e Cost 30,000.00\n2 Short-term")
+    assert source_boxes.lots_in_text([_sale("E", 35000, 5000, name="a"), _sale("A", 36000, 30000, name="b")], text) == []
+    assert source_boxes.lots_in_text([_sale("E", 35000, 5000, name="a"), _sale("D", 36000, 30000, name="b")], text) == [TERM]
+    heading = "1b Date acquired\n1c Date sold\n1d Proceeds\n1e Cost\n"
+    assert source_boxes.lots_in_text([_sale("E", 35000, 5000, name="a"), _sale("D", 36000, 30000, name="b")], heading + text) == [TERM]
+
+
+def test_another_box_on_the_line_is_not_the_cost():
+    text = "\n".join(f"Box 1d Proceeds {proceeds}\nBox 1e Cost or other basis {cost} 4 Federal income tax withheld 0.00" for proceeds, cost in (("35,000.00", "5,000.00"), ("36,000.00", "30,000.00")))
+    assert source_boxes.lots_in_text([_sale("D", 35000, 5000, name="a"), _sale("D", 36000, 30000, name="b")], text) == []
+    assert source_boxes.lots_in_text([_sale("D", 35000, 30000, name="a"), _sale("D", 36000, 5000, name="b")], text) == [COST]
+
+
+def test_a_list_that_does_not_pair_its_boxes_says_nothing():
+    odd = "1d Proceeds 35,000.00\n1d Proceeds 36,000.00\n1e Cost 5,000.00"
+    assert source_boxes._labelled_sales((line, line) for line in odd.splitlines()) == []
+    assert source_boxes._labelled_sales([("1d Proceeds", "35,000.00"), ("1e Cost", "5,000.00")]) == []
+
+
+def test_a_printed_cost_of_zero_is_a_cost():
+    """The row says that the cost is 0.00, so the proceeds themselves are not the cost."""
+    row = "ABC 02/01/2024 12/03/2025 35,000.00 0.00 35,000.00"
+    assert source_boxes.lots_in_text([_sale("D", 35000, 0)], row) == [] and source_boxes.lots_in_text([_sale("D", 35000, 35000)], row) == [COST]
+
+
+GROSS_LINE = "Box 1 Gross distribution 15,000.00"
+
+
+@pytest.mark.parametrize("text, form, counted", [
+    (f"Form 1099-SA\n{GROSS_LINE}", "1099-SA", False), (f"Form 1099-Q\n{GROSS_LINE}", "1099-R", False), (f"Form 1099-R\n{GROSS_LINE}", "1099-SA", True), (GROSS_LINE, "1099-SA", False), (GROSS_LINE, "1099-R", True),
+    (GROSS_LINE, "Statement", True), (f"Form 1099-R\nno money here\nForm 1099-SA\n{GROSS_LINE}", "Consolidated", False), (f"Form 1099-SA\nno money here\nForm 1099-R\n{GROSS_LINE}", "Consolidated", True),
+    (f"{GROSS_LINE}\nForm 1099-SA", "Statement", False), (f"{GROSS_LINE}\nForm 1099-SA\nForm 1099-R", "Statement", True)])
+def test_a_gross_distribution_is_that_of_the_form_above_it(text, form, counted):
+    """Box 1 of a Form 1099-SA has the same words, and a correct HSA return was refused for money out of a pension."""
+    assert source_boxes.income_beside_labels(text, {}, {}, form=form) == (["retirement_gross"] if counted else [])
+
+
+def test_the_record_says_the_form_when_the_paper_does_not(tmp_path):
+    _paper(tmp_path, "hsa", ("Box 1 Gross distribution", "15,000.00"), title="Statement")
+    record = _bank("hsa", form_type="1099-SA", key_boxes={"hsa_distributions": 15000})
+    assert not _said_of(tmp_path, record) and "retirement_gross" in _said_of(tmp_path, {**record, "form_type": "Statement"})
