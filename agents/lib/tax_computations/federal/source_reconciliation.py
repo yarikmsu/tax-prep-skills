@@ -1167,11 +1167,11 @@ def _one_by_one(sales: list[dict], lots: list[float], amounts: list[float]) -> b
 
 
 def _amount_in(value: str) -> float | None:
-    """The amount that a labelled box holds: the whole value, or the last amount on its line."""
+    """The amount that a labelled box holds: the whole value, or the first amount after its name. Another box can follow on the line."""
     if re.fullmatch(r"\s*-?\$?\s*[\d,]*\.?\d+\s*", value):
         return float(re.sub(r"[$,\s]", "", value))
     printed = _ROW_AMOUNT.findall(value)
-    return float(printed[-1].replace(",", "")) if printed else None
+    return float(printed[0].replace(",", "")) if printed else None
 
 
 def _labelled_sales(boxes: Iterable[tuple[str, str]]) -> "list[Row]":
@@ -1179,15 +1179,16 @@ def _labelled_sales(boxes: Iterable[tuple[str, str]]) -> "list[Row]":
 
     A box that comes again belongs to the next sale. A list of all proceeds and then all costs keeps the order of the sales. Any other list says
     nothing about which cost belongs to which sale."""
-    found: list[tuple[str, float | set[str] | datetime.date]] = []
+    found: list[tuple[str, float | set[str] | datetime.date | None]] = []
     for label, value in boxes:
         lot = _LOT_LABEL.match(label)
         box = lot[1].lower() if lot else "2" if _TERM_LABEL.match(label) else ""
         said, dates = _terms_in(value), _dates_in(value)
-        if box == "2" and len(said) == 1:
-            found.append((box, said))
-        elif box in ("1b", "1c") and len(dates) == 1:
-            found.append((box, dates[0]))
+        # A blank box, or "Various", keeps its place. Else the date of the next sale would stand in it.
+        if box == "2":
+            found.append((box, said if len(said) == 1 else None))
+        elif box in ("1b", "1c"):
+            found.append((box, dates[0] if len(dates) == 1 else None))
         elif box in ("1d", "1e", "1g") and (amount := _amount_in(value)) is not None:
             found.append((box, amount))
     sales: list[dict] = [{}]
@@ -1195,6 +1196,7 @@ def _labelled_sales(boxes: Iterable[tuple[str, str]]) -> "list[Row]":
         if box in sales[-1]:
             sales.append({})
         sales[-1][box] = its
+    sales = [sale for sale in sales if any(its is not None for its in sale.values())]
     if not all({"1d", "1e"} <= sale.keys() for sale in sales):
         by_box: dict[str, list] = defaultdict(list)
         for box, its in found:
@@ -1206,7 +1208,7 @@ def _labelled_sales(boxes: Iterable[tuple[str, str]]) -> "list[Row]":
     rows: list[Row] = []
     for sale in sales:
         proceeds, cost, wash = sale["1d"], sale["1e"], sale.get("1g", 0)
-        term = sale.get("2") or ({_term_between(sale["1b"], sale["1c"])} if {"1b", "1c"} <= sale.keys() else set())
+        term = sale.get("2") or ({_term_between(sale["1b"], sale["1c"])} if sale.get("1b") and sale.get("1c") else set())
         lost = [_printed_cents(wash)] if wash else []
         rows.append(([_printed_cents(proceeds), _printed_cents(cost), *lost, _printed_cents(proceeds - cost + wash)], lost, term))
     return rows if len(rows) > 1 else []

@@ -775,9 +775,17 @@ def test_the_premium_limit_needs_the_person_on_a_joint_return():
     ("bond_premium", "11 Bond premium\n250.00", 1), ("bond_premium", "Bond premium\nMarket value\n250.00", 0), ("bond_premium", "Bond premium\nMarket value 250.00", 0),
     ("bond_premium", "Bond premium 250.00\nBond premium 250.00", 1), ("bond_premium", "Bond premium A 250.00\nBond premium B 250.00", 2),
     ("accrued_interest", "Accrued interest paid 250.00", 1), ("oid_adjustment", "Acquisition premium 250.00", 1), ("held_too_short", "Nonqualified dividends 250.00", 1),
-    ("reported_before", "Interest reported in earlier years 250.00", 1), ("in_wages", "Dividends on restricted stock 250.00", 1), ("nominee", "Market value 250.00", 0)])
+    ("reported_before", "Interest reported in earlier years 250.00", 1), ("in_wages", "Dividends on restricted stock 250.00", 1), ("nominee", "Market value 250.00", 0),
+    # Other boxes of the form never lower the taxable interest.
+    ("bond_premium", "13 Bond premium on tax-exempt bond 250.00", 0), ("oid_adjustment", "10 Market discount 250.00", 0), ("nominee", "2 Early withdrawal penalty 250.00", 0), ("oid_adjustment", "Original issue discount 250.00", 1),
+    # The word of the income itself is no reason, and a table ends at the next heading.
+    ("nominee", "Interest checking 250.00", 0), ("nominee", "Interest of the other owner 250.00", 1), ("reported_before", "Interest reported to the IRS 250.00", 0), ("in_wages", "Ordinary dividends 250.00", 0),
+    ("bond_premium", "Bond premium\nAccount value 280.00 250.00", 0), ("bond_premium", "Security Interest Bond premium\nXYZ Corp 10.00 5.00\nYour account\nValue 280.00 250.00", 0)])
 def test_the_label_of_an_amount_names_the_reason(reason, text, lines):
     assert T._lines_with_the_reason(reason, 250, text) == lines
+    assert T._lines_with_the_reason("nominee", 250, "Interest 250.00", True) == 1 and T._lines_with_the_reason("bond_premium", 250, "Interest 250.00", True) == 0
+    assert T._lines_with_the_reason("nominee", 250, "9 Specified private activity bond interest 250.00", True) == 0
+    assert T._lines_with_the_reason("bond_premium", 250, "13 Bond premium on tax-exempt bond 250.00", taxable=False) == 1
     assert T._LABEL_OF_A_REASON.keys() == {name for names in T._TAKEN_OFF_REASONS.values() for name in names}
 
 
@@ -827,6 +835,12 @@ def test_dividends_lose_the_lower_rate_only_for_a_reason(tmp_path, category, day
     assert problem in said and bool(said) is bool(problem), said
 
 
+def test_the_premium_of_a_tax_exempt_bond_comes_off_its_own_interest(tmp_path):
+    _paper(tmp_path, "bank", ("8 Tax-exempt interest", "4,000.00"), ("13 Bond premium on tax-exempt bond", "250.00"))
+    record = _bank(interest=3750, parts=[4000, -250], category="tax_exempt_interest", taken=_less(250, "bond_premium", "tax_exempt_interest", doc_id="bank"))
+    assert not _said_of(tmp_path, record)
+
+
 def _listed(*sales):
     return "\n".join(line for name, day, proceeds, cost, term in sales for line in (
         f"Box 1b Date acquired {name} {day}", f"Box 1c Date sold {name} 12/03/2025", f"Box 1d Proceeds {name} {proceeds:,.2f}", f"Box 1e Cost or other basis {name} {cost:,.2f}",
@@ -860,6 +874,22 @@ def test_a_wash_sale_in_a_list_belongs_to_its_own_sale():
     first.insert(5, first.pop())
     moved = [_sale("A", 35000, 5000, name="a"), _sale("D", 35000, 30000, 700, name="b")]
     assert WASH in source_boxes.lots_in_text(moved, "\n".join(first))
+
+
+@pytest.mark.parametrize("bought", ["", "Various"])
+def test_a_blank_date_does_not_take_the_date_of_the_next_sale(bought):
+    text = (f"1b Date acquired {bought}\n1c Date sold 12/03/2025\n1d Proceeds 35,000.00\n1e Cost 5,000.00\n"
+            "1b Date acquired 02/03/2025\n1c Date sold 12/03/2025\n1d Proceeds 36,000.00\n1e Cost 30,000.00\n2 Short-term")
+    assert source_boxes.lots_in_text([_sale("E", 35000, 5000, name="a"), _sale("A", 36000, 30000, name="b")], text) == []
+    assert source_boxes.lots_in_text([_sale("E", 35000, 5000, name="a"), _sale("D", 36000, 30000, name="b")], text) == [TERM]
+    heading = "1b Date acquired\n1c Date sold\n1d Proceeds\n1e Cost\n"
+    assert source_boxes.lots_in_text([_sale("E", 35000, 5000, name="a"), _sale("D", 36000, 30000, name="b")], heading + text) == [TERM]
+
+
+def test_another_box_on_the_line_is_not_the_cost():
+    text = "\n".join(f"Box 1d Proceeds {proceeds}\nBox 1e Cost or other basis {cost} 4 Federal income tax withheld 0.00" for proceeds, cost in (("35,000.00", "5,000.00"), ("36,000.00", "30,000.00")))
+    assert source_boxes.lots_in_text([_sale("D", 35000, 5000, name="a"), _sale("D", 36000, 30000, name="b")], text) == []
+    assert source_boxes.lots_in_text([_sale("D", 35000, 30000, name="a"), _sale("D", 36000, 5000, name="b")], text) == [COST]
 
 
 def test_a_list_that_does_not_pair_its_boxes_says_nothing():

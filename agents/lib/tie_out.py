@@ -1080,17 +1080,25 @@ def _counted_there(category: str, amount: float, other: LedgerRecord | None, use
 # What the label of an amount says when it is that adjustment. The closing value of an account once passed as a bond premium.
 _LABEL_OF_A_REASON = {reason: re.compile(words, re.IGNORECASE) for reason, words in {
     "bond_premium": r"premium|amorti[sz]", "accrued_interest": r"accrued|purchased interest|interest (?:paid|purchased|bought)",
-    "oid_adjustment": r"\bOID\b|original issue|acquisition premium|discount", "nominee": r"nominee|owner|share|portion|behalf|belong|joint|interest|dividend|distribution|gain",
-    "reported_before": r"report|previous|prior|earlier|already|before|interest", "in_wages": r"wage|compensation|restricted|dividend|award|\bW-?2\b",
+    "oid_adjustment": r"\bOID\b|original issue|acquisition premium", "nominee": r"nominee|owner|share|portion|behalf|belong|joint",
+    "reported_before": r"previous|prior|earlier|already|before|last year", "in_wages": r"wage|compensation|restricted|award|\bW-?2\b",
     HELD_SHORT: r"\bheld\b|holding|non-?\s?qualified|not qualified"}.items()}
 
 
-def _lines_with_the_reason(reason: str, amount: float, text: str) -> int:
+# Words of another box of the form, which never lowers taxable interest: boxes 2, 9, 10 and 13 of a Form 1099-INT.
+_ANOTHER_BOX = re.compile(r"early withdrawal penalty|specified private activity bond interest|market discount|bond premium on tax-?\s?exempt|tax-?\s?exempt interest", re.IGNORECASE)
+_NAMES_THE_INCOME = re.compile("interest|dividend|distribution|gain|report", re.IGNORECASE)
+
+
+def _lines_with_the_reason(reason: str, amount: float, text: str, other_paper: bool = False, taxable: bool = True) -> int:
     """How many different lines print an amount as this adjustment: the label stands on its line, over an amount that has no words of its own, or over the
-    column of a table."""
+    column of a table. `other_paper`: the form for the other owner, or that of the earlier year, prints the amount as plain income."""
     found, label, over = set(), "", False
     words = _LABEL_OF_A_REASON[reason]
+    if other_paper and reason in ("nominee", "reported_before"):
+        words = re.compile(f"{words.pattern}|{_NAMES_THE_INCOME.pattern}", re.IGNORECASE)
     for line in text.splitlines():
+        line = _ANOTHER_BOX.sub("another box", line) if taxable else line
         amounts = source_reconciliation._ROW_AMOUNT.findall(line)
         own_words = bool(re.search(r"[A-Za-z]{3}", line))
         if printed_cents(amount) in parse_utils._printed_numbers(line) and (
@@ -1098,7 +1106,8 @@ def _lines_with_the_reason(reason: str, amount: float, text: str) -> int:
             found.add(" ".join(line.split()))
         if own_words:
             label = line
-        over = over or bool(words.search(line)) and not amounts
+            if not amounts:  # a heading, and one of a table names other columns too
+                over = bool(words.search(line)) and len(re.findall(r"[A-Za-z]{3,}", words.sub(" ", line))) > 1
     return len(found)
 
 
@@ -1119,7 +1128,8 @@ def _shown_for(record: LedgerRecord, category: str, row: dict, paper: LedgerReco
     if (problem := _shown_by(record, category, amount, paper, sources)) or paper is None:
         return problem
     lines = 1
-    if _is_pdf(paper) and not (lines := _lines_with_the_reason(reason, amount, "\n".join(sources.pages(paper.file).values()))):
+    if _is_pdf(paper) and not (lines := _lines_with_the_reason(reason, amount, "\n".join(sources.pages(paper.file).values()), paper.file != record.file,
+                                                                category not in ("tax_exempt_interest", "municipal_interest"))):
         return (f"{redact(paper.doc_id)} prints the amount, and not as {reason.replace('_', ' ')}. Give the paper that names it so. If no paper does, ask the person, and write "
                 f'"{CONFIRMED}": true in place of doc_id')
     used[paper.doc_id, category, printed_cents(amount)] += 1
