@@ -1370,15 +1370,14 @@ def _check_taxable_benefits(result: dict, profile: dict) -> None:
     if problem:
         raise Blocked(f"Taxable Social Security: {problem}")
     sheet, flags = result["social_security_worksheet"]["inputs"], _section(profile, "flags")
-    # Without an answer the worksheet may only say "together", which makes the most taxable.
-    if _canonical_status(status, "line 6b") == "MFS" and sheet["lived_apart_from_spouse_all_year"] is not (
-            flags.get("lived_apart_from_spouse_all_year") or False):
+    apart = flags.get("lived_apart_from_spouse_all_year")
+    if _canonical_status(status, "line 6b") == "MFS" and (not isinstance(apart, bool) or sheet["lived_apart_from_spouse_all_year"] is not apart):
         raise Blocked("Taxable Social Security: the worksheet and flags.lived_apart_from_spouse_all_year of the profile do not say the same. Ask the person if "
                       "they lived apart from their spouse for all of the year, write the answer in the profile, and correct the one that is wrong.")
     if not sheet["excluded_income_addbacks"] and any(flags.get(flag) is True for flag in (
-            "has_adoption_expenses", "lives_abroad", "claims_foreign_earned_income_exclusion")):
-        print("NOTE: excluded_income_addbacks is 0 in the Social Security worksheet. Adoption benefits from an employer (Form 8839) and the foreign income and "
-              "housing amounts of Form 2555 are not taxed, and they still make more of the benefits taxable. If this return has any, add them there.", file=sys.stderr)
+            "has_adoption_expenses", "lives_abroad", "claims_foreign_earned_income_exclusion", "bona_fide_territory_resident")):
+        print("NOTE: excluded_income_addbacks is 0 in the Social Security worksheet. Adoption benefits from an employer (Form 8839), the foreign income and "
+              "housing amounts of Form 2555 and the excluded income of a U.S. territory are not taxed, and they still make more of the benefits taxable. If this return has any, add them there.", file=sys.stderr)
 
 
 _SCHEDULE_D_NETS = (("part_i_short_term", "line_7_net_short_term"), ("part_ii_long_term", "line_15_net_long_term"))

@@ -98,14 +98,20 @@ def test_a_spouse_who_lived_apart_is_the_answer_of_the_profile(checked, answer):
     assert code == 2 and "flags.lived_apart_from_spouse_all_year" in text
 
 
-@pytest.mark.parametrize("answer, apart, taxable", [(True, True, 0), (False, False, 17000), (None, False, 17000)])
-def test_the_same_answer_passes_and_so_does_the_higher_tax_without_one(checked, answer, apart, taxable):
+@pytest.mark.parametrize("answer, apart, taxable", [(True, True, 0), (False, False, 17000)])
+def test_the_same_answer_passes(checked, answer, apart, taxable):
     code, text = checked(taxable, _worksheet(other_income=10000, filing_status="MFS", lived_apart_from_spouse_all_year=apart),
                          profile={"filing_status": "MFS", "flags": {"lived_apart_from_spouse_all_year": answer}}, **APART)
     assert code == 0, text
 
 
-@pytest.mark.parametrize("flag", ["has_adoption_expenses", "lives_abroad", "claims_foreign_earned_income_exclusion"])
+def test_without_an_answer_the_higher_tax_is_no_answer_either(checked):
+    code, text = checked(17000, _worksheet(other_income=10000, filing_status="MFS", lived_apart_from_spouse_all_year=False),
+                         profile={"filing_status": "MFS"}, **APART)
+    assert code == 2 and "Ask the person" in text
+
+
+@pytest.mark.parametrize("flag", ["has_adoption_expenses", "lives_abroad", "bona_fide_territory_resident", "claims_foreign_earned_income_exclusion"])
 def test_income_that_was_left_out_of_the_return_is_named(checked, flag):
     """The return does not show it, so nothing can be compared: 10,000 of adoption benefits made 4,000 of the benefits taxable."""
     said = "excluded_income_addbacks is 0"
@@ -223,11 +229,15 @@ def test_a_part_of_box_1a_that_was_taken_off_comes_off_box_1b_too():
     record = {"doc_id": "rsu", "file": "documents/rsu.pdf", "form_type": "1099-DIV", "payer": "Payer", "person": "primary", "skipped": None,
               "key_boxes": {"ordinary_dividends": 0, "qualified_dividends": 1000}, "amount_parts": {"ordinary_dividends": [1000, -1000]},
               "taken_off": {"ordinary_dividends": [row]}}
-    assert "take the same part off" in T._qualified_above_ordinary(T.load_ledger({"records": [record]}))[0]
+    assert "what box 1b has of it" in T._qualified_above_ordinary(T.load_ledger({"records": [record]}))[0]
     record["key_boxes"]["qualified_dividends"] = 0
     record["amount_parts"]["qualified_dividends"] = [1000, -1000]
     record["taken_off"]["qualified_dividends"] = [row]
     assert T._qualified_above_ordinary(T.load_ledger({"records": [record]})) == []
+    # Pay on Form W-2 that stays in box 1a is taxed twice.
+    record["key_boxes"]["ordinary_dividends"] = 1000
+    del record["amount_parts"]["ordinary_dividends"], record["taken_off"]["ordinary_dividends"]
+    assert "taxed twice" in T._qualified_above_ordinary(T.load_ledger({"records": [record]}))[0]
 
 
 def test_each_paper_is_checked_because_the_sum_can_hide_it():

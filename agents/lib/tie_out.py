@@ -1026,12 +1026,21 @@ _SHARES = frozenset({"taxable_interest", "ordinary_dividends", "capital_gain_dis
 
 def _qualified_above_ordinary(ledger: list[LedgerRecord]) -> list[str]:
     """Each paper by itself: ordinary dividends of another payer can hide it in the sums of lines 3a and 3b."""
-    boxes = [(record, dict(record.key_boxes)) for record in ledger if record.skipped is None]
-    return [f"{redact(record.doc_id)} has {its['qualified_dividends']:,.2f} of qualified dividends (box 1b) and {its.get('ordinary_dividends', 0):,.2f} of ordinary "
-            "ones (box 1a). Box 1b is a part of box 1a, so it is never more. " + (
-                "Something was taken off box 1a: take the same part off box 1b too, in amount_parts and taken_off."
-                if "ordinary_dividends" in (record.taken_off or {}) else "Read both boxes again (/tax-parse).")
-            for record, its in boxes if its.get("qualified_dividends", 0) > its.get("ordinary_dividends", 0) + .01]
+    stops = []
+    for record in ledger:
+        if record.skipped is not None:
+            continue
+        boxes, rows = dict(record.key_boxes), record.taken_off or {}
+        qualified, ordinary = boxes.get("qualified_dividends", 0), boxes.get("ordinary_dividends", 0)
+        in_pay, in_pay_1a = (sum(row["amount"] for row in rows.get(name, []) if row["reason"] == "in_wages") for name in ("qualified_dividends", "ordinary_dividends"))
+        if qualified > ordinary + .01:
+            stops.append(f"{redact(record.doc_id)} has {qualified:,.2f} of qualified dividends (box 1b) and {ordinary:,.2f} of ordinary ones (box 1a). Box 1b is a part of "
+                         "box 1a, so it is never more. " + ("Something was taken off box 1a: take what box 1b has of it off box 1b too, in amount_parts and taken_off."
+                                                             if "ordinary_dividends" in rows else "Read both boxes again (/tax-parse)."))
+        if in_pay > in_pay_1a + .01:
+            stops.append(f"{redact(record.doc_id)} takes {in_pay:,.2f} off box 1b as pay on Form W-2, and {in_pay_1a:,.2f} off box 1a. The rest would be taxed twice. "
+                         "Take the same pay off ordinary_dividends too.")
+    return stops
 
 
 def _less_is_less_tax(category: str) -> bool:
