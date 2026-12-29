@@ -12,7 +12,7 @@ from agents.lib import material_evidence as ME
 from agents.lib import return_builder as RB
 from agents.lib import scenario
 from agents.lib import tie_out as T
-from tests.test_return_builder import _workspace
+from tests.test_return_builder import _law, _workspace
 
 BENEFITS = {"ss_benefits": 20000, "other_income": 100000, "tax_exempt_interest": 0, "adjustments": 0, "filing_status": "MFJ",
             "lived_apart_from_spouse_all_year": None, "lump_sum_prior_year_benefits": 0, "excluded_income_addbacks": 0}
@@ -22,12 +22,17 @@ def _worksheet(confirmed=True, year=2026, **inputs):
     return {"social_security_worksheet": {"tax_year": year, "regular_worksheet_confirmed": confirmed, "inputs": {**BENEFITS, **inputs}}}
 
 
+APART = {"records": ({"taxable_interest": 10000}, {"ss_benefits": 20000}), "line_2b_taxable_interest": 10000}
+
+
 @pytest.fixture
 def checked(tmp_path, capsys):
     """Build the return, then the same command that comes before the final package. Gives its exit code and what it printed."""
     def run(taxable, extra=None, records=({"taxable_interest": 100000}, {"ss_benefits": 20000}), profile=None, **lines):
+        law = _law()
+        law["federal"]["filing_statuses"]["mfs"] = law["federal"]["filing_statuses"]["mfj"]
         ws = _workspace(tmp_path, {"line_2b_taxable_interest": 100000, "line_6a_social_security": 20000, "line_6b_taxable_ss": taxable,
-                                   "line_12_standard_deduction": 30000, **lines}, records=records, extra=extra)
+                                   "line_12_standard_deduction": 30000, **lines}, records=records, extra=extra, law=law)
         if profile:
             whose = json.loads((ws / "taxpayer_profile.json").read_text())
             (ws / "taxpayer_profile.json").write_text(json.dumps({**whose, **profile}))
@@ -85,12 +90,39 @@ def test_a_lump_sum_without_the_election_is_the_regular_worksheet(checked):
     assert code == 0, text
 
 
-def test_a_spouse_who_lived_apart_is_the_answer_of_the_profile(checked):
+@pytest.mark.parametrize("answer", [False, None])
+def test_a_spouse_who_lived_apart_is_the_answer_of_the_profile(checked, answer):
     """10,000 of interest: apart all year, 10,000 + 10,000 is under 25,000 and nothing is taxable. Together, 85% of 20,000 is taxable."""
-    case = {"records": ({"taxable_interest": 10000}, {"ss_benefits": 20000}), "line_2b_taxable_interest": 10000}
     evidence = _worksheet(other_income=10000, filing_status="MFS", lived_apart_from_spouse_all_year=True)
-    code, text = checked(0, evidence, profile={"filing_status": "MFS", "flags": {"lived_apart_from_spouse_all_year": False}}, **case)
+    code, text = checked(0, evidence, profile={"filing_status": "MFS", "flags": {"lived_apart_from_spouse_all_year": answer}}, **APART)
     assert code == 2 and "flags.lived_apart_from_spouse_all_year" in text
+
+
+@pytest.mark.parametrize("answer, apart, taxable", [(True, True, 0), (False, False, 17000), (None, False, 17000)])
+def test_the_same_answer_passes_and_so_does_the_higher_tax_without_one(checked, answer, apart, taxable):
+    code, text = checked(taxable, _worksheet(other_income=10000, filing_status="MFS", lived_apart_from_spouse_all_year=apart),
+                         profile={"filing_status": "MFS", "flags": {"lived_apart_from_spouse_all_year": answer}}, **APART)
+    assert code == 0, text
+
+
+@pytest.mark.parametrize("flag", ["has_adoption_expenses", "lives_abroad", "claims_foreign_earned_income_exclusion"])
+def test_income_that_was_left_out_of_the_return_is_named(checked, flag):
+    """The return does not show it, so nothing can be compared: 10,000 of adoption benefits made 4,000 of the benefits taxable."""
+    said = "excluded_income_addbacks is 0"
+    assert said in checked(17000, _worksheet(), profile={"flags": {flag: True}})[1]
+
+
+def test_nothing_is_said_without_such_income(checked):
+    assert "excluded_income_addbacks" not in checked(17000, _worksheet(), profile={"flags": {"lives_abroad": False}})[1]
+
+
+@pytest.mark.parametrize("amount", [float("nan"), float("inf"), -2500])
+def test_an_unusable_amount_of_student_loan_interest_stops(checked, amount):
+    """NaN compares as "no difference" with everything, so a worksheet with 30,000 of adjustments passed."""
+    evidence = _loan(30000)
+    evidence["schedule_1_support"]["rows"][1]["amount"] = amount
+    code, text = checked(0, evidence, **LOAN)
+    assert code == 2 and "line 21" in text and "amount" in text
 
 
 # --- student loan interest is no adjustment of the worksheet
@@ -183,6 +215,19 @@ def _dividends(*papers):
                for number, (ordinary, qualified) in enumerate(papers)]
     form = {"line_3b_ordinary_dividends": sum(paper[0] for paper in papers), "line_3a_qualified_dividends": sum(paper[1] for paper in papers)}
     return " ".join(T.evaluate(T.load_ledger({"records": records}), {"form_1040": form}, [record["file"] for record in records]).missing_result_targets)
+
+
+def test_a_part_of_box_1a_that_was_taken_off_comes_off_box_1b_too():
+    """Dividends on restricted stock are pay on Form W-2. Both boxes were read right, so "read again" would not help."""
+    row = {"amount": 1000, "reason": "in_wages", "confirmed_by_person": True}
+    record = {"doc_id": "rsu", "file": "documents/rsu.pdf", "form_type": "1099-DIV", "payer": "Payer", "person": "primary", "skipped": None,
+              "key_boxes": {"ordinary_dividends": 0, "qualified_dividends": 1000}, "amount_parts": {"ordinary_dividends": [1000, -1000]},
+              "taken_off": {"ordinary_dividends": [row]}}
+    assert "take the same part off" in T._qualified_above_ordinary(T.load_ledger({"records": [record]}))[0]
+    record["key_boxes"]["qualified_dividends"] = 0
+    record["amount_parts"]["qualified_dividends"] = [1000, -1000]
+    record["taken_off"]["qualified_dividends"] = [row]
+    assert T._qualified_above_ordinary(T.load_ledger({"records": [record]})) == []
 
 
 def test_each_paper_is_checked_because_the_sum_can_hide_it():

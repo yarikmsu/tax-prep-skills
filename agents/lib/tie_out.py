@@ -1018,7 +1018,7 @@ _DAYS_TO_HOLD = {"qualified_dividends": 60, "qbi_dividends": 45}
 _INTEREST_REASONS = ("nominee", "accrued_interest", "bond_premium", "oid_adjustment")
 _TAKEN_OFF_REASONS = {
     "taxable_interest": (*_INTEREST_REASONS, "reported_before"), "tax_exempt_interest": _INTEREST_REASONS, "municipal_interest": _INTEREST_REASONS,
-    "ordinary_dividends": ("nominee", "in_wages"), "qualified_dividends": (HELD_SHORT, "nominee"), "qbi_dividends": (HELD_SHORT, "nominee"), **dict.fromkeys(("fund_ordinary_dividends", "capital_gain_distributions", "exempt_interest_dividends"), ("nominee",))}
+    "ordinary_dividends": ("nominee", "in_wages"), "qualified_dividends": (HELD_SHORT, "nominee", "in_wages"), "qbi_dividends": (HELD_SHORT, "nominee"), **dict.fromkeys(("fund_ordinary_dividends", "capital_gain_distributions", "exempt_interest_dividends"), ("nominee",))}
 # Two of these are never the same money. A part of a box, such as the REIT dividends in the ordinary ones, is no other share of it.
 _SHARES = frozenset({"taxable_interest", "ordinary_dividends", "capital_gain_distributions", "tax_exempt_interest", "miscellaneous_other_income", "self_employment_gross",
                      "personal_1099k", "state_refund_1099g", "unemployment_compensation", "government_family_leave", "rental_gross_rents", "gambling_winnings", "capital_proceeds"})
@@ -1028,7 +1028,9 @@ def _qualified_above_ordinary(ledger: list[LedgerRecord]) -> list[str]:
     """Each paper by itself: ordinary dividends of another payer can hide it in the sums of lines 3a and 3b."""
     boxes = [(record, dict(record.key_boxes)) for record in ledger if record.skipped is None]
     return [f"{redact(record.doc_id)} has {its['qualified_dividends']:,.2f} of qualified dividends (box 1b) and {its.get('ordinary_dividends', 0):,.2f} of ordinary "
-            "ones (box 1a). Box 1b is a part of box 1a, so it is never more. Read both boxes again (/tax-parse)."
+            "ones (box 1a). Box 1b is a part of box 1a, so it is never more. " + (
+                "Something was taken off box 1a: take the same part off box 1b too, in amount_parts and taken_off."
+                if "ordinary_dividends" in (record.taken_off or {}) else "Read both boxes again (/tax-parse).")
             for record, its in boxes if its.get("qualified_dividends", 0) > its.get("ordinary_dividends", 0) + .01]
 
 

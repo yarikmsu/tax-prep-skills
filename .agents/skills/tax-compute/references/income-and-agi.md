@@ -271,7 +271,7 @@ the worksheet:
 - `adjustments` = Schedule 1 lines 11 to 20, 23 and 25, WITHOUT student loan
   interest (line 21): the worksheet does not take it off
 - `excluded_income_addbacks` = Pub 915 line-5-region add-backs that re-enter
-  provisional income: Form 2555 FEIE/housing exclusions, excluded adoption
+  provisional income: Form 2555 lines 45 and 50, excluded adoption
   benefits (8839), **Form 8815 excluded savings-bond interest** (the worksheet
   uses PRE-exclusion Schedule B line 2, not the post-exclusion 1040 line 2b —
   pass the excluded portion here), excluded territory income — REQUIRED for

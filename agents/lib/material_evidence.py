@@ -721,7 +721,12 @@ def regular_worksheet_confirmed(result: dict) -> bool:
 
 def worksheet_adjustments(result: dict) -> float:
     """What the Social Security worksheet takes off: Schedule 1 lines 11 to 20, 23 and 25, so line 10 without student loan interest (line 21)."""
-    loan = sum(row["amount"] for row in _rows_of(result, "schedule_1_support", ("21",)) if type(row.get("amount")) in (int, float))
+    loan = 0.0
+    for row in _rows_of(result, "schedule_1_support", ("21",)):
+        amount = row.get("amount")
+        if isinstance(amount, bool) or not isinstance(amount, (int, float)) or not 0 <= amount < math.inf:
+            raise ValueError("the row for line 21 in schedule_1_support.rows needs an amount of zero or more")
+        loan += amount
     return round(((result.get("form_1040") or {}).get("line_10_adjustments") or 0) - loan, 2)
 
 
