@@ -8,11 +8,15 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 # A command block that calls the engine, and the next fenced block: what the page says it prints.
 _STEP = re.compile(r"```bash\n(sh agents/lib/run\.sh -m agents\.lib\.(\w+).*?)```.*?```\n(.*?)```", re.S)
-STEPS = {name: (command, printed) for command, name, printed in _STEP.findall((REPO / "docs" / "QUICKSTART.md").read_text())}
+PAGE = (REPO / "docs" / "QUICKSTART.md").read_text()
+STEPS = {name: (command, printed) for command, name, printed in _STEP.findall(PAGE)}
 
 
 def test_the_page_still_shows_both_steps():
     assert set(STEPS) == {"projection", "loss_harvest"}
+    # Each engine command on the page is one of them, and each shows what it prints.
+    assert len(re.findall(r"-m\s+agents\.lib\.", PAGE)) == 2
+    assert all(printed.strip() for _, printed in STEPS.values())
 
 
 @pytest.mark.parametrize("name", sorted(STEPS))

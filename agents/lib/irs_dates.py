@@ -56,22 +56,22 @@ from agents.lib.capabilities import _USPS_STATES  # noqa: E402
 _ONE_DAY = datetime.timedelta(days=1)
 
 
-def last_short_term_day(acquired: datetime.date) -> datetime.date:
-    """The last sale date still short-term (§1222): the end of one calendar year.
+def anniversary(acquired: datetime.date, years: int = 1) -> datetime.date:
+    """The last day of that many calendar years. A sale must be later to be held longer.
 
     Pub. 544 counts from the day AFTER the purchase through the day of the sale,
     so a year across February 29 has 366 days and is still not MORE than one.
     """
     start = acquired + _ONE_DAY
     try:
-        return start.replace(year=start.year + 1) - _ONE_DAY
+        return start.replace(year=start.year + years) - _ONE_DAY
     except ValueError:  # counted from February 29
-        return datetime.date(start.year + 1, 2, 28)
+        return datetime.date(start.year + years, 2, 28)
 
 
 def holding_period(acquired: datetime.date, sold: datetime.date) -> 'Literal["short", "long"]':
-    """Long-term means held MORE than one calendar year."""
-    return "long" if sold > last_short_term_day(acquired) else "short"
+    """Long-term means held MORE than one calendar year (§1222)."""
+    return "long" if sold > anniversary(acquired) else "short"
 
 
 def _nth_weekday(year: int, month: int, weekday: int, n: int) -> datetime.date:

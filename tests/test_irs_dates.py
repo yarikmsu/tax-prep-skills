@@ -12,9 +12,9 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from agents.lib.irs_dates import (  # noqa: E402
+    anniversary,
     dc_legal_holidays,
     holding_period,
-    last_short_term_day,
     next_business_day,
     next_business_day_state,
     state_conforms_to_federal_holidays,
@@ -324,6 +324,6 @@ class TestHoldingPeriod:
     ])
     def test_the_year_ends_by_the_calendar(self, acquired, last_short):
         bought, last = map(datetime.date.fromisoformat, (acquired, last_short))
-        assert last_short_term_day(bought) == last
+        assert anniversary(bought) == last
         assert holding_period(bought, last) == "short"
         assert holding_period(bought, last + datetime.timedelta(days=1)) == "long"

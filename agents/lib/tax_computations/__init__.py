@@ -25,7 +25,7 @@ from dataclasses import dataclass
 # shadow. Nothing needed it: `run.sh -m` and the package's own `__main__.py`
 # both start at the root, `state/ny.py` imports the same way with no shim, and
 # importing `agents.lib.irs_dates` is what fires the host-interpreter guard.
-from agents.lib.irs_dates import holding_period
+from agents.lib.irs_dates import anniversary, holding_period
 from agents.lib.secure_fs import redact
 
 # SE tax filing threshold per IRS rules
@@ -3487,17 +3487,6 @@ def _espp_date(raw, label: str) -> datetime.date:
         raise ValueError(f"{label} {raw!r} is not a valid YYYY-MM-DD date: {redact(e)}")
 
 
-def _add_years(d: datetime.date, years: int) -> datetime.date:
-    """The date `years` calendar years after d, collapsing Feb 29 → Feb 28 in a
-    non-leap target year (so a leap-day anniversary lands on the last valid
-    February day rather than raising)."""
-    try:
-        return d.replace(year=d.year + years)
-    except ValueError:
-        # Only Feb 29 can fail — map to Feb 28 of the target year.
-        return d.replace(year=d.year + years, day=28)
-
-
 def compute_espp_disposition(
     shares: float,
     grant_fmv_per_share: float,
@@ -3559,8 +3548,8 @@ def compute_espp_disposition(
 
     price_total = round(price * n, 2)
     notes = []
-    qualifying = (sd > _add_years(gd, _ESPP_QUALIFYING_GRANT_YEARS)
-                  and sd > _add_years(pd, _ESPP_QUALIFYING_PURCHASE_YEARS))
+    qualifying = (sd > anniversary(gd, _ESPP_QUALIFYING_GRANT_YEARS)
+                  and sd > anniversary(pd, _ESPP_QUALIFYING_PURCHASE_YEARS))
 
     if qualifying:
         grant_discount = max(0.0, (g_fmv - price)) * n

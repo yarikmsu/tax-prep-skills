@@ -297,6 +297,19 @@ def test_wa_harvest_refuses_a_holding_period_carried_between_planned_sales():
     assert report.state_excise_note in lh.render_markdown(report)
 
 
+def test_wa_harvest_refuses_days_carried_with_less_than_a_cent():
+    build, _, _, _, h = harvest_case()
+    # LT's 4 cents over 100 shares give NEW's one share no cent of basis, but 1,079 days.
+    h['lots'][0].update(cost_basis=100.04)
+    h['lots'].append(dict(h['lots'][0], id='NEW', acquired='2025-12-01', quantity=1, cost_basis=1100))
+    h['recent_transactions'] = [dict(ticker='ABC', account='Taxable', date='2025-12-01', kind='buy', quantity=1)]
+    h['wa_harvest']['taxable_lots'] = dict(LT=True, NEW=True)
+    report = build()
+    new = next(lot for lot in report.lots if lot.id == 'NEW')
+    assert (new.basis_received, new.long_term_loss) == (0, 1000)
+    assert report.state_savings == 0 and 'holding periods carried between planned sales' in report.state_excise_note
+
+
 def test_wa_harvest_refuses_when_another_order_moves_long_term_loss_off_a_lot():
     from agents.lib import loss_harvest as lh
     build, _, _, _, h = harvest_case()

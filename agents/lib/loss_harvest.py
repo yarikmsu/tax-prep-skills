@@ -52,7 +52,7 @@ from typing import Literal, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from agents.lib.capabilities import CapabilityError, in_community_property_state  # noqa: E402
-from agents.lib.irs_dates import dc_legal_holidays, holding_period, last_short_term_day  # noqa: E402
+from agents.lib.irs_dates import anniversary, dc_legal_holidays, holding_period  # noqa: E402
 from agents.lib.projection import (  # noqa: E402
     ProjectionError,
     _cache_state_code,
@@ -1067,7 +1067,10 @@ def _match_sales(
             allowed = loss_slice.cents - used_cents
             if used_shares < loss_slice.quantity:
                 destinations.add("allowed")
-            if holding_period(as_of - datetime.timedelta(days=loss_slice.holding_days), as_of) == "long":
+            # Days a wash sale carried over have no dates of their own. No IRS text says which
+            # year they fill, so they are counted, and the report says so.
+            carried = loss_slice.holding_days != (as_of - lot.acquired).days
+            if loss_slice.holding_days > 365 if carried else derive_holding_period(lot.acquired, as_of) == "long":
                 long_cents += allowed
             else:
                 short_cents += allowed
@@ -1876,7 +1879,8 @@ def _wa_harvest_pricer(result, profile, tax_law, holdings, year, lots, as_of):
         return None, "Classify every eligible LT lot with a boolean in wa_harvest.taxable_lots."
     # build_harvest refuses an as_of outside the tax year before this runs.
     for lot in lt_lots:
-        if lot.basis_received and taxable[lot.id]:
+        # Days can come over with less than a cent of basis.
+        if taxable[lot.id] and (lot.basis_received or lot.holding_period == "short"):
             return None, "Confirm WA treatment of holding periods carried between planned sales."
     if args.get("other_jurisdiction_credits") or args.get("b_o_tax_paid_on_same_gains"):
         return None, "WA credit allocations must be repriced for the proposed sales; not modeled."
@@ -2069,7 +2073,7 @@ def _sale_valid_through(as_of: datetime.date, year: int, sold: 'list[HoldingLot]
         limits.append(later_purchase - window - datetime.timedelta(days=1))
     if covered_through is not None:
         limits.append(covered_through)
-    limits += [last_short_term_day(lot.acquired) for lot in sold if lot.holding_period == "short"]
+    limits += [anniversary(lot.acquired) for lot in sold if lot.holding_period == "short"]
     if order_matters or any(lot.basis_received for lot in sold):
         # The holding periods of transferred slices can change separately, in
         # the plan or in another order of same-day purchases.
@@ -2953,6 +2957,9 @@ def render_markdown(r: HarvestReport) -> str:
                  "Known taxable shares outside the plan carry basis into their eventual "
                  "sale. The seller's own IRA or Roth IRA permanently loses the matched "
                  "loss. Missing purchase facts can leave replacement basis unresolved."] if matching else []),
+              *(["- **Holding days carried over by a wash sale are counted.** More than 365 in all is "
+                 "long-term. If a replacement lot is close to one year in all, confirm its term with "
+                 "the broker."] if adjustments else []),
               *no_buy,
               *(["- **Tax-advantaged-account lots are excluded from harvest** (`tax_advantaged: "
                  "true` per lot in `holdings.json`). §165 does not allow Schedule D capital "
