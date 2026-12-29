@@ -77,6 +77,8 @@ from agents.lib.projection import (  # noqa: E402
     resolve_as_of,
     elapsed_fraction,
     full_year_withholding,
+    pay_figure_problem,
+    require_pay_figures,
     load_prior_baseline,
     newest_payday,
     paychecks_available_for_year,
@@ -515,6 +517,13 @@ def _prior_state_tax_agi(spec: StateTrueUpSpec, prior):
     return tax, agi
 
 
+def _pay_on(result: dict) -> float:
+    """Above zero where the finished return shows wages or tax withheld."""
+    form = result.get("form_1040") or {}
+    return sum(_num(form.get(line), f"form_1040.{line}") for line in (
+        "line_1a_wages", "line_1z_total_wages", "line_25a_w2_withholding", "line_25b_1099_withholding", "line_25d_total_withholding"))
+
+
 def _state_payments(spec: StateTrueUpSpec, inputs: dict, as_of: datetime.date):
     frac = elapsed_fraction(as_of)
     if frac <= 0:
@@ -774,6 +783,8 @@ def _build_state_true_up(spec: StateTrueUpSpec, result: dict, inputs: dict, prio
     if state_inputs is None or (spec.cache_required and not tax_law):
         return None
     tax, agi = state_inputs
+    if problem := pay_figure_problem(inputs, "state_withholding", _pay_on(result)):
+        raise WithholdingError(problem + ".")
     payments = _state_payments(spec, inputs, as_of)
     requirement = spec.requirement(spec, result, tax, agi, payments, prior, inputs,
                                    filing_status, year, tax_law, profile)
@@ -1195,6 +1206,7 @@ def _main(argv: list) -> int:
         # prior-year fields, so the guard is one function rather than two
         # copies. Raises ProjectionError, which this block already catches.
         _require_inputs_tax_year(proj_inputs, year)
+        require_pay_figures(proj_inputs, "federal_withholding", on_the_return=_pay_on(result))
 
         today = (datetime.date.fromisoformat(args.today) if args.today
                  else datetime.date.today())

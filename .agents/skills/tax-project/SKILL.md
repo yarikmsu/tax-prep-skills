@@ -91,7 +91,7 @@ So a failure to RUN this check IS the blocking condition, never a step to skip.
    allocation evidence leaves the state balance and schedule unavailable.
    If absent, copy
    `agents/templates/projection_inputs_template.json` to the workspace and interview the
-   user for: YTD wages, YTD federal + state withholding, pay frequency, as-of date, and any
+   user for: YTD wages, YTD federal + state withholding (0 is an answer; a blank beside other pay is refused), pay frequency, as-of date, and any
    known lumpy items (year-end bonus, RSU vesting, capital gains, self-employment net,
    and — for TY2025-2028 — the OBBBA **Schedule 1-A** total via `forecast_overrides.schedule_1a`,
    estimated with `compute_schedule_1a`: tips + overtime premium + car-loan + senior, a

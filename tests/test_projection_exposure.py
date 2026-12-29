@@ -603,7 +603,7 @@ def test_missing_or_malformed_indexed_amt_law_refuses(field,bad):
 def test_projection_cli_reads_premium_year_cache_without_mutating_inputs(tmp_path, regular_only):
     secure_path(tmp_path)
     proj,profile,law=regular_credit_case() if regular_only else amt_case()
-    inputs=old._declared_standard({"tax_year":2026,"as_of_date":"12-31","ytd":{"wages":200000},
+    inputs=old._declared_standard({"tax_year":2026,"as_of_date":"12-31","ytd":{"wages":200000,"federal_withholding":0,"state_withholding":0},
         "amt_projection":proj.amt_projection,
         "foreign_tax_credit_projection":proj.foreign_tax_credit_projection,
         "irmaa_projection":irmaa_inputs()})

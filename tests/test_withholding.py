@@ -157,7 +157,7 @@ class _FakePrior:
 def _proj_inputs(ytd_wh, est=0, prior_base=None, prior_agi=None):
     inputs = {
         "pay_frequency": "biweekly",
-        "ytd": {"federal_withholding": ytd_wh},
+        "ytd": {"federal_withholding": ytd_wh, "state_withholding": 0},
         "estimated_payments_made": {"federal": est},
     }
     if prior_base is not None:

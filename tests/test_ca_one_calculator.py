@@ -124,7 +124,7 @@ UNFETCHED = json.dumps(_last_year(_exemptions(None, None))).encode()
     (None, b"{", 0), (None, b"\xff\xfe", 0), (None, None, 0)])
 def test_the_command_reads_last_years_law_file(tmp_path, capsys, archived, open_copy, credit):
     files = {"projection_inputs.json": _declared_standard({"tax_year": 2026, "pay_frequency": "biweekly",
-                                                           "ytd": {"wages": 65500}}),
+                                                           "ytd": {"wages": 65500, "federal_withholding": 0, "state_withholding": 0}}),
              "taxpayer_profile.json": {**FAMILY, "tax_year": 2026}, "tax_law_2026.json": _law(),
              "archive/2025/result.json": {"meta": {"tax_year": 2025}},
              "archive/2025/taxpayer_profile.json": {**FAMILY, "tax_year": 2025}}

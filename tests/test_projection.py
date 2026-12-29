@@ -1796,6 +1796,8 @@ def test_cli_preserves_a_stored_as_of_on_a_closed_year(tmp_path):
     inputs["tax_year"] = 2025
     (ws / "projection_inputs.json").write_text(json.dumps(inputs))
     shutil.rmtree(ws / "archive")
+    profile = json.loads((ws / "taxpayer_profile.json").read_text())
+    (ws / "taxpayer_profile.json").write_text(json.dumps({**profile, "tax_year": 2025}))
 
     base = [sys.executable, "-m", "agents.lib.projection",
             "--inputs", str(ws / "projection_inputs.json"),
@@ -2913,6 +2915,8 @@ def test_cli_defaults_a_closed_year_to_december_31(tmp_path):
     inputs["tax_year"] = 2025
     (ws / "projection_inputs.json").write_text(json.dumps(inputs))
     shutil.rmtree(ws / "archive")
+    profile = json.loads((ws / "taxpayer_profile.json").read_text())
+    (ws / "taxpayer_profile.json").write_text(json.dumps({**profile, "tax_year": 2025}))
 
     cmd = [sys.executable, "-m", "agents.lib.projection",
            "--inputs", str(ws / "projection_inputs.json"),
@@ -7036,7 +7040,7 @@ def test_the_shipped_template_refuses_until_every_declaration_is_answered(
     projected here, so the state figure is never read."""
     template = json.loads((REPO / "agents" / "templates"
                            / "projection_inputs_template.json").read_text())
-    template["ytd"]["wages"] = 50000
+    template["ytd"].update(wages=50000, federal_withholding=6000)
     args = _cli_workspace(tmp_path, {})
     for key in ("charitable_cash_gifts", "itemized_deductions"):
         (tmp_path / "projection_inputs.json").write_text(json.dumps(template))
