@@ -74,7 +74,7 @@ LEDGER_FIELDS = frozenset({
     "source_sha256", "broker_sales", "digital_proceeds",
     "source_form",
     "business_receipts", "business_activity_id", "business_costs",
-    "amount_parts", "read_by_person",
+    "amount_parts", "read_by_person", "taken_off",
 })
 RECORD_ONLY_FIELDS = frozenset({
     # The boxes AS READ, label by label, before any category judgement. This is
@@ -325,7 +325,7 @@ def _boxes_that_disagree(record: dict) -> list[str]:
               if box in source_reconciliation.NOT_TAKEN_OFF] if read else []
     return [category for category, amounts in read.items()
             if category not in read_by_person and (category in key_boxes or category in _ALWAYS_NEEDED)
-            and (source_reconciliation.differs(category, amounts, key_boxes, parts) or takes_off(category, others))]
+            and (source_reconciliation.differs(category, amounts, key_boxes, parts, record.get("taken_off") or ()) or takes_off(category, others))]
 
 
 # What tax the return owes or gets back comes from these. Each amount must stand beside the box that it was read from.
@@ -348,7 +348,12 @@ def _boxes_of_another_sale_or_year(record: dict, year: object) -> list[str]:
     if not isinstance(boxes, dict) or record.get("skipped"):
         return []
     found = []
-    years = source_reconciliation.years_beside(boxes) if source_reconciliation.its_form_has_a_year(form) and TAX_YEAR not in by_person and not record.get("foreign") else set()
+    if TAX_YEAR in by_person or record.get("foreign"):
+        years = set()
+    elif source_reconciliation.is_1099_g(form):
+        years = source_reconciliation.years_beside_1099_g(boxes, record.get("key_boxes") or {})
+    else:
+        years = source_reconciliation.years_beside(boxes) if source_reconciliation.its_form_has_a_year(form) else set()
     if years and type(year) is int and year not in years:
         found.append(f"it is a form for {', '.join(map(str, sorted(years)))}, and the return is for {year}. Record it as skipped, with its source_form.tax_year")
     a_sale = record.get("broker_sales") or "B" in source_reconciliation.forms_in(" ".join([form, *map(str, boxes)]))
@@ -364,7 +369,7 @@ def _require_printed_amounts(workspace: Path) -> None:
     year = _return_year(workspace)
     wrong = [f"{source_display_name(record['file'])}: the record read another amount beside the box of {', '.join(names)} than it has in key_boxes. "
              "Read the box again and correct the one that is wrong, or add it. When another amount takes away from interest or dividends, such as those of a "
-             "nominee or a bond premium, record the box and that amount, with a minus, in amount_parts. Tax withheld, foreign tax and a penalty for an early "
+             "nominee or a bond premium, record the box and that amount, with a minus, in amount_parts, and the reason in taken_off. Tax withheld, foreign tax and a penalty for an early "
              "withdrawal have their own lines and take nothing away" for _, record in read_records(workspace) if (names := _boxes_that_disagree(record))]
     wrong += [f"{source_display_name(record['file'])}: the record does not keep the box of {', '.join(names)}. Read the document again, and write each box in "
               '`boxes` with its number and its amount as printed, such as "2a": "32,000.00". On a statement with several forms the label names its form, such as '

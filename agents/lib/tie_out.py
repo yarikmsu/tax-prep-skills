@@ -69,7 +69,7 @@ import json
 import math
 import re
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from itertools import combinations
 from pathlib import Path
@@ -681,6 +681,7 @@ class LedgerRecord:
     digital_proceeds: float = 0
     amount_parts: dict[str, list[float]] | None = None
     read_by_person: tuple[str, ...] = ()
+    taken_off: dict[str, list[dict]] | None = None
 
 
 @dataclass(frozen=True)
@@ -898,9 +899,16 @@ def _answered_by_the_person(record: LedgerRecord) -> set[str]:
     return set(record.read_by_person) | split | ({_ALL_BASIS} if _READ_LOTS in record.read_by_person else set())
 
 
+def _box_of(record: LedgerRecord, name: str, amount: float) -> float:
+    """What the document prints for an amount from which something was taken off."""
+    parts = (record.amount_parts or {}).get(name, [])
+    return round(sum(part for part in parts if part > 0), 2) if any(part < 0 for part in parts) else amount
+
+
 def not_read_twice(record: LedgerRecord) -> list[str]:
     """The amounts of a high-value record that no second reader took from the file as it is now."""
-    amounts = amounts_to_read_twice(record)
+    # The box counts, not what is left of it: 40,000 less 40,000 is still a box of 40,000.
+    amounts = {name: _box_of(record, name, amount) for name, amount in amounts_to_read_twice(record).items()}
     if record.skipped is not None or all(abs(amount) < _SECOND_READ_THRESHOLD for amount in amounts.values()):
         return []
     second = record.second_read if isinstance(record.second_read, dict) else None
@@ -916,6 +924,8 @@ def read_differently(record: LedgerRecord) -> list[str]:
 
     def same(name: str, amount: float) -> bool:
         printed = [part for part in _breakdown(record, name) if part > 0]  # what comes off the box can stand on another paper
+        if name in (record.amount_parts or {}) and _less_is_less_tax(name) and not _is_a_share(record, name) and any(part < 0 for part in _breakdown(record, name)):
+            return abs(amount - sum(printed)) < 1  # a reader who saw only what is left did not read the box
         return any(abs(amount - known) < 1 for known in (amounts.get(name, 0), *([sum(printed)] if printed else [])))
     return [name for name, amount in record.second_read["amounts"].items() if name not in answered and not same(name, amount)]
 
@@ -978,7 +988,8 @@ def _unprinted(record: LedgerRecord, printed: set[int], everywhere: set[int]) ->
             return True  # how much was business is the person's answer; the gross is printed
         # What a box leaves for another category of the same record: the two shares are held to the box.
         subtractable = everywhere | {printed_cents(other) for name, other in boxes.items() if name != category}
-        return bool(parts) and all(printed_cents(part) in (subtractable if part < 0 else printed) for part in parts)
+        # What comes off an income needs more than to be printed somewhere: `_taken_off_income` asks why.
+        return bool(parts) and all(part < 0 and _less_is_less_tax(category) or printed_cents(part) in (subtractable if part < 0 else printed) for part in parts)
 
     names = [category for category, value in boxes.items() if not explained(category, value)]
     names += [reference for reference, cost in (record.business_costs or {}).items()
@@ -988,6 +999,104 @@ def _unprinted(record: LedgerRecord, printed: set[int], everywhere: set[int]) ->
         split_of_gross or printed_cents(boxes.get("capital_proceeds", 0)) in printed)
     columns = ("reported_basis", "wash_sale") if gross_only else ("proceeds", "reported_basis", "wash_sale")
     return names if _lots_are_printed(record.broker_sales or [], columns, printed) else [*names, _READ_LOTS]
+
+
+# Where less is not less tax: tax that was withheld, deductions, costs and credits. Every other category is income or raises a tax, also a new one.
+_LESS_IS_NOT_LESS_TAX = {
+    *_DEDUCTION_PAPERS, *HEALTH_BOXES, *PLAN_BOXES, "federal_withholding_w2", "federal_withholding_1099", GAMBLING_WITHHOLDING, "state_withholding_ca", "ca_1099_withholding",
+    "ca_592b_593_withholding", "state_withholding_ny", "city_withholding_nyc", "city_withholding_yonkers", "state_withholding_nc", "other_state_withholding",
+    "other_local_withholding", "ss_tax_withheld", "medicare_tax_withheld", "rrta_tier1_tax_withheld", "sdi_withheld", "ca_ptet_credit", "foreign_tax_paid",
+    "hsa_contributions", "qualified_dividends", "qbi_dividends", "us_obligation_interest", "rental_operating_expenses", "employer_stock_basis_adjustment",
+    "qualified_tips", "qualified_overtime_premium"}
+_NO_SUCH_AMOUNT = 1e12
+COUNTED_IN, CONFIRMED = "counted_in", "confirmed_by_person"
+# The adjustments that Schedule B names for the lines under interest and dividends.
+_INTEREST_REASONS = ("nominee", "accrued_interest", "bond_premium", "oid_adjustment")
+_TAKEN_OFF_REASONS = {
+    "taxable_interest": (*_INTEREST_REASONS, "reported_before"), "tax_exempt_interest": _INTEREST_REASONS, "municipal_interest": _INTEREST_REASONS,
+    "ordinary_dividends": ("nominee", "in_wages"), **dict.fromkeys(("fund_ordinary_dividends", "capital_gain_distributions", "exempt_interest_dividends"), ("nominee",))}
+# Two of these are never the same money. A part of a box, such as the REIT dividends in the ordinary ones, is no other share of it.
+_SHARES = frozenset({"taxable_interest", "ordinary_dividends", "capital_gain_distributions", "tax_exempt_interest", "miscellaneous_other_income", "self_employment_gross",
+                     "personal_1099k", "state_refund_1099g", "unemployment_compensation", "government_family_leave", "rental_gross_rents", "gambling_winnings", "capital_proceeds"})
+
+
+def _less_is_less_tax(category: str) -> bool:
+    """A category where a negative part needs a reason. One that is worked out, or that can be a loss, has a cost or a loss in its parts."""
+    return category in _ALL_CATEGORIES and category not in _LESS_IS_NOT_LESS_TAX | _WORKED_OUT | {COLLECTIBLES_GAIN, QTP_EARNINGS}
+
+
+def _is_a_share(record: LedgerRecord, category: str) -> bool:
+    """One box that goes to two or more categories: each is the box less the others, and together they are the box."""
+    parts = {name: its for name, its in (record.amount_parts or {}).items() if name in _SHARES}
+    for box in {part for part in parts.get(category, []) if part > 0}:
+        shares = {name: printed_cents(box) - sum(printed_cents(part) for part in its if part < 0) for name, its in parts.items() if box in its and min(its) < 0}
+        if len(shares) > 1 and category in shares and min(shares.values()) > 0 and sum(shares.values()) == printed_cents(box):
+            return True
+    return False
+
+
+def _counted_there(category: str, amount: float, other: LedgerRecord | None, used: Counter) -> str:
+    """Why another document does not already count an amount, "" when it does. It counts an amount once, for one document."""
+    counted = dict(other.key_boxes).get(category, 0) if other is not None else 0  # a skipped record has no boxes
+    if other is None or counted <= 0:
+        return f"the document that {COUNTED_IN} names has no {category} in the ledger"
+    known = [counted, *(part for part in _breakdown(other, category) if part > 0)]
+    if all(abs(amount - one) > 1 for one in known):
+        return f"{redact(other.doc_id)} counts another amount of {category}"
+    used[other.doc_id, category] += amount
+    return f"{redact(other.doc_id)} counts less {category} than all that is taken off for it" if used[other.doc_id, category] > counted + 1 else ""
+
+
+def _shown_by(record: LedgerRecord, category: str, amount: float, paper: LedgerRecord | None, sources: parse_utils.SourceText) -> str:
+    """Why a paper does not show an adjustment of interest or dividends. A box with a category of its own is another amount: the box itself, tax withheld or pay."""
+    if paper is None or not (sources.workspace / paper.file).is_file():
+        return "the paper in doc_id is not in the ledger"
+    if printed_cents(amount) not in sources.amounts(paper.file):
+        return f"{redact(paper.doc_id)} does not print the amount"
+    box = [part for part in (record.amount_parts or {})[category] if part > 0]
+    if any(abs(amount - whole) <= 1 for whole in (*box, sum(box))):
+        return "the amount is the box itself, which a copy or a total prints too"
+    own = [value for source in (paper, record) for value in (*dict(source.key_boxes).values(), *(part for its in (source.amount_parts or {}).values() for part in its if part > 0))]
+    return f"{redact(paper.doc_id)} prints the amount as another box" if any(value and abs(amount - value) <= 1 for value in own) else ""
+
+
+def _taken_off_income(record: LedgerRecord, records: dict[str, LedgerRecord], sources: parse_utils.SourceText, used: Counter) -> tuple[list[str], list[str]]:
+    """What a record takes off an income without a reason, and what it takes off with one. The box of 40,000 once proved its own -40,000."""
+    stops, notes = [], []
+    for category, parts in (record.amount_parts or {}).items():
+        less = [-part for part in parts if part < 0]
+        if not less or not _less_is_less_tax(category) or _is_a_share(record, category):
+            continue
+        if category == "ss_benefits":  # box 5 can be below zero, when more was paid back than was paid
+            if any(_shown_by(record, category, amount, record, sources) for amount in less):
+                stops.append(f"amount_parts takes something off {category} that is no box 5 below zero of this document. Record box 5 of each form")
+            continue
+        rows = (record.taken_off or {}).get(category, [])
+        if category == "self_employment_gross":
+            stops.append("amount_parts takes something off self_employment_gross. Record the whole box. For a box that is partly no business income, write the parts of the other "
+                         "category too. When a Form 1099-K and a Form 1099-NEC count the same payment, the receipt-level book says so: references/source-reconciliation.md")
+            continue
+        if Counter(map(printed_cents, less)) - Counter(printed_cents(row["amount"]) for row in rows):
+            stops.append(f"amount_parts takes something off {category} without a reason. If the income is the person's, take the negative part out and record the whole box. "
+                         f'If not, write in taken_off why: {{"{category}": [{{"amount": 250.00, "reason": "{COUNTED_IN}", "doc_id": "the record that counts it"}}]}}. For '
+                         f'interest and dividends the reason can be {", ".join(_TAKEN_OFF_REASONS["taxable_interest"])}, with the doc_id of the paper that prints it, or '
+                         f'"{CONFIRMED}": true after you asked the person. For a box that two categories share, write the amount_parts of both')
+            continue
+        for row in rows:
+            amount, reason, paper = row["amount"], row["reason"], records.get(row.get("doc_id", ""))
+            if CONFIRMED in row:
+                problem = ""
+            elif reason == COUNTED_IN:
+                problem = "a document cannot count its own amount twice" if row["doc_id"] == record.doc_id else _counted_there(category, amount, paper, used)
+            else:
+                problem = _shown_by(record, category, amount, paper, sources)
+            if problem:
+                stops.append(f"taken_off for {category}: {problem}. Correct the row, or take the negative part out and record the whole box")
+            else:
+                shown = "the person said so, and no paper was checked" if CONFIRMED in row else f"see {redact(row['doc_id'])}"
+                notes.append(f"{'all' if printed_cents(amount) == printed_cents(sum(part for part in parts if part > 0)) else 'a part'} of {category} was taken off as "
+                             f"{reason.replace('_', ' ')}: {shown}")
+    return stops, notes
 
 
 # A label with its own amount behind it. On the form itself the amounts stand under a row of labels: "2 Federal income tax withheld 3 Social".
@@ -1030,7 +1139,12 @@ _LINKED = {"duplicate_of", "superseded_by", "included_in"}
 
 def _form_of_another_year(record: LedgerRecord, pages: str, year: object) -> set[int]:
     """The years that an active Form W-2, 1098 or 1099 names as its own, when the return's year is not among them."""
-    if type(year) is not int or not source_reconciliation.its_form_has_a_year(record.form_type) or TAX_YEAR in record.read_by_person or record.foreign:
+    if type(year) is not int or TAX_YEAR in record.read_by_person or record.foreign:
+        return set()
+    if source_reconciliation.is_1099_g(record.form_type):
+        years = source_reconciliation.years_of_1099_g(pages, dict(record.key_boxes))
+        return set() if year in years else years
+    if not source_reconciliation.its_form_has_a_year(record.form_type):
         return set()
     claimed = (record.source_form or {}).get(TAX_YEAR)
     years = source_reconciliation.form_years(pages) or ({claimed} if type(claimed) is int else set())
@@ -1046,7 +1160,7 @@ def _otherwise_on_paper(record: LedgerRecord, sources: parse_utils.SourceText, y
                      'year is recorded as skipped, with its source_form.tax_year. If the person reads the year of the return on it, name "tax_year" in read_by_person')
     if record.foreign or _is_w2c(record.form_type):
         return found
-    names = [name for name in source_reconciliation.income_beside_labels(pages, dict(record.key_boxes), record.amount_parts or {}) if name not in record.read_by_person]
+    names = [name for name in source_reconciliation.income_beside_labels(pages, dict(record.key_boxes), record.amount_parts or {}, record.taken_off or ()) if name not in record.read_by_person]
     if names:
         found.append(f"the document prints another amount beside the box of {', '.join(names)} than the record has. Read the box again, and add the category if "
                      "the record lost it. If the record is right, ask the person to read that box, then name the category in read_by_person")
@@ -1364,6 +1478,7 @@ def unprinted_amounts(ledger: list[LedgerRecord], sources: parse_utils.SourceTex
     everywhere |= {printed_cents(value) for record in records for category, value in record.key_boxes
                    if category in record.read_by_person}
     known = {record.doc_id for record in records}
+    by_id, used = {record.doc_id: record for record in ledger}, Counter()
     for record in records:
         name, by_person = source_display_name(record.file), record.read_by_person
         readable = sources.readable(record.file)
@@ -1405,6 +1520,9 @@ def unprinted_amounts(ledger: list[LedgerRecord], sources: parse_utils.SourceTex
             stops.append(f"{name}: {problem}. Read the box for federal income tax withheld again. If the record is right, ask the person to read that box "
                          "from the document, then name it in read_by_person (record 0 for an empty box).")
         stops += [f"{name}: {problem}." for problem in _otherwise_on_paper(record, sources, year)]
+        without_reason, taken = _taken_off_income(record, by_id, sources, used)
+        stops += [f"{name}: {problem}." for problem in without_reason]
+        notes += [f"{name}: {what}." for what in taken]
         if TAX_YEAR in by_person:
             notes.append(f"{name}: the person read the year of the form.")
         if wrong and readable:
@@ -1705,6 +1823,7 @@ def load_ledger(raw: dict) -> "list[LedgerRecord]":
         try:
             _validate_broker_sales(rec.get("broker_sales"), rec.get("digital_proceeds", 0))
             amount_parts, read_by_person = _amount_fields(rec, boxes)
+            _check_taken_off(rec.get("taken_off"), amount_parts)
         except ValueError as exc:
             raise TieOutError(f"{where}: {exc}") from None
         w2g_income = None
@@ -1727,7 +1846,7 @@ def load_ledger(raw: dict) -> "list[LedgerRecord]":
             rental_source=rental_source, w2_box_status=w2_status, source_sha256=source_sha256,
             digital_proceeds=rec.get("digital_proceeds", 0),
             source_form=source_form, broker_sales=rec.get("broker_sales"), business_receipts=business_receipts,
-            amount_parts=amount_parts, read_by_person=read_by_person))
+            amount_parts=amount_parts, read_by_person=read_by_person, taken_off=rec.get("taken_off")))
     return records
 
 
@@ -2199,6 +2318,34 @@ def _validate_broker_sales(sales, digital) -> None:
                 raise ValueError(f"broker_sales entry {number}: {name} needs exactly {sorted(keys)}")
         if ("corrected_basis" in sale) != ("basis_evidence" in sale):
             raise ValueError(f"broker_sales entry {number}: a corrected basis and its evidence go together")
+
+
+def _check_taken_off(taken_off: object, parts: dict[str, list[float]]) -> None:
+    """The form of taken_off, refused where it is written: a row for a negative part, its reason, and one proof."""
+    if taken_off is None:
+        return
+    if not isinstance(taken_off, dict):
+        raise ValueError("taken_off must be an object of lists")
+    for category, rows in taken_off.items():
+        if category not in _ALL_CATEGORIES or category in _LESS_IS_NOT_LESS_TAX:
+            raise ValueError("taken_off may only name a category of income. A deduction, tax withheld or qualified dividends need no row")
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise ValueError("taken_off needs a list of rows for each category")
+        reasons = {COUNTED_IN, *_TAKEN_OFF_REASONS.get(category, ())}
+        for row in rows:
+            if row.keys() not in ({"amount", "reason", "doc_id"}, {"amount", "reason", CONFIRMED}):
+                raise ValueError(f"each row of taken_off needs amount, reason, and either doc_id or {CONFIRMED}")
+            if not isinstance(row["reason"], str) or row["reason"] not in reasons:
+                raise ValueError(f"the reason in taken_off for {category} must be one of {', '.join(sorted(reasons))}")
+            if CONFIRMED in row and (row[CONFIRMED] is not True or row["reason"] == COUNTED_IN):
+                raise ValueError(f"{CONFIRMED} in taken_off is true, or it is left out. {COUNTED_IN} needs the doc_id of the other document instead")
+            if "doc_id" in row and not isinstance(row["doc_id"], str):
+                raise ValueError("doc_id in taken_off must be a string")
+            if type(row["amount"]) not in (int, float) or not 0 < row["amount"] < _NO_SUCH_AMOUNT:
+                raise ValueError("amount in taken_off must be more than zero, and an amount of money")
+        listed = Counter(printed_cents(part) for part in parts.get(category, []) if -_NO_SUCH_AMOUNT < part < 0)
+        if Counter(printed_cents(row["amount"]) for row in rows) - listed:
+            raise ValueError("each row of taken_off needs the same amount, with a minus, in amount_parts")
 
 
 def _amount_fields(record: dict, boxes: dict) -> tuple[dict[str, list[float]], tuple[str, ...]]:
@@ -4940,7 +5087,7 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
             missing_targets.append(
                 f"{redact(rec.doc_id)}: the two readers of the document do not agree on {', '.join(differ)}. Ask the person to look at the paper. If the record is "
                 "wrong, correct it. If the second reader is wrong, name the category in read_by_person (broker_sales for reported_basis). If another document already "
-                "counts the amount, record 0 here and both in amount_parts, such as [12400.00, -12400.00]. Then build the ledger again")
+                "counts the amount, record 0 here and both in amount_parts, such as [12400.00, -12400.00], and for income say why in taken_off. Then build the ledger again")
         if missing := not_read_twice(rec):
             advisories.append(
                 f"{redact(rec.doc_id)}: an amount of {_SECOND_READ_THRESHOLD:,.0f} or more, and NO second-read of {', '.join(missing)}. "

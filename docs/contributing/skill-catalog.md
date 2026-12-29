@@ -212,7 +212,9 @@ The tie-out and `parse_records --build-ledger` hold each recorded amount except 
 text of its own document (`tie_out.unprinted_amounts`). Every other gate starts from the
 ledger, so a digit misread at intake used to agree with itself all the way to the filing
 package. A miss fails with the document and the category. `amount_parts` lists the printed
-amounts behind a sum. `read_by_person` names an amount that a person read from a scan, and
+amounts behind a sum. A negative part of an income needs a row in `taken_off`: another record that counts
+the same income, a paper that prints the adjustment outside the boxes that have a category, or the
+person's own answer. `read_by_person` names an amount that a person read from a scan, and
 both PDFs repeat it. Worked-out categories (`_WORKED_OUT`) and converted foreign amounts are
 disclosed, not refused. A number taken from the wrong box is printed too, so it passes: that
 one is for the second read.
