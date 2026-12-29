@@ -1386,23 +1386,26 @@ def _steady_year(ytd: dict, key: str, frac: float, paid: float = 0.0) -> float:
 
 
 _PAY_FIGURES = ("wages", "federal_withholding", "state_withholding", "ss_wages", "medicare_wages", "medicare_withheld")
+_PAY_ANSWERS = ("year_end_bonus", "rsu_vesting", "business_owner_ss_wages", "medicare_wages_over_200k", "hsa_through_payroll")
 
 
-def pay_figure_problem(inputs: dict, key: str, wages: float = 0.0) -> str:
+def pay_figure_problem(inputs: dict, key: str, on_the_return: float = 0.0) -> str:
     """Why `ytd.<key>` cannot be read as 0: nobody answered it, and another figure says that there is pay.
 
-    `wages` are those of a finished return. Without any pay a blank stands, because a business owner or a retiree has no paystub."""
-    ytd = inputs.get("ytd") or {}
-    if ytd.get(key) is not None or not (wages or any(_num(ytd.get(name), f"ytd.{name}") for name in _PAY_FIGURES)
-                                        or _extra_pay(inputs.get("forecast_overrides") or {})):
+    `on_the_return` is the pay and the tax withheld of a finished return. Without any sign of pay a blank stands, because a
+    business owner or a retiree has no paystub."""
+    ytd, overrides = inputs.get("ytd") or {}, inputs.get("forecast_overrides") or {}
+    if ytd.get(key) is not None or not (on_the_return or any(_num(ytd.get(name), f"ytd.{name}") for name in _PAY_FIGURES)
+                                        or any(_num(overrides.get(name), name) for name in _PAY_ANSWERS)):
         return ""
-    return f"ytd.{key} is not answered, and other figures say that there is pay. Read it from the last paystub, or enter 0 if it is zero"
+    return (f"ytd.{key} is not answered, and other figures say that there is pay or tax withheld. Read it from the last paystub, or enter 0 if "
+            "there is none" + ("; if the tax was withheld from a pension and there is no job, enter 0" if key == "wages" else ""))
 
 
-def require_pay_figures(inputs: dict, *keys: str, wages: float = 0.0) -> None:
+def require_pay_figures(inputs: dict, *keys: str, on_the_return: float = 0.0) -> None:
     """For both commands, where they read the file: stop at a pay figure that nobody answered."""
     for key in keys:
-        if problem := pay_figure_problem(inputs, key, wages):
+        if problem := pay_figure_problem(inputs, key, on_the_return):
             raise ProjectionError(problem + ".")
 
 
@@ -4417,9 +4420,13 @@ def _main(argv: list) -> int:
                      if inputs.get("irmaa_projection") is not None and premium_path.exists()
                      else None)
         profile = whole_interview(_read_json(workspace / "taxpayer_profile.json"))
-        if profile.get("tax_year") not in (None, year):
-            raise ProjectionError(f"taxpayer_profile.json is for TY{profile['tax_year']}, not TY{year}. Its status, dependents and answers are "
-                                  f"of that year. Run /tax-setup {year} first.")
+        profile_year = profile.get("tax_year")
+        if type(profile_year) not in (int, type(None)):
+            raise ProjectionError("taxpayer_profile.json tax_year must be the four-digit covered year, written as a number — got "
+                                  f"{year_or_shape(profile_year)}.")
+        if profile_year not in (None, year):
+            raise ProjectionError(f"taxpayer_profile.json is for {year_or_shape(profile_year)}, not TY{year}. Its status, dependents and answers "
+                                  f"are of that year. Run /tax-setup {year} first.")
         prior = load_prior_baseline(workspace / "archive" / str(year - 1), year - 1)
         prior_law = _read_last_law(workspace, year - 1)
     except (WorkspaceError, ProjectionError) as e:

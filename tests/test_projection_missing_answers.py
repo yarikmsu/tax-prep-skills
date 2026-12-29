@@ -2,6 +2,7 @@
 
 The household is the invented one of tests/fixtures/projection: $60,000 of pay by June 30, $343 owed for the year."""
 
+import datetime
 import json
 import shutil
 from pathlib import Path
@@ -80,6 +81,33 @@ def test_a_bonus_is_pay_too(report):
     assert "ytd.wages is not answered" in report(only_a_bonus)
 
 
+@pytest.mark.parametrize("answer", ["business_owner_ss_wages", "medicare_wages_over_200k", "hsa_through_payroll"])
+def test_other_answers_about_a_job_are_signs_of_pay(report, answer):
+    """A couple with every pay figure blank and 90,000 of Social Security wages entered got a refund: nothing priced the wages."""
+    def change(inputs):
+        inputs["ytd"] = dict.fromkeys(inputs["ytd"])
+        inputs["forecast_overrides"][answer] = 5000
+    assert "ytd.wages is not answered" in report(change)
+
+
+def test_a_projection_without_wages_says_so(report, capsys):
+    """A retiree and a person who forgot the paystub look the same, so it is said and not refused."""
+    note = "No wages are entered"
+    inputs, law = _load("projection_inputs.json"), _load("tax_law_2026.json")
+    def text():
+        return P.render_markdown(P.build_report(inputs, _load("taxpayer_profile.json"), law, None, 2026, datetime.date(2026, 6, 30)))
+    assert note not in text()
+    inputs["ytd"] = dict.fromkeys(inputs["ytd"])
+    assert note in text()
+
+
+def test_tax_withheld_from_a_pension_says_what_to_enter(report):
+    def pension(inputs):
+        inputs["ytd"] = {**dict.fromkeys(inputs["ytd"]), "federal_withholding": 4000}
+        inputs["forecast_overrides"]["other_income"] = 60000
+    assert "from a pension and there is no job, enter 0" in report(pension)
+
+
 @pytest.mark.parametrize("state, stops", [({}, True), ({"code": "TX", "type": "none", "brackets": {}}, False)])
 def test_state_withholding_is_asked_where_the_state_taxes_pay(report, state, stops):
     """California showed the whole year's tax as still to pay. A paystub in Texas has no such line."""
@@ -109,6 +137,13 @@ def test_the_withholding_command_stops_too(tmp_path, capsys, blank, stops):
     assert ("_withholding is not answered" in printed.err) is stops
 
 
+@pytest.mark.parametrize("line", ["line_1z_total_wages", "line_25b_1099_withholding", "line_25d_total_withholding"])
+def test_withholding_on_the_finished_return_is_a_sign_too(line):
+    """A retiree has no line 1a, and tax withheld from the pension."""
+    assert wh.pay_figure_problem({"ytd": {}}, "federal_withholding", wh._pay_on({"form_1040": {line: 5000}}))
+    assert not wh.pay_figure_problem({"ytd": {}}, "federal_withholding", wh._pay_on({"form_1040": {line: 0}}))
+
+
 @pytest.mark.parametrize("answer", ["false", "true", "no", 0, 1])
 def test_an_answer_about_a_child_is_true_or_false(report, answer):
     """The text "false" is not empty, so it counted as a yes and took $1,500 off the tax."""
@@ -118,7 +153,9 @@ def test_an_answer_about_a_child_is_true_or_false(report, answer):
 
 def test_a_child_born_after_the_year_does_not_count(report):
     found = report(profile_change=_child(dob="2027-02-01"))
-    assert "Dependent #1" in found and "after 2026" in found
+    assert "Dependent #1" in found and "after 2026" in found and "take this person out" in found
+    # Nobody answered yet, so the child counts for nothing.
+    assert report(profile_change=_child(dob="2027-02-01", ctc_eligible=None))["federal"]["total_tax"] == 16458.90
     assert report(profile_change=_child(dob="2026-12-31"))["federal"]["total_tax"] == 14458.90
 
 
@@ -140,3 +177,5 @@ def test_the_review_frame_needs_the_wages_alone(tmp_path, capsys):
 
 def test_the_profile_is_of_the_projected_year(report):
     assert "taxpayer_profile.json is for TY2025, not TY2026" in report(profile_change=lambda profile: profile.update(tax_year=2025))
+    quoted = report(profile_change=lambda profile: profile.update(tax_year="2026"))
+    assert "written as a number" in quoted and "/tax-setup" not in quoted

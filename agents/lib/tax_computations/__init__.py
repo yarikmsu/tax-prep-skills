@@ -3855,8 +3855,10 @@ def child_age_problem(profile: dict, year: object) -> str:
         return f"Dependent #{', #'.join(map(str, unclear))} of the profile has a `ctc_eligible` that is not true or false. Write it without quotes."
     if both := _yes_with_a_reason(profile):
         return _two_answers(both)
-    if unborn := [number for number, person in people if (age := _age_on_the_last_day(person, year)) is not None and age < 0]:
-        return f"Dependent #{', #'.join(map(str, unborn))} of the profile has a date of birth after {year}. Correct `dependents[].dob`."
+    if unborn := [number for number, person in people if person.get("ctc_eligible") is not None
+                 and (age := _age_on_the_last_day(person, year)) is not None and age < 0]:
+        return (f"Dependent #{', #'.join(map(str, unborn))} of the profile has a date of birth after {year}. If the date is right, take this person out of "
+                f"the {year} profile: a child counts from the year of birth. If not, correct `dependents[].dob`.")
     if unknown := [number for number, person in enumerate(profile.get("dependents") or [], 1)
                    if isinstance(person, dict) and person.get("ctc_eligible") and person.get("dob") and not person.get("_template_placeholder")
                    and _age_on_the_last_day(person, year) is None]:

@@ -772,6 +772,9 @@ def render_markdown(r: ProjectionReport) -> str:
             "understates the projection.")
     if r.proj.federal_withholding == r.proj.extra_pay_federal_withholding:
         lines.append("- **Note:** the paystub's federal withholding is $0 — verify YTD withholding was entered.")
+    if not r.proj.wages:
+        lines.append("- **No wages are entered**, so this projection counts no job. If somebody has one, fill in `ytd` from the last paystub: "
+                     "the tax here is too low without it.")
     lines.append(
         "- **Second-order effects (use /tax-compute for the exact figures):** "
         "Self-employed §224 tips are removed from the QBI base ONLY when you "
