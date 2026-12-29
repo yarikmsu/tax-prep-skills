@@ -3849,8 +3849,14 @@ def child_age_problem(profile: dict, year: object) -> str:
     """For the planners: a child who turns 17 in the year still had last year's yes, and every total of the plan then held 2,200 instead of 500."""
     if type(year) is not int:
         return ""
+    people = [(number, person) for number, person in enumerate(profile.get("dependents") or [], 1)
+              if isinstance(person, dict) and not person.get("_template_placeholder")]
+    if unclear := [number for number, person in people if type(person.get("ctc_eligible")) not in (bool, type(None))]:
+        return f"Dependent #{', #'.join(map(str, unclear))} of the profile has a `ctc_eligible` that is not true or false. Write it without quotes."
     if both := _yes_with_a_reason(profile):
         return _two_answers(both)
+    if unborn := [number for number, person in people if (age := _age_on_the_last_day(person, year)) is not None and age < 0]:
+        return f"Dependent #{', #'.join(map(str, unborn))} of the profile has a date of birth after {year}. Correct `dependents[].dob`."
     if unknown := [number for number, person in enumerate(profile.get("dependents") or [], 1)
                    if isinstance(person, dict) and person.get("ctc_eligible") and person.get("dob") and not person.get("_template_placeholder")
                    and _age_on_the_last_day(person, year) is None]:

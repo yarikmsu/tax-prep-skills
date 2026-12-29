@@ -1385,6 +1385,27 @@ def _steady_year(ytd: dict, key: str, frac: float, paid: float = 0.0) -> float:
     return round(steady / frac, 2)
 
 
+_PAY_FIGURES = ("wages", "federal_withholding", "state_withholding", "ss_wages", "medicare_wages", "medicare_withheld")
+
+
+def pay_figure_problem(inputs: dict, key: str, wages: float = 0.0) -> str:
+    """Why `ytd.<key>` cannot be read as 0: nobody answered it, and another figure says that there is pay.
+
+    `wages` are those of a finished return. Without any pay a blank stands, because a business owner or a retiree has no paystub."""
+    ytd = inputs.get("ytd") or {}
+    if ytd.get(key) is not None or not (wages or any(_num(ytd.get(name), f"ytd.{name}") for name in _PAY_FIGURES)
+                                        or _extra_pay(inputs.get("forecast_overrides") or {})):
+        return ""
+    return f"ytd.{key} is not answered, and other figures say that there is pay. Read it from the last paystub, or enter 0 if it is zero"
+
+
+def require_pay_figures(inputs: dict, *keys: str, wages: float = 0.0) -> None:
+    """For both commands, where they read the file: stop at a pay figure that nobody answered."""
+    for key in keys:
+        if problem := pay_figure_problem(inputs, key, wages):
+            raise ProjectionError(problem + ".")
+
+
 def _extra_pay(overrides: dict) -> float:
     return (_num(overrides.get("year_end_bonus"), "year_end_bonus")
             + _num(overrides.get("rsu_vesting"), "rsu_vesting"))
@@ -4378,6 +4399,8 @@ def _main(argv: list) -> int:
         inputs = _read_json(inputs_path)
 
         _require_inputs_tax_year(inputs, year)
+        # The review frame prints no balance, so it reads no withholding.
+        require_pay_figures(inputs, "wages", *(() if args.review_frame else ("federal_withholding",)))
 
         today = (datetime.date.fromisoformat(args.today) if args.today
                  else datetime.date.today())
@@ -4394,6 +4417,9 @@ def _main(argv: list) -> int:
                      if inputs.get("irmaa_projection") is not None and premium_path.exists()
                      else None)
         profile = whole_interview(_read_json(workspace / "taxpayer_profile.json"))
+        if profile.get("tax_year") not in (None, year):
+            raise ProjectionError(f"taxpayer_profile.json is for TY{profile['tax_year']}, not TY{year}. Its status, dependents and answers are "
+                                  f"of that year. Run /tax-setup {year} first.")
         prior = load_prior_baseline(workspace / "archive" / str(year - 1), year - 1)
         prior_law = _read_last_law(workspace, year - 1)
     except (WorkspaceError, ProjectionError) as e:
@@ -4410,6 +4436,8 @@ def _main(argv: list) -> int:
             return 0
         report = build_report(inputs, profile, tax_law, prior, year, as_of,
                               today=today, irmaa_tax_law=irmaa_law, prior_tax_law=prior_law)
+        if report.state is not None:  # a state without an income tax has no such line on the paystub
+            require_pay_figures(inputs, "state_withholding")
         if args.save_baseline:
             from agents.lib.projection.exposure import save_baseline
             saved = save_baseline(workspace, report, inputs, profile, prior_law)

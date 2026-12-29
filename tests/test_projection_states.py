@@ -238,6 +238,7 @@ def test_report_refuses_state_only_and_preserves_federal_on_missing_evidence():
 
 def test_cli_carries_same_schedule_and_no_source_mutation(tmp_path):
     _, inputs, profile, law = build()
+    inputs["ytd"]["federal_withholding"] = 0
     for name, obj in (("projection_inputs.json", inputs), ("taxpayer_profile.json", profile),
                       ("tax_law_2025.json", law)):
         write_secure(tmp_path / name, json.dumps(obj))
