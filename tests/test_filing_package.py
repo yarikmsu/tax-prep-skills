@@ -2764,7 +2764,7 @@ def test_a_sum_line_of_schedule_3_does_not_count_its_parts_again(field, item, pa
 
 def _student_loan(claimed, agi, status="Single", law=None, paid_row=True, paid=2500):
     figures = {"single": {"start": 85000, "end": 100000}, "mfj": {"start": 170000, "end": 200000}} if law is None else law  # Rev. Proc. 2024-40
-    rows = [{"line": "21", "amount": claimed, "paid": paid, "source_ref": "reviews/loan.md"}] if paid_row else [{"line": "20", "amount": claimed, "source_ref": "reviews/loan.md"}]
+    rows = [{"line": "21", "amount": claimed, "paid": paid, "source_ref": "reviews/loan.md"}] if paid_row else [{"line": "18", "amount": claimed, "source_ref": "reviews/loan.md"}]
     result = {"meta": {"filing_status": status}, "form_1040": {"line_10_adjustments": claimed, "line_11_agi": agi}, "schedule_1_support": {"rows": rows}}
     return material_evidence._typed_part_problem("input.adjustments", result, {"reviews/loan.md"}, {}, {"federal": {"student_loan_phaseout": figures}})
 
@@ -2794,7 +2794,98 @@ def test_student_loan_interest_needs_its_status_and_its_figures():
     for law in ({}, {"single": {"start": None, "end": None}}, {"single": {"start": 85000, "end": 85000}}):
         assert "Fetch federal.student_loan_phaseout.single" in _student_loan(100, 50000, law=law)
     assert "Fetch" in _student_loan(100, None)
-    assert _student_loan(2500, 138000, paid_row=False) == "", "an IRA row is another matter"
+    assert _student_loan(2500, 138000, paid_row=False) == "", "another line is another matter"
+
+
+# Pub. 590-A for 2025: 7,000, and 1,000 more from 50. With a plan at work it shrinks from 79,000 to 89,000, 126,000 to 146,000 on a joint return, and
+# 236,000 to 246,000 for a spouse who has none.
+IRA_LIMITS = {"contribution_limit": 7000, "catch_up_50_plus": 1000, "traditional_deduction_phaseout": {
+    "single_covered": {"start": 79000, "end": 89000}, "mfj_covered": {"start": 126000, "end": 146000}, "mfj_spouse_not_covered": {"start": 236000, "end": 246000}}}
+NO_PLAN, PLAN = ({"has_employer_retirement_plan": answer, "has_employer_retirement_plan_spouse": False} for answer in (False, True))
+
+
+def _adjustment(line, claimed, agi=70000, status="Single", flags=NO_PLAN, law=None, dob=("1985-06-07", "1985-06-07"), ledger=(), hsa=None, more=(), pay=200000, **sections):
+    rows = [{"line": line, "source_ref": "reviews/a.md", **(row if isinstance(row, dict) else {"amount": row})} for row in (claimed if isinstance(claimed, list) else [claimed])]
+    rows += [{"line": name, "amount": amount, "paid": amount, "source_ref": "reviews/b.md"} for name, amount in more]
+    result = {"meta": {"filing_status": status, "tax_year": 2025}, "form_1040": {"line_10_adjustments": sum(row["amount"] for row in rows), "line_11_agi": agi, "line_1z_total_wages": pay},
+              "schedule_1_support": {"rows": rows}, **sections, **({"form_8889_hsa": {"line_13_hsa_deduction": hsa}} if hsa is not None else {})}
+    profile = {"tax_year": 2025, "filing_status": status, "flags": flags, "primary": {"dob": dob[0]}, "spouse": {"dob": dob[1]}}
+    law = {"federal": {"ira_limits": IRA_LIMITS, "student_loan_phaseout": {"single": {"start": 85000, "end": 100000}}} if law is None else law}
+    return material_evidence._typed_part_problem("input.adjustments", result, {"reviews/a.md", "reviews/b.md"}, profile, law, ledger)
+
+
+@pytest.mark.parametrize("claimed, case, problem", [
+    (7000, {}, ""), (7500, {}, "or Form 5329 taxes it"), (8000, {"dob": ("1975-12-31", None)}, ""), (8000, {"dob": ("1976-01-01", None)}, "at most 7,000.00"), (8000, {"dob": (None, None)}, "record primary.dob"),
+    (7000, {"flags": PLAN}, ""), (7000, {"flags": PLAN, "agi": 138000}, "Form 8606 keeps it as own money"),
+    # Pay and business profit are the other limit.
+    (7000, {"pay": 0}, "has 0.00 of pay"), (7000, {"pay": 6000}, "has 6,000.00 of pay"),
+    (7000, {"pay": 1000, "schedule_1_other_income": {"schedule_1_line_3_business_income": 9000}, "schedule_se": {"schedule_1_line_15_deductible_se_tax": 600}}, ""),
+    (7000, {"pay": 1000, "schedule_1_other_income": {"schedule_1_line_3_business_income": -9000}}, "has 1,000.00 of pay"), (3500, {"flags": PLAN, "agi": 80500}, ""), (3600, {"flags": PLAN, "agi": 80500}, "at most 3,430.00"),
+    (200, {"flags": PLAN, "agi": 88790}, ""), (201, {"flags": PLAN, "agi": 88990}, "at most 0.00"),  # nothing under 200 while a part is left
+    # The interest of a student loan is added back.
+    (3500, {"flags": PLAN, "agi": 80500, "more": [("21", 2000)]}, "at most 2,100.00"), (7000, {"flags": NO_PLAN, "agi": 500000}, ""),
+    # No answer about a plan: it matters only where a plan would lower the deduction.
+    (7000, {"flags": {}}, ""), (7000, {"flags": {}, "agi": 138000}, "answer `flags.has_employer_retirement_plan`"), (7500, {"flags": {}, "agi": 138000}, "at most 7,000.00"),
+    (14000, {"status": "MFJ"}, "one row for each person"), ([{"amount": 7000, "person": "primary"}, {"amount": 7000, "person": "spouse"}], {"status": "MFJ"}, ""), ([{"amount": 7000, "person": "primary"}, {"amount": 7000, "person": "spouse"}], {"status": "MFJ", "flags": PLAN, "agi": 200000}, "at most 0.00 for primary and 7,000.00 for spouse"),
+    (7000, {"status": "MFJ", "flags": PLAN, "agi": 200000}, "one row for each person"), ([{"amount": 7000, "person": "spouse"}], {"status": "MFJ", "flags": PLAN, "agi": 200000}, ""),
+    ([{"amount": 7000, "person": "primary"}], {"status": "MFJ", "flags": PLAN, "agi": 200000}, "counts"), ([{"amount": 9000, "person": "primary"}], {"status": "MFJ"}, "counts"),
+    (7000, {"status": "MFS", "flags": {**NO_PLAN, "has_employer_retirement_plan_spouse": True}}, "answer `flags.lived_apart_from_spouse_all_year`"),
+    (7000, {"status": "MFS", "flags": {**NO_PLAN, "has_employer_retirement_plan_spouse": True, "lived_apart_from_spouse_all_year": True}}, ""),
+    (7000, {"law": {}}, "Fetch federal.ira_limits with"), (7000, {"agi": None}, "build the return first"), (7000, {"flags": PLAN, "law": {"contribution_limit": 7000}}, "Fetch federal.ira_limits"),
+    (7000, {"flags": PLAN, "law": {"ira_limits": {"contribution_limit": 7000}}}, "traditional_deduction_phaseout"),
+    (8000, {"dob": ("1970-01-01", None), "law": {"ira_limits": {"contribution_limit": 7000}}}, "catch_up_50_plus"),
+    (8000, {"dob": (None, None), "flags": {**NO_PLAN, "age_50_plus_primary": True}}, ""), (7000, {"dob": ("soon", None)}, "primary.dob")])
+def test_an_ira_deduction_has_its_limit(claimed, case, problem):
+    """7,000 passed at 138,000 with a plan at work, where 0 counts: a paper that shows a payment supported it."""
+    said = _adjustment("20", claimed, **case)
+    assert problem in said and bool(said) is bool(problem), said
+
+
+def test_a_w2_that_shows_a_plan_answers_for_the_person():
+    from types import SimpleNamespace
+    pay = SimpleNamespace(skipped=None, person="primary", key_boxes=(("w2_elective_deferrals", 5000),))
+    assert "at most 0.00" in _adjustment("20", 7000, agi=138000, ledger=[pay]) and "at most 0.00" in _adjustment("20", 7000, agi=138000, flags={}, ledger=[pay])
+    for change in ({"skipped": "a copy"}, {"person": "spouse"}, {"key_boxes": (("w2_elective_deferrals", 0),)}):
+        assert _adjustment("20", 7000, agi=138000, ledger=[SimpleNamespace(**{**vars(pay), **change})]) == ""
+
+
+@pytest.mark.parametrize("claimed, status, limit, problem", [
+    (300, "Single", None, ""), (600, "Single", None, "fetch federal.educator_expenses.limit"), (3000, "Single", None, "at most 300.00"), (350, "Single", 350, ""), (400, "Single", 350, "at most 350.00"),
+    (600, "MFJ", None, "one row for each person"), (700, "MFJ", None, "at most 300.00 for primary and 300.00 for spouse"), (300, "MFJ", None, ""),
+    ([{"amount": 300, "person": "primary"}, {"amount": 299, "person": "spouse"}], "MFJ", None, ""), ([{"amount": 600, "person": "primary"}], "MFJ", None, "counts")])
+def test_educator_expenses_have_their_limit(claimed, status, limit, problem):
+    """3,000 of expenses lowered the income by 3,000."""
+    said = _adjustment("11", claimed, status=status, law={"educator_expenses": {"limit": limit}} if limit else {})
+    assert problem in said and bool(said) is bool(problem), said
+    assert not limit or "fetch" not in said
+
+
+HSA_LIMITS = {"self_only": 4300, "family": 8550, "catch_up_55_plus": 1000}  # Rev. Proc. 2024-25
+
+
+@pytest.mark.parametrize("claimed, case, problem", [
+    (4000, {"hsa": 4000}, ""), (4000, {"hsa": 4300}, ""), (4000, {"hsa": 1000}, "compute_form_8889"), (4000, {}, "compute_form_8889"), (4000, {"hsa": 4000, "law": {}}, "Fetch federal.hsa_limits"),
+    (8550, {}, ""), (10000, {}, "at most 8,550.00"), (5000, {"cover": "self_only"}, "at most 4,300.00"), (5300, {"cover": "self_only", "dob": ("1970-06-07", None)}, ""),
+    (5300, {"cover": "self_only", "dob": (None, None)}, ""), (8550, {"employer": 1000}, "at most 7,550.00"), (8600, {"status": "MFJ", "cover": "self_only"}, ""), (9000, {"status": "MFJ"}, "at most 8,600.00")])
+def test_an_hsa_deduction_is_that_of_form_8889_and_within_its_limit(claimed, case, problem):
+    case = {"hsa": claimed if "cover" in case or "employer" in case or claimed > 4000 else None, "law": {"hsa_limits": HSA_LIMITS}, **case}
+    form = {"line_13_hsa_deduction": case.pop("hsa"), "line_1_coverage_type": case.pop("cover", None), "line_9_employer_contributions": case.pop("employer", 0)}
+    said = _adjustment("13", claimed, form_8889_hsa=form, **case)
+    assert problem in said and bool(said) is bool(problem), said
+
+
+def test_the_plan_of_an_own_business_is_a_plan_at_work():
+    """A SEP of 10,000 and an IRA deduction of 7,000 at 138,000 both passed."""
+    own = {"schedule_1_line_16_retirement": 10000, "inputs": {"remaining_adjustments": 17000, "retirement": {"plans": [{"person": "primary"}]}}}
+    assert "at most 0.00" in _adjustment("20", 7000, agi=138000, schedule_se=own) and _adjustment("20", 7000, agi=138000, schedule_se={**own, "schedule_1_line_16_retirement": 0}) == ""
+    assert "at most 0.00" in _adjustment("20", 7000, agi=138000, more=[("16", 9000)])
+    assert "Write `person` in that row" in _adjustment("20", [{"amount": 7000, "person": "spouse"}], agi=200000, status="MFJ", more=[("16", 9000)])
+
+
+def test_a_copy_of_a_row_is_no_second_person():
+    row = {"line": "4", "amount": 100, "source_ref": "a"}
+    assert "twice from the same paper" in material_evidence._counted_once([row, {**row, "person": "primary"}], "schedule_3_support")[1]
+    assert "twice from the same paper" in material_evidence._counted_once([{**row, "line": "18"}, {**row, "line": "18", "person": "primary"}], "schedule_1_support")[1]
 
 
 def test_outcome_checks_that_fixtures_cannot_reach():

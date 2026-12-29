@@ -86,6 +86,12 @@ published yet, and the plan reads others.
 - With student loan interest, the list names `federal.student_loan_phaseout`:
   the income where the deduction starts to shrink, and where it ends ("Interest
   on Education Loans" in the same Revenue Procedure).
+- When a teacher deducts more than $300 of own expenses, fetch
+  `federal.educator_expenses.limit`; when a person pays more than $100,000 from an
+  IRA to charities, `federal.qualified_charitable_distribution.annual_limit`. Both
+  are indexed: the first is in the same Revenue Procedure ("Certain Expenses of
+  Elementary and Secondary School Teachers"), the second in the IRS notice of the
+  year's retirement plan limits.
 - When the income of the year can be under the last limit of Form 8880, fetch
   `federal.savers_credit` with `set`, as one block: `max_contribution` (line
   6), `rates` (line 9 as fractions, highest first) and `agi_limits` with three

@@ -6,8 +6,12 @@ all IRA distributions to their own recipient's source records.
 """
 from __future__ import annotations
 
+import calendar
 import copy
+import datetime
 import math
+import re
+from collections import Counter
 
 import agents.lib  # noqa: F401 — enforce the workspace interpreter on direct execution
 from agents.lib.secure_fs import redact
@@ -59,13 +63,32 @@ def opening_basis(profile):
     return balances
 
 
+def qcd_problem(paid_on, person, profile, year):
+    """Why a payment to a charity cannot stay out of income: the owner of the IRA was 70 and a half on that day (IRC 408(d)(8)(B)). It has no other age."""
+    try:
+        paid = datetime.date.fromisoformat(paid_on)
+    except (TypeError, ValueError):
+        return "a qcd needs paid_on, the date of the first payment to the charity, such as 2025-09-01"
+    if type(year) is int and paid.year != year:
+        return f"paid_on of a qcd must be a date in {year}"
+    try:
+        born = datetime.date.fromisoformat(((profile or {}).get(person) or {}).get("dob"))
+    except (AttributeError, TypeError, ValueError):
+        return f"a qcd counts only from the age of 70 and a half. Record {person if person in OWNERS else 'primary or spouse'}.dob in the profile, and whose payment it is"
+    month = born.month + 6
+    then, month = born.year + 70 + (month > 12), (month - 1) % 12 + 1
+    if paid < datetime.date(then, month, min(born.day, calendar.monthrange(then, month)[1])):
+        return "its owner was not 70 and a half on the day of the payment, so it is no qcd. Record the taxable amount without it"
+    return ""
+
+
 def _text(value, where):
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{where} must be a non-empty evidence identifier")
     return value
 
 
-def compute_individual_8606(inputs, profile):
+def compute_individual_8606(inputs, profile, *, archived=False):
     """Compute independent regular Part I/II worksheets and derive 1040 routing.
 
     `inputs.by_taxpayer` contains ONLY owners on this return. Each owner affirms
@@ -75,6 +98,7 @@ def compute_individual_8606(inputs, profile):
     exclusion. Special worksheets, inherited IRAs and Roth distributions remain
     outside this wrapper's scope. Exclusion tax treatment is explicitly reviewed,
     never inferred from a 1099-R's often-unknown taxable box.
+    `archived`: a filed return is read for its basis, and an old one has no `paid_on`.
     """
     from agents.lib.tax_computations import compute_form_8606
 
@@ -125,7 +149,7 @@ def compute_individual_8606(inputs, profile):
         ordinary = converted = excluded = excluded_taxable = 0.0
         for row in distributions:
             fields = {"doc_id", "ordinary", "converted", "excluded", "excluded_taxable", "exclusion_reason"}
-            if not isinstance(row, dict) or set(row) != fields:
+            if not isinstance(row, dict) or set(row) - ({"paid_on"} if row.get("exclusion_reason") == "qcd" else set()) != fields:
                 raise ValueError("IRA source allocation fields must match the distribution contract")
             doc_id = _text(row["doc_id"], "IRA doc_id")
             if doc_id in seen_docs:
@@ -139,6 +163,8 @@ def compute_individual_8606(inputs, profile):
                 raise ValueError("Excluded IRA taxable amount exceeds its gross")
             if ex and row["exclusion_reason"] not in EXCLUSIONS:
                 raise ValueError("Excluded IRA distribution needs a reviewed supported reason")
+            if ex and not archived and row["exclusion_reason"] == "qcd" and (problem := qcd_problem(row.get("paid_on"), owner, profile, year)):
+                raise ValueError(f"IRA distributions: {problem}")
             if not ex and (tx or row["exclusion_reason"] is not None):
                 raise ValueError("An empty IRA exclusion must have null reason and zero taxable amount")
             if tx and row["exclusion_reason"] != "returned_contribution":
@@ -164,7 +190,7 @@ def compute_individual_8606(inputs, profile):
             "taxable_to_1040": round(amount(total_taxable, "household IRA taxable total"), 2)}
 
 
-def validate_individual_8606(result, profile):
+def validate_individual_8606(result, profile, *, archived=False):
     """Reproduce all owner worksheets and bind their totals to IRA-only lines."""
     section = result.get("form_8606") or {}
     if not isinstance(section, dict):
@@ -190,7 +216,7 @@ def validate_individual_8606(result, profile):
                 and any(opening_basis(profile).values())):
             raise ValueError("Individual opening IRA basis requires individual Form 8606 worksheets")
         return
-    expected = compute_individual_8606(section.get("inputs"), profile)
+    expected = compute_individual_8606(section.get("inputs"), profile, archived=archived)
     for key, value in expected.items():
         if section.get(key) != value:
             raise ValueError("Form 8606 differs from its individual reviewed inputs")
@@ -200,7 +226,9 @@ def validate_individual_8606(result, profile):
     form = result.get("form_1040") or {}
     for line, key in (("line_4a_ira_distributions", "gross_to_1040"),
                       ("line_4b_taxable_ira", "taxable_to_1040")):
-        if abs(amount(form.get(line), line) - expected[key]) > 0.01:
+        # Form 1040 has nothing on line 4a when all of the payment is taxable.
+        blank = line == "line_4a_ira_distributions" and form.get(line) == 0 and expected["gross_to_1040"] == expected["taxable_to_1040"]
+        if not blank and abs(amount(form.get(line), line) - expected[key]) > 0.01:
             raise ValueError("1040 IRA line differs from the sum of individual IRA worksheets")
 
 
@@ -260,15 +288,26 @@ TAXABLE_REASONS = {
 ROLLOVER_DESTINATIONS = {"traditional_ira", "employer_plan_pre_tax", "roth_from_roth"}
 
 
-def _row_problem(row, record, gross):
+_PREMIUMS_OF_ONE_PERSON = 3000.0  # IRC 402(l)(2), not indexed
+_QCD_BEFORE_INDEXING = 100000.0  # IRC 408(d)(8)(A). Each year since 2024 has a larger one, in federal.qualified_charitable_distribution.annual_limit
+# The accounts that a reason can belong to. A blank kind is asked for where the reason is a benefit of one kind.
+_KINDS_OF_A_REASON = {"qcd": IRA_KINDS | {"roth_ira", "inherited_ira"}, "insurance_premiums": {"pension"}, "simplified_method": {"pension"},
+                      "qualified_roth": {"roth_ira", "inherited_ira", "pension"}}
+
+
+def _row_problem(row, record, gross, profile, year):
     """Why a row of retirement_support cannot stand for the taxable amount of its document."""
     taxable, reason = row.get("taxable"), row.get("reason")
     if isinstance(taxable, bool) or not isinstance(taxable, (int, float)) or not 0 <= taxable <= gross + .01:
         return f"taxable must be from 0 to box 1, {gross:,.2f}"
     if reason not in TAXABLE_REASONS:
         return f"reason must be one of {', '.join(TAXABLE_REASONS)}"
-    if reason == "qcd" and record.retirement_kind == "pension":
-        return "a qcd comes only from an IRA"
+    kind, kinds = record.retirement_kind, _KINDS_OF_A_REASON.get(reason, RETIREMENT_KINDS)
+    if taxable < gross and kind not in kinds and (kind or reason in ("qcd", "insurance_premiums")):
+        return (f"{reason} belongs to a payment of {', '.join(sorted(kinds))}, and retirement_kind of the record is {kind or 'blank'}. "
+                "Correct the kind if the form shows another one, or the reason")
+    if taxable < gross and reason == "qcd" and (problem := qcd_problem(row.get("paid_on"), record.person, profile, year)):
+        return problem
     if reason == "rollover" and row.get("destination") not in ROLLOVER_DESTINATIONS:
         return (f"a rollover needs its destination: {', '.join(sorted(ROLLOVER_DESTINATIONS))}. Untaxed money that goes into a Roth IRA or a Roth plan "
                 "is taxable, so ask the person or the plan where it went")
@@ -277,13 +316,69 @@ def _row_problem(row, record, gross):
     return ""
 
 
-def taxable_by_document(ledger, result):
+def _excluded_in_the_worksheets(result):
+    """(owner, row) for each amount that a Form 8606 worksheet leaves out. A worksheet that is not in its form is refused by `tie_individual_8606`."""
+    sheet = result.get("form_8606") or {}
+    people = sheet.get("by_taxpayer") if isinstance(sheet, dict) and sheet.get("schema") == SCHEMA else None
+    for owner, part in people.items() if isinstance(people, dict) else ():
+        rows = (part.get("inputs") or {}).get("distributions") if isinstance(part, dict) else None
+        yield from ((owner, row) for row in (rows if isinstance(rows, list) else ())
+                    if isinstance(row, dict) and type(row.get("excluded")) in (int, float) and row["excluded"] > 0)
+
+
+def _limits_of_a_person(ledger, result, law):
+    """What is over the yearly limit of one person: payments to charities, and the health premiums of a retired public safety officer."""
+    rows = {row.get("doc_id"): row for row in (result.get("retirement_support") or {}).get("rows") or [] if isinstance(row, dict) and isinstance(row.get("doc_id"), str)}
+    charity, premiums, problems = Counter(), Counter(), []
+    joint = (result.get("meta") or {}).get("filing_status") == "MFJ"
+    for record in ledger:
+        row, boxes = rows.get(record.doc_id) or {}, dict(record.key_boxes)
+        if record.skipped is not None or type(row.get("taxable")) not in (int, float):
+            continue
+        if row.get("reason") == "qcd":
+            charity[record.person] += max(0, boxes.get("retirement_gross", 0) - row["taxable"])
+        elif row.get("reason") == "insurance_premiums":  # box 2a can already leave out the person's own money
+            if joint and record.person not in OWNERS:
+                problems.append(f"{redact(record.doc_id)}: record whose pension it is, primary or spouse. The limit of insurance_premiums is that of one person")
+            premiums[record.person if joint else "primary"] += max(0, boxes.get("retirement_taxable", boxes.get("retirement_gross", 0)) - row["taxable"])
+    for owner, row in _excluded_in_the_worksheets(result):
+        charity[owner] += row["excluded"] if row.get("exclusion_reason") == "qcd" else 0
+    deducted = [row for row in (result.get("schedule_1_support") or {}).get("rows") or [] if isinstance(row, dict) and type(row.get("amount")) in (int, float)
+                and row["amount"] > 0 and re.search(r"\d+", str(row.get("line"))) and re.search(r"\d+", str(row.get("line")))[0] == "20"]
+    if any(amount and any(row.get("person", who) == who for row in deducted) for who, amount in charity.items()):
+        problems.append("a person has a qcd and an IRA deduction on Schedule 1 line 20. Each deduction from the age of 70 and a half on makes the qcd smaller (IRC 408(d)(8)(A)), so that "
+                        "both give nothing. Take the deduction off line 20, and keep that payment on Form 8606 as own money. If the deduction is of the other spouse, write `person` in its row")
+    if any(amount > _PREMIUMS_OF_ONE_PERSON + 1 for amount in premiums.values()):
+        problems.append(f"retirement_support.rows: insurance_premiums take off at most {_PREMIUMS_OF_ONE_PERSON:,.0f} for one person in a year, and never more than was paid. "
+                        "Correct taxable. When box 2a is blank and the payment also has the person's own money in it, use the reason other and show both in the paper")
+    cached = (((law or {}).get("federal") or {}).get("qualified_charitable_distribution") or {}).get("annual_limit")
+    limit = max(cached, _QCD_BEFORE_INDEXING) if type(cached) in (int, float) and math.isfinite(cached) else _QCD_BEFORE_INDEXING
+    if any(amount > limit + 1 for amount in charity.values()):
+        problems.append(f"a qcd is over {limit:,.0f} for one person. " + ("The rest is taxable: correct taxable" if cached else
+                        "The limit is indexed: fetch federal.qualified_charitable_distribution.annual_limit for the year with /tax-setup, and tax what is over it"))
+    return problems
+
+
+def retirement_notes(ledger, result):
+    """The payments that a row makes less taxable than the form says. A reader of the return sees each one with its reason."""
+    rows = {row.get("doc_id"): row for row in (result.get("retirement_support") or {}).get("rows") or [] if isinstance(row, dict) and isinstance(row.get("doc_id"), str)}
+    notes = [f"{redact(str(row.get('doc_id')))}: Form 8606 leaves an amount out of income. Reason: {TAXABLE_REASONS.get(row.get('exclusion_reason'), str(row.get('exclusion_reason')).replace('_', ' '))}"
+             for _, row in _excluded_in_the_worksheets(result)]
+    for record in ledger:
+        row, boxes = rows.get(record.doc_id), dict(record.key_boxes)
+        if row and record.skipped is None and type(row.get("taxable")) in (int, float) and row["taxable"] < boxes.get("retirement_taxable", boxes.get("retirement_gross", 0)):
+            notes.append(f"{redact(record.doc_id)}: less is taxed than Form 1099-R shows. Reason: {TAXABLE_REASONS.get(row.get('reason'), 'none')}, see {redact(str(row.get('source_ref')))}")
+    return notes
+
+
+def taxable_by_document(ledger, result, profile=None, law=None):
     """What lines 4b and 5b must come to, from each Form 1099-R, and what is still open. The amount is None when no document pays from a retirement account.
 
     Box 2a stands unless a row of `retirement_support` names the document, its own taxable amount and why, or the individual Form 8606 worksheets hold it."""
     sheet = result.get("form_8606") or {}
     by_sheet = isinstance(sheet, dict) and sheet.get("schema") == SCHEMA
-    rows, problems = {}, []
+    rows, problems = {}, _limits_of_a_person(ledger, result, law)
+    year = (result.get("meta") or {}).get("tax_year") or (profile or {}).get("tax_year")
     for row in (result.get("retirement_support") or {}).get("rows") or []:
         doc = row.get("doc_id") if isinstance(row, dict) else None
         if not isinstance(doc, str) or doc in rows:
@@ -303,7 +398,7 @@ def taxable_by_document(ledger, result):
             if row:
                 problems.append(f"retirement_support.rows: the Form 8606 worksheets already hold {redact(record.doc_id)}. Delete its row")
         elif row:
-            if problem := _row_problem(row, record, gross):
+            if problem := _row_problem(row, record, gross, profile, year):
                 problems.append(f"retirement_support.rows for {redact(record.doc_id)}: {problem}")
             else:
                 expected += row["taxable"]

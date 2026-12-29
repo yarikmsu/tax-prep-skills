@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from agents.lib import projection, return_builder
-from agents.lib.tax_computations import compare_typed_lines
+from agents.lib.tax_computations import child_age_problem, compare_typed_lines
 from agents.lib.tie_out import load_ledger
 from agents.lib.workspace import WorkspaceError, whole_interview
 from tests.test_ca_540_builder import workspace
@@ -39,7 +39,7 @@ def _found(lines, dependents=(), wages=0, status="MFJ", year=2025, flags=None, h
     ({"line_19_ctc": 2800}, [CHILD, TEEN], "2,700"),
     ({"line_19_ctc": 2200}, [TEEN], "ctc_eligible"),
     ({"line_19_ctc": 2200}, [], "ctc_eligible"),
-    ({"line_19_ctc": 2200}, [UNSURE], ""), ({"line_19_ctc": 0}, [UNSURE], ""),
+    ({"line_19_ctc": 2200}, [UNSURE], "without an answer"), ({"line_19_ctc": 0}, [UNSURE], ""),
     ({"line_19_ctc": 0}, [{"ctc_eligible": True, "_template_placeholder": True}], ""),
     # 410,400 is 10,400 over the limit: 11 steps of 50.
     ({"line_19_ctc": 3850, "line_11_agi": 410400}, [CHILD, CHILD], ""),
@@ -181,6 +181,9 @@ def test_other_credits_beside_the_child_credit_are_a_note():
 
 def test_an_open_answer_about_a_child_is_a_note():
     assert "ctc_eligible" in _found({"line_19_ctc": 0}, [UNSURE])[1][0] and "ctc_eligible" in _found({"line_19_ctc": 2200}, [CHILD, UNSURE])[1][0]
+    assert "without an answer" in _found({"line_19_ctc": 4400}, [CHILD, UNSURE])[0][0]
+    assert "without an answer" in _found({**NO_TAX, "line_28_refundable_actc": 1700}, [UNSURE])[0][0]
+    assert "without an answer" in _found({**NO_TAX, "line_28_refundable_actc": 2000}, [CHILD, UNSURE])[0][0], "one child gives a refund of 1,700"
     assert _found({"line_19_ctc": 0}, [TEEN]) == ([], [])
 
 
@@ -359,3 +362,20 @@ def test_the_template_and_the_guide_name_the_reviewed_amount():
     assert form[field] is None
     guide = (REPO / ".agents/skills/tax-compute/references/tax-and-credits.md").read_text(encoding="utf-8")
     assert field in guide
+
+
+@pytest.mark.parametrize("child, claimed, most", [
+    # The age or the reason answers for the person.
+    ({"dob": "2008-06-15"}, 500, 500), ({"dob": "2008-06-15"}, 2200, 500), ({"dob": "2007-06-15", "ctc_eligible": None}, 2200, 500), ({"ctc_ineligible_reason": "no_ssn"}, 2200, 500),
+    ({"dob": "2013-06-15", "ctc_ineligible_reason": "other_parent_claims"}, 500, 0), ({"dob": "2008-06-15", "ctc_ineligible_reason": "not_citizen_or_resident"}, 500, 0)])
+def test_a_blank_answer_does_not_open_a_credit_that_the_facts_close(child, claimed, most):
+    """A child of 17 without an answer gave 2,200 instead of 500."""
+    stops, _ = _found({"line_19_ctc": claimed}, [child])
+    assert bool(stops) is (claimed > most) and (not stops or f"at most {most:,.2f}" in stops[0]), stops
+
+
+@pytest.mark.parametrize("reason", ["other_parent_claims", "no_ssn", "not_citizen_or_resident", "another story"])
+def test_a_yes_beside_a_reason_is_two_answers(reason):
+    child = {**CHILD, "ctc_ineligible_reason": reason}
+    assert "has a `ctc_ineligible_reason` too" in _found({"line_19_ctc": 2200}, [child])[0][0] and "Dependent #1" in child_age_problem({"dependents": [child]}, 2026)
+    assert not child_age_problem({"dependents": [{**child, "_template_placeholder": True}, {**CHILD, "ctc_ineligible_reason": ""}]}, 2026)

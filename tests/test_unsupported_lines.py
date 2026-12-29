@@ -159,7 +159,7 @@ def test_a_typed_amount_files_only_with_its_worksheet(workspace, field, item, la
     if item == ADJUSTMENTS:
         assert "schedule_1_support.rows has 0.00" in _reasons(workspace), "the sheet does not say which amount it shows"
         result = release.read_json(workspace / "result.json")
-        result["schedule_1_support"] = {"rows": [{"line": "20", "amount": 1500, "source_ref": "reviews/sheet.md"}]}
+        result["schedule_1_support"] = {"rows": [{"line": "18", "amount": 1500, "source_ref": "reviews/sheet.md"}]}
         release.write_json(workspace / "result.json", result)
         _review(workspace, item)
     assert label not in _reasons(workspace)
@@ -233,7 +233,7 @@ def test_the_typed_part_of_line_10_is_the_one_without_the_engine():
 
     def problem(*rows):
         return material_evidence._typed_part_problem(ADJUSTMENTS, {**result, "schedule_1_support": {"rows": list(rows)}}, {"reviews/ira.md"})
-    ira = {"line": "20", "amount": 800, "source_ref": "reviews/ira.md"}
+    ira = {"line": "18", "amount": 800, "source_ref": "reviews/ira.md"}
     assert problem(ira) == ""
     assert "is 800.00, and schedule_1_support.rows has 1,506.00" in problem(ira, {**ira, "line": "13", "amount": 706})
     # The workpaper deducts line 15 for each owner, so a second one would pass with the right sum.

@@ -79,7 +79,7 @@ from agents.lib import material_evidence, parse_utils, receipt  # noqa: E402
 from agents.lib.parse_utils import printed_cents  # noqa: E402
 from agents.lib.tax_computations.federal import payments as federal_payments  # noqa: E402
 from agents.lib.tax_computations.federal import schedule_c  # noqa: E402
-from agents.lib.tax_computations.federal.ira_basis import taxable_by_document  # noqa: E402
+from agents.lib.tax_computations.federal.ira_basis import retirement_notes, taxable_by_document  # noqa: E402
 from agents.lib.tax_computations.federal import source_reconciliation  # noqa: E402
 from agents.lib.tax_computations.federal.source_reconciliation import (  # noqa: E402
     _form_words, _marketplace_form, _marketplace_title, _sums_of, totals_of,
@@ -2722,6 +2722,11 @@ def _result_total(result: dict, category: str) -> "float | None":
     section = result.get(section_name)
     if not isinstance(section, dict):
         return None
+    if category == "retirement_gross":
+        # The form leaves 4a or 5a blank when all of the payment is taxable, and 4b or 5b then holds it.
+        lines = [[section.get(line) for line in pair] for pair in (("line_4a_ira_distributions", "line_4b_taxable_ira"), ("line_5a_pensions", "line_5b_taxable_pensions"))]
+        numbers = [[float(line) if isinstance(line, (int, float)) and not isinstance(line, bool) else 0.0 for line in pair] for pair in lines]
+        return sum(gross or taxable for gross, taxable in numbers)
     if category == "capital_proceeds":
         # Proceeds live in detail rows of EITHER Schedule D part. Verifiable
         # only when a NON-ZERO proceeds figure exists somewhere: the template
@@ -4975,7 +4980,7 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
                                "including standing instructions, a broker's only offered method and prior "
                                "history, and re-run the capability gate, which blocks a yes until it is "
                                "acknowledged; specific identification requires external Form 8949 preparation")
-    taxable, open_payments = taxable_by_document(ledger, result)
+    taxable, open_payments = taxable_by_document(ledger, result, profile, tax_law)
     missing_targets += open_payments
     if taxable is not None and isinstance(result.get("form_1040"), dict):
         on_lines = round(_result_total(result, _RETIREMENT_TAXABLE) or 0, 2)
@@ -5607,7 +5612,7 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
         ny_city_and_yonkers=ny_city_and_yonkers,
         unverifiable=tuple(unverifiable),
         advisories=tuple(advisories),
-        failed=failed, source_issues=source_issues, source_disclosures=source_review.disclosures + tuple(not_checked),
+        failed=failed, source_issues=source_issues, source_disclosures=source_review.disclosures + tuple(not_checked) + tuple(retirement_notes(ledger, result)),
         refused_documents=refused_documents, unprinted_amounts=tuple(unprinted))
 
 

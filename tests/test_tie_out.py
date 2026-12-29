@@ -3215,7 +3215,8 @@ def test_a_taxable_amount_below_box_2a_needs_its_reason():
     assert not check.ok and "retirement_support.rows" in T.render_markdown(report)
     assert next(c for c in report.sum_checks if c.category == "retirement_gross").ok
     result["retirement_support"] = {"rows": [{"doc_id": "r", "taxable": 12000, "reason": "after_tax_money", "source_ref": "reviews/basis.md"}]}
-    assert not T.evaluate(recs, result, ["documents/1099R.pdf"]).failed
+    report = T.evaluate(recs, result, ["documents/1099R.pdf"])
+    assert not report.failed and "less is taxed than Form 1099-R shows" in " ".join(report.source_disclosures)
 
 
 def test_dropped_1099r_still_fails_via_gross():

@@ -187,7 +187,7 @@ hard-stop on a missing REQUIRED answer, never guess.
   family coverage, what share of the family limit is yours? (A partial-year
   filer who contributed the full annual limit has an EXCESS + a 6% excise — the
   months matter.)
-- Do you have a 401(k) or employer retirement plan? Does your spouse? (a teacher or a public employee usually has one)
+- Were you active in a 401(k) or another retirement plan of an employer or of your own business this year (Form W-2 box 13)? Was your spouse? An old account that got no money does not count. (a teacher or a public employee usually has one)
 - Did you put money into an IRA, traditional or Roth, for this year? → sets `has_ira_contributions`
 - Did money come out of a 401(k), IRA or pension, or move between two of them (Form 1099-R)? → sets `has_1099r`
 - Did you sell stock, a fund, a bond or another investment, or did a fund pay you a capital gain? → sets `has_capital_gains`

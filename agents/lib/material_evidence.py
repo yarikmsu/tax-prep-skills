@@ -591,7 +591,7 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
                                "unrecaptured section 1250 gain or a Form 4952 election. Work the form in tax "
                                "software and record it as reviewed.")
                 continue
-            if detail := _typed_part_problem(item_id, result, {name for name in inputs if not _RETURN_INPUT.fullmatch(name)}, profile, law):
+            if detail := _typed_part_problem(item_id, result, {name for name in inputs if not _RETURN_INPUT.fullmatch(name)}, profile, law, ledger):
                 reasons.append(f"{prefix} {detail}")
                 continue
             if item_id == EIC_ITEM and outcome != "reviewed":
@@ -714,7 +714,9 @@ def _counted_once(shown: list[dict], section: str) -> tuple[list[dict], str]:
     seen: set[tuple] = set()
     for row in shown:
         name = _line_name(row)
-        its = name, row["amount"], str(row.get("source_ref"))
+        # Each spouse can pay the same into an IRA, and each educator can have the same expenses.
+        whose = row.get("person") if section == "schedule_1_support" and _form_line(row) in ("11", "20") else None
+        its = name, row["amount"], str(row.get("source_ref")), whose
         if row["amount"] and any(its[1:] == other[1:] and _one_line(name, other[0]) for other in seen):
             return [], (f"{section}.rows has line {row['line']} with {row['amount']:,.2f} twice from the same paper. Delete the copy. "
                         "If the paper shows two such amounts, write one row with their sum.")
@@ -782,7 +784,146 @@ def _student_loan_problem(rows: list[dict], result: dict, profile: dict, law: di
             f"{start:,.0f} and ends at {end:,.0f}. Work the Student Loan Interest Deduction Worksheet, and correct the row and line 10.")
 
 
-def _typed_part_problem(item_id: str, result: dict, sources, profile: dict | None = None, law: dict | None = None) -> str:
+_EDUCATOR_WITHOUT_A_FIGURE = 300.0  # section 62(d)(3) indexes it, and no year from 2022 on has less. More needs the figure of the year
+
+
+def _over_the_shares(rows: list[dict], most: dict[str, float], what: str) -> str:
+    """Why the rows of a line cannot stand, when each person has an own limit. A row names its `person` where the limits do not say it."""
+    named = {who: sum(row["amount"] for row in rows if row.get("person") == who) for who in most}
+    unnamed = sum(row["amount"] for row in rows) - sum(named.values())
+    limits = " and ".join(f"{amount:,.2f} for {who}" for who, amount in most.items())
+    if any(named[who] > amount + 2 for who, amount in most.items()) or unnamed > sum(max(0, amount - named[who]) for who, amount in most.items()) + 2:
+        return f"{what}, and at most {limits} counts. Correct the row and line 10."
+    if len(most) > 1 and unnamed > max(most.values()) + 2 or unnamed > min(most.values()) + 2 and len(set(most.values())) > 1:
+        return f"{what}, and the limit is {limits}. Write one row for each person, with `person` as primary or spouse."
+    return ""
+
+
+def _educator_problem(rows: list[dict], people: tuple[str, ...], law: dict) -> str:
+    """Schedule 1 line 11 is what one educator paid, up to a limit, and not all of it: 3,000 of expenses lowered the income by 3,000."""
+    from agents.lib.tax_law_fetcher import _get_path, _is_number
+
+    cached = _get_path(law, "federal.educator_expenses.limit")
+    limit = float(cached) if _is_number(cached) else _EDUCATOR_WITHOUT_A_FIGURE
+    problem = _over_the_shares(rows, dict.fromkeys(people, limit), "Schedule 1 line 11 has educator expenses")
+    return problem and problem + ("" if _is_number(cached) else " If the year has a larger limit, fetch federal.educator_expenses.limit with /tax-setup.")
+
+
+def _compensation(result: dict) -> float:
+    """The most that pay and business profit can be: an IRA deduction is never above it (section 219(b)(1)(B)), for a couple together."""
+    form, sheet = result["form_1040"], result.get("schedule_se") or {}
+    profit = ((result.get("schedule_1_other_income") or {}).get("schedule_1_line_3_business_income") or 0) - (sheet.get("schedule_1_line_15_deductible_se_tax") or 0) - (sheet.get("schedule_1_line_16_retirement") or 0)
+    earned = (form.get("line_1z_total_wages") or 0) + max(0, profit)
+    return max(earned, form.get("schedule_8812_line_18a_earned_income") or 0)
+
+
+def _ira_deduction_problem(rows: list[dict], more: float, own_plans: list[dict], people: tuple[str, ...], status: str, result: dict, profile: dict, law: dict, ledger: list) -> str:
+    """Schedule 1 line 20 above the limit of the year, or above what is left of it for a person with a plan at work. `more` is the student loan interest,
+    which the worksheet adds back with the deduction itself. Other income that it adds back only shrinks the limit."""
+    from agents.lib.capabilities import age_at_year_end
+    from agents.lib.retirement_dashboard import RetirementError, _apply_irs_phaseout_rounding, compute_ira_traditional_deductible_fraction
+    from agents.lib.tax_computations.federal.business_deductions import W2_DEFERRAL
+    from agents.lib.tax_law_fetcher import _get_path, _is_number
+
+    flags, year = profile.get("flags") or {}, (result.get("meta") or {}).get("tax_year") or profile.get("tax_year")
+    limit, extra = (_get_path(law, f"federal.ira_limits.{name}") for name in ("contribution_limit", "catch_up_50_plus"))
+    agi, claimed = result["form_1040"].get("line_11_agi"), sum(row["amount"] for row in rows)
+    if not _is_number(limit) or not _is_number(agi):
+        return "Schedule 1 line 20 has an IRA deduction, which has a limit. Fetch federal.ira_limits with /tax-setup and build the return first."
+    limits: dict[str, float] = {}
+    without_a_date = [who for who in people if not (profile.get(who) or {}).get("dob")]
+    for who in people:
+        age = age_at_year_end(profile, who, year) if type(year) is int else None
+        older = age >= 50 if age is not None else flags.get(f"age_50_plus_{who}") is True
+        if older and not _is_number(extra) and claimed > limit:
+            return "Schedule 1 line 20 is over the limit of a person under 50. Fetch federal.ira_limits.catch_up_50_plus with /tax-setup."
+        limits[who] = limit + (extra if older and _is_number(extra) else 0)
+    # More than the limit is no deduction and no own money either: it stays in the IRA as a payment that was too large.
+    if found := _over_the_shares(rows, limits, f"Schedule 1 line 20 has {claimed:,.2f} of IRA deduction"):
+        dated = f" A person of 50 or more has a larger limit: record {' and '.join(f'{who}.dob' for who in without_a_date)}." if without_a_date else ""
+        return f"{found}{dated} Money that was paid over the limit must come out by the due date of the return, or Form 5329 taxes it."
+    pay = _compensation(result)
+    if claimed > pay + 2:
+        return (f"Schedule 1 line 20 has {claimed:,.2f} of IRA deduction, and the return has {pay:,.2f} of pay and business profit. Only that much counts. If there is other earned "
+                "income, as from a partnership or nontaxable combat pay, record it all in `form_1040.schedule_8812_line_18a_earned_income`.")
+    sheet = result.get("schedule_se") or {}
+    if any(_form_line(row) == "16" and row["amount"] and row.get("person") not in people for row in own_plans) and len(people) > 1:
+        return "Schedule 1 line 16 has a plan of a business, which lowers the IRA deduction of its owner. Write `person` in that row: primary or spouse."
+    plan = {who: flags.get(f"has_employer_retirement_plan{'' if who == 'primary' else '_spouse'}") for who in ("primary", "spouse")}
+    plan |= {(record.person if len(people) > 1 else "primary"): True for record in ledger
+             if record.skipped is None and dict(record.key_boxes).get(W2_DEFERRAL, 0) > 0 and (len(people) > 1 or record.person != "spouse")}
+    # The plan of an own business is a plan at work too.
+    if _positive(sheet.get("schedule_1_line_16_retirement")):
+        plan |= {row["person"]: True for row in ((sheet.get("inputs") or {}).get("retirement") or {}).get("plans") or [] if row.get("person") in people}
+    plan |= {row["person"] if len(people) > 1 else "primary": True for row in own_plans if row["amount"]}
+
+    def problem(without_answer: bool) -> str:
+        covered = {who: answer if isinstance(answer, bool) else without_answer for who, answer in plan.items()}
+        most = {}
+        for who, other in (("primary", "spouse"), ("spouse", "primary")):
+            if who in people:
+                share = compute_ira_traditional_deductible_fraction(
+                    law, modified_agi=agi + claimed + more, filing_status=status, covered_by_employer_plan=covered[who], spouse_covered_by_employer_plan=covered[other],
+                    lived_apart_from_spouse_all_year=flags.get("lived_apart_from_spouse_all_year") is True)
+                most[who] = min(limits[who], _apply_irs_phaseout_rounding(limits[who] * share))
+        return _over_the_shares(rows, most, f"Schedule 1 line 20 has {claimed:,.2f} of IRA deduction at an income of {agi + claimed + more:,.2f}")
+    try:
+        if found := problem(False):
+            apart = (" If the spouses lived apart all year, answer `flags.lived_apart_from_spouse_all_year`." if status == "MFS" and flags.get("lived_apart_from_spouse_all_year") is None
+                     else "")
+            return (f"{found} A plan at work ends the deduction above an income. It counts only for a year in which the person was active in it (Form W-2 box 13): correct "
+                    f"`flags.has_employer_retirement_plan` if not.{apart} The rest of the payment is not lost: Form 8606 keeps it as own money.")
+        if problem(True):
+            return ("Schedule 1 line 20 has an IRA deduction that a retirement plan at work would lower at this income. Ask each person if they had one (Form W-2 box 13), and "
+                    "answer `flags.has_employer_retirement_plan` and `flags.has_employer_retirement_plan_spouse`.")
+    except RetirementError:
+        return "Schedule 1 line 20 has an IRA deduction, which a plan at work lowers above an income. Fetch federal.ira_limits.traditional_deduction_phaseout with /tax-setup."
+    return ""
+
+
+def _hsa_problem(rows: list[dict], people: tuple[str, ...], result: dict, profile: dict, law: dict) -> str:
+    """Schedule 1 line 13 above line 13 of Form 8889, or that line above the limit of the year less what the employer paid."""
+    from agents.lib.capabilities import age_at_year_end
+    from agents.lib.tax_law_fetcher import _get_path, _is_number
+
+    form, year = result.get("form_8889_hsa") or {}, (result.get("meta") or {}).get("tax_year") or profile.get("tax_year")
+    allowed, claimed = form.get("line_13_hsa_deduction") or 0, sum(row["amount"] for row in rows)
+    if claimed > allowed + 2:
+        return (f"Schedule 1 line 13 has {claimed:,.2f}, and form_8889_hsa.line_13_hsa_deduction has {allowed:,.2f}. Work out Form 8889 (compute_form_8889) and record it, for "
+                "two spouses with an own HSA the sum of both forms. Money from the employer gives no deduction.")
+    own, family, extra = (_get_path(law, f"federal.hsa_limits.{name}") for name in ("self_only", "family", "catch_up_55_plus"))
+    if not (_is_number(own) and _is_number(family)):
+        return "Schedule 1 line 13 has an HSA deduction, which has a limit. Fetch federal.hsa_limits with /tax-setup."
+    most = max(own * len(people), 0 if form.get("line_1_coverage_type") == "self_only" else family)
+    ages = {who: age_at_year_end(profile, who, year) if type(year) is int else None for who in people}
+    most += sum(extra if _is_number(extra) else 0 for age in ages.values() if age is None or age >= 55)
+    most = max(0, most - (form.get("line_9_employer_contributions") or 0))
+    return "" if claimed <= most + 2 else (f"Schedule 1 line 13 has {claimed:,.2f}, and at most {most:,.2f} counts for this coverage after what the employer paid. Work out Form 8889 again.")
+
+
+def _adjustment_problem(shown: list[dict], result: dict, profile: dict, law: dict, ledger: list) -> str:
+    """Why an amount of Schedule 1 Part II is not allowed. A paper that shows what was paid does not show what counts."""
+    from agents.lib.capabilities import CapabilityError
+    from agents.lib.tax_computations import _normalize_filing_status
+
+    of_line = {line: [row for row in shown if _form_line(row) == line and row["amount"]] for line in ("11", "13", "16", "20", "21")}
+    if not any(rows for line, rows in of_line.items() if line != "16"):  # line 16 is read only for the IRA deduction
+        return ""
+    status = _normalize_filing_status((result.get("meta") or {}).get("filing_status") or profile.get("filing_status"))
+    people = ("primary", "spouse") if status == "MFJ" else ("primary",)
+    if of_line["21"] and (problem := _student_loan_problem(of_line["21"], result, profile, law)):
+        return problem
+    if of_line["11"] and (problem := _educator_problem(of_line["11"], people, law)):
+        return problem
+    try:
+        if of_line["13"] and (problem := _hsa_problem(of_line["13"], people, result, profile, law)):
+            return problem
+        return _ira_deduction_problem(of_line["20"], sum(row["amount"] for row in of_line["21"]), of_line["16"], people, status, result, profile, law, ledger) if of_line["20"] else ""
+    except CapabilityError as error:
+        return redact(error)
+
+
+def _typed_part_problem(item_id: str, result: dict, sources, profile: dict | None = None, law: dict | None = None, ledger: list | None = None) -> str:
     """Why a typed part of Schedule 1 or 3 has no support. A review that names a paper does not say which amount stands on it: a worksheet of zeros
     supported 3,400."""
     if item_id == RETIREMENT_ITEM and (loose := [row for row in result["retirement_support"]["rows"] if row.get("source_ref") not in sources]):
@@ -807,8 +948,7 @@ def _typed_part_problem(item_id: str, result: dict, sources, profile: dict | Non
                     "line, amount and source_ref for each amount that a paper shows, or correct the field.")
         if loose := [row for row in shown if row.get("source_ref") not in sources]:
             return f"The row of {section}.rows for line {loose[0]['line']} has no source_ref that this review names. Give that paper as an --input of this item."
-        interest = [row for row in shown if _form_line(row) == "21" and row["amount"]]
-        if item == ADJUSTMENTS_ITEM and interest and (problem := _student_loan_problem(interest, result, profile or {}, law or {})):
+        if item == ADJUSTMENTS_ITEM and (problem := _adjustment_problem(shown, result, profile or {}, law or {}, ledger or [])):
             return problem
     return ""
 

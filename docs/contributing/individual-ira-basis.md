@@ -56,7 +56,8 @@ once to ordinary distributions, conversion, or exclusions. Gross is derived
 from these allocations. Exclusion reasons are `qcd`, `rollover`, `hsa_funding`,
 `returned_contribution`, or `recharacterization`; the reviewed taxable part of
 returned-contribution earnings is supplied separately. Other exclusions must be
-zero taxable. Review each exclusion's covered-year qualification; the enum does
+zero taxable. A row with the reason `qcd` also has `paid_on`, the date of the first
+payment to the charity: the owner was 70½ on that day by the profile's `dob`. Review each exclusion's covered-year qualification; the enum does
 not establish eligibility. Record confirmations in `answers.md`; missing
 headless answers block.
 

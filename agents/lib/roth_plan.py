@@ -518,7 +518,8 @@ def _basis_check(plan: dict, result: dict, profile: dict, return_year: int) -> N
         # A legacy return's household lines and Form 1040 line 4a cannot be
         # attributed, so they decide; individual records name their owner.
         recorded = (closing or {}) if by_taxpayer else form_8606
-        unattributed = not by_taxpayer and (result.get("form_1040") or {}).get("line_4a_ira_distributions")
+        # Line 4a is blank when all of the payment is taxable: line 4b then holds it.
+        unattributed = not by_taxpayer and any((result.get("form_1040") or {}).get(line) for line in ("line_4a_ira_distributions", "line_4b_taxable_ira"))
         if unattributed or any(recorded.get(key) for key in (
                 "line_1_nondeductible_current", "line_7_distributions", "line_8_converted")):
             raise PlanError("The computed return already records this owner's IRA contributions, distributions "
@@ -561,7 +562,7 @@ def _basis_check(plan: dict, result: dict, profile: dict, return_year: int) -> N
         if plan["start_year"] != return_year + 1:
             raise PlanError("Closing Form 8606 basis applies to the following year")
         from agents.lib.tax_computations.federal.ira_basis import validate_individual_8606
-        validate_individual_8606(result, profile)
+        validate_individual_8606(result, profile, archived=True)  # the return of the closed year
         section = result.get("form_8606", {}).get("by_taxpayer", {}).get(ira["owner"])
         if not isinstance(section, dict):
             raise PlanError("No verified closing individual Form 8606 for the plan owner")
