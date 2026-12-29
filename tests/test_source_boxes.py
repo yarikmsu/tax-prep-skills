@@ -256,8 +256,8 @@ def test_the_tie_out_reads_the_rows_of_a_statement(tmp_path):
 
 # Lines 4b and 5b against box 2a.
 
-def _paid(doc="plan", kind="pension", **boxes):
-    return SimpleNamespace(doc_id=doc, key_boxes=tuple(boxes.items()), skipped=None, retirement_kind=kind)
+def _paid(doc="plan", kind="pension", person="primary", **boxes):
+    return SimpleNamespace(doc_id=doc, key_boxes=tuple(boxes.items()), skipped=None, retirement_kind=kind, person=person)
 
 
 def _row(**changes):
@@ -268,7 +268,7 @@ def _row(**changes):
     (None, 32000, ""), (_row(), 0, ""), (_row(destination="roth_ira"), None, "goes into a Roth"), (_row(destination=None), None, "needs its destination"),
     (_row(reason="simplified_method", taxable=30500), 30500, ""), (_row(taxable=40001), None, "from 0 to box 1"), (_row(taxable=-1), None, "from 0 to box 1"),
     (_row(taxable=True), None, "from 0 to box 1"), (_row(reason="code G"), None, "reason must be one of"), (_row(source_ref=" "), None, "source_ref"),
-    (_row(reason="qcd"), None, "only from an IRA"), (_row(doc_id="other"), None, "no active record")])
+    (_row(reason="qcd"), None, "retirement_kind of the record is pension"), (_row(doc_id="other"), None, "no active record")])
 def test_the_taxable_part_of_a_payment_is_box_2a_or_has_its_reason(row, expected, problem):
     result = {"retirement_support": {"rows": [row] if row else []}}
     total, problems = ira_basis.taxable_by_document([_paid(retirement_gross=40000, retirement_taxable=32000)], result)
@@ -655,3 +655,107 @@ def test_pay_that_another_sheet_counts_agrees_with_its_box():
     sheet = {"form_type": "W-2", "boxes": {"1": "60,000.00"}, "key_boxes": {"wages": 0}, "amount_parts": {"wages": [60000, -60000]}, "skipped": None}
     assert parse_records._boxes_that_disagree(sheet) == ["wages"]
     assert not parse_records._boxes_that_disagree({**sheet, "taken_off": _less(60000, "counted_in", "wages", doc_id="w2")})
+
+
+# What a retirement payment can leave out of income.
+
+def _less_taxed(reason, taxable=0, kind="traditional_ira", dob="1950-03-31", gross=40000, person="primary", law=None, box_2a=True, **row):
+    boxes = {"retirement_gross": gross, **({"retirement_taxable": gross if box_2a is True else box_2a} if box_2a is not False else {})}
+    result = {"meta": {"tax_year": 2025}, "retirement_support": {"rows": [_row(reason=reason, taxable=taxable, destination=None, **row)]}}
+    return ira_basis.taxable_by_document([_paid("plan", kind, person, **boxes)], result, {"primary": {"dob": dob}, "spouse": {"dob": "1980-01-01"}}, law)[1]
+
+
+@pytest.mark.parametrize("change, problem", [
+    ({}, ""), ({"kind": "inherited_ira"}, ""), ({"kind": "pension"}, "retirement_kind of the record is pension"), ({"kind": None}, "is blank"), ({"paid_on": None}, "needs paid_on"),
+    ({"paid_on": "spring"}, "needs paid_on"), ({"paid_on": "2024-12-31"}, "a date in 2025"), ({"dob": None}, "primary.dob"), ({"dob": "1963-06-07"}, "not 70 and a half"),
+    # 70 and a half comes six months after the 70th birthday, on the last day of a shorter month.
+    ({"dob": "1955-03-01"}, ""), ({"dob": "1955-03-02"}, "not 70 and a half"), ({"dob": "1954-08-31", "paid_on": "2025-02-28"}, ""), ({"dob": "1954-08-31", "paid_on": "2025-02-27"}, "not 70 and a half"),
+    ({"dob": "1955-03-31", "paid_on": "2025-09-29"}, "not 70 and a half"), ({"dob": "1955-03-31", "paid_on": "2025-09-30"}, ""), ({"person": "spouse"}, "not 70 and a half"), ({"person": "joint"}, "primary or spouse.dob"),
+    ({"kind": "pension", "dob": None, "paid_on": None, "taxable": 40000}, "")])
+def test_a_payment_to_charity_needs_the_age_of_its_owner(change, problem):
+    """A person of 62 gave 40,000 from an IRA, and the return left it out of income."""
+    said = " ".join(_less_taxed("qcd", **{"paid_on": "2025-09-01", **change}))
+    assert problem in said and bool(said) is bool(problem), said
+
+
+@pytest.mark.parametrize("gross, limit, problem", [
+    (100000, None, ""), (100500, None, "fetch federal.qualified_charitable_distribution.annual_limit"), (108000, 108000, ""), (108500, 108000, "over 108,000"), (100000, 5, "")])
+def test_payments_to_charity_have_a_yearly_limit(gross, limit, problem):
+    said = " ".join(_less_taxed("qcd", gross=gross, paid_on="2025-09-01", law={"federal": {"qualified_charitable_distribution": {"annual_limit": limit}}}))
+    assert problem in said and bool(said) is bool(problem), said
+
+
+@pytest.mark.parametrize("change, problem", [
+    ({"taxable": 37000}, ""), ({"taxable": 28000}, "at most 3,000"), ({"taxable": 37000, "kind": "traditional_ira"}, "belongs to a payment of pension"), ({"taxable": 37000, "kind": None}, "is blank"),
+    # Box 2a already leaves out the own money of the person.
+    ({"taxable": 31000, "box_2a": 34000}, ""), ({"taxable": 30000, "box_2a": 34000}, "at most 3,000"), ({"taxable": 36000, "box_2a": False}, "at most 3,000")])
+def test_health_premiums_of_a_retired_officer_have_their_limit(change, problem):
+    """IRC 402(l): 3,000 a year, from a plan of the employer. 12,000 passed."""
+    said = " ".join(_less_taxed("insurance_premiums", **{"kind": "pension", **change}))
+    assert problem in said and bool(said) is bool(problem), said
+
+
+def test_the_limit_of_health_premiums_is_that_of_a_person():
+    def said(*people):
+        paid = [_paid(str(number), "pension", who, retirement_gross=9000, retirement_taxable=9000) for number, who in enumerate(people)]
+        rows = [_row(doc_id=record.doc_id, reason="insurance_premiums", taxable=6000) for record in paid]
+        return ira_basis.taxable_by_document(paid, {"meta": {"filing_status": "MFJ"}, "retirement_support": {"rows": rows}})
+    assert said("primary", "spouse") == (12000, []) and "at most 3,000" in said("primary", "primary")[1][0]
+
+
+@pytest.mark.parametrize("reason, kind, problem", [
+    ("simplified_method", "traditional_ira", True), ("simplified_method", "pension", False), ("qualified_roth", "traditional_ira", True), ("qualified_roth", "roth_ira", False),
+    ("qualified_roth", "pension", False), ("after_tax_money", "traditional_ira", False), ("simplified_method", None, False)])
+def test_a_reason_belongs_to_its_kind_of_account(reason, kind, problem):
+    assert bool(_less_taxed(reason, kind=kind)) is problem
+
+
+def test_the_worksheets_of_form_8606_share_the_limit_of_charity():
+    row = {"doc_id": "ira", "excluded": 120000, "exclusion_reason": "qcd"}
+    sheet = {"schema": ira_basis.SCHEMA, "taxable_to_1040": 0, "by_taxpayer": {"primary": {"inputs": {"distributions": [row]}}}}
+    assert "over 100,000" in ira_basis.taxable_by_document([], {"form_8606": sheet})[1][0]
+
+
+def test_a_payment_that_is_taxed_less_than_its_form_is_disclosed():
+    paid = [_paid(retirement_gross=40000, retirement_taxable=32000), _paid("ira", "traditional_ira", retirement_gross=10, retirement_taxable=10)]
+    result = {"retirement_support": {"rows": [_row(), _row(doc_id="ira", taxable=10)]}}
+    [note] = ira_basis.retirement_notes(paid, result)
+    assert "plan: less is taxed" in note and "moved to an account of the same tax kind" in note and "reviews/plan.md" in note
+    assert ira_basis.retirement_notes(paid, {}) == []
+
+
+@pytest.mark.parametrize("lines, total", [
+    ({"line_4a_ira_distributions": 0, "line_4b_taxable_ira": 20000}, 20000), ({"line_4a_ira_distributions": None, "line_4b_taxable_ira": 20000}, 20000),
+    ({"line_5a_pensions": 0, "line_5b_taxable_pensions": 20000}, 20000), ({"line_5a_pensions": 40000, "line_5b_taxable_pensions": 15000}, 40000),
+    ({"line_4b_taxable_ira": 20000, "line_5a_pensions": 7000, "line_5b_taxable_pensions": 0}, 27000), ({"line_4a_ira_distributions": 0}, 0)])
+def test_a_blank_line_4a_or_5a_means_that_all_is_taxable(lines, total):
+    """The instructions of Form 1040 leave it blank then, and a correct return was refused."""
+    assert T._result_total({"form_1040": lines}, GROSS) == total
+
+
+def test_the_worksheets_say_what_they_leave_out():
+    sheet = {"schema": ira_basis.SCHEMA, "by_taxpayer": {"primary": {"inputs": {"distributions": [{"doc_id": "ira", "excluded": 8000, "exclusion_reason": "hsa_funding"}, {"excluded": 0}]}}}}
+    [note] = ira_basis.retirement_notes([], {"form_8606": sheet})
+    assert "ira: Form 8606 leaves an amount out" in note and "hsa funding" in note
+
+
+@pytest.mark.parametrize("part", [{}, [], {"inputs": None}, {"inputs": {"distributions": 5}}, {"inputs": {"distributions": ["x", {"excluded": "8"}]}}])
+def test_a_broken_worksheet_is_no_crash(part):
+    result = {"form_8606": {"schema": ira_basis.SCHEMA, "by_taxpayer": {"primary": part}}}
+    assert ira_basis.retirement_notes([], result) == [] and ira_basis._limits_of_a_person([], result, {}) == []
+
+
+@pytest.mark.parametrize("row, stops", [({"line": "20", "amount": 8000}, True), ({"line": "Line 20", "amount": 1, "person": "primary"}, True), ({"line": "20", "amount": 8000, "person": "spouse"}, False),
+                                        ({"line": "20", "amount": 0}, False), ({"line": "21", "amount": 900}, False)])
+def test_a_deduction_makes_a_payment_to_charity_smaller(row, stops):
+    """IRC 408(d)(8)(A). An IRA deduction of 8,000 and a payment of 8,000 to a charity lowered the income by 16,000."""
+    paid = [_paid(kind="traditional_ira", retirement_gross=8000, retirement_taxable=8000)]
+    result = {"meta": {"filing_status": "MFJ"}, "retirement_support": {"rows": [_row(reason="qcd", taxable=0)]}, "schedule_1_support": {"rows": [row]}}
+    assert bool(ira_basis._limits_of_a_person(paid, result, {})) is stops
+
+
+def test_the_premium_limit_needs_the_person_on_a_joint_return():
+    paid = [_paid("a", "pension", "primary", retirement_gross=9000), _paid("b", "pension", "joint", retirement_gross=9000)]
+    result = {"retirement_support": {"rows": [_row(doc_id=name, reason="insurance_premiums", taxable=6000) for name in "ab"]}}
+    assert "at most 3,000" in ira_basis._limits_of_a_person(paid, result, {})[0], "one person, whatever the record says"
+    assert "record whose pension" in ira_basis._limits_of_a_person(paid, {**result, "meta": {"filing_status": "MFJ"}}, {})[0]

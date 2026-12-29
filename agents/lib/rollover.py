@@ -689,7 +689,7 @@ def _ira_changes(prior: PriorReturn, current: CurrentState) -> list[Change]:
         if section.get("schema") == SCHEMA:
             if section.get("tax_year") != prior.year:
                 raise ValueError("Archived IRA basis year differs from the selected archive")
-            validate_individual_8606(prior.result, prior.profile)
+            validate_individual_8606(prior.result, prior.profile, archived=True)
             balances = {owner: worksheet["basis_remaining"]
                         for owner, worksheet in section["by_taxpayer"].items()}
         else:

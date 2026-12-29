@@ -1019,13 +1019,13 @@
 
   "schedule_1_support": {
     "_include_if": "form_1040.line_10_adjustments has an amount beside half of the self-employment tax",
-    "_note": "One row for each adjustment of Schedule 1 Part II, lines 11 to 24: {line: '21', amount: 1800, source_ref: 'reviews/student_loan.md'}. Leave out what schedule_se works out: line 15, and its part of lines 16 and 17. Without schedule_se, line 15 needs a row too. The rows add up to the rest of line 10, and each source_ref is an --input of the review input.adjustments.",
+    "_note": "One row for each adjustment of Schedule 1 Part II, lines 11 to 24: {line: '21', amount: 1800, source_ref: 'reviews/student_loan.md'}. Leave out what schedule_se works out: line 15, and its part of lines 16 and 17. Without schedule_se, line 15 needs a row too. On a joint return a row for line 11 or 20 can need person: primary or spouse. The rows add up to the rest of line 10, and each source_ref is an --input of the review input.adjustments.",
     "rows": []
   },
 
   "retirement_support": {
     "_include_if": "the taxable amount of a Form 1099-R is not its box 2a, or that box is blank, and compute_individual_8606 does not hold the document",
-    "_note": "One row for each such document: {doc_id: '1099r-plan', taxable: 0, reason: 'rollover', destination: 'traditional_ira', source_ref: 'reviews/rollover.md'}. doc_id is that of the ledger. reason is rollover, qcd, simplified_method, after_tax_money, qualified_roth, insurance_premiums or other. Only a rollover has a destination: traditional_ira, employer_plan_pre_tax or roth_from_roth. Untaxed money that goes into a Roth IRA or a Roth plan is taxable. Each source_ref is an --input of the review input.retirement_income.",
+    "_note": "One row for each such document: {doc_id: '1099r-plan', taxable: 0, reason: 'rollover', destination: 'traditional_ira', source_ref: 'reviews/rollover.md'}. doc_id is that of the ledger. reason is rollover, qcd, simplified_method, after_tax_money, qualified_roth, insurance_premiums or other. Only a rollover has a destination: traditional_ira, employer_plan_pre_tax or roth_from_roth. A qcd has paid_on, the date of the first payment to the charity (2025-09-01), and its owner was 70 and a half then. insurance_premiums take off at most 3,000 for one person in a year. Untaxed money that goes into a Roth IRA or a Roth plan is taxable. Each source_ref is an --input of the review input.retirement_income.",
     "rows": []
   },
 

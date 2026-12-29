@@ -2799,6 +2799,10 @@ def cache_schema(data: dict, year: int, *, requested_federal_block: str = "") ->
                 "additional_standard_deduction": {"married": None, "unmarried": None},
                 # Schedule 1 line 21, §221(b)(2). `single` is every status but a joint return; a separate return gets no deduction.
                 "student_loan_phaseout": {"single": {"start": None, "end": None}, "mfj": {"start": None, "end": None}},
+                # Schedule 1 line 11, §62(a)(2)(D) and (d)(3): for each educator. Without it the last check takes no more than 300.
+                "educator_expenses": {"limit": None},
+                # §408(d)(8)(F): what one person can pay from an IRA to charities in a year. Needed only above 100,000.
+                "qualified_charitable_distribution": {"annual_limit": None},
                 "charitable_substantiation": dict.fromkeys((*SUBSTANTIATION_LIMITS, *PROPERTY_LIMITS.values())),
                 # Form 8880, line 9: the upper limit of each step, and its rate. `other` is Single, MFS and QSS.
                 # From 2027 the saver's match replaces this credit for 401(k) and IRA money (the 2026 form, "Reminders").

@@ -3844,10 +3844,23 @@ def too_old_for_the_child_credit(profile: dict, year: int) -> list[int]:
             and (age := _age_on_the_last_day(person, year)) is not None and age >= CHILD_CREDIT_AGE]
 
 
+def _yes_with_a_reason(profile: dict) -> list[int]:
+    """The numbers of the dependents whose answer says yes beside a reason that says no."""
+    return [number for number, person in enumerate(profile.get("dependents") or [], 1)
+            if isinstance(person, dict) and person.get("ctc_eligible") and person.get("ctc_ineligible_reason") and not person.get("_template_placeholder")]
+
+
+def _two_answers(numbers: list[int]) -> str:
+    return (f"Dependent #{', #'.join(map(str, numbers))} of the profile is marked `ctc_eligible` and has a `ctc_ineligible_reason` too. Ask the person which one is "
+            "right. If the reason is, set `dependents[].ctc_eligible` to false. If not, clear the reason.")
+
+
 def child_age_problem(profile: dict, year: object) -> str:
     """For the planners: a child who turns 17 in the year still had last year's yes, and every total of the plan then held 2,200 instead of 500."""
     if type(year) is not int:
         return ""
+    if both := _yes_with_a_reason(profile):
+        return _two_answers(both)
     if unknown := [number for number, person in enumerate(profile.get("dependents") or [], 1)
                    if isinstance(person, dict) and person.get("ctc_eligible") and person.get("dob") and not person.get("_template_placeholder")
                    and _age_on_the_last_day(person, year) is None]:
@@ -3860,7 +3873,8 @@ def child_age_problem(profile: dict, year: object) -> str:
 
 def _child_answers(profile: dict, year: int) -> "tuple[list[str], list[str]]":
     """Where `ctc_eligible` and the other facts of a dependent disagree. The age can end the credit and never gives it: a no at 16 needs its reason."""
-    stops, notes = [], []
+    both = _yes_with_a_reason(profile)
+    stops, notes = [_two_answers(both)] if both else [], []
     old = too_old_for_the_child_credit(profile, year)
     for number, person in enumerate(profile.get("dependents") or [], 1):
         if not isinstance(person, dict) or person.get("_template_placeholder") or not isinstance(answer := person.get("ctc_eligible"), bool):
@@ -3899,8 +3913,11 @@ def _typed_child_credit(lines: dict, profile: dict, law: dict, status: str, year
         return stops, []
     people = [person for person in profile.get("dependents") or [] if isinstance(person, dict) and not person.get("_template_placeholder")]
     sure = sum(person.get("ctc_eligible") is True for person in people)
-    others = sum(map(counts_for_500, people))
-    possible = sum(person.get("ctc_eligible") is not False for person in people)
+    # Without an answer, an age or a reason that says no is still a no.
+    ruled_out = [person for person in people if not isinstance(person.get("ctc_eligible"), bool)
+                 and (person.get("ctc_ineligible_reason") in NOT_ELIGIBLE or (_age_on_the_last_day(person, year) or 0) >= CHILD_CREDIT_AGE)]
+    others = sum(map(counts_for_500, people)) + sum(person.get("ctc_ineligible_reason") not in _NOT_EVEN_500 for person in ruled_out)
+    possible = sum(person.get("ctc_eligible") is not False for person in people) - len(ruled_out)
     claimed, refund = lines.get("line_19_ctc") or 0, lines.get("line_28_refundable_actc") or 0
     notes = asked + ([f"The profile does not say if {possible - sure} dependent(s) count for the child credit. Answer `dependents[].ctc_eligible`."]
                      if possible > sure else [])
@@ -3919,6 +3936,9 @@ def _typed_child_credit(lines: dict, profile: dict, law: dict, status: str, year
     if claimed + refund > most + _ROUNDING or refund > possible * each + _ROUNDING:
         return [f"{who}. That gives at most {_to_the_cent(most)} on lines 19 and 28 together at this income, and at most {_to_the_cent(possible * each)} "
                 f"on line 28. The return has {_to_the_cent(claimed)} and {_to_the_cent(refund)}. {fix}"], []
+    if possible > sure and (claimed + refund > worth(sure, others) + _ROUNDING or refund > sure * each + _ROUNDING):
+        return [f"The return claims the child credit for a dependent without an answer: {possible - sure} of them. Ask the person, and answer "
+                f"`dependents[].ctc_eligible` with `dependents[].dob`. {fix}"], []
     tax = lines.get("line_18_tax_plus_schedule2") or 0
     if claimed > tax + _ROUNDING:
         return [f"Line 19 holds {_to_the_cent(claimed)}, more than the tax on line 18, {_to_the_cent(tax)}. The rest can be a refund on line 28: record "

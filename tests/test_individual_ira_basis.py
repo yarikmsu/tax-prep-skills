@@ -109,14 +109,26 @@ def test_late_contribution_and_loss_ratio_do_not_pool_spouse():
 def test_reviewed_exclusions_route_without_consuming_basis(reason, taxable):
     profile, inputs, _ = case()
     inputs["by_taxpayer"]["primary"]["distributions"][0].update(
-        excluded=500, excluded_taxable=taxable, exclusion_reason=reason)
+        excluded=500, excluded_taxable=taxable, exclusion_reason=reason, **({"paid_on": "2025-09-01"} if reason == "qcd" else {}))
+    profile["primary"] = {"dob": "1950-03-31"}
     out = compute_individual_8606(inputs, profile)
     assert out["gross_to_1040"] == 8500
     assert out["taxable_to_1040"] == 1800 + taxable
     assert out["by_taxpayer"]["primary"]["basis_remaining"] == 0
 
 
+@pytest.mark.parametrize("born, paid_on, match", [
+    ("1963-06-07", "2025-09-01", "not 70 and a half"), (None, "2025-09-01", "primary.dob"), ("1950-03-31", None, "paid_on"), ("1950-03-31", "2024-09-01", "a date in 2025")])
+def test_a_payment_to_charity_needs_the_age_here_too(born, paid_on, match):
+    profile, inputs, _ = case()
+    profile["primary"] = {"dob": born}
+    inputs["by_taxpayer"]["primary"]["distributions"][0].update(excluded=500, exclusion_reason="qcd", paid_on=paid_on)
+    with pytest.raises(ValueError, match=match):
+        compute_individual_8606(inputs, profile)
+
+
 @pytest.mark.parametrize("mutation,match", [
+    (lambda p, i: i["by_taxpayer"]["primary"]["distributions"][0].update(paid_on="2025-09-01"), "contract"),
     (lambda p, i: i["by_taxpayer"]["primary"].update(accounts_complete=False), "all of this owner"),
     (lambda p, i: i["by_taxpayer"]["primary"].update(regular_worksheet_confirmed=False), "regular"),
     (lambda p, i: i["by_taxpayer"]["primary"]["accounts"][0].update(person="spouse"), "individual"),
@@ -453,3 +465,37 @@ def test_joint_ira_sources_cannot_hide_on_pension_lines_without_worksheets():
 def test_conversion_screening_cannot_be_waived_by_non_boolean_flags(value):
     with pytest.raises(ValueError, match="boolean"):
         validate_individual_8606({}, {"filing_status": "MFJ", "flags": {"has_roth_conversion": value}})
+
+
+def test_an_archived_payment_to_charity_has_no_date():
+    """The contract had no `paid_on` before, and a rollover must still read the closing basis of such a return."""
+    profile, inputs, result = case()
+    profile["primary"] = {"dob": "1950-03-31"}
+    row = inputs["by_taxpayer"]["primary"]["distributions"][0]
+    row.update(excluded=500, exclusion_reason="qcd", paid_on="2025-09-01")
+    section = compute_individual_8606(inputs, profile)
+    for rows in (section["inputs"]["by_taxpayer"], {who: part["inputs"] for who, part in section["by_taxpayer"].items()}):
+        del rows["primary"]["distributions"][0]["paid_on"]
+    result["form_8606"] = section
+    result["form_1040"].update(line_4a_ira_distributions=section["gross_to_1040"], line_4b_taxable_ira=section["taxable_to_1040"])
+    with pytest.raises(ValueError, match="paid_on"):
+        validate_individual_8606(result, profile)
+    current = rollover.CurrentState({}, {"filing_status": "MFJ", "prior_year": {}}, {})
+    assert rollover._ira_changes(rollover.PriorReturn(2025, result, profile), current)[0].prior_value == {"primary": 0, "spouse": 1800}
+
+
+def test_a_fully_taxable_payment_can_leave_line_4a_at_zero():
+    profile, inputs, result = case()
+    profile["prior_year"] = {}
+    section = compute_individual_8606(inputs, profile)
+    assert section["gross_to_1040"] == section["taxable_to_1040"] == 8000
+    result["form_8606"] = section
+    result["form_1040"].update(line_4a_ira_distributions=0, line_4b_taxable_ira=8000)
+    validate_individual_8606(result, profile)
+    result["form_1040"]["line_4b_taxable_ira"] = 0
+    with pytest.raises(ValueError, match="1040 IRA line"):
+        validate_individual_8606(result, profile)
+    profile, _, result = case()  # a part is own money, so line 4a must show the whole
+    result["form_1040"]["line_4a_ira_distributions"] = 0
+    with pytest.raises(ValueError, match="1040 IRA line"):
+        validate_individual_8606(result, profile)

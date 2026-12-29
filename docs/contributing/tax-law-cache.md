@@ -51,6 +51,12 @@ map goes stale in a way the schema cannot.
   Schedule 1 line 21 shrinks, and where nothing is left (§221(b)(2)). `single`
   is every status but a joint return; a separate return gets no deduction. The
   engine takes line 21 as typed. The check of a software return reads the limits.
+- `federal.educator_expenses.limit` and
+  `federal.qualified_charitable_distribution.annual_limit` — opt-in, added by
+  `cache_schema`. Schedule 1 line 11 for one educator (§62(d)(3)), and what one
+  person can pay from an IRA to charities (§408(d)(8)(F)). Both are indexed. A
+  return above $300 or $100,000 stops until the year's figure is fetched: no
+  covered year has a lower one, so the two amounts can only ask too often.
 - `federal.charitable_substantiation.{acknowledgment_minimum,form_8283_threshold,qualified_appraisal_threshold}`
   — amounts from the covered year's Schedule A and Form 8283 instructions.
   Required for current-year itemized gifts. The acknowledgment threshold is

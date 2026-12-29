@@ -1003,13 +1003,13 @@ def test_the_filing_year_keeps_its_interest_beside_a_schedule_1_loss():
     P.validate_plan(p, 2025)
 
 
-@pytest.mark.parametrize("layout", ["flat", "line_4a"])
+@pytest.mark.parametrize("layout", ["flat", "line_4a_ira_distributions", "line_4b_taxable_ira"])
 def test_the_filing_year_reads_household_lines_without_an_owner_record(layout):
     r = result()
     if layout == "flat":
         r["form_8606"] = {"by_taxpayer": {}, "line_8_converted": 50000}
     else:
-        r["form_1040"]["line_4a_ira_distributions"] = 50000
+        r["form_1040"].update({"line_4a_ira_distributions": 0, "line_4b_taxable_ira": 0, layout: 50000})  # 4a is blank when all of it is taxable
     with pytest.raises(P.PlanError, match="already records"):
         build(r=r)
 

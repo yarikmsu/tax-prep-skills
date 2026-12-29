@@ -649,9 +649,12 @@ intake gate ties each allocation to its owner's document. When either owner's
 right amount is another one, or box 2a is blank, write a row in `retirement_support.rows`: `doc_id`, `taxable`, `reason`
 (`rollover`, `qcd`, `simplified_method`, `after_tax_money`, `qualified_roth`, `insurance_premiums` or `other`) and `source_ref`,
 the paper in `reviews/` that shows how. A `rollover` also needs its `destination`: `traditional_ira`, `employer_plan_pre_tax` or
-`roth_from_roth`. Ask the person or the plan where the money went, never guess it: there is no row for untaxed money that went into a Roth account,
+`roth_from_roth`. A `qcd` needs `paid_on`, the date of the first payment to the charity: the owner of the IRA was 70½ on that day, by the `dob` in the profile, and
+only an IRA has one. IRA deductions since that age make a `qcd` smaller, so ask about them, also of earlier years; the review stops when line 20 has one this year. `insurance_premiums` are for a retired public safety officer: from a plan of the employer, what was paid, and at most $3,000 for one person in a
+year. Both PDFs name each payment that a row makes less taxable. Ask the person or the plan where the money went, never guess it: there is no row for untaxed money that went into a Roth account,
 because it is income. Then record the review `input.retirement_income` with each of those papers and `parse_ledger.json` as an `--input`.
-An IRA in the Form 8606 worksheets needs no row.
+An IRA in the Form 8606 worksheets needs no row; there an exclusion with the reason `qcd` has `paid_on` too.
+When all of a payment is taxable, line 4a (5a) can stay 0, as the instructions of Form 1040 leave it blank, and line 4b (5b) holds it.
 
 **Self-employed retirement plans and medical premiums:** with a Schedule C and a plan or a premium of the
 business, work through `self-employed-plans.md` before Step 4. Schedule 1 lines 16 and 17 come from there.
@@ -673,14 +676,8 @@ Line 10: Adjustments to income from Schedule 1 Part II:
 Line 11: AGI = Line 9 - Line 10
 ```
 
-Write a row in `schedule_1_support.rows` for each of these: the Schedule 1 `line`
-(13 HSA, 20 IRA, 21 student loan interest), the `amount`, and as `source_ref` the paper or worksheet that shows it.
-Student loan interest is what the worksheet of Schedule 1 allows, not what Form 1098-E shows: at most $2,500, less above
-`federal.student_loan_phaseout.{single|mfj}.start`, nothing from `end` on or on a married separate return. Between the two, write what was paid (1098-E box 1) as `paid` in the row too. The review checks it.
-Give that paper to the review `input.adjustments`. Leave out what `schedule_se` works out: line 15, and its part of
-lines 16 and 17. A row for line 16 or 17 is for another plan or policy, never the same one again. When only one
-spouse has a Schedule C, a partnership's earnings of the other go in `by_owner` too. A partner without any
-Schedule C has no `schedule_se`, so line 15 needs a row.
+Write a row in `schedule_1_support.rows` for each of these, as `adjustment-rows.md` says: the review `input.adjustments` holds
+each one to its limit, and a return with an amount and no row cannot be filed.
 
 **Form 8889 HSA return-side test (`has_hsa`):** run `compute_form_8889()` from
 `agents/lib/tax_computations/` to get the HSA deduction (line 13) AND catch an

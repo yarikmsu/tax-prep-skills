@@ -164,6 +164,7 @@ Read each reference file when you reach its steps; do not read them all up front
 |---|---|---|
 | 1 – 4 | Load inputs, confidence check, applicable forms, income, AGI (1040 lines 1-11) | [references/income-and-agi.md](references/income-and-agi.md) |
 | Before Step 4, with a Schedule C | Self-employed retirement plans and medical premiums (Schedule 1 lines 16-17) | [references/self-employed-plans.md](references/self-employed-plans.md) |
+| 4, with an adjustment on Schedule 1 | The row, the paper and the limit of each: educator, HSA, IRA, student loan interest | [references/adjustment-rows.md](references/adjustment-rows.md) |
 | 5 | Deductions and taxable income: standard or itemized, Schedule 1-A, QBI (1040 lines 12-15) | [references/taxable-income.md](references/taxable-income.md) |
 | Before AGI-dependent worksheets, when rentals apply | Reviewed TY2025 residential Schedule E, depreciation, passive losses and CA difference | [references/rental-income.md](references/rental-income.md) |
 | 6 – 8 | Tax, AMT, credits, other taxes (1040 lines 16-24) | [references/tax-and-credits.md](references/tax-and-credits.md) |
