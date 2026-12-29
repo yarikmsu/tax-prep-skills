@@ -6,7 +6,7 @@ import datetime
 import math
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
 from decimal import Decimal
 from itertools import combinations
 from typing import TYPE_CHECKING, NamedTuple
@@ -1013,14 +1013,15 @@ def captioned(text: str) -> Labelled:
     return [(box, (-1 if sign else 1) * float(amount.replace(",", ""))) for box, pattern in _CAPTIONED.items() for sign, amount in pattern.findall(text)]
 
 
-def differs(category: str, amounts: list[float], key_boxes: dict, parts: dict) -> bool:
-    """Whether a recorded amount is none of those that its boxes come to. Interest or dividends can be less than their box: then amount_parts has the box."""
-    listed = parts.get(category, []) if category in INVESTMENT_INCOME else []
+def differs(category: str, amounts: list[float], key_boxes: dict, parts: dict, taken: Container[str] = ()) -> bool:
+    """Whether a recorded amount is none of those that its boxes come to. Interest or dividends can be less than their box: then amount_parts has the box.
+    So can an amount in `taken`, which has its reason in taken_off."""
+    listed = parts.get(category, []) if category in INVESTMENT_INCOME or category in taken else []
     recorded = sum(part for part in listed if part > 0) if listed else key_boxes.get(category, 0)
     return all(abs(amount - recorded) > 1 for amount in amounts)
 
 
-def income_beside_labels(text: str, key_boxes: dict, parts: dict) -> list[str]:
+def income_beside_labels(text: str, key_boxes: dict, parts: dict, taken: Container[str] = ()) -> list[str]:
     """The categories whose recorded amount is not the one that the text prints beside the box. A category that the record lost counts as 0."""
     read = income_of(captioned(text))
     if bonds := key_boxes.get("us_obligation_interest"):  # box 3 can stand in a layout that shows no label beside its amount
@@ -1029,12 +1030,12 @@ def income_beside_labels(text: str, key_boxes: dict, parts: dict) -> list[str]:
         some = {0.0, *listed, *_sums_of(listed[:10])}
         if any(abs(amount - part) <= 1 for amount in read["taxable_interest"] for part in some):
             read.pop("taxable_interest")
-    return [category for category, amounts in read.items() if differs(category, amounts, key_boxes, parts)]
+    return [category for category, amounts in read.items() if differs(category, amounts, key_boxes, parts, taken)]
 
 
 # The year of the form itself. A date of revision, of a purchase or of a payment is not one.
 _YEAR = r"(20\s?\d\d)(?![\d,.]\d|\d)"
-_FORM_NAME = r"(?:form\s+)?(?:W-?2G?c?|SSA-?1099|1099|1098)(?:-(?:INT|DIV|OID|R|B|G|MISC|NEC|K|DA|SA|Q|E|T))?"
+_FORM_NAME = r"(?:form\s+)?(?:W-?2G?c?|SSA-?1099|1099|1098)(?:-?(?:INT|DIV|OID|R|B|G|MISC|NEC|K|DA|SA|Q|E|T))?"
 _DAY = re.compile(r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
                   r"\s+(?:\d{1,2}(?:st|nd|rd|th)?,?\s+)?20\d\d\b", re.IGNORECASE)
 _FORM_YEARS = (re.compile(rf"(?<![\d$,./-]){_YEAR}\s+(?:consolidated\s+|composite\s+|combined\s+)?(?:{_FORM_NAME}(?!\w)|tax (?:reporting|information) (?:statement|package))", re.IGNORECASE),
@@ -1057,6 +1058,32 @@ def years_beside(boxes: dict) -> set[int]:
 def its_form_has_a_year(form: str) -> bool:
     """A Form W-2, 1098 or 1099. Box 3 of a Form 1099-G names an earlier year for a refund of that year."""
     return bool(_HAS_A_YEAR.search(form)) and "G" not in forms_in(form)
+
+
+def is_1099_g(form: str) -> bool:
+    return "G" in forms_in(form)
+
+
+def _pays_a_benefit(key_boxes: dict) -> bool:
+    """Anything but the refund of a state tax, which has the year of that tax in box 3."""
+    return any(amount for category, amount in key_boxes.items() if category != "state_refund_1099g")
+
+
+_CALENDAR_YEAR = re.compile(rf"\bcalendar year\W{{0,3}}(?:of\s+|is\s+)?{_YEAR}", re.IGNORECASE)
+
+
+def years_of_1099_g(text: str, key_boxes: dict) -> set[int]:
+    """The calendar year of a Form 1099-G, and for a benefit the year in its title too. "Tax year" on this form can be box 3."""
+    title = _DAY.sub("|", " ".join(text.split()))
+    patterns = (_CALENDAR_YEAR, *_FORM_YEARS[:2]) if _pays_a_benefit(key_boxes) else (_CALENDAR_YEAR,)
+    return {int(year.replace(" ", "")) for pattern in patterns for year in pattern.findall(title)}
+
+
+def years_beside_1099_g(boxes: dict, key_boxes: dict) -> set[int]:
+    """The same from the labels that the reader kept. A refund of a state tax beside a benefit makes a bare "Tax year" unclear, so it is left out."""
+    bare = _pays_a_benefit(key_boxes) and not key_boxes.get("state_refund_1099g")
+    return years_beside({label: value for label, value in boxes.items() if not re.match(r"\W*(?:box\W*)?\d", str(label), re.IGNORECASE)
+                         and (bare or not re.search(r"\btax year", str(label), re.IGNORECASE))})
 
 
 _LONG = set("DEFJKL")
@@ -1216,13 +1243,61 @@ def lots_in_text(sales: list[dict], text: str) -> list[str]:
             # The broker's own word comes before the dates: an inherited share is long from the first day.
             term = said if len(said) == 1 else heading or ({_term_between(min(dates), max(dates))} if len(dates) == 2 else set())
             rows.append((amounts, [_printed_cents(float(amount.replace(",", ""))) for amount in _WASH_MARK.findall(line)], term))
+    fitting: list[tuple[list[int], list[int]]] = []  # for each sale: the rows with its proceeds, and those of them that agree in everything
     for sale, proceeds, basis, wash in zip(sales, *(_column(sales, name) for name in ("proceeds", "reported_basis", "wash_sale")), strict=True):
-        its_rows = [row for row in rows if proceeds and _near(_printed_cents(proceeds), row[0])]
-        shown = set().union(*(terms for _, _, terms in its_rows)) or labelled
-        if shown and _term_of(sale) not in shown:
-            wrong.append(TERM_BOX)
+        its_rows = [number for number, row in enumerate(rows) if proceeds and _near(_printed_cents(proceeds), row[0])]
+        shown = set().union(*(rows[number][2] for number in its_rows)) or labelled
         # Boxes A, D, G and J are for a cost that the broker reports, so its row has one, also when it is 0.00.
-        if its_rows and (basis or sale.get("box") in ("A", "D", "G", "J")):
-            found = [_row_problems(next(a for a in amounts if _near(_printed_cents(proceeds), [a])), _printed_cents(basis), _printed_cents(wash), amounts, marked) for amounts, marked, _ in its_rows]
-            wrong += [] if set() in found else [WASH_BOX] if {WASH_BOX} in found else [COST_BOX]
+        has_cost = basis or sale.get("box") in ("A", "D", "G", "J")
+        found: dict[int, set[str]] = {}
+        for number in its_rows:
+            row, marked, term = rows[number]
+            printed_proceeds = next(a for a in row if _near(_printed_cents(proceeds), [a]))
+            found[number] = _row_problems(printed_proceeds, _printed_cents(basis), _printed_cents(wash), row, marked) if has_cost else set()
+            if (term or shown) and _term_of(sale) not in (term or shown):
+                found[number] = found[number] | {TERM_BOX}
+        if found:
+            nearest: set[str] = min(found.values(), key=lambda some: (len(some), COST_BOX in some))
+            wrong += sorted(nearest)
+        elif shown and _term_of(sale) not in shown:
+            wrong.append(TERM_BOX)
+        fitting.append((its_rows, [number for number, some in found.items() if not some]))
+    if _share_a_row(fitting, rows):
+        wrong.append(COST_BOX)
     return list(dict.fromkeys(wrong))
+
+
+_MOST_EQUAL_SALES = 200  # past this many sales with the same proceeds, each is held to its own row alone
+
+
+def _share_a_row(fitting: list[tuple[list[int], list[int]]], rows: list[tuple[list[int], list[int], set[str]]]) -> bool:
+    """Whether two sales with equal proceeds need the same row, while the statement has a row for each: the short-term sale stood twice, and the long-term one was lost."""
+    groups: dict[tuple[int, ...], list[list[int]]] = defaultdict(list)
+    for its_rows, fit in fitting:
+        if fit:
+            groups[tuple(its_rows)].append(fit)
+    for same_rows, sales in groups.items():
+        if not 1 < len(sales) <= min(len(same_rows), _MOST_EQUAL_SALES):
+            continue
+        # A statement can print each sale twice, in its own section and for Form 8949. Then a sale has all of its copies, and not one of them.
+        alike: dict[tuple, list[int]] = defaultdict(list)
+        for row in same_rows:
+            alike[tuple(amount for amount in rows[row][0] if amount)].append(row)
+        every = math.gcd(*map(len, alike.values()))
+        copies = max(number for number in range(1, every + 1) if every % number == 0 and (number == 1 or len(sales) * number <= len(same_rows)))
+        if copies > 1:
+            slot = {row: copy[number % (len(copy) // copies)] for copy in alike.values() for number, row in enumerate(copy)}
+            sales = [sorted({slot[row] for row in fit}) for fit in sales]
+        holder: dict[int, int] = {}
+
+        def assign(sale: int, tried: set[int], sales: list[list[int]] = sales, holder: dict[int, int] = holder) -> bool:
+            for row in sales[sale]:
+                if row not in tried:
+                    tried.add(row)
+                    if row not in holder or assign(holder[row], tried):
+                        holder[row] = sale
+                        return True
+            return False
+        if not all(assign(sale, set()) for sale in range(len(sales))):
+            return True
+    return False

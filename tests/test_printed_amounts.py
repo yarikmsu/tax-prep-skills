@@ -343,10 +343,14 @@ def test_a_share_of_a_printed_box_is_the_box_less_the_other_share(workspace):
     # Half of a box cannot be its own other half.
     half = {"key_boxes": {"taxable_interest": 5000.0}, "amount_parts": {"taxable_interest": [10000, -5000]}}
     assert _review(workspace, record | half)[0]
-    # All of a box can belong to a nominee. The amount that comes off stands on a paper too, or the box itself does not.
+    # All of a box can belong to a nominee. The box itself does not say so: the person does, and the PDFs name it.
     none = {"key_boxes": {"taxable_interest": 0}, "amount_parts": {"taxable_interest": [10000, -10000]}}
-    assert _review(workspace, record | none) == ([], [])
-    assert _review(workspace, record | none | {"amount_parts": {"taxable_interest": [9999, -9999]}})[0]
+    assert "without a reason" in _review(workspace, record | none)[0][0]
+    none["taken_off"] = {"taxable_interest": [{"amount": 10000, "reason": "nominee", "confirmed_by_person": True}]}
+    stops, (note,) = _review(workspace, record | none)
+    assert not stops and "all of taxable_interest was taken off as nominee: the person said so" in note
+    assert _review(workspace, record | none | {"amount_parts": {"taxable_interest": [9999, -9999]},
+                                               "taken_off": {"taxable_interest": [{"amount": 9999, "reason": "nominee", "confirmed_by_person": True}]}})[0]
     # 9,000 and 4,000 do not add up to the printed 10,000.
     wrong = {"state_refund_1099g": [13000, -4000], "taxable_interest": [10000, -6000]}
     assert _review(workspace, record | {"key_boxes": shares | {"state_refund_1099g": 9000.0}, "amount_parts": wrong})[0]
