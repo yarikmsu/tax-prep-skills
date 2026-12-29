@@ -78,10 +78,9 @@ from agents.lib.parse_utils import printed_cents  # noqa: E402
 from agents.lib.tax_computations.federal import payments as federal_payments  # noqa: E402
 from agents.lib.tax_computations.federal import schedule_c  # noqa: E402
 from agents.lib.tax_computations.federal.ira_basis import taxable_by_document  # noqa: E402
-from agents.lib.tax_computations.federal import source_boxes, source_reconciliation  # noqa: E402
-from agents.lib.tax_computations.federal.source_boxes import _sums_of, totals_of  # noqa: E402
+from agents.lib.tax_computations.federal import source_reconciliation  # noqa: E402
 from agents.lib.tax_computations.federal.source_reconciliation import (  # noqa: E402
-    _form_words, _marketplace_form, _marketplace_title,
+    _form_words, _marketplace_form, _marketplace_title, _sums_of, totals_of,
 )
 from agents.lib.rollover import (  # noqa: E402
     RolloverError,
@@ -971,10 +970,10 @@ _LINKED = {"duplicate_of", "superseded_by", "included_in"}
 
 def _form_of_another_year(record: LedgerRecord, pages: str, year: object) -> set[int]:
     """The years that an active Form W-2, 1098 or 1099 names as its own, when the return's year is not among them."""
-    if type(year) is not int or not source_boxes.its_form_has_a_year(record.form_type) or TAX_YEAR in record.read_by_person or record.foreign:
+    if type(year) is not int or not source_reconciliation.its_form_has_a_year(record.form_type) or TAX_YEAR in record.read_by_person or record.foreign:
         return set()
     claimed = (record.source_form or {}).get(TAX_YEAR)
-    years = source_boxes.form_years(pages) or ({claimed} if type(claimed) is int else set())
+    years = source_reconciliation.form_years(pages) or ({claimed} if type(claimed) is int else set())
     return set() if year in years else years
 
 
@@ -987,11 +986,11 @@ def _otherwise_on_paper(record: LedgerRecord, sources: parse_utils.SourceText, y
                      'year is recorded as skipped, with its source_form.tax_year. If the person reads the year of the return on it, name "tax_year" in read_by_person')
     if record.foreign or _is_w2c(record.form_type):
         return found
-    names = [name for name in source_boxes.income_beside_labels(pages, dict(record.key_boxes), record.amount_parts or {}) if name not in record.read_by_person]
+    names = [name for name in source_reconciliation.income_beside_labels(pages, dict(record.key_boxes), record.amount_parts or {}) if name not in record.read_by_person]
     if names:
         found.append(f"the document prints another amount beside the box of {', '.join(names)} than the record has. Read the box again, and add the category if "
                      "the record lost it. If the record is right, ask the person to read that box, then name the category in read_by_person")
-    lots = [] if _READ_LOTS in record.read_by_person else source_boxes.lots_in_text(record.broker_sales or [], pages)
+    lots = [] if _READ_LOTS in record.read_by_person else source_reconciliation.lots_in_text(record.broker_sales or [], pages)
     if lots:
         found.append(f"the lots in broker_sales do not agree with {', '.join(lots)} of the document. Read each sale again: its proceeds, its cost, and whether it is "
                      "short-term or long-term. If the record is right, ask the person to read the sales, then name broker_sales in read_by_person")

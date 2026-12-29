@@ -7,7 +7,8 @@ import pytest
 
 from agents.lib import material_evidence, parse_records, parse_utils
 from agents.lib import tie_out as T
-from agents.lib.tax_computations.federal import ira_basis, source_boxes
+from agents.lib.tax_computations.federal import ira_basis
+from agents.lib.tax_computations.federal import source_reconciliation as source_boxes
 from evals.fixture import _document
 from evals.households import _pages
 

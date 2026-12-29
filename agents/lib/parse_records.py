@@ -38,10 +38,9 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 from agents.lib.parse_utils import SourceText  # noqa: E402
 from agents.lib.secure_fs import atomic_path, redact, secure_path  # noqa: E402
-from agents.lib.tax_computations.federal import source_boxes  # noqa: E402
+from agents.lib.tax_computations.federal import source_reconciliation  # noqa: E402
 from agents.lib.tax_computations.federal.business_deductions import W2_DEFERRAL  # noqa: E402
-from agents.lib.tax_computations.federal.source_boxes import totals_of  # noqa: E402
-from agents.lib.tax_computations.federal.source_reconciliation import CARE_MONEY, W2_403B_DEFERRAL, W2_ROTH_DEFERRAL  # noqa: E402
+from agents.lib.tax_computations.federal.source_reconciliation import CARE_MONEY, W2_403B_DEFERRAL, W2_ROTH_DEFERRAL, totals_of  # noqa: E402
 from agents.lib.tie_out import TAX_YEAR, WITHHELD_1099, LedgerRecord, TieOutError, _is_w2c, _w2_form, load_ledger, unprinted_amounts  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
     SourceInventory,
@@ -228,7 +227,7 @@ def _return_year(workspace: Path) -> object:
 # The boxes of a W-2 whose number alone says what they are, by the category that `tax-parse` gives them.
 _W2_BOXES = {1: "wages", 2: "federal_withholding_w2", 3: "ss_wages", 4: "ss_tax_withheld", 5: "medicare_wages", 6: "medicare_tax_withheld",
              10: CARE_MONEY}
-_ALWAYS_NEEDED = {"federal_withholding_w2", WITHHELD_1099, CARE_MONEY, W2_DEFERRAL, *source_boxes.INCOME_BOXES.values()}
+_ALWAYS_NEEDED = {"federal_withholding_w2", WITHHELD_1099, CARE_MONEY, W2_DEFERRAL, *source_reconciliation.INCOME_BOXES.values()}
 _BOX_NUMBER = re.compile(r"\W*(?:box\W*)?(\d{1,2})(?!\w|[.,]\d)", re.IGNORECASE)
 # The codes of box 12 for pay that shares the one yearly limit of a person. "12a" is a row and "12AA" a code; "12D" can be either.
 _BOX_12 = re.compile(r"\W*(?:[Bb][Oo][Xx]\W*)?12([A-Za-z]{0,2})(?![A-Za-z\d])(?:\W+(?:[Cc]ode\W+)?([A-Z]{1,2})\b)?")
@@ -300,14 +299,14 @@ def _read_in_boxes(record: dict) -> dict[str, list[float]]:
     elif "1099" in form:
         withheld = []
         for label, amount in amounts.items() if not record.get("misc_income") else ():  # its own check adds the tax withheld that stands beside box 4
-            number, kind = source_boxes.LABEL_1099.match(label), source_boxes.FORM_1099.search(label) or source_boxes.FORM_1099.search(form)
+            number, kind = source_reconciliation.LABEL_1099.match(label), source_reconciliation.FORM_1099.search(label) or source_reconciliation.FORM_1099.search(form)
             its_box = kind and number and number["box"] == ("6" if kind[0].upper().startswith("SSA") else "4")
             if its_box or _FEDERAL_WITHHELD.search(label):
                 withheld.append((label, amount))
         if withheld:
             totals = [amount for label, amount in withheld if re.search(r"\btotal\b", label, re.IGNORECASE)]
             read[WITHHELD_1099] = totals or totals_of([amount for _, amount in withheld], copies=False)
-        read |= source_boxes.income_of(source_boxes.boxes_of_1099(amounts.items(), form))
+        read |= source_reconciliation.income_of(source_reconciliation.boxes_of_1099(amounts.items(), form))
     return read
 
 
@@ -320,24 +319,24 @@ def _boxes_that_disagree(record: dict) -> list[str]:
     key_boxes, read_by_person, parts = record.get("key_boxes") or {}, record.get("read_by_person") or [], record.get("amount_parts") or {}
 
     def takes_off(category: str, others: list[float]) -> bool:
-        return category in source_boxes.INVESTMENT_INCOME and any(part < 0 and any(abs(part + other) < .01 for other in others) for part in parts.get(category, []))
+        return category in source_reconciliation.INVESTMENT_INCOME and any(part < 0 and any(abs(part + other) < .01 for other in others) for part in parts.get(category, []))
     read = _read_in_boxes(record)
-    others = [amount for box, amount in source_boxes.boxes_of_1099(_numbers_of(record["boxes"]).items(), str(record.get("form_type")))
-              if box in source_boxes.NOT_TAKEN_OFF] if read else []
+    others = [amount for box, amount in source_reconciliation.boxes_of_1099(_numbers_of(record["boxes"]).items(), str(record.get("form_type")))
+              if box in source_reconciliation.NOT_TAKEN_OFF] if read else []
     return [category for category, amounts in read.items()
             if category not in read_by_person and (category in key_boxes or category in _ALWAYS_NEEDED)
-            and (source_boxes.differs(category, amounts, key_boxes, parts) or takes_off(category, others))]
+            and (source_reconciliation.differs(category, amounts, key_boxes, parts) or takes_off(category, others))]
 
 
 # What tax the return owes or gets back comes from these. Each amount must stand beside the box that it was read from.
-_BOUND = {"federal_withholding_w2", WITHHELD_1099, *source_boxes.INCOME_BOXES.values()}
+_BOUND = {"federal_withholding_w2", WITHHELD_1099, *source_reconciliation.INCOME_BOXES.values()}
 
 
 def _amounts_without_a_box(record: dict) -> list[str]:
     """The material amounts of a Form W-2 or 1099 whose record does not keep the labelled box. On the IRS layout, a row of labels over a row of amounts, the
     text alone cannot say which amount is which."""
     form = str(record.get("form_type"))
-    if record.get("skipped") or record.get("foreign") or _is_w2c(form) or not source_boxes.its_form_has_a_year(form) or not record["file"].lower().endswith(".pdf"):
+    if record.get("skipped") or record.get("foreign") or _is_w2c(form) or not source_reconciliation.its_form_has_a_year(form) or not record["file"].lower().endswith(".pdf"):
         return []
     by_person, read = record.get("read_by_person") or [], _read_in_boxes(record)
     return [category for category, amount in (record.get("key_boxes") or {}).items() if amount and category in _BOUND and category not in read and category not in by_person]
@@ -349,12 +348,12 @@ def _boxes_of_another_sale_or_year(record: dict, year: object) -> list[str]:
     if not isinstance(boxes, dict) or record.get("skipped"):
         return []
     found = []
-    years = source_boxes.years_beside(boxes) if source_boxes.its_form_has_a_year(form) and TAX_YEAR not in by_person and not record.get("foreign") else set()
+    years = source_reconciliation.years_beside(boxes) if source_reconciliation.its_form_has_a_year(form) and TAX_YEAR not in by_person and not record.get("foreign") else set()
     if years and type(year) is int and year not in years:
         found.append(f"it is a form for {', '.join(map(str, sorted(years)))}, and the return is for {year}. Record it as skipped, with its source_form.tax_year")
-    a_sale = record.get("broker_sales") or "B" in source_boxes.forms_in(" ".join([form, *map(str, boxes)]))
+    a_sale = record.get("broker_sales") or "B" in source_reconciliation.forms_in(" ".join([form, *map(str, boxes)]))
     if a_sale and "broker_sales" not in by_person and (
-            lots := source_boxes.lots_beside_labels(record.get("broker_sales") or [], boxes.items())):
+            lots := source_reconciliation.lots_beside_labels(record.get("broker_sales") or [], boxes.items())):
         found.append(f"the lots in broker_sales do not agree with {', '.join(lots)} that the record read. Read each sale again: its proceeds, its cost, and "
                      "whether it is short-term or long-term")
     return found
