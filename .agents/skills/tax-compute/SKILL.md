@@ -314,6 +314,8 @@ Record these outcomes when the corresponding worksheets apply:
   self-employment tax: an IRA or HSA deduction, student loan interest. Attach
   the worksheet or the source, for example Form 1098-E, and write a row for each
   amount in `schedule_1_support.rows`.
+- `input.social_security` for benefits without a confirmed regular worksheet (a
+  lump-sum election, the IRA worksheet of Pub. 590-A): `reviewed`, with the worksheet.
 - `input.other_withholding` for line 25c above what W-2Gs and the Additional
   Medicare withholding of box 6 explain, with `parse_ledger.json` as one more input.
 - `input.other_income_loss` for a negative amount in line 8 that no tracked

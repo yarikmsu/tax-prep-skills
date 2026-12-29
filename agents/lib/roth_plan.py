@@ -20,6 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from agents.lib import roth_ladder  # noqa: E402
+from agents.lib.material_evidence import worksheet_adjustments  # noqa: E402
 from agents.lib.projection import _canonical_status, _full_status_key, _validate_tax_law_year  # noqa: E402
 from agents.lib.scenario import (  # noqa: E402
     QBI_WAGES_NOTE, ScenarioError, _niit_params, _rate_kwargs, extract_baseline_inputs, qbi_trade, read_tax_year, require_a_known_start,
@@ -466,6 +467,9 @@ def _anchor_checks(row: dict, result: dict, profile: dict, law: dict) -> tuple[d
     if row["social_security"]:
         saved = copy.deepcopy(inputs["social_security"]["worksheet"])
         saved["filing_status"] = row["filing_status"]
+        if (loan := round(form.get("line_10_adjustments", 0) or 0, 2) - worksheet_adjustments(result)) > .005:
+            raise PlanError(f"This return deducts {loan:,.2f} of student loan interest, which the Social Security worksheet leaves out, and a multi-year plan "
+                            "cannot keep the two apart. Use the one-year ladder instead")
         if forecast["social_security"]["worksheet"] != saved:
             raise PlanError("Filing-year Social Security assumptions must match the original reviewed worksheet")
     if row["medicare_lived_apart_all_year"] != profile.get("medicare_lived_apart_all_year"):

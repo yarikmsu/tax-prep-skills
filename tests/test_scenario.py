@@ -13,7 +13,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from agents.lib import scenario as sc
 from agents.lib.secure_fs import write_secure
-from agents.lib.tax_computations import compute_scenario
+from agents.lib.tax_computations import compute_scenario, compute_taxable_ss
 from tests.test_return_builder import _tied_schedule_c
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "scenario"
@@ -431,7 +431,7 @@ def test_a_planned_loss_reaches_the_taxable_benefits():
             "worksheet": {"ss_benefits": 20000, "other_income": income, "tax_exempt_interest": 0, "adjustments": 0,
                           "filing_status": "Single", "lived_apart_from_spouse_all_year": False,
                           "lump_sum_prior_year_benefits": 0, "excluded_income_addbacks": 0}}
-        taxable = sc.compute_taxable_ss(**inputs["social_security"]["worksheet"])["taxable_ss"]
+        taxable = compute_taxable_ss(**inputs["social_security"]["worksheet"])["taxable_ss"]
         inputs["other_income"] += taxable
         inputs["social_security"]["origin"]["other_income"] += taxable
         inputs["held"]["other_income_at_start"] += taxable

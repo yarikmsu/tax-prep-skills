@@ -1775,7 +1775,8 @@ def compute_taxable_ss(
             pass an explicit 0 when there is no line 2a amount — a silent 0
             default would let an accidental omission understate line 6b for
             exactly the taxpayers the input exists for.
-        adjustments: Schedule 1 above-the-line adjustments (worksheet line 5).
+        adjustments: Schedule 1 lines 11 through 20, 23 and 25 (worksheet
+            line 6). Student loan interest (line 21) is not one of them.
         filing_status: Single/MFJ/MFS/HoH/QSS (case-insensitive; value-
             validated). REQUIRED — no default: silently assuming MFJ would
             report $0 taxable for a Single/HoH/QSS filer with provisional
@@ -1914,6 +1915,49 @@ def compute_taxable_ss(
         "taxable_fraction": round(taxable / benefits, 4),
         "path": "worksheet",
     })
+
+
+_SS_WORKSHEET_INPUTS = frozenset({
+    "ss_benefits", "other_income", "tax_exempt_interest", "adjustments", "filing_status", "lived_apart_from_spouse_all_year",
+    "lump_sum_prior_year_benefits", "excluded_income_addbacks"})
+_LINES_IN_PROVISIONAL_INCOME = ("line_1z_total_wages", "line_2b_taxable_interest", "line_3b_ordinary_dividends", "line_4b_taxable_ira",
+                                "line_5b_taxable_pensions", "line_7_capital_gain", "line_8_schedule1_other")
+
+
+def benefits_worksheet_problem(result: dict, adjustments: float, filing_status: "str | None", tax_year: object, tolerance: float) -> str:
+    """Why `social_security_worksheet` does not give line 6b of this return, "" when it does.
+
+    `adjustments`: what the worksheet takes off, `material_evidence.worksheet_adjustments`."""
+    status = _normalize_filing_status(filing_status)
+    evidence, form = result.get("social_security_worksheet") or {}, result.get("form_1040") or {}
+    sheet = evidence.get("inputs")
+    if not isinstance(sheet, dict) or set(sheet) != _SS_WORKSHEET_INPUTS:
+        return (f"social_security_worksheet.inputs needs every original worksheet input, and no other: {', '.join(sorted(_SS_WORKSHEET_INPUTS))}. "
+                "Write 0 for an amount that is zero.")
+    if type(evidence.get("tax_year")) is not int or evidence["tax_year"] != tax_year:
+        return "social_security_worksheet.tax_year is not the year of this return. Work the worksheet of its own year."
+    try:
+        same_status = _normalize_filing_status(sheet["filing_status"]) == status
+    except (ValueError, TypeError, AttributeError):
+        same_status = False
+    if not same_status:
+        return "social_security_worksheet.inputs.filing_status is not the filing status of this return."
+    computed = compute_taxable_ss(**sheet)["taxable_ss"]
+
+    def line(name: str) -> float:
+        return _coerce_numeric(form.get(name), default=0.0)
+    for name, on_the_return, where in (
+            ("ss_benefits", line("line_6a_social_security"), "line 6a"),
+            ("other_income", sum(map(line, _LINES_IN_PROVISIONAL_INCOME)), "lines 1z, 2b, 3b, 4b, 5b, 7 and 8"),
+            ("tax_exempt_interest", line("line_2a_tax_exempt_interest"), "line 2a"),
+            ("adjustments", adjustments, "line 10 without the student loan interest, which is line 21 in schedule_1_support.rows")):
+        if abs(_coerce_numeric(sheet[name], default=0.0) - on_the_return) > tolerance:
+            return (f"social_security_worksheet.inputs.{name} is {sheet[name]:,.2f}, and this return has {on_the_return:,.2f} ({where}). "
+                    "Work the worksheet again with compute_taxable_ss.")
+    if abs(computed - line("line_6b_taxable_ss")) > tolerance:
+        return (f"form_1040.line_6b_taxable_ss is {line('line_6b_taxable_ss'):,.2f}, and the recorded worksheet gives {computed:,.2f}. "
+                "Correct the one that is wrong.")
+    return ""
 
 
 def compute_excess_ss_withholding(

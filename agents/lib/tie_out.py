@@ -1018,10 +1018,29 @@ _DAYS_TO_HOLD = {"qualified_dividends": 60, "qbi_dividends": 45}
 _INTEREST_REASONS = ("nominee", "accrued_interest", "bond_premium", "oid_adjustment")
 _TAKEN_OFF_REASONS = {
     "taxable_interest": (*_INTEREST_REASONS, "reported_before"), "tax_exempt_interest": _INTEREST_REASONS, "municipal_interest": _INTEREST_REASONS,
-    "ordinary_dividends": ("nominee", "in_wages"), "qualified_dividends": (HELD_SHORT, "nominee"), "qbi_dividends": (HELD_SHORT, "nominee"), **dict.fromkeys(("fund_ordinary_dividends", "capital_gain_distributions", "exempt_interest_dividends"), ("nominee",))}
+    "ordinary_dividends": ("nominee", "in_wages"), "qualified_dividends": (HELD_SHORT, "nominee", "in_wages"), "qbi_dividends": (HELD_SHORT, "nominee"), **dict.fromkeys(("fund_ordinary_dividends", "capital_gain_distributions", "exempt_interest_dividends"), ("nominee",))}
 # Two of these are never the same money. A part of a box, such as the REIT dividends in the ordinary ones, is no other share of it.
 _SHARES = frozenset({"taxable_interest", "ordinary_dividends", "capital_gain_distributions", "tax_exempt_interest", "miscellaneous_other_income", "self_employment_gross",
                      "personal_1099k", "state_refund_1099g", "unemployment_compensation", "government_family_leave", "rental_gross_rents", "gambling_winnings", "capital_proceeds"})
+
+
+def _qualified_above_ordinary(ledger: list[LedgerRecord]) -> list[str]:
+    """Each paper by itself: ordinary dividends of another payer can hide it in the sums of lines 3a and 3b."""
+    stops = []
+    for record in ledger:
+        if record.skipped is not None:
+            continue
+        boxes, rows = dict(record.key_boxes), record.taken_off or {}
+        qualified, ordinary = boxes.get("qualified_dividends", 0), boxes.get("ordinary_dividends", 0)
+        in_pay, in_pay_1a = (sum(row["amount"] for row in rows.get(name, []) if row["reason"] == "in_wages") for name in ("qualified_dividends", "ordinary_dividends"))
+        if qualified > ordinary + .01:
+            stops.append(f"{redact(record.doc_id)} has {qualified:,.2f} of qualified dividends (box 1b) and {ordinary:,.2f} of ordinary ones (box 1a). Box 1b is a part of "
+                         "box 1a, so it is never more. " + ("Something was taken off box 1a: take what box 1b has of it off box 1b too, in amount_parts and taken_off."
+                                                             if "ordinary_dividends" in rows else "Read both boxes again (/tax-parse)."))
+        if in_pay > in_pay_1a + .01:
+            stops.append(f"{redact(record.doc_id)} takes {in_pay:,.2f} off box 1b as pay on Form W-2, and {in_pay_1a:,.2f} off box 1a. The rest would be taxed twice. "
+                         "Take the same pay off ordinary_dividends too.")
+    return stops
 
 
 def _less_is_less_tax(category: str) -> bool:
@@ -5032,6 +5051,7 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
     missing_targets.extend(_foreign_tax_credit_checks(ledger, result, profile or {}, tax_law or {},
                                                       sums.get("foreign_tax_paid", 0)))
     missing_targets.extend(_rental_checks(ledger, result, profile, tax_law))
+    missing_targets += _qualified_above_ordinary(ledger)
     missing_targets.extend(_schedule1_other_checks(ledger, result, profile))
     missing_targets.extend(_qtp_checks(ledger, result, profile or {}))
     missing_targets.extend(_form_8863_checks(result, profile or {}))

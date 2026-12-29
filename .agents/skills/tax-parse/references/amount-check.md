@@ -28,7 +28,7 @@ one row for each negative part in `taken_off`:
 - `counted_in`: another active record counts the same income. `doc_id` names it. It must have the same category with that amount, and it counts once.
   An equal amount is no link: the two papers must name the same payer (or one of them names the payer of the other), and no different account or day of
   payment. When they do differ and it is the same money all the same, **ask the person**, and add `"confirmed_by_person": true` beside `doc_id`.
-- `in_wages`: dividends on restricted stock that Form W-2 has as pay. Ask the person.
+- `in_wages`: dividends on restricted stock that Form W-2 has as pay. Ask the person. Take what box 1b has of it off `qualified_dividends` too.
 - `nominee` (interest, dividends, capital gain distributions), and for interest `accrued_interest`, `bond_premium`, `oid_adjustment` or `reported_before`
   (savings bonds). `doc_id` names the paper that prints the amount, also this document when it is in a box of its own, such as box 11. A box that has a
   category, such as tax withheld, is no proof, and neither is an amount as large as the box: a copy and a total print that too. The label of the amount, or of

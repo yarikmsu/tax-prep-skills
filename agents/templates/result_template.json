@@ -39,7 +39,7 @@
     "tax_year": null,
     "regular_worksheet_confirmed": false,
     "inputs": null,
-    "_note": "Persist every actual compute_taxable_ss input after computing line 6b. Confirm only a regular worksheet without lump-sum election or combined IRA/MAGI-dependent adjustment feedback. Required by income scenarios and Roth sweeps; never infer gross benefits from the taxable amount. See docs/contributing/social-security-planning.md."
+    "_note": "Persist every actual compute_taxable_ss input after computing line 6b. Confirm only a regular worksheet without lump-sum election or combined IRA/MAGI-dependent adjustment feedback. `return_builder --check` holds line 6b to it. Without it the final package asks for the review input.social_security. Required by income scenarios and Roth sweeps; never infer gross benefits from the taxable amount. See docs/contributing/social-security-planning.md."
   },
 
   "form_1040": {
