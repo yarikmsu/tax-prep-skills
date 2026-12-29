@@ -57,6 +57,7 @@ from pathlib import Path
 from typing import Literal
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+from agents.lib.irs_dates import holding_period  # noqa: E402
 from agents.lib.secure_fs import redact  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
     WorkspaceError,
@@ -470,26 +471,6 @@ def match_lots(acquisitions: 'list[Acquisition]', disposals: 'list[Disposal]'
     return rows
 
 
-def _holding_period(acquired: datetime.date, sold: datetime.date
-                    ) -> 'Literal["short", "long"]':
-    """IRS holding period for Form 8949: long-term iff held MORE THAN one year. The period
-    begins the day AFTER acquisition, so the lot is long-term iff the sale date is LATER than
-    the one-year anniversary of the acquisition date — equal (exactly one year) is short-term.
-
-    This is calendar-correct across leap years, unlike a fixed >365-day count: a 2024-01-01 →
-    2025-01-01 hold spans 366 days but is exactly one year, hence SHORT-term. (We use the
-    precise rule here rather than loss_harvest.derive_holding_period because this produces
-    actual Form 8949 rows where the boundary day changes the tax. Codex P2, PR #23.)
-    """
-    try:
-        anniversary = acquired.replace(year=acquired.year + 1)
-    except ValueError:
-        # Feb 29 acquisition → no Feb 29 next year. The holding period starts Mar 1, so the
-        # lot is long-term iff sold after Feb 28 of the following year (i.e. on/after Mar 1).
-        anniversary = datetime.date(acquired.year + 1, 2, 28)
-    return "long" if sold > anniversary else "short"
-
-
 def _as_date(x) -> datetime.date:
     """Calendar date of a date or datetime (Form 8949 reports dates; holding period and the
     filing-year filter are calendar-based, even though lots are ORDERED by full timestamp)."""
@@ -508,7 +489,7 @@ def _make_row(asset: str, qty: float, proceeds_per_unit: float, basis_per_unit: 
         period: 'Literal["short", "long"]' = "short"
         acq_str = "UNKNOWN"
     else:
-        period = _holding_period(_as_date(acquired), disposed_d)
+        period = holding_period(_as_date(acquired), disposed_d)
         acq_str = _as_date(acquired).isoformat()
     return Form8949Row(
         description=f"{_fmt_qty(qty)} {asset}",
@@ -802,7 +783,7 @@ def _match_account_fifo(raw, txns, transfer_links):
             proceeds = _running_cents(net * lot.quantity / qty[index] for lot in slices)
             basis = _running_cents(lot.basis for lot in slices)
             for lot, proceeds_cents, basis_cents in zip(slices, proceeds, basis):
-                period = _holding_period(lot.acquired_tax_date, tax_date.date()) if lot.acquired_tax_date else 'short'
+                period = holding_period(lot.acquired_tax_date, tax_date.date()) if lot.acquired_tax_date else 'short'
                 rows.append(Form8949Row(
                     description=f'{_quantity_text(lot.quantity)} {txn.asset}',
                     date_acquired=lot.acquired_tax_date.isoformat() if lot.acquired_tax_date else 'UNKNOWN',
@@ -1798,7 +1779,7 @@ def _check_put_holding_periods(rows, review, assets=None, inventory=None, transf
         selected = [row for row in rows if (row.account_id, row.txn_id) == (event['account_id'], event['txn_id'])]
         opened = datetime.date.fromisoformat(event['option_opened'])
         if not selected or any(row.needs_basis or row.date_acquired == 'UNKNOWN' or
-                _holding_period(datetime.date.fromisoformat(row.date_acquired), opened) != 'long' for row in selected):
+                holding_period(datetime.date.fromisoformat(row.date_acquired), opened) != 'long' for row in selected):
             raise CryptoImportError('Purchased put needs external holding-period treatment: every disposed lot must already be long-term when the put was bought')
         if assets is None:
             continue
@@ -1837,7 +1818,7 @@ def _married_put_lots(rows, assets, inventory, asset, opened, exercised, transfe
         bought = datetime.date.fromisoformat(acquired)
         if opened < bought <= exercised:
             return True
-        if bought <= opened and total > sold_before and _holding_period(bought, opened) != 'long':
+        if bought <= opened and total > sold_before and holding_period(bought, opened) != 'long':
             return True
     return False
 
@@ -2026,7 +2007,7 @@ def _check_reviewed_calendar(rows_all, transactions, records, calendar) -> None:
             continue
         acquired, sold = (datetime.date.fromisoformat(row.date_acquired),
                           datetime.date.fromisoformat(row.date_sold))
-        if _holding_period(acquired, sold - window) == _holding_period(acquired, sold + window):
+        if holding_period(acquired, sold - window) == holding_period(acquired, sold + window):
             continue
         source = by_key.get(origin, {})
         # The importer strips and lowercases kinds; read them the same way or

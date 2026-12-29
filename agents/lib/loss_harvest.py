@@ -52,7 +52,7 @@ from typing import Literal, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from agents.lib.capabilities import CapabilityError, in_community_property_state  # noqa: E402
-from agents.lib.irs_dates import dc_legal_holidays  # noqa: E402
+from agents.lib.irs_dates import dc_legal_holidays, holding_period, last_short_term_day  # noqa: E402
 from agents.lib.projection import (  # noqa: E402
     ProjectionError,
     _cache_state_code,
@@ -114,7 +114,6 @@ from agents.lib.workspace import (  # noqa: E402
 
 SCHEMA = "tax-harvest/v1"
 WASH_SALE_WINDOW_DAYS = 30
-LT_THRESHOLD_DAYS = 365  # IRS: holding period MUST EXCEED one year for LT character
 
 
 class LossHarvestError(Exception):
@@ -127,14 +126,8 @@ class LossHarvestError(Exception):
 
 def derive_holding_period(acquired: datetime.date, as_of: datetime.date
                           ) -> 'Literal["short", "long"]':
-    """IRS holding period: long-term iff (as_of - acquired) STRICTLY EXCEEDS 1 year.
-
-    Day-of-year math: 365 days held is short-term; 366 is long. (Leap years would
-    push the threshold by a day, but for v1 we use a fixed-day comparison — the
-    1-2 days near the boundary are not the harvesting decision driver users care
-    about. Documented in caveats.)
-    """
-    return "long" if (as_of - acquired).days > LT_THRESHOLD_DAYS else "short"
+    """Long-term iff held MORE than one calendar year on the sale date."""
+    return holding_period(acquired, as_of)
 
 
 def _parse_txn_date(raw, label: str) -> datetime.date:
@@ -1074,7 +1067,7 @@ def _match_sales(
             allowed = loss_slice.cents - used_cents
             if used_shares < loss_slice.quantity:
                 destinations.add("allowed")
-            if loss_slice.holding_days > LT_THRESHOLD_DAYS:
+            if holding_period(as_of - datetime.timedelta(days=loss_slice.holding_days), as_of) == "long":
                 long_cents += allowed
             else:
                 short_cents += allowed
@@ -1882,17 +1875,9 @@ def _wa_harvest_pricer(result, profile, tax_law, holdings, year, lots, as_of):
             or any(type(v) is not bool for v in taxable.values())):
         return None, "Classify every eligible LT lot with a boolean in wa_harvest.taxable_lots."
     # build_harvest refuses an as_of outside the tax year before this runs.
-    # The legacy federal planner uses 365 days; WA savings must not call a
-    # leap-year anniversary sale long-term. Exact anniversaries are still ST.
     for lot in lt_lots:
         if lot.basis_received and taxable[lot.id]:
             return None, "Confirm WA treatment of holding periods carried between planned sales."
-        try:
-            anniversary = lot.acquired.replace(year=lot.acquired.year + 1)
-        except ValueError:  # Feb 29 acquisition, next year is not leap.
-            anniversary = lot.acquired.replace(year=lot.acquired.year + 1, day=28)
-        if taxable[lot.id] and as_of <= anniversary:
-            return None, "Confirm actual long-term holding periods; an anniversary sale is short-term."
     if args.get("other_jurisdiction_credits") or args.get("b_o_tax_paid_on_same_gains"):
         return None, "WA credit allocations must be repriced for the proposed sales; not modeled."
     sd = result.get("schedule_d")
@@ -2084,8 +2069,7 @@ def _sale_valid_through(as_of: datetime.date, year: int, sold: 'list[HoldingLot]
         limits.append(later_purchase - window - datetime.timedelta(days=1))
     if covered_through is not None:
         limits.append(covered_through)
-    limits += [lot.acquired + datetime.timedelta(days=LT_THRESHOLD_DAYS)
-               for lot in sold if lot.holding_period == "short"]
+    limits += [last_short_term_day(lot.acquired) for lot in sold if lot.holding_period == "short"]
     if order_matters or any(lot.basis_received for lot in sold):
         # The holding periods of transferred slices can change separately, in
         # the plan or in another order of same-day purchases.
@@ -2944,9 +2928,6 @@ def render_markdown(r: HarvestReport) -> str:
               if r.no_buy_tickers else [])
     # A caution that cannot concern this plan hides the ones that do.
     matching = bool(adjustments or held or blocked or any(lot.sell_with for lot in sold))
-    sale = datetime.date.fromisoformat(r.as_of)
-    # A replacement also takes over the days of the lot that it replaces.
-    near_a_year = bool(adjustments) or any(abs((sale - lot.acquired).days - 365) <= 3 for lot in r.lots)
     lines += ["## Caveats",
               *(["- **Wash-sale matching uses the plan's sale order.** Each sale matches "
                  "substantially identical acquisitions within 30 days before or after it, "
@@ -3002,9 +2983,6 @@ def render_markdown(r: HarvestReport) -> str:
                  "states with preferential capital-gains treatment or non-conformity may "
                  "differ. Degrades to $0 when state brackets aren't fetched.",
                  *(f"- Why the state tax is not worked out again: {note}" for note in r.state_limitations)]),
-              *(["- **Holding period uses fixed 365-day comparison** (>365 = long). Leap-year "
-                 "boundary cases within 1–2 days of one year may differ from a calendar-month "
-                 "calculation."] if near_a_year else []),
               "- **Use TRADE dates, not settlement dates** (IRS Pub. 550). A sale on December 31 counts for this year even though "
               "the cash settles in January. Exception: the closing leg of a short sale uses its settlement date (§1233).",
               *(["- A loss over the yearly limit ($3,000, or $1,500 for married filing separately) moves to next year's Schedule D."]

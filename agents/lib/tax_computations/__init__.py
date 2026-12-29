@@ -25,6 +25,7 @@ from dataclasses import dataclass
 # shadow. Nothing needed it: `run.sh -m` and the package's own `__main__.py`
 # both start at the root, `state/ny.py` imports the same way with no shim, and
 # importing `agents.lib.irs_dates` is what fires the host-interpreter guard.
+from agents.lib.irs_dates import holding_period
 from agents.lib.secure_fs import redact
 
 # SE tax filing threshold per IRS rules
@@ -3591,7 +3592,7 @@ def compute_espp_disposition(
         # Capital-gain term runs from the PURCHASE date: long-term iff sold more
         # than one year after purchase (strictly), same anniversary rule as the
         # qualifying test's 1-year leg.
-        term = "long" if sd > _add_years(pd, 1) else "short"
+        term = holding_period(pd, sd)
         notes.append(
             "DISQUALIFYING §423 disposition (sold within 2 yr of grant or 1 yr "
             "of purchase): ordinary income = purchase-date bargain element "

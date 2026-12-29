@@ -274,7 +274,7 @@ def test_wa_harvest_missing_or_unverified_inputs_visibly_degrade(problem):
         p['washington_inputs']['full_year_wa_domicile'] = False
     elif problem == 'anniversary':
         h['lots'][0]['acquired'] = '2024-01-15'
-        h['as_of'] = '2025-01-15'  # 366 days but exactly one year: still ST.
+        h['as_of'] = '2025-01-15'  # Exactly one year, so ST: WA has no LT lot to price.
     report = build()
     assert report.state_savings == 0 and report.state_excise_unpriced
     assert not report.state_modeled

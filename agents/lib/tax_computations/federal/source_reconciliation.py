@@ -11,6 +11,7 @@ from decimal import Decimal
 from itertools import combinations
 from typing import TYPE_CHECKING, NamedTuple
 
+from agents.lib.irs_dates import holding_period
 from agents.lib.secure_fs import redact
 from agents.lib.tax_computations.federal.business_deductions import W2_DEFERRAL
 from agents.lib.tax_computations.federal.misc_income import classify_misc_income, validate_misc_income
@@ -1261,15 +1262,6 @@ def _dates_in(text: str) -> list[datetime.date]:
     return found
 
 
-def _term_between(bought: datetime.date, sold: datetime.date) -> str:
-    """Long is more than one year: from the day after the purchase to the day of the sale."""
-    try:
-        year_later = bought.replace(year=bought.year + 1)
-    except ValueError:  # February 29
-        year_later = datetime.date(bought.year + 1, 2, 28)
-    return "long" if sold > year_later else "short"
-
-
 def _terms_in(text: str) -> set[str]:
     return {term.lower() for term in _TERM.findall(text)}
 
@@ -1349,7 +1341,7 @@ def _labelled_sales(boxes: Iterable[tuple[str, str]]) -> "list[Row]":
     rows: list[Row] = []
     for sale in sales:
         proceeds, cost, wash = sale["1d"], sale["1e"], sale.get("1g", 0)
-        term = sale.get("2") or ({_term_between(sale["1b"], sale["1c"])} if sale.get("1b") and sale.get("1c") else set())
+        term = sale.get("2") or ({holding_period(sale["1b"], sale["1c"])} if sale.get("1b") and sale.get("1c") else set())
         lost = [_printed_cents(wash)] if wash else []
         rows.append(([_printed_cents(proceeds), _printed_cents(cost), *lost, _printed_cents(proceeds - cost + wash)], lost, term))
     return rows if len(rows) > 1 else []
@@ -1370,7 +1362,7 @@ def lots_beside_labels(sales: list[dict], boxes: Iterable[tuple[str, object]]) -
             elif re.fullmatch(r"\s*-?\$?\s*[\d,]*\.?\d+\s*", value):
                 printed[box[1].lower()].append(float(re.sub(r"[$,\s]", "", value)))
     if not terms and len(dates["1b"]) == len(dates["1c"]) == 1:  # the paper's own box 2 comes first: an inherited share is long from the first day
-        terms = {_term_between(dates["1b"][0], dates["1c"][0])}
+        terms = {holding_period(dates["1b"][0], dates["1c"][0])}
     wrong = _columns_that_differ(sales, printed)
     if terms and not {_term_of(sale) for sale in sales} <= terms:
         wrong.append(TERM_BOX)
@@ -1451,7 +1443,7 @@ def lots_in_text(sales: list[dict], text: str) -> list[str]:
             heading = _heading(line, heading)
         elif len(amounts) >= 2 and dates or len(amounts) >= 3:
             # The broker's own word comes before the dates: an inherited share is long from the first day.
-            term = said if len(said) == 1 else heading or ({_term_between(min(dates), max(dates))} if len(dates) == 2 else set())
+            term = said if len(said) == 1 else heading or ({holding_period(min(dates), max(dates))} if len(dates) == 2 else set())
             rows.append((amounts, [_printed_cents(float(amount.replace(",", ""))) for amount in _WASH_MARK.findall(line)], term))
             continue
         listed += _A_LOT_BOX.split(line)

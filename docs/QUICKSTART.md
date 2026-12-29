@@ -40,13 +40,13 @@ python3 -m venv .venv &&
 
 ```bash
 sh agents/lib/run.sh -m agents.lib.projection \
-  --inputs tests/fixtures/projection/projection_inputs.json \
+  --inputs projection_inputs.json \
   --workspace tests/fixtures/projection \
   --year 2026 \
   --today 2026-08-12
 ```
 
-`--today` pins the run date so your output matches this page exactly; omit it to use
+Paths are resolved relative to `--workspace`. `--today` pins the run date so your output matches this page exactly; omit it to use
 the current date. You should see, among a longer report:
 
 ```
@@ -66,7 +66,6 @@ the current date. You should see, among a longer report:
 | 90% of projected current-year tax | $13,013 |
 | 100% of prior-year tax | $14,000 |
 | **Required annual payment** | $13,013 |
-| Status | covered |
 ```
 
 Note what the report does *not* do: it states its own assumptions, names the
@@ -85,7 +84,7 @@ sh agents/lib/run.sh -m agents.lib.loss_harvest \
   --no-save
 ```
 
-Paths are resolved relative to `--workspace`. `--no-save` keeps the run from writing a
+`--no-save` keeps the run from writing a
 scenario file into the fixture directory. Expected output includes:
 
 ```
@@ -93,7 +92,7 @@ scenario file into the fixture directory. Expected output includes:
 | Wash-sale exposure (§1091) | $750 |
 | Tax-advantaged accounts (not deductible) | $1,500 |
 | **Eligible to harvest this year** | **$6,250** |
-| **Federal tax savings (total)** | **$1,305** |
+| **Federal tax savings (total)** | **$1,400** |
 ```
 
 The wash-sale and tax-advantaged-account lines are subtractions the tool makes *against*
