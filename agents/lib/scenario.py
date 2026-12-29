@@ -55,7 +55,7 @@ from agents.lib.tax_computations import (  # noqa: E402
     _scenario_se,
     compute_charitable_non_itemizer,
     compute_scenario,
-    compute_taxable_ss,
+    benefits_worksheet_problem,
     net_capital_gains,
     rerun_schedule_a,
 )
@@ -545,39 +545,21 @@ def extract_baseline_inputs(result: dict) -> dict:
     benefits = _num(f.get("line_6a_social_security"), "Social Security benefits")
     taxable = _num(f.get("line_6b_taxable_ss"), "taxable Social Security")
     if benefits != 0 or taxable != 0:
+        from agents.lib.material_evidence import worksheet_adjustments
         evidence = result.get("social_security_worksheet")
         if not isinstance(evidence, dict) or evidence.get("regular_worksheet_confirmed") is not True:
             raise ScenarioError("Social Security benefits require recorded regular-worksheet inputs; "
                                 "never infer gross benefits from line 6b")
-        worksheet = evidence.get("inputs")
-        required = {"ss_benefits", "other_income", "tax_exempt_interest", "adjustments",
-                    "filing_status", "lived_apart_from_spouse_all_year",
-                    "lump_sum_prior_year_benefits", "excluded_income_addbacks"}
-        if not isinstance(worksheet, dict) or set(worksheet) != required:
-            raise ScenarioError("Social Security requires every original worksheet input")
-        expected_other = sum(_num(f.get(k), k) for k in
-                             ("line_1z_total_wages", "line_2b_taxable_interest",
-                              "line_3b_ordinary_dividends", "line_4b_taxable_ira",
-                              "line_5b_taxable_pensions", "line_7_capital_gain", "line_8_schedule1_other"))
+        worksheet, meta = evidence.get("inputs") or {}, result.get("meta") or {}
+        refusal = "Social Security worksheet does not reproduce the return or uses a lump-sum/repayment method; obtain reviewed evidence"
         try:
-            computed = compute_taxable_ss(**worksheet)
-            if (benefits <= 0 or worksheet["lump_sum_prior_year_benefits"] != 0
-                    or isinstance(evidence.get("tax_year"), bool)
-                    or not isinstance(evidence.get("tax_year"), int)
-                    or worksheet["ss_benefits"] != benefits
-                    or worksheet["other_income"] != round(expected_other, 2)
-                    or worksheet["tax_exempt_interest"] != _num(f.get("line_2a_tax_exempt_interest"), "line 2a")
-                    or worksheet["adjustments"] != _num(f.get("line_10_adjustments"), "line 10")
-                    or computed["taxable_ss"] != taxable
-                    or evidence.get("tax_year") != (result.get("meta") or {}).get("tax_year")
-                    or _full_status_key(worksheet["filing_status"]) != _full_status_key(
-                        (result.get("meta") or {}).get("filing_status"))
-                    or (worksheet["filing_status"].strip().upper() == "MFJ") != (
-                        ((result.get("meta") or {}).get("filing_status") or "").strip().upper() == "MFJ")):
-                raise ValueError("inconsistent worksheet")
-        except (ValueError, TypeError, ProjectionError, AttributeError):
-            raise ScenarioError("Social Security worksheet does not reproduce the return or uses "
-                                "a lump-sum/repayment method; obtain reviewed evidence") from None
+            problem = benefits_worksheet_problem(result, worksheet_adjustments(result), meta.get("filing_status"), meta.get("tax_year"), .005)
+        except (ValueError, TypeError, AttributeError):
+            raise ScenarioError(refusal) from None
+        if problem:
+            raise ScenarioError(f"{refusal}. {problem}")
+        if benefits <= 0 or worksheet["lump_sum_prior_year_benefits"] != 0:
+            raise ScenarioError(refusal)
         inputs["social_security"] = {"regular_worksheet_confirmed": True,
                                      "worksheet": dict(worksheet),
                                      "origin": {k: inputs[k] for k in SCENARIO_INPUT_KEYS}}

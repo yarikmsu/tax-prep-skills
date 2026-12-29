@@ -18,6 +18,16 @@ income, exempt interest, adjustments and filing status. Missing evidence stops
 planning, even when the baseline taxable portion is zero. Gross benefits cannot
 be recovered from the taxable amount. Old stacked scenarios need regeneration.
 
+`adjustments` are Schedule 1 lines 11 to 20, 23 and 25: line 10 without student
+loan interest (line 21). A return with that interest records it as a row of
+`schedule_1_support`, and the check subtracts it.
+
+One rule, `benefits_worksheet_problem`, holds the evidence to the return for the
+planners and for `return_builder --check`, which stops at a line 6b that the
+worksheet does not give. Line 6b above 85% of line 6a stops with every method.
+Benefits without a confirmed worksheet need the review `input.social_security`
+before the final package.
+
 The confirmed regular worksheet excludes lump-sum election and combined
 IRA/MAGI-dependent adjustment feedback. A repayment case or these other methods
 needs separately reviewed modeling; an upper-bound taxable-benefit figure must

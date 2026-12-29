@@ -42,6 +42,7 @@ OTHER_LOSS_ITEM = "input.other_income_loss"
 EARNED_INCOME_ITEM = "input.earned_income"
 RETIREMENT_ITEM = "input.retirement_income"
 OTHER_CA_SUBTRACTIONS_ITEM = "input.ca_other_subtractions"
+BENEFITS_ITEM = "input.social_security"
 # A required form with a reviewed route closes when its route item is
 # reviewed and current; `filing_input_issues` holds that item to the form.
 FORM_ROUTES = {"form.marketplace_insurance": FORM_8962_ITEM}
@@ -63,6 +64,7 @@ _FILING_INPUT_LABELS = {
     RETIREMENT_ITEM: "Form 1040 lines 4b and 5b where the taxable amount is not box 2a of Form 1099-R",
     EARNED_INCOME_ITEM: "Schedule 8812 line 18a earned income above the W-2s and the business",
     OTHER_CA_SUBTRACTIONS_ITEM: "Schedule CA other subtractions",
+    BENEFITS_ITEM: "Form 1040 line 6b taxable Social Security without a confirmed regular worksheet",
     "input.nonrefundable_credits": "Form 1040 lines 19–20 nonrefundable credit worksheets",
     "input.amt": "Form 6251 alternative minimum tax worksheet",
     "input.other_taxes": "Schedule 2 Part II other-tax worksheets",
@@ -338,6 +340,9 @@ def _required_filing_inputs(result: dict, profile: dict, law: dict | None = None
         required[FORM_8962_ITEM] = True
     if (result.get("retirement_support") or {}).get("rows"):
         required[RETIREMENT_ITEM] = True
+    # `return_builder --check` holds line 6b to a confirmed worksheet. A zero that nobody worked out looks the same as a worked one.
+    if (form.get("line_6a_social_security") or form.get("line_6b_taxable_ss")) and not regular_worksheet_confirmed(result):
+        required[BENEFITS_ITEM] = True
 
     def flags_set(*names):
         return any(flags.get(name) is True for name in names)
@@ -594,7 +599,7 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
             if detail := _typed_part_problem(item_id, result, {name for name in inputs if not _RETURN_INPUT.fullmatch(name)}, profile, law, ledger):
                 reasons.append(f"{prefix} {detail}")
                 continue
-            if item_id == EIC_ITEM and outcome != "reviewed":
+            if item_id in (EIC_ITEM, BENEFITS_ITEM) and outcome != "reviewed":
                 reasons.append(f"{prefix} Record it as reviewed: the engine does not compute it.")
                 continue
             if item_id == SCHEDULE_D_WORKSHEET_ITEM:
@@ -707,6 +712,17 @@ def _one_line(first: str, second: str) -> bool:
 def _rows_of(result: dict, section: str, lines: tuple[str, ...]) -> list[dict]:
     rows = (result.get(section) or {}).get("rows") or []
     return [row for row in rows if isinstance(row, dict) and _form_line(row) in lines]
+
+
+def regular_worksheet_confirmed(result: dict) -> bool:
+    evidence = result.get("social_security_worksheet")
+    return isinstance(evidence, dict) and evidence.get("regular_worksheet_confirmed") is True
+
+
+def worksheet_adjustments(result: dict) -> float:
+    """What the Social Security worksheet takes off: Schedule 1 lines 11 to 20, 23 and 25, so line 10 without student loan interest (line 21)."""
+    loan = sum(row["amount"] for row in _rows_of(result, "schedule_1_support", ("21",)) if type(row.get("amount")) in (int, float))
+    return round(((result.get("form_1040") or {}).get("line_10_adjustments") or 0) - loan, 2)
 
 
 def _counted_once(shown: list[dict], section: str) -> tuple[list[dict], str]:

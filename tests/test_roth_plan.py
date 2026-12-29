@@ -869,6 +869,13 @@ def test_the_filing_year_social_security_worksheet_must_be_the_returns():
                    "lump_sum_prior_year_benefits": 0, "excluded_income_addbacks": 0}}
     with pytest.raises(P.PlanError, match="original reviewed worksheet"):
         build(p, r=r)
+    # The plan has one figure for the adjustments, and the worksheet leaves this one out.
+    p["years"][0]["adjustments"] = r["form_1040"]["line_10_adjustments"] = 1000
+    r["form_1040"]["line_11_agi"] -= 1000
+    r["form_1040"]["line_15_taxable_income"] = r["form_1040"].get("line_15_taxable_income", 0) - 1000
+    r["schedule_1_support"] = {"rows": [{"line": "21", "amount": 1000}]}
+    with pytest.raises(P.PlanError, match="student loan interest"):
+        build(p, r=r)
 
 
 @pytest.mark.parametrize("edit,message", [

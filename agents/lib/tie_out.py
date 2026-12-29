@@ -1024,6 +1024,14 @@ _SHARES = frozenset({"taxable_interest", "ordinary_dividends", "capital_gain_dis
                      "personal_1099k", "state_refund_1099g", "unemployment_compensation", "government_family_leave", "rental_gross_rents", "gambling_winnings", "capital_proceeds"})
 
 
+def _qualified_above_ordinary(ledger: list[LedgerRecord]) -> list[str]:
+    """Each paper by itself: ordinary dividends of another payer can hide it in the sums of lines 3a and 3b."""
+    boxes = [(record, dict(record.key_boxes)) for record in ledger if record.skipped is None]
+    return [f"{redact(record.doc_id)} has {its['qualified_dividends']:,.2f} of qualified dividends (box 1b) and {its.get('ordinary_dividends', 0):,.2f} of ordinary "
+            "ones (box 1a). Box 1b is a part of box 1a, so it is never more. Read both boxes again (/tax-parse)."
+            for record, its in boxes if its.get("qualified_dividends", 0) > its.get("ordinary_dividends", 0) + .01]
+
+
 def _less_is_less_tax(category: str) -> bool:
     """A category where a negative part needs a reason. One that is worked out, or that can be a loss, has a cost or a loss in its parts."""
     return category in _ALL_CATEGORIES and category not in _LESS_IS_NOT_LESS_TAX | _WORKED_OUT | {COLLECTIBLES_GAIN, QTP_EARNINGS}
@@ -5032,6 +5040,7 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
     missing_targets.extend(_foreign_tax_credit_checks(ledger, result, profile or {}, tax_law or {},
                                                       sums.get("foreign_tax_paid", 0)))
     missing_targets.extend(_rental_checks(ledger, result, profile, tax_law))
+    missing_targets += _qualified_above_ordinary(ledger)
     missing_targets.extend(_schedule1_other_checks(ledger, result, profile))
     missing_targets.extend(_qtp_checks(ledger, result, profile or {}))
     missing_targets.extend(_form_8863_checks(result, profile or {}))

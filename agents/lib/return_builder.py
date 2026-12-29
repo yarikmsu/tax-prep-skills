@@ -1347,6 +1347,34 @@ def _check_components(lines: dict) -> None:
                 "anywhere else reaches total tax as a refund nobody is owed.")
 
 
+def _check_taxable_benefits(result: dict, profile: dict) -> None:
+    """Line 6b is typed. 0 and 50,000 both reached the package beside a worksheet that gave 17,000."""
+    from agents.lib.material_evidence import BENEFITS_ITEM, regular_worksheet_confirmed, worksheet_adjustments
+    from agents.lib.tax_computations import benefits_worksheet_problem
+
+    form = _section(result, "form_1040")
+    benefits, taxable = (_num(form.get(f) or 0, f"form_1040.{f}") for f in ("line_6a_social_security", "line_6b_taxable_ss"))
+    if not benefits and not taxable:
+        return
+    if taxable > .85 * max(0.0, benefits) + 1:  # IRC 86(a)(2), for every method
+        raise Blocked(f"Form 1040 line 6b is {taxable:,.2f}, and at most 85% of line 6a ({benefits:,.2f}) can be taxable.")
+    if not regular_worksheet_confirmed(result):
+        print(f"NOTE: line 6b ({taxable:,.2f}) has no confirmed worksheet. Work it with compute_taxable_ss and record it in social_security_worksheet. For a "
+              f"lump-sum election or the IRA worksheet of Pub. 590-A, the final package asks for the review {BENEFITS_ITEM}.", file=sys.stderr)
+        return
+    status = _filing_status(profile, result)
+    try:
+        problem = benefits_worksheet_problem(result, worksheet_adjustments(result), status, _tax_year(result, profile), 1.0)
+    except (ValueError, TypeError) as exc:
+        problem = f"social_security_worksheet.inputs: {redact(exc)}"
+    apart = _section(profile, "flags").get("lived_apart_from_spouse_all_year")
+    if not problem and _canonical_status(status, "line 6b") == "MFS" and isinstance(apart, bool) and (
+            result["social_security_worksheet"]["inputs"]["lived_apart_from_spouse_all_year"] is not apart):
+        problem = "The worksheet and flags.lived_apart_from_spouse_all_year of the profile do not say the same. Ask the person, and correct the wrong one."
+    if problem:
+        raise Blocked(f"Taxable Social Security: {problem}")
+
+
 _SCHEDULE_D_NETS = (("part_i_short_term", "line_7_net_short_term"), ("part_ii_long_term", "line_15_net_long_term"))
 
 
@@ -2331,6 +2359,10 @@ def _build_with_payment_workpaper(result: dict, tax_law: dict, ledger, filing_st
     def g(field: str) -> float:
         return _num(working.get(field, 0), f"form_1040.{field}")
 
+    qualified, ordinary = g("line_3a_qualified_dividends"), g("line_3b_ordinary_dividends")
+    if qualified > ordinary + 1:  # whole dollars beside cents
+        raise Blocked(f"Form 1040 line 3a is {qualified:,.2f}, and line 3b is {ordinary:,.2f}. Qualified dividends are a part of the ordinary ones, so they are "
+                      "never more. Read box 1a and box 1b of each Form 1099-DIV again (/tax-parse).")
     ctx = _context({**result, "form_1040": working}, tax_law, filing_status,
                    special_rate_gains=has_special_rate_gains(ledger, profile or {}),
                    foreign_earned_income=(((profile or {}).get("flags") or {}).get("lives_abroad") is True
@@ -3755,6 +3787,8 @@ def _main(argv: list) -> int:
             form = california.get("return_form", "540")
             print(f"Form {form} derived lines, Schedule P, FTB5805 and final settlement agree.")
             print(california[f"line_{123 if form == '540NR' else 113}_note"])
+        if args.check:  # before the arithmetic: a return worked by hand leaves there with a pass
+            _check_taxable_benefits(result, profile)
         qbi_output: dict = {}
         derived, federal_2210 = _build_with_payment_workpaper(
             result, tax_law, ledger, _filing_status(profile, result), profile, business_tax=business_tax, qbi_output=qbi_output)

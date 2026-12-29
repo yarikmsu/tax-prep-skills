@@ -268,7 +268,8 @@ the worksheet:
 - `other_income` = all other 1040 income (lines 1z, 2b, 3b, 4b, 5b, 7, 8)
 - `tax_exempt_interest` = line 2a — REQUIRED input: munis raise provisional
   income even though untaxed (the classic surprise)
-- `adjustments` = Schedule 1 above-the-line adjustments
+- `adjustments` = Schedule 1 lines 11 to 20, 23 and 25, WITHOUT student loan
+  interest (line 21): the worksheet does not take it off
 - `excluded_income_addbacks` = Pub 915 line-5-region add-backs that re-enter
   provisional income: Form 2555 FEIE/housing exclusions, excluded adoption
   benefits (8839), **Form 8815 excluded savings-bond interest** (the worksheet
@@ -280,7 +281,7 @@ the worksheet:
   `lived_apart_from_spouse_all_year` (hard error otherwise) — it selects
   between the Single-style worksheet and the $0-base 85% path.
 - **ORDERING:** compute the Schedule 1 above-the-line adjustments (Step 4's
-  line 10 inputs — ½ SE tax, deductible IRA/HSA, student-loan interest, etc.)
+  line 10 inputs — ½ SE tax, deductible IRA/HSA, etc.)
   BEFORE this worksheet and pass them as `adjustments` — leaving the default 0
   because "Step 4 comes later" overstates provisional income and line 6b. If a
   deduction itself depends on MAGI-including-6b (the deductible-IRA phase-out),
@@ -296,8 +297,8 @@ lived-apart flag, null for a non-MFS filer) in
 `social_security_worksheet.inputs`, with the covered `tax_year`. Set
 `regular_worksheet_confirmed: true` only after confirming that the regular
 worksheet applies without a lump-sum election or combined IRA/MAGI-dependent
-adjustment feedback. Otherwise leave it false and record the reviewed method in
-`answers.md`. Planning tools need this evidence to reprice line 6b; they refuse
+adjustment feedback. Otherwise leave it false, record the reviewed method in
+`answers.md` and its worksheet as the review `input.social_security`. Planning tools need this evidence to reprice line 6b; they refuse
 legacy benefits without it. See `docs/contributing/social-security-planning.md`.
 
 **Capital loss carryforward (Schedule D):** the PRIOR year's carryforward
