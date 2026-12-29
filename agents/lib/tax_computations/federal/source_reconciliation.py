@@ -1244,27 +1244,36 @@ def lots_in_text(sales: list[dict], text: str) -> list[str]:
             term = said if len(said) == 1 else heading or ({_term_between(min(dates), max(dates))} if len(dates) == 2 else set())
             rows.append((amounts, [_printed_cents(float(amount.replace(",", ""))) for amount in _WASH_MARK.findall(line)], term))
     fitting: list[tuple[list[int], list[int]]] = []  # for each sale: the rows with its proceeds, and those of them that agree in everything
+    read: dict[tuple, tuple[list[int], list[int], list[str]]] = {}  # a statement can have thousands of equal sales
     for sale, proceeds, basis, wash in zip(sales, *(_column(sales, name) for name in ("proceeds", "reported_basis", "wash_sale")), strict=True):
-        its_rows = [number for number, row in enumerate(rows) if proceeds and _near(_printed_cents(proceeds), row[0])]
-        shown = set().union(*(rows[number][2] for number in its_rows)) or labelled
         # Boxes A, D, G and J are for a cost that the broker reports, so its row has one, also when it is 0.00.
-        has_cost = basis or sale.get("box") in ("A", "D", "G", "J")
-        found: dict[int, set[str]] = {}
-        for number in its_rows:
-            row, marked, term = rows[number]
-            printed_proceeds = next(a for a in row if _near(_printed_cents(proceeds), [a]))
-            found[number] = _row_problems(printed_proceeds, _printed_cents(basis), _printed_cents(wash), row, marked) if has_cost else set()
-            if (term or shown) and _term_of(sale) not in (term or shown):
-                found[number] = found[number] | {TERM_BOX}
-        if found:
-            nearest: set[str] = min(found.values(), key=lambda some: (len(some), COST_BOX in some))
-            wrong += sorted(nearest)
-        elif shown and _term_of(sale) not in shown:
-            wrong.append(TERM_BOX)
-        fitting.append((its_rows, [number for number, some in found.items() if not some]))
+        alike = proceeds, basis, wash, bool(basis or sale.get("box") in ("A", "D", "G", "J")), _term_of(sale)
+        if alike not in read:
+            read[alike] = _rows_of_a_sale(*alike, rows, labelled)
+        its_rows, fit, problems = read[alike]
+        fitting.append((its_rows, fit))
+        wrong += problems
     if _share_a_row(fitting, rows):
         wrong.append(COST_BOX)
     return list(dict.fromkeys(wrong))
+
+
+def _rows_of_a_sale(proceeds: float, basis: float, wash: float, has_cost: bool, term_of_sale: str, rows: list[tuple[list[int], list[int], set[str]]],
+                    labelled: set[str]) -> tuple[list[int], list[int], list[str]]:
+    """The rows with the proceeds of a sale, those of them that agree in everything, and what is wrong in the nearest one when none does."""
+    its_rows = [number for number, row in enumerate(rows) if proceeds and _near(_printed_cents(proceeds), row[0])]
+    shown = set().union(*(rows[number][2] for number in its_rows)) or labelled
+    found: dict[int, set[str]] = {}
+    for number in its_rows:
+        row, marked, term = rows[number]
+        printed_proceeds = next(a for a in row if _near(_printed_cents(proceeds), [a]))
+        found[number] = _row_problems(printed_proceeds, _printed_cents(basis), _printed_cents(wash), row, marked) if has_cost else set()
+        if (term or shown) and term_of_sale not in (term or shown):
+            found[number] = found[number] | {TERM_BOX}
+    if not found:
+        return its_rows, [], [TERM_BOX] if shown and term_of_sale not in shown else []
+    nearest: set[str] = min(found.values(), key=lambda some: (len(some), COST_BOX in some))
+    return its_rows, [number for number, some in found.items() if not some], sorted(nearest)
 
 
 _MOST_EQUAL_SALES = 200  # past this many sales with the same proceeds, each is held to its own row alone
