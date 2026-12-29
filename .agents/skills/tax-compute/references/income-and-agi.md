@@ -650,9 +650,10 @@ right amount is another one, or box 2a is blank, write a row in `retirement_supp
 (`rollover`, `qcd`, `simplified_method`, `after_tax_money`, `qualified_roth`, `insurance_premiums` or `other`) and `source_ref`,
 the paper in `reviews/` that shows how. A `rollover` also needs its `destination`: `traditional_ira`, `employer_plan_pre_tax` or
 `roth_from_roth`. A `qcd` needs `paid_on`, the date of the first payment to the charity: the owner of the IRA was 70½ on that day, by the `dob` in the profile, and
-only an IRA has one. IRA deductions since that age make a `qcd` smaller, so ask about them, also of earlier years; the review stops when line 20 has one this year. `insurance_premiums` are for a retired public safety officer: from a plan of the employer, what was paid, and at most $3,000 for one person in a
+only an IRA has one. IRA deductions since that age make a `qcd` smaller, so ask about them: `qualified-charity.md`. `insurance_premiums` are for a retired public safety officer: from a plan of the employer, what was paid, and at most $3,000 for one person in a
 year. Both PDFs name each payment that a row makes less taxable. Ask the person or the plan where the money went, never guess it: there is no row for untaxed money that went into a Roth account,
-because it is income. Then record the review `input.retirement_income` with each of those papers and `parse_ledger.json` as an `--input`.
+because it is income. The gate holds a row to boxes 5 and 7 of the same form: box 2a of a direct rollover (code G or H) is always income.
+If the form itself is wrong, `payer_error`: true says so. Then record the review `input.retirement_income` with each of those papers and `parse_ledger.json` as an `--input`.
 An IRA in the Form 8606 worksheets needs no row; there an exclusion with the reason `qcd` has `paid_on` too.
 When all of a payment is taxable, line 4a (5a) can stay 0, as the instructions of Form 1040 leave it blank, and line 4b (5b) holds it.
 
@@ -687,11 +688,15 @@ EXCESS contribution + its §4973 6% excise. Pass `coverage_type` /
 `hsa_limits` (self_only / family / catch_up_55_plus) from `tax_law_{year}.json`.
 **Do NOT assume full-year eligibility:** on the return side, comparing
 contributions against the FULL annual limit when the taxpayer was covered only
-part of the year MISSES a real excess + its excise (an understatement — the
-inverse of the planning-side bias). If `hsa_detail.eligible_months` is not
-available, keep the HSA excess check MANUAL (note it) rather than assume 12.
-Surface `excess_contribution` / `excise_tax` / the testing-period note; the
-`hsa_deduction` feeds Schedule 1 line 13.
+part of the year MISSES a real excess + its excise. Without
+`hsa_detail.eligible_months` the tie-out stops: ask, never assume 12.
+Surface `excess_contribution` / `excise_tax` / the testing-period note. Line 13 of
+the form is `hsa_deduction`, and the row for Schedule 1 line 13 has the same amount.
+
+**HSA money that was paid out (Part II):** line 16 is line 14a less rollovers (14b)
+and the medical bills that the person confirms (15). Add it to line 8 (Schedule 1
+line 8f), and 20% of it (17b) to line 23, unless `line_17a_exception` is `age_65`,
+`disability` or `death`. The tie-out checks both.
 
 ⚠️ **OBBBA tips / overtime / car-loan / senior are NOT here.** They are
 **Schedule 1-A deductions taken BELOW AGI** (Form 1040 line 13b), computed in

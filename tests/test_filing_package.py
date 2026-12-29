@@ -2843,9 +2843,19 @@ def test_an_ira_deduction_has_its_limit(claimed, case, problem):
 
 def test_a_w2_that_shows_a_plan_answers_for_the_person():
     from types import SimpleNamespace
-    pay = SimpleNamespace(skipped=None, person="primary", key_boxes=(("w2_elective_deferrals", 5000),))
+    pay = SimpleNamespace(skipped=None, person="primary", key_boxes=(("w2_elective_deferrals", 5000),), form_facts=None)
     assert "at most 0.00" in _adjustment("20", 7000, agi=138000, ledger=[pay]) and "at most 0.00" in _adjustment("20", 7000, agi=138000, flags={}, ledger=[pay])
     for change in ({"skipped": "a copy"}, {"person": "spouse"}, {"key_boxes": (("w2_elective_deferrals", 0),)}):
+        assert _adjustment("20", 7000, agi=138000, ledger=[SimpleNamespace(**{**vars(pay), **change})]) == ""
+
+
+def test_box_13_counts_more_than_the_answer():
+    """The profile said that there is no plan, and box 13 of the W-2 was checked."""
+    from types import SimpleNamespace
+    pay = SimpleNamespace(skipped=None, person="primary", key_boxes=(), form_facts={"retirement_plan": True})
+    said = _adjustment("20", 7000, agi=138000, ledger=[pay])
+    assert "at most 0.00" in said and "box 13 of primary" in said and _adjustment("20", 7000, agi=60000, ledger=[pay]) == ""
+    for change in ({"skipped": "a copy"}, {"person": "spouse"}, {"form_facts": {"retirement_plan": False}}, {"form_facts": None}):
         assert _adjustment("20", 7000, agi=138000, ledger=[SimpleNamespace(**{**vars(pay), **change})]) == ""
 
 

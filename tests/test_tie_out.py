@@ -27,8 +27,8 @@ _HIST_RATE_ALL = {y: 0.37 for y in range(2014, 2026)}
 
 def _record(doc_id="w2-acme", file="documents/W2_Acme.pdf", form_type="W-2",
             payer="Acme", person="primary", key_boxes=None, skipped=None,
-            foreign=None):
-    rec = {"doc_id": doc_id, "file": file, "form_type": form_type,
+            foreign=None, **more):
+    rec = {**more,"doc_id": doc_id, "file": file, "form_type": form_type,
            "payer": payer, "person": person,
            "key_boxes": key_boxes if key_boxes is not None
            else {"wages": 100000.0, "federal_withholding_w2": 12000.0},
@@ -3201,7 +3201,7 @@ def test_crypto_box_c_f_rows_excluded_from_proceeds_tie():
 def test_a_taxable_amount_below_box_2a_needs_its_reason():
     """It was a warning, and 32,000 moved to a Roth IRA was filed as 0 under a valid receipt. A return can correct box 2a, and says why."""
     recs = _ledger(_record(doc_id="r", file="documents/1099R.pdf",
-                           form_type="1099-R", payer="Broker",
+                           form_type="1099-R", payer="Broker", form_facts={"distribution_code": "7"},
                            key_boxes={"retirement_gross": 30000.0,
                                       "retirement_taxable": 30000.0}))
     result = {"form_1040": {"line_4a_ira_distributions": 30000.0,

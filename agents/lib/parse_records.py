@@ -97,9 +97,44 @@ def record_path(workspace: Path, doc_id: str) -> Path:
     return Path(workspace) / "summaries" / f"{doc_id}{SUFFIX}"
 
 
+_CHECKED = re.compile(r"\W*(?:x|yes|y|true|checked|marked|ticked|on|1)\W*|\s*[\u2612\u2611\u2713\u2714\u2717\u2718]\s*", re.IGNORECASE)
+_NOT_CHECKED = re.compile(r"\W*|\W*(?:no|n|false|unchecked|not checked|unmarked|blank|empty|off|0|none)\W*", re.IGNORECASE)
+_PLAN_BOX = re.compile(r"\bretirement plan\b", re.IGNORECASE)
+_CODES = re.compile(r"\s*([1-9A-HJ-NP-WY]{1,2}(?:\s*[,/&]?\s*[1-9A-HJ-NP-WY])?)(?![A-Za-z0-9])")
+
+
+def _facts_of_the_form(record: dict) -> dict:
+    """What the record read on a Form W-2 or 1099-R that is no amount of the return, and that decides how one is taxed: whether box 13 has a retirement plan,
+    the code in box 7 and the person's own money in box 5. An answer in the profile, or a row of the return, must agree with it."""
+    boxes, form = record.get("boxes"), str(record.get("form_type"))
+    if not isinstance(boxes, dict) or record.get("skipped"):
+        return {}
+    facts: dict = {}
+    if _w2_form(form) is not None:
+        marks = {str(label): str(value) for label, value in boxes.items() if value is not None}
+        plan = [value for label, value in marks.items() if _PLAN_BOX.search(label)]
+        named = [value for label, value in marks.items() if re.match(r"\W*(?:box\W*)?13\b", label, re.IGNORECASE) and _PLAN_BOX.search(value)]
+        if any(_CHECKED.fullmatch(value) for value in plan) or any(not re.search(r"\b(?:no|not|un\w*ed|blank)\b", value, re.IGNORECASE) for value in named):
+            facts["retirement_plan"] = True
+        elif plan and all(_NOT_CHECKED.fullmatch(value) for value in plan):
+            facts["retirement_plan"] = False
+    elif "R" in source_reconciliation.forms_in(" ".join([form, *map(str, boxes)])):
+        only = source_reconciliation.forms_in(form) == {"R"}
+        for label, value in boxes.items():
+            number, kind = source_reconciliation.LABEL_1099.match(str(label)), source_reconciliation.FORM_1099.search(str(label))
+            its = (kind[1] or "").upper() == "R" if kind else only
+            if its and (number and number["box"] == "7" and not re.search(r"IRA|SEP|SIMPLE", str(label)) or re.search(r"distribution code", str(label), re.IGNORECASE)):
+                if code := _CODES.match(str(value)):
+                    facts["distribution_code"] = "".join(sorted({*facts.get("distribution_code", ""), *re.sub(r"\W", "", code[1])}))
+            if its and number and number["box"] == "5" and (amount := _number_of(value)):
+                facts["own_money"] = round(facts.get("own_money", 0) + amount, 2)
+    return facts
+
+
 def _ledger_view(record: dict) -> dict:
-    """The record as the ledger sees it: the shared fields, nothing else."""
-    return {k: v for k, v in record.items() if k in LEDGER_FIELDS}
+    """The record as the ledger sees it: the shared fields, and the facts of the form that its boxes show."""
+    facts = _facts_of_the_form(record)
+    return {k: v for k, v in record.items() if k in LEDGER_FIELDS} | ({"form_facts": facts} if facts else {})
 
 
 def validate(record: dict, *, where: str = "record") -> dict:

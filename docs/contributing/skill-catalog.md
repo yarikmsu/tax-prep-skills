@@ -215,7 +215,11 @@ package. A miss fails with the document and the category. `amount_parts` lists t
 amounts behind a sum. A negative part of an income needs a row in `taken_off`: another record that counts
 the same income and has the same payer, account and day, a paper that prints the adjustment under a label
 that names it, or the person's own answer. So do fewer qualified dividends, which raise the tax. `read_by_person` names an amount that a person read from a scan, and
-both PDFs repeat it. Worked-out categories (`_WORKED_OUT`) and converted foreign amounts are
+both PDFs repeat it. `form_facts` in the ledger are no amounts of the return: box 13 of a Form W-2 and boxes 5 and 7
+of a Form 1099-R, taken by `parse_records` from `boxes` and never typed. A row in `retirement_support` or an answer in
+the profile must agree with them. Form 8889 is held to the return in both directions
+(`source_reconciliation.hsa_problems`): taxable HSA money stands on line 8 and its 20% on line 23, and the deduction is
+the one that `compute_form_8889` works out. Worked-out categories (`_WORKED_OUT`) and converted foreign amounts are
 disclosed, not refused. A number taken from the wrong box is printed too, so it passes: that
 one is for the second read.
 

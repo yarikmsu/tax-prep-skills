@@ -410,8 +410,12 @@
     "line_9_employer_contributions": 0,
     "line_13_hsa_deduction": 0,
     "line_14a_distributions": 0,
-    "line_14c_qualified_medical": 0,
-    "line_15_taxable_distributions": 0
+    "_note_part_ii": "Line 16 = 14a - 14b - 15, on Schedule 1 line 8f. Line 17a_exception is age_65, disability, death or null; without one, 17b = 20% of line 16, on Form 1040 line 23.",
+    "line_14b_rollovers": 0,
+    "line_15_qualified_medical": 0,
+    "line_16_taxable_distributions": 0,
+    "line_17a_exception": null,
+    "line_17b_additional_tax": 0
   },
 
   "section_988_fx": {
@@ -1025,7 +1029,7 @@
 
   "retirement_support": {
     "_include_if": "the taxable amount of a Form 1099-R is not its box 2a, or that box is blank, and compute_individual_8606 does not hold the document",
-    "_note": "One row for each such document: {doc_id: '1099r-plan', taxable: 0, reason: 'rollover', destination: 'traditional_ira', source_ref: 'reviews/rollover.md'}. doc_id is that of the ledger. reason is rollover, qcd, simplified_method, after_tax_money, qualified_roth, insurance_premiums or other. Only a rollover has a destination: traditional_ira, employer_plan_pre_tax or roth_from_roth. A qcd has paid_on, the date of the first payment to the charity (2025-09-01), and its owner was 70 and a half then. insurance_premiums take off at most 3,000 for one person in a year. Untaxed money that goes into a Roth IRA or a Roth plan is taxable. Each source_ref is an --input of the review input.retirement_income.",
+    "_note": "One row for each such document: {doc_id: '1099r-plan', taxable: 0, reason: 'rollover', destination: 'traditional_ira', source_ref: 'reviews/rollover.md'}. doc_id is that of the ledger. reason is rollover, qcd, simplified_method, after_tax_money, qualified_roth, insurance_premiums or other. Only a rollover has a destination: traditional_ira, employer_plan_pre_tax or roth_from_roth. A qcd has paid_on, the date of the first payment to the charity (2025-09-01), and its owner was 70 and a half then. It can have paid_to_charity and earlier_deductions, IRA deductions that make it smaller. payer_error: true says that boxes 5 or 7 of the form are wrong. insurance_premiums take off at most 3,000 for one person in a year. Untaxed money that goes into a Roth IRA or a Roth plan is taxable. Each source_ref is an --input of the review input.retirement_income.",
     "rows": []
   },
 

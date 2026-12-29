@@ -909,6 +909,123 @@ def care_stops(ledger, result: dict, profile: dict, year) -> list[str]:
     return stops
 
 
+# Fields of form_8889_hsa under the numbers of the IRS form, and the names that an older return can still have.
+_OLD_HSA_FIELDS = {"line_15_qualified_medical": "line_14c_qualified_medical", "line_16_taxable_distributions": "line_15_taxable_distributions"}
+HSA_EXCEPTIONS = ("age_65", "disability", "death")  # IRC 223(f)(4)(B) and (C)
+_HSA_ADDITIONAL_TAX = .2  # IRC 223(f)(4)(A), not indexed
+
+
+def _hsa_line(form: dict, name: str) -> float:
+    for field in (name, _OLD_HSA_FIELDS.get(name, name)):
+        value = form.get(field)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value:
+            return float(value)
+    return 0.0
+
+
+def hsa_additional_tax(result: dict) -> float:
+    """Form 8889 line 17b, which goes to line 23: 20% of the taxable money, or what the form says when it names an exception."""
+    form = result.get("form_8889_hsa") or {}
+    if form.get("line_17a_exception") in HSA_EXCEPTIONS:
+        return _hsa_line(form, "line_17b_additional_tax")
+    return round(_HSA_ADDITIONAL_TAX * _hsa_line(form, "line_16_taxable_distributions"), 2)
+
+
+def _hsa_money_out(ledger: list[LedgerRecord], result: dict, profile: dict) -> list[str]:
+    """Form 8889 Part II: 15,000 without a medical bill was taxable on the form, and stood on no line of the return."""
+    form = result.get("form_8889_hsa") or {}
+    paid, moved, medical, taxable = (_hsa_line(form, name) for name in ("line_14a_distributions", "line_14b_rollovers", "line_15_qualified_medical", "line_16_taxable_distributions"))
+    if not (paid or taxable):
+        return []
+    stops, should = [], round(max(0, paid - moved - medical), 2)
+    if abs(taxable - should) > _TOLERANCE:
+        stops.append(f"Form 8889 line 16 (form_8889_hsa.line_16_taxable_distributions) must be line 14a less the rollovers of line 14b and the medical bills of line 15: {should:,.2f}, "
+                     f"and it has {taxable:,.2f}. Ask the person which medical bills the money paid.")
+    lines = result.get("form_1040") or {}
+    typed = lines.get("line_8_schedule1_other") or 0
+    for section, field in (("schedule_1_government_benefits", "other_income"), ("schedule_1_other_income", "remaining_income")):
+        if (sheet := result.get(section) or {}).get("computed_tax_year"):
+            typed = sheet.get(field) or 0
+    others = sum(max(0, lines.get(name) or 0) for name in ("taxable_state_refund", "schedule_e_k1_income"))
+    listed = sum(row["amount"] for row in (result.get("schedule_1_support") or {}).get("rows") or [] if isinstance(row, dict) and type(row.get("amount")) in (int, float)
+                 and re.fullmatch(r"(?:line\s*)?8f", str(row.get("line")).strip(), re.IGNORECASE))
+    if typed - others < taxable - _TOLERANCE and abs(listed - taxable) > _TOLERANCE:
+        stops.append(f"Form 8889 line 16 has {taxable:,.2f} of taxable HSA money, and line 8 of Form 1040 (Schedule 1 line 8f) does not hold it. Add it once: to `other_income` or "
+                     "`remaining_income` when a workpaper builds line 8, else to `line_8_schedule1_other`. If it is there beside a loss, say so with a row for line 8f, the amount and its "
+                     "source_ref in `schedule_1_support.rows`.")
+    exception, extra = form.get("line_17a_exception"), _hsa_line(form, "line_17b_additional_tax")
+    if exception and exception not in HSA_EXCEPTIONS:
+        stops.append(f"form_8889_hsa.line_17a_exception must be one of {', '.join(HSA_EXCEPTIONS)}, or blank.")
+    elif exception == "age_65":
+        from agents.lib.capabilities import age_at_year_end
+        owners = {record.person for record in ledger if record.skipped is None and dict(record.key_boxes).get("hsa_distributions")} & {"primary", "spouse"} or {"primary"}
+        year = (result.get("meta") or {}).get("tax_year") or profile.get("tax_year")
+        ages = [age_at_year_end(profile, who, year) if type(year) is int else None for who in owners]
+        if all(age is None or age < 65 for age in ages):
+            stops.append("Form 8889 line 17a names the age of 65, and by the birth date in the profile the owner was younger, or the date is missing. Record the date, or take the exception off.")
+    if extra and abs(extra - hsa_additional_tax(result)) > _TOLERANCE or extra > _HSA_ADDITIONAL_TAX * taxable + _TOLERANCE:
+        stops.append("Form 8889 line 17b is 20% of the taxable money on line 16. Less needs an exception in line_17a_exception.")
+    return stops
+
+
+def _hsa_money_in(ledger: list[LedgerRecord], result: dict, profile: dict, law: dict) -> tuple[list[str], list[str]]:
+    """Form 8889 Part I. The calculator had the right deduction, and nothing held the return to it: 4,300 was lost, or money of the employer was deducted."""
+    from agents.lib.capabilities import age_at_year_end
+    from agents.lib.tax_computations import compute_form_8889
+    from agents.lib.tax_law_fetcher import _get_path, _is_number
+
+    form = result.get("form_8889_hsa") or {}
+    own, employer, deduction = (_hsa_line(form, name) for name in ("line_2_contributions", "line_9_employer_contributions", "line_13_hsa_deduction"))
+    active = [record for record in ledger if record.skipped is None and dict(record.key_boxes).get("hsa_contributions")]
+    on_w2 = sum(dict(record.key_boxes)["hsa_contributions"] for record in active if _base_form(record.form_type) == "W2")
+    claimed = sum(row["amount"] for row in (result.get("schedule_1_support") or {}).get("rows") or [] if isinstance(row, dict) and type(row.get("amount")) in (int, float)
+                  and re.fullmatch(r"(?:line\s*)?13", str(row.get("line")).strip(), re.IGNORECASE))
+    stops: list[str] = []
+    if on_w2 > employer + _TOLERANCE:
+        stops.append(f"Form W-2 box 12 code W shows {on_w2:,.2f} that went into an HSA through the employer, and Form 8889 line 9 has {employer:,.2f}. That money gives no deduction: move it to "
+                     "line_9_employer_contributions.")
+    if deduction > own + _TOLERANCE:
+        stops.append(f"Form 8889 line 13 has {deduction:,.2f}, and the person paid {own:,.2f} themselves (line 2). Only that can be deducted.")
+    if abs(deduction - claimed) > _TOLERANCE:
+        stops.append(f"Form 8889 line 13 has {deduction:,.2f}, and the rows of schedule_1_support for Schedule 1 line 13 have {claimed:,.2f}. The deduction stands on both, or it is lost.")
+    if stops or not own:
+        return stops, []
+    detail, year = profile.get("hsa_detail") or {}, (result.get("meta") or {}).get("tax_year") or profile.get("tax_year")
+    whose = {record.person for record in active}
+    joint = (result.get("meta") or {}).get("filing_status") == "MFJ"
+    if joint and (len(whose) != 1 or not whose <= {"primary", "spouse"}):
+        return [], ["Form 8889: the HSA papers are of both spouses, or do not say whose they are, so line 13 is held to the yearly limits only. Work out one form for each spouse."]
+    limits = [_get_path(law, f"federal.hsa_limits.{name}") for name in ("self_only", "family")]
+    months, coverage = detail.get("eligible_months"), detail.get("coverage_type")
+    if type(months) is not int or not coverage:
+        return ["The person paid into an HSA, and the profile does not say for how many months they could, or with which cover. Ask, and record `hsa_detail.coverage_type` and "
+                "`hsa_detail.eligible_months`: with six months only half of the yearly limit counts."], []
+    if not all(map(_is_number, limits)):
+        return ["The person paid into an HSA, which has a yearly limit. Fetch federal.hsa_limits with /tax-setup."], []
+    more = _get_path(law, "federal.hsa_limits.catch_up_55_plus")
+    age = age_at_year_end(profile, next(iter(whose)) if joint else "primary", year) if type(year) is int else None
+    try:
+        sheet = compute_form_8889(coverage, months, own, employer, limits[0], limits[1], age is not None and age >= 55, more if _is_number(more) else 1000.0,
+                                  detail.get("last_month_rule") is True, detail.get("family_limit_share"))  # type: ignore[arg-type]  # None: the whole family limit
+    except ValueError as error:
+        return [f"Form 8889 cannot be worked out from `hsa_detail`: {redact(error)}."], []
+    allowed = sheet["hsa_deduction"]
+    if abs(deduction - allowed) > _TOLERANCE:
+        dated = " A person of 55 or more has a larger limit: record the birth date." if age is None else ""
+        stops.append(f"Form 8889 line 13 has {deduction:,.2f}. For the recorded cover, {months} months and what the employer paid it is {allowed:,.2f}. Correct it there, in the row for "
+                     f"Schedule 1 line 13 and in line 10, or correct `hsa_detail`.{dated}")
+    over = sheet["excess_contribution"]
+    return stops, [f"Form 8889: {over:,.2f} was paid over the limit of the year. If it does not come out by the due date of the return, Form 5329 taxes it with 6% on line 23."] if over else []
+
+
+def hsa_problems(ledger: list[LedgerRecord], result: dict, profile: dict, law: dict) -> tuple[list[str], list[str]]:
+    """What Form 8889 has that the return lost, or claims too much of, and what the person should look at."""
+    if not isinstance(result.get("form_8889_hsa") or {}, dict) or not isinstance(result.get("form_1040"), dict):
+        return ["form_8889_hsa must be an object."], []
+    stops, notes = _hsa_money_in(ledger, result, profile, law)
+    return [*_hsa_money_out(ledger, result, profile), *stops], notes
+
+
 # What a source document says beside its own box labels: the amounts, the term of each sale and the year of the form.
 #
 # A misreading that every record repeats agrees with every record. Only the paper disagrees with it. The build of the ledger holds these rules to the

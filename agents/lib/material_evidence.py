@@ -852,6 +852,10 @@ def _ira_deduction_problem(rows: list[dict], more: float, own_plans: list[dict],
     plan = {who: flags.get(f"has_employer_retirement_plan{'' if who == 'primary' else '_spouse'}") for who in ("primary", "spouse")}
     plan |= {(record.person if len(people) > 1 else "primary"): True for record in ledger
              if record.skipped is None and dict(record.key_boxes).get(W2_DEFERRAL, 0) > 0 and (len(people) > 1 or record.person != "spouse")}
+    # The employer checks box 13 for a person who was active in a plan, also one without own payments into it. An answer in the profile does not undo it.
+    boxed = {(record.person if len(people) > 1 else "primary") for record in ledger
+             if record.skipped is None and (record.form_facts or {}).get("retirement_plan") is True and (len(people) > 1 or record.person != "spouse")}
+    plan |= dict.fromkeys(boxed, True)
     # The plan of an own business is a plan at work too.
     if _positive(sheet.get("schedule_1_line_16_retirement")):
         plan |= {row["person"]: True for row in ((sheet.get("inputs") or {}).get("retirement") or {}).get("plans") or [] if row.get("person") in people}
@@ -871,6 +875,9 @@ def _ira_deduction_problem(rows: list[dict], more: float, own_plans: list[dict],
         if found := problem(False):
             apart = (" If the spouses lived apart all year, answer `flags.lived_apart_from_spouse_all_year`." if status == "MFS" and flags.get("lived_apart_from_spouse_all_year") is None
                      else "")
+            if boxed:
+                return (f"{found} Form W-2 box 13 of {' and '.join(sorted(boxed))} is checked for a retirement plan, which ends the deduction above an income. Take off what is over it, and keep that "
+                        "payment on Form 8606 as own money. If the box is wrong, only a corrected Form W-2 changes it.")
             return (f"{found} A plan at work ends the deduction above an income. It counts only for a year in which the person was active in it (Form W-2 box 13): correct "
                     f"`flags.has_employer_retirement_plan` if not.{apart} The rest of the payment is not lost: Form 8606 keeps it as own money.")
         if problem(True):

@@ -323,7 +323,7 @@ Write `summaries/<doc_id>.record.json`:
 `boxes` is the labels AS READ, before any category judgement, and `notes` is
 prose for a person. **On a PDF of Form W-2, 1099 or SSA-1099 keep the box of every
 amount of income and tax withheld**, else the build stops; on a statement with
-several forms name the form too (`"1099-DIV box 1a"`). Neither reaches the ledger.
+several forms name the form too (`"1099-DIV box 1a"`). Keep box 13 of a W-2 and boxes 5 and 7 of a 1099-R there too: the build takes these facts from it. Nothing else of the two reaches the ledger.
 
 Keep `source_sha256` from the bound extraction on the record. For a skipped or
 hand-transcribed document, or a legacy `.xls` no extractor reads, take it from
