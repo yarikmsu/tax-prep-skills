@@ -115,6 +115,8 @@ def _plan_mark(text: str, label: str = "") -> bool | None:
     before, after = (re.split(r"[;,|/\n]", side) for side in (text[:words.start()], text[words.end():]))
     first = bool(re.match(rf"\s*(?:{_MARK})", text))  # each mark stands before its words
     mark = _OTHER_CHECKBOX.split(before[-1])[-1] if first else _OTHER_CHECKBOX.split(after[0])[0]
+    if re.fullmatch(r"\W*(?:no|without|(?:not\s|un)(?:checked|marked))\W*", before[-1], re.IGNORECASE):
+        return False  # No retirement plan
     if _CHECKED.fullmatch(mark):
         return True
     if re.search(r"\w|[\u2610\[]", mark):
@@ -126,11 +128,9 @@ def _distribution_code(value: object) -> str:
     text = str(value).strip()
     if re.fullmatch(r"\W*(?:n\s?/?\s?a|none|blank)?\W*", text, re.IGNORECASE):
         return ""
-    if inner := re.search(r"\(\s*([1-9A-Z]{1,2})\s*\)", text, re.IGNORECASE):  # Direct rollover (G)
-        text = inner[1]
-    text = re.sub(r"^\W*(?:distribution\s+)?codes?\b\W*", "", text, flags=re.IGNORECASE)
-    code = _CODES.match(text.upper() if len(re.sub(r"\W", "", text)) <= 2 else text)
-    return re.sub(r"\W", "", code[1]) if code else ""
+    text = re.sub(r"^\W*(?:distribution\s+)?codes?\b(?:\(s\))?\W*|^\W+", "", text, flags=re.IGNORECASE)
+    code = _CODES.match(text.upper() if len(re.sub(r"\W", "", text)) <= 2 else text) or re.search(r"\(\s*([1-9A-Z]{1,2})\s*\)", text, re.IGNORECASE)  # Direct rollover (G)
+    return re.sub(r"\W", "", code[1]).upper() if code else ""
 
 
 def _facts_of_the_form(record: dict) -> dict:

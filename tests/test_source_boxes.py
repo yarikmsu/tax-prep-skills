@@ -780,6 +780,7 @@ def test_the_premium_limit_needs_the_person_on_a_joint_return():
     ("reported_before", "Interest reported in earlier years 250.00", 1), ("in_wages", "Dividends on restricted stock 250.00", 1), ("nominee", "Market value 250.00", 0),
     # Other boxes of the form never lower the taxable interest.
     ("bond_premium", "13 Bond premium on tax-exempt bond 250.00", 0), ("oid_adjustment", "10 Market discount 250.00", 0), ("nominee", "2 Early withdrawal penalty 250.00", 0), ("oid_adjustment", "Original issue discount 250.00", 1),
+    ("accrued_interest", "1f Accrued market discount 250.00", 0), ("bond_premium", "Tax-exempt bond premium 250.00", 0), ("bond_premium", "Bond premium, tax-exempt 250.00", 0),
     # The word of the income itself is no reason, and a table ends at the next heading.
     ("nominee", "Interest checking 250.00", 0), ("nominee", "Interest of the other owner 250.00", 1), ("reported_before", "Interest reported to the IRS 250.00", 0), ("in_wages", "Ordinary dividends 250.00", 0),
     ("bond_premium", "Bond premium\nAccount value 280.00 250.00", 0), ("bond_premium", "Security Interest Bond premium\nXYZ Corp 10.00 5.00\nYour account\nValue 280.00 250.00", 0)])
@@ -937,7 +938,9 @@ def test_the_record_says_the_form_when_the_paper_does_not(tmp_path):
     ("W-2", {"13": "\u2612 Retirement plan"}, {"retirement_plan": True}), ("W-2", {"13": "Statutory employee, Retirement plan"}, {}), ("W-2", {"13": "Retirement plan (see the letter)"}, {}),
     ("W-2", {"13 Statutory employee / Retirement plan / Third-party sick pay": "X"}, {}), ("W-2", {"13 Statutory employee / Retirement plan / Third-party sick pay": ""}, {"retirement_plan": False}),
     ("1099-R", {"7a": "G"}, {"distribution_code": "G"}), ("1099-R", {"7": "Code G"}, {"distribution_code": "G"}), ("1099-R", {"7": "g"}, {"distribution_code": "G"}), ("1099-R", {"7": "(G)"}, {"distribution_code": "G"}),
-    ("1099-R", {"7": "Direct rollover (G)"}, {"distribution_code": "G"}), ("1099-R", {"7": "G - Direct rollover"}, {"distribution_code": "G"}), ("1099-R", {"7": "N/A"}, {}), ("1099-R", {"7": "1, B"}, {"distribution_code": "1B"}), ("1099-R", {"7": "7D"}, {"distribution_code": "7D"}),
+    ("1099-R", {"7": "Direct rollover (G)"}, {"distribution_code": "G"}), ("1099-R", {"7": "G - Direct rollover"}, {"distribution_code": "G"}), ("1099-R", {"7": "N/A"}, {}), ("1099-R", {"7 Distribution code(s)": "Distribution code(s): G"}, {"distribution_code": "G"}),
+    ("1099-R", {"7": "Code(s) G - Direct rollover"}, {"distribution_code": "G"}), ("1099-R", {"7": "G (no)"}, {"distribution_code": "G"}), ("1099-R", {"7": "[g]"}, {"distribution_code": "G"}),
+    ("W-2", {"13": "No retirement plan"}, {"retirement_plan": False}), ("W-2", {"13": "No retirement plan checked"}, {"retirement_plan": False}), ("W-2", {"13": "Not marked: retirement plan"}, {"retirement_plan": False}), ("W-2", {"13": "Statutory employee no Retirement plan X"}, {"retirement_plan": True}), ("1099-R", {"7": "1, B"}, {"distribution_code": "1B"}), ("1099-R", {"7": "7D"}, {"distribution_code": "7D"}),
     ("1099-R", {"7 Distribution code": "G"}, {"distribution_code": "G"}), ("1099-R", {"Box 7": "4G", "5": "3,000.00"}, {"distribution_code": "4G", "own_money": 3000}), ("1099-R", {"7 IRA/SEP/SIMPLE": "Y"}, {}),
     ("1099-R", {"7": "7 - normal"}, {"distribution_code": "7"}), ("1099-R", {"7": "none"}, {}), ("1099-R", {"5": "0.00"}, {}), ("1099-INT", {"7": "G", "5": "10.00"}, {}),
     ("Consolidated 1099", {"1099-R box 7": "G", "1099-INT box 5": "9.00", "1099-DIV box 7": "1"}, {"distribution_code": "G"})])
@@ -975,6 +978,7 @@ def test_a_smaller_taxable_amount_agrees_with_the_other_boxes(reason, facts, cha
     (0, {}, ""), (3000, {}, "at most 7,000.00 may"), (3000, {"taxable": 3000}, ""), (0, {"earlier_deductions": 4000}, "at most 6,000.00 may"), (3000, {"earlier_deductions": 4000, "taxable": 7000}, ""),
     (3000, {"earlier_deductions": 4000, "taxable": 6000}, "at most 3,000.00 may"), (3000, {"taxable": 5000}, "Write in the row of the qcd"), (3000, {"taxable": 5000, "paid_to_charity": 8000}, ""), (3000, {"taxable": 5000, "paid_to_charity": 10000}, ""),
     (3000, {"taxable": 5000, "paid_to_charity": 7000}, "at most 4,000.00 may"), (3000, {"taxable": 7000, "earlier_deductions": 0}, "Write in the row of the qcd"), (12000, {"taxable": 10000}, ""),
+    (0, {"taxable": 2000, "paid_to_charity": 5000, "earlier_deductions": 0}, "at most 5,000.00 may"), (0, {"taxable": 5000, "paid_to_charity": 5000}, ""),
     (0, {"paid_to_charity": 11000}, "from 0 to box 1"), (0, {"earlier_deductions": -1}, "from 0 to box 1"), (0, {"earlier_deductions": True}, "from 0 to box 1")])
 def test_a_payment_to_charity_is_less_the_deductions(deducted, row, problem):
     paid = [_paid(kind="traditional_ira", retirement_gross=10000, retirement_taxable=10000)]
@@ -1134,7 +1138,8 @@ def test_an_hsa_of_a_joint_return_without_a_paper_has_its_limit():
     assert "it is 1,433.33" in _hsa(_paid_in(), listed=[("13", 4300)], status="MFJ", profile={"hsa_detail": {"coverage_type": "self_only", "eligible_months": 4}, "spouse": {"dob": "1985-06-07"}})[0][0]
     for paid in (4300, 5300):
         assert _hsa(_paid_in(own=paid), listed=[("13", paid)], status="MFJ", profile=older)[0] == []
-    assert _hsa(_paid_in(own=5400), listed=[("13", 5400)], status="MFJ", profile=older)[0]
+    assert "record a paper of each one" in _hsa(_paid_in(own=5400), listed=[("13", 5400)], status="MFJ", profile=older)[0][0]
+    assert "a paper of each" not in _hsa(_paid_in(own=4000, deduction=3000), listed=[("13", 3000)], status="MFJ", profile=older)[0][0]
 
 
 def test_money_of_the_employer_over_the_limit_is_said():

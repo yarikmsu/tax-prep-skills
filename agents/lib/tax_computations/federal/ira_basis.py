@@ -407,7 +407,7 @@ def _limits_of_a_person(ledger, result, law):
         this_year = sum(row["amount"] for row in deducted if not joint or row.get("person") == who)
         gift = min(given[who], limit)
         most = max(0, gift - this_year - less[who])  # the deductions come off what is left after the yearly limit (Pub. 590-B, Appendix D)
-        if amount > most + 1 and this_year + less[who]:
+        if amount > most + 1 and (this_year + less[who] or amount > given[who] + 1):  # over the yearly limit alone has its own message below
             problems.append(f"a qcd leaves {amount:,.2f} out of income, and at most {most:,.2f} may stay out. Each IRA deduction for a year since the age of 70 and a half makes the qcd smaller "
                             "(IRC 408(d)(8)(A)), the one on line 20 of this year too. Raise taxable by it and keep the deduction, or take the deduction off line 20 and keep that payment on "
                             "Form 8606 as own money. What is left of the deductions counts against the qcd of a later year")
@@ -438,7 +438,7 @@ def retirement_notes(ledger, result):
     notes = [f"{redact(str(row.get('doc_id')))}: Form 8606 leaves an amount out of income. Reason: {TAXABLE_REASONS.get(row.get('exclusion_reason'), str(row.get('exclusion_reason')).replace('_', ' '))}" + _nobody_asked(row, "exclusion_reason")
              for _, row in _excluded_in_the_worksheets(result)]
     for record in ledger:
-        if (record.skipped is None and re.fullmatch(r"\W*(?:form\W*)?w-?2\b(?!-?[cg]).*", record.form_type, re.IGNORECASE | re.DOTALL)
+        if (record.skipped is None and re.fullmatch(r"\W*(?:form\W*)?w-?2\b.*", record.form_type, re.IGNORECASE | re.DOTALL)
                 and (record.form_facts or {}).get("retirement_plan") is None and _ira_deductions(result)):
             notes.append(f"{redact(record.doc_id)}: the record of this Form W-2 does not say if box 13 is checked for a retirement plan, which can end the IRA deduction. Only the answer in the profile was used")
         row, boxes = rows.get(record.doc_id), dict(record.key_boxes)

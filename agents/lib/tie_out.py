@@ -1087,7 +1087,8 @@ _LABEL_OF_A_REASON = {reason: re.compile(words, re.IGNORECASE) for reason, words
 
 
 # Words of another box of the form, which never lowers taxable interest: boxes 2, 9, 10 and 13 of a Form 1099-INT.
-_ANOTHER_BOX = re.compile(r"early withdrawal penalty|specified private activity bond interest|market discount|bond premium on tax-?\s?exempt|tax-?\s?exempt interest", re.IGNORECASE)
+_ANOTHER_BOX = re.compile(r"early withdrawal penalty|specified private activity bond interest|(?:accrued\s+)?market discount|"
+                          r"bond premium\W+(?:on\s+)?tax-?\s?exempt|tax-?\s?exempt (?:interest|bond premium)", re.IGNORECASE)
 _NAMES_THE_INCOME = re.compile("interest|dividend|distribution|gain|report", re.IGNORECASE)
 
 

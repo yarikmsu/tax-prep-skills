@@ -1031,6 +1031,8 @@ def _hsa_money_in(ledger: list[LedgerRecord], result: dict, profile: dict, law: 
     allowed, age = sheet["hsa_deduction"], None if None in ages else 0
     if abs(deduction - allowed) > _TOLERANCE:
         dated = " A person of 55 or more has a larger limit: record the birth date." if age is None else ""
+        if joint and deduction > allowed:
+            dated += " If each spouse has an own HSA, record a paper of each one with its `person`, such as the statement of the HSA."
         stops.append(f"Form 8889 line 13 has {deduction:,.2f}. For the recorded cover, {months} months and what the employer paid it is {allowed:,.2f}. Correct it there, in the row for "
                      f"Schedule 1 line 13 and in Form 1040 line 10, or correct `hsa_detail`.{dated}")
     over, theirs = sheet["excess_contribution"], sheet["excess_employer_taxable"]
