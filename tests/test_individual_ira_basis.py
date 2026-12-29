@@ -117,6 +117,17 @@ def test_reviewed_exclusions_route_without_consuming_basis(reason, taxable):
     assert out["by_taxpayer"]["primary"]["basis_remaining"] == 0
 
 
+def test_a_payment_to_charity_can_say_what_went_there():
+    profile, inputs, _ = case()
+    profile["primary"] = {"dob": "1950-03-31"}
+    row = inputs["by_taxpayer"]["primary"]["distributions"][0]
+    row.update(excluded=500, exclusion_reason="qcd", paid_on="2025-09-01", paid_to_charity=500, earlier_deductions=0)
+    assert compute_individual_8606(inputs, profile)["gross_to_1040"] == 8500
+    row["paid_to_charity"] = 90000
+    with pytest.raises(ValueError, match="paid_to_charity is"):
+        compute_individual_8606(inputs, profile)
+
+
 @pytest.mark.parametrize("born, paid_on, match", [
     ("1963-06-07", "2025-09-01", "not 70 and a half"), (None, "2025-09-01", "primary.dob"), ("1950-03-31", None, "paid_on"), ("1950-03-31", "2024-09-01", "a date in 2025")])
 def test_a_payment_to_charity_needs_the_age_here_too(born, paid_on, match):

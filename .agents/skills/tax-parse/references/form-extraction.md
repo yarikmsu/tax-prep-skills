@@ -16,6 +16,7 @@ and income-source evidence.
 Must capture: Boxes 1-8, 10-11, 12 (all codes), 13, 14 (14a-14b from TY2026; every label, SDI, PFL and UI among them), 15-20 (state and local wages, tax withheld and locality, every row)
 Check: Box 12 codes (AA=Roth 401k, C=life ins, D=401k, DD=health, W=HSA)
 Keep box 13 in `boxes`, `"13 Retirement plan": "X"` or `""`: a checked box limits an IRA deduction, whatever the profile says.
+Without it both PDFs say that only the answer in the profile was used.
 For TY2026, read TP (cash tips), TT (qualified overtime premium), TA (employer
 Trump-account contributions), 14a (other labels) and 14b (TTOC). TP/TT feed
 the [tip/overtime source review](tips-overtime.md); TA feeds neither deduction.

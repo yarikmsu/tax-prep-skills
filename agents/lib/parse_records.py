@@ -100,7 +100,37 @@ def record_path(workspace: Path, doc_id: str) -> Path:
 _CHECKED = re.compile(r"\W*(?:x|yes|y|true|checked|marked|ticked|on|1)\W*|\s*[\u2612\u2611\u2713\u2714\u2717\u2718]\s*", re.IGNORECASE)
 _NOT_CHECKED = re.compile(r"\W*|\W*(?:no|n|false|unchecked|not checked|unmarked|blank|empty|off|0|none)\W*", re.IGNORECASE)
 _PLAN_BOX = re.compile(r"\bretirement plan\b", re.IGNORECASE)
+_OTHER_CHECKBOX = re.compile(r"statutory(?: employee)?|third-?\s?party(?: sick pay)?|sick pay", re.IGNORECASE)
+_MARK = r"\[[^\]]{0,3}\]|[\u2610-\u2612\u2611\u2713\u2714]"
 _CODES = re.compile(r"\s*([1-9A-HJ-NP-WY]{1,2}(?:\s*[,/&]?\s*[1-9A-HJ-NP-WY])?)(?![A-Za-z0-9])")
+
+
+def _plan_mark(text: str, label: str = "") -> bool | None:
+    """Whether the mark beside the words "Retirement plan" is set. None: the text does not say it. Box 13 has two more checkboxes, and their marks are no answer."""
+    words = _PLAN_BOX.search(text)
+    if not words:
+        if _CHECKED.fullmatch(text):
+            return None if _OTHER_CHECKBOX.search(label) else True
+        return False if _NOT_CHECKED.fullmatch(text) else None
+    before, after = (re.split(r"[;,|/\n]", side) for side in (text[:words.start()], text[words.end():]))
+    first = bool(re.match(rf"\s*(?:{_MARK})", text))  # each mark stands before its words
+    mark = _OTHER_CHECKBOX.split(before[-1])[-1] if first else _OTHER_CHECKBOX.split(after[0])[0]
+    if _CHECKED.fullmatch(mark):
+        return True
+    if re.search(r"\w|[\u2610\[]", mark):
+        return False if _NOT_CHECKED.fullmatch(mark) else None
+    return None if _OTHER_CHECKBOX.search(text) else True  # the words alone: the box that was checked
+
+
+def _distribution_code(value: object) -> str:
+    text = str(value).strip()
+    if re.fullmatch(r"\W*(?:n\s?/?\s?a|none|blank)?\W*", text, re.IGNORECASE):
+        return ""
+    if inner := re.search(r"\(\s*([1-9A-Z]{1,2})\s*\)", text, re.IGNORECASE):  # Direct rollover (G)
+        text = inner[1]
+    text = re.sub(r"^\W*(?:distribution\s+)?codes?\b\W*", "", text, flags=re.IGNORECASE)
+    code = _CODES.match(text.upper() if len(re.sub(r"\W", "", text)) <= 2 else text)
+    return re.sub(r"\W", "", code[1]) if code else ""
 
 
 def _facts_of_the_form(record: dict) -> dict:
@@ -112,20 +142,20 @@ def _facts_of_the_form(record: dict) -> dict:
     facts: dict = {}
     if _w2_form(form) is not None:
         marks = {str(label): str(value) for label, value in boxes.items() if value is not None}
-        plan = [value for label, value in marks.items() if _PLAN_BOX.search(label)]
-        named = [value for label, value in marks.items() if re.match(r"\W*(?:box\W*)?13\b", label, re.IGNORECASE) and _PLAN_BOX.search(value)]
-        if any(_CHECKED.fullmatch(value) for value in plan) or any(not re.search(r"\b(?:no|not|un\w*ed|blank)\b", value, re.IGNORECASE) for value in named):
+        plan = [_plan_mark(value, label) for label, value in marks.items()
+                if _PLAN_BOX.search(label) or re.match(r"\W*(?:box\W*)?13\b", label, re.IGNORECASE) and _PLAN_BOX.search(value)]
+        if True in plan:
             facts["retirement_plan"] = True
-        elif plan and all(_NOT_CHECKED.fullmatch(value) for value in plan):
+        elif plan and None not in plan:
             facts["retirement_plan"] = False
     elif "R" in source_reconciliation.forms_in(" ".join([form, *map(str, boxes)])):
         only = source_reconciliation.forms_in(form) == {"R"}
         for label, value in boxes.items():
             number, kind = source_reconciliation.LABEL_1099.match(str(label)), source_reconciliation.FORM_1099.search(str(label))
             its = (kind[1] or "").upper() == "R" if kind else only
-            if its and (number and number["box"] == "7" and not re.search(r"IRA|SEP|SIMPLE", str(label)) or re.search(r"distribution code", str(label), re.IGNORECASE)):
-                if code := _CODES.match(str(value)):
-                    facts["distribution_code"] = "".join(sorted({*facts.get("distribution_code", ""), *re.sub(r"\W", "", code[1])}))
+            if its and (number and number["box"].lower() in ("7", "7a") and not re.search(r"IRA|SEP|SIMPLE", str(label)) or re.search(r"distribution code", str(label), re.IGNORECASE)):
+                if code := _distribution_code(value):
+                    facts["distribution_code"] = "".join(sorted({*facts.get("distribution_code", ""), *code}))
             if its and number and number["box"] == "5" and (amount := _number_of(value)):
                 facts["own_money"] = round(facts.get("own_money", 0) + amount, 2)
     return facts

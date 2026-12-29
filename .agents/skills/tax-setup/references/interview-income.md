@@ -181,7 +181,9 @@ hard-stop on a missing REQUIRED answer, never guess.
 - Do you have an HSA (Health Savings Account)? → sets `has_hsa`. **If yes**, for the Form 8889
   return-side excess check (`hsa_detail`): what was your HDHP coverage
   (`self_only`/`family`), and for **how many months** were you an HSA-eligible
-  individual (HDHP on the 1st of the month, no disqualifying coverage)? Were you
+  individual (HDHP on the 1st of the month, no disqualifying coverage)? If the
+  cover changed in the year, how many of these months had family cover
+  (`family_months`)? Were you
   eligible on **December 1** (the §223(b)(8) last-month rule → full annual limit,
   but a testing period applies)? If married and BOTH spouses have HSAs with
   family coverage, what share of the family limit is yours? (A partial-year

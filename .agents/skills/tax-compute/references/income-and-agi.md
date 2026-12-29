@@ -696,7 +696,8 @@ the form is `hsa_deduction`, and the row for Schedule 1 line 13 has the same amo
 **HSA money that was paid out (Part II):** line 16 is line 14a less rollovers (14b)
 and the medical bills that the person confirms (15). Add it to line 8 (Schedule 1
 line 8f), and 20% of it (17b) to line 23, unless `line_17a_exception` is `age_65`,
-`disability` or `death`. The tie-out checks both.
+`disability` or `death`; money paid before a 65th birthday in the year still has the 20%
+(`taxable_before_65`). The tie-out checks both. Other income on line 8 beside it needs a row for line 8f.
 
 ⚠️ **OBBBA tips / overtime / car-loan / senior are NOT here.** They are
 **Schedule 1-A deductions taken BELOW AGI** (Form 1040 line 13b), computed in

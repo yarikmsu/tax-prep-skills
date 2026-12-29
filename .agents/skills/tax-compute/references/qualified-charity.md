@@ -1,6 +1,7 @@
 # IRA money that went straight to a charity
 
-For a row with the reason `qcd` in `retirement_support` (Step 3). `income-and-agi.md` says who can have one.
+For a row with the reason `qcd` in `retirement_support` (Step 3), or with that `exclusion_reason` in the Form 8606
+worksheets: the two fields below work in both. `income-and-agi.md` says who can have one.
 
 An IRA deduction for a year in which the person was 70½ or older makes the amount that stays out of income smaller, until
 each deduction was used once (IRC 408(d)(8)(A)). Ask for the deductions of this year (Schedule 1 line 20) and of each
@@ -12,7 +13,8 @@ Write in the row, beside `taxable` and `paid_on`:
 - `earlier_deductions`: what is left of the deductions of earlier years, 0 when the person says that there is none. Without
   it both PDFs say that nobody recorded it.
 
-The amount that stays out (box 1 less `taxable`) is at most `paid_to_charity` less both deductions. Example: 10,000 went to
+The amount that stays out (box 1 less `taxable`, or `excluded`) is at most `paid_to_charity`, up to the yearly limit, less
+both deductions (Pub. 590-B, Appendix D). Example: 10,000 went to
 the charity, 3,000 is deducted this year and 4,000 is left from earlier years: 3,000 stays out, and `taxable` is 7,000. On a
 joint return the deduction of one spouse does not touch the `qcd` of the other, so the row for line 20 needs `person`.
 

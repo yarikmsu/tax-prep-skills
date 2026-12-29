@@ -408,13 +408,15 @@
     "line_1_coverage_type": null,
     "line_2_contributions": 0,
     "line_9_employer_contributions": 0,
+    "line_10_funding_distribution": 0,
     "line_13_hsa_deduction": 0,
     "line_14a_distributions": 0,
-    "_note_part_ii": "Line 16 = 14a - 14b - 15, on Schedule 1 line 8f. Line 17a_exception is age_65, disability, death or null; without one, 17b = 20% of line 16, on Form 1040 line 23.",
+    "_note_part_ii": "Line 16 = 14a - 14b - 15, on Schedule 1 line 8f. Line 17a_exception is age_65, disability, death or null; without one, 17b = 20% of line 16, on Form 1040 line 23. taxable_before_65: for an owner who became 65 in the year, the part of line 16 paid before that birthday.",
     "line_14b_rollovers": 0,
     "line_15_qualified_medical": 0,
     "line_16_taxable_distributions": 0,
     "line_17a_exception": null,
+    "taxable_before_65": null,
     "line_17b_additional_tax": 0
   },
 
