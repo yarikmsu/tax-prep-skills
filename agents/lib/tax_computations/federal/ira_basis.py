@@ -149,7 +149,7 @@ def compute_individual_8606(inputs, profile, *, archived=False):
         ordinary = converted = excluded = excluded_taxable = 0.0
         for row in distributions:
             fields = {"doc_id", "ordinary", "converted", "excluded", "excluded_taxable", "exclusion_reason"}
-            if not isinstance(row, dict) or set(row) - ({"paid_on"} if row.get("exclusion_reason") == "qcd" else set()) != fields:
+            if not isinstance(row, dict) or set(row) - ({"paid_on", "paid_to_charity", "earlier_deductions"} if row.get("exclusion_reason") == "qcd" else set()) != fields:
                 raise ValueError("IRA source allocation fields must match the distribution contract")
             doc_id = _text(row["doc_id"], "IRA doc_id")
             if doc_id in seen_docs:
@@ -167,6 +167,8 @@ def compute_individual_8606(inputs, profile, *, archived=False):
                 raise ValueError(f"IRA distributions: {problem}")
             if not ex and (tx or row["exclusion_reason"] is not None):
                 raise ValueError("An empty IRA exclusion must have null reason and zero taxable amount")
+            if row["exclusion_reason"] == "qcd" and (problem := _charity_amounts_problem(row, ex + row["ordinary"])):
+                raise ValueError(f"IRA distributions: {problem}")
             if tx and row["exclusion_reason"] != "returned_contribution":
                 raise ValueError("Only reviewed returned-contribution earnings may be taxable in exclusions")
             excluded += ex
@@ -295,6 +297,36 @@ _KINDS_OF_A_REASON = {"qcd": IRA_KINDS | {"roth_ira", "inherited_ira"}, "insuran
                       "qualified_roth": {"roth_ira", "inherited_ira", "pension"}}
 
 
+def _against_the_form(row, record):
+    """Why a row cannot tax less than box 2a: the other boxes of the same form say that this amount is income. The payer of a direct rollover (code G) leaves
+    in box 2a only what went into a Roth account, and one entry once turned 32,000 of it into nothing."""
+    shown, facts = dict(record.key_boxes).get("retirement_taxable"), record.form_facts or {}
+    if shown is None or row["taxable"] >= shown - 1 or row.get("payer_error") is True:
+        return ""
+    reason, codes, own = row["reason"], set(facts.get("distribution_code", "")), facts.get("own_money", 0)
+    gross = dict(record.key_boxes).get("retirement_gross", 0)
+    wrong = " If the form itself is wrong, ask the payer for a corrected one. Until it comes, `payer_error`: true in the row says so, and both PDFs name it"
+    if codes & {"G", "H"}:
+        return (f"box 7 is a direct rollover, and its box 2a is what went into a Roth account. That is income, and {reason} does not change it. "
+                f"Delete the row, and the return takes box 2a.{wrong}")
+    if reason in ("after_tax_money", "simplified_method") and own and abs(shown + own - gross) <= 1:
+        return f"box 2a already leaves out the own money of box 5, so {reason} cannot take it off again. Delete the row.{wrong}"
+    if reason == "qualified_roth" and codes and not codes & set("QTJBH"):
+        return f"box 7 has no code of a Roth account, so the payment is not {reason}.{wrong}"
+    if record.retirement_kind in (None, "pension") and not codes:
+        return ("the record does not keep the code in box 7, which says if this was a direct rollover into a Roth account. Read the form again, write "
+                '"Box 7 Distribution code" in `boxes` of the record, and build the ledger again')
+    return ""
+
+
+def _charity_amounts_problem(row, gross):
+    given, earlier = row.get("paid_to_charity", gross), row.get("earlier_deductions", 0)
+    if any(type(value) not in (int, float) or not math.isfinite(value) or value < 0 for value in (given, earlier)) or given > gross + .01:
+        return ("paid_to_charity is what went straight to the charity, from 0 to box 1, and earlier_deductions are the IRA deductions of earlier years, for the years since "
+                "the age of 70 and a half, that have not made a qcd smaller yet")
+    return ""
+
+
 def _row_problem(row, record, gross, profile, year):
     """Why a row of retirement_support cannot stand for the taxable amount of its document."""
     taxable, reason = row.get("taxable"), row.get("reason")
@@ -313,7 +345,13 @@ def _row_problem(row, record, gross, profile, year):
                 "is taxable, so ask the person or the plan where it went")
     if not isinstance(row.get("source_ref"), str) or not row["source_ref"].strip():
         return "source_ref must name the paper that shows it"
-    return ""
+    if row.get("payer_error") not in (None, False, True):
+        return "payer_error is true, or it is left out"
+    return _charity_amounts_problem(row, gross) if reason == "qcd" else _against_the_form(row, record)
+
+
+PART_TO_CHARITY = ("a person has a qcd, an IRA deduction this year and more taxable money than the two explain. Write in the row of the qcd `paid_to_charity`, what went "
+                    "straight to the charity, and `earlier_deductions`, the IRA deductions for earlier years since the age of 70 and a half that have not made a qcd smaller yet")
 
 
 def _excluded_in_the_worksheets(result):
@@ -330,44 +368,84 @@ def _limits_of_a_person(ledger, result, law):
     """What is over the yearly limit of one person: payments to charities, and the health premiums of a retired public safety officer."""
     rows = {row.get("doc_id"): row for row in (result.get("retirement_support") or {}).get("rows") or [] if isinstance(row, dict) and isinstance(row.get("doc_id"), str)}
     charity, premiums, problems = Counter(), Counter(), []
+    given, less = Counter(), Counter()  # what went to charities, and the deductions that make it smaller
+    open_part = set()
     joint = (result.get("meta") or {}).get("filing_status") == "MFJ"
     for record in ledger:
         row, boxes = rows.get(record.doc_id) or {}, dict(record.key_boxes)
         if record.skipped is not None or type(row.get("taxable")) not in (int, float):
             continue
         if row.get("reason") == "qcd":
-            charity[record.person] += max(0, boxes.get("retirement_gross", 0) - row["taxable"])
+            gross, who = boxes.get("retirement_gross", 0), record.person if joint else "primary"
+            if _charity_amounts_problem(row, gross):
+                continue  # `_row_problem` says it
+            charity[who] += max(0, gross - row["taxable"])
+            given[who] += row.get("paid_to_charity", gross)
+            less[who] = max(less[who], row.get("earlier_deductions", 0))
+            if "paid_to_charity" not in row:
+                open_part.add(who)
         elif row.get("reason") == "insurance_premiums":  # box 2a can already leave out the person's own money
             if joint and record.person not in OWNERS:
                 problems.append(f"{redact(record.doc_id)}: record whose pension it is, primary or spouse. The limit of insurance_premiums is that of one person")
             premiums[record.person if joint else "primary"] += max(0, boxes.get("retirement_taxable", boxes.get("retirement_gross", 0)) - row["taxable"])
     for owner, row in _excluded_in_the_worksheets(result):
-        charity[owner] += row["excluded"] if row.get("exclusion_reason") == "qcd" else 0
-    deducted = [row for row in (result.get("schedule_1_support") or {}).get("rows") or [] if isinstance(row, dict) and type(row.get("amount")) in (int, float)
-                and row["amount"] > 0 and re.search(r"\d+", str(row.get("line"))) and re.search(r"\d+", str(row.get("line")))[0] == "20"]
-    if any(amount and any(row.get("person", who) == who for row in deducted) for who, amount in charity.items()):
-        problems.append("a person has a qcd and an IRA deduction on Schedule 1 line 20. Each deduction from the age of 70 and a half on makes the qcd smaller (IRC 408(d)(8)(A)), so that "
-                        "both give nothing. Take the deduction off line 20, and keep that payment on Form 8606 as own money. If the deduction is of the other spouse, write `person` in its row")
+        if row.get("exclusion_reason") == "qcd":
+            gross = row["excluded"] + (row["ordinary"] if type(row.get("ordinary")) in (int, float) else 0)
+            if _charity_amounts_problem(row, gross):
+                continue  # the worksheets say it
+            charity[owner] += row["excluded"]
+            given[owner] += row.get("paid_to_charity", gross)
+            less[owner] = max(less[owner], row.get("earlier_deductions", 0))
+            if "paid_to_charity" not in row:
+                open_part.add(owner)
+    deducted = _ira_deductions(result)
+    cached = (((law or {}).get("federal") or {}).get("qualified_charitable_distribution") or {}).get("annual_limit")
+    limit = max(cached, _QCD_BEFORE_INDEXING) if type(cached) in (int, float) and math.isfinite(cached) else _QCD_BEFORE_INDEXING
+    if joint and any(charity.values()) and any(row.get("person") not in OWNERS for row in deducted):
+        problems.append("a person has a qcd, and an IRA deduction on Schedule 1 line 20 does not say whose it is. Write `person` in its row: the deduction of the owner of the qcd makes the qcd smaller")
+    for who, amount in charity.items():
+        this_year = sum(row["amount"] for row in deducted if not joint or row.get("person") == who)
+        gift = min(given[who], limit)
+        most = max(0, gift - this_year - less[who])  # the deductions come off what is left after the yearly limit (Pub. 590-B, Appendix D)
+        if amount > most + 1 and (this_year + less[who] or amount > given[who] + 1):  # over the yearly limit alone has its own message below
+            problems.append(f"a qcd leaves {amount:,.2f} out of income, and at most {most:,.2f} may stay out. Each IRA deduction for a year since the age of 70 and a half makes the qcd smaller "
+                            "(IRC 408(d)(8)(A)), the one on line 20 of this year too. Raise taxable by it and keep the deduction, or take the deduction off line 20 and keep that payment on "
+                            "Form 8606 as own money. What is left of the deductions counts against the qcd of a later year")
+        elif this_year and who in open_part and amount + this_year < gift - 1 and not less[who]:
+            problems.append(PART_TO_CHARITY)
     if any(amount > _PREMIUMS_OF_ONE_PERSON + 1 for amount in premiums.values()):
         problems.append(f"retirement_support.rows: insurance_premiums take off at most {_PREMIUMS_OF_ONE_PERSON:,.0f} for one person in a year, and never more than was paid. "
                         "Correct taxable. When box 2a is blank and the payment also has the person's own money in it, use the reason other and show both in the paper")
-    cached = (((law or {}).get("federal") or {}).get("qualified_charitable_distribution") or {}).get("annual_limit")
-    limit = max(cached, _QCD_BEFORE_INDEXING) if type(cached) in (int, float) and math.isfinite(cached) else _QCD_BEFORE_INDEXING
     if any(amount > limit + 1 for amount in charity.values()):
         problems.append(f"a qcd is over {limit:,.0f} for one person. " + ("The rest is taxable: correct taxable" if cached else
                         "The limit is indexed: fetch federal.qualified_charitable_distribution.annual_limit for the year with /tax-setup, and tax what is over it"))
     return problems
 
 
+def _ira_deductions(result):
+    return [row for row in (result.get("schedule_1_support") or {}).get("rows") or [] if isinstance(row, dict) and type(row.get("amount")) in (int, float)
+            and row["amount"] > 0 and (number := re.search(r"\d+", str(row.get("line")))) and number[0] == "20"]
+
+
+def _nobody_asked(row, reason):
+    return (". Nobody recorded in earlier_deductions whether IRA deductions for earlier years, since the age of 70 and a half, make it smaller"
+            if row.get(reason) == "qcd" and "earlier_deductions" not in row else "")
+
+
 def retirement_notes(ledger, result):
     """The payments that a row makes less taxable than the form says. A reader of the return sees each one with its reason."""
     rows = {row.get("doc_id"): row for row in (result.get("retirement_support") or {}).get("rows") or [] if isinstance(row, dict) and isinstance(row.get("doc_id"), str)}
-    notes = [f"{redact(str(row.get('doc_id')))}: Form 8606 leaves an amount out of income. Reason: {TAXABLE_REASONS.get(row.get('exclusion_reason'), str(row.get('exclusion_reason')).replace('_', ' '))}"
+    notes = [f"{redact(str(row.get('doc_id')))}: Form 8606 leaves an amount out of income. Reason: {TAXABLE_REASONS.get(row.get('exclusion_reason'), str(row.get('exclusion_reason')).replace('_', ' '))}" + _nobody_asked(row, "exclusion_reason")
              for _, row in _excluded_in_the_worksheets(result)]
     for record in ledger:
+        if (record.skipped is None and re.fullmatch(r"\W*(?:form\W*)?w-?2\b.*", record.form_type, re.IGNORECASE | re.DOTALL)
+                and (record.form_facts or {}).get("retirement_plan") is None and _ira_deductions(result)):
+            notes.append(f"{redact(record.doc_id)}: the record of this Form W-2 does not say if box 13 is checked for a retirement plan, which can end the IRA deduction. Only the answer in the profile was used")
         row, boxes = rows.get(record.doc_id), dict(record.key_boxes)
         if row and record.skipped is None and type(row.get("taxable")) in (int, float) and row["taxable"] < boxes.get("retirement_taxable", boxes.get("retirement_gross", 0)):
-            notes.append(f"{redact(record.doc_id)}: less is taxed than Form 1099-R shows. Reason: {TAXABLE_REASONS.get(row.get('reason'), 'none')}, see {redact(str(row.get('source_ref')))}")
+            notes.append(f"{redact(record.doc_id)}: less is taxed than Form 1099-R shows. Reason: {TAXABLE_REASONS.get(row.get('reason'), 'none')}, see {redact(str(row.get('source_ref')))}"
+                         + (". The person says that the form is wrong, and no corrected form was seen" if row.get("payer_error") is True else "")
+                         + _nobody_asked(row, "reason"))
     return notes
 
 

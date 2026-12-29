@@ -15,6 +15,8 @@ and income-source evidence.
 ### W-2 Extraction
 Must capture: Boxes 1-8, 10-11, 12 (all codes), 13, 14 (14a-14b from TY2026; every label, SDI, PFL and UI among them), 15-20 (state and local wages, tax withheld and locality, every row)
 Check: Box 12 codes (AA=Roth 401k, C=life ins, D=401k, DD=health, W=HSA)
+Keep box 13 in `boxes`, `"13 Retirement plan": "X"` or `""`: a checked box limits an IRA deduction, whatever the profile says.
+Without it both PDFs say that only the answer in the profile was used.
 For TY2026, read TP (cash tips), TT (qualified overtime premium), TA (employer
 Trump-account contributions), 14a (other labels) and 14b (TTOC). TP/TT feed
 the [tip/overtime source review](tips-overtime.md); TA feeds neither deduction.
@@ -133,6 +135,8 @@ Record box 2a as `retirement_taxable` whenever the form prints it, also 0.00 and
 Code G = direct rollover. **Box 2a says if it is taxable**: 0 into a traditional IRA or a pre-tax plan, and the untaxed money into a Roth IRA or a Roth plan
 (Code H, from a designated Roth account to a Roth IRA, is not taxable). When no paper names the account that got the money, ask the person.
 Code 1 = early distribution (10% penalty unless exception)
+Keep boxes 5 and 7 in `boxes` of the record, `"5 Employee contributions": "0.00"` and `"7 Distribution code": "G"`. They do not go in `key_boxes`. The ledger takes
+the code and the own money from there, and the tie-out holds each reason for a smaller taxable amount to them.
 
 ### Form 1099-Q (education distributions)
 

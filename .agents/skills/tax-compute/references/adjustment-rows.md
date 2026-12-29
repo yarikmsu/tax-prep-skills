@@ -10,9 +10,9 @@ Student loan interest is what the worksheet of Schedule 1 allows, not what Form 
 The review also holds the other rows to what counts, not to what was paid:
 
 - Line 11: one limit for each educator. Above $300, fetch `federal.educator_expenses.limit` for the year.
-- Line 13: not more than `form_8889_hsa.line_13_hsa_deduction` (the sum of both forms for two spouses), nor than `federal.hsa_limits` less what the employer paid.
+- Line 13: the same amount as `form_8889_hsa.line_13_hsa_deduction` (the sum of both forms for two spouses), not more than the person paid (line 2), nor than `federal.hsa_limits` less what the employer paid.
 - Line 20: the limit of the year, and less above an income for a person with a plan at work, or whose spouse has one. It reads `federal.ira_limits`, the dates of birth,
-  `flags.has_employer_retirement_plan` with `_spouse`, the job plans on each Form W-2 and a plan of an own business (line 16). It is never more than pay and business profit. Money within the limit that gives no deduction goes to
+  `flags.has_employer_retirement_plan` with `_spouse`, the job plans on each Form W-2 (own payments, and box 13, which counts more than the answer in the profile) and a plan of an own business (line 16). It is never more than pay and business profit. Money within the limit that gives no deduction goes to
   Form 8606 as own money. Money over the limit does not: it must come out by the due date, or Form 5329 taxes it.
 - On a joint return, write one row for each person, with `person` as `primary` or `spouse`, when the two limits are not the same or one row is over the limit of one person.
 

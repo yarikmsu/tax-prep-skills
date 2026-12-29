@@ -1170,6 +1170,7 @@ def _check_the_typed_lines(result: dict, lines: dict, ledger, profile: dict, tax
                            medicare: "dict | None") -> None:
     """Only the final check asks: the credits and the other taxes are typed after the first build."""
     from agents.lib.tax_computations import compare_typed_lines
+    from agents.lib.tax_computations.federal.source_reconciliation import hsa_additional_tax
     try:
         pay, highest, unread = _medicare_pay(result, ledger)
         proved, box_6 = _proved_withholding(result, ledger, _employer_medicare_rate(tax_law))
@@ -1177,7 +1178,8 @@ def _check_the_typed_lines(result: dict, lines: dict, ledger, profile: dict, tax
             lines, profile, tax_law, _filing_status(profile, result), _tax_year(result, profile), medicare_wages=pay,
             highest_medicare_wages=highest, unread_medicare_wages=unread, business_income=_business_earned_income(result, business_tax),
             more_investment_income=_more_investment_income(result, profile), se_tax=(business_tax or {}).get("schedule_2_line_4_se_tax", 0),
-            computed_medicare_tax=(medicare or {}).get("line_18_total_additional_tax", 0), proved_withholding=proved, box_6=box_6)
+            computed_medicare_tax=(medicare or {}).get("line_18_total_additional_tax", 0), proved_withholding=proved, box_6=box_6,
+            hsa_tax=hsa_additional_tax(result))
     except (ValueError, TypeError) as exc:
         raise Blocked(f"Form 1040 lines 19, 23, 25c and 28: {redact(exc)}") from None
     for note in notes:

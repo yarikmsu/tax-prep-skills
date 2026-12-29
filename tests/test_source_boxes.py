@@ -257,8 +257,10 @@ def test_the_tie_out_reads_the_rows_of_a_statement(tmp_path):
 
 # Lines 4b and 5b against box 2a.
 
-def _paid(doc="plan", kind="pension", person="primary", **boxes):
-    return SimpleNamespace(doc_id=doc, key_boxes=tuple(boxes.items()), skipped=None, retirement_kind=kind, person=person)
+def _paid(doc="plan", kind="pension", person="primary", facts=None, **boxes):
+    """A payment with the code 7 in box 7: no direct rollover."""
+    return SimpleNamespace(doc_id=doc, key_boxes=tuple(boxes.items()), skipped=None, retirement_kind=kind, person=person, form_type="1099-R",
+                           form_facts={"distribution_code": "7"} if facts is None else facts)
 
 
 def _row(**changes):
@@ -313,7 +315,7 @@ def test_the_ira_worksheets_hold_their_own_documents():
 @pytest.mark.parametrize("line, support, failed", [(32000, [], False), (0, [], True), (40000, [], True), (0, [_row()], False), (32000, [_row()], True)])
 def test_the_return_agrees_with_the_documents(line, support, failed):
     ledger = T.load_ledger({"records": [{"doc_id": "plan", "file": "documents/plan.pdf", "form_type": "1099-R", "payer": "Plan", "person": "primary", "skipped": None,
-                                         "retirement_kind": "pension", "key_boxes": {GROSS: 40000, TAXABLE: 32000}}]})
+                                         "retirement_kind": "pension", "key_boxes": {GROSS: 40000, TAXABLE: 32000}, "form_facts": {"distribution_code": "7"}}]})
     result = {"form_1040": {"line_5a_pensions": 40000, "line_5b_taxable_pensions": line}, "retirement_support": {"rows": support}}
     assert T.evaluate(ledger, result, ["documents/plan.pdf"]).failed is failed
 
@@ -664,10 +666,10 @@ def test_pay_that_another_sheet_counts_agrees_with_its_box():
 
 # What a retirement payment can leave out of income.
 
-def _less_taxed(reason, taxable=0, kind="traditional_ira", dob="1950-03-31", gross=40000, person="primary", law=None, box_2a=True, **row):
+def _less_taxed(reason, taxable=0, kind="traditional_ira", dob="1950-03-31", gross=40000, person="primary", law=None, box_2a=True, code="7", **row):
     boxes = {"retirement_gross": gross, **({"retirement_taxable": gross if box_2a is True else box_2a} if box_2a is not False else {})}
     result = {"meta": {"tax_year": 2025}, "retirement_support": {"rows": [_row(reason=reason, taxable=taxable, destination=None, **row)]}}
-    return ira_basis.taxable_by_document([_paid("plan", kind, person, **boxes)], result, {"primary": {"dob": dob}, "spouse": {"dob": "1980-01-01"}}, law)[1]
+    return ira_basis.taxable_by_document([_paid("plan", kind, person, {"distribution_code": code}, **boxes)], result, {"primary": {"dob": dob}, "spouse": {"dob": "1980-01-01"}}, law)[1]
 
 
 @pytest.mark.parametrize("change, problem", [
@@ -712,7 +714,7 @@ def test_the_limit_of_health_premiums_is_that_of_a_person():
     ("simplified_method", "traditional_ira", True), ("simplified_method", "pension", False), ("qualified_roth", "traditional_ira", True), ("qualified_roth", "roth_ira", False),
     ("qualified_roth", "pension", False), ("after_tax_money", "traditional_ira", False), ("simplified_method", None, False)])
 def test_a_reason_belongs_to_its_kind_of_account(reason, kind, problem):
-    assert bool(_less_taxed(reason, kind=kind)) is problem
+    assert bool(_less_taxed(reason, kind=kind, code="Q" if reason == "qualified_roth" else "7")) is problem
 
 
 def test_the_worksheets_of_form_8606_share_the_limit_of_charity():
@@ -750,7 +752,7 @@ def test_a_broken_worksheet_is_no_crash(part):
     assert ira_basis.retirement_notes([], result) == [] and ira_basis._limits_of_a_person([], result, {}) == []
 
 
-@pytest.mark.parametrize("row, stops", [({"line": "20", "amount": 8000}, True), ({"line": "Line 20", "amount": 1, "person": "primary"}, True), ({"line": "20", "amount": 8000, "person": "spouse"}, False),
+@pytest.mark.parametrize("row, stops", [({"line": "20", "amount": 8000}, True), ({"line": "Line 20", "amount": 100, "person": "primary"}, True), ({"line": "20", "amount": 8000, "person": "spouse"}, False),
                                         ({"line": "20", "amount": 0}, False), ({"line": "21", "amount": 900}, False)])
 def test_a_deduction_makes_a_payment_to_charity_smaller(row, stops):
     """IRC 408(d)(8)(A). An IRA deduction of 8,000 and a payment of 8,000 to a charity lowered the income by 16,000."""
@@ -778,6 +780,7 @@ def test_the_premium_limit_needs_the_person_on_a_joint_return():
     ("reported_before", "Interest reported in earlier years 250.00", 1), ("in_wages", "Dividends on restricted stock 250.00", 1), ("nominee", "Market value 250.00", 0),
     # Other boxes of the form never lower the taxable interest.
     ("bond_premium", "13 Bond premium on tax-exempt bond 250.00", 0), ("oid_adjustment", "10 Market discount 250.00", 0), ("nominee", "2 Early withdrawal penalty 250.00", 0), ("oid_adjustment", "Original issue discount 250.00", 1),
+    ("accrued_interest", "1f Accrued market discount 250.00", 0), ("bond_premium", "Tax-exempt bond premium 250.00", 0), ("bond_premium", "Bond premium, tax-exempt 250.00", 0),
     # The word of the income itself is no reason, and a table ends at the next heading.
     ("nominee", "Interest checking 250.00", 0), ("nominee", "Interest of the other owner 250.00", 1), ("reported_before", "Interest reported to the IRS 250.00", 0), ("in_wages", "Ordinary dividends 250.00", 0),
     ("bond_premium", "Bond premium\nAccount value 280.00 250.00", 0), ("bond_premium", "Security Interest Bond premium\nXYZ Corp 10.00 5.00\nYour account\nValue 280.00 250.00", 0)])
@@ -920,3 +923,258 @@ def test_the_record_says_the_form_when_the_paper_does_not(tmp_path):
     _paper(tmp_path, "hsa", ("Box 1 Gross distribution", "15,000.00"), title="Statement")
     record = _bank("hsa", form_type="1099-SA", key_boxes={"hsa_distributions": 15000})
     assert not _said_of(tmp_path, record) and "retirement_gross" in _said_of(tmp_path, {**record, "form_type": "Statement"})
+
+
+# The ninth review: what one form says holds the next one.
+
+@pytest.mark.parametrize("form, boxes, facts", [
+    ("W-2", {"1": "50,000.00", "13 Retirement plan": "X"}, {"retirement_plan": True}), ("W-2", {"13 Retirement plan": ""}, {"retirement_plan": False}), ("W-2", {"13 Retirement plan": "not checked"}, {"retirement_plan": False}),
+    ("W-2", {"13 Retirement plan": "\u2612"}, {"retirement_plan": True}), ("W-2", {"13": "Retirement plan"}, {"retirement_plan": True}), ("W-2", {"13": "Retirement plan: no"}, {"retirement_plan": False}), ("W-2", {"13 Retirement plan": "see note"}, {}),
+    ("W-2", {"13 Retirement plan": None}, {}), ("W-2", {"13 Statutory employee": "X"}, {}), ("W-2 copy B", {"13 Retirement plan": "yes", "Second W-2, 13 Retirement plan": "no"}, {"retirement_plan": True}),
+    # Box 13 has three checkboxes, and only the mark beside its own words counts.
+    ("W-2", {"13": "Statutory employee [ ] Retirement plan [ ] Third-party sick pay [ ]"}, {"retirement_plan": False}), ("W-2", {"13": "Statutory employee [ ] Retirement plan [X] Third-party sick pay [ ]"}, {"retirement_plan": True}),
+    ("W-2", {"13": "Statutory employee: X, Retirement plan: \u2610"}, {"retirement_plan": False}), ("W-2", {"13": "Statutory employee: no; Retirement plan: yes"}, {"retirement_plan": True}), ("W-2", {"13": "Retirement plan: N"}, {"retirement_plan": False}),
+    ("W-2", {"13": "[ ] Statutory employee [X] Retirement plan [ ] Third-party sick pay"}, {"retirement_plan": True}), ("W-2", {"13": "[X] Statutory employee [ ] Retirement plan [ ] Third-party sick pay"}, {"retirement_plan": False}),
+    ("W-2", {"13": "\u2612 Retirement plan"}, {"retirement_plan": True}), ("W-2", {"13": "Statutory employee, Retirement plan"}, {}), ("W-2", {"13": "Retirement plan (see the letter)"}, {}),
+    ("W-2", {"13 Statutory employee / Retirement plan / Third-party sick pay": "X"}, {}), ("W-2", {"13 Statutory employee / Retirement plan / Third-party sick pay": ""}, {"retirement_plan": False}),
+    ("1099-R", {"7a": "G"}, {"distribution_code": "G"}), ("1099-R", {"7": "Code G"}, {"distribution_code": "G"}), ("1099-R", {"7": "g"}, {"distribution_code": "G"}), ("1099-R", {"7": "(G)"}, {"distribution_code": "G"}),
+    ("1099-R", {"7": "Direct rollover (G)"}, {"distribution_code": "G"}), ("1099-R", {"7": "G - Direct rollover"}, {"distribution_code": "G"}), ("1099-R", {"7": "N/A"}, {}), ("1099-R", {"7 Distribution code(s)": "Distribution code(s): G"}, {"distribution_code": "G"}),
+    ("1099-R", {"7": "Code(s) G - Direct rollover"}, {"distribution_code": "G"}), ("1099-R", {"7": "G (no)"}, {"distribution_code": "G"}), ("1099-R", {"7": "[g]"}, {"distribution_code": "G"}),
+    ("W-2", {"13": "No retirement plan"}, {"retirement_plan": False}), ("W-2", {"13": "No retirement plan checked"}, {"retirement_plan": False}), ("W-2", {"13": "Not marked: retirement plan"}, {"retirement_plan": False}), ("W-2", {"13": "Statutory employee no Retirement plan X"}, {"retirement_plan": True}), ("1099-R", {"7": "1, B"}, {"distribution_code": "1B"}), ("1099-R", {"7": "7D"}, {"distribution_code": "7D"}),
+    ("1099-R", {"7 Distribution code": "G"}, {"distribution_code": "G"}), ("1099-R", {"Box 7": "4G", "5": "3,000.00"}, {"distribution_code": "4G", "own_money": 3000}), ("1099-R", {"7 IRA/SEP/SIMPLE": "Y"}, {}),
+    ("1099-R", {"7": "7 - normal"}, {"distribution_code": "7"}), ("1099-R", {"7": "none"}, {}), ("1099-R", {"5": "0.00"}, {}), ("1099-INT", {"7": "G", "5": "10.00"}, {}),
+    ("Consolidated 1099", {"1099-R box 7": "G", "1099-INT box 5": "9.00", "1099-DIV box 7": "1"}, {"distribution_code": "G"})])
+def test_the_ledger_takes_the_facts_of_a_form_from_its_boxes(form, boxes, facts):
+    record = {"doc_id": "a", "form_type": form, "key_boxes": {}, "skipped": None, "boxes": boxes, "form_facts": {"distribution_code": "typed"}}
+    assert parse_records._ledger_view(record).get("form_facts", {}) == facts, "and never from the agent"
+    assert "form_facts" not in parse_records._ledger_view({**record, "skipped": "a copy"}) and "form_facts" not in parse_records._ledger_view({**record, "boxes": None})
+
+
+@pytest.mark.parametrize("facts", [{"other": 1}, [], {"retirement_plan": "yes"}, {"distribution_code": 7}, {"own_money": -1}, {"own_money": True}, {"own_money": float("nan")}])
+def test_the_facts_of_a_form_have_their_shape(facts):
+    with pytest.raises(T.TieOutError, match="--build-ledger"):
+        T.load_ledger({"records": [_bank(form_facts=facts)]})
+
+
+@pytest.mark.parametrize("reason, facts, change, problem", [
+    ("rollover", {"distribution_code": "G"}, {}, "went into a Roth account"), ("other", {"distribution_code": "4G"}, {}, "went into a Roth account"), ("rollover", {"distribution_code": "H"}, {}, "went into a Roth account"),
+    ("rollover", {"distribution_code": "G"}, {"payer_error": True}, ""), ("rollover", {"distribution_code": "G"}, {"payer_error": "yes"}, "is true, or it is left out"), ("rollover", {"distribution_code": "G"}, {"taxable": 32000}, ""),
+    ("rollover", {"distribution_code": "1"}, {}, ""), ("rollover", {}, {}, "does not keep the code in box 7"), ("other", {}, {}, "does not keep the code in box 7"), ("rollover", {}, {"kind": "traditional_ira"}, ""),
+    ("after_tax_money", {"distribution_code": "7", "own_money": 8000}, {}, "already leaves out the own money"), ("simplified_method", {"distribution_code": "7", "own_money": 8000}, {"taxable": 31000}, "already leaves out"),
+    ("after_tax_money", {"distribution_code": "7", "own_money": 5000}, {}, ""), ("simplified_method", {}, {}, "does not keep the code in box 7"),
+    ("qualified_roth", {"distribution_code": "7"}, {}, "no code of a Roth account"), ("qualified_roth", {"distribution_code": "B7"}, {}, "")])
+def test_a_smaller_taxable_amount_agrees_with_the_other_boxes(reason, facts, change, problem):
+    """One entry `rollover` turned 32,000 that went into a Roth plan into nothing."""
+    change = {"kind": "pension", **change}
+    paid = _paid("plan", change.pop("kind"), facts=facts, retirement_gross=40000, retirement_taxable=32000)
+    result = {"retirement_support": {"rows": [_row(reason=reason, **change)]}}
+    said = " ".join(ira_basis.taxable_by_document([paid], result)[1])
+    assert problem in said and bool(said) is bool(problem), said
+    if change.get("payer_error") is True:
+        assert "no corrected form was seen" in ira_basis.retirement_notes([paid], result)[0]
+
+
+@pytest.mark.parametrize("deducted, row, problem", [
+    (0, {}, ""), (3000, {}, "at most 7,000.00 may"), (3000, {"taxable": 3000}, ""), (0, {"earlier_deductions": 4000}, "at most 6,000.00 may"), (3000, {"earlier_deductions": 4000, "taxable": 7000}, ""),
+    (3000, {"earlier_deductions": 4000, "taxable": 6000}, "at most 3,000.00 may"), (3000, {"taxable": 5000}, "Write in the row of the qcd"), (3000, {"taxable": 5000, "paid_to_charity": 8000}, ""), (3000, {"taxable": 5000, "paid_to_charity": 10000}, ""),
+    (3000, {"taxable": 5000, "paid_to_charity": 7000}, "at most 4,000.00 may"), (3000, {"taxable": 7000, "earlier_deductions": 0}, "Write in the row of the qcd"), (12000, {"taxable": 10000}, ""),
+    (0, {"taxable": 2000, "paid_to_charity": 5000, "earlier_deductions": 0}, "at most 5,000.00 may"), (0, {"taxable": 5000, "paid_to_charity": 5000}, ""),
+    (0, {"paid_to_charity": 11000}, "from 0 to box 1"), (0, {"earlier_deductions": -1}, "from 0 to box 1"), (0, {"earlier_deductions": True}, "from 0 to box 1")])
+def test_a_payment_to_charity_is_less_the_deductions(deducted, row, problem):
+    paid = [_paid(kind="traditional_ira", retirement_gross=10000, retirement_taxable=10000)]
+    result = {"meta": {"tax_year": 2025}, "retirement_support": {"rows": [_row(reason="qcd", destination=None, paid_on="2025-09-01", **row)]}, "schedule_1_support": {"rows": [{"line": "20", "amount": deducted}]}}
+    said = " ".join(ira_basis.taxable_by_document(paid, result, {"primary": {"dob": "1950-03-31"}})[1])
+    assert problem in said and bool(said) is bool(problem), said
+    notes = ira_basis.retirement_notes(paid, result)
+    assert ("Nobody recorded in earlier_deductions" in " ".join(notes)) is ("earlier_deductions" not in row and row.get("taxable") != 10000)
+
+
+def test_a_return_of_one_person_has_one_limit():
+    paid = [_paid(who, "traditional_ira", who, retirement_gross=5000, retirement_taxable=5000) for who in ("primary", "joint")]
+    result = {"meta": {"filing_status": "Single"}, "retirement_support": {"rows": [_row(doc_id="primary", reason="qcd", taxable=3000), _row(doc_id="joint", reason="qcd", taxable=0)]},
+              "schedule_1_support": {"rows": [{"line": "20", "amount": 3000}]}}
+    assert ira_basis._limits_of_a_person(paid, result, {}) == []
+
+
+def test_the_worksheets_of_form_8606_know_the_deductions_too():
+    def said(excluded, ordinary=0, **more):
+        sheet = {"inputs": {"distributions": [{"doc_id": "ira", "excluded": excluded, "ordinary": ordinary, "exclusion_reason": "qcd", **more}]}}
+        return ira_basis._limits_of_a_person([], {"form_8606": {"schema": ira_basis.SCHEMA, "by_taxpayer": {"primary": sheet}}, "schedule_1_support": {"rows": [{"line": "20", "amount": 3000}]}}, {})
+    assert "at most 7,000.00 may" in said(10000)[0] and said(7000, 3000) == [] and said(5000, 5000) == [ira_basis.PART_TO_CHARITY]
+    assert said(5000, 15000, paid_to_charity=8000) == [] and "at most 3,000.00 may" in said(5000, 15000, paid_to_charity=6000)[0] and "at most 1,000.00 may" in said(5000, 15000, paid_to_charity=8000, earlier_deductions=4000)[0]
+    assert said(5000, 15000, paid_to_charity=50000) == [], "compute_individual_8606 stops it"
+
+
+@pytest.mark.parametrize("form, facts, amount, noted", [("W-2", None, 7000, True), ("Form W-2 copy B", {}, 7000, True), ("W-2", {"retirement_plan": False}, 7000, False), ("W-2", None, 0, False), ("W-2G", None, 7000, False), ("1099-R", None, 7000, False)])
+def test_a_w2_without_box_13_is_said_beside_an_ira_deduction(form, facts, amount, noted):
+    record = SimpleNamespace(doc_id="pay", key_boxes=(), skipped=None, form_type=form, form_facts=facts)
+    notes = ira_basis.retirement_notes([record], {"schedule_1_support": {"rows": [{"line": "20", "amount": amount}]}})
+    assert ["does not say if box 13" in note for note in notes] == [True] * noted
+
+
+@pytest.mark.parametrize("more", [{"paid_to_charity": 50000}, {"earlier_deductions": "4,000"}])
+def test_a_worksheet_refuses_an_impossible_gift(more):
+    row = {"doc_id": "ira", "excluded": 5000, "ordinary": 15000, "converted": 0, "excluded_taxable": 0, "exclusion_reason": "qcd", "paid_on": "2025-09-01", **more}
+    owner = {"beginning_basis": 0, "accounts": [], "distributions": [row], "nondeductible_contrib_current": 0, "contributions_by_year_end": 0}
+    sheet = {"form_8606": {"schema": ira_basis.SCHEMA, "by_taxpayer": {"primary": {"inputs": owner}}}}
+    assert ira_basis._limits_of_a_person([], sheet, {}) == [], "one message is enough"
+    assert "paid_to_charity is" in ira_basis._charity_amounts_problem(row, 20000)
+
+
+def test_a_worksheet_row_can_say_what_went_to_the_charity():
+    sheet = {"schema": ira_basis.SCHEMA, "by_taxpayer": {"primary": {"inputs": {"distributions": [{"doc_id": "ira", "excluded": 5000, "exclusion_reason": "qcd"}]}}}}
+    assert "Nobody recorded in earlier_deductions" in ira_basis.retirement_notes([], {"form_8606": sheet})[0]
+    sheet["by_taxpayer"]["primary"]["inputs"]["distributions"][0]["earlier_deductions"] = 0
+    assert "Nobody recorded" not in ira_basis.retirement_notes([], {"form_8606": sheet})[0]
+
+
+def test_the_deductions_come_off_after_the_yearly_limit():
+    """Pub. 590-B, Appendix D: 120,000 went to charities, the limit is 108,000 and 5,000 was deducted. At most 103,000 stays out."""
+    law = {"federal": {"qualified_charitable_distribution": {"annual_limit": 108000}}}
+    paid = [_paid(kind="traditional_ira", retirement_gross=120000, retirement_taxable=120000)]
+    def said(taxable, deducted=5000):
+        return ira_basis._limits_of_a_person(paid, {"retirement_support": {"rows": [_row(reason="qcd", taxable=taxable, earlier_deductions=0)]}, "schedule_1_support": {"rows": [{"line": "20", "amount": deducted}]}}, law)
+    assert "at most 103,000.00 may" in said(12000)[0] and said(17000) == [] and said(12000, 0) == [] and len(said(11000, 0)) == 1
+
+
+@pytest.mark.parametrize("paper, taxables, problem, worked", [
+    ({"taxable": 32000}, [0], True, False), ({"taxable": 0}, [0], False, True), ({"taxable": 700}, [300, 400], False, True), ({"taxable": 400}, [300, 400], False, True), ({"note": "x"}, [0], False, False), ([], [0], False, False), ({"taxable": True}, [0], False, False)])
+def test_the_worksheet_of_a_row_has_the_same_amount(tmp_path, paper, taxables, problem, worked):
+    (tmp_path / "reviews").mkdir()
+    (tmp_path / "reviews/a.json").write_text(json.dumps(paper))
+    result = {"retirement_support": {"rows": [_row(taxable=taxable, source_ref="reviews/a.json") for taxable in taxables]}}
+    differ, same = T._papers_that_differ(result, tmp_path)
+    assert (bool(differ), bool(same)) == (problem, worked)
+    assert T._papers_that_differ(result, None) == ([], set()) and T._papers_that_differ({"retirement_support": {"rows": [_row(source_ref="../a.json"), _row(source_ref="reviews/no.json"), 5]}}, tmp_path) == ([], set())
+
+
+def test_a_worksheet_that_agrees_answers_for_the_charity(tmp_path):
+    (tmp_path / "reviews").mkdir()
+    record = {"doc_id": "ira", "file": "documents/ira.pdf", "form_type": "1099-R", "payer": "Trust", "person": "primary", "skipped": None, "retirement_kind": "traditional_ira", "key_boxes": {GROSS: 10000, TAXABLE: 10000}}
+    result = {"meta": {"tax_year": 2025}, "form_1040": {}, "schedule_1_support": {"rows": [{"line": "20", "amount": 3000}]},
+              "retirement_support": {"rows": [_row(doc_id="ira", reason="qcd", destination=None, paid_on="2025-09-01", taxable=7000, source_ref="reviews/a.json")]}}
+    for shown, stops in ((7000, False), (6000, True), (None, True)):
+        (tmp_path / "reviews/a.json").write_text(json.dumps({"taxable": shown}))
+        report = T.evaluate(T.load_ledger({"records": [record]}), result, ["documents/ira.pdf"], profile={"primary": {"dob": "1950-03-31"}}, source_workspace=tmp_path)
+        assert ("paid_to_charity" in T.render_markdown(report)) is stops and ("has another taxable amount" in T.render_markdown(report)) is (shown == 6000)
+
+
+HSA_LAW = {"federal": {"hsa_limits": {"self_only": 4300, "family": 8550, "catch_up_55_plus": 1000}}}
+
+
+def _hsa(form, line_8=0, listed=(), records=(), profile=None, status="Single", **sections):
+    result = {"meta": {"tax_year": 2025, "filing_status": status}, "form_1040": {"line_8_schedule1_other": line_8}, "form_8889_hsa": form,
+              "schedule_1_support": {"rows": [{"line": line, "amount": amount} for line, amount in listed]}, **sections}
+    ledger = T.load_ledger({"records": [{"doc_id": f"d{number}", "file": f"documents/d{number}.pdf", "form_type": kind, "payer": "Bank", "person": person, "skipped": None, "key_boxes": boxes}
+                                        for number, (kind, person, boxes) in enumerate(records)]})
+    return source_boxes.hsa_problems(ledger, result, {"hsa_detail": {"coverage_type": "self_only", "eligible_months": 12}, "primary": {"dob": "1985-06-07"}, **(profile or {})}, HSA_LAW)
+
+
+OUT = {"line_14a_distributions": 15000, "line_15_qualified_medical": 5000, "line_16_taxable_distributions": 10000}
+
+
+@pytest.mark.parametrize("form, case, problem", [
+    (OUT, {"line_8": 12000}, "does not show it"), (OUT, {"line_8": 12000, "listed": [("Line 8f", 10000)]}, ""),  # another income of 12,000 hid it
+    ({**OUT, "line_17a_exception": "age_65"}, {"line_8": 10000, "profile": {"primary": {"dob": "1960-12-01"}}}, "became 65 in this year"),
+    ({**OUT, "line_17a_exception": "age_65", "taxable_before_65": 0}, {"line_8": 10000, "profile": {"primary": {"dob": "1960-12-01"}}}, ""),
+    (OUT, {"line_8": 10000}, ""), (OUT, {}, "does not show it"), (OUT, {"line_8": 9000}, "does not show it"), (OUT, {"line_8": 4000, "listed": [("8f", 10000)]}, ""), (OUT, {"line_8": 4000, "listed": [("8z", 10000)]}, "does not show it"),
+    ({"line_14a_distributions": 15000, "line_14c_qualified_medical": 5000, "line_15_taxable_distributions": 10000}, {"line_8": 10000}, ""),
+    ({**OUT, "line_16_taxable_distributions": 0}, {}, "10,000.00, and it has 0.00"), ({**OUT, "line_14b_rollovers": 10000, "line_16_taxable_distributions": 0}, {}, ""), ({"line_14a_distributions": 0}, {}, ""),
+    ({"line_14a_distributions": 2000, "line_15_qualified_medical": 2500}, {}, ""),
+    # A workpaper builds line 8 from its own field, and two more lines have their own source.
+    (OUT, {"line_8": 10000, "schedule_1_other_income": {"computed_tax_year": 2025, "remaining_income": 0}}, "does not show it"), (OUT, {"schedule_1_other_income": {"computed_tax_year": 2025, "remaining_income": 10000}}, ""),
+    (OUT, {"schedule_1_government_benefits": {"computed_tax_year": 2025, "other_income": 10000}}, ""),
+    (OUT, {"form_1040": {"line_8_schedule1_other": 10000, "taxable_state_refund": 3000}}, "does not show it"), (OUT, {"form_1040": {"line_8_schedule1_other": 10000, "taxable_state_refund": -3000}}, ""), (OUT, {"form_1040": {"line_8_schedule1_other": 8000, "taxable_state_refund": -3000}}, "does not show it"),
+    ({**OUT, "line_17b_additional_tax": 2000}, {"line_8": 10000}, ""), ({**OUT, "line_17b_additional_tax": 500}, {"line_8": 10000}, "is 20% of"), ({**OUT, "line_17a_exception": "disability"}, {"line_8": 10000}, ""),
+    ({**OUT, "line_17a_exception": "disability", "line_17b_additional_tax": 900}, {"line_8": 10000}, ""), ({**OUT, "line_17a_exception": "disability", "line_17b_additional_tax": 2100}, {"line_8": 10000}, "is 20% of"),
+    ({**OUT, "line_17a_exception": "sick"}, {"line_8": 10000}, "must be one of"), ({**OUT, "line_17a_exception": "age_65"}, {"line_8": 10000}, "names the age of 65"),
+    ({**OUT, "line_17a_exception": "age_65"}, {"line_8": 10000, "profile": {"primary": {"dob": "1950-06-07"}}}, ""), ({**OUT, "line_17a_exception": "age_65"}, {"line_8": 10000, "profile": {"primary": {}}}, "names the age of 65"),
+    ({**OUT, "line_17a_exception": "age_65"}, {"line_8": 10000, "status": "MFJ", "profile": {"spouse": {"dob": "1950-06-07"}}, "records": [("1099-SA", "spouse", {"hsa_distributions": 15000})]}, ""), (5, {}, "must be an object")])
+def test_hsa_money_without_a_medical_bill_is_income(form, case, problem):
+    """15,000 without a bill was taxable on Form 8889, and stood on no line of the return."""
+    said = " ".join(_hsa(form, **case)[0])
+    assert problem in said and bool(said) is bool(problem), said
+
+
+def _paid_in(own=4300, employer=0, deduction=None):
+    return {"line_2_contributions": own, "line_9_employer_contributions": employer, "line_13_hsa_deduction": own if deduction is None else deduction}
+
+
+@pytest.mark.parametrize("form, claimed, case, problem", [
+    (_paid_in(), 4300, {}, ""), (_paid_in(), 0, {}, "or it is lost"), (_paid_in(deduction=0), 0, {}, "it is 4,300.00"), (_paid_in(deduction=0), 4300, {}, "or it is lost"), (_paid_in(own=0, employer=4300), 0, {}, ""),
+    (_paid_in(own=0, employer=4300, deduction=4300), 4300, {}, "Only that can be deducted"), (_paid_in(own=4300), 4300, {"records": [("W-2", "primary", {"hsa_contributions": 1000})]}, "code W shows 1,000.00"),
+    (_paid_in(own=3300, employer=1000), 3300, {"records": [("W-2", "primary", {"hsa_contributions": 1000})]}, ""), (_paid_in(own=4300, employer=1000), 4300, {}, "it is 3,300.00"),
+    (_paid_in(own=4300), 4300, {"months": 6}, "it is 2,150.00"), (_paid_in(own=4300, deduction=2150), 2150, {"months": 6}, ""), (_paid_in(own=4300), 4300, {"months": None}, "for how many months"), (_paid_in(own=4300), 4300, {"cover": None}, "with which cover"),
+    ({**_paid_in(own=1000, deduction=0), "line_10_funding_distribution": 4300}, 0, {}, ""), ({**_paid_in(own=1000), "line_10_funding_distribution": 4300}, 1000, {}, "it is 0.00"),
+    # Six months of family cover and six of the other: 6 x (8,550 + 4,300) / 12.
+    (_paid_in(own=8000, deduction=6425), 6425, {"cover": "self_only", "family": 6}, ""), (_paid_in(own=8000), 8000, {"cover": "family", "family": 6}, "it is 6,425.00"), (_paid_in(own=8000), 8000, {"cover": "family", "family": 13}, "a whole number"),
+    (_paid_in(own=8000), 8000, {"cover": "family", "family": 6, "last": True}, ""), (_paid_in(own=8000, deduction=6425), 6425, {"cover": "self_only", "family": 6, "last": True}, ""), (_paid_in(own=5000), 5000, {"cover": "family", "family": 6, "share": .5}, "it is 4,287.50"),
+    (_paid_in(own=100), 100, {"cover": "family", "family": 0, "months": 0}, "it is 0.00"),
+    (_paid_in(own=4300), 4300, {"months": 6, "last": True}, ""), (_paid_in(own=5300), 5300, {"dob": "1965-06-07"}, ""), (_paid_in(own=5300), 5300, {}, "it is 4,300.00"), (_paid_in(own=5300), 5300, {"dob": None}, "record the birth date"),
+    (_paid_in(own=8550), 8550, {"cover": "family"}, ""), (_paid_in(own=8550), 8550, {"cover": "family", "share": .5}, "it is 4,275.00"), (_paid_in(own=4300), 4300, {"cover": "both"}, "cannot be worked out"), (_paid_in(own=4300), 4300, {"law": {}}, "Fetch federal.hsa_limits")])
+def test_the_hsa_deduction_is_that_of_the_form(form, claimed, case, problem, monkeypatch):
+    """The calculator had 4,300, and the return had nothing, or the money of the employer."""
+    if "law" in case:
+        monkeypatch.setitem(globals(), "HSA_LAW", case["law"])
+    detail = {"coverage_type": case.get("cover", "self_only"), "eligible_months": case.get("months", 12), "last_month_rule": case.get("last", False), "family_limit_share": case.get("share"), "family_months": case.get("family")}
+    said = " ".join(_hsa(form, listed=[("13", claimed)] if claimed else [], records=case.get("records", ()), profile={"hsa_detail": detail, "primary": {"dob": case.get("dob", "1985-06-07")}})[0])
+    assert problem in said and bool(said) is bool(problem), said
+
+
+def test_what_is_over_the_hsa_limit_is_said():
+    stops, [note] = _hsa(_paid_in(own=5000, deduction=4300), listed=[("13", 4300)])
+    assert stops == [] and "700.00 was paid over the limit" in note
+    both = [("5498-SA", who, {"hsa_contributions": 4300}) for who in ("primary", "spouse")]
+    stops, [note] = _hsa(_paid_in(own=8600), listed=[("13", 8600)], records=both, status="MFJ")
+    assert stops == [] and "one form for each spouse" in note
+    older = {"primary": {"dob": "1985-06-07"}, "spouse": {"dob": "1965-06-07"}}
+    assert _hsa(_paid_in(own=5300), listed=[("13", 5300)], records=[("5498-SA", "spouse", {"hsa_contributions": 5300})], status="MFJ", profile=older) == ([], [])
+    assert "it is 4,300.00" in _hsa(_paid_in(own=5300), listed=[("13", 5300)], records=[("5498-SA", "primary", {"hsa_contributions": 5300})], status="MFJ", profile=older)[0][0]
+
+
+def test_an_hsa_of_a_joint_return_without_a_paper_has_its_limit():
+    """The owner was not known, and the check was left out: 4,300 passed for four months of cover."""
+    older = {"primary": {"dob": "1985-06-07"}, "spouse": {"dob": "1965-06-07"}}
+    assert "it is 1,433.33" in _hsa(_paid_in(), listed=[("13", 4300)], status="MFJ", profile={"hsa_detail": {"coverage_type": "self_only", "eligible_months": 4}, "spouse": {"dob": "1985-06-07"}})[0][0]
+    for paid in (4300, 5300):
+        assert _hsa(_paid_in(own=paid), listed=[("13", paid)], status="MFJ", profile=older)[0] == []
+    assert "record a paper of each one" in _hsa(_paid_in(own=5400), listed=[("13", 5400)], status="MFJ", profile=older)[0][0]
+    assert "a paper of each" not in _hsa(_paid_in(own=4000, deduction=3000), listed=[("13", 3000)], status="MFJ", profile=older)[0][0]
+
+
+def test_money_of_the_employer_over_the_limit_is_said():
+    half = {"hsa_detail": {"coverage_type": "self_only", "eligible_months": 6}}
+    stops, [note] = _hsa(_paid_in(own=0, employer=4300), profile=half)
+    assert stops == [] and "2,150.00 of it came from the employer" in note and _hsa(_paid_in(own=0, employer=2150), profile=half) == ([], [])
+    stops, [note] = _hsa(_paid_in(own=0, employer=4300), profile={"hsa_detail": {}})
+    assert stops == [] and "does not say for how many months" in note
+
+
+def test_no_federal_return_has_no_form_8889():
+    assert source_boxes.hsa_problems([], {"florida_state": {}}, {}, {}) == ([], []) and T.evaluate([], {"florida_state": {}}, [], profile={}).failed is False
+
+
+def test_the_tie_out_asks_form_8889():
+    result = {"meta": {"tax_year": 2025}, "form_1040": {}, "form_8889_hsa": {**OUT, **_paid_in(own=5000, deduction=4300)}, "schedule_1_support": {"rows": [{"line": "13", "amount": 4300}]}}
+    ledger = T.load_ledger({"records": [_bank("hsa", form_type="1099-SA", key_boxes={"hsa_distributions": 15000})]})
+    report = T.evaluate(ledger, result, [ledger[0].file], profile={"hsa_detail": {"coverage_type": "self_only", "eligible_months": 12}}, tax_law=HSA_LAW)
+    assert "line 8f) does not show it" in T.render_markdown(report) and "700.00 was paid over the limit" in " ".join(report.advisories)
+
+
+def test_the_twenty_percent_stands_on_line_23():
+    from agents.lib.tax_computations import _typed_other_taxes
+    result = {"form_8889_hsa": {**OUT, "line_17b_additional_tax": 0}}
+    assert source_boxes.hsa_additional_tax(result) == 2000 and source_boxes.hsa_additional_tax({}) == 0
+    assert source_boxes.hsa_additional_tax({"form_8889_hsa": {**OUT, "line_17a_exception": "death"}}) == 0
+    assert source_boxes.hsa_additional_tax({"form_8889_hsa": {**OUT, "line_17a_exception": "age_65", "line_17b_additional_tax": 400}}) == 400
+    assert source_boxes.hsa_additional_tax({"form_8889_hsa": {**OUT, "line_17a_exception": "age_65", "taxable_before_65": 4000}}) == 800
+    law = {"federal": {"niit": {"rate": .038, "threshold": {"single": 200000}}}}
+    said = [_typed_other_taxes({"line_23_other_taxes": held, "line_11_agi": 50000}, law, "Single", 0, 0, 0, False, 2000) for held in (0, 2000)]
+    assert "Form 8889 line 17b" in said[0][0][0] and said[1] == ([], [])
+    from agents.lib import return_builder
+    lines = {"line_23_other_taxes": 0, "line_11_agi": 50000}
+    result = {**result, "meta": {"tax_year": 2025, "filing_status": "Single"}, "form_1040": lines}
+    with pytest.raises(return_builder.Blocked, match="Form 8889 line 17b"):
+        return_builder._check_the_typed_lines(result, lines, [], {}, law, None, None)
+    return_builder._check_the_typed_lines({**result, "form_8889_hsa": {}}, lines, [], {}, law, None, None)
+

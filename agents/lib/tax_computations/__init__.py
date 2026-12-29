@@ -3991,7 +3991,7 @@ def _typed_investment_tax(lines: dict, law: dict, status: str, more_income: bool
 
 
 def _typed_other_taxes(lines: dict, law: dict, status: str, wages: float, se_tax: float, computed_medicare_tax: float,
-                       more_income: bool) -> "tuple[list[str], list[str]]":
+                       more_income: bool, hsa_tax: float = 0.0) -> "tuple[list[str], list[str]]":
     """Line 23 holds at least the taxes that the documents show. It can hold others, so more is only a note."""
     from agents.lib.tax_computations.federal.schedule_c import medicare_status_key
     medicare = computed_medicare_tax
@@ -4003,9 +4003,10 @@ def _typed_other_taxes(lines: dict, law: dict, status: str, wages: float, se_tax
     if investment is None:
         return ["The income is over the limit of Form 8960, and the return has rent, partnership or other income that can belong there. Work out the form "
                 f"and record its line 12 in `form_1040.{REVIEWED_NII}`, then its tax on line 23."], []
-    known, held = round(se_tax + medicare + investment, 2), lines.get("line_23_other_taxes") or 0
+    known, held = round(se_tax + medicare + investment + hsa_tax, 2), lines.get("line_23_other_taxes") or 0
     parts = "; ".join(f"{name} {_to_the_cent(tax)}" for name, tax in (
-        ("self-employment tax", se_tax), ("Additional Medicare Tax (Form 8959)", medicare), ("Net Investment Income Tax (Form 8960)", investment)) if tax)
+        ("self-employment tax", se_tax), ("Additional Medicare Tax (Form 8959)", medicare), ("the 20% on HSA money (Form 8889 line 17b)", hsa_tax),
+        ("Net Investment Income Tax (Form 8960)", investment)) if tax)
     if held < known - _ROUNDING:
         less = (f" The last one is worked on interest, dividends and the capital gain. If expenses or a business gain make Form 8960 line 12 smaller, "
                 f"record that line in `form_1040.{REVIEWED_NII}`." if investment and lines.get(REVIEWED_NII) is None else "")
@@ -4019,7 +4020,7 @@ def _typed_other_taxes(lines: dict, law: dict, status: str, wages: float, se_tax
 def compare_typed_lines(lines: dict, profile: dict, law: dict, status: str, year: int, *, medicare_wages: float, highest_medicare_wages: float = 0.0,
                         unread_medicare_wages: float = 0.0, se_tax: float = 0.0, computed_medicare_tax: float = 0.0,
                         business_income: float = 0.0, more_investment_income: bool = False,
-                        proved_withholding: float = 0.0, box_6: str = "") -> "tuple[list[str], list[str]]":
+                        proved_withholding: float = 0.0, box_6: str = "", hsa_tax: float = 0.0) -> "tuple[list[str], list[str]]":
     """What stops the return, and what the person should look at.
 
     `highest_medicare_wages`: the largest box 5 of one W-2. `unread_medicare_wages`: box 1 above what `medicare_wages` counts, of each W-2 without a box 5.
@@ -4027,7 +4028,7 @@ def compare_typed_lines(lines: dict, profile: dict, law: dict, status: str, year
     ledger, "high" when it holds more than payroll withholds.
     `business_income`: net profit or loss less half of the self-employment tax. None: there is a business, and its result is not known."""
     stops, notes = _typed_child_credit(lines, profile, law, status, year, business_income)
-    more, others = _typed_other_taxes(lines, law, status, medicare_wages, se_tax, computed_medicare_tax, more_investment_income)
+    more, others = _typed_other_taxes(lines, law, status, medicare_wages, se_tax, computed_medicare_tax, more_investment_income, hsa_tax)
     notes += others
     from agents.lib.tax_computations.federal.schedule_c import medicare_status_key
     limit = ((((law.get("federal") or {}).get("additional_medicare_tax") or {}).get("threshold")) or {}).get(medicare_status_key(status))

@@ -79,7 +79,7 @@ from agents.lib import material_evidence, parse_utils, receipt  # noqa: E402
 from agents.lib.parse_utils import printed_cents  # noqa: E402
 from agents.lib.tax_computations.federal import payments as federal_payments  # noqa: E402
 from agents.lib.tax_computations.federal import schedule_c  # noqa: E402
-from agents.lib.tax_computations.federal.ira_basis import retirement_notes, taxable_by_document  # noqa: E402
+from agents.lib.tax_computations.federal.ira_basis import PART_TO_CHARITY, retirement_notes, taxable_by_document  # noqa: E402
 from agents.lib.tax_computations.federal import source_reconciliation  # noqa: E402
 from agents.lib.tax_computations.federal.source_reconciliation import (  # noqa: E402
     _form_words, _marketplace_form, _marketplace_title, _sums_of, totals_of,
@@ -682,6 +682,7 @@ class LedgerRecord:
     amount_parts: dict[str, list[float]] | None = None
     read_by_person: tuple[str, ...] = ()
     taken_off: dict[str, list[dict]] | None = None
+    form_facts: dict | None = None  # `parse_records` takes them from the boxes that the record keeps
 
 
 @dataclass(frozen=True)
@@ -1086,7 +1087,8 @@ _LABEL_OF_A_REASON = {reason: re.compile(words, re.IGNORECASE) for reason, words
 
 
 # Words of another box of the form, which never lowers taxable interest: boxes 2, 9, 10 and 13 of a Form 1099-INT.
-_ANOTHER_BOX = re.compile(r"early withdrawal penalty|specified private activity bond interest|market discount|bond premium on tax-?\s?exempt|tax-?\s?exempt interest", re.IGNORECASE)
+_ANOTHER_BOX = re.compile(r"early withdrawal penalty|specified private activity bond interest|(?:accrued\s+)?market discount|"
+                          r"bond premium\W+(?:on\s+)?tax-?\s?exempt|tax-?\s?exempt (?:interest|bond premium)", re.IGNORECASE)
 _NAMES_THE_INCOME = re.compile("interest|dividend|distribution|gain|report", re.IGNORECASE)
 
 
@@ -1924,6 +1926,7 @@ def load_ledger(raw: dict) -> "list[LedgerRecord]":
             _validate_broker_sales(rec.get("broker_sales"), rec.get("digital_proceeds", 0))
             amount_parts, read_by_person = _amount_fields(rec, boxes)
             _check_taken_off(rec.get("taken_off"), amount_parts)
+            _check_form_facts(rec.get("form_facts"))
         except ValueError as exc:
             raise TieOutError(f"{where}: {exc}") from None
         w2g_income = None
@@ -1946,7 +1949,8 @@ def load_ledger(raw: dict) -> "list[LedgerRecord]":
             rental_source=rental_source, w2_box_status=w2_status, source_sha256=source_sha256,
             digital_proceeds=rec.get("digital_proceeds", 0),
             source_form=source_form, broker_sales=rec.get("broker_sales"), business_receipts=business_receipts,
-            amount_parts=amount_parts, read_by_person=read_by_person, taken_off=rec.get("taken_off")))
+            amount_parts=amount_parts, read_by_person=read_by_person, taken_off=rec.get("taken_off"),
+            form_facts=rec.get("form_facts")))
     return records
 
 
@@ -2418,6 +2422,14 @@ def _validate_broker_sales(sales, digital) -> None:
                 raise ValueError(f"broker_sales entry {number}: {name} needs exactly {sorted(keys)}")
         if ("corrected_basis" in sale) != ("basis_evidence" in sale):
             raise ValueError(f"broker_sales entry {number}: a corrected basis and its evidence go together")
+
+
+def _check_form_facts(facts: object) -> None:
+    if facts is None:
+        return
+    if not isinstance(facts, dict) or facts.keys() - {"retirement_plan", "distribution_code", "own_money"} or not isinstance(facts.get("retirement_plan", False), bool) or (
+            not isinstance(facts.get("distribution_code", ""), str)) or type(facts.get("own_money", 0)) not in (int, float) or not 0 <= facts.get("own_money", 0) < _NO_SUCH_AMOUNT:
+        raise ValueError("form_facts come from the boxes of the record. Build the ledger again with parse_records --build-ledger")
 
 
 def _check_taken_off(taken_off: object, parts: dict[str, list[float]]) -> None:
@@ -4900,6 +4912,33 @@ def _business_return(ledger: "list[LedgerRecord]", result: dict, profile: dict) 
         return True  # an unreadable Schedule C still asks for the review
 
 
+def _papers_that_differ(result: dict, workspace: Path | None) -> tuple[list[str], set[str]]:
+    """The rows of retirement_support whose own worksheet has another taxable amount, and the worksheets that agree: 32,000 stood in the paper, and 0 in
+    the row that named it."""
+    rows = [row for row in (result.get("retirement_support") or {}).get("rows") or [] if isinstance(row, dict) and isinstance(row.get("source_ref"), str)
+            and type(row.get("taxable")) in (int, float)]
+    by_paper: dict[str, list[dict]] = {}
+    for row in rows:
+        by_paper.setdefault(row["source_ref"], []).append(row)
+    problems, worked = [], set()
+    for name, its in by_paper.items():
+        if workspace is None or not name.lower().endswith(".json"):
+            continue
+        try:
+            paper = json.loads(_validate_subpath(Path(workspace) / name, Path(workspace)).read_bytes())
+        except (OSError, ValueError, RolloverError):
+            continue  # the review of this item asks for the paper itself
+        shown = paper.get("taxable") if isinstance(paper, dict) else None
+        amounts = [row["taxable"] for row in its]
+        if type(shown) not in (int, float):
+            continue
+        if any(abs(shown - amount) <= 1 for amount in (*amounts, sum(amounts))):
+            worked.add(name)
+        else:
+            problems.append(f"{redact(name)} has another taxable amount than the row of retirement_support that names it. Work it out again, and correct the one that is wrong")
+    return problems, worked
+
+
 def evaluate(ledger: "list[LedgerRecord]", result: dict,
              document_files: "list[str]",
              tolerance: float = DEFAULT_TOLERANCE,
@@ -5082,7 +5121,14 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
                                "history, and re-run the capability gate, which blocks a yes until it is "
                                "acknowledged; specific identification requires external Form 8949 preparation")
     taxable, open_payments = taxable_by_document(ledger, result, profile, tax_law)
-    missing_targets += open_payments
+    differ, worked = _papers_that_differ(result, source_workspace)
+    gifts = {row.get("source_ref") for row in (result.get("retirement_support") or {}).get("rows") or [] if isinstance(row, dict) and row.get("reason") == "qcd"}
+    missing_targets += [problem for problem in open_payments if problem != PART_TO_CHARITY or not gifts or not gifts <= worked]
+    missing_targets += differ
+    if profile is not None:
+        hsa_stops, hsa_notes = source_reconciliation.hsa_problems(ledger, result, profile, tax_law or {})
+        missing_targets += hsa_stops
+        advisories += hsa_notes
     if taxable is not None and isinstance(result.get("form_1040"), dict):
         on_lines = round(_result_total(result, _RETIREMENT_TAXABLE) or 0, 2)
         sum_checks.append(SumCheck(category=_RETIREMENT_TAXABLE, ledger_total=taxable, result_total=on_lines, delta=round(taxable - on_lines, 2),
