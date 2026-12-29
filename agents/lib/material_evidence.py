@@ -556,6 +556,7 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
             reasons.append(f"{_FILING_INPUT_LABELS[EIC_ITEM]}: the profile answers no to `flags.may_qualify_for_eic`, and line 27 claims the credit. "
                            "Correct the one that is wrong.")
         reasons += _rows_without_their_field(result)
+        reasons += _large_amounts_read_once(ledger or [])
         for item_id, positive in _required_filing_inputs(result, profile, law, ledger=ledger).items():
             item = items.get(item_id) or {}
             outcome = item.get("outcome")
@@ -627,6 +628,14 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
         return reasons
     except (ValueError, TypeError, AttributeError, OverflowError, ProjectionError):
         return ["Could not validate the material filing inputs."]
+
+
+def _large_amounts_read_once(ledger: list) -> list[str]:
+    from agents.lib.tie_out import _SECOND_READ_THRESHOLD, not_read_twice
+
+    return [f"{redact(record.doc_id)} has an amount of {_SECOND_READ_THRESHOLD:,.0f} or more, and no second reader took {', '.join(missing)} from the document as it is "
+            "now. Do step 6.7 of /tax-parse for it and build the ledger again. If a second read is not possible, ask the person to read these amounts from the paper, then "
+            "name them in read_by_person." for record in ledger if (missing := not_read_twice(record))]
 
 
 def _typed_adjustments(result: dict):

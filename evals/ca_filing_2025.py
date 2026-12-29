@@ -7,7 +7,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from agents.lib import capabilities, parse_records, parse_utils
+from agents.lib import capabilities, parse_records, parse_utils, tie_out
 from agents.lib.return_builder import blank_result
 from agents.lib.secure_fs import secure_path, write_secure
 from agents.lib.tax_law_fetcher import create_empty_tax_law, create_state_template, save_tax_law, set_figure
@@ -323,6 +323,8 @@ def parse_sources(workspace: Path, *, unread_box_2: bool = False) -> list[dict]:
                                               "reported_by": boxes["Reported by"].split(","),
                                               "evidence_file": boxes["Evidence file"]}])
         record["boxes"] = boxes
+        [row] = tie_out.load_ledger({"records": [{key: value for key, value in record.items() if key != "boxes"}]})
+        record["second_read"] = {"source_sha256": digest, "amounts": tie_out.amounts_to_read_twice(row)}
         parse_records.write_record(workspace, record)
         records.append(record)
     run(workspace, "parse_records", "--build-ledger")

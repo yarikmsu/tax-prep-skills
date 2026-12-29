@@ -749,7 +749,8 @@ def test_unsupported_itemized_cash_gift_is_draft_only_until_acknowledged(workspa
     parse_records.write_record(workspace, {
         "doc_id": "form-1098", "file": "documents/form-1098.pdf", "form_type": "Form 1098", "payer": "Example Loans",
         "person": "primary", "key_boxes": {"mortgage_interest": 19750.0},
-        "source_sha256": sha256(paper.read_bytes()).hexdigest()})
+        "source_sha256": sha256(paper.read_bytes()).hexdigest(),
+        "second_read": {"source_sha256": sha256(paper.read_bytes()).hexdigest(), "amounts": {"mortgage_interest": 19750.0}}})
     release.run(workspace, "parse_records", "--build-ledger")
 
     acknowledgment = "cash-acknowledgment.json"
@@ -925,6 +926,7 @@ def test_below_maximum_railroad_overwithholding_blocks_release_until_the_credit_
                                 ("Box 4 Social Security tax withheld", "ss_tax_withheld")):
             if label in boxes:
                 record["key_boxes"][category] = release._amount(boxes, label)
+        record["second_read"]["amounts"] = dict(record["key_boxes"])
         parse_records.write_record(workspace, record)
     release.run(workspace, "parse_records", "--build-ledger")
     release.run(workspace, "capabilities", "--json")
@@ -1256,3 +1258,20 @@ def test_joint_basis_change_requires_corrected_source(workspace):
     _assert_ready(workspace)
     _package(workspace, "--pdf", "--out", "corrected.pdf")
     assert (workspace / "corrected.pdf").read_bytes().startswith(b"%PDF")
+
+
+def test_a_large_document_that_was_read_once_stops_the_final_package(workspace):
+    release.compute(workspace)
+    path, record = next((path, record) for path, record in parse_records.read_records(workspace) if record["form_type"] == "W-2")
+
+    def built(second):
+        parse_records.write_record(workspace, {key: value for key, value in record.items() if key != "second_read"} | ({"second_read": second} if second else {}))
+        said = release.run(workspace, "parse_records", "--build-ledger")
+        release.validate(workspace)
+        return said
+    assert path.name in built(None).replace(".pdf", ".record.json")
+    _assert_refused(workspace, "no second reader took")
+    built("match")
+    _assert_refused(workspace, "no second reader took")
+    assert "Read a second time" not in built(record["second_read"])
+    _assert_ready(workspace, forms=("form_1040", "schedule_d", "california_540"))

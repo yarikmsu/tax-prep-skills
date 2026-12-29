@@ -50,4 +50,13 @@ of the PDF, wherever a label and its amount stand on one line:
 Most real forms print a row of labels over a row of amounts, and the text cannot say which amount is which. So the build stops when a PDF of Form W-2, 1099
 or SSA-1099 has income or tax withheld and the record does not keep its box.
 
-**What it cannot see.** A wrong label in `boxes` itself. The second read (step 6.7) is for that.
+**What it cannot see.** A wrong label in `boxes` itself. The second read (step 6.7) is for that. A document with an amount of 10,000 or more needs one before the
+final package, and the tie-out compares it with the record. A document that changed needs a new one. Ask the second reader also for:
+
+- **Sales:** `reported_basis`, the cost of all recorded sales together.
+- **Business costs:** each amount under the name that `business_costs` has. In business books the gross is `self_employment_book_gross`, not `self_employment_gross`.
+- **A Form W-2c:** give the reader the W-2 that it corrects too. The corrected amount counts, and an amount that it does not repeat comes from the old form.
+- **A statement in another currency:** convert the amounts of the second reader at the same rate.
+
+An amount that another document already counts, such as property tax on Form 1098 box 10 and on the county bill: record 0 with
+`"amount_parts": {"real_estate_taxes": [12400.00, -12400.00]}`. An amount that no paper prints, and how much of a Form 1099-K was business, need no second read.

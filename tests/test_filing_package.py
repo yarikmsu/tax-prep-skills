@@ -1444,6 +1444,9 @@ def test_w2_box_outcomes_reach_the_filing_gate(tmp_path, wage, box1_status):
         source["key_boxes"]["wages"] = wage
     if box1_status:
         source["w2_box_status"] = {"1": box1_status}
+
+    def read_twice(record):
+        return record | {"second_read": {"source_sha256": record["source_sha256"], "amounts": dict(record["key_boxes"])}}
     parse_records.write_record(tmp_path, {"doc_id": "interest", "file": "documents/interest.pdf",
                                          "form_type": "1099-INT", "payer": "Example bank",
                                          "source_sha256": sha256(interest_doc.read_bytes()).hexdigest(),
@@ -1454,7 +1457,7 @@ def test_w2_box_outcomes_reach_the_filing_gate(tmp_path, wage, box1_status):
                                str(tmp_path), *args], capture_output=True, text=True, cwd=FIX_REPO)
 
     def build_and_check():
-        parse_records.write_record(tmp_path, source)
+        parse_records.write_record(tmp_path, read_twice(source))
         ledger_path = parse_records.write_ledger(tmp_path)
         ledger = tie_out.load_ledger(json.loads(ledger_path.read_text()))
         assert next(record for record in ledger if record.doc_id == "w2-sample").person == "spouse"

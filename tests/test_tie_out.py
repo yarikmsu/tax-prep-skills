@@ -633,7 +633,8 @@ def test_schedule_1a_tips_overtime_draw_advisory():
 
 def test_second_read_match_clears_advisory():
     rec = _record()
-    rec["second_read"] = "match"
+    rec["source_sha256"] = "a" * 64
+    rec["second_read"] = {"source_sha256": "a" * 64, "amounts": dict(rec["key_boxes"])}
     report = T.evaluate(T.load_ledger({"records": [rec]}), _result(),
                         ["documents/W2_Acme.pdf"])
     assert not any("second-read" in a for a in report.advisories)
