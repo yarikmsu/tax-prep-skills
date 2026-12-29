@@ -1564,7 +1564,7 @@ def test_multi_category_sums():
 def test_retirement_gross_sums_4a_plus_5a():
     recs = _ledger(_record(doc_id="r", file="documents/1099R.pdf",
                            form_type="1099-R", payer="Broker",
-                           key_boxes={"retirement_gross": 30000.0}))
+                           key_boxes={"retirement_gross": 30000.0, "retirement_taxable": 0}))
     result = {"form_1040": {"line_4a_ira_distributions": 10000.0,
                             "line_5a_pensions": 20000.0}}
     report = T.evaluate(recs, result, ["documents/1099R.pdf"])
@@ -3197,10 +3197,8 @@ def test_crypto_box_c_f_rows_excluded_from_proceeds_tie():
     assert check.result_total == 50000.0 and check.ok
 
 
-def test_retirement_taxable_mismatch_is_advisory_not_failure():
-    """Codex P2 round 10: 1099-R box 2a is payer-reported; a backdoor-Roth
-    return recomputes line 4b via Form 8606 — a mismatch must WARN, not exit
-    2. The dropped-1099-R direction stays hard-gated by retirement_gross."""
+def test_a_taxable_amount_below_box_2a_needs_its_reason():
+    """It was a warning, and 32,000 moved to a Roth IRA was filed as 0 under a valid receipt. A return can correct box 2a, and says why."""
     recs = _ledger(_record(doc_id="r", file="documents/1099R.pdf",
                            form_type="1099-R", payer="Broker",
                            key_boxes={"retirement_gross": 30000.0,
@@ -3210,14 +3208,13 @@ def test_retirement_taxable_mismatch_is_advisory_not_failure():
                             "line_4b_taxable_ira": 12000.0,
                             "line_5b_taxable_pensions": 0}}
     report = T.evaluate(recs, result, ["documents/1099R.pdf"])
-    assert not report.failed
+    assert report.failed
     check = next(c for c in report.sum_checks
                  if c.category == "retirement_taxable")
-    assert not check.ok and check.advisory
-    assert "VERIFY" in T.render_markdown(report)
-    gross = next(c for c in report.sum_checks
-                 if c.category == "retirement_gross")
-    assert gross.ok and not gross.advisory
+    assert not check.ok and "retirement_support.rows" in T.render_markdown(report)
+    assert next(c for c in report.sum_checks if c.category == "retirement_gross").ok
+    result["retirement_support"] = {"rows": [{"doc_id": "r", "taxable": 12000, "reason": "after_tax_money", "source_ref": "reviews/basis.md"}]}
+    assert not T.evaluate(recs, result, ["documents/1099R.pdf"]).failed
 
 
 def test_dropped_1099r_still_fails_via_gross():

@@ -2720,8 +2720,11 @@ def test_an_amount_stands_only_on_a_line_that_the_form_has(year, section, good, 
         result = {"meta": {"tax_year": year}, "form_1040": {}, section: {"rows": [{"line": line, "amount": 3400, "source_ref": "reviews/sheet.md"}]}}
         return "takes no amount on that schedule" in " ".join(material_evidence._rows_without_their_field(result))
     assert [line for line in good if refused(line)] == [] and [line for line in bad if not refused(line)] == []
-    assert not refused("6e" if section == "schedule_3_support" else "22", year=2026), "the form of 2026 is not read yet: only the numbers count"
-    assert refused("27", year=2026)
+    assert not refused("6e" if section == "schedule_3_support" else "22", year=2027), "the form of 2027 is not read yet: only the numbers count"
+    assert refused("27", year=2027)
+    moved = {"5b": True, "13e": False} if section == "schedule_3_support" else {}
+    assert all(refused(line, year=2026) is moved.get(line, False) for line in good + list(moved))
+    assert all(refused(line, year=2026) is moved.get(line, True) for line in bad)
 
 
 def test_a_row_for_a_line_that_schedule_se_works_out_is_deleted():

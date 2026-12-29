@@ -40,6 +40,7 @@ ADJUSTMENTS_ITEM = "input.adjustments"
 OTHER_WITHHOLDING_ITEM = "input.other_withholding"
 OTHER_LOSS_ITEM = "input.other_income_loss"
 EARNED_INCOME_ITEM = "input.earned_income"
+RETIREMENT_ITEM = "input.retirement_income"
 OTHER_CA_SUBTRACTIONS_ITEM = "input.ca_other_subtractions"
 # A required form with a reviewed route closes when its route item is
 # reviewed and current; `filing_input_issues` holds that item to the form.
@@ -59,6 +60,7 @@ _FILING_INPUT_LABELS = {
     ADJUSTMENTS_ITEM: "Form 1040 line 10 adjustments of Schedule 1 Part II",
     OTHER_WITHHOLDING_ITEM: "Form 1040 line 25c withholding of other forms",
     OTHER_LOSS_ITEM: "Form 1040 line 8 loss, exclusion or other negative amount of Schedule 1 Part I",
+    RETIREMENT_ITEM: "Form 1040 lines 4b and 5b where the taxable amount is not box 2a of Form 1099-R",
     EARNED_INCOME_ITEM: "Schedule 8812 line 18a earned income above the W-2s and the business",
     OTHER_CA_SUBTRACTIONS_ITEM: "Schedule CA other subtractions",
     "input.nonrefundable_credits": "Form 1040 lines 19–20 nonrefundable credit worksheets",
@@ -334,6 +336,8 @@ def _required_filing_inputs(result: dict, profile: dict, law: dict | None = None
         required[SCHEDULE_D_WORKSHEET_ITEM] = True
     if _form_8962_required(result, profile):
         required[FORM_8962_ITEM] = True
+    if (result.get("retirement_support") or {}).get("rows"):
+        required[RETIREMENT_ITEM] = True
 
     def flags_set(*names):
         return any(flags.get(name) is True for name in names)
@@ -570,8 +574,8 @@ def filing_input_issues(captured: dict[str, bytes | None], *, ledger: list | Non
             # restate, so a re-read source changes only the ledger; the
             # Form 8962 reads each Form 1095-A's column C total there, and
             # line 25c each W-2's boxes 5 and 6.
-            bound = mandatory | ({"parse_ledger.json"} if item_id in (SCHEDULE_D_WORKSHEET_ITEM, FORM_8962_ITEM, OTHER_WITHHOLDING_ITEM, EARNED_INCOME_ITEM)
-                                 else set())
+            bound = mandatory | ({"parse_ledger.json"} if item_id in (SCHEDULE_D_WORKSHEET_ITEM, FORM_8962_ITEM, OTHER_WITHHOLDING_ITEM, EARNED_INCOME_ITEM,
+                                                                      RETIREMENT_ITEM) else set())
             if not bound <= inputs.keys() or any(not captured.get(name) or
                     inputs[name] != receipt._sha256(captured[name] or b"") for name in bound):
                 ledger_note = " or parse ledger" if "parse_ledger.json" in bound else ""
@@ -654,11 +658,13 @@ def _with_letters(number: int, last: str, reserved: str = "") -> set[str]:
 
 
 # The lines that take an amount, read from the forms of 2024 and 2025, which have the same ones. Left out: a line that is "Reserved for future use"
-# (Schedule 1 line 22, Schedule 3 line 6e), a heading (24) and a line for a date or a number (19b).
+# (Schedule 1 line 22, Schedule 3 line 6e), a heading (24) and a line for a date or a number (19b). For 2026 Schedule 1 is the same, and Schedule 3 reserves
+# line 5b and has a new line 13e.
 _SCHEDULE_1_LINES = {"1", "2a", *map(str, range(3, 8)), *_with_letters(8, "v"), *map(str, range(9, 19)), "19a", "20", "21", "23",
                      *_with_letters(24, "k"), "25", "26"}
 _SCHEDULE_3_LINES = {"1", "2", "3", "4", "5a", "5b", *_with_letters(6, "m", "e"), *map(str, range(7, 13)), *_with_letters(13, "d"), "14", "15"}
 _LINES_OF_THE_YEAR = {year: {"schedule_1_support": _SCHEDULE_1_LINES, "schedule_3_support": _SCHEDULE_3_LINES} for year in (2024, 2025)}
+_LINES_OF_THE_YEAR[2026] = {"schedule_1_support": _SCHEDULE_1_LINES, "schedule_3_support": _SCHEDULE_3_LINES - {"5b"} | {"13e"}}
 _LAST_LINE = {"schedule_1_support": 26, "schedule_3_support": 15}
 
 
@@ -770,6 +776,8 @@ def _student_loan_problem(rows: list[dict], result: dict, profile: dict, law: di
 def _typed_part_problem(item_id: str, result: dict, sources, profile: dict | None = None, law: dict | None = None) -> str:
     """Why a typed part of Schedule 1 or 3 has no support. A review that names a paper does not say which amount stands on it: a worksheet of zeros
     supported 3,400."""
+    if item_id == RETIREMENT_ITEM and (loose := [row for row in result["retirement_support"]["rows"] if row.get("source_ref") not in sources]):
+        return f"The row of retirement_support.rows for {redact(str(loose[0].get('doc_id')))} has no source_ref that this review names. Give that paper as an --input of this item."
     for field, (item, section, lines) in _TYPED_PARTS.items():
         claimed = _typed_adjustments(result) if item == ADJUSTMENTS_ITEM else result["form_1040"].get(field)
         if item != item_id or not _positive(claimed):

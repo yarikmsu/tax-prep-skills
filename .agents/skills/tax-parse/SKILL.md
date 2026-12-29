@@ -321,9 +321,9 @@ Write `summaries/<doc_id>.record.json`:
 ```
 
 `boxes` is the labels AS READ, before any category judgement, and `notes` is
-prose for a person. Neither reaches the ledger; `boxes` is what a second
-independent extraction is diffed against, which is `==` where comparing two prose
-summaries asks a reader to spot a moved digit.
+prose for a person. **On a PDF of Form W-2, 1099 or SSA-1099 keep the box of every
+amount of income and tax withheld**, else the build stops; on a statement with
+several forms name the form too (`"1099-DIV box 1a"`). Neither reaches the ledger.
 
 Keep `source_sha256` from the bound extraction on the record. For a skipped or
 hand-transcribed document, or a legacy `.xls` no extractor reads, take it from
@@ -392,7 +392,7 @@ Rules:
   | Form 1098 box 1 / box 6, or this year's share of refinance points from the closing statement / property tax paid this year (bill, or Form 1098 box 10) / gift letters | `mortgage_interest` / `mortgage_points` / `real_estate_taxes` / `charitable_gifts`, for a home and gifts of the person, not a rental or a business. Use `amount_parts` for a sum, and count a tax payment once when a bill and box 10 both show it. The tie-out compares them with the inputs of `compute_schedule_a`: more interest, points or property tax than the papers show stops it. Box 5 (mortgage insurance) has no category: write it in the summary, with whose home or rental the loan is for, because `/tax-compute` works it by hand from TY2026 |
   | 1099-DIV box 12 | `exempt_interest_dividends` AND inclusive `tax_exempt_interest` (add to INT box 8, never to ordinary dividends); retain per-fund detail and annual qualification evidence |
   | Fund portion of 1099-DIV box 1a | `fund_ordinary_dividends` AND inclusive `ordinary_dividends`; a component, never additional federal income |
-  | 1099-R box 1 / 2a | `retirement_gross` / `retirement_taxable` (box 2a is ADVISORY at the gate — the return may legitimately recompute 4b/5b via Form 8606 basis, QCD, or rollover; OMIT `retirement_taxable` when box 2b "taxable amount not determined" is checked — box 1 still hard-ties) |
+  | 1099-R box 1 / 2a | `retirement_gross` / `retirement_taxable` (record box 2a whenever it is printed, also 0.00 and with box 2b checked; omit it only when blank. The tie-out holds lines 4b and 5b to it, and another amount needs its reason in `retirement_support` or the Form 8606 worksheets) |
   | 1099-B proceeds total | `capital_proceeds`, with top-level `broker_sales` lots (`digital_proceeds` for the crypto part) and `source_sha256`: [Broker sales](references/source-reconciliation.md#broker-sales) |
   | 1099-B box 3 collectibles indicator | `collectibles_transactions` (count marked transactions) AND `collectibles_long_term_gain` (their signed long-term gain or loss, 0 when all were short-term; required beside the count, it prices the Schedule D Tax Worksheet) |
   | 1099-DA box 1f proceeds total | `capital_proceeds` (its per-transaction rows feed `/tax-parse-crypto`'s `broker_reporting`, which routes them to Form 8949). Box 11c (first-sale NFT proceeds, kept out of 1f) → `nft_first_sale_proceeds`, which BLOCKS the tie-out gate |

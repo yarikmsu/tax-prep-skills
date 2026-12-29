@@ -36,6 +36,18 @@ These need no extra field:
 - A page that is a photo in a document with text. It is named: check that nothing on it is
   missing.
 
-**What it cannot see.** A number from the wrong box is also printed, so it passes. So does
-an amount recorded as 0 or left out. The second read (step 6.7) is for those. Where the record keeps its `boxes`, the build
-also compares pay, tax withheld, interest and dividends with their own box.
+## Is it the right box, sale and year?
+
+A number from the wrong box is printed too. So the build compares the record with the `boxes` that it keeps, and the tie-out compares it with the text
+of the PDF, wherever a label and its amount stand on one line:
+
+- Pay, tax withheld, interest, dividends, capital gain distributions, 1099-R boxes 1 and 2a and SSA-1099 box 5, each with its own box. A category that the
+  record lost counts as 0. Two equal amounts in two boxes are two amounts.
+- Each sale of a Form 1099-B: proceeds, cost and wash sale, and short-term or long-term by box 2, by the heading over the sale or by its dates.
+- The year of a Form W-2, 1098 or 1099. A form for another year is recorded as skipped. If the person reads the year of the return on it, add
+  `"read_by_person": ["tax_year"]`.
+
+Most real forms print a row of labels over a row of amounts, and the text cannot say which amount is which. So the build stops when a PDF of Form W-2, 1099
+or SSA-1099 has income or tax withheld and the record does not keep its box.
+
+**What it cannot see.** A wrong label in `boxes` itself. The second read (step 6.7) is for that.

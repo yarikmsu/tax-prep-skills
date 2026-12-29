@@ -235,7 +235,9 @@ Line 3b: DERIVED — ordinary dividends (sum of 1099-DIV Box 1a)
 Line 1z: DERIVED — 1a + 1h
 Line 1h: other earned income NOT on a W-2 — yours
 Line 4a/4b: IRA distributions (if applicable)
-Line 5a/5b: Pensions (1099-R; Code G rollover = 5a only, 5b = $0)
+Line 5a/5b: Pensions (1099-R). 5b is box 2a, also for a Code G rollover:
+         money that goes into a Roth IRA or a Roth plan is taxable. Another
+         amount needs a row in retirement_support (below)
 Line 6a: DERIVED — SSA-1099 box 5 total (the ledger's `ss_benefits` sum)
 Line 6b: taxable amount from compute_taxable_ss below — yours
 Line 7: Capital gain/loss from Schedule D line 16
@@ -642,6 +644,14 @@ remain on 5a/5b. Keep `basis_remaining` separately in each owner's worksheet for
 rollover, even if zero. The completion gate reproduces the worksheets and the
 intake gate ties each allocation to its owner's document. When either owner's
 `pro_rata_triggered` is true, warn that their conversion is only partly tax-free.
+
+**A taxable amount that is not box 2a.** The tie-out holds lines 4b and 5b together to box 2a of each Form 1099-R. Where the
+right amount is another one, or box 2a is blank, write a row in `retirement_support.rows`: `doc_id`, `taxable`, `reason`
+(`rollover`, `qcd`, `simplified_method`, `after_tax_money`, `qualified_roth`, `insurance_premiums` or `other`) and `source_ref`,
+the paper in `reviews/` that shows how. A `rollover` also needs its `destination`: `traditional_ira`, `employer_plan_pre_tax` or
+`roth_from_roth`. Ask the person or the plan where the money went, never guess it: there is no row for untaxed money that went into a Roth account,
+because it is income. Then record the review `input.retirement_income` with each of those papers and `parse_ledger.json` as an `--input`.
+An IRA in the Form 8606 worksheets needs no row.
 
 **Self-employed retirement plans and medical premiums:** with a Schedule C and a plan or a premium of the
 business, work through `self-employed-plans.md` before Step 4. Schedule 1 lines 16 and 17 come from there.

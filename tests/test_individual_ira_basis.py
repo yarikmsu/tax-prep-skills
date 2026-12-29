@@ -225,6 +225,7 @@ def test_pension_stays_out_of_individual_pool_and_parse_records_keep_kind(tmp_pa
     rows = [record("primary", 6000), record("spouse", 2000), record("joint", 5000, kind="pension")]
     rows[-1]["doc_id"] = "P-1"
     rows[-1]["file"] = "documents/P-1.pdf"
+    rows[-1]["key_boxes"]["retirement_taxable"] = 0
     ledger = tie_out.load_ledger({"records": rows})
     assert not tie_out.evaluate(ledger, result, [r.file for r in ledger]).failed
     path = parse_records.write_record(tmp_path, rows[0])

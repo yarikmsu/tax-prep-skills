@@ -67,7 +67,7 @@ import json
 import math
 import re
 import sys
-from collections import Counter, defaultdict
+from collections import defaultdict
 from dataclasses import dataclass, replace
 from itertools import combinations
 from pathlib import Path
@@ -77,9 +77,10 @@ from agents.lib import material_evidence, parse_utils, receipt  # noqa: E402
 from agents.lib.parse_utils import printed_cents  # noqa: E402
 from agents.lib.tax_computations.federal import payments as federal_payments  # noqa: E402
 from agents.lib.tax_computations.federal import schedule_c  # noqa: E402
+from agents.lib.tax_computations.federal.ira_basis import taxable_by_document  # noqa: E402
 from agents.lib.tax_computations.federal import source_reconciliation  # noqa: E402
 from agents.lib.tax_computations.federal.source_reconciliation import (  # noqa: E402
-    _form_words, _marketplace_form, _marketplace_title,
+    _form_words, _marketplace_form, _marketplace_title, _sums_of, totals_of,
 )
 from agents.lib.rollover import (  # noqa: E402
     RolloverError,
@@ -246,12 +247,9 @@ _INFORMATIONAL_ADVISORIES = {
         "$0 is a dropped deduction)"),
 }
 
-# Categories where the ledger figure is PAYER-reported but the return
-# legitimately recomputes it: 1099-R box 2a vs 1040 line 4b/5b (Form 8606
-# basis, QCD, rollover, 'taxable amount not determined'). A mismatch here is
-# a loud ⚠ VERIFY, never an exit-2 — the dropped-document direction is still
-# hard-gated by retirement_gross (box 1 vs 4a+5a).
-_ADVISORY_MISMATCH_CATEGORIES = {"retirement_taxable"}
+# Form 1099-R box 2a against lines 4b and 5b: a payer's figure that the return can correct, with a reason for each document
+# (`ira_basis.taxable_by_document`). As a mere advisory, 32,000 of a rollover to a Roth IRA was filed as 0 under a valid receipt.
+_RETIREMENT_TAXABLE = "retirement_taxable"
 
 # category → (result section, [field names summed on the result side]).
 # The comparison is sum(ledger category) == sum(present mapped fields).
@@ -689,7 +687,6 @@ class SumCheck:
     result_total: float
     delta: float
     ok: bool
-    advisory: bool = False  # mismatch warns (recomputed-on-return) vs fails
 
 
 @dataclass(frozen=True)
@@ -939,31 +936,6 @@ _WITHHELD_W2, WITHHELD_1099 = "federal_withholding_w2", "federal_withholding_109
 _OTHER_W2_BOXES = (W2_DEFERRAL, "wages", "ss_wages", "medicare_wages", "ss_tax_withheld", "medicare_tax_withheld", source_reconciliation.CARE_MONEY)
 
 
-def _sums_of(amounts) -> set[float]:
-    """Every sum of two or more of these amounts."""
-    return {round(sum(some), 2) for size in range(2, len(amounts) + 1) for some in combinations(amounts, size)}
-
-
-def totals_of(amounts: list[float], copies: bool = True) -> list[float]:
-    """What these lines can come to in all: their sum, where a line that is itself the sum of others is a subtotal.
-
-    With `copies`, lines that are all there again count once: a document prints them so in a summary, and a W-2 on each of its copies."""
-    lines = Counter(amount for amount in amounts if amount)
-    times = math.gcd(*lines.values()) if lines and copies else 1
-    found = [0.0] if not lines else []
-    for repeats in {1, times}:
-        some = sorted(amount for amount, count in lines.items() for _ in range(count // repeats))
-        found.append(round(sum(some), 2))
-        if len(some) > 10:  # too many to try each combination
-            continue
-        for size in range(2, len(some)):
-            for kept in set(combinations(some, size)):
-                rest = Counter(some) - Counter(kept)
-                if all(any(abs(amount - known) <= 1 for known in _sums_of(kept)) for amount in rest):
-                    found.append(round(sum(kept), 2))
-    return found
-
-
 def _other_box_as_withholding(record: LedgerRecord, sources: parse_utils.SourceText) -> str:
     """Why the federal tax withheld of a W-2 or a 1099 is not what its paper shows, "" when nothing says so.
 
@@ -990,6 +962,39 @@ def _other_box_as_withholding(record: LedgerRecord, sources: parse_utils.SourceT
     others = _OTHER_W2_BOXES if wages else [category for category in boxes if category != name]
     twin = next((other for other in others if recorded and boxes.get(other) == recorded), None)
     return f"the record has the same amount for {name} and {twin}" if twin else ""
+
+
+TAX_YEAR = "tax_year"
+_LINKED = {"duplicate_of", "superseded_by", "included_in"}
+
+
+def _form_of_another_year(record: LedgerRecord, pages: str, year: object) -> set[int]:
+    """The years that an active Form W-2, 1098 or 1099 names as its own, when the return's year is not among them."""
+    if type(year) is not int or not source_reconciliation.its_form_has_a_year(record.form_type) or TAX_YEAR in record.read_by_person or record.foreign:
+        return set()
+    claimed = (record.source_form or {}).get(TAX_YEAR)
+    years = source_reconciliation.form_years(pages) or ({claimed} if type(claimed) is int else set())
+    return set() if year in years else years
+
+
+def _otherwise_on_paper(record: LedgerRecord, sources: parse_utils.SourceText, year: object) -> list[str]:
+    """Where the record contradicts what its document prints beside the labels: another year, another box or another lot."""
+    pages = "\n".join(sources.pages(record.file).values()) if _is_pdf(record) else ""
+    found = []
+    if years := _form_of_another_year(record, pages, year):
+        found.append(f"this is a form for {', '.join(map(str, sorted(years)))}, and the return is for {year}. Look at the year on the form. A form for another "
+                     'year is recorded as skipped, with its source_form.tax_year. If the person reads the year of the return on it, name "tax_year" in read_by_person')
+    if record.foreign or _is_w2c(record.form_type):
+        return found
+    names = [name for name in source_reconciliation.income_beside_labels(pages, dict(record.key_boxes), record.amount_parts or {}) if name not in record.read_by_person]
+    if names:
+        found.append(f"the document prints another amount beside the box of {', '.join(names)} than the record has. Read the box again, and add the category if "
+                     "the record lost it. If the record is right, ask the person to read that box, then name the category in read_by_person")
+    lots = [] if _READ_LOTS in record.read_by_person else source_reconciliation.lots_in_text(record.broker_sales or [], pages)
+    if lots:
+        found.append(f"the lots in broker_sales do not agree with {', '.join(lots)} of the document. Read each sale again: its proceeds, its cost, and whether it is "
+                     "short-term or long-term. If the record is right, ask the person to read the sales, then name broker_sales in read_by_person")
+    return found
 
 
 def _unseen(record: LedgerRecord) -> list[str]:
@@ -1273,7 +1278,7 @@ def _other_year(record: LedgerRecord, year: object) -> int | None:
     """The year that a form with no link to another record was left out for, None for a form of this return's year."""
     details = record.source_form or {}
     claimed = details.get("tax_year")
-    linked = {"duplicate_of", "superseded_by", "included_in"} & details.keys()
+    linked = _LINKED & details.keys()
     return claimed if claimed != year and not linked else None
 
 
@@ -1339,6 +1344,9 @@ def unprinted_amounts(ledger: list[LedgerRecord], sources: parse_utils.SourceTex
         if readable and not {_WITHHELD_W2, WITHHELD_1099} & set(wrong) and (problem := _other_box_as_withholding(record, sources)):
             stops.append(f"{name}: {problem}. Read the box for federal income tax withheld again. If the record is right, ask the person to read that box "
                          "from the document, then name it in read_by_person (record 0 for an empty box).")
+        stops += [f"{name}: {problem}." for problem in _otherwise_on_paper(record, sources, year)]
+        if TAX_YEAR in by_person:
+            notes.append(f"{name}: the person read the year of the form.")
         if wrong and readable:
             stops.append(f"{name}: the document does not print the recorded {', '.join(wrong)}. {_READ_AGAIN}.")
         elif wrong:
@@ -2158,9 +2166,9 @@ def _amount_fields(record: dict, boxes: dict) -> tuple[dict[str, list[float]], t
     skipped = record.get("skipped") is not None
     if skipped != (_READ_SKIPPED in names) and names:
         raise ValueError('read_by_person is ["skipped"] on a skipped record and nowhere else')
-    if not skipped and any(name not in known and name not in blank_boxes
+    if not skipped and any(name not in known and name not in blank_boxes and name != TAX_YEAR
                            and not (name == _READ_LOTS and record.get(_READ_LOTS)) for name in names):
-        raise ValueError("read_by_person may only name a category in key_boxes, a business cost or broker_sales")
+        raise ValueError("read_by_person may only name a category in key_boxes, a business cost, broker_sales or tax_year")
     return parts, tuple(names)
 
 
@@ -4763,7 +4771,15 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
                                "including standing instructions, a broker's only offered method and prior "
                                "history, and re-run the capability gate, which blocks a yes until it is "
                                "acknowledged; specific identification requires external Form 8949 preparation")
+    taxable, open_payments = taxable_by_document(ledger, result)
+    missing_targets += open_payments
+    if taxable is not None and isinstance(result.get("form_1040"), dict):
+        on_lines = round(_result_total(result, _RETIREMENT_TAXABLE) or 0, 2)
+        sum_checks.append(SumCheck(category=_RETIREMENT_TAXABLE, ledger_total=taxable, result_total=on_lines, delta=round(taxable - on_lines, 2),
+                                   ok=abs(taxable - on_lines) <= tolerance))
     for cat in sorted(sums):
+        if cat == _RETIREMENT_TAXABLE:
+            continue
         if cat in _BLOCKING_CATEGORIES:
             if sums[cat]:
                 docs = sorted({redact(rec.doc_id) for rec in ledger if rec.skipped is None
@@ -4820,7 +4836,7 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
         sum_checks.append(SumCheck(
             category=cat, ledger_total=round(sums[cat], 2),
             result_total=round(result_total, 2), delta=delta,
-            ok=ok, advisory=cat in _ADVISORY_MISMATCH_CATEGORIES))
+            ok=ok))
 
     deduction_stops, deduction_notes = _deduction_papers(ledger, sums, result, tolerance, profile or {}, tax_law or {})
     california_stops, california_notes = _california_deduction(sums, result, tolerance, profile or {}, tax_law or {})
@@ -5377,7 +5393,7 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
     failed = bool(missing_records or phantom_files or pending_skips or refused_documents
                   or missing_targets or pfic_incomplete
                   or ny_city_and_yonkers or source_issues or unprinted
-                  or any(not c.ok and not c.advisory for c in sum_checks))
+                  or any(not c.ok for c in sum_checks))
     return TieOutReport(
         records=len(ledger), skipped=sum(1 for r in ledger if r.skipped is not None),
         missing_records=missing_records, phantom_files=phantom_files,
@@ -5394,6 +5410,9 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
 
 # What a mismatch in a category can mean beyond a dropped amount.
 _MISMATCH_NOTES = {
+    _RETIREMENT_TAXABLE: (" — lines 4b and 5b together must be box 2a of each Form 1099-R. Where the taxable amount is another one, write why in "
+                          "`retirement_support.rows` (doc_id, taxable, reason, source_ref), or work an IRA with own money in it through "
+                          "compute_individual_8606"),
     ADVANCE_PTC: (" — Form 8962 line 25 is below the Forms 1095-A column C total. Re-read "
                   "column C, or correct line 25. A Part IV allocation of a policy shared with "
                   "another tax family is not supported: such a return stays a draft"),
@@ -5452,10 +5471,6 @@ def render_markdown(report: TieOutReport) -> str:
     for c in report.sum_checks:
         if c.ok:
             mark = "✅"
-        elif c.advisory:
-            mark = ("⚠ VERIFY — payer-reported figure; the return may "
-                    "legitimately recompute it (Form 8606 basis, QCD, "
-                    "rollover)")
         else:
             mark = "⛔ MISMATCH" + _MISMATCH_NOTES.get(c.category, "")
         lines.append(f"| {c.category} | {c.ledger_total:,.2f} | "

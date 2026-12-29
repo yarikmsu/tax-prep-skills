@@ -129,7 +129,9 @@ transaction G-L from these boxes, so never pick its Form 8949 box here.
 
 ### 1099-R Extraction
 Must capture: Boxes 1, 2a, 2b, 4, 5, 7 (distribution code), 14-19 (state and local tax withheld, state, locality, distributions)
-Code G = direct rollover (not taxable but report on 1040 line 5a)
+Record box 2a as `retirement_taxable` whenever the form prints it, also 0.00 and also when box 2b is checked. Leave it out only when it is blank.
+Code G = direct rollover. **Box 2a says if it is taxable**: 0 into a traditional IRA or a pre-tax plan, and the untaxed money into a Roth IRA or a Roth plan
+(Code H, from a designated Roth account to a Roth IRA, is not taxable). When no paper names the account that got the money, ask the person.
 Code 1 = early distribution (10% penalty unless exception)
 
 ### Form 1099-Q (education distributions)

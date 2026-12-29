@@ -673,6 +673,7 @@ def test_foreign_tax_credit_needs_a_verified_election_to_release_without_form_11
         "source_sha256": sha256(source.read_bytes()).hexdigest(),
         "source_form": {"tax_year": release.YEAR, "series_id": source.stem},
         "key_boxes": dict.fromkeys(CA_INVESTMENT_COMPONENTS, 0) | {"ordinary_dividends": 1000, "foreign_tax_paid": 200},
+        "boxes": {"1a": "1,000.00", "7": "200.00"},
         "ca_investments": {"tax_year": release.YEAR, "reviewed": True, "municipal_interest": [], "funds": []},
     })
     release.run(workspace, "parse_records", "--build-ledger")
