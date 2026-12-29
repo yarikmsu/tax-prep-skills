@@ -16,6 +16,20 @@ always passes and one that never fires look identical from outside.**
 
 ---
 
+## The deny rules for source papers
+
+`.claude/settings.json` refuses a direct read of the PDFs, tables and pictures in `documents/`, in an archived `documents/` and in the
+root, where the return of tax software is saved. The masked reader, `parse_utils.py`, still opens them. Checked on
+invented papers with prompts switched off (`bypassPermissions`): the Read tool, `cat`, `head`, `cp` and `pdftotext` were refused.
+
+- **By file type, not `documents/**`.** A Read rule refuses Write and Edit on the same path too, so the whole folder would
+  stop `documents/paystub_manifest.json`, which `/tax-project` writes.
+- **It is not a boundary.** A script that opens the file itself, such as Python with `pdfplumber`, and `grep -r` over the folder still
+  get through, and so does a workspace outside the checkout (`TAX_WORKSPACE`). The rule in `AGENTS.md` still holds.
+- **Claude Code only.** Other agents do not read this file.
+
+---
+
 ## The two `PostToolUse` hooks
 
 `.claude/settings.json` is tracked, and registers both. The tool-time/commit-time split
