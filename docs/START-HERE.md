@@ -41,7 +41,7 @@ ready for tax year **2025** only.
 - It keeps only the last four digits of a Social Security number, and its own reader hides
   the rest before the agent sees the page. **An agent must open each document with that reader:**
   `sh agents/lib/run.sh agents/lib/parse_utils.py extract 'FILE'`. Another way of opening it
-  shows the whole number.
+  shows the whole number. In Claude Code, the usual other ways are blocked when you start it in this folder.
 
 ## Install
 

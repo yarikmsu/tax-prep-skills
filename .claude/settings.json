@@ -1,4 +1,33 @@
 {
+  "permissions": {
+    "deny": [
+      "Read(/documents/**/*.pdf)",
+      "Read(/documents/**/*.csv)",
+      "Read(/documents/**/*.xlsx)",
+      "Read(/documents/**/*.xls)",
+      "Read(/documents/**/*.png)",
+      "Read(/documents/**/*.jpg)",
+      "Read(/documents/**/*.jpeg)",
+      "Read(/documents/**/*.heic)",
+      "Read(/documents/**/*.tif)",
+      "Read(/documents/**/*.tiff)",
+      "Read(/documents/**/*.webp)",
+      "Read(/archive/*/documents/**/*.pdf)",
+      "Read(/archive/*/documents/**/*.csv)",
+      "Read(/archive/*/documents/**/*.xlsx)",
+      "Read(/archive/*/documents/**/*.xls)",
+      "Read(/archive/*/documents/**/*.png)",
+      "Read(/archive/*/documents/**/*.jpg)",
+      "Read(/archive/*/documents/**/*.jpeg)",
+      "Read(/archive/*/documents/**/*.heic)",
+      "Read(/archive/*/documents/**/*.tif)",
+      "Read(/archive/*/documents/**/*.tiff)",
+      "Read(/archive/*/documents/**/*.webp)",
+      "Read(/*.pdf)",
+      "Read(/*.csv)",
+      "Read(/*.xlsx)"
+    ]
+  },
   "hooks": {
     "PostToolUse": [
       {
