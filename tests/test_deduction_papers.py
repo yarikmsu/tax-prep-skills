@@ -31,7 +31,8 @@ def _report(papers=PAPERS, schedule_a=None, more=(), **inputs):
 
 
 def _about(lines, name):
-    return [line for line in lines if name in line]
+    """What the comparison of the papers says. These invented papers are large and were read once, which is another matter."""
+    return [line for line in lines if name in line and "NO second-read" not in line]
 
 
 def test_the_same_amounts_say_nothing():

@@ -41,7 +41,7 @@ from agents.lib.secure_fs import atomic_path, redact, secure_path  # noqa: E402
 from agents.lib.tax_computations.federal import source_reconciliation  # noqa: E402
 from agents.lib.tax_computations.federal.business_deductions import W2_DEFERRAL  # noqa: E402
 from agents.lib.tax_computations.federal.source_reconciliation import CARE_MONEY, W2_403B_DEFERRAL, W2_ROTH_DEFERRAL, totals_of  # noqa: E402
-from agents.lib.tie_out import TAX_YEAR, WITHHELD_1099, LedgerRecord, TieOutError, _is_w2c, _w2_form, load_ledger, unprinted_amounts  # noqa: E402
+from agents.lib.tie_out import TAX_YEAR, WITHHELD_1099, LedgerRecord, TieOutError, _is_w2c, _w2_form, load_ledger, not_read_twice, unprinted_amounts  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
     SourceInventory,
     WorkspaceError,
@@ -454,6 +454,9 @@ def _main(argv: list) -> int:
             # one of them is a constant. A runtime path in a message is what the
             # redaction sweep is for, and it does not know they are equal.
             print(f"Wrote {LEDGER_NAME} from {count} record(s).")
+            once = [source_display_name(row.file) for row in load_ledger(build_ledger(workspace)) if not_read_twice(row)]
+            if once:
+                print(f"Read a second time before the final package (/tax-parse step 6.7): {', '.join(once)}")
     except ParseRecordError as e:
         print(f"BLOCKED: {redact(e)}", file=sys.stderr)
         # 2 is the gates' blocked code, and this IS the tie-out's coverage check

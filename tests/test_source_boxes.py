@@ -1,6 +1,7 @@
 """A record is held to the labelled boxes of its own paper: the box, the sale and the year. A misreading that every record repeats agrees with every record."""
 import json
 import time
+import types
 from types import SimpleNamespace
 
 import pytest
@@ -323,3 +324,112 @@ def test_a_reason_needs_the_review_of_its_paper():
     assert item not in material_evidence._required_filing_inputs({"form_1040": {}, "retirement_support": {"rows": []}}, {"filing_status": "Single"}, {}, ledger=[])
     assert "for plan has no source_ref" in material_evidence._typed_part_problem(item, result, {"reviews/other.md"})
     assert material_evidence._typed_part_problem(item, result, {"reviews/plan.md"}) == ""
+
+
+# The second read of a document with a large amount.
+
+DIGEST = "a" * 64
+
+
+def _twice(second, digest=DIGEST, **changes):
+    record = {"doc_id": "w2", "file": "documents/w2.pdf", "form_type": "W-2", "payer": "Employer", "person": "primary", "skipped": None, "source_sha256": DIGEST,
+              "key_boxes": {"wages": 101250, "federal_withholding_w2": 9000}, **changes}
+    if second is not None:
+        record["second_read"] = {"source_sha256": digest, "amounts": second} if isinstance(second, dict) else second
+    [loaded] = T.load_ledger({"records": [record]})
+    return T.not_read_twice(loaded), T.read_differently(loaded)
+
+
+BOTH = {"wages": 101250, "federal_withholding_w2": 9000}
+
+
+@pytest.mark.parametrize("second, changes, missing, differ", [
+    (None, {}, list(BOTH), []), ("match", {}, list(BOTH), []), ("mismatch_resolved", {}, list(BOTH), []), (BOTH, {}, [], []),
+    ({"wages": 101250}, {}, ["federal_withholding_w2"], []), ({**BOTH, "wages": 110250}, {}, [], ["wages"]), ({**BOTH, "wages": 101250.4}, {}, [], []),
+    # An amount that only the second reader saw. A zero is no news.
+    ({**BOTH, "dependent_care_benefits": 5000}, {}, [], ["dependent_care_benefits"]), ({**BOTH, "dependent_care_benefits": 0}, {}, [], []),
+    # The person read the paper: that decides between two readers, and stands for a second one.
+    ({**BOTH, "wages": 110250}, {"read_by_person": ["wages"]}, [], []), (None, {"read_by_person": ["wages"]}, ["federal_withholding_w2"], []),
+    (None, {"read_by_person": list(BOTH)}, [], []),
+    # Small documents, skipped ones, and one converted to dollars.
+    (None, {"key_boxes": {"wages": 9999.99}}, [], []), ({"wages": 5}, {"key_boxes": {"wages": 9000}}, [], ["wages"]), (None, {"key_boxes": {"wages": 10000}}, ["wages"], []),
+    (None, {"key_boxes": {}, "skipped": "a copy"}, [], []), (None, {"foreign": True}, list(BOTH), []), ({**BOTH, "wages": 21000}, {"foreign": True}, [], ["wages"]), (BOTH, {"key_boxes": {**BOTH, "ss_wages": 0}}, [], []),
+    # A Form W-2c is no exception, and an amount that nobody prints needs no reader. When one reads it, it counts.
+    ({"wages": 101250}, {"form_type": "W-2c"}, ["federal_withholding_w2"], []), (BOTH, {"key_boxes": {**BOTH, "qualified_overtime_premium": 3000}}, [], []),
+    ({**BOTH, "qualified_overtime_premium": 900}, {"key_boxes": {**BOTH, "qualified_overtime_premium": 3000}}, [], ["qualified_overtime_premium"]),
+    # The county bill counts the property tax of Form 1098 box 10.
+    ({"mortgage_interest": 19750, "real_estate_taxes": 12400}, {"form_type": "1098", "key_boxes": {"mortgage_interest": 19750}}, [], ["real_estate_taxes"]),
+    ({"mortgage_interest": 19750, "real_estate_taxes": 12400}, {"form_type": "1098", "key_boxes": {"mortgage_interest": 19750, "real_estate_taxes": 0},
+                                                              "amount_parts": {"real_estate_taxes": [12400, -12400]}}, [], []),
+    # The cost of the sales is an amount too.
+    ({"capital_proceeds": 95000}, {"form_type": "1099-B", "key_boxes": {"capital_proceeds": 95000}, "broker_sales": [_sale("D", 95000, 90000)]}, ["reported_basis"], []),
+    ({"capital_proceeds": 95000, "reported_basis": 40000}, {"form_type": "1099-B", "key_boxes": {"capital_proceeds": 95000}, "broker_sales": [_sale("D", 95000, 90000)]}, [], ["reported_basis"]),
+    ({"capital_proceeds": 95000, "reported_basis": 40000}, {"form_type": "1099-B", "key_boxes": {"capital_proceeds": 95000}, "broker_sales": [_sale("D", 95000, 90000)],
+                                                           "read_by_person": ["broker_sales"]}, [], []),
+    # What comes off the box of interest stands on another paper.
+    ({"taxable_interest": 12000}, {"form_type": "1099-INT", "key_boxes": {"taxable_interest": 11000}, "amount_parts": {"taxable_interest": [12000, -1000]}}, [], []),
+    ({"taxable_interest": 1000}, {"form_type": "1099-INT", "key_boxes": {"taxable_interest": 11000}, "amount_parts": {"taxable_interest": [12000, -1000]}}, [], ["taxable_interest"])])
+def test_two_readers_of_a_large_document(second, changes, missing, differ):
+    assert _twice(second, **changes) == (missing, differ)
+
+
+def test_property_tax_that_the_county_bill_counts_passes_both_checks(tmp_path):
+    parts = {"amount_parts": {"real_estate_taxes": [12400, -12400]}, "key_boxes": {"mortgage_interest": 19750, "real_estate_taxes": 0}}
+    loan = _files(tmp_path, "1098", [("1 Mortgage interest received", "19,750.00"), ("10 Property tax", "12,400.00")], **parts)
+    _document(tmp_path / "documents/bill.pdf", "County tax bill 2025", [("Paid", "12,400.00")])
+    bill = {**loan, "doc_id": "bill", "file": "documents/bill.pdf", "form_type": "Property tax bill", "key_boxes": {"real_estate_taxes": 12400}}
+    del bill["amount_parts"]
+    ledger = T.load_ledger({"records": [loan, bill]})
+    assert T.unprinted_amounts(ledger, parse_utils.SourceText(tmp_path), 2025)[0] == []
+
+
+def test_a_large_business_cost_is_read_twice():
+    def costs(second):
+        row = types.SimpleNamespace(key_boxes=(), business_costs={"rent": {"amount": 45000}}, broker_sales=None, skipped=None, form_type="Schedule C expenses", read_by_person=(),
+                                    source_sha256=DIGEST, second_read=second and {"source_sha256": DIGEST, "amounts": second}, amount_parts=None)
+        return T.not_read_twice(row), T.read_differently(row)
+    assert costs(None) == (["rent"], []) and costs({"rent": 45000}) == ([], []) and costs({"rent": 4500}) == ([], ["rent"])
+    assert T._second_read_problem({"source_sha256": DIGEST, "amounts": {"rent": 9}}, {"rent": {}}) == ""
+
+
+def test_the_sales_of_a_consolidated_statement_are_no_split_of_its_1099_k():
+    boxes = {"form_1099k_box_1a": 500, "self_employment_gross": 500, "capital_proceeds": 40000}
+    changes = {"form_type": "Consolidated 1099", "key_boxes": boxes, "business_activity_id": "shop"}
+    assert _twice({"form_1099k_box_1a": 500, "capital_proceeds": 240000}, **changes) == ([], ["capital_proceeds"])
+    assert _twice(None, **changes)[0] == ["form_1099k_box_1a", "capital_proceeds"]
+
+
+def test_a_document_that_changed_is_read_again():
+    assert _twice(BOTH, digest="b" * 64) == (list(BOTH), [])
+
+
+@pytest.mark.parametrize("second, says", [
+    ("verified", "must be"), ({}, "must be"), ({"amounts": BOTH}, "must be"), ({"source_sha256": DIGEST, "amounts": BOTH, "by": "me"}, "must be"),
+    ({"source_sha256": "x", "amounts": BOTH}, "needs the source_sha256"), ({"source_sha256": DIGEST, "amounts": {}}, "needs a number"),
+    ({"source_sha256": DIGEST, "amounts": {"wages": "9"}}, "needs a number"), ({"source_sha256": DIGEST, "amounts": {"wages": float("nan")}}, "needs a number"),
+    ({"source_sha256": DIGEST, "amounts": {"wages": True}}, "needs a number"), ({"source_sha256": DIGEST, "amounts": {"salary": 9}}, "unknown categories: salary")])
+def test_a_second_read_keeps_its_amounts(second, says):
+    assert says in T._second_read_problem(second)
+    with pytest.raises(T.TieOutError, match="second_read"):
+        T.load_ledger({"records": [{"doc_id": "w2", "file": "documents/w2.pdf", "form_type": "W-2", "payer": "E", "person": "primary", "key_boxes": BOTH, "skipped": None,
+                                    "second_read": second}]})
+
+
+@pytest.mark.parametrize("second, failed, advice", [(None, False, True), (BOTH, False, False), ({**BOTH, "wages": 110250}, True, False)])
+def test_the_tie_out_stops_when_two_readers_differ(second, failed, advice):
+    record = {"doc_id": "w2", "file": "documents/w2.pdf", "form_type": "W-2", "payer": "Employer", "person": "primary", "skipped": None, "source_sha256": DIGEST, "key_boxes": BOTH}
+    if second:
+        record["second_read"] = {"source_sha256": DIGEST, "amounts": second}
+    ledger = T.load_ledger({"records": [record]})
+    report = T.evaluate(ledger, {"form_1040": {"line_1a_w2_wages": 101250, "line_25a_w2_withholding": 9000}}, ["documents/w2.pdf"])
+    assert any("two readers of the document do not agree on wages" in line for line in report.missing_result_targets) is failed
+    assert any("NO second-read" in line for line in report.advisories) is advice
+    assert bool(material_evidence._large_amounts_read_once(ledger)) is advice, "the final package stops where the tie-out only advises"
+
+
+def test_the_share_of_a_1099_k_that_was_business_is_the_answer_of_the_person():
+    gross = {"form_1099k_box_1a": 30000, "self_employment_gross": 20000, "personal_1099k": 10000}
+    changes = {"form_type": "1099-K", "key_boxes": gross, "business_activity_id": "shop"}
+    assert _twice(None, **changes)[0] == ["form_1099k_box_1a"]
+    assert _twice({"form_1099k_box_1a": 30000, "self_employment_gross": 30000}, **changes) == ([], [])
+

@@ -52,13 +52,15 @@ Ledger contract (parse_ledger.json, written by /tax-parse step 6):
        "key_boxes": {"wages": 100000.0, "federal_withholding_w2": 12000.0},
        "skipped": null,                  # or a non-empty reason string
        "foreign": false,                 # optional; true = foreign institution
-       "second_read": "match"},          # optional; "match"/"mismatch_resolved"
+       "source_sha256": "<digest>",
+       "second_read": {"source_sha256": "<the same digest>", "amounts": {"wages": 100000.0, "federal_withholding_w2": 12000.0}}},
       ...]}
 foreign feeds /tax-fbar's set-difference. Bool or absent ONLY — null is a
 hard error; when domicile is unknown, OMIT the field and flag the doc for
-follow-up instead. second_read is the A3 verification outcome for records
-with any key box ≥ $10K (/tax-parse step 6.7); a high-value record without
-it draws a tie-out advisory.
+follow-up instead. second_read holds what a second, independent reader
+took from the same file, for records with any key box ≥ $10K (/tax-parse step
+6.7). Two different amounts fail the tie-out. A record without a second read
+draws an advisory here and stops the final package.
 key_boxes are keyed by CANONICAL CATEGORY (registry below), mapped from the
 raw form boxes at parse time — the skill documents the box→category table.
 """
@@ -369,11 +371,13 @@ _BLOCKING_CATEGORIES = {
 }
 
 # A3: records with any key box at or above this get a second independent
-# extraction (/tax-parse step 6.7). Absence is an ADVISORY, not a failure —
-# the discipline is enforced at parse time; the gate makes the gap visible.
+# extraction (/tax-parse step 6.7). Absence is an ADVISORY here, so a draft can go
+# on, and `material_evidence.filing_input_issues` stops the final package for it.
+# Two readings that differ are a failure.
 _SECOND_READ_THRESHOLD = 10000.0
 
-_SECOND_READ_VALUES = {"match", "mismatch_resolved"}
+# Records from before the amounts were kept. The word alone proves nothing, so it still loads and counts as no second read.
+_OLD_SECOND_READ = {"match", "mismatch_resolved"}
 
 # The Earned Income Credit lines, and the ONE thing every other dropped figure
 # on this return has that they do not: a source document. Checks A-D all work
@@ -652,10 +656,9 @@ class LedgerRecord:
     # payers against the FBAR account table so an institution that earned
     # interest in the ledger can't silently miss FinCEN 114.
     foreign: bool = False
-    # A3 second-read verification outcome for high-value records:
-    # "match" (independent re-extraction agreed) or "mismatch_resolved"
-    # (disagreed; user confirmed the correct figure, recorded in answers.md).
-    second_read: "str | None" = None
+    # What the second reader of a high-value record took from the same file:
+    # {"source_sha256": ..., "amounts": {category: amount}}.
+    second_read: "dict | str | None" = None
     retirement_kind: "str | None" = None
     # One physical document may withhold for several other states. Preserve
     # the breakdown, not just the category total, so a computed state's
@@ -858,6 +861,63 @@ _WORKED_OUT = frozenset({
     "collectibles_long_term_gain", "qualified_overtime_premium", "mortgage_points",
 })
 _W2_STATUS_BOXES = {"1": "wages", "2": "federal_withholding_w2"}
+
+
+def _second_read_problem(value: object, costs: object = None) -> str:
+    """Why a second read is not in its form, or ""."""
+    if value is None or isinstance(value, str) and value in _OLD_SECOND_READ:
+        return ""
+    if not isinstance(value, dict) or value.keys() != {"source_sha256", "amounts"}:
+        return 'must be {"source_sha256": the digest of the file that was read, "amounts": {category: amount}}'
+    if not isinstance(value["source_sha256"], str) or not re.fullmatch("[0-9a-f]{64}", value["source_sha256"]):
+        return "needs the source_sha256 of the file that was read"
+    amounts = value["amounts"]
+    if not isinstance(amounts, dict) or not amounts or not all(type(amount) in (int, float) and math.isfinite(amount) for amount in amounts.values()):
+        return "needs a number for each category that was read"
+    unknown = sorted(redact(name) for name in amounts if name not in _ALL_CATEGORIES | {_ALL_BASIS} | set(costs or {}))
+    return f"names unknown categories: {', '.join(unknown)}" if unknown else ""
+
+
+_ALL_BASIS = "reported_basis"
+
+
+def amounts_to_read_twice(record: LedgerRecord) -> dict[str, float]:
+    """The key boxes, each business cost, and what the reported basis of all sales comes to."""
+    found = {reference: _figure(cost.get("amount")) for reference, cost in (record.business_costs or {}).items()}
+    if record.broker_sales:
+        found[_ALL_BASIS] = round(sum(_figure(sale.get(_ALL_BASIS)) for sale in record.broker_sales), 2)
+    return found | dict(record.key_boxes)
+
+
+def _answered_by_the_person(record: LedgerRecord) -> set[str]:
+    """What the person read from the paper, and the split of a Form 1099-K: how much of it was business is the person's answer."""
+    own_1099k = source_reconciliation._base_form(record.form_type) == "1099K"
+    split = set(source_reconciliation._K_ROUTES) if source_reconciliation.K_REPORTED_GROSS in dict(record.key_boxes) else set()
+    if not own_1099k:  # in a consolidated statement the proceeds are those of its Form 1099-B
+        split -= {"capital_proceeds"}
+    return set(record.read_by_person) | split | ({_ALL_BASIS} if _READ_LOTS in record.read_by_person else set())
+
+
+def not_read_twice(record: LedgerRecord) -> list[str]:
+    """The amounts of a high-value record that no second reader took from the file as it is now."""
+    amounts = amounts_to_read_twice(record)
+    if record.skipped is not None or all(abs(amount) < _SECOND_READ_THRESHOLD for amount in amounts.values()):
+        return []
+    second = record.second_read if isinstance(record.second_read, dict) else None
+    read = second["amounts"] if second and second["source_sha256"] == record.source_sha256 else {}
+    return [name for name, amount in amounts.items() if amount and name not in read and name not in _WORKED_OUT | _answered_by_the_person(record)]
+
+
+def read_differently(record: LedgerRecord) -> list[str]:
+    """The categories on which the two readers of a file do not agree. One that the record does not have counts as 0."""
+    if record.skipped is not None or not isinstance(record.second_read, dict) or record.second_read["source_sha256"] != record.source_sha256:
+        return []
+    amounts, answered = amounts_to_read_twice(record), _answered_by_the_person(record)
+
+    def same(name: str, amount: float) -> bool:
+        printed = [part for part in _breakdown(record, name) if part > 0]  # what comes off the box can stand on another paper
+        return any(abs(amount - known) < 1 for known in (amounts.get(name, 0), *([sum(printed)] if printed else [])))
+    return [name for name, amount in record.second_read["amounts"].items() if name not in answered and not same(name, amount)]
 
 
 def _breakdown(record: LedgerRecord, category: str) -> list[float]:
@@ -1589,11 +1649,8 @@ def load_ledger(raw: dict) -> "list[LedgerRecord]":
                 "truthy string here would silently corrupt the FBAR "
                 "set-difference")
         second_read = rec.get("second_read")
-        if second_read is not None and second_read not in _SECOND_READ_VALUES:
-            raise TieOutError(
-                f"{where}.second_read must be one of "
-                f"{sorted(_SECOND_READ_VALUES)} or absent, got {second_read!r}"
-                " — an unrecognized value would silently count as verified")
+        if problem := _second_read_problem(second_read, rec.get("business_costs")):
+            raise TieOutError(f"{where}.second_read {problem}")
         from agents.lib.tax_computations.federal.ira_basis import RETIREMENT_KINDS
         retirement_kind = rec.get("retirement_kind")
         if retirement_kind is not None and (not isinstance(retirement_kind, str)
@@ -4875,20 +4932,19 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         missing_targets.append(f"Individual IRA ownership/source tie-out: {exc}")
 
-    # A3: high-value records (any key box ≥ $10K) need a second independent
-    # extraction — a transposed digit there is material. Absence is an
-    # advisory (the discipline lives in /tax-parse step 6.7), never a
-    # failure.
+    # A3: a high-value record needs a second independent extraction — a transposed
+    # digit or the amount of another box is material there. Its absence is an
+    # advisory, so a draft can go on; the final package stops for it.
     for rec in ledger:
-        if rec.skipped is not None or rec.second_read is not None:
-            continue
-        big = max((abs(amt) for _, amt in rec.key_boxes), default=0.0)
-        if big >= _SECOND_READ_THRESHOLD:
+        if differ := read_differently(rec):
+            missing_targets.append(
+                f"{redact(rec.doc_id)}: the two readers of the document do not agree on {', '.join(differ)}. Ask the person to look at the paper. If the record is "
+                "wrong, correct it. If the second reader is wrong, name the category in read_by_person (broker_sales for reported_basis). If another document already "
+                "counts the amount, record 0 here and both in amount_parts, such as [12400.00, -12400.00]. Then build the ledger again")
+        if missing := not_read_twice(rec):
             advisories.append(
-                f"{rec.doc_id}: key box of {big:,.2f} (≥ "
-                f"{_SECOND_READ_THRESHOLD:,.0f}) has NO second-read "
-                "verification — re-extract the key boxes independently "
-                "(/tax-parse step 6.7) before trusting the sums")
+                f"{redact(rec.doc_id)}: an amount of {_SECOND_READ_THRESHOLD:,.0f} or more, and NO second-read of {', '.join(missing)}. "
+                "Read them again independently (/tax-parse step 6.7): the final package stops without it")
 
     # The EIC, which no check above can reach — see _EIC_LINES.
     #

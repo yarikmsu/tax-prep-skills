@@ -2704,7 +2704,8 @@ def _bind_trade(ws):
                              key_boxes={"self_employment_book_gross": trade["line_1_gross_receipts"]},
                              business_receipts=[dict(payment_id="sale", amount=trade["line_1_gross_receipts"],
                                                      reported_by=[])],
-                             business_costs={"s": dict(category="supplies", amount=supplies, allowed=supplies, business_use=1)}))
+                             business_costs={"s": dict(category="supplies", amount=supplies, allowed=supplies, business_use=1)},
+                             second_read={"source_sha256": digest, "amounts": {"self_employment_book_gross": trade["line_1_gross_receipts"], "s": supplies}}))
     PR.write_ledger(ws)
     trade["activities"][0]["expense_review"] = dict(
         reviewed=True, participants=["primary"], qualified_joint_venture=False, returns=0, cost_of_goods=0,
