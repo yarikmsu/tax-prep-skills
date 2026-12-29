@@ -2,7 +2,6 @@
 
 The household is the invented one of tests/fixtures/projection: $60,000 of pay by June 30, $343 owed for the year."""
 
-import datetime
 import json
 import shutil
 from pathlib import Path
@@ -90,22 +89,26 @@ def test_other_answers_about_a_job_are_signs_of_pay(report, answer):
     assert "ytd.wages is not answered" in report(change)
 
 
-def test_a_projection_without_wages_says_so(report, capsys):
+def test_a_projection_without_wages_says_so(report):
     """A retiree and a person who forgot the paystub look the same, so it is said and not refused."""
-    note = "No wages are entered"
-    inputs, law = _load("projection_inputs.json"), _load("tax_law_2026.json")
-    def text():
-        return P.render_markdown(P.build_report(inputs, _load("taxpayer_profile.json"), law, None, 2026, datetime.date(2026, 6, 30)))
-    assert note not in text()
-    inputs["ytd"] = dict.fromkeys(inputs["ytd"])
-    assert note in text()
+    def notes(**found):
+        return " ".join(found["left_out_notes"])
+    assert "NO WAGES ENTERED" not in notes(**report())
+    assert "NO WAGES ENTERED" in notes(**report(lambda inputs: inputs.update(ytd=dict.fromkeys(inputs["ytd"]))))
 
 
 def test_tax_withheld_from_a_pension_says_what_to_enter(report):
     def pension(inputs):
         inputs["ytd"] = {**dict.fromkeys(inputs["ytd"]), "federal_withholding": 4000}
         inputs["forecast_overrides"]["other_income"] = 60000
-    assert "from a pension and there is no job, enter 0" in report(pension)
+    assert "enter 0 if nobody has a job" in report(pension)
+
+
+@pytest.mark.parametrize("key", ["federal_withholding", "state_withholding"])
+def test_a_retiree_is_not_told_that_the_withholding_is_zero(key):
+    """Told "enter 0" without a paystub, a retiree would lose the tax that the pension withheld."""
+    problem = wh.pay_figure_problem({"ytd": {}}, key, 12000)
+    assert "pensions" in problem and "only if nothing was" in problem
 
 
 @pytest.mark.parametrize("state, stops", [({}, True), ({"code": "TX", "type": "none", "brackets": {}}, False)])
@@ -154,8 +157,8 @@ def test_an_answer_about_a_child_is_true_or_false(report, answer):
 def test_a_child_born_after_the_year_does_not_count(report):
     found = report(profile_change=_child(dob="2027-02-01"))
     assert "Dependent #1" in found and "after 2026" in found and "take this person out" in found
-    # Nobody answered yet, so the child counts for nothing.
-    assert report(profile_change=_child(dob="2027-02-01", ctc_eligible=None))["federal"]["total_tax"] == 16458.90
+    # California gives its credit for every dependent on the profile, so an open answer stops too.
+    assert "after 2026" in report(profile_change=_child(dob="2027-02-01", ctc_eligible=None))
     assert report(profile_change=_child(dob="2026-12-31"))["federal"]["total_tax"] == 14458.90
 
 

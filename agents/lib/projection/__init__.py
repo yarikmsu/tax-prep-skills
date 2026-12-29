@@ -1398,8 +1398,9 @@ def pay_figure_problem(inputs: dict, key: str, on_the_return: float = 0.0) -> st
     if ytd.get(key) is not None or not (on_the_return or any(_num(ytd.get(name), f"ytd.{name}") for name in _PAY_FIGURES)
                                         or any(_num(overrides.get(name), name) for name in _PAY_ANSWERS)):
         return ""
-    return (f"ytd.{key} is not answered, and other figures say that there is pay or tax withheld. Read it from the last paystub, or enter 0 if "
-            "there is none" + ("; if the tax was withheld from a pension and there is no job, enter 0" if key == "wages" else ""))
+    ask = ("Read it from the last paystub, or enter 0 if nobody has a job" if key == "wages" else
+           "Add up what was withheld so far this year from pay, pensions and other payments, and enter 0 only if nothing was")
+    return f"ytd.{key} is not answered, and other figures say that there is pay or tax withheld. {ask}"
 
 
 def require_pay_figures(inputs: dict, *keys: str, on_the_return: float = 0.0) -> None:
@@ -3190,6 +3191,8 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
         adjustments_note=" ".join(filter(None, (_adjustments_note(proj, state), unused_loss_note(
             inputs.get("forecast_overrides") or {}, profile.get("prior_year") or {})))) or None,
         left_out_notes=[
+            *([] if proj.wages else ["NO WAGES ENTERED: this projection counts no job. If somebody has one, fill in `ytd` from the last paystub: "
+                                     "the tax here is too low without it."]),
             *_left_out_notes(federal, inputs.get("forecast_overrides") or {}, counted_benefits=(
                 state_schedule is not None and bool((forecast or {}).get("taxable_social_security"))),
                 year=year),
