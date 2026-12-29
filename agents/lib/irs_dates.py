@@ -27,6 +27,9 @@ sufficient for every date this toolkit dates. A state whose law has not been
 read here rolls past weekends only, as a labelled degrade rather than a claim
 about its law.
 
+The one-year line between short- and long-term is here too (`holding_period`),
+because the harvest, crypto, ESPP and Form 1099-B readers each had their own.
+
 Holiday set: the federal legal holidays observed in DC plus DC Emancipation
 Day. Inauguration Day (Jan 20 every 4th year) is deliberately omitted — no
 §6654/§6072 deadline can roll onto it (the longest roll from Jan 15 ends
@@ -39,6 +42,7 @@ Emancipation Day observed → tax day Apr 18 2022).
 import datetime
 import sys
 from pathlib import Path
+from typing import Literal
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 # The state-code DOMAIN, imported rather than re-listed. `capabilities` owns the
@@ -50,6 +54,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from agents.lib.capabilities import _USPS_STATES  # noqa: E402
 
 _ONE_DAY = datetime.timedelta(days=1)
+
+
+def anniversary(acquired: datetime.date, years: int = 1) -> datetime.date:
+    """The last day of that many calendar years. A sale must be later to be held longer.
+
+    Pub. 544 counts from the day AFTER the purchase through the day of the sale,
+    so a year across February 29 has 366 days and is still not MORE than one.
+    """
+    start = acquired + _ONE_DAY
+    try:
+        return start.replace(year=start.year + years) - _ONE_DAY
+    except ValueError:  # counted from February 29
+        return datetime.date(start.year + years, 2, 28)
+
+
+def holding_period(acquired: datetime.date, sold: datetime.date) -> 'Literal["short", "long"]':
+    """Long-term means held MORE than one calendar year (§1222)."""
+    return "long" if sold > anniversary(acquired) else "short"
 
 
 def _nth_weekday(year: int, month: int, weekday: int, n: int) -> datetime.date:

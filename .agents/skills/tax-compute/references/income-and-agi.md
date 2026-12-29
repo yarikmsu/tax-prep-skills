@@ -456,7 +456,8 @@ Reg. §1.988-2(b) split:
   `long_term` from the holding period using the **one-year calendar-anniversary
   rule (§1222): held MORE THAN ONE YEAR, NOT a 365-day count** — a bond bought
   2023-07-01 and sold 2024-07-01 is held exactly one year → SHORT-term (even
-  though 366 days elapsed across the leap day).
+  though 366 days elapsed across the leap day). Count from the day AFTER the purchase: bought
+  2023-02-28, the year ends on 2024-02-29.
 - **Do NOT net the two** — an exchange gain and a market loss of opposite sign
   land on different lines with different character; reporting the lump total as
   one capital figure misclassifies (and often understates) the ordinary FX

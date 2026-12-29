@@ -200,8 +200,8 @@ def test_leap_year_exact_one_year_is_short_term():
 
 def test_holding_period_feb29_acquisition():
     # Acquired Feb 29 (leap) → holding starts Mar 1; long-term iff sold on/after Mar 1 next yr.
-    assert ci._holding_period(datetime.date(2024, 2, 29), datetime.date(2025, 2, 28)) == "short"
-    assert ci._holding_period(datetime.date(2024, 2, 29), datetime.date(2025, 3, 1)) == "long"
+    assert ci.holding_period(datetime.date(2024, 2, 29), datetime.date(2025, 2, 28)) == "short"
+    assert ci.holding_period(datetime.date(2024, 2, 29), datetime.date(2025, 3, 1)) == "long"
 
 
 def test_fifo_splits_across_two_lots_oldest_first():

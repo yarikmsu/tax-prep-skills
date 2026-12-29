@@ -12,7 +12,9 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from agents.lib.irs_dates import (  # noqa: E402
+    anniversary,
     dc_legal_holidays,
+    holding_period,
     next_business_day,
     next_business_day_state,
     state_conforms_to_federal_holidays,
@@ -304,3 +306,24 @@ class TestTheUnmodelledHalfOfCaliforniasHolidaySet:
             "Settle the roll against FTB's own published date for it before "
             "adding the §6700 half; rolling on unverified authority is how a "
             "timely payment is published late")
+
+
+class TestHoldingPeriod:
+    """Pub. 544, "Long and Short Term": count from the day AFTER the purchase,
+    through the day of the sale; long is more than one year of those days."""
+
+    @pytest.mark.parametrize("acquired,last_short", [
+        ("2024-06-17", "2025-06-17"),  # Pub. 544's own example
+        ("2025-12-15", "2026-12-15"),
+        ("2024-01-15", "2025-01-15"),  # 366 days, still one year
+        ("2027-06-15", "2028-06-15"),
+        ("2024-02-29", "2025-02-28"),  # counted from March 1
+        ("2024-02-28", "2025-02-28"),  # counted from February 29
+        ("2027-02-28", "2028-02-29"),  # counted from March 1, so February 29 is the year's last day
+        ("2026-12-31", "2027-12-31"),
+    ])
+    def test_the_year_ends_by_the_calendar(self, acquired, last_short):
+        bought, last = map(datetime.date.fromisoformat, (acquired, last_short))
+        assert anniversary(bought) == last
+        assert holding_period(bought, last) == "short"
+        assert holding_period(bought, last + datetime.timedelta(days=1)) == "long"

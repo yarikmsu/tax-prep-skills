@@ -73,6 +73,28 @@ def test_holding_period_exact_365_days_is_short():
     assert lh.derive_holding_period(acq, sell) == "short"
 
 
+def _scan_across_a_leap_day(as_of, lots, txns=()):
+    result, law = _load("result.json"), _load("tax_law_2026.json")
+    result["meta"]["tax_year"] = law["tax_year"] = 2025
+    holdings = _holdings_with(lots, list(txns))
+    holdings.update(as_of=as_of, planned_purchases_through="2025-06-30")
+    holdings["transaction_coverage"].update({"from": "2024-12-01", "through": "2025-06-30"})
+    return lh.build_harvest(result, _load("taxpayer_profile.json"), law, holdings, 2025, name="leap",
+                            today=datetime.date.fromisoformat(as_of))
+
+
+def test_a_sale_one_year_after_a_purchase_is_short_term_across_a_leap_day():
+    # Bought 2024-01-15: 366 days to 2025-01-15, and one year. The $2,000 comes off short-term
+    # gains taxed at 24% (480), not off long-term gains at 15% (300); both also save 3.8% NIIT (76).
+    lot = dict(_losing_lot("A", "VTI", "2024-01-15", 100))
+    on_the_day, day_after = (_scan_across_a_leap_day(day, [lot]) for day in ("2025-01-15", "2025-01-16"))
+    assert (on_the_day.st_loss_harvested, on_the_day.lt_loss_harvested) == (2000, 0)
+    assert (day_after.st_loss_harvested, day_after.lt_loss_harvested) == (0, 2000)
+    assert (on_the_day.fed_savings, day_after.fed_savings) == (556, 376)
+    assert [report.lots[0].holding_period for report in (on_the_day, day_after)] == ["short", "long"]
+    assert (on_the_day.sale_valid_through, day_after.sale_valid_through) == ("2025-01-15", "2025-05-31")
+
+
 def test_holding_period_one_day_past_year_is_long():
     acq = datetime.date(2025, 12, 14)
     sell = datetime.date(2026, 12, 15)
@@ -3095,11 +3117,10 @@ def test_a_caution_stands_only_where_it_can_matter():
     """One sale with nothing in its way brought about 25 cautions, most about other people's cases."""
     one = _scan([_losing_lot("A", "VTI", "2024-01-01", 10)], [])[0]
     bought = _scan([_losing_lot("A", "VTI", "2024-01-01", 10)], [_in_window_buy("VTI", 4)])[0]
-    a_year = _scan([_losing_lot("A", "VTI", "2025-12-14", 10)], [])[0]
     in_a_401k = _scan([_losing_lot("A", "VTI", "2024-01-01", 10),  # at a gain, so it is in no table
                        _losing_lot("I", "BND", "2024-01-01", 10, "401(k)") | {"tax_advantaged": True, "current_value": 5000}], [])[0]
-    for text, shown in (("Wash-sale matching uses the plan's sale order", bought), ("Basis can follow a later sale", bought),
-                        ("Holding period uses fixed 365-day comparison", a_year), ("Holding period uses", bought), ("lots are excluded from harvest", in_a_401k)):
+    for text, shown in (("Wash-sale matching uses the plan's sale order", bought), ("Basis can follow a later sale", bought), ("Holding days carried over", bought),
+                        ("lots are excluded from harvest", in_a_401k)):
         assert text in _cautions(shown) and text not in _cautions(one), text
     # What every seller must still know, whatever the plan.
     for text in ("A purchase inside an IRA, a 401(k) or an HSA counts too", "Different tickers require", "Accounts are pooled", "do not buy VTI", "TRADE dates",
@@ -3891,13 +3912,22 @@ def test_two_sales_passing_basis_into_one_lot_fill_its_shares_in_turn():
 
 
 @pytest.mark.parametrize("acquired,term", [("2025-12-25", "short"), ("2025-12-24", "long")])
-def test_a_tacked_holding_period_is_long_term_only_past_365_days(acquired, term):
+def test_a_tacked_holding_period_is_long_term_only_past_one_year(acquired, term):
     # 355 or 356 days held, plus the 10 days the replacement lot has been held.
     lots = [_losing_lot("S", "VTI", acquired, 10), _losing_lot("T", "VTI", "2026-12-05", 10, "T")]
     report, by_id = _scan(lots, [_in_window_buy("VTI", 10, "T", "2026-12-05")])
     assert report.planned_sale_lot_ids == ["S", "T"]
     expected = {"short": (400, 0), "long": (0, 400)}[term]
     assert (by_id["T"].short_term_loss, by_id["T"].long_term_loss) == expected
+
+
+def test_carried_days_are_counted_and_not_put_across_a_leap_day():
+    # 352 days and 14 days, and no February 29 in either: more than one year. Moved back 366
+    # days from the sale they would cross one and read as short-term, a larger saving.
+    report = _scan_across_a_leap_day("2025-02-20", [_losing_lot("S", "VTI", "2024-03-05", 10), _losing_lot("T", "VTI", "2025-02-06", 10, "T")],
+                                     [_in_window_buy("VTI", 10, "T", "2025-02-06")])
+    assert report.planned_sale_lot_ids == ["S", "T"]
+    assert (report.st_loss_harvested, report.lt_loss_harvested) == (0, 400)
 
 
 def test_a_matched_purchase_ends_the_dates_the_figures_hold_for():

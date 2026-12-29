@@ -3848,6 +3848,20 @@ class TestESPPDisposition:
                                      "2020-01-01", "2020-06-30", "2022-01-02")
         assert r["classification"] == "qualifying"
 
+    @pytest.mark.parametrize("grant,bought,sold,kind,term", [
+        # The year from February 28, 2027 starts on March 1 and ends on February 29, 2028.
+        ("2025-08-31", "2027-02-28", "2028-02-29", "disqualifying", "short"),
+        ("2025-08-31", "2027-02-28", "2028-03-01", "qualifying", "long"),
+        # So do the two years from a grant on February 28, 2026.
+        ("2026-02-28", "2026-08-31", "2028-02-29", "disqualifying", "long"),
+        ("2026-02-28", "2026-08-31", "2028-03-01", "qualifying", "long"),
+    ])
+    def test_the_years_are_counted_from_the_day_after(self, grant, bought, sold, kind, term):
+        r = compute_espp_disposition(100, 20, 30, 17, 4000, grant, bought, sold)
+        assert (r["classification"], r["term"]) == (kind, term)
+        # Box 4 less box 5, 13 a share; or the smaller grant discount, 3 a share.
+        assert r["ordinary_income"] == (1300 if kind == "disqualifying" else 300)
+
     def test_purchase_before_grant_hard_errors(self):
         with pytest.raises(ValueError, match="precedes grant_date"):
             compute_espp_disposition(100, 10, 12, 8.5, 1500,
