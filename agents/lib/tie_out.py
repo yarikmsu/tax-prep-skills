@@ -1009,12 +1009,15 @@ _LESS_IS_NOT_LESS_TAX = {
     "hsa_contributions", "qualified_dividends", "qbi_dividends", "us_obligation_interest", "rental_operating_expenses", "employer_stock_basis_adjustment",
     "qualified_tips", "qualified_overtime_premium"}
 _NO_SUCH_AMOUNT = 1e12
-COUNTED_IN, CONFIRMED = "counted_in", "confirmed_by_person"
+COUNTED_IN, CONFIRMED, HELD_SHORT = "counted_in", "confirmed_by_person", "held_too_short"
+# Less of these is more tax, and it still needs its reason: 40,000 of qualified dividends were taxed at the full rate for no reason. The rate is that of
+# shares held for more than these days, of the 121 around the ex-dividend date (IRC 1(h)(11)(B)(iii)) or of the 91 (IRC 199A(b)(2)(B), regulation 1.199A-3(c)(2)(ii)).
+_DAYS_TO_HOLD = {"qualified_dividends": 60, "qbi_dividends": 45}
 # The adjustments that Schedule B names for the lines under interest and dividends.
 _INTEREST_REASONS = ("nominee", "accrued_interest", "bond_premium", "oid_adjustment")
 _TAKEN_OFF_REASONS = {
     "taxable_interest": (*_INTEREST_REASONS, "reported_before"), "tax_exempt_interest": _INTEREST_REASONS, "municipal_interest": _INTEREST_REASONS,
-    "ordinary_dividends": ("nominee", "in_wages"), **dict.fromkeys(("fund_ordinary_dividends", "capital_gain_distributions", "exempt_interest_dividends"), ("nominee",))}
+    "ordinary_dividends": ("nominee", "in_wages"), "qualified_dividends": (HELD_SHORT, "nominee"), "qbi_dividends": (HELD_SHORT, "nominee"), **dict.fromkeys(("fund_ordinary_dividends", "capital_gain_distributions", "exempt_interest_dividends"), ("nominee",))}
 # Two of these are never the same money. A part of a box, such as the REIT dividends in the ordinary ones, is no other share of it.
 _SHARES = frozenset({"taxable_interest", "ordinary_dividends", "capital_gain_distributions", "tax_exempt_interest", "miscellaneous_other_income", "self_employment_gross",
                      "personal_1099k", "state_refund_1099g", "unemployment_compensation", "government_family_leave", "rental_gross_rents", "gambling_winnings", "capital_proceeds"})
@@ -1035,6 +1038,33 @@ def _is_a_share(record: LedgerRecord, category: str) -> bool:
     return False
 
 
+# The words that a name shares with those of other payers.
+_ANY_PAYER = frozenset("THE AND OF FOR INC CO CORP CORPORATION COMPANY LLC LLP LP LTD PLC NA FSB BANK TRUST FUND FUNDS FINANCIAL SECURITIES SERVICES SERVICE BROKERAGE INVESTMENTS "
+                       "INVESTMENT CAPITAL GROUP HOLDINGS NATIONAL FIRST AMERICAN FEDERAL CREDIT UNION SAVINGS US USA CLEARING ACCOUNT ACCOUNTS CONSOLIDATED STATEMENT".split())
+# "Account number 1234-5678" and "Account Alpha", and not "Account closing value".
+_ACCOUNT_LINE = re.compile(r"^\W*(?:your )?account(?:\s*(?:number|no\b\.?|id\b|#))?\s*[:#]?\s+(\S*\d\S*|\S+(?=\s*$))", re.IGNORECASE | re.MULTILINE)
+_PAID_LINE = re.compile(r"^\W*(?:date )?paid(?: on)?\b|^\W*(?:payment|pay) date\b", re.IGNORECASE)
+
+
+def _name_words(name: str) -> set[str]:
+    return {word for word in re.findall(r"[A-Z0-9]+", name.upper()) if len(word) > 1} - _ANY_PAYER
+
+
+def _another_payment(record: LedgerRecord, other: LedgerRecord, sources: parse_utils.SourceText) -> str:
+    """Why two documents do not show the same money, "" when they can. Two payers once paid 20,000 each, and one payment was taken off as a copy of the other."""
+    here, there = ("\n".join(sources.pages(row.file).values()) if _is_pdf(row) else "" for row in (record, other))
+    mine, its = _name_words(record.payer), _name_words(other.payer)
+    # A broker's statement names the fund whose own form counts the same dividend, and the other way round.
+    same_name = " ".join(record.payer.upper().split()) == " ".join(other.payer.upper().split())
+    if not same_name and not mine & its and not (mine and mine <= _name_words(there)) and not (its and its <= _name_words(here)):
+        return "the two papers name different payers"
+    accounts = [{re.sub(r"\W", "", name).upper()[-4:] for name in _ACCOUNT_LINE.findall(text)} for text in (here, there)]
+    if all(accounts) and not accounts[0] & accounts[1]:
+        return "the two papers name different accounts"
+    days = [{day for line in text.splitlines() if _PAID_LINE.search(line) for day in source_reconciliation._dates_in(line)} for text in (here, there)]
+    return "the two papers name different days of payment" if all(days) and not days[0] & days[1] else ""
+
+
 def _counted_there(category: str, amount: float, other: LedgerRecord | None, used: Counter) -> str:
     """Why another document does not already count an amount, "" when it does. It counts an amount once, for one document."""
     counted = dict(other.key_boxes).get(category, 0) if other is not None else 0  # a skipped record has no boxes
@@ -1045,6 +1075,55 @@ def _counted_there(category: str, amount: float, other: LedgerRecord | None, use
         return f"{redact(other.doc_id)} counts another amount of {category}"
     used[other.doc_id, category] += amount
     return f"{redact(other.doc_id)} counts less {category} than all that is taken off for it" if used[other.doc_id, category] > counted + 1 else ""
+
+
+# What the label of an amount says when it is that adjustment. The closing value of an account once passed as a bond premium.
+_LABEL_OF_A_REASON = {reason: re.compile(words, re.IGNORECASE) for reason, words in {
+    "bond_premium": r"premium|amorti[sz]", "accrued_interest": r"accrued|purchased interest|interest (?:paid|purchased|bought)",
+    "oid_adjustment": r"\bOID\b|original issue|acquisition premium|discount", "nominee": r"nominee|owner|share|portion|behalf|belong|joint|interest|dividend|distribution|gain",
+    "reported_before": r"report|previous|prior|earlier|already|before|interest", "in_wages": r"wage|compensation|restricted|dividend|award|\bW-?2\b",
+    HELD_SHORT: r"\bheld\b|holding|non-?\s?qualified|not qualified"}.items()}
+
+
+def _lines_with_the_reason(reason: str, amount: float, text: str) -> int:
+    """How many different lines print an amount as this adjustment: the label stands on its line, over an amount that has no words of its own, or over the
+    column of a table."""
+    found, label, over = set(), "", False
+    words = _LABEL_OF_A_REASON[reason]
+    for line in text.splitlines():
+        amounts = source_reconciliation._ROW_AMOUNT.findall(line)
+        own_words = bool(re.search(r"[A-Za-z]{3}", line))
+        if printed_cents(amount) in parse_utils._printed_numbers(line) and (
+                words.search(line) or not own_words and words.search(label) or len(amounts) > 1 and over):
+            found.add(" ".join(line.split()))
+        if own_words:
+            label = line
+        over = over or bool(words.search(line)) and not amounts
+    return len(found)
+
+
+_DAYS_HELD = re.compile(r"\bdays held\b[^\n]*?(?<![\d.,])(\d{1,3})[ \t]*$", re.IGNORECASE | re.MULTILINE)
+
+
+def _held_too_short(category: str, paper: LedgerRecord | None, sources: parse_utils.SourceText) -> bool:
+    """Whether a paper says for each holding that it was held for too few days."""
+    days = [int(day) for text in (sources.pages(paper.file).values() if paper and _is_pdf(paper) else ()) for day in _DAYS_HELD.findall(text)]
+    return bool(days) and max(days) <= _DAYS_TO_HOLD.get(category, 0)
+
+
+def _shown_for(record: LedgerRecord, category: str, row: dict, paper: LedgerRecord | None, sources: parse_utils.SourceText, used: Counter) -> str:
+    """Why a paper does not show an adjustment for the reason of its row, or shows it for another row already."""
+    amount, reason = row["amount"], row["reason"]
+    if reason == HELD_SHORT and _held_too_short(category, paper, sources):
+        return ""
+    if (problem := _shown_by(record, category, amount, paper, sources)) or paper is None:
+        return problem
+    lines = 1
+    if _is_pdf(paper) and not (lines := _lines_with_the_reason(reason, amount, "\n".join(sources.pages(paper.file).values()))):
+        return (f"{redact(paper.doc_id)} prints the amount, and not as {reason.replace('_', ' ')}. Give the paper that names it so. If no paper does, ask the person, and write "
+                f'"{CONFIRMED}": true in place of doc_id')
+    used[paper.doc_id, category, printed_cents(amount)] += 1
+    return f"{redact(paper.doc_id)} prints the amount for fewer rows than take it off" if used[paper.doc_id, category, printed_cents(amount)] > lines else ""
 
 
 def _shown_by(record: LedgerRecord, category: str, amount: float, paper: LedgerRecord | None, sources: parse_utils.SourceText) -> str:
@@ -1065,13 +1144,21 @@ def _taken_off_income(record: LedgerRecord, records: dict[str, LedgerRecord], so
     stops, notes = [], []
     for category, parts in (record.amount_parts or {}).items():
         less = [-part for part in parts if part < 0]
-        if not less or not _less_is_less_tax(category) or _is_a_share(record, category):
+        if not less or not (_less_is_less_tax(category) or category in _DAYS_TO_HOLD) or _is_a_share(record, category):
             continue
         if category == "ss_benefits":  # box 5 can be below zero, when more was paid back than was paid
             if any(_shown_by(record, category, amount, record, sources) for amount in less):
                 stops.append(f"amount_parts takes something off {category} that is no box 5 below zero of this document. Record box 5 of each form")
             continue
         rows = (record.taken_off or {}).get(category, [])
+        if category in _DAYS_TO_HOLD and not rows:
+            if _held_too_short(category, record, sources):
+                notes.append(f"a part of {category} was taken off: the document says that the shares were held for too few days")
+            else:
+                stops.append(f"amount_parts takes something off {category} without a reason, and that raises the tax. If the shares were held for more than "
+                             f"{_DAYS_TO_HOLD[category]} days around the dividend, take the negative part out. If not, write in taken_off the amount, the reason "
+                             f'"{HELD_SHORT}", and the doc_id of the paper that shows the days, or "{CONFIRMED}": true after you asked the person')
+            continue
         if category == "self_employment_gross":
             stops.append("amount_parts takes something off self_employment_gross. Record the whole box. For a box that is partly no business income, write the parts of the other "
                          "category too. When a Form 1099-K and a Form 1099-NEC count the same payment, the receipt-level book says so: references/source-reconciliation.md")
@@ -1084,16 +1171,18 @@ def _taken_off_income(record: LedgerRecord, records: dict[str, LedgerRecord], so
             continue
         for row in rows:
             amount, reason, paper = row["amount"], row["reason"], records.get(row.get("doc_id", ""))
-            if CONFIRMED in row:
-                problem = ""
-            elif reason == COUNTED_IN:
+            if reason == COUNTED_IN:
                 problem = "a document cannot count its own amount twice" if row["doc_id"] == record.doc_id else _counted_there(category, amount, paper, used)
+                if not problem and CONFIRMED not in row and paper is not None and (apart := _another_payment(record, paper, sources)):
+                    problem = (f"{apart}, and an equal amount alone does not make two payments one. If it is the same money all the same, ask the person, and add "
+                               f'"{CONFIRMED}": true beside doc_id')
             else:
-                problem = _shown_by(record, category, amount, paper, sources)
+                problem = "" if CONFIRMED in row else _shown_for(record, category, row, paper, sources, used)
             if problem:
                 stops.append(f"taken_off for {category}: {problem}. Correct the row, or take the negative part out and record the whole box")
             else:
-                shown = "the person said so, and no paper was checked" if CONFIRMED in row else f"see {redact(row['doc_id'])}"
+                shown = "the person said so, and no paper was checked" if "doc_id" not in row else f"see {redact(row['doc_id'])}" + (
+                    ", which names another payer, account or day. The person said that it is the same money" if CONFIRMED in row else "")
                 notes.append(f"{'all' if printed_cents(amount) == printed_cents(sum(part for part in parts if part > 0)) else 'a part'} of {category} was taken off as "
                              f"{reason.replace('_', ' ')}: {shown}")
     return stops, notes
@@ -1160,7 +1249,8 @@ def _otherwise_on_paper(record: LedgerRecord, sources: parse_utils.SourceText, y
                      'year is recorded as skipped, with its source_form.tax_year. If the person reads the year of the return on it, name "tax_year" in read_by_person')
     if record.foreign or _is_w2c(record.form_type):
         return found
-    names = [name for name in source_reconciliation.income_beside_labels(pages, dict(record.key_boxes), record.amount_parts or {}, record.taken_off or ()) if name not in record.read_by_person]
+    names = [name for name in source_reconciliation.income_beside_labels(pages, dict(record.key_boxes), record.amount_parts or {}, record.taken_off or (), record.form_type)
+             if name not in record.read_by_person]
     if names:
         found.append(f"the document prints another amount beside the box of {', '.join(names)} than the record has. Read the box again, and add the category if "
                      "the record lost it. If the record is right, ask the person to read that box, then name the category in read_by_person")
@@ -2327,18 +2417,19 @@ def _check_taken_off(taken_off: object, parts: dict[str, list[float]]) -> None:
     if not isinstance(taken_off, dict):
         raise ValueError("taken_off must be an object of lists")
     for category, rows in taken_off.items():
-        if category not in _ALL_CATEGORIES or category in _LESS_IS_NOT_LESS_TAX:
-            raise ValueError("taken_off may only name a category of income. A deduction, tax withheld or qualified dividends need no row")
+        if category not in _ALL_CATEGORIES or category in _LESS_IS_NOT_LESS_TAX - _DAYS_TO_HOLD.keys():
+            raise ValueError("taken_off may only name a category of income. A deduction or tax withheld needs no row")
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             raise ValueError("taken_off needs a list of rows for each category")
         reasons = {COUNTED_IN, *_TAKEN_OFF_REASONS.get(category, ())}
         for row in rows:
-            if row.keys() not in ({"amount", "reason", "doc_id"}, {"amount", "reason", CONFIRMED}):
+            if row.keys() not in ({"amount", "reason", "doc_id"}, {"amount", "reason", CONFIRMED}) and not (
+                    row.keys() == {"amount", "reason", "doc_id", CONFIRMED} and row["reason"] == COUNTED_IN):
                 raise ValueError(f"each row of taken_off needs amount, reason, and either doc_id or {CONFIRMED}")
             if not isinstance(row["reason"], str) or row["reason"] not in reasons:
                 raise ValueError(f"the reason in taken_off for {category} must be one of {', '.join(sorted(reasons))}")
-            if CONFIRMED in row and (row[CONFIRMED] is not True or row["reason"] == COUNTED_IN):
-                raise ValueError(f"{CONFIRMED} in taken_off is true, or it is left out. {COUNTED_IN} needs the doc_id of the other document instead")
+            if CONFIRMED in row and (row[CONFIRMED] is not True or row["reason"] == COUNTED_IN and "doc_id" not in row):
+                raise ValueError(f"{CONFIRMED} in taken_off is true, or it is left out. {COUNTED_IN} needs the doc_id of the other document too")
             if "doc_id" in row and not isinstance(row["doc_id"], str):
                 raise ValueError("doc_id in taken_off must be a string")
             if type(row["amount"]) not in (int, float) or not 0 < row["amount"] < _NO_SUCH_AMOUNT:

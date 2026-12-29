@@ -1008,9 +1008,22 @@ _CAPTIONED = {box: re.compile(rf"(?:^|[\s|])(?:box\s*)?{box[1]}[.:)]?[ \t]+{word
                               r"(?![\d,.]*\d)(?![ \t]*[a-z])", re.IGNORECASE) for box, words in _CAPTIONS.items()}
 
 
-def captioned(text: str) -> Labelled:
+# Forms 1099-SA, 1099-Q and 1099-QA have a "gross distribution" in box 1 too, and it is no money out of a retirement account.
+_PAYS_OUT = re.compile(r"1099\W?(SA|QA|Q|R)(?![A-Z])", re.IGNORECASE)
+
+
+def _is_of_1099_r(text: str, at: int, form: str) -> bool:
+    """Whether a "gross distribution" at this place is that of a Form 1099-R: by the last form that the paper names above it, else the only one that it
+    names, else the form of the record. Without any of them it is one."""
+    named = [(its.start(), its[1].upper()) for its in _PAYS_OUT.finditer(text)]
+    kinds = [kind for start, kind in named if start < at][-1:] or list({kind for _, kind in named}) or [kind.upper() for kind in _PAYS_OUT.findall(form)]
+    return len(set(kinds)) != 1 or kinds[0] == "R"
+
+
+def captioned(text: str, form: str = "") -> Labelled:
     """The amounts that a page prints on one line with their own box number and label. A form that prints its amounts under a row of labels gives none."""
-    return [(box, (-1 if sign else 1) * float(amount.replace(",", ""))) for box, pattern in _CAPTIONED.items() for sign, amount in pattern.findall(text)]
+    return [(box, (-1 if its[1] else 1) * float(its[2].replace(",", ""))) for box, pattern in _CAPTIONED.items() for its in pattern.finditer(text)
+            if box[0] != "R" or _is_of_1099_r(text, its.start(), form)]
 
 
 def differs(category: str, amounts: list[float], key_boxes: dict, parts: dict, taken: Container[str] = ()) -> bool:
@@ -1021,9 +1034,9 @@ def differs(category: str, amounts: list[float], key_boxes: dict, parts: dict, t
     return all(abs(amount - recorded) > 1 for amount in amounts)
 
 
-def income_beside_labels(text: str, key_boxes: dict, parts: dict, taken: Container[str] = ()) -> list[str]:
+def income_beside_labels(text: str, key_boxes: dict, parts: dict, taken: Container[str] = (), form: str = "") -> list[str]:
     """The categories whose recorded amount is not the one that the text prints beside the box. A category that the record lost counts as 0."""
-    read = income_of(captioned(text))
+    read = income_of(captioned(text, form))
     if bonds := key_boxes.get("us_obligation_interest"):  # box 3 can stand in a layout that shows no label beside its amount
         read = {name: [*amounts, *(amount + bonds for amount in amounts)] if name == "taxable_interest" else amounts for name, amounts in read.items()}
     if (listed := parts.get("taxable_interest")) and "taxable_interest" in read and "OID" in forms_in(text):  # its boxes can stand in a table without labels
@@ -1153,13 +1166,59 @@ def _one_by_one(sales: list[dict], lots: list[float], amounts: list[float]) -> b
     return all(any(abs(amount - total) <= 1 for total in totals.values()) for amount in left)
 
 
+def _amount_in(value: str) -> float | None:
+    """The amount that a labelled box holds: the whole value, or the last amount on its line."""
+    if re.fullmatch(r"\s*-?\$?\s*[\d,]*\.?\d+\s*", value):
+        return float(re.sub(r"[$,\s]", "", value))
+    printed = _ROW_AMOUNT.findall(value)
+    return float(printed[-1].replace(",", "")) if printed else None
+
+
+def _labelled_sales(boxes: Iterable[tuple[str, str]]) -> "list[Row]":
+    """The sales of a statement that prints the boxes of each one as a list, box 1d of a sale and then its box 1e. Each becomes a row, like that of a table.
+
+    A box that comes again belongs to the next sale. A list of all proceeds and then all costs keeps the order of the sales. Any other list says
+    nothing about which cost belongs to which sale."""
+    found: list[tuple[str, float | set[str] | datetime.date]] = []
+    for label, value in boxes:
+        lot = _LOT_LABEL.match(label)
+        box = lot[1].lower() if lot else "2" if _TERM_LABEL.match(label) else ""
+        said, dates = _terms_in(value), _dates_in(value)
+        if box == "2" and len(said) == 1:
+            found.append((box, said))
+        elif box in ("1b", "1c") and len(dates) == 1:
+            found.append((box, dates[0]))
+        elif box in ("1d", "1e", "1g") and (amount := _amount_in(value)) is not None:
+            found.append((box, amount))
+    sales: list[dict] = [{}]
+    for box, its in found:
+        if box in sales[-1]:
+            sales.append({})
+        sales[-1][box] = its
+    if not all({"1d", "1e"} <= sale.keys() for sale in sales):
+        by_box: dict[str, list] = defaultdict(list)
+        for box, its in found:
+            by_box[box].append(its)
+        many = len(by_box["1d"])
+        if not many or len(by_box["1e"]) != many:
+            return []
+        sales = [{box: some[number] for box, some in by_box.items() if len(some) == many} for number in range(many)]
+    rows: list[Row] = []
+    for sale in sales:
+        proceeds, cost, wash = sale["1d"], sale["1e"], sale.get("1g", 0)
+        term = sale.get("2") or ({_term_between(sale["1b"], sale["1c"])} if {"1b", "1c"} <= sale.keys() else set())
+        lost = [_printed_cents(wash)] if wash else []
+        rows.append(([_printed_cents(proceeds), _printed_cents(cost), *lost, _printed_cents(proceeds - cost + wash)], lost, term))
+    return rows if len(rows) > 1 else []
+
+
 def lots_beside_labels(sales: list[dict], boxes: Iterable[tuple[str, object]]) -> list[str]:
     """What the lots say otherwise than the labelled boxes of a Form 1099-B: an amount, or the term."""
+    read = [(str(label), str(value)) for label, value in boxes]
     printed: dict[str, list[float]] = defaultdict(list)
     dates: dict[str, list[datetime.date]] = defaultdict(list)
     terms: set[str] = set()
-    for label, value in boxes:
-        label, value = str(label), str(value)
+    for label, value in read:
         if _TERM_LABEL.match(label) or _TERM_LABEL.search(label) and not _LOT_LABEL.match(label):
             terms |= said if len(said := _terms_in(value)) == 1 else set()
         elif box := _LOT_LABEL.match(label):
@@ -1172,7 +1231,13 @@ def lots_beside_labels(sales: list[dict], boxes: Iterable[tuple[str, object]]) -
     wrong = _columns_that_differ(sales, printed)
     if terms and not {_term_of(sale) for sale in sales} <= terms:
         wrong.append(TERM_BOX)
-    return wrong
+    if rows := _labelled_sales(read):
+        wrong += _against_the_rows(sales, rows, set())
+    return list(dict.fromkeys(wrong))
+
+
+# A sale as a statement prints it: its amounts, those of them that are marked as a wash sale, and its term.
+Row = tuple[list[int], list[int], set[str]]
 
 
 def _printed_cents(value: float) -> int:
@@ -1191,7 +1256,7 @@ def _costs_in(proceeds: int, row: list[int]) -> list[tuple[int, int]]:
     others = list(row)
     if proceeds in others:
         others.remove(proceeds)
-    found = [(cost, wash) for i, cost in enumerate(others) if cost for j, gain in enumerate(others) if j > i
+    found = [(cost, wash) for i, cost in enumerate(others) for j, gain in enumerate(others) if j > i
              for wash in (0, *(amount for k, amount in enumerate(others) if k not in (i, j) and amount)) if abs(abs(proceeds - cost + wash) - gain) <= 1]
     return [pair for pair in found if not pair[1]] or found
 
@@ -1208,6 +1273,7 @@ def _row_problems(proceeds: int, basis: int, wash: int, row: list[int], marked: 
 
 _ROW_AMOUNT = re.compile(rf"(?<![\d.,]){_AMOUNT}(?![\d,.]*\d)")
 _WASH_MARK = re.compile(rf"(?<![\d.,])({_AMOUNT})[ \t]*W\b")  # brokers print market discount (D) and wash sales (W) in one column
+_A_LOT_BOX = re.compile(r"(?=\b1[a-g]\b(?![.,]\d))", re.IGNORECASE)  # one line can print two boxes of a sale
 _NO_TERM = re.compile(r"\b(?:undetermined|unknown|unclassified)[\s-]*term|\bterm\W+(?:is\s+)?(?:undetermined|unknown)", re.IGNORECASE)
 
 
@@ -1229,7 +1295,8 @@ def lots_in_text(sales: list[dict], text: str) -> list[str]:
             printed[box].append(amount)
     wrong = _columns_that_differ(sales, printed)
     # A row of a table: a date or three amounts. Two amounts alone can be this year and last year of a summary.
-    rows: list[tuple[list[int], list[int], set[str]]] = []
+    rows: list[Row] = []
+    listed: list[str] = []
     labelled: set[str] = set()
     heading: set[str] = set()
     for line in text.splitlines():
@@ -1243,6 +1310,14 @@ def lots_in_text(sales: list[dict], text: str) -> list[str]:
             # The broker's own word comes before the dates: an inherited share is long from the first day.
             term = said if len(said) == 1 else heading or ({_term_between(min(dates), max(dates))} if len(dates) == 2 else set())
             rows.append((amounts, [_printed_cents(float(amount.replace(",", ""))) for amount in _WASH_MARK.findall(line)], term))
+            continue
+        listed += _A_LOT_BOX.split(line)
+    return list(dict.fromkeys([*wrong, *_against_the_rows(sales, [*rows, *_labelled_sales((its, its) for its in listed)], labelled)]))
+
+
+def _against_the_rows(sales: list[dict], rows: list[Row], labelled: set[str]) -> list[str]:
+    """What the lots say otherwise than the sales that the statement prints. `labelled` are the terms that it names for no sale in particular."""
+    wrong: list[str] = []
     fitting: list[tuple[list[int], list[int]]] = []  # for each sale: the rows with its proceeds, and those of them that agree in everything
     read: dict[tuple, tuple[list[int], list[int], list[str]]] = {}  # a statement can have thousands of equal sales
     for sale, proceeds, basis, wash in zip(sales, *(_column(sales, name) for name in ("proceeds", "reported_basis", "wash_sale")), strict=True):
@@ -1255,10 +1330,10 @@ def lots_in_text(sales: list[dict], text: str) -> list[str]:
         wrong += problems
     if _share_a_row(fitting, rows):
         wrong.append(COST_BOX)
-    return list(dict.fromkeys(wrong))
+    return wrong
 
 
-def _rows_of_a_sale(proceeds: float, basis: float, wash: float, has_cost: bool, term_of_sale: str, rows: list[tuple[list[int], list[int], set[str]]],
+def _rows_of_a_sale(proceeds: float, basis: float, wash: float, has_cost: bool, term_of_sale: str, rows: list[Row],
                     labelled: set[str]) -> tuple[list[int], list[int], list[str]]:
     """The rows with the proceeds of a sale, those of them that agree in everything, and what is wrong in the nearest one when none does."""
     its_rows = [number for number, row in enumerate(rows) if proceeds and _near(_printed_cents(proceeds), row[0])]
@@ -1279,7 +1354,7 @@ def _rows_of_a_sale(proceeds: float, basis: float, wash: float, has_cost: bool, 
 _MOST_EQUAL_SALES = 200  # past this many sales with the same proceeds, each is held to its own row alone
 
 
-def _share_a_row(fitting: list[tuple[list[int], list[int]]], rows: list[tuple[list[int], list[int], set[str]]]) -> bool:
+def _share_a_row(fitting: list[tuple[list[int], list[int]]], rows: list[Row]) -> bool:
     """Whether two sales with equal proceeds need the same row, while the statement has a row for each: the short-term sale stood twice, and the long-term one was lost."""
     groups: dict[tuple[int, ...], list[list[int]]] = defaultdict(list)
     for its_rows, fit in fitting:
