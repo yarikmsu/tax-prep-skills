@@ -803,3 +803,15 @@ The validation receipt binds the normalized source so later edits require a
 new tie-out. The default capability block still requires explicit
 acknowledgement and its decision in secured `answers.md`; it never substitutes
 for the review. TY2026 remains unreviewed for both routing and option pricing.
+
+## The file of an earlier year
+
+`/tax-archive` moves `crypto_transactions.json` into `archive/<year>/`. The next import
+starts from the newest archive that has one. Never edit the archived file.
+
+- Copy: the transactions, `transfer_links`, and from `broker_reporting` the
+  `source_corrections`, `tax_calendar_review` and `option_exercise_review`. Then add
+  every event since that file, also of a year that had no import.
+- Enter anew, for this year only: `csv_source_digests`, `wa_domicile_by_date`, and from
+  `broker_reporting` the accounts, forms, resolutions, groups and `manual_disposals`.
+  Forms of an earlier year are refused.
