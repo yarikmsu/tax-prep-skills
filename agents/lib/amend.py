@@ -30,7 +30,7 @@ from agents.lib.rollover import (  # noqa: E402
     _validate_subpath,
     projection_refusal,
 )
-from agents.lib.secure_fs import redact  # noqa: E402
+from agents.lib.secure_fs import redact, year_or_shape  # noqa: E402
 from agents.lib.workspace import (  # noqa: E402
     WorkspaceError,
     add_workspace_argument,
@@ -70,6 +70,12 @@ _1040X_LINES = [
 ]
 
 
+# The lines that carry the 1040-X result. A blank one read as 0 turned an amount owed into a refund.
+_NEEDED = ("line_11_agi", "line_12_standard_deduction", "line_15_taxable_income", "line_16_tax",
+           "line_21_total_credits", "line_23_other_taxes", "line_24_total_tax",
+           "line_25d_total_withholding", "line_26_estimated_payments", "line_33_total_payments", "line_34_overpayment")
+
+
 def _num(section: dict, field: str) -> float:
     v = (section or {}).get(field)
     if v is None:
@@ -94,7 +100,24 @@ def _computed_1040(result: dict, which: str) -> dict:
     f1040 = result.get("form_1040")
     if not isinstance(f1040, dict):
         raise AmendError(f"{which} result.json has no form_1040 section")
+    if blank := [field for field in _NEEDED if f1040.get(field) is None]:
+        raise AmendError(f"{which} result.json has no figure for {', '.join(blank)}. Take each one from that return; 0 is an answer")
+    # The template ships these lines as 0, so a line nobody filled in shows only against the others.
+    overpaid = max(0.0, _num(f1040, "line_33_total_payments") - _num(f1040, "line_24_total_tax"))
+    if abs(_num(f1040, "line_34_overpayment") - overpaid) > 1:
+        raise AmendError(f"{which} result.json: line 34 is not line 33 less line 24 (or 0 when that is negative). One of the three is wrong")
+    if _num(f1040, "line_33_total_payments") < _num(f1040, "line_25d_total_withholding") + _num(f1040, "line_26_estimated_payments") - 1:
+        raise AmendError(f"{which} result.json: line 33 is less than its own parts, lines 25d and 26. One of the three is wrong")
     return f1040
+
+
+def _hold_to_year(original: dict, corrected: dict, year: int) -> None:
+    for which, result in (("as-filed", original), ("current", corrected)):
+        meta = result.get("meta") if isinstance(result, dict) else None
+        held = meta.get("tax_year") if isinstance(meta, dict) else None
+        if held != year:
+            says = "names no tax year" if held is None else f"is for {year_or_shape(held)}"
+            raise AmendError(f"the {which} result.json {says}, and this amends TY{year}. Compare two returns of one year")
 
 
 def three_column(original: dict, corrected: dict,
@@ -203,6 +226,30 @@ def _business_changes(file: str, before: dict, after: dict) -> list:
     return bullets
 
 
+# Compared on its own above, or about how the paper was read and not about what it says.
+_NOT_A_CHANGE = {"key_boxes", "business_activity_id", "business_costs", "business_receipts", "doc_id", "file", "payer",
+                 "source_sha256", "second_read", "read_by_person"}
+_NEWER_PARTS = {"boxes", "amount_parts", "form_facts"}  # a snapshot of an older toolkit has none, which is no change
+
+
+def _other_changes(file: str, before: dict, after: dict) -> list:
+    """The parts of a record outside key_boxes that differ, such as the cost of one sale. Names only: the preparer reads both records."""
+    named = []
+    for part in sorted((set(before) | set(after)) - _NOT_A_CHANGE):
+        was, now = before.get(part), after.get(part)
+        if was == now or not was and not now or part in _NEWER_PARTS and (was is None or now is None):
+            continue
+        inner: set = set()
+        for old, new in zip(was, now) if isinstance(was, list) and isinstance(now, list) else [(was, now)]:
+            if isinstance(old, dict) and isinstance(new, dict):
+                inner |= {str(key) for key in set(old) | set(new) if old.get(key) != new.get(key)}
+        named.append(part + (f" ({', '.join(sorted(inner))})" if inner else ""))
+    if not named:
+        return []
+    payer = after.get("payer") or before.get("payer") or "?"
+    return [f"CHANGED {file} ({payer}) {', '.join(named)}: compare the two records and write the old and the new figure here."]
+
+
 def ledger_changes(as_filed_ledger: dict, current_ledger: dict) -> list:
     """Part II explanation bullets from the parse-ledger diff.
 
@@ -251,7 +298,7 @@ def ledger_changes(as_filed_ledger: dict, current_ledger: dict) -> list:
                     f"CHANGED {f} ({payer}) {cat}: "
                     f"{b if b is not None else 'absent'} → "
                     f"{a if a is not None else 'absent'}.")
-        bullets += _business_changes(f, before[f], after[f])
+        bullets += _business_changes(f, before[f], after[f]) + _other_changes(f, before[f], after[f])
     if not bullets:
         bullets.append(
             "No parse-ledger differences found — if the amendment stems "
@@ -327,6 +374,7 @@ def _main(argv: list) -> int:
         corrected = _read_json(
             _validate_subpath(workspace / "result.json", workspace),
             "current result.json")
+        _hold_to_year(original, corrected, year)
         comparison = three_column(original, corrected,
                                   paid_with_original=args.paid_with_original)
         led_b = as_filed_dir / "parse_ledger.json"

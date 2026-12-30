@@ -8,15 +8,16 @@ Pure functions for diff/merge logic; thin I/O wrappers at edges.
 import copy
 import json
 import math
+import re
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from agents.lib.secure_fs import (  # noqa: E402
-    HalfApplied, PublishedButNotSecured, atomic_paths, first_non_finite, is_reparse_point, redact)
+    HalfApplied, PublishedButNotSecured, atomic_paths, first_non_finite, is_reparse_point, redact, year_or_shape)
 
 if TYPE_CHECKING:
     from agents.lib.tie_out import LedgerRecord
@@ -213,6 +214,7 @@ class Change:
     current_value: Any
     action_suggested: str  # "apply" | "ask" | "skip"
     reason: str
+    writes: bool = True  # False: a question for the person, which `apply` prints and never writes
 
 
 @dataclass
@@ -848,6 +850,7 @@ def _form_8995_path(result: dict, path: str) -> str:
 
 def _diff_carryforwards(prior: PriorReturn, current: CurrentState) -> list[Change]:
     out: list[Change] = []
+    computed = not _never_computed(prior)  # the zeros of an empty template say nothing
     for key, entry in FIELD_MAP.items():
         if entry["category"] != "carryforwards":
             continue
@@ -891,6 +894,11 @@ def _diff_carryforwards(prior: PriorReturn, current: CurrentState) -> list[Chang
         prior_value = transform(raw) if transform else raw
         target_doc = current.profile if entry["target_file"] == "taxpayer_profile.json" else current.result
         current_value = _get_path(target_doc, entry["target_path"], default=0)
+        if current_value and computed and _is_amount(raw) and not raw:
+            out.append(Change("carryforwards", entry["target_path"], entry["target_file"], prior_value, current_value, "ask",
+                              f"Last year's return says 0 ({source_path}) and this year's file has a figure. Ask which one is right. "
+                              "Nothing is written: correct this year's file by hand if the 0 is right", writes=False))
+            continue
         if not prior_value and not (entry.get("transform") == "ca_ptet_vintages" and current_value):
             continue
         if current_value and current_value != prior_value:
@@ -1079,32 +1087,77 @@ def _age_at_end_of_year(dob_str: str, year: int) -> int:
     return end.year - dob.year - ((end.month, end.day) < (dob.month, dob.day))
 
 
+_WHO = ("first_name", "last_name", "ssn_last4", "dob", "relationship")
+
+
+def _same_dependent(a: dict, b: dict) -> bool:
+    """One person in two lists. Twins share a date of birth, so a date alone counts only where a name is missing.
+    A baby can have the first name of a grandparent, so a name alone counts only in the same relationship."""
+    def fact(dep: dict, key: str) -> str:
+        text = str(dep.get(key) or "").strip().casefold()
+        return re.sub(r"\D", "", text)[-4:] if key == "ssn_last4" else text
+
+    both = {key for key in ("first_name", "ssn_last4", "dob", "relationship") if fact(a, key) and fact(b, key)}
+    same = {key for key in both if fact(a, key) == fact(b, key)}
+    if (both - same) & {"dob", "ssn_last4"}:
+        return False
+    if "ssn_last4" in same or same >= {"first_name", "dob"}:
+        return True
+    return "first_name" in same and "relationship" not in both - same or "dob" in same and "first_name" not in both
+
+
+def _keep_this_years(change: Change, place: int, listed: list[tuple[int, dict]], age: int | None, ctc_age: int) -> list[Change]:
+    """Hold last year's dependent to the list that this year's interview already made.
+
+    The interview comes before rollover, so that list is newer. Writing by position
+    lost a new baby, counted the older child twice and undid this year's answers."""
+    same = [(index, dep) for index, dep in listed if _same_dependent(change.prior_value, dep)]
+    match = next((row for row in same if row[1].get("first_name")), same[0] if same else None)  # a named twin before a blank row
+    if match is None:
+        return [replace(change, json_path="dependents", action_suggested="ask", writes=False,
+                        reason=f"Number {place} of last year's list is not in this year's, or is there under another name: ask if this person is "
+                               f"still a dependent, and add the entry by hand if so. {change.reason}")]
+    listed.remove(match)
+    index, dep = match
+    kept = replace(change, json_path=f"dependents[{index}]", current_value=dep)
+    blanks = {key: change.prior_value[key] for key in _WHO if not dep.get(key) and change.prior_value.get(key)}
+    out = [replace(kept, prior_value={**dep, **blanks}, action_suggested="apply",
+                   reason=f"This year's answers stay; only {', '.join(blanks)} filled in")] if blanks else []
+    if dep.get("ctc_eligible") is None or dep["ctc_eligible"] is True and age is not None and age >= ctc_age:
+        out.append(replace(kept, action_suggested="ask", writes=False,
+                           reason=f"This year's entry stays. Its answer about the child credit is open or does not fit the age: {change.reason}"))
+    return out or [replace(kept, action_suggested="skip", reason=f"This year's answers stay. {change.reason}")]
+
+
 def _diff_dependents(prior: PriorReturn, current: CurrentState, tax_law_new: dict) -> list[Change]:
     out: list[Change] = []
     prior_deps = prior.profile.get("dependents", []) or []
+    rows = current.profile.get("dependents")
+    listed = [(index, dep) for index, dep in enumerate(rows or []) if isinstance(dep, dict) and any(dep.get(key) for key in _WHO)]
+    this_year = bool(listed) or rows == []  # an empty list says "nobody"; no list or the blank row of the template says nothing
     new_year = current.profile.get("tax_year") or _get_path(current.result, "meta.tax_year")
     ctc_age = tax_law_new.get("dependent_age_thresholds", {}).get("ctc_age", 17)
     qc_general = tax_law_new.get("dependent_age_thresholds", {}).get("qualifying_child_general", 19)
     qc_student = tax_law_new.get("dependent_age_thresholds", {}).get("qualifying_child_student", 24)
 
     for idx, dep in enumerate(prior_deps):
-        if not isinstance(dep, dict):
+        if not isinstance(dep, dict) or not any(dep.get(key) for key in _WHO):
             continue
         dob = dep.get("dob")
-        if not dob:
-            continue
         try:
             new_age = _age_at_end_of_year(dob, new_year)
         except (ValueError, TypeError):
-            out.append(Change(
+            unread = Change(
                 category="dependents",
-                json_path=f"dependents[{idx}]",
+                json_path="dependents",
                 target_file="taxpayer_profile.json",
                 prior_value=dep,
                 current_value=None,
-                action_suggested="skip",
-                reason=f"Malformed DOB: {dob!r} — skipping age tick",
-            ))
+                action_suggested="ask",
+                reason=f"Last year's entry has no date of birth that can be read ({dob!r}), so no age: enter this person by hand",
+                writes=False,
+            )
+            out += _keep_this_years(unread, idx + 1, listed, None, ctc_age) if this_year else [unread]
             continue
 
         new_dep = dict(dep)
@@ -1128,7 +1181,7 @@ def _diff_dependents(prior: PriorReturn, current: CurrentState, tax_law_new: dic
 
         action = "ask" if warnings else "apply"
         reason = "; ".join(warnings) if warnings else f"Age tick {new_age} — no transitions"
-        out.append(Change(
+        change = Change(
             category="dependents",
             json_path=f"dependents[{idx}]",
             target_file="taxpayer_profile.json",
@@ -1136,7 +1189,8 @@ def _diff_dependents(prior: PriorReturn, current: CurrentState, tax_law_new: dic
             current_value=None,
             action_suggested=action,
             reason=reason,
-        ))
+        )
+        out += _keep_this_years(change, idx + 1, listed, new_age, ctc_age) if this_year else [change]
     return out
 
 
@@ -1224,6 +1278,7 @@ def _diff_expected_sources(prior: PriorReturn, current: CurrentState) -> list[Ch
             reason=("The archived parse_ledger.json could not be read, so expected forms come from "
                     "the prior payer lists alone. Ask whether any payer sent more than one form "
                     "(two accounts, or one per spouse) and list each one."),
+            writes=False,
         ))
     for key, legacy in rows:
         value = _expected_from_intake(prior.ledger, key, legacy) if prior.ledger else legacy
@@ -1340,10 +1395,6 @@ def _diff_foreign_holdings(prior: PriorReturn, current: CurrentState) -> list[Ch
     )]
 
 
-# A question about a whole category. It has no value to write.
-_QUESTIONS = ("carryforwards", "expected_sources")
-
-
 def _never_computed(prior: PriorReturn) -> list[Change]:
     """A question when the archived return is the empty template: it was checked and filed with other software."""
     form = prior.result.get("form_1040")
@@ -1355,7 +1406,7 @@ def _never_computed(prior: PriorReturn) -> list[Change]:
         action_suggested="ask",
         reason=(f"The archived {prior.year} return was never computed here, so no unused loss or credit can come from it. Take each one from "
                 "the return that was filed: capital losses, state capital losses, charitable gifts, IRA basis on Form 8606, "
-                "minimum tax credits, and a refund applied to the next year."))]
+                "minimum tax credits, and a refund applied to the next year."), writes=False)]
 
 
 def compute_diff(
@@ -1422,7 +1473,7 @@ def apply_changes(
             report.skipped_categories.append(category)
             continue
         for change in change_list:
-            if change.json_path in _QUESTIONS:
+            if not change.writes:
                 report.warnings.append(f"{category}: still to answer: {change.reason}")
                 continue
             if change.action_suggested == "skip":
@@ -1493,6 +1544,9 @@ def apply_changes(
 def _load_current_state(workspace: Path, year: int) -> CurrentState:
     result = _read_json(workspace / "result.json")
     profile = _read_json(workspace / "taxpayer_profile.json")
+    for name, held in (("result.json", _get_path(result, "meta.tax_year")), ("taxpayer_profile.json", profile.get("tax_year"))):
+        if held is not None and held != year:
+            raise RolloverError(f"{name} is for {year_or_shape(held)}, not TY{year}. Last year's figures go into the file of the year after it only.")
     tax_law_path = workspace / f"tax_law_{year}.json"
     tax_law = _read_json(tax_law_path) if tax_law_path.exists() else {}
     return CurrentState(result=result, profile=profile, tax_law=tax_law)
@@ -1552,6 +1606,7 @@ def _change_to_dict(c: Change) -> dict:
         "prior_value": c.prior_value,
         "current_value": c.current_value,
         "action_suggested": c.action_suggested,
+        "writes": c.writes,
         "reason": c.reason,
     }
 

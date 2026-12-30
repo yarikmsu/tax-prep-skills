@@ -835,10 +835,8 @@ def test_age_tick_malformed_dob_skips_without_crash():
     current = _load_current("current_2025_empty")
     diff = compute_diff(prior, current, categories={"dependents"}, tax_law_new=current.tax_law)
     alice = [c for c in diff["dependents"] if c.prior_value.get("first_name") == "Alice"]
-    # Either skipped entirely OR included with action_suggested == "skip"
-    if alice:
-        assert alice[0].action_suggested == "skip"
-        assert "DOB" in alice[0].reason or "date" in alice[0].reason.lower()
+    assert [(c.action_suggested, c.writes) for c in alice] == [("ask", False)]
+    assert "DOB" in alice[0].reason or "date" in alice[0].reason.lower()
 
 
 def test_expected_sources_w2_employer_with_full_ein():
@@ -1555,8 +1553,152 @@ def test_a_question_about_carryovers_writes_nothing(tmp_path):
     from agents.lib.rollover import Change
     for name in ("result.json", "taxpayer_profile.json"):
         (tmp_path / name).write_text('{"expected_sources": {"w2": ["Acme"]}}')
-    changes = {name: [Change(name, name, "taxpayer_profile.json", None, None, "ask", "Take them from the filed return.")]
+    changes = {name: [Change(name, name, "taxpayer_profile.json", None, None, "ask", "Take them from the filed return.", writes=False)]
                for name in ("carryforwards", "expected_sources")}
     report = apply_changes(changes, dict.fromkeys(changes, "apply"), WritePaths(tmp_path / "result.json", tmp_path / "taxpayer_profile.json"))
     assert report.written == [] and len(report.warnings) == 2
     assert json.loads((tmp_path / "taxpayer_profile.json").read_text()) == {"expected_sources": {"w2": ["Acme"]}}
+
+
+_OLDER = {"first_name": "Alice", "last_name": "User", "ssn_last4": "1111", "dob": "2016-03-15", "relationship": "Daughter",
+          "months_lived_with_you": 12, "ctc_eligible": True}
+_BABY = {"first_name": "Cleo", "last_name": "User", "dob": "2025-03-01", "ctc_eligible": True}
+
+
+def _rolled_dependents(tmp_path, last_year, this_year):
+    """(the preview, the list after `apply`, the warnings that `apply` prints)"""
+    prior = load_prior(FIXTURES / "prior_2024_clean", year=2024)
+    prior.profile["dependents"] = last_year
+    current = _load_current("current_2025_empty")
+    current.profile["dependents"] = this_year
+    targets = WritePaths(tmp_path / "result.json", tmp_path / "taxpayer_profile.json")
+    targets.result.write_text(json.dumps(current.result))
+    targets.profile.write_text(json.dumps(current.profile))
+    changes = compute_diff(prior, current, categories={"dependents"}, tax_law_new=current.tax_law)
+    report = apply_changes(changes, {"dependents": "apply"}, targets)
+    return changes["dependents"], json.loads(targets.profile.read_text())["dependents"], report.warnings
+
+
+@pytest.mark.parametrize("this_year", [[_BABY, _OLDER], [_OLDER, _BABY]], ids=["baby first", "baby last"])
+def test_a_new_child_stays_and_no_child_counts_twice(tmp_path, this_year):
+    (change,), after, _ = _rolled_dependents(tmp_path, [_OLDER], this_year)
+    assert after == this_year
+    assert (change.action_suggested, change.current_value) == ("skip", _OLDER)
+
+
+def test_nobody_this_year_is_an_answer(tmp_path):
+    (change,), after, warnings = _rolled_dependents(tmp_path, [_OLDER], [])
+    assert after == [] and change.writes is False and "still a dependent" in warnings[0]
+
+
+@pytest.mark.parametrize("answer, born, asks", [(None, "2016-03-15", True), (True, "2008-03-15", True), (True, "2016-03-15", False),
+                                                (False, "2008-03-15", False)])
+def test_an_answer_that_is_open_or_too_old_is_asked_and_not_changed(tmp_path, answer, born, asks):
+    child = {**_OLDER, "dob": born}
+    this_year = [{**child, "ctc_eligible": answer}]
+    (change,), after, _ = _rolled_dependents(tmp_path, [child], this_year)
+    assert after == this_year and change.action_suggested == ("ask" if asks else "skip")
+
+
+@pytest.mark.parametrize("this_year, matched", [(None, False), ([_BABY], False), ([{**_OLDER, "dob": None}], True)])
+def test_a_dependent_without_a_date_of_birth_is_not_dropped_in_silence(tmp_path, this_year, matched):
+    (change,), after, warnings = _rolled_dependents(tmp_path, [{**_OLDER, "dob": None}], this_year)
+    assert after == this_year and len(warnings) == 1
+    assert change.action_suggested == ("skip" if matched else "ask")
+
+
+def test_each_question_says_which_entry_it_means(tmp_path):
+    _, _, warnings = _rolled_dependents(tmp_path, [_OLDER, {**_OLDER, "first_name": "Bob", "ssn_last4": "2222"}], [_BABY])
+    assert "Number 1 of" in warnings[0] and "Number 2 of" in warnings[1]
+
+
+def test_this_years_answer_about_a_child_stays(tmp_path):
+    refused = {**_OLDER, "months_lived_with_you": 4, "ctc_eligible": False, "ctc_ineligible_reason": "other_parent_claims"}
+    _, after, _ = _rolled_dependents(tmp_path, [_OLDER], [refused])
+    assert after == [refused]
+
+
+def test_only_blank_facts_of_a_listed_child_are_filled_in(tmp_path):
+    short = {"first_name": "alice ", "last_name": None, "ssn_last4": None, "dob": "2016-03-15", "ctc_eligible": None}
+    (change, question), after, _ = _rolled_dependents(tmp_path, [_OLDER], [_BABY, short])
+    assert after == [_BABY, {**short, "last_name": "User", "ssn_last4": "1111", "relationship": "Daughter"}]
+    assert change.action_suggested == "apply" and "ssn_last4" in change.reason
+    assert (question.action_suggested, question.writes) == ("ask", False)  # the child credit is still open
+
+
+@pytest.mark.parametrize("this_year", [[{}, {}], [{}, {"first_name": "Ann"}], [{"first_name": "Bea"}, {}]])
+def test_twins_with_a_blank_row_keep_two_names(tmp_path, this_year):
+    born = {"dob": "2016-03-15"}
+    twins = [{**born, "first_name": "Ann", "ctc_eligible": True}, {**born, "first_name": "Bea", "ctc_eligible": True}]
+    _, after, _ = _rolled_dependents(tmp_path, twins, [{**born, **row} for row in this_year])
+    assert sorted(child["first_name"] for child in after) == ["Ann", "Bea"]
+
+
+def test_a_child_who_is_not_listed_this_year_is_a_question(tmp_path):
+    (change,), after, warnings = _rolled_dependents(tmp_path, [_OLDER], [_BABY])
+    assert after == [_BABY]
+    assert (change.json_path, change.action_suggested, change.writes) == ("dependents", "ask", False)
+    assert "still to answer" in warnings[0] and "still a dependent" in warnings[0]
+
+
+@pytest.mark.parametrize("last, this, same", [
+    ({"first_name": "Ann", "dob": "2016-01-01"}, {"first_name": "Bea", "dob": "2016-01-01"}, False),  # twins
+    ({"first_name": "Liz", "ssn_last4": "XXX-XX-1111", "dob": "2016-01-01"}, {"first_name": "Elizabeth", "ssn_last4": "1111", "dob": "2016-01-01"}, True),
+    ({"first_name": "Ann", "ssn_last4": "1111"}, {"first_name": "Ann", "ssn_last4": "2222"}, False),
+    ({"first_name": "Ann", "dob": "2016-01-01"}, {"first_name": "Ann", "dob": "2025-01-01"}, False),
+    ({"first_name": "Ann", "dob": "2016-01-01"}, {"dob": "2016-01-01"}, True),
+    ({"first_name": "Rosa", "relationship": "Parent", "dob": "1950-01-01"}, {"first_name": "Rosa", "relationship": "Daughter"}, False),
+    ({"first_name": "Rosa", "relationship": "Parent"}, {"first_name": "Rosa"}, True),
+    ({"first_name": "Ann", "dob": "2016-01-01", "relationship": "Child"}, {"first_name": "Ann", "dob": "2016-01-01", "relationship": "Daughter"}, True),
+    ({"last_name": "User", "relationship": "Son"}, {"last_name": "User", "relationship": "Son"}, False),
+])
+def test_who_counts_as_the_same_dependent(last, this, same):
+    from agents.lib.rollover import _same_dependent
+    assert _same_dependent(last, this) is same and _same_dependent(this, last) is same
+
+
+def test_the_empty_row_of_the_template_is_no_dependent(tmp_path):
+    template = json.loads((Path(__file__).resolve().parent.parent / "agents/templates/taxpayer_profile_template.json").read_text())
+    (change,), after, _ = _rolled_dependents(tmp_path, [_OLDER], template["dependents"])
+    assert [child["first_name"] for child in after] == ["Alice"] and change.action_suggested == "apply"
+
+
+def _with_credit(line_36, typed, computed=True):
+    prior = load_prior(FIXTURES / "prior_2024_clean", year=2024)
+    prior.result["form_1040"].update(line_11_agi=90000 if computed else 0, line_36_applied_to_next_year=line_36)
+    current = _load_current("current_2025_empty")
+    current.profile.setdefault("prior_year", {})["estimated_payments_applied"] = typed
+    diff = compute_diff(prior, current, categories={"carryforwards"}, tax_law_new={})["carryforwards"]
+    return [c for c in diff if c.json_path == "prior_year.estimated_payments_applied"]
+
+
+def test_a_zero_of_last_year_beside_a_typed_credit_is_asked_and_not_written(tmp_path):
+    (change,) = _with_credit(0, 2500)
+    assert (change.action_suggested, change.current_value, change.writes) == ("ask", 2500, False)
+    for name in ("result.json", "taxpayer_profile.json"):
+        (tmp_path / name).write_text('{"prior_year": {"estimated_payments_applied": 2500}}')
+    report = apply_changes({"carryforwards": [change]}, {"carryforwards": "apply"},
+                           WritePaths(tmp_path / "result.json", tmp_path / "taxpayer_profile.json"))
+    assert report.written == [] and "this year's file has a figure" in report.warnings[0] and "2500" not in report.warnings[0]
+
+
+def test_a_zero_asks_nothing_without_a_conflict_or_a_computed_return():
+    assert _with_credit(0, 0) == [] and _with_credit(0, None) == []
+    assert _with_credit(0, 2500, computed=False) == []  # the zeros of the empty template
+
+
+@pytest.mark.parametrize("name", ["result.json", "taxpayer_profile.json"])
+@pytest.mark.parametrize("command", ["diff", "apply"])
+def test_cli_refuses_a_workspace_of_another_year(tmp_path, name, command):
+    import shutil
+    from agents.lib import rollover
+    shutil.copytree(FIXTURES / "prior_2024_clean", tmp_path / "archive" / "2024")
+    for file in ("result.json", "taxpayer_profile.json"):
+        doc = json.loads((FIXTURES / "current_2025_empty" / file).read_text())
+        if file == name:
+            (doc["meta"] if file == "result.json" else doc)["tax_year"] = 2026
+        (tmp_path / file).write_text(json.dumps(doc))
+    before = (tmp_path / "taxpayer_profile.json").read_text()
+    args = [command, "--from", "archive/2024", "--workspace", str(tmp_path), "--year", "2025", "--categories", "carryforwards"]
+    assert rollover._main(args) == 1
+    assert (tmp_path / "taxpayer_profile.json").read_text() == before

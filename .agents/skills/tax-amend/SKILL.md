@@ -31,7 +31,9 @@ computed from the parse-ledger diff.
 - A computed `result.json` for `{year}` that the taxpayer CONFIRMS matches
   the return actually filed (ask explicitly — if the filed return came from
   tax software with differences, this comparison baseline is wrong and the
-  1040-X column A must come from the filed copy instead).
+  1040-X column A must come from the filed copy instead). Step 4 stops when
+  either return is of another year, leaves one of the lines it needs blank, or
+  has a line 34 that is not line 33 less line 24.
 - The corrected/new document(s), placed in `documents/`.
 
 ## Steps
@@ -173,7 +175,8 @@ original refund return.
 The output carries columns A/B/C for the mapped 1040-X lines, the line
 16-22 refund-or-owe mechanics, and **Part II explanation bullets computed
 from the parse-ledger diff** (added/removed/changed documents with their
-category deltas). Turn the bullets into the Part II narrative — concrete
+category deltas). A change outside the key boxes, such as the cost of one
+sale, is named without its figures: read both records and add them. Turn the bullets into the Part II narrative — concrete
 ("Received corrected 1099-DIV from X increasing ordinary dividends by
 $250"), never "amounts changed".
 

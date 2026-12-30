@@ -12,8 +12,9 @@ from agents.lib import amend as AM  # noqa: E402
 
 def _result(agi=100000, deductions=30000, qbi=0, taxable=70000, tax=12000,
             credits=2000, other=0, total_tax=10000, wh=9000, est=0,
-            payments=None, overpayment=0, sched_1a=0):
+            payments=None, overpayment=None, sched_1a=0):
     payments = wh + est if payments is None else payments
+    overpayment = max(0, payments - total_tax) if overpayment is None else overpayment
     return {
         "meta": {"limitations": ["State: CA includes manual worksheets and capability gates."]},
         "form_1040": {
@@ -33,6 +34,12 @@ def _result(agi=100000, deductions=30000, qbi=0, taxable=70000, tax=12000,
             "line_34_overpayment": overpayment,
         },
     }
+
+
+def _of(year, **lines):
+    result = _result(**lines)
+    result["meta"]["tax_year"] = year
+    return result
 
 
 def test_three_column_rows_hand_computed():
@@ -178,8 +185,7 @@ def _write_workspace(tmp_path, orig, corr):
 
 
 def test_cli_end_to_end(tmp_path):
-    _write_workspace(tmp_path, _result(payments=11000, overpayment=1000),
-                     _result(total_tax=10440, payments=11000))
+    _write_workspace(tmp_path, _of(2025, payments=11000), _of(2025, total_tax=10440, payments=11000))
     out = subprocess.run(
         [sys.executable, "-m", "agents.lib.amend", "--workspace",
          str(tmp_path), "--year", "2025", "--json"],
@@ -261,3 +267,61 @@ def test_a_changed_business_cost_is_named():
     more["records"][0]["business_receipts"][1]["amount"] = 3000
     more["records"][0]["key_boxes"]["self_employment_book_gross"] = 10000
     assert len(ledger_changes(shared("a"), more)) == 1
+
+
+@pytest.mark.parametrize("side", ["as-filed", "corrected"])
+@pytest.mark.parametrize("line", ["line_24_total_tax", "line_33_total_payments", "line_34_overpayment", "line_25d_total_withholding",
+                                  "line_21_total_credits"])
+@pytest.mark.parametrize("blank", ["absent", "null"])
+def test_a_blank_total_is_not_a_zero(side, line, blank):
+    """$10,440 of tax and $11,000 paid is $440 owed after a $1,000 refund. Without line 24 it read as a $10,000 refund."""
+    pair = {"as-filed": _result(payments=11000), "corrected": _result(total_tax=10440, payments=11000)}
+    assert AM.three_column(*pair.values())["amount_owed"] == 440.0
+    form = pair[side]["form_1040"]
+    if blank == "null":
+        form[line] = None
+    else:
+        del form[line]
+    with pytest.raises(AM.AmendError, match=f"{side} result.json has no figure for {line}"):
+        AM.three_column(*pair.values())
+
+
+@pytest.mark.parametrize("line", ["line_24_total_tax", "line_33_total_payments", "line_34_overpayment"])
+def test_a_total_left_at_the_zero_of_the_template_is_found(line):
+    corrected = _result(total_tax=10440, payments=11000)
+    corrected["form_1040"][line] = 0
+    with pytest.raises(AM.AmendError, match="corrected result.json: line 34 is not line 33 less line 24"):
+        AM.three_column(_result(payments=11000), corrected)
+
+
+def test_payments_left_at_zero_beside_withholding_are_found():
+    with pytest.raises(AM.AmendError, match="line 33 is less than its own parts"):
+        AM.three_column(_result(), _result(wh=9560, payments=0))
+
+
+def test_whole_dollars_of_a_filed_copy_are_no_contradiction():
+    # 10,999.50 - 10,440.40 = 559.10; the filed form rounds each line: 11,000, 10,440 and 559.
+    rounded = _result(total_tax=10440, payments=11000, overpayment=559)
+    assert AM.three_column(rounded, rounded)["refund"] == 1.0
+
+
+@pytest.mark.parametrize("years", [(2024, 2025), (2025, 2026), (None, 2025), (2025, None)])
+def test_both_returns_are_of_the_year_that_is_amended(tmp_path, capsys, years):
+    _write_workspace(tmp_path, *(_of(year) for year in years))
+    assert AM._main(["--workspace", str(tmp_path), "--year", "2025"]) == 1
+    out = capsys.readouterr()
+    assert "this amends TY2025" in out.err and not out.out
+
+
+def test_a_changed_cost_of_a_sale_is_named():
+    def ledger(basis, **more):
+        return {"records": [{"file": "documents/broker.pdf", "payer": "Broker", "key_boxes": {"capital_proceeds": 8000},
+                             "broker_sales": [{"sale_id": "lot", "proceeds": 8000, "reported_basis": basis}], **more}]}
+    assert AM.ledger_changes(ledger(7000), ledger(5000)) == [
+        "CHANGED documents/broker.pdf (Broker) broker_sales (reported_basis): compare the two records and write the old and the new figure here."]
+    one_more = ledger(7000)
+    one_more["records"][0]["broker_sales"].append({"sale_id": "second", "proceeds": 0, "reported_basis": 0})
+    assert "broker_sales:" in AM.ledger_changes(ledger(7000), one_more)[0]
+    # How a paper was read is no change of what it says, and an old snapshot has no `boxes`.
+    read_again = ledger(7000, source_sha256="b" * 64, second_read={"amounts": {}}, boxes={"1d": 8000}, skipped=None)
+    assert "No parse-ledger differences" in AM.ledger_changes(ledger(7000), read_again)[0]

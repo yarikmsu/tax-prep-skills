@@ -20,7 +20,8 @@ hard-stop on a missing REQUIRED answer, never guess.
 ---
 
 **Group 3 — Dependents:**
-- Number of dependents (0 = skip, and set `has_dependent_unearned_income` to
+- Number of dependents (0 = save `dependents: []`, which tells `/tax-rollover` that
+  nobody is one this year, skip the rest, and set `has_dependent_unearned_income` to
   `false` — no dependent, no Form 8615)
 - For each: name, SSN (last 4), DOB, relationship, months lived with taxpayer
 - Under 17 at end of tax year, with a Social Security number valid for work, and
