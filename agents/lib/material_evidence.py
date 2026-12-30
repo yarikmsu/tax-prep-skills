@@ -284,6 +284,7 @@ def _ca_family_credit_status(result: dict, profile: dict, law: dict) -> tuple[bo
 def _typed_without_a_document(result: dict, law: dict, ledger: list | None) -> set[str]:
     """Items for amounts that raise a refund and that neither a document nor the engine proves."""
     from agents.lib.tax_computations import _ROUNDING, REVIEWED_EARNED, additional_medicare_withheld
+    from agents.lib.tax_computations.federal.source_reconciliation import crypto_income_on_schedule_1
     from agents.lib.tax_computations.state.registry import CA_FAMILY_CREDIT_LINES, ca_section_key
     from agents.lib.tax_law_fetcher import _get_path, _is_number
 
@@ -303,8 +304,8 @@ def _typed_without_a_document(result: dict, law: dict, ledger: list | None) -> s
     for section, field in (("schedule_1_government_benefits", "other_income"), ("schedule_1_other_income", "remaining_income")):
         if _get_path(result, f"{section}.computed_tax_year"):
             typed_income = _get_path(result, f"{section}.{field}")
-    # A recorded refund or partnership profit inside it must not hide a loss of the same size.
-    parts = [number(form.get(name)) for name in ("taxable_state_refund", "schedule_e_k1_income")]
+    # A recorded refund, partnership profit or crypto income inside it must not hide a loss of the same size.
+    parts = [number(form.get(name)) for name in ("taxable_state_refund", "schedule_e_k1_income")] + [max(0, crypto_income_on_schedule_1(result))]
     loss = min(parts) < 0 or number(typed_income) - sum(parts) < -_ROUNDING
     # The recorded earned income asks for proof only where the refund of line 28 is not there without it.
     known = number(form.get("line_1z_total_wages")) + number(_get_path(result, "schedule_c.line_31_net")) - number(

@@ -776,6 +776,14 @@ Other unsupported filled boxes refuse. Grouped option-caused disposals refuse
 pending external premium allocation; ordinary later sales from an
 option-acquired lot may use reviewed fill groups.
 
+Every import, with or without options, is rebuilt at tie-out from
+`crypto_transactions.json` and compared with `crypto_summary`, the account-tagged
+Form 8949 rows (manual disposals have their own check), the digital-asset answer
+and the income on Schedule 1 line 8v or in `ordinary_income_on_schedule_c`. Without
+account tags only the number of disposals and the income are compared, because the
+file does not say how the lots were pooled. Lots picked by the person
+(`specific_identification: true`) are prepared outside the engine and not compared.
+
 Keep `crypto_summary.option_exercise_review` with the merged summary and save
 the complete JSON workpaper in secured `summaries/`. Keep normalized inputs in
 `crypto_transactions.json`. Tie-out rebuilds that source, verifies the review,

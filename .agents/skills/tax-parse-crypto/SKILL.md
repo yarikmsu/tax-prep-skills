@@ -248,6 +248,11 @@ exports; adapter-generated IDs only detect identical exports. Include acquisitio
 and disposal history and reviewed pre-2025 wallet allocation evidence. Never infer
 account ownership, acquisition date or basis. Obtain missing answers before import.
 
+If `archive/{year - 1}/crypto_transactions.json` exists, start from it: it holds the
+older purchases, transfer links and reviews that this year's sales need. Copy its
+content, add this year's events, and set `csv_source_digests` anew, for this year's
+CSVs only. Never edit the archived file.
+
 Concatenate all reviewed arrays into ONE `crypto_transactions.json`, retaining
 both internal transfer legs. Set top-level `csv_source_digests` to the list of
 digests from the ingested CSV snapshots, including CSVs normalized through the
@@ -407,7 +412,11 @@ Update `result.json` from the main session only — never from a delegated sub-t
 5. **Ordinary income**: add `ordinary_income.total` to `form_1040.line_8_schedule1_other`
    (Schedule 1 line 8 — other income), unless the user confirms mining/staking is a trade or
    business, in which case route it to Schedule C + Schedule SE (flag this; v1 does not
-   auto-classify).
+   auto-classify) and write the part that is in the business receipts to
+   `crypto_summary.ordinary_income_on_schedule_c`. When line 8 holds other typed income too,
+   add a row to `schedule_1_support.rows`: line `8v`, the amount and its `source_ref`.
+   Tie-out rebuilds the import from `crypto_transactions.json` and stops when the
+   sales, this income or the digital-asset answer on the return differ from it.
 6. **Set `taxpayer_profile.json flags.has_crypto = true`** (so the digital-asset
    attestation carries through), and if `flags.has_digital_asset_option_exercise` is
    absent or null, ask now whether any digital asset was sold, exchanged or spent this year because an option was

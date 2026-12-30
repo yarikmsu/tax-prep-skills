@@ -54,8 +54,10 @@ class ArchiveReport:
 # `validation_receipt.json` moves WITH the return: left behind, the archived
 # year could never be packaged again (its gates would read as never having run)
 # and the next year's gates would overwrite the evidence for the old one.
+# `crypto_transactions.json` is an input of that receipt, and left behind it stopped the tie-out of
+# the next year. The next import reads the older purchases from the archive.
 EXPECTED_TOP_LEVEL_FILES = ("result.json", "taxpayer_profile.json", "answers.md",
-                            "parse_ledger.json", "validation_receipt.json", "material_evidence.json")
+                            "parse_ledger.json", "validation_receipt.json", "material_evidence.json", "crypto_transactions.json")
 EXPECTED_TOP_LEVEL_DIRS = ("summaries", "documents", "reviews")
 
 
