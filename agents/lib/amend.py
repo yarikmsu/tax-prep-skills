@@ -71,7 +71,8 @@ _1040X_LINES = [
 
 
 # The lines that carry the 1040-X result. A blank one read as 0 turned an amount owed into a refund.
-_NEEDED = ("line_11_agi", "line_12_standard_deduction", "line_15_taxable_income", "line_16_tax", "line_24_total_tax",
+_NEEDED = ("line_11_agi", "line_12_standard_deduction", "line_15_taxable_income", "line_16_tax",
+           "line_21_total_credits", "line_23_other_taxes", "line_24_total_tax",
            "line_25d_total_withholding", "line_26_estimated_payments", "line_33_total_payments", "line_34_overpayment")
 
 
@@ -105,6 +106,8 @@ def _computed_1040(result: dict, which: str) -> dict:
     overpaid = max(0.0, _num(f1040, "line_33_total_payments") - _num(f1040, "line_24_total_tax"))
     if abs(_num(f1040, "line_34_overpayment") - overpaid) > 1:
         raise AmendError(f"{which} result.json: line 34 is not line 33 less line 24 (or 0 when that is negative). One of the three is wrong")
+    if _num(f1040, "line_33_total_payments") < _num(f1040, "line_25d_total_withholding") + _num(f1040, "line_26_estimated_payments") - 1:
+        raise AmendError(f"{which} result.json: line 33 is less than its own parts, lines 25d and 26. One of the three is wrong")
     return f1040
 
 

@@ -835,10 +835,8 @@ def test_age_tick_malformed_dob_skips_without_crash():
     current = _load_current("current_2025_empty")
     diff = compute_diff(prior, current, categories={"dependents"}, tax_law_new=current.tax_law)
     alice = [c for c in diff["dependents"] if c.prior_value.get("first_name") == "Alice"]
-    # Either skipped entirely OR included with action_suggested == "skip"
-    if alice:
-        assert alice[0].action_suggested == "skip"
-        assert "DOB" in alice[0].reason or "date" in alice[0].reason.lower()
+    assert [(c.action_suggested, c.writes) for c in alice] == [("ask", False)]
+    assert "DOB" in alice[0].reason or "date" in alice[0].reason.lower()
 
 
 def test_expected_sources_w2_employer_with_full_ein():
@@ -1588,6 +1586,32 @@ def test_a_new_child_stays_and_no_child_counts_twice(tmp_path, this_year):
     assert (change.action_suggested, change.current_value) == ("skip", _OLDER)
 
 
+def test_nobody_this_year_is_an_answer(tmp_path):
+    (change,), after, warnings = _rolled_dependents(tmp_path, [_OLDER], [])
+    assert after == [] and change.writes is False and "still a dependent" in warnings[0]
+
+
+@pytest.mark.parametrize("answer, born, asks", [(None, "2016-03-15", True), (True, "2008-03-15", True), (True, "2016-03-15", False),
+                                                (False, "2008-03-15", False)])
+def test_an_answer_that_is_open_or_too_old_is_asked_and_not_changed(tmp_path, answer, born, asks):
+    child = {**_OLDER, "dob": born}
+    this_year = [{**child, "ctc_eligible": answer}]
+    (change,), after, _ = _rolled_dependents(tmp_path, [child], this_year)
+    assert after == this_year and change.action_suggested == ("ask" if asks else "skip")
+
+
+@pytest.mark.parametrize("this_year, matched", [(None, False), ([_BABY], False), ([{**_OLDER, "dob": None}], True)])
+def test_a_dependent_without_a_date_of_birth_is_not_dropped_in_silence(tmp_path, this_year, matched):
+    (change,), after, warnings = _rolled_dependents(tmp_path, [{**_OLDER, "dob": None}], this_year)
+    assert after == this_year and len(warnings) == 1
+    assert change.action_suggested == ("skip" if matched else "ask")
+
+
+def test_each_question_says_which_entry_it_means(tmp_path):
+    _, _, warnings = _rolled_dependents(tmp_path, [_OLDER, {**_OLDER, "first_name": "Bob", "ssn_last4": "2222"}], [_BABY])
+    assert "Number 1 of" in warnings[0] and "Number 2 of" in warnings[1]
+
+
 def test_this_years_answer_about_a_child_stays(tmp_path):
     refused = {**_OLDER, "months_lived_with_you": 4, "ctc_eligible": False, "ctc_ineligible_reason": "other_parent_claims"}
     _, after, _ = _rolled_dependents(tmp_path, [_OLDER], [refused])
@@ -1596,9 +1620,10 @@ def test_this_years_answer_about_a_child_stays(tmp_path):
 
 def test_only_blank_facts_of_a_listed_child_are_filled_in(tmp_path):
     short = {"first_name": "alice ", "last_name": None, "ssn_last4": None, "dob": "2016-03-15", "ctc_eligible": None}
-    (change,), after, _ = _rolled_dependents(tmp_path, [_OLDER], [_BABY, short])
+    (change, question), after, _ = _rolled_dependents(tmp_path, [_OLDER], [_BABY, short])
     assert after == [_BABY, {**short, "last_name": "User", "ssn_last4": "1111", "relationship": "Daughter"}]
     assert change.action_suggested == "apply" and "ssn_last4" in change.reason
+    assert (question.action_suggested, question.writes) == ("ask", False)  # the child credit is still open
 
 
 @pytest.mark.parametrize("this_year", [[{}, {}], [{}, {"first_name": "Ann"}], [{"first_name": "Bea"}, {}]])
@@ -1622,6 +1647,9 @@ def test_a_child_who_is_not_listed_this_year_is_a_question(tmp_path):
     ({"first_name": "Ann", "ssn_last4": "1111"}, {"first_name": "Ann", "ssn_last4": "2222"}, False),
     ({"first_name": "Ann", "dob": "2016-01-01"}, {"first_name": "Ann", "dob": "2025-01-01"}, False),
     ({"first_name": "Ann", "dob": "2016-01-01"}, {"dob": "2016-01-01"}, True),
+    ({"first_name": "Rosa", "relationship": "Parent", "dob": "1950-01-01"}, {"first_name": "Rosa", "relationship": "Daughter"}, False),
+    ({"first_name": "Rosa", "relationship": "Parent"}, {"first_name": "Rosa"}, True),
+    ({"first_name": "Ann", "dob": "2016-01-01", "relationship": "Child"}, {"first_name": "Ann", "dob": "2016-01-01", "relationship": "Daughter"}, True),
     ({"last_name": "User", "relationship": "Son"}, {"last_name": "User", "relationship": "Son"}, False),
 ])
 def test_who_counts_as_the_same_dependent(last, this, same):
@@ -1651,7 +1679,7 @@ def test_a_zero_of_last_year_beside_a_typed_credit_is_asked_and_not_written(tmp_
         (tmp_path / name).write_text('{"prior_year": {"estimated_payments_applied": 2500}}')
     report = apply_changes({"carryforwards": [change]}, {"carryforwards": "apply"},
                            WritePaths(tmp_path / "result.json", tmp_path / "taxpayer_profile.json"))
-    assert report.written == [] and "this year's file says 2500" in report.warnings[0]
+    assert report.written == [] and "this year's file has a figure" in report.warnings[0] and "2500" not in report.warnings[0]
 
 
 def test_a_zero_asks_nothing_without_a_conflict_or_a_computed_return():

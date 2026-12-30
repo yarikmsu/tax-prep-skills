@@ -270,7 +270,8 @@ def test_a_changed_business_cost_is_named():
 
 
 @pytest.mark.parametrize("side", ["as-filed", "corrected"])
-@pytest.mark.parametrize("line", ["line_24_total_tax", "line_33_total_payments", "line_34_overpayment", "line_25d_total_withholding"])
+@pytest.mark.parametrize("line", ["line_24_total_tax", "line_33_total_payments", "line_34_overpayment", "line_25d_total_withholding",
+                                  "line_21_total_credits"])
 @pytest.mark.parametrize("blank", ["absent", "null"])
 def test_a_blank_total_is_not_a_zero(side, line, blank):
     """$10,440 of tax and $11,000 paid is $440 owed after a $1,000 refund. Without line 24 it read as a $10,000 refund."""
@@ -291,6 +292,11 @@ def test_a_total_left_at_the_zero_of_the_template_is_found(line):
     corrected["form_1040"][line] = 0
     with pytest.raises(AM.AmendError, match="corrected result.json: line 34 is not line 33 less line 24"):
         AM.three_column(_result(payments=11000), corrected)
+
+
+def test_payments_left_at_zero_beside_withholding_are_found():
+    with pytest.raises(AM.AmendError, match="line 33 is less than its own parts"):
+        AM.three_column(_result(), _result(wh=9560, payments=0))
 
 
 def test_whole_dollars_of_a_filed_copy_are_no_contradiction():
