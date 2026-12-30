@@ -257,6 +257,7 @@ def test_cli_refuses_an_option_review_at_the_wrong_input_level(tmp_path):
 def merged(source):
     built = resolved(compute(source))
     result = dict(meta={'tax_year': 2025}, crypto_summary=built['crypto_summary'],
+                  form_1040={'digital_asset_question': built['digital_asset_question']},
                   form_8949=built['form_8949'], schedule_d={'part_i_short_term': {}, 'part_ii_long_term': {}})
     for key, route in built['broker_reporting']['schedule_d_routing'].items():
         part = 'part_i_short_term' if key in 'GHIABC' else 'part_ii_long_term'

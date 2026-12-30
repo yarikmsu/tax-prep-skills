@@ -248,6 +248,10 @@ exports; adapter-generated IDs only detect identical exports. Include acquisitio
 and disposal history and reviewed pre-2025 wallet allocation evidence. Never infer
 account ownership, acquisition date or basis. Obtain missing answers before import.
 
+Start from the newest `archive/*/crypto_transactions.json`, if there is one: it holds
+the older purchases that this year's sales need. What to copy and what to enter anew:
+`docs/contributing/crypto-accounts.md`, The file of an earlier year.
+
 Concatenate all reviewed arrays into ONE `crypto_transactions.json`, retaining
 both internal transfer legs. Set top-level `csv_source_digests` to the list of
 digests from the ingested CSV snapshots, including CSVs normalized through the
@@ -379,13 +383,9 @@ Update `result.json` from the main session only — never from a delegated sub-t
    `proceeds`, `cost`, `adjustment` and `gain` into the same keys of the
    `line_*_digital_assets` row it names, and set that row's `adjustment_code` to
    the box's. Also sum its `broker_proceeds` into that row for form-backed boxes;
-   leave it null for no-form boxes. This is the broker's audit figure, separate
-   from column (d). Tie-out sums it against the ledger, and holds column (d) to
-   it: the digital rows' column (d) may exceed their broker figures only by the
-   import's `crypto_summary.reporting_proceeds_above_forms`, so copy that
-   summary from the same import as the rows.
-   Each is part of its Schedule D line, and of line 7 or 15, like any other row; recompute them and
-   `line_16_combined`. Never merge crypto into a 1099-B row: those carry the
+   leave it null for no-form boxes. Tie-out sums it against the ledger, and column (d) may exceed it only by
+   `crypto_summary.reporting_proceeds_above_forms`: copy that summary from the same import.
+   Each row is part of its Schedule D line, and of line 7 or 15; recompute them and `line_16_combined`. Never merge crypto into a 1099-B row: those carry the
    `employer_stock` flag, whose tie reads the row's whole adjustment. A row without a box is
    never merged: the importer gives one only from reconciled evidence, and a year
    without a reviewed regime blocks rather than reusing another year's boxes.
@@ -407,17 +407,16 @@ Update `result.json` from the main session only — never from a delegated sub-t
 5. **Ordinary income**: add `ordinary_income.total` to `form_1040.line_8_schedule1_other`
    (Schedule 1 line 8 — other income), unless the user confirms mining/staking is a trade or
    business, in which case route it to Schedule C + Schedule SE (flag this; v1 does not
-   auto-classify).
+   auto-classify; `crypto_summary.ordinary_income_on_schedule_c` = the part in its receipts).
+   Do not add income again that a Form 1099-MISC already has. In that case, and when line 8 also has
+   other income or a loss, add a `schedule_1_support.rows` row: line `8v`, amount, `source_ref`.
 6. **Set `taxpayer_profile.json flags.has_crypto = true`** (so the digital-asset
    attestation carries through), and if `flags.has_digital_asset_option_exercise` is
    absent or null, ask now whether any digital asset was sold, exchanged or spent this year because an option was
    exercised, or from a lot an option's exercise bought in any year (an assigned covered
    call is a yes), and set it true or false: the capability gate blocks until it is. **AND, whenever any crypto capital rows were added (i.e.
    `crypto_summary.disposals > 0` or any Form 8949 row exists), also set
-   `flags.has_capital_gains = true`.** `/tax-compute` gates the Schedule D / Form 8949
-   computation on `has_capital_gains`, NOT on `has_crypto` — a taxpayer whose *only* capital
-   transactions are crypto would otherwise reach `/tax-compute` with the Schedule D path
-   skipped despite the merged rows. (Setting `has_crypto` alone is insufficient.)
+   `flags.has_capital_gains = true`.** `/tax-compute` skips Schedule D and Form 8949 without it.
 
 After writing, set restrictive permissions:
 ```bash

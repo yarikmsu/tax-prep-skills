@@ -2732,6 +2732,67 @@ def _crypto_csv_source_checks(ledger: list[LedgerRecord], source: object) -> lis
     return []
 
 
+# What the return keeps from an import. A missing key counts as zero, false or empty.
+_IMPORT_FIGURES = ("disposals", "realized_capital_gain", "ordinary_income", "needs_basis_count", "complete", "unresolved_inputs",
+                   "reporting_complete", "reporting_unresolved", "reporting_proceeds_above_forms", "manual_disposals")
+_ROW_FACTS = ("account_id", "txn_id", "date_acquired", "date_sold", "box")
+_ROW_MONEY = ("proceeds", "cost_basis", "adjustment", "gain_loss")
+_IMPORT_AGAIN = "Run /tax-parse-crypto again and replace the crypto rows, crypto_summary and the income on the return"
+
+
+def _crypto_import_checks(result: dict, source: object, profile: "dict | None") -> list[str]:
+    """Hold the return to the transactions it came from.
+
+    The receipt noticed a corrected transaction, and a new run of the gates then certified the old figures: a reward of
+    35,000 stood as 15,000, and a new sale stood on no form. `_crypto_option_checks` compares more, and only for options.
+    `source` is None where a caller has no workspace, and empty where the workspace has no file."""
+    from collections import Counter
+    from agents.lib.crypto_importer import CryptoImportError, build_crypto_import
+    if isinstance(source, list):  # the importer takes a bare list too
+        source = {"transactions": source}
+    if not isinstance(source, dict):
+        return []
+    picked = source.get("specific_identification") is True
+    if picked and ((profile or {}).get("flags") or {}).get("has_crypto_specific_identification") is False:
+        return ["crypto_transactions.json says that the person picks the lots (specific_identification), and the profile says no. Ask, and correct the wrong one"]
+    raw = result.get("crypto_summary")
+    summary = raw if isinstance(raw, dict) else {}
+    transactions = source.get("transactions")
+    if not transactions:
+        return ["crypto_transactions.json has no transactions, and the return has crypto sales or income. Put the file of the import back"
+                ] if summary.get("disposals") or summary.get("ordinary_income") else []
+    year = (result.get("meta") or {}).get("tax_year") or (profile or {}).get("tax_year")
+    try:
+        by_account = summary.get("basis_mode") == "account_fifo" or any("account_id" in row for row in transactions)
+        built = build_crypto_import(transactions, tax_year=year, specific_identification=source.get("specific_identification"),
+                                    account_aware=True if by_account else None, transfer_links=source.get("transfer_links"),
+                                    broker_reporting=source.get("broker_reporting"))
+        problems = []
+        # Without accounts the basis depends on how the lots were pooled, which the file does not say.
+        fresh = {key: built["crypto_summary"][key] for key in (_IMPORT_FIGURES if by_account else ("disposals", "ordinary_income"))
+                 if key in built["crypto_summary"]}
+        changed = [key for key, value in fresh.items() if summary.get(key, type(value)()) != value]
+        if changed:
+            problems.append(f"crypto_summary disagrees with crypto_transactions.json in {', '.join(changed)}. {_IMPORT_AGAIN}")
+        by_hand = {(row.get("account_id"), row.get("txn_id")) for row in built["crypto_summary"].get("manual_disposals") or []}
+
+        def rows(form: dict, part: str) -> Counter:
+            return Counter((*(row.get(key) for key in _ROW_FACTS), *(round(float(row.get(key) or 0) * 100) for key in _ROW_MONEY))
+                           for row in form.get(part) or [] if isinstance(row, dict) and "account_id" in row
+                           and (row["account_id"], row.get("txn_id")) not in by_hand)
+
+        form = result.get("form_8949") or {}
+        if by_account and any(rows(form, part) != rows(built["form_8949"], part) for part in ("part_i_short_term", "part_ii_long_term")):
+            problems.append(f"the crypto rows of Form 8949 are not the sales in crypto_transactions.json. {_IMPORT_AGAIN}")
+        if built["digital_asset_question"] == "Yes" and (result.get("form_1040") or {}).get("digital_asset_question") != "Yes":
+            problems.append("form_1040.digital_asset_question must be Yes: crypto_transactions.json has a sale or income of this year")
+        return problems + source_reconciliation.crypto_income_problems(result, built["ordinary_income"]["total"])
+    except (CryptoImportError, ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
+        if picked and isinstance(exc, CryptoImportError):
+            return []  # sales from picked lots are prepared outside this engine, which refuses them
+        return [f"crypto_transactions.json cannot be compared with the return: {redact(exc)}"]
+
+
 def _crypto_option_checks(result, source, answer, profile=None):
     """An acknowledgement is not evidence that option premiums were priced.
 
@@ -5096,6 +5157,7 @@ def evaluate(ledger: "list[LedgerRecord]", result: dict,
                                'require ledgered capital_proceeds, including a reported zero')
     missing_targets.extend(_crypto_csv_source_checks(ledger, crypto_source))
     missing_targets.extend(_crypto_option_checks(result, crypto_source, option_exercise_answer, profile))
+    missing_targets.extend(_crypto_import_checks(result, crypto_source, profile))
     if any(row.get("employer_stock") is True for _, row in digital_rows):
         missing_targets.append("schedule_d digital-asset row flagged employer_stock: a crypto adjustment "
                                "is never employer stock")
@@ -6019,7 +6081,7 @@ def _main(argv: list) -> int:
         crypto_name = "crypto_transactions.json"
         crypto_path = _validate_subpath(workspace / crypto_name, workspace)
         crypto_raw, crypto_source = (
-            _read_json_snapshot(crypto_path, crypto_name) if crypto_path.exists() else (None, None)
+            _read_json_snapshot(crypto_path, crypto_name) if crypto_path.exists() else (None, {})
         )
         # BEFORE anything is read: the digests this gate's verdict will be
         # bound to. Hashing after the verdict would bind a PASS to a document

@@ -776,6 +776,17 @@ Other unsupported filled boxes refuse. Grouped option-caused disposals refuse
 pending external premium allocation; ordinary later sales from an
 option-acquired lot may use reviewed fill groups.
 
+Every import, with or without options, is rebuilt at tie-out from
+`crypto_transactions.json` and compared with `crypto_summary`, the account-tagged
+Form 8949 rows, the digital-asset answer
+and the income on Schedule 1 line 8v or in `ordinary_income_on_schedule_c`. Without
+account tags only the number of disposals and the income are compared, because the
+file does not say how the lots were pooled. For a manual disposal the entry in
+`crypto_summary.manual_disposals` is compared, and the merged rows are held to that entry.
+Not compared: sales from lots picked by the person (`specific_identification: true`),
+which are prepared outside the engine, and `wa_domicile_by_date`, because the return
+does not keep the `washington_allocation` workpaper.
+
 Keep `crypto_summary.option_exercise_review` with the merged summary and save
 the complete JSON workpaper in secured `summaries/`. Keep normalized inputs in
 `crypto_transactions.json`. Tie-out rebuilds that source, verifies the review,
@@ -792,3 +803,15 @@ The validation receipt binds the normalized source so later edits require a
 new tie-out. The default capability block still requires explicit
 acknowledgement and its decision in secured `answers.md`; it never substitutes
 for the review. TY2026 remains unreviewed for both routing and option pricing.
+
+## The file of an earlier year
+
+`/tax-archive` moves `crypto_transactions.json` into `archive/<year>/`. The next import
+starts from the newest archive that has one. Never edit the archived file.
+
+- Copy: the transactions, `transfer_links`, and from `broker_reporting` the
+  `source_corrections`, `tax_calendar_review` and `option_exercise_review`. Then add
+  every event since that file, also of a year that had no import.
+- Enter anew, for this year only: `csv_source_digests`, `wa_domicile_by_date`, and from
+  `broker_reporting` the accounts, forms, resolutions, groups and `manual_disposals`.
+  Forms of an earlier year are refused.

@@ -932,6 +932,49 @@ def hsa_additional_tax(result: dict) -> float:
     return round(_HSA_ADDITIONAL_TAX * _hsa_line(form, "line_16_taxable_distributions"), 2)
 
 
+def _typed_on_line_8(result: dict) -> float:
+    """The part of line 8 of Form 1040 that a person typed, without the state refund and the partnership profit, which have fields of their own."""
+    lines = result.get("form_1040") or {}
+    typed = lines.get("line_8_schedule1_other") or 0
+    for section, field in (("schedule_1_government_benefits", "other_income"), ("schedule_1_other_income", "remaining_income")):
+        if (sheet := result.get(section) or {}).get("computed_tax_year"):
+            typed = sheet.get(field) or 0
+    return typed - sum(max(0, lines.get(name) or 0) for name in ("taxable_state_refund", "schedule_e_k1_income"))
+
+
+def _listed_on(result: dict, line: str) -> float:
+    return sum(row["amount"] for row in (result.get("schedule_1_support") or {}).get("rows") or [] if isinstance(row, dict)
+               and type(row.get("amount")) in (int, float) and re.fullmatch(rf"(?:line\s*)?{line}", str(row.get("line")).strip(), re.IGNORECASE))
+
+
+def _crypto_amount(result: dict, key: str) -> float:
+    summary = result.get("crypto_summary")
+    value = summary.get(key) if isinstance(summary, dict) else 0
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else 0
+
+
+def crypto_income_on_schedule_1(result: dict) -> float:
+    """Rewards and other crypto income on Schedule 1 line 8v: all of it, less what a business has on Schedule C."""
+    return round(_crypto_amount(result, "ordinary_income") - _crypto_amount(result, "ordinary_income_on_schedule_c"), 2)
+
+
+def crypto_income_problems(result: dict, income: float) -> list[str]:
+    """Hold the income of the transactions to the return: once, on Schedule 1 or in the receipts of a business."""
+    stops, business = [], _crypto_amount(result, "ordinary_income_on_schedule_c")
+    receipts = (result.get("schedule_c") or {}).get("line_1_gross_receipts") or 0
+    if not 0 <= business <= income + _TOLERANCE or business > receipts + _TOLERANCE:
+        stops.append(f"crypto_summary.ordinary_income_on_schedule_c is {business:,.2f}. It is the part of the {income:,.2f} of crypto income that is in the receipts of a "
+                     f"business, and Schedule C line 1 has {receipts:,.2f}. Leave it out when mining or staking is not a business.")
+    rest = max(0, round(income - business, 2))
+    listed = _listed_on(result, "8v")
+    if (rest or listed) and abs(listed - rest) > _TOLERANCE and (listed or abs(_typed_on_line_8(result) - rest) > _TOLERANCE):
+        stops.append(f"crypto_transactions.json has {rest:,.2f} of income for Schedule 1 line 8v, and line 8 of Form 1040 does not show it once. If a Form 1099-MISC already has this "
+                     "income, or it is on line 8 beside other income or a loss, do not add it again: say so with a row for line 8v, the amount and its source_ref in "
+                     "`schedule_1_support.rows`. If it is missing, add it to `other_income` or `remaining_income` when a workpaper builds line 8, else to `line_8_schedule1_other`. If mining or staking is a business, put the part that is in its receipts in "
+                     "`crypto_summary.ordinary_income_on_schedule_c`.")
+    return stops
+
+
 def _hsa_money_out(ledger: list[LedgerRecord], result: dict, profile: dict) -> list[str]:
     """Form 8889 Part II: 15,000 without a medical bill was taxable on the form, and stood on no line of the return."""
     form = result.get("form_8889_hsa") or {}
@@ -942,15 +985,7 @@ def _hsa_money_out(ledger: list[LedgerRecord], result: dict, profile: dict) -> l
     if abs(taxable - should) > _TOLERANCE:
         stops.append(f"Form 8889 line 16 (form_8889_hsa.line_16_taxable_distributions) must be line 14a less the rollovers of line 14b and the medical bills of line 15: {should:,.2f}, "
                      f"and it has {taxable:,.2f}. Ask the person which medical bills the money paid.")
-    lines = result.get("form_1040") or {}
-    typed = lines.get("line_8_schedule1_other") or 0
-    for section, field in (("schedule_1_government_benefits", "other_income"), ("schedule_1_other_income", "remaining_income")):
-        if (sheet := result.get(section) or {}).get("computed_tax_year"):
-            typed = sheet.get(field) or 0
-    others = sum(max(0, lines.get(name) or 0) for name in ("taxable_state_refund", "schedule_e_k1_income"))
-    listed = sum(row["amount"] for row in (result.get("schedule_1_support") or {}).get("rows") or [] if isinstance(row, dict) and type(row.get("amount")) in (int, float)
-                 and re.fullmatch(r"(?:line\s*)?8f", str(row.get("line")).strip(), re.IGNORECASE))
-    if taxable and abs(typed - others - taxable) > _TOLERANCE and abs(listed - taxable) > _TOLERANCE:
+    if taxable and abs(_typed_on_line_8(result) - taxable) > _TOLERANCE and abs(_listed_on(result, "8f") - taxable) > _TOLERANCE:
         stops.append(f"Form 8889 line 16 has {taxable:,.2f} of taxable HSA money, and line 8 of Form 1040 (Schedule 1 line 8f) does not show it. Add it once: to `other_income` or "
                      "`remaining_income` when a workpaper builds line 8, else to `line_8_schedule1_other`. If it is there beside other income or a loss, say so with a row for line 8f, "
                      "the amount and its source_ref in `schedule_1_support.rows`.")
