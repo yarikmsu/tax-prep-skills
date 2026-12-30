@@ -305,7 +305,9 @@ def _typed_without_a_document(result: dict, law: dict, ledger: list | None) -> s
         if _get_path(result, f"{section}.computed_tax_year"):
             typed_income = _get_path(result, f"{section}.{field}")
     # A recorded refund, partnership profit or crypto income inside it must not hide a loss of the same size.
-    parts = [number(form.get(name)) for name in ("taxable_state_refund", "schedule_e_k1_income")] + [max(0, crypto_income_on_schedule_1(result))]
+    # A Form 1099-MISC can report the same rewards, and the workpaper keeps that income apart from the typed rest.
+    misc = number(_get_path(result, "schedule_1_other_income.miscellaneous_other_income")) if _get_path(result, "schedule_1_other_income.computed_tax_year") else 0.0
+    parts = [number(form.get(name)) for name in ("taxable_state_refund", "schedule_e_k1_income")] + [max(0, crypto_income_on_schedule_1(result) - misc)]
     loss = min(parts) < 0 or number(typed_income) - sum(parts) < -_ROUNDING
     # The recorded earned income asks for proof only where the refund of line 28 is not there without it.
     known = number(form.get("line_1z_total_wages")) + number(_get_path(result, "schedule_c.line_31_net")) - number(

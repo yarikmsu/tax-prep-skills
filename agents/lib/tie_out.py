@@ -2734,7 +2734,7 @@ def _crypto_csv_source_checks(ledger: list[LedgerRecord], source: object) -> lis
 
 # What the return keeps from an import. A missing key counts as zero, false or empty.
 _IMPORT_FIGURES = ("disposals", "realized_capital_gain", "ordinary_income", "needs_basis_count", "complete", "unresolved_inputs",
-                   "reporting_complete", "reporting_unresolved", "reporting_proceeds_above_forms")
+                   "reporting_complete", "reporting_unresolved", "reporting_proceeds_above_forms", "manual_disposals")
 _ROW_FACTS = ("account_id", "txn_id", "date_acquired", "date_sold", "box")
 _ROW_MONEY = ("proceeds", "cost_basis", "adjustment", "gain_loss")
 _IMPORT_AGAIN = "Run /tax-parse-crypto again and replace the crypto rows, crypto_summary and the income on the return"
@@ -2748,8 +2748,13 @@ def _crypto_import_checks(result: dict, source: object, profile: "dict | None") 
     `source` is None where a caller has no workspace, and empty where the workspace has no file."""
     from collections import Counter
     from agents.lib.crypto_importer import CryptoImportError, build_crypto_import
-    if not isinstance(source, dict) or source.get("specific_identification") is True:
-        return []  # lots picked by the person are prepared outside this engine
+    if isinstance(source, list):  # the importer takes a bare list too
+        source = {"transactions": source}
+    if not isinstance(source, dict):
+        return []
+    picked = source.get("specific_identification") is True
+    if picked and ((profile or {}).get("flags") or {}).get("has_crypto_specific_identification") is False:
+        return ["crypto_transactions.json says that the person picks the lots (specific_identification), and the profile says no. Ask, and correct the wrong one"]
     raw = result.get("crypto_summary")
     summary = raw if isinstance(raw, dict) else {}
     transactions = source.get("transactions")
@@ -2783,6 +2788,8 @@ def _crypto_import_checks(result: dict, source: object, profile: "dict | None") 
             problems.append("form_1040.digital_asset_question must be Yes: crypto_transactions.json has a sale or income of this year")
         return problems + source_reconciliation.crypto_income_problems(result, built["ordinary_income"]["total"])
     except (CryptoImportError, ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
+        if picked and isinstance(exc, CryptoImportError):
+            return []  # sales from picked lots are prepared outside this engine, which refuses them
         return [f"crypto_transactions.json cannot be compared with the return: {redact(exc)}"]
 
 

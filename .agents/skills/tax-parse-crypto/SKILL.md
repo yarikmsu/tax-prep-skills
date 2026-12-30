@@ -248,10 +248,12 @@ exports; adapter-generated IDs only detect identical exports. Include acquisitio
 and disposal history and reviewed pre-2025 wallet allocation evidence. Never infer
 account ownership, acquisition date or basis. Obtain missing answers before import.
 
-If `archive/{year - 1}/crypto_transactions.json` exists, start from it: it holds the
-older purchases, transfer links and reviews that this year's sales need. Copy its
-content, add this year's events, and set `csv_source_digests` anew, for this year's
-CSVs only. Never edit the archived file.
+Start from the newest `archive/*/crypto_transactions.json`, if there is one: it holds
+the older purchases that this year's sales need. Copy its transactions,
+`transfer_links`, and the source corrections, calendar and option reviews of
+`broker_reporting`, and add every event since then. Enter anew, for this year only:
+`csv_source_digests`, `wa_domicile_by_date`, and the accounts, forms, resolutions, groups
+and manual disposals of `broker_reporting`. Never edit the archived file.
 
 Concatenate all reviewed arrays into ONE `crypto_transactions.json`, retaining
 both internal transfer legs. Set top-level `csv_source_digests` to the list of
@@ -413,8 +415,9 @@ Update `result.json` from the main session only — never from a delegated sub-t
    (Schedule 1 line 8 — other income), unless the user confirms mining/staking is a trade or
    business, in which case route it to Schedule C + Schedule SE (flag this; v1 does not
    auto-classify) and write the part that is in the business receipts to
-   `crypto_summary.ordinary_income_on_schedule_c`. When line 8 holds other typed income too,
-   add a row to `schedule_1_support.rows`: line `8v`, the amount and its `source_ref`.
+   `crypto_summary.ordinary_income_on_schedule_c`. If a Form 1099-MISC already has the same
+   income, do not add it again. In that case, and when line 8 also holds other income or a
+   loss, add a row to `schedule_1_support.rows`: line `8v`, the amount and its `source_ref`.
    Tie-out rebuilds the import from `crypto_transactions.json` and stops when the
    sales, this income or the digital-asset answer on the return differ from it.
 6. **Set `taxpayer_profile.json flags.has_crypto = true`** (so the digital-asset

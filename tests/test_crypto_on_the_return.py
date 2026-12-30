@@ -133,6 +133,38 @@ def test_a_sale_merged_by_hand_is_not_a_difference():
     assert any("Form 8949 are not the sales" in stop for stop in _stops(source, result))
 
 
+@pytest.mark.parametrize("change", [{"usd_amount": 20}, {"date": "2025-01-15"}])
+def test_a_changed_purchase_behind_a_sale_merged_by_hand_stops(change):
+    source = dict(transactions=copy.deepcopy(TWO_SALES), broker_reporting=_manual_block(), specific_identification=False)
+    built = resolved(run(_manual_block(), TWO_SALES))
+    result = _merged(built)
+    result.update(meta={"tax_year": 2025}, form_1040={"digital_asset_question": "Yes"})
+    result["form_8949"]["part_ii_long_term"].append({**built["broker_reporting"]["manual_disposals"][0]["fifo_rows"][0], "box": "K"})
+    assert _stops(source, result) == []
+    source["transactions"][1].update(change)
+    assert "manual_disposals" in _stops(source, result)[0]
+
+
+def test_rewards_that_a_1099_misc_reports_too_are_counted_once():
+    source = _sales(15000)
+    result = _return(source)
+    result["schedule_1_other_income"] = {"computed_tax_year": 2025, "remaining_income": 0, "miscellaneous_other_income": 15000}
+    assert "do not add it again" in _stops(source, result)[0]
+    result["schedule_1_support"] = {"rows": [{"line": "8v", "amount": 15000, "source_ref": "documents/misc.pdf"}]}
+    assert _stops(source, result) == []
+    assert material_evidence.OTHER_LOSS_ITEM not in material_evidence._typed_without_a_document(result, {}, [])
+    result["schedule_1_other_income"].update(miscellaneous_other_income=0)
+    assert material_evidence.OTHER_LOSS_ITEM in material_evidence._typed_without_a_document(result, {}, [])
+
+
+def test_a_business_part_in_whole_dollars_passes():
+    source = _sales(14999.6)
+    result = _return(source, 0)
+    result["crypto_summary"]["ordinary_income_on_schedule_c"] = 15000
+    result["schedule_c"] = {"line_1_gross_receipts": 15000}
+    assert _stops(source, result) == []
+
+
 def test_the_digital_asset_answer_follows_the_transactions():
     source = _sales()
     result = _return(source)
@@ -162,6 +194,18 @@ def test_no_import_and_lots_picked_by_the_person_are_left_alone():
     assert _stops({}, {}) == [] and _stops(None, _return(_sales())) == []
     picked = dict(_sales(), specific_identification=True)
     assert _stops(picked, {"crypto_summary": {"disposals": 3}}) == []
+    assert "Ask, and correct" in _stops(picked, {}, {"flags": {"has_crypto_specific_identification": False}})[0]
+
+
+@pytest.mark.parametrize("shape", [lambda rows: {"transactions": rows, "specific_identification": True}, list])
+def test_rewards_are_compared_for_picked_lots_and_in_a_bare_list(shape):
+    def of(usd):
+        return shape([{key: value for key, value in _staking(usd).items() if key not in ("account_id", "txn_id")}])
+
+    result = {"meta": {"tax_year": 2025}, "crypto_summary": {"ordinary_income": 15000},
+              "form_1040": {"digital_asset_question": "Yes", "line_8_schedule1_other": 15000}}
+    assert _stops(of(15000), result) == []
+    assert "ordinary_income" in _stops(of(35000), result)[0]
 
 
 def test_a_file_that_cannot_be_read_as_transactions_stops():

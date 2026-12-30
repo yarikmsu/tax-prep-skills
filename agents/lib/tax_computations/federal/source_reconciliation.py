@@ -962,15 +962,15 @@ def crypto_income_problems(result: dict, income: float) -> list[str]:
     """Hold the income of the transactions to the return: once, on Schedule 1 or in the receipts of a business."""
     stops, business = [], _crypto_amount(result, "ordinary_income_on_schedule_c")
     receipts = (result.get("schedule_c") or {}).get("line_1_gross_receipts") or 0
-    if not 0 <= business <= income or business > receipts + _TOLERANCE:
+    if not 0 <= business <= income + _TOLERANCE or business > receipts + _TOLERANCE:
         stops.append(f"crypto_summary.ordinary_income_on_schedule_c is {business:,.2f}. It is the part of the {income:,.2f} of crypto income that is in the receipts of a "
                      f"business, and Schedule C line 1 has {receipts:,.2f}. Leave it out when mining or staking is not a business.")
-    rest = round(income - business, 2)
+    rest = max(0, round(income - business, 2))
     listed = _listed_on(result, "8v")
     if (rest or listed) and abs(listed - rest) > _TOLERANCE and (listed or abs(_typed_on_line_8(result) - rest) > _TOLERANCE):
-        stops.append(f"crypto_transactions.json has {rest:,.2f} of income for Schedule 1 line 8v, and line 8 of Form 1040 does not show it once. Add it to `other_income` or "
-                     "`remaining_income` when a workpaper builds line 8, else to `line_8_schedule1_other`. If it is there beside other income or a loss, say so with a row for "
-                     "line 8v, the amount and its source_ref in `schedule_1_support.rows`. If mining or staking is a business, put the part that is in its receipts in "
+        stops.append(f"crypto_transactions.json has {rest:,.2f} of income for Schedule 1 line 8v, and line 8 of Form 1040 does not show it once. If a Form 1099-MISC already has this "
+                     "income, or it is on line 8 beside other income or a loss, do not add it again: say so with a row for line 8v, the amount and its source_ref in "
+                     "`schedule_1_support.rows`. If it is missing, add it to `other_income` or `remaining_income` when a workpaper builds line 8, else to `line_8_schedule1_other`. If mining or staking is a business, put the part that is in its receipts in "
                      "`crypto_summary.ordinary_income_on_schedule_c`.")
     return stops
 
