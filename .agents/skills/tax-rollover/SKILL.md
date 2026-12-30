@@ -100,6 +100,11 @@ For each of the five categories (`carryforwards`, `identity`, `dependents`, `exp
 
 **Non-interactive runs:** if this session cannot prompt the user (headless / batch / CI), read the answers from `answers.md` — a prior `## Rollover from TY{prior_year}` block, or an explicit per-category decision recorded there — and hard-stop on any missing REQUIRED answer. Never guess. A guessed filing status, residency or account fact silently produces a wrong return, and a guessed `ask`-flagged category (filing-status change, age tick crossing, non-zero current value, a foreign fund that is no longer held) writes a wrong carryforward into the current year.
 
+A change with `writes: false` is a question that no choice can write: `Apply all` prints it again. Put it to the user and correct the profile by hand. Two kinds matter most:
+
+- **A dependent of last year who is not in this year's list.** `/tax-setup` asks for the dependents before this skill runs, so this year's list stays as it is, with this year's answers. Rollover fills only a blank name, date of birth, last four or relationship there. Ask if the person is still a dependent, and copy the entry only after a yes.
+- **A 0 in last year's return beside a figure in this year's profile.** Ask which one is right.
+
 The `foreign_holdings` category carries each prior-year PFIC/§988 fund forward so the §1291 base history (the full zero-inclusive `distributions_by_year` and the correct `preceding_holding_years`) is not lost — it always surfaces as `ask`: `preceding_holding_years` is incremented and the per-year event fields (`event_date`, `received_distribution`, `disposed`, `disposition_gain_usd`) are reset, so the preparer MUST confirm each fund is still held and fold THIS year's distribution total into `distributions_by_year` before `/tax-compute` runs §1291. A rolled fund with a QEF/MTM election, or one blocked, stays as recorded.
 
 If every change in a category has `action_suggested == "skip"`, do not ask — just note it in the summary.
@@ -180,7 +185,8 @@ Show:
   > needs a reviewed ownership/allocation resolution.
 
 ## Notes
-- Re-runnable safely — diff against existing values surfaces conflicts as `action_suggested: ask`.
+- Re-runnable safely — diff against existing values surfaces conflicts as `action_suggested: ask`, and a dependent already in this year's list as `skip`.
+- Refuses a `result.json` or `taxpayer_profile.json` of another year than `--year`.
 - Reads `tax_law_{current_year}.json` to determine CTC age threshold for dependent age tick. If missing, defaults to 17.
 
 Individual IRA basis follows [the migration contract](../../../docs/contributing/individual-ira-basis.md): separate line 14 balances stay with their owners, including zeros. A legacy joint worksheet without a confirmed owner, an identity change, or a spouse leaving this joint return creates `prior_year.ira_basis_unresolved`. Resolve using the prior individual worksheets and record answers before removing the marker; never move a spouse's basis into primary by guess.
