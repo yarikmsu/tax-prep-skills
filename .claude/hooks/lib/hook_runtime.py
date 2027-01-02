@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -187,6 +188,10 @@ def run_pass(tool, force_full, writable, temp, version, display, relative, paths
         status, output = result.returncode, result.stdout
     except OSError:
         status, output = 4, b"The workspace interpreter could not run pytest.\n"
+    if status == 1 and re.fullmatch(rb"[^\r\n]*: No module named '?pytest'?", output.strip()):
+        # A workspace with only the runtime packages. Python ends with 1 here, like a red
+        # test. As with no venv at all: nothing was checked, so no verdict and no stamp.
+        return 0
     seconds = int(time.monotonic() - started)
     if status in (0, 1) and writable:
         advance_stamp(version, selected, status == 1, Path(temp) / "now")

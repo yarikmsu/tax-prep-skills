@@ -9,7 +9,7 @@ DENY = json.loads((REPO / ".claude" / "settings.json").read_text(encoding="utf-8
 
 
 @pytest.mark.parametrize("folder", ["documents/**/", "archive/*/documents/**/"])
-@pytest.mark.parametrize("kind", ["pdf", "csv", "xlsx", "xls", "png", "jpg", "jpeg", "heic", "tif", "tiff", "webp"])
+@pytest.mark.parametrize("kind", ["pdf", "csv", "xlsx", "xls", "png", "jpg", "jpeg", "heic", "tif", "tiff", "webp", "txt"])
 def test_a_paper_is_not_read_directly(folder, kind):
     """A leading slash is the project folder, so the rule holds after a `cd` too."""
     assert f"Read(/{folder}*.{kind})" in DENY
