@@ -95,13 +95,15 @@ def test_an_ira_of_the_higher_earner_leaves_the_pay_behind_the_other_one(own, ot
     assert _rows(page)["Traditional IRA"].pool_over_contributed == 0
 
 
-def test_a_401k_and_an_ira_share_the_pay_that_the_other_ira_left(tmp_path, capsys, monkeypatch):
-    """Pay of 9,000 behind the other spouse's 7,000: the IRA alone can take 2,000, and nothing beside 3,000 for the 401(k)."""
+@pytest.mark.parametrize("pay, deferred", [(9000, 20500), (30000, 0)])
+def test_a_401k_and_an_ira_share_the_pay_that_the_other_ira_left(tmp_path, capsys, monkeypatch, pay, deferred):
+    """The other spouse's 7,000 stands on this pay. With the 401(k) filled, less than 7,000 of it is left: no more IRA."""
     _set_today(monkeypatch, DAY)
-    primary = {**PRIMARY, "ira_traditional": 0, "ira_roth": 7000, "taxable_compensation": 0, "spouse_taxable_compensation": 9000}
-    assert _run(tmp_path, "--person", "spouse", "--json", primary=primary, spouse={**SPOUSE, "employee_401k": 20500}) == 0
+    primary = {**PRIMARY, "ira_traditional": 0, "ira_roth": 7000, "taxable_compensation": 0, "spouse_taxable_compensation": pay}
+    assert _run(tmp_path, "--person", "spouse", "--json", primary=primary, spouse={**SPOUSE, "employee_401k": deferred}) == 0
     out = json.loads(capsys.readouterr().out)
     job, ira = (next(row for row in out["accounts"] if row["name"] == name) for name in ("401(k) employee", "Traditional IRA"))
+    assert out["couple_ira_left"] == pay - 7000
     assert ira["marginal_fed_saved"] > 0 and out["total_potential_fed_saved"] == job["marginal_fed_saved"] > 0
 
 
@@ -126,9 +128,10 @@ def test_plan_money_of_the_other_spouse_counts_as_a_plan_at_work(person, deducts
     assert f"set `flags.{flag}` to true" in row.note
 
 
-def test_two_self_only_hsas_have_a_limit_each(tmp_path, capsys, monkeypatch):
+@pytest.mark.parametrize("payer", ["hsa_employee", "hsa_employer"])
+def test_two_self_only_hsas_have_a_limit_each(tmp_path, capsys, monkeypatch, payer):
     _set_today(monkeypatch, DAY)
-    own = {"hsa_coverage": "self_only", "hsa_eligible_months": 12, "hsa_december_eligible": True, "hsa_employee": 1000}
+    own = {"hsa_coverage": "self_only", "hsa_eligible_months": 12, "hsa_december_eligible": True, payer: 1000}
     blocks = {"retirement_ytd": {**PRIMARY, **own}, "spouse_retirement_ytd": {**SPOUSE, **own}}
     one, two = (_rows(_build(who, **blocks))["HSA"] for who in ("primary", "spouse"))
     assert one.annual_limit == two.annual_limit > 0
@@ -161,6 +164,7 @@ def test_the_pay_of_the_couple_is_asked_once():
     ({"spouse_retirement_ytd": {**SPOUSE, "hsa_coverage": "family"}}, "two pages would offer it twice"),
     ({"spouse_retirement_ytd": {**SPOUSE, "hsa_employer": 100}}, "two pages would offer it twice"),
     ({"spouse_retirement_ytd": {"taxable_compensation": 12000}}, "no employee_401k, ira_traditional, ira_roth"),
+    ({"retirement_ytd": None, "spouse_retirement_ytd": {"taxable_compensation": 50000}}, "no employee_401k, ira_traditional, ira_roth"),
     ({"person": "primary", "spouse_retirement_ytd": {**SPOUSE, "ira_roth": None}}, "no ira_roth"),
     ({"profile": {**COUPLE, "filing_status": "Single"}}, "for a joint return"),
     ({"profile": {**COUPLE, "filing_status": "MFS", "flags": {**COUPLE["flags"], "lived_apart_from_spouse_all_year": True}}}, "for a joint return")])

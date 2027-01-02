@@ -707,6 +707,7 @@ class DashboardReport:
     person: str = "primary"  # whose accounts: a limit belongs to one person, also on a joint return
     other_on_file: bool = False  # the contributions of the other spouse are in the inputs too
     couple_ira_left: "float | None" = None  # the IRA money that the pay of both can still carry, for the two pages together
+    couple_pay_is_short: bool = False  # less than two full IRAs
     other_hsa: bool = False  # the other spouse put money into an HSA of their own
     other_ira_deducted: float = 0.0  # the other spouse's deductible IRA money, which a joint start file counts too
     projected: "dict | None" = None
@@ -954,12 +955,15 @@ def _contributions(profile: dict, inputs: dict, person: str) -> "tuple[dict, dic
             raise RetirementError("--person spouse needs projection_inputs.spouse_retirement_ytd: what your spouse paid in this year, with the same "
                                   "fields as projection_inputs.retirement_ytd. Without it every limit would read as unused.")
     own, other = blocks[person] or {}, blocks["spouse" if person == "primary" else "primary"]
-    if not joint or other is None:
+    if not joint:
         return own, None
-    unanswered = [key for key in ("employee_401k", *_IRAS) if (blocks["spouse"] or {}).get(key) is None]
+    theirs_too = blocks["spouse"]
+    unanswered = [] if theirs_too is None else [key for key in ("employee_401k", *_IRAS) if theirs_too.get(key) is None]
     if unanswered:
         raise RetirementError(f"projection_inputs.spouse_retirement_ytd has no {', '.join(unanswered)}: what your spouse paid in this year, 0 for "
                               "none. An open answer is not a zero, and the page would offer that money again.")
+    if other is None:
+        return own, None
     own = dict(own)
     for mine, theirs in (("taxable_compensation", "spouse_taxable_compensation"), ("spouse_taxable_compensation", "taxable_compensation")):
         if own.get(mine) is None:
@@ -1892,8 +1896,9 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
         own_compensation=taxable_compensation,
         household_compensation=None if taxable_compensation is None else available_compensation,
         person=person, other_on_file=other_ytd is not None,
-        couple_ira_left=couple_left if couple_left < 2 * ira_statutory_limit else None,
-        other_hsa=_paid_in(other_ytd, other, ("hsa_employee",)) > 0,
+        couple_ira_left=couple_left if math.isfinite(couple_left) else None,
+        couple_pay_is_short=couple_left < 2 * ira_statutory_limit,
+        other_hsa=_paid_in(other_ytd, other, ("hsa_employee", "hsa_employer")) > 0,
     )
 
 
@@ -1932,7 +1937,7 @@ def _person_lines(report: DashboardReport) -> "list[str]":
         return []
     apart = (" Each page prices its own accounts alone, so both together can save less than the two pages added up."
              " Both IRAs together cannot take more than the pay of the couple"
-             + ("." if report.couple_ira_left is None else f": {_money(report.couple_ira_left)} more for the two pages together."))
+             + (f": {_money(report.couple_ira_left or 0)} more for the two pages together." if report.couple_pay_is_short else "."))
     if report.person == "spouse":
         return ['- **This page covers the accounts of your spouse.** Here "you" is your spouse, and "your spouse" is you.' + apart]
     how = ("run this again with `--person spouse`." + apart if report.other_on_file else
@@ -2171,6 +2176,7 @@ def _main(argv: "list[str]") -> int:
         payload = {
             "year": report.year,
             "person": report.person,
+            "couple_ira_left": report.couple_ira_left,
             "filing_status": report.filing_status,
             "state": report.state,
             "priced_from_start": args.start is not None,
