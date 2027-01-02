@@ -166,6 +166,7 @@ class FederalProjection:
     qbi_deduction: float = 0.0
     qbi_prior_loss: float = 0.0  # last year's unused business loss, taken off this year's profit for that deduction
     qbi_before_loss: float = 0.0  # that profit before the loss (Form 8995 line 2), below zero for a loss
+    qbi_loss_left: float | None = 0.0  # the part of that loss that goes on to next year; None where only Form 8995-A tells
     qbi_limit_note: str | None = None  # set where the business is over the income limit of that deduction
     charitable_non_itemizer_deduction: float = 0.0  # §170(p), line 13c
     schedule_a_repriced: bool = False

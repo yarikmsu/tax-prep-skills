@@ -762,8 +762,8 @@ def close_accounts(report: DashboardReport, today: datetime.date) -> DashboardRe
         day = last_day[_kind(a)]
         if today <= day:
             return a
-        return replace(a, closed=True, note=a.note if a.over_contributed or a.pool_over_contributed else
-                       f"Closed for {report.year}: the last day was {day.isoformat()}.")
+        closed = f"Closed for {report.year}: the last day was {day.isoformat()}."
+        return replace(a, closed=True, note=f"{closed} {a.note}" if a.over_contributed or a.pool_over_contributed else closed)
     return replace(report, accounts=[close(a) for a in report.accounts])
 
 

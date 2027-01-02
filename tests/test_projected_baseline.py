@@ -351,14 +351,21 @@ def test_an_old_business_loss_that_nobody_answered_is_no_zero(value, still_open)
                              profile, _salt_law(), None, 2026, DAY)
     with pytest.raises(P.ProjectionError, match="unused business loss is not known"):
         project(**BUSINESS)
-    if value is None or still_open:
-        project()  # no business: nothing to ask
+    # With no business there is nothing to ask, but a plan can add one.
+    assert "A plan that adds a business then counts none" in P.render_markdown(project())
 
 
-def test_the_loss_left_of_a_service_business_over_its_limit_is_not_guessed():
-    report, _, _ = _projected(old_business_loss=10000, qbi_trade={"w2_wages": 0, "ubia": 0, "is_sstb": True}, **BUSINESS, **STOCK)
+def test_an_answered_business_loss_has_no_note():
+    assert "A plan that adds a business" not in P.render_markdown(_projected()[0])
+
+
+@pytest.mark.parametrize("loss", [10000, 30000])
+@pytest.mark.parametrize("service, guess", [(True, False), (False, True)])
+def test_the_loss_left_of_a_service_business_over_its_limit_is_not_guessed(loss, service, guess):
+    report, _, _ = _projected(old_business_loss=loss, qbi_trade={"w2_wages": 90000, "ubia": 0, "is_sstb": service}, **BUSINESS, **STOCK)
     page = P.render_markdown(report)
-    assert "Form 8995-A, Schedule C, says how much is left" in page and "of loss is left" not in page
+    assert ("Form 8995-A, Schedule C, says how much is left" in page) is not guess
+    assert ("of loss is left" in page) is guess
 
 
 def test_an_old_loss_as_large_as_the_profit_needs_no_answer_about_the_business():
@@ -383,6 +390,7 @@ TIPS = {"schedule_1a": 20000, "schedule_1a_se_tips": 20000}
 @pytest.mark.parametrize("loss, start, end, extra", [
     (10000, 30000, 26000, {}), (10000, 30000, 50000, {}), (30000, 30000, 26000, {}), (30000, 30000, 50000, {}),
     (10000, 20000, 35000, TIPS),  # the tips take the whole business income, so line 2 starts below zero
+    (10000, -5000, 30000, {"schedule_1a": 4000}),
     (10000, 0, 30000, {}), (10000, -5000, 30000, {}), (40000, -5000, 30000, {})])
 def test_a_plan_from_a_business_with_an_old_loss_costs_what_two_projections_say(loss, start, end, extra):
     def project(net):
