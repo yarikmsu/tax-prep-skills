@@ -118,6 +118,8 @@
     "hsa_spouse_last_month_rule": false,
     "hsa_spouse_testing_period_acknowledged": false
   },
+  "_comment_spouse_retirement_ytd": "On a joint return: what the other spouse paid in, for /tax-retirement with --person spouse. The same fields as retirement_ytd, seen from that spouse: taxable_compensation is their own pay. Pay given in one block fills the other. Keep a shared HSA in retirement_ytd only. null means not asked, and the page then says it covers one person.",
+  "spouse_retirement_ytd": null,
   "paystub_provenance": null,
   "_paystub_parser_hook": "Optional local intake: sh agents/lib/run.sh -m agents.lib.paystub --manifest documents/paystub_manifest.json. Preserves the stable ytd keys and requires explicit job/as-of evidence. See docs/contributing/paystub-intake.md."
 }

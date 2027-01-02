@@ -80,6 +80,11 @@ projection of `/tax-project` step 8, `projections/TY{year}_baseline.json`. Save
 it again first if the income changed. The start must not already count the money
 that you price: a 401(k) deferral that goes on until December is in its wages. A
 plan for an IRA, an HSA or a solo 401(k) in a saved projection is taken off for you.
+**On a joint return, show both spouses.** One page covers one person, and each spouse has an IRA limit and a 401(k) limit of their
+own. Ask what each has paid in, fill `retirement_ytd` for the primary and `spouse_retirement_ytd` for the other (the same fields), and
+run step 3 twice, the second time with `--person spouse`. Show both pages, with the move that saves most over both first. Keep a shared
+family HSA in `retirement_ytd` only.
+
 On a joint return, first fill `retirement_ytd.taxable_compensation` with the year's
 earned money of the person with these accounts, or the command stops. It also stops
 on a return that owes the alternative minimum tax.
@@ -159,7 +164,7 @@ sh agents/lib/run.sh -m agents.lib.retirement_dashboard \
 With no start file, give `--marginal-fed {fed_decimal} --marginal-state {state_decimal}`
 in place of `--start`. Never both.
 
-Add `--json` for machine-readable output.
+Add `--person spouse` for the other spouse of a joint return, and `--json` for machine-readable output.
 
 ### 4. Surface the report + recommendation
 

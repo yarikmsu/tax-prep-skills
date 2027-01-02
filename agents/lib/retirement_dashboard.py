@@ -41,6 +41,7 @@ import argparse
 import datetime
 import json
 import math
+import re
 import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -638,6 +639,7 @@ class AccountStatus:
     marginal_eligible_dollars: "float | None" = None
     pool_over_contributed: float = 0.0
     state_follows: bool = False  # the state allows this deduction too
+    deducted: float = 0.0  # a traditional IRA: the part of the money paid in that is deductible
     # Federal and state savings worked out from a start file, in place of the rates. The state's is None where it is not modeled.
     priced: "tuple[float, float | None] | None" = None
     closed: bool = False  # the last day for this year's money has passed: the limit stays on the page, the room does not
@@ -702,6 +704,9 @@ class DashboardReport:
     priced_together: "tuple[float, float | None] | None" = None
     own_compensation: "float | None" = None  # the year's earned money of the person with these accounts
     household_compensation: "float | None" = None  # with the spouse's on a joint return: what an IRA can come from
+    person: str = "primary"  # whose accounts: a limit belongs to one person, also on a joint return
+    other_on_file: bool = False  # the contributions of the other spouse are in the inputs too
+    other_ira_deducted: float = 0.0  # the other spouse's deductible IRA money, which a joint start file counts too
     projected: "dict | None" = None
     banner: "tuple[str, ...]" = ()
     pricing_notes: "tuple[str, ...]" = ()
@@ -776,7 +781,7 @@ def _payable(report: DashboardReport, start: dict, today: datetime.date):
     wages, profit = (max(0.0, inputs[key]) for key in ("wages", "self_employment_net"))
     if _status(report.filing_status) == "MFJ":
         if report.own_compensation is None:
-            raise RetirementError("On a joint return, `--start` needs retirement_ytd.taxable_compensation: the year's earned money of the person "
+            raise RetirementError(f"On a joint return, `--start` needs {_BLOCKS[report.person]}.taxable_compensation: the year's earned money of the person "
                                   "with these accounts. The start file has the pay of both spouses together.")
         wages = min(wages, max(0.0, report.own_compensation - profit))
     earned = wages + profit if report.household_compensation is None else report.household_compensation
@@ -785,10 +790,14 @@ def _payable(report: DashboardReport, start: dict, today: datetime.date):
     held = start.get("projected_contributions") or {"hsa": (start.get("form_8889") or {}).get("line_13_hsa_deduction") or 0.0}
     solo = _solo_paid(start)
     planned = {"401(k)": solo["deferral"] + solo["catch_up"],
-               "Traditional IRA": max(0.0, held.get("ira", 0.0) - paid.get("Traditional IRA", 0.0)),
+               "Traditional IRA": max(0.0, held.get("ira", 0.0) - paid.get("Traditional IRA", 0.0) - report.other_ira_deducted),
                "HSA": max(0.0, held.get("hsa", 0.0) - paid.get("HSA", 0.0))}
+    other_ira = min(report.other_ira_deducted, held.get("ira", 0.0))
     last_day = _last_days(report.year)
     reasons: "dict[str, None]" = {}
+    if other_ira:
+        reasons[f"The start file takes off {_money(held['ira'])} for IRA money of both spouses. {_money(other_ira)} of it is read as what the other "
+                "spouse has already paid in. If it is money that this person still plans to pay, the IRA saves nothing more here."] = None
 
     def amounts(accounts: "list[AccountStatus]") -> "list[tuple[AccountStatus, float]]":
         pay_left, earned_left, planned_left, out = wages, earned, dict(planned), []
@@ -891,11 +900,54 @@ def _validate_rate(rate: float, *, label: str) -> float:
     return float(rate)
 
 
+_BLOCKS = {"primary": "retirement_ytd", "spouse": "spouse_retirement_ytd"}
+_HSA_KEYS = ("hsa_employee", "hsa_employer", "hsa_monthly_coverage")
+
+
+def _has_hsa(block: dict) -> bool:
+    return block.get("hsa_coverage") not in (None, "none") or any(block.get(key) for key in _HSA_KEYS)
+
+
+def _own_names(text: str, person: str) -> str:
+    """A message names the block that the figures of this page came from."""
+    return text if person == "primary" else re.sub(r"(?<!\w)retirement_ytd\.", "spouse_retirement_ytd.", text)
+
+
+def _contributions(profile: dict, inputs: dict, person: str) -> "tuple[dict, dict | None]":
+    """One person's block of contributions, and the other spouse's when it is there.
+
+    The pay of both spouses stands in both blocks, each from its own side, so one block can fill the other."""
+    blocks = {who: inputs.get(key) for who, key in _BLOCKS.items()}
+    for who, block in blocks.items():
+        if block is not None and not isinstance(block, dict):
+            raise RetirementError(f"projection_inputs.{_BLOCKS[who]} must be a JSON object or null, got {type(block).__name__}")
+    joint = str(profile.get("filing_status") or "").strip().upper() == "MFJ"
+    if person == "spouse":
+        if not joint:
+            raise RetirementError("--person spouse is for a joint return. On any other return each spouse has a profile of their own.")
+        if blocks["spouse"] is None:
+            raise RetirementError("--person spouse needs projection_inputs.spouse_retirement_ytd: what your spouse paid in this year, with the same "
+                                  "fields as retirement_ytd. Without it every limit would read as unused.")
+    own, other = blocks[person] or {}, blocks["spouse" if person == "primary" else "primary"]
+    if not joint or other is None:
+        return own, None
+    own = dict(own)
+    for mine, theirs in (("taxable_compensation", "spouse_taxable_compensation"), ("spouse_taxable_compensation", "taxable_compensation")):
+        if own.get(mine) is None:
+            own[mine] = other.get(theirs)
+        elif other.get(theirs) is not None and other[theirs] != own[mine]:
+            raise RetirementError(f"{_BLOCKS[person]}.{mine} and the other block's {theirs} are the same pay, and they differ. Correct one of them.")
+    if person == "spouse" and _has_hsa(own) and _has_hsa(other):
+        raise RetirementError("Both blocks have HSA answers. One family limit covers both spouses, so two pages would offer it twice. Keep the HSA in "
+                              "retirement_ytd, the spouse's catch-up in its hsa_spouse_ fields, and take it out of spouse_retirement_ytd.")
+    return own, other
+
+
 def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
                     *, marginal_fed_rate: float, marginal_state_rate: float,
                     modified_agi: float,
-                    tax_year: "int | None" = None) -> DashboardReport:
-    """Assemble the dashboard from a profile + projection_inputs + tax_law.
+                    tax_year: "int | None" = None, person: str = "primary") -> DashboardReport:
+    """Assemble one person's dashboard from a profile + projection_inputs + tax_law.
 
     All numeric inputs validated strict at the parse boundary. Missing
     optional blocks degrade to "feature off" (e.g. no HSA when
@@ -1014,11 +1066,15 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
             raise RetirementError(f"flags.{name}_{who} is true, but {who}.dob gives another age at the end of {year}. Correct one of them.")
         return youngest <= age <= oldest
 
-    age_50 = age_answer("age_50_plus", "primary", 50)
-    age_55 = age_answer("age_55_plus", "primary", 55)
-    age_55_spouse = age_answer("age_55_plus", "spouse", 55)
-    age_60_63 = age_answer("age_60_63", "primary", 60, 63)
-    age_60_63_spouse = age_answer("age_60_63", "spouse", 60, 63)
+    # On the spouse's page "primary" and "spouse" below change places.
+    other = "spouse" if person == "primary" else "primary"
+    plans = {"primary": "has_employer_retirement_plan", "spouse": "has_employer_retirement_plan_spouse"}
+    own_plan, other_plan = plans[person], plans[other]
+    age_50 = age_answer("age_50_plus", person, 50)
+    age_55 = age_answer("age_55_plus", person, 55)
+    age_55_spouse = age_answer("age_55_plus", other, 55)
+    age_60_63 = age_answer("age_60_63", person, 60, 63)
+    age_60_63_spouse = age_answer("age_60_63", other, 60, 63)
     # Age windows are NESTED: 60-63 ⊂ 55+ ⊂ 50+. A taxpayer who sets only
     # the narrowest applicable flag (e.g. age_60_63_primary, leaving the
     # broader flags at the template's False default) is STILL entitled to
@@ -1108,14 +1164,7 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
     # `retirement_ytd: []`) and would zero all YTD contributions —
     # producing phantom full-capacity recommendations for a taxpayer who
     # has actually maxed out (PR #20 round-11 finding 2).
-    ytd = projection_inputs.get("retirement_ytd")
-    if ytd is None:
-        ytd = {}
-    elif not isinstance(ytd, dict):
-        raise RetirementError(
-            f"projection_inputs.retirement_ytd must be a JSON object or null, "
-            f"got {type(ytd).__name__}"
-        )
+    ytd, other_ytd = _contributions(profile, projection_inputs, person)
 
     ytd_401k = _strict_num(ytd, "employee_401k")
     roth_ytd = _optional_non_negative_num(ytd, "roth_401k_ytd")
@@ -1174,10 +1223,10 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
         ytd, "spouse_taxable_compensation"
     )
     covered_by_employer_plan, coverage_note = _covered_by_plan(
-        flags, "has_employer_retirement_plan", "you", ytd_401k + ytd_match + after_tax_ytd)
-    spouse_covered_by_employer_plan = _strict_bool(flags, "has_employer_retirement_plan_spouse", label="flags")
+        flags, own_plan, "you", ytd_401k + ytd_match + after_tax_ytd)
+    spouse_covered_by_employer_plan = _strict_bool(flags, other_plan, label="flags")
     if not covered_by_employer_plan and _status(filing_status) in {"MFJ", "MFS"}:  # else the spouse's plan changes nothing
-        spouse_covered_by_employer_plan, spouse_note = _covered_by_plan(flags, "has_employer_retirement_plan_spouse", "your spouse")
+        spouse_covered_by_employer_plan, spouse_note = _covered_by_plan(flags, other_plan, "your spouse")
         coverage_note += spouse_note
 
     # Strict typing — same `or default` generalization-gap rule as
@@ -1435,8 +1484,10 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
             _status(filing_status) == "MFJ"
         )
         if ira_combines_spouse_comp and spouse_taxable_compensation is not None:
+            # Section 219(c)(1)(B)(ii): the other spouse's own IRA money cannot carry this one too.
+            other_ira = sum(_strict_num(other_ytd or {}, key) for key in ("ira_traditional", "ira_roth"))
             available_compensation = (
-                taxable_compensation + spouse_taxable_compensation
+                taxable_compensation + max(0.0, spouse_taxable_compensation - other_ira)
             )
         else:
             available_compensation = taxable_compensation
@@ -1591,6 +1642,7 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
         pool_remaining=ira_pool_remaining,
         marginal_eligible_dollars=trad_eligible_remaining,
         pool_over_contributed=ira_pool_excess,
+        deducted=min(ytd_ira_trad, trad_deductible_cap),
     ))
 
     # Roth IRA
@@ -1802,9 +1854,10 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
         marginal_fed_rate=fed_rate,
         marginal_state_rate=state_rate,
         modified_agi=magi,
-        accounts=accounts,
+        accounts=[replace(a, note=_own_names(a.note, person)) for a in accounts],
         own_compensation=taxable_compensation,
         household_compensation=None if taxable_compensation is None else available_compensation,
+        person=person, other_on_file=other_ytd is not None,
     )
 
 
@@ -1837,6 +1890,18 @@ def _pricing_caveats(report: DashboardReport) -> "list[str]":
             *(note if note.startswith("- ") else f"- {note}" for note in report.pricing_notes)]
 
 
+def _person_lines(report: DashboardReport) -> "list[str]":
+    """Whose accounts these are. On a joint return the other spouse has limits of their own."""
+    if _status(report.filing_status) != "MFJ":
+        return []
+    apart = " Each page prices its own accounts alone, so both together can save less than the two pages added up."
+    if report.person == "spouse":
+        return ['- **This page covers the accounts of your spouse.** Here "you" is your spouse, and "your spouse" is you.' + apart]
+    how = ("run this again with `--person spouse`." + apart if report.other_on_file else
+           "fill `spouse_retirement_ytd` in `projection_inputs.json` and run this again with `--person spouse`.")
+    return [f"- **This page covers one person: the primary on the profile.** Your spouse has own limits for an IRA and a 401(k). For them, {how}"]
+
+
 def _closed_lines(report: DashboardReport) -> "list[str]":
     """Which money is too late for the year, and which still counts."""
     last_day = _last_days(report.year)
@@ -1863,6 +1928,7 @@ def render_markdown(report: DashboardReport) -> str:
         ("- Savings: worked out from the start file, each account alone" if report.priced_together is not None else
          f"- Marginal rates: federal {_pct(report.marginal_fed_rate)} / "
          f"state {_pct(report.marginal_state_rate)}"),
+        *_person_lines(report),
         *_closed_lines(report),
         "",
         "## Per-account status",
@@ -2013,6 +2079,8 @@ def _main(argv: "list[str]") -> int:
                         help="state marginal rate as decimal (e.g. 0.093 for CA)")
     parser.add_argument("--magi", required=True, type=float,
                         help="modified AGI for phase-out computations")
+    parser.add_argument("--person", choices=("primary", "spouse"), default="primary",
+                        help="whose accounts, on a joint return: each spouse has limits of their own")
     parser.add_argument("--json", action="store_true",
                         help="emit JSON instead of markdown")
     args = parser.parse_args(argv)
@@ -2041,13 +2109,17 @@ def _main(argv: "list[str]") -> int:
         profile = whole_interview(_read_json(profile_path))
         inputs = _read_json(inputs_path)
         law = _read_json(law_path)
-        report = build_dashboard(
-            profile, inputs, law,
-            marginal_fed_rate=args.marginal_fed or 0.0,
-            marginal_state_rate=args.marginal_state or 0.0,
-            modified_agi=args.magi,
-            tax_year=year,
-        )
+        def build(person: str) -> DashboardReport:
+            try:
+                return build_dashboard(profile, inputs, law, marginal_fed_rate=args.marginal_fed or 0.0, person=person,
+                                       marginal_state_rate=args.marginal_state or 0.0, modified_agi=args.magi, tax_year=year)
+            except RetirementError as e:
+                raise RetirementError(_own_names(str(e), person)) from None
+
+        report = build(args.person)
+        if report.other_on_file:
+            other = build("spouse" if args.person == "primary" else "primary")
+            report = replace(report, other_ira_deducted=sum(a.deducted for a in other.accounts))
         today = datetime.date.today()
         if start_path is not None:
             report = price_dashboard(report, _read_json(start_path), profile, law, today)
@@ -2059,6 +2131,7 @@ def _main(argv: "list[str]") -> int:
     if args.json:
         payload = {
             "year": report.year,
+            "person": report.person,
             "filing_status": report.filing_status,
             "state": report.state,
             "priced_from_start": args.start is not None,
