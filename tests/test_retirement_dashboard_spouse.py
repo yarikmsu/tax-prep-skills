@@ -1,6 +1,7 @@
 """/tax-retirement --person spouse: each spouse of a joint return has limits of their own."""
 import dataclasses
 import json
+import re
 
 import pytest
 
@@ -84,6 +85,68 @@ def test_one_pay_does_not_carry_two_iras(own, other, paid, limit):
     assert page.own_compensation == own
 
 
+@pytest.mark.parametrize("own, other, other_paid, own_paid, room", [
+    (9000, 0, 7000, 0, 2000), (9000, 0, 7000, 1000, 1000), (9000, 0, 7000, 2000, 0), (9000, 3000, 7000, 0, 5000), (50000, 0, 7000, 0, 7000)])
+def test_an_ira_of_the_higher_earner_leaves_the_pay_behind_the_other_one(own, other, other_paid, own_paid, room):
+    """More would make too much of what the other spouse has already paid in."""
+    page = _build(spouse_retirement_ytd={**SPOUSE, "ira_traditional": own_paid}, retirement_ytd={
+        **PRIMARY, "ira_traditional": 0, "ira_roth": other_paid, "taxable_compensation": other, "spouse_taxable_compensation": own})
+    assert _rows(page)["Traditional IRA"].remaining == _rows(page)["Roth IRA"].remaining == room
+    assert _rows(page)["Traditional IRA"].pool_over_contributed == 0
+
+
+def test_a_401k_and_an_ira_share_the_pay_that_the_other_ira_left(tmp_path, capsys, monkeypatch):
+    """Pay of 9,000 behind the other spouse's 7,000: the IRA alone can take 2,000, and nothing beside 3,000 for the 401(k)."""
+    _set_today(monkeypatch, DAY)
+    primary = {**PRIMARY, "ira_traditional": 0, "ira_roth": 7000, "taxable_compensation": 0, "spouse_taxable_compensation": 9000}
+    assert _run(tmp_path, "--person", "spouse", "--json", primary=primary, spouse={**SPOUSE, "employee_401k": 20500}) == 0
+    out = json.loads(capsys.readouterr().out)
+    job, ira = (next(row for row in out["accounts"] if row["name"] == name) for name in ("401(k) employee", "Traditional IRA"))
+    assert ira["marginal_fed_saved"] > 0 and out["total_potential_fed_saved"] == job["marginal_fed_saved"] > 0
+
+
+def test_two_empty_iras_name_the_pay_that_both_share():
+    low = {**PRIMARY, "ira_traditional": 0, "taxable_compensation": 9000, "spouse_taxable_compensation": 0}
+    for person in ("primary", "spouse"):
+        page = _build(person, retirement_ytd=low)
+        assert _rows(page)["Traditional IRA"].remaining == 7000
+        assert "the pay of the couple: $9,000 more for the two pages together" in rd.render_markdown(page)
+    assert "cannot take more than the pay of the couple." in rd.render_markdown(_build())
+
+
+@pytest.mark.parametrize("person, deducts", [("spouse", "primary"), ("primary", "spouse")])
+def test_plan_money_of_the_other_spouse_counts_as_a_plan_at_work(person, deducts):
+    """Both flags say no plan. At 300,000 the plan of either spouse takes the deduction away."""
+    blocks = {"primary": {**PRIMARY, "employee_401k": 0, "ira_traditional": 0}, "spouse": {**SPOUSE, "employee_401k": 0}}
+    blocks[deducts] = {**blocks[deducts], "employee_401k": 5000}
+    page = _build(person, magi=300000, retirement_ytd=blocks["primary"], spouse_retirement_ytd=blocks["spouse"])
+    row = _rows(page)["Traditional IRA"]
+    assert row.marginal_fed_saved == 0 and "your spouse put money into a 401(k)" in row.note
+    flag = "has_employer_retirement_plan" + ("_spouse" if deducts == "spouse" else "")
+    assert f"set `flags.{flag}` to true" in row.note
+
+
+def test_two_self_only_hsas_have_a_limit_each(tmp_path, capsys, monkeypatch):
+    _set_today(monkeypatch, DAY)
+    own = {"hsa_coverage": "self_only", "hsa_eligible_months": 12, "hsa_december_eligible": True, "hsa_employee": 1000}
+    blocks = {"retirement_ytd": {**PRIMARY, **own}, "spouse_retirement_ytd": {**SPOUSE, **own}}
+    one, two = (_rows(_build(who, **blocks))["HSA"] for who in ("primary", "spouse"))
+    assert one.annual_limit == two.annual_limit > 0
+    assert _run(tmp_path, "--person", "spouse", primary=blocks["retirement_ytd"], spouse=blocks["spouse_retirement_ytd"], hsa_deduction=2000) == 0
+    assert "can hold HSA money of both spouses" in capsys.readouterr().out
+    monthly = {**SPOUSE, "hsa_monthly_coverage": ["none"] * 11 + ["family"]}
+    with pytest.raises(rd.RetirementError, match="two pages would offer it twice"):
+        _build("primary", retirement_ytd={**PRIMARY, **own}, spouse_retirement_ytd=monthly)
+
+
+@pytest.mark.parametrize("business", [0, 30000])
+def test_the_page_says_that_nobody_named_the_owner_of_the_business(tmp_path, capsys, monkeypatch, business):
+    _set_today(monkeypatch, DAY)
+    more = {"self_employment_net": business, "business_owner_ss_wages": 0} if business else {}
+    assert _run(tmp_path, "--person", "spouse", **more) == 0
+    assert ("does not say whose business it is" in capsys.readouterr().out) is bool(business)
+
+
 def test_the_pay_of_the_couple_is_asked_once():
     assert _build("spouse").own_compensation == 12000
     first = _build("primary", retirement_ytd={**PRIMARY, "spouse_taxable_compensation": None}, spouse_retirement_ytd={**SPOUSE, "taxable_compensation": 12000})
@@ -97,6 +160,8 @@ def test_the_pay_of_the_couple_is_asked_once():
     ({"spouse_retirement_ytd": []}, "spouse_retirement_ytd must be a JSON object"),
     ({"spouse_retirement_ytd": {**SPOUSE, "hsa_coverage": "family"}}, "two pages would offer it twice"),
     ({"spouse_retirement_ytd": {**SPOUSE, "hsa_employer": 100}}, "two pages would offer it twice"),
+    ({"spouse_retirement_ytd": {"taxable_compensation": 12000}}, "no employee_401k, ira_traditional, ira_roth"),
+    ({"person": "primary", "spouse_retirement_ytd": {**SPOUSE, "ira_roth": None}}, "no ira_roth"),
     ({"profile": {**COUPLE, "filing_status": "Single"}}, "for a joint return"),
     ({"profile": {**COUPLE, "filing_status": "MFS", "flags": {**COUPLE["flags"], "lived_apart_from_spouse_all_year": True}}}, "for a joint return")])
 def test_a_page_that_would_read_wrong_is_refused(change, words):
@@ -133,9 +198,18 @@ def test_a_message_names_the_block_of_the_spouse(tmp_path, capsys):
     assert " spouse_retirement_ytd.taxable_compensation" in _rows(no_pay)["Traditional IRA"].note
     assert _run(tmp_path, "--person", "spouse", spouse={**SPOUSE, "employee_401k": -1}) == 1
     assert "spouse_retirement_ytd.employee_401k" in capsys.readouterr().err
+    for person in ("primary", "spouse"):
+        assert _run(tmp_path, "--person", person, primary={**PRIMARY, "ira_roth": "7000"}) == 1
+        assert re.match(r"ERROR: (projection_inputs\.)?retirement_ytd\.ira_roth", capsys.readouterr().err)
+        assert _run(tmp_path, "--person", person, spouse={**SPOUSE, "ira_roth": "7000"}) == 1
+        assert re.match(r"ERROR: (projection_inputs\.)?spouse_retirement_ytd\.ira_roth", capsys.readouterr().err)
+    assert _run(tmp_path, "--person", "spouse", spouse=None) == 1
+    assert "fields as projection_inputs.retirement_ytd. Without" in capsys.readouterr().err
+    page = rd.render_markdown(_build())
+    assert "`flags.has_employer_retirement_plan` for the primary" in page and "`flags.has_employer_retirement_plan_spouse` for the spouse" in page
     assert _run(tmp_path, "--person", "spouse", primary={**PRIMARY, "employer_match": -1}) == 1
     assert "ERROR: retirement_ytd.employer_match" in capsys.readouterr().err
     assert _run(tmp_path, "--person", "spouse", spouse={**SPOUSE, "taxable_compensation": 1}) == 1
-    assert "ERROR: spouse_retirement_ytd.taxable_compensation and" in capsys.readouterr().err
+    assert "ERROR: projection_inputs.spouse_retirement_ytd.taxable_compensation and" in capsys.readouterr().err
     assert _run(tmp_path, "--person", "spouse", primary={**PRIMARY, "spouse_taxable_compensation": None}) == 1
     assert "needs spouse_retirement_ytd.taxable_compensation" in capsys.readouterr().err

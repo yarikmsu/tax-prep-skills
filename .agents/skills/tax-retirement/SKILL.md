@@ -83,10 +83,10 @@ plan for an IRA, an HSA or a solo 401(k) in a saved projection is taken off for 
 **On a joint return, show both spouses.** One page covers one person, and each spouse has an IRA limit and a 401(k) limit of their
 own. Ask what each has paid in, fill `retirement_ytd` for the primary and `spouse_retirement_ytd` for the other (the same fields), and
 run step 3 twice, the second time with `--person spouse`. Show both pages, with the move that saves most over both first. Keep a shared
-family HSA in `retirement_ytd` only.
+family HSA in `retirement_ytd` only. Both IRAs together cannot take more than the pay of the couple: the page names the amount where it is short.
 
-On a joint return, first fill `retirement_ytd.taxable_compensation` with the year's
-earned money of the person with these accounts, or the command stops. It also stops
+On a joint return, first fill `taxable_compensation` in each block with that person's
+own earned money of the year, or the command stops. It also stops
 on a return that owes the alternative minimum tax.
 
 Without a start file it needs two rates, and both ways it needs MAGI:

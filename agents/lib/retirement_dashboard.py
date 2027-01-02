@@ -706,6 +706,8 @@ class DashboardReport:
     household_compensation: "float | None" = None  # with the spouse's on a joint return: what an IRA can come from
     person: str = "primary"  # whose accounts: a limit belongs to one person, also on a joint return
     other_on_file: bool = False  # the contributions of the other spouse are in the inputs too
+    couple_ira_left: "float | None" = None  # the IRA money that the pay of both can still carry, for the two pages together
+    other_hsa: bool = False  # the other spouse put money into an HSA of their own
     other_ira_deducted: float = 0.0  # the other spouse's deductible IRA money, which a joint start file counts too
     projected: "dict | None" = None
     banner: "tuple[str, ...]" = ()
@@ -787,6 +789,8 @@ def _payable(report: DashboardReport, start: dict, today: datetime.date):
     earned = wages + profit if report.household_compensation is None else report.household_compensation
     paid = {a.name: a.ytd_contributed for a in report.accounts}
     earned -= paid.get("Traditional IRA", 0.0) + paid.get("Roth IRA", 0.0)
+    if report.couple_ira_left is not None:
+        earned = min(earned, report.couple_ira_left)
     held = start.get("projected_contributions") or {"hsa": (start.get("form_8889") or {}).get("line_13_hsa_deduction") or 0.0}
     solo = _solo_paid(start)
     planned = {"401(k)": solo["deferral"] + solo["catch_up"],
@@ -798,6 +802,13 @@ def _payable(report: DashboardReport, start: dict, today: datetime.date):
     if other_ira:
         reasons[f"The start file takes off {_money(held['ira'])} for IRA money of both spouses. {_money(other_ira)} of it is read as what the other "
                 "spouse has already paid in. If it is money that this person still plans to pay, the IRA saves nothing more here."] = None
+
+    if report.other_hsa and held.get("hsa"):
+        reasons["The start file's HSA deduction can hold HSA money of both spouses. This page reads all of it as this person's, so the saving of the "
+                "HSA can read too low."] = None
+    if _status(report.filing_status) == "MFJ" and (profit or planned["401(k)"]):
+        reasons["**The start file does not say whose business it is.** This page reads the business and its solo 401(k) as this person's. If they are "
+                "the other spouse's, the 401(k) here saves more than the page shows."] = None
 
     def amounts(accounts: "list[AccountStatus]") -> "list[tuple[AccountStatus, float]]":
         pay_left, earned_left, planned_left, out = wages, earned, dict(planned), []
@@ -902,15 +913,29 @@ def _validate_rate(rate: float, *, label: str) -> float:
 
 _BLOCKS = {"primary": "retirement_ytd", "spouse": "spouse_retirement_ytd"}
 _HSA_KEYS = ("hsa_employee", "hsa_employer", "hsa_monthly_coverage")
+_IRAS, _PLAN_MONEY = ("ira_traditional", "ira_roth"), ("employee_401k", "employer_match", "after_tax_401k")
 
 
 def _has_hsa(block: dict) -> bool:
     return block.get("hsa_coverage") not in (None, "none") or any(block.get(key) for key in _HSA_KEYS)
 
 
+def _family_hsa(block: dict) -> bool:
+    months = block.get("hsa_monthly_coverage")
+    return block.get("hsa_coverage") == "family" or isinstance(months, list) and "family" in months
+
+
+def _paid_in(block: "dict | None", person: str, keys: "tuple[str, ...]") -> float:
+    """What the block of `person` has under these keys. An error names that block, on either page."""
+    try:
+        return sum(_strict_num(block or {}, key) for key in keys)
+    except RetirementError as e:
+        raise RetirementError(str(e).replace("retirement_ytd.", f"projection_inputs.{_BLOCKS[person]}.")) from None
+
+
 def _own_names(text: str, person: str) -> str:
-    """A message names the block that the figures of this page came from."""
-    return text if person == "primary" else re.sub(r"(?<!\w)retirement_ytd\.", "spouse_retirement_ytd.", text)
+    """A message names the block that the figures of this page came from. A full `projection_inputs.` name is right already."""
+    return text if person == "primary" else re.sub(r"(?<![\w.])retirement_ytd\.", "spouse_retirement_ytd.", text)
 
 
 def _contributions(profile: dict, inputs: dict, person: str) -> "tuple[dict, dict | None]":
@@ -927,19 +952,24 @@ def _contributions(profile: dict, inputs: dict, person: str) -> "tuple[dict, dic
             raise RetirementError("--person spouse is for a joint return. On any other return each spouse has a profile of their own.")
         if blocks["spouse"] is None:
             raise RetirementError("--person spouse needs projection_inputs.spouse_retirement_ytd: what your spouse paid in this year, with the same "
-                                  "fields as retirement_ytd. Without it every limit would read as unused.")
+                                  "fields as projection_inputs.retirement_ytd. Without it every limit would read as unused.")
     own, other = blocks[person] or {}, blocks["spouse" if person == "primary" else "primary"]
     if not joint or other is None:
         return own, None
+    unanswered = [key for key in ("employee_401k", *_IRAS) if (blocks["spouse"] or {}).get(key) is None]
+    if unanswered:
+        raise RetirementError(f"projection_inputs.spouse_retirement_ytd has no {', '.join(unanswered)}: what your spouse paid in this year, 0 for "
+                              "none. An open answer is not a zero, and the page would offer that money again.")
     own = dict(own)
     for mine, theirs in (("taxable_compensation", "spouse_taxable_compensation"), ("spouse_taxable_compensation", "taxable_compensation")):
         if own.get(mine) is None:
             own[mine] = other.get(theirs)
         elif other.get(theirs) is not None and other[theirs] != own[mine]:
-            raise RetirementError(f"{_BLOCKS[person]}.{mine} and the other block's {theirs} are the same pay, and they differ. Correct one of them.")
-    if person == "spouse" and _has_hsa(own) and _has_hsa(other):
-        raise RetirementError("Both blocks have HSA answers. One family limit covers both spouses, so two pages would offer it twice. Keep the HSA in "
-                              "retirement_ytd, the spouse's catch-up in its hsa_spouse_ fields, and take it out of spouse_retirement_ytd.")
+            raise RetirementError(f"projection_inputs.{_BLOCKS[person]}.{mine} and the other block's {theirs} are the same pay, and they differ. Correct one of them.")
+    if _has_hsa(own) and _has_hsa(other) and (_family_hsa(own) or _family_hsa(other)):
+        raise RetirementError("Both blocks have HSA answers, and one has family coverage. One family limit covers both spouses, so two pages would "
+                              "offer it twice. Keep the HSA in projection_inputs.retirement_ytd, the spouse's catch-up in its hsa_spouse_ fields, and "
+                              "take it out of projection_inputs.spouse_retirement_ytd.")
     return own, other
 
 
@@ -1226,7 +1256,8 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
         flags, own_plan, "you", ytd_401k + ytd_match + after_tax_ytd)
     spouse_covered_by_employer_plan = _strict_bool(flags, other_plan, label="flags")
     if not covered_by_employer_plan and _status(filing_status) in {"MFJ", "MFS"}:  # else the spouse's plan changes nothing
-        spouse_covered_by_employer_plan, spouse_note = _covered_by_plan(flags, other_plan, "your spouse")
+        spouse_covered_by_employer_plan, spouse_note = _covered_by_plan(
+            flags, other_plan, "your spouse", _paid_in(other_ytd, other, _PLAN_MONEY))
         coverage_note += spouse_note
 
     # Strict typing — same `or default` generalization-gap rule as
@@ -1471,6 +1502,7 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
     # previously the pool was uncapped, silently letting retirees
     # with $0 wages see $7K capacity they cannot legally use.
     ira_statutory_limit = compute_ira_limit(tax_law, age_50_plus=age_50)
+    couple_left = math.inf  # what the pay of the couple can still carry, after the IRA money of both
     if taxable_compensation is not None:
         # §219(c) MFJ spousal exception is MFJ-ONLY. Do NOT use
         # `_binary_status_key()` here — that helper collapses MFJ + QSS
@@ -1485,10 +1517,12 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
         )
         if ira_combines_spouse_comp and spouse_taxable_compensation is not None:
             # Section 219(c)(1)(B)(ii): the other spouse's own IRA money cannot carry this one too.
-            other_ira = sum(_strict_num(other_ytd or {}, key) for key in ("ira_traditional", "ira_roth"))
+            other_ira = _paid_in(other_ytd, other, _IRAS)
             available_compensation = (
                 taxable_compensation + max(0.0, spouse_taxable_compensation - other_ira)
             )
+            # More here would leave the other spouse's IRA with no pay behind it, and that money would be too much.
+            couple_left = max(0.0, taxable_compensation + spouse_taxable_compensation - other_ira - ytd_ira_trad - ytd_ira_roth)
         else:
             available_compensation = taxable_compensation
         ira_limit = min(ira_statutory_limit, available_compensation)
@@ -1508,7 +1542,7 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
     # per-bucket `remaining` caps at the shared budget and
     # `DashboardReport.total_remaining` dedupes the pool.
     ira_pool_remaining = round(
-        max(0.0, ira_limit - ytd_ira_trad - ytd_ira_roth), 2
+        min(couple_left, max(0.0, ira_limit - ytd_ira_trad - ytd_ira_roth)), 2
     )
     # Symmetric inverse: the pool can also OVER-contribute even when
     # each bucket is at or under its bucket cap (e.g. $7000 Trad +
@@ -1858,6 +1892,8 @@ def build_dashboard(profile: dict, projection_inputs: dict, tax_law: dict,
         own_compensation=taxable_compensation,
         household_compensation=None if taxable_compensation is None else available_compensation,
         person=person, other_on_file=other_ytd is not None,
+        couple_ira_left=couple_left if couple_left < 2 * ira_statutory_limit else None,
+        other_hsa=_paid_in(other_ytd, other, ("hsa_employee",)) > 0,
     )
 
 
@@ -1894,7 +1930,9 @@ def _person_lines(report: DashboardReport) -> "list[str]":
     """Whose accounts these are. On a joint return the other spouse has limits of their own."""
     if _status(report.filing_status) != "MFJ":
         return []
-    apart = " Each page prices its own accounts alone, so both together can save less than the two pages added up."
+    apart = (" Each page prices its own accounts alone, so both together can save less than the two pages added up."
+             " Both IRAs together cannot take more than the pay of the couple"
+             + ("." if report.couple_ira_left is None else f": {_money(report.couple_ira_left)} more for the two pages together."))
     if report.person == "spouse":
         return ['- **This page covers the accounts of your spouse.** Here "you" is your spouse, and "your spouse" is you.' + apart]
     how = ("run this again with `--person spouse`." + apart if report.other_on_file else
@@ -2033,7 +2071,8 @@ def render_markdown(report: DashboardReport) -> str:
         *_pricing_caveats(report),
         "- IRA Traditional deductibility depends on whether you or your spouse",
         "  are covered by an employer retirement plan (set",
-        "  `flags.has_employer_retirement_plan` in `taxpayer_profile.json`).",
+        "  `flags.has_employer_retirement_plan` for the primary and",
+        "  `flags.has_employer_retirement_plan_spouse` for the spouse in `taxpayer_profile.json`).",
         "- State savings require current-year, source-pinned per-account conformity.",
         "  Unverified or non-conforming treatment shows $0; federal benefit still applies.",
         "- Roth contributions yield $0 current-year deduction (the benefit",
