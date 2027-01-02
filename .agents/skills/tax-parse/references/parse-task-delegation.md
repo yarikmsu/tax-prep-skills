@@ -134,7 +134,8 @@ holds no tool that could. Here they bind whoever is parsing:
 2. NEVER extract or store full SSNs or ITINs. The parse_utils.py commands mask
    every SSN/ITIN to "XXX-XX-{last4}"; if nine digits still reach you (typed
    without separators, an OCR artefact), record ONLY "XXX-XX-{last4}". EINs
-   (XX-XXXXXXX) may be recorded in full.
+   (XX-XXXXXXX) may be recorded in full. Never take a last four from a bank or
+   card statement: a payroll or card reference is masked there the same way.
 3. Do NOT use any network capability — no web search, no URL fetching.
 4. Do NOT read any file outside documents/, except `tax_law_{year}.json`, and do
    NOT write any file outside summaries/.
