@@ -640,9 +640,12 @@ class AccountStatus:
     state_follows: bool = False  # the state allows this deduction too
     # Federal and state savings worked out from a start file, in place of the rates. The state's is None where it is not modeled.
     priced: "tuple[float, float | None] | None" = None
+    closed: bool = False  # the last day for this year's money has passed: the limit stays on the page, the room does not
 
     @property
     def remaining(self) -> float:
+        if self.closed:
+            return 0.0
         bucket_remaining = max(0.0, self.annual_limit - self.ytd_contributed)
         if self.pool_remaining is not None:
             return round(min(bucket_remaining, self.pool_remaining), 2)
@@ -660,6 +663,8 @@ class AccountStatus:
 
     @property
     def _saved_basis(self) -> float:
+        if self.closed:
+            return 0.0
         if self.marginal_eligible_dollars is not None:
             return max(0.0, self.marginal_eligible_dollars)
         return self.remaining
@@ -739,6 +744,22 @@ class DashboardReport:
         return self._dedupe_by_pool("marginal_state_saved")
 
 
+def _last_days(year: int) -> "dict[str, datetime.date]":
+    """The last day to pay in for `year`: payroll money with the year, the rest with the return."""
+    payroll, filing = datetime.date(year, 12, 31), next_business_day(datetime.date(year + 1, 4, 15))
+    return {"401(k)": payroll, "Mega Backdoor": payroll, "Traditional IRA": filing, "Roth IRA": filing, "HSA": filing}
+
+
+def _kind(account: AccountStatus) -> str:
+    return "401(k)" if account.name.startswith("401(k)") else account.name
+
+
+def close_accounts(report: DashboardReport, today: datetime.date) -> DashboardReport:
+    """No room and no saving where the last day for the year's money has passed."""
+    last_day = _last_days(report.year)
+    return replace(report, accounts=[replace(a, closed=today > last_day[_kind(a)]) for a in report.accounts])
+
+
 def _payable(report: DashboardReport, start: dict, today: datetime.date):
     """What can still be paid in and deducted, for a list of accounts paid in together, and the reasons for each cut.
 
@@ -759,13 +780,13 @@ def _payable(report: DashboardReport, start: dict, today: datetime.date):
     planned = {"401(k)": solo["deferral"] + solo["catch_up"],
                "Traditional IRA": max(0.0, held.get("ira", 0.0) - paid.get("Traditional IRA", 0.0)),
                "HSA": max(0.0, held.get("hsa", 0.0) - paid.get("HSA", 0.0))}
-    last_day = dict.fromkeys(planned, next_business_day(datetime.date(report.year + 1, 4, 15))) | {"401(k)": datetime.date(report.year, 12, 31)}
+    last_day = _last_days(report.year)
     reasons: "dict[str, None]" = {}
 
     def amounts(accounts: "list[AccountStatus]") -> "list[tuple[AccountStatus, float]]":
         pay_left, earned_left, planned_left, out = wages, earned, dict(planned), []
         for account in accounts:
-            kind = "401(k)" if account.name.startswith("401(k)") else account.name
+            kind = _kind(account)
             amount = account.deductible_remaining
             if not amount:
                 continue
@@ -1809,6 +1830,21 @@ def _pricing_caveats(report: DashboardReport) -> "list[str]":
             *(note if note.startswith("- ") else f"- {note}" for note in report.pricing_notes)]
 
 
+def _closed_lines(report: DashboardReport) -> "list[str]":
+    """Which money is too late for the year, and which still counts."""
+    last_day = _last_days(report.year)
+    closed: "dict[datetime.date, list[str]]" = {}
+    for a in report.accounts:
+        if a.closed:
+            closed.setdefault(last_day[_kind(a)], []).append(a.name)
+    lines = [f"- **Closed for {report.year}:** {', '.join(names)}. The last day was {day.isoformat()}, so the page shows no room and no saving there."
+             for day, names in closed.items()]
+    still = [a.name for a in report.accounts if not a.closed]
+    if lines and still:
+        lines.append(f"- Still open for {report.year}, until {max(last_day.values()).isoformat()}: {', '.join(still)}.")
+    return lines
+
+
 def render_markdown(report: DashboardReport) -> str:
     lines = [
         f"# Retirement Contribution Dashboard — TY{report.year}",
@@ -1820,6 +1856,7 @@ def render_markdown(report: DashboardReport) -> str:
         ("- Savings: worked out from the start file, each account alone" if report.priced_together is not None else
          f"- Marginal rates: federal {_pct(report.marginal_fed_rate)} / "
          f"state {_pct(report.marginal_state_rate)}"),
+        *_closed_lines(report),
         "",
         "## Per-account status",
         "",
@@ -2004,8 +2041,10 @@ def _main(argv: "list[str]") -> int:
             modified_agi=args.magi,
             tax_year=year,
         )
+        today = datetime.date.today()
         if start_path is not None:
-            report = price_dashboard(report, _read_json(start_path), profile, law, datetime.date.today())
+            report = price_dashboard(report, _read_json(start_path), profile, law, today)
+        report = close_accounts(report, today)
     except (WorkspaceError, RetirementError, RolloverError) as e:
         print(f"ERROR: {redact(e)}", file=sys.stderr)
         return 1
@@ -2027,6 +2066,7 @@ def _main(argv: "list[str]") -> int:
                     "ytd_contributed": a.ytd_contributed,
                     "annual_limit": a.annual_limit,
                     "remaining": a.remaining,
+                    "closed": a.closed,
                     "pct_used": a.pct_used,
                     "marginal_fed_saved": a.marginal_fed_saved,
                     "marginal_state_saved": a.marginal_state_saved,
