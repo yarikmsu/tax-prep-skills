@@ -533,10 +533,10 @@ class TestTheFourthRoundRules:
         took them with it. Nothing else in the PDF states them, so a foreign
         amount could not be reconciled with its USD figure at all."""
         result = _result()
-        result["meta"] = dict(result["meta"], exchange_rates={"EUR": 1.08, "RUB": 0.011})
+        result["meta"] = dict(result["meta"], exchange_rates={"EUR": 0.92, "RUB": 90.5})
         text = " ".join(_text(_render(tmp_path, result)).split())
         assert "Exchange rates" in text
-        assert "EUR 1.08" in text and "RUB 0.011" in text
+        assert "EUR 0.92" in text and "RUB 90.5" in text
 
     def test_the_skill_does_not_require_the_retired_generator(self):
         """A fresh workspace cannot satisfy a prerequisite naming a file this

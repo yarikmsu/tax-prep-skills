@@ -105,7 +105,8 @@ hard-stop on a missing REQUIRED answer, never guess.
 - Did you HOLD or dispose of any FOREIGN-CURRENCY BOND (non-USD debt) directly
   (not a fund)? → sets `has_foreign_bond` and records it in
   `foreign_holdings_detail.holdings` with kind `bond`, the currency, the
-  foreign-currency cost/proceeds, and the acquisition/disposition spot rates. A
+  foreign-currency cost/proceeds, and the acquisition/disposition spot rates, each as DOLLARS FOR ONE UNIT of the
+  currency (the other way round from `exchange_rates`). A
   bond is DEBT, NOT a PFIC. Ask about HOLDING (not just selling): coupon
   interest translates to Schedule B and, if bought at a discount, §1272 OID
   accrues into income EVERY year even with no sale (MANUAL — omitting it

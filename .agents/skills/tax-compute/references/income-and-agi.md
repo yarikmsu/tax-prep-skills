@@ -446,7 +446,9 @@ foreign-currency (non-USD) BOND that was sold or redeemed — NOT a fund (a fund
 is a PFIC and is BLOCKED by the capability gate, `pfic_taxable_event`) — call
 `compute_section_988()` from `agents/lib/tax_computations/` with the
 foreign-currency cost/proceeds and the spot rates on the acquisition and
-disposition dates (from `foreign_holdings_detail.holdings`). It returns the
+disposition dates (from `foreign_holdings_detail.holdings`). **These two rates are DOLLARS FOR ONE UNIT of
+the currency** (one euro = $1.1), the other way round from `exchange_rates`: a source that prints units for
+one dollar gives 1 divided by its rate. The wrong way round turns a gain into a loss. It returns the
 Reg. §1.988-2(b) split:
 - **`exchange_gain_ordinary` → Schedule 1 (ordinary), regardless of holding
   period** — this is §988(a)(1) exchange gain/loss. **Source it by the

@@ -689,7 +689,7 @@ def build_story(result: dict, styles, *,
 
     rates = _exchange_rates(result)
     if rates:
-        story.append(Paragraph("Exchange rates", styles["Heading2"]))
+        story.append(Paragraph("Exchange rates (units of the currency for one US dollar)", styles["Heading2"]))
         table = Table([[cell(_escape(code)), cell(_display(rate, "rate"))]
                        for code, rate in sorted(rates.items())],
                       colWidths=[4.2 * inch, 2.3 * inch], splitInRow=1)

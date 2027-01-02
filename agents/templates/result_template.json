@@ -8,7 +8,7 @@
     "filing_status": null,
     "standard_deduction": null,
     "exchange_rates": {},
-    "_note_exchange_rates": "Keys are currency codes, e.g. {\"EUR\": 1.08}. agents/lib/pdf_render.py prints them.",
+    "_note_exchange_rates": "Keys are currency codes, e.g. {\"EUR\": 0.9}: units of the currency for one US dollar, as in tax_law_<year>.json. An amount is divided by it. agents/lib/pdf_render.py prints them.",
     "_last_modified_by": null,
     "_last_modified_at": null,
     "_note_integrity": "Skills should update _last_modified_by (skill name) and _last_modified_at (ISO timestamp) on every write. Subsequent skills should verify these fields to detect unexpected modifications.",

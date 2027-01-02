@@ -139,7 +139,7 @@ def test_a_blank_form_is_written_again_and_entered_work_needs_a_yes(tmp_path):
     assert json.loads(path.read_text(encoding="utf-8"))["california_540"]["ca_filing_status"] == "HoH", "the confirmed status stays"
     for entered in ({"form_1040": {"line_1a_wages": 90000}}, {"interest_detail": {"items": [{"payer": "Bank"}]}},
                     {"form_1040": {"digital_asset_question": "Yes"}}, {"fbar_fincen_114": {"required": True}},
-                    {"meta": result["meta"] | {"exchange_rates": {"EUR": 1.08}}}, {"income_summary_by_person": {"alex": {"w2_wages": 5}}}):
+                    {"meta": result["meta"] | {"exchange_rates": {"EUR": 0.92}}}, {"income_summary_by_person": {"alex": {"w2_wages": 5}}}):
         path.write_text(json.dumps(result | entered))
         refused = _run(tmp_path)
         assert refused.returncode == 1 and "already holds entered work" in refused.stderr and json.loads(path.read_text()) == result | entered
