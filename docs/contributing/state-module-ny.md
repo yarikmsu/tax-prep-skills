@@ -81,6 +81,12 @@ Line 59 use tax defaults to `null` until answered; it is not silently zero.
 Local-tax method witnesses distinguish computed zero from a typed figure.
 Template/output-key and tie-out tests pin that contract.
 
+The last check (`return_builder.check_other_state`) stops a final package when the
+state return is missing, when line 19 (IT-203: federal line 19) is not Form 1040
+line 11, or when lines 33 to 60, 78 and 80 or the State or City tax do not follow
+from each other. Amounts that only a worksheet supports (IT-196, credits, IT-225)
+are not worked out again.
+
 ## Declared IT-203 / IT-360.1 variant
 
 `profile.state_filings.NY` names IT203, covered year, residency and NYC periods,

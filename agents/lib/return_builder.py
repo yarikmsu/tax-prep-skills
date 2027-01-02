@@ -3295,6 +3295,233 @@ def california_summary(result: dict, derived: dict) -> dict:
             "net_refund": round(federal + california, 2)}
 
 
+# Each allocated line of Form IT-203 is rounded to whole dollars by itself, so the sum can stand some dollars from the federal one.
+_IT203_ROUNDING = 10.0
+# The arithmetic that each form prints: a line, what adds to it, what comes off it, and if it stops at 0. An agent puts these
+# sections together part by part, and a part from before a change looks as finished as the rest.
+_NY_BACK = "refundable_credits_and_payments."
+_STATE_ARITHMETIC: dict[str, tuple[tuple[str, tuple[str, ...], tuple[str, ...], bool], ...]] = {
+    "IT201": (
+        ("additions.line_24_total_additions", ("line_19_federal_agi", "additions.line_20_state_local_bond_interest", "additions.line_21_public_employee_414h",
+                                               "additions.line_22_college_savings_withdrawals", "additions.line_23_other_additions"), (), False),
+        ("subtractions.line_32_total_subtractions", tuple(f"subtractions.line_{name}" for name in (
+            "25_taxable_refunds", "26_government_pensions", "27_taxable_social_security", "28_us_government_bond_interest", "29_pension_annuity_exclusion",
+            "30_college_savings", "31_other_subtractions")), (), False),
+        ("line_33_nyagi", ("additions.line_24_total_additions",), ("subtractions.line_32_total_subtractions",), False),
+        ("line_37_taxable_income", ("line_33_nyagi",), ("line_34_deduction", "line_36_dependent_exemptions"), True),
+        ("line_38_taxable_income", ("line_37_taxable_income",), (), False),
+        ("line_60_total_taxes", ("line_46_total_state_tax", "line_58_total_city_and_yonkers", "line_59_sales_or_use_tax"), (), False),
+        ("line_76_total_payments", tuple(_NY_BACK + name for name in (
+            "line_63_empire_state_child", "line_64_child_and_dependent_care", "line_65_earned_income", "line_66_noncustodial_parent_eic", "line_67_real_property_tax",
+            "line_68_college_tuition", "line_69_nyc_school_tax_fixed", "line_69a_nyc_school_tax_rate_reduction", "line_70_nyc_earned_income",
+            "line_70a_nyc_income_tax_elimination", "line_71_other_refundable", "line_72_state_withholding", "line_73_city_withholding", "line_74_yonkers_withholding",
+            "line_75_estimated_payments")), (), False),
+        ("line_80_amount_owed", ("line_60_total_taxes", "line_81_estimated_tax_penalty", "line_82_other_penalties"), ("line_76_total_payments",), True),
+    ),
+    "IT203": (
+        ("line_32_nyagi", tuple(f"federal_amount.line_{n}" for n in (19, 20, 21, 22)), tuple(f"federal_amount.line_{n}" for n in range(24, 30)), False),
+        ("line_37_taxable_income", ("line_32_nyagi",), ("line_33_deduction", "line_35_dependent_exemptions"), True),
+        ("line_40_after_household", ("line_38_tax",), ("line_39_household_credit",), True),
+        ("line_44_base_tax", ("line_40_after_household",), ("line_41_child_care", "line_43_earned_income"), True),
+        ("line_48_after_nonrefundable", ("line_46_allocated_tax",), ("line_47_nonrefundable",), True),
+        ("line_50_state_tax", ("line_48_after_nonrefundable", "line_49_other_ny_taxes"), (), False),
+        ("line_59_total_taxes", ("line_50_state_tax", "line_55_city_and_mctmt", "line_56_use_tax", "line_57_voluntary"), (), False),
+        ("line_66_payments", ("line_60_nyc_school_fixed", "line_60a_nyc_school_rate", "line_60b_nyc_elimination", "line_61_other_refundable", "line_62_state_withholding",
+                              "line_63_city_withholding", "line_64_yonkers_withholding", "line_65_estimates_and_extension"), (), False),
+        ("line_67_overpayment", ("line_66_payments",), ("line_59_total_taxes", "line_71_penalty"), True),
+        ("line_68_refund", ("line_67_overpayment",), ("line_69_next_year",), False),
+        ("line_70_amount_owed", ("line_59_total_taxes", "line_71_penalty"), ("line_66_payments",), True),
+    ),
+    "NC": (
+        ("line_8", ("line_6_federal_agi", "line_7_additions"), (), False),
+        ("line_14_nc_taxable_income", ("line_8",), ("line_9_deductions", "line_10b_child_deduction", "line_11_deduction"), False),
+        ("line_17", ("line_15_nc_tax",), ("line_16_credits",), False),
+        ("line_19", ("line_17", "line_18_use_tax"), (), False),
+        ("line_23", ("line_20a_withholding", "line_20b_spouse_withholding", "line_21a_estimated", "line_21b_extension_paid"), (), False),
+        ("line_25", ("line_23",), (), False),
+        ("line_26a_tax_due", ("line_19",), ("line_25",), True),
+        ("line_28_overpayment", ("line_25",), ("line_19", "line_26e"), True),
+        ("line_33", ("line_29", "line_30", "line_31", "line_32"), (), False),
+        ("line_34_refund", ("line_28_overpayment",), ("line_33",), False),
+    ),
+}
+_STATE_STEP_AGAIN = "Work the whole state part of /tax-compute (Step 10) again: other lines can be from before the same change."
+
+
+def _same_line(section: dict, name: str, dotted: str, right: float, how: str, allowed: float) -> None:
+    recorded = _path_num(section, dotted, f"{name}.{dotted}")
+    if abs(recorded - right) > allowed:
+        raise Blocked(f"{name}.{dotted} holds {recorded:,.2f}, and {how} {right:,.2f}. {_STATE_STEP_AGAIN}")
+
+
+def _check_state_arithmetic(section: dict, name: str, form: str) -> None:
+    for dotted, plus, minus, floored in _STATE_ARITHMETIC[form]:
+        right = sum(_path_num(section, part, f"{name}.{part}") for part in plus) - sum(_path_num(section, part, f"{name}.{part}") for part in minus)
+        # An interest charge of Form IT-203 stands on no line above, and it only adds to what is owed.
+        if form == "IT203" and dotted == "line_70_amount_owed":
+            right = max(0.0, right) + _path_num(section, "line_72_interest", f"{name}.line_72_interest")
+        parts = ", ".join(part.rsplit(".", 1)[-1] for part in plus + minus)
+        _same_line(section, name, dotted, max(0.0, right) if floored else right, f"its parts ({parts}) give", max(2.0, .5 * (1 + len(plus) + len(minus))))
+
+
+def _check_new_york_deduction(section: dict, name: str, line: str, profile: dict, state: dict, status: str) -> None:
+    """The standard deduction of another status agrees with every sum below it."""
+    figures, key = state.get("standard_deduction") or {}, _full_status_key(status)
+    claimed = (profile.get("ca_exemptions") or {}).get("primary_can_be_claimed") if key == "single" else False  # setup asks it in every state
+    right = [figures.get(name) for name, is_it in ((key, claimed is not True), ("single_dependent", claimed is not False)) if is_it]
+    recorded = _path_num(section, line, f"{name}.{line}")
+    if section.get("deduction_regime") != "itemized" and recorded not in right:
+        raise Blocked(f"{name}.{line} holds {recorded:,.2f}, and that is not the New York standard deduction of this filing status. For an itemized one, "
+                      f"`deduction_regime` says so. {_STATE_STEP_AGAIN}")
+
+
+def _check_new_york(section: dict, profile: dict, state: dict, status: str, agi: float) -> None:
+    """What the sums of Form IT-201 do not show: the deduction and the State and City tax of the year."""
+    from agents.lib.tax_computations import _ROUNDING, compute_ny_household_credit, compute_ny_tax, compute_nyc_resident_tax
+
+    def line(dotted: str) -> float:
+        return _path_num(section, dotted, f"new_york_it201.{dotted}")
+
+    def same(dotted: str, right: float, how: str) -> None:
+        _same_line(section, "new_york_it201", dotted, right, how, _ROUNDING)
+    flags, key = profile.get("flags") or {}, _full_status_key(status)
+    _check_new_york_deduction(section, "new_york_it201", "line_34_deduction", profile, state, status)
+    by_status = state.get("bracket_schedule_by_status") or {}
+    same("line_39_ny_tax", compute_ny_tax(line("line_38_taxable_income"), line("line_33_nyagi"), status, state.get("brackets") or {}, by_status,
+                                          state.get("tax_table_benefit_recapture") or {}, state.get("tax_table"))["tax"], "the rates of the year give")
+    credits = sum(line(name) for name in ("line_40_household_credit", "line_41_resident_credit", "line_42_other_nonrefundable_credits"))
+    same("line_46_total_state_tax", max(0.0, line("line_39_ny_tax") - credits) + line("line_45_net_other_taxes"), "lines 39 to 45 give")
+    city, yonkers = _section(section, "nyc"), _section(section, "yonkers")
+    resident, recorded = flags.get("nyc_resident") is True, city.get("line_47a_nyc_resident_tax")
+    if recorded and not resident:
+        raise Blocked(f"new_york_it201.nyc holds a New York City tax, and the profile says that nobody lived in the City (`nyc_resident`). {_STATE_STEP_AGAIN}")
+    if resident and recorded is not None:  # the tie-out asks for the figure, and cannot see that it is from before a change
+        figures = state.get("nyc_tax") or {}
+        same("nyc.nyc_taxable_income", line("line_38_taxable_income") + line("nyc.charitable_gifts_trust_addback"), "line 38 with the gifts trust gives")
+        right = compute_nyc_resident_tax(line("nyc.nyc_taxable_income"), status, figures.get("brackets"), by_status, figures.get("tax_table"))["tax"]
+        same("nyc.line_47a_nyc_resident_tax", right, "the City rates of the year give")
+        after, before_credits = line("nyc.line_49_after_household_credit"), line("nyc.line_52_city_tax_before_credits")
+        credit = right - after
+        if credit > _ROUNDING:
+            table = (figures.get("household_credit") or {}).get("table") or {}
+            if not any(table.values()):
+                raise Blocked("new_york_it201.nyc takes a City household credit, and state.nyc_tax.household_credit.table is not in the tax law file. Run /tax-setup for it.")
+            people = 1 + (key == "mfj") + len(profile.get("dependents") or [])
+            credit -= compute_ny_household_credit(agi, status, people, table)["credit"]
+        if credit > _ROUNDING or credit < -_ROUNDING and after > right or before_credits < after - _ROUNDING or line("nyc.line_54_after_city_credits") > before_credits + _ROUNDING:
+            raise Blocked(f"new_york_it201.nyc: lines 49, 52 and 54 do not follow from the New York City tax of {right:,.2f} on line 47a. Run compute_city_and_yonkers_total "
+                          f"again and copy its lines. {_STATE_STEP_AGAIN}")
+        if before_credits > after + _ROUNDING:
+            print(f"NOTE: new_york_it201 has other New York City taxes of {before_credits - after:,.2f} (Form IT-201 line 51). Check that a form supports them: "
+                  "after a change, line 52 can be an old one.", file=sys.stderr)
+        if (taken := before_credits - line("nyc.line_54_after_city_credits")) > _ROUNDING:
+            print(f"NOTE: New York City credits (Form IT-201 line 53) take {taken:,.2f} off the City tax. Check that a form supports them.", file=sys.stderr)
+    by_hand = (resident and recorded is None or any(flags.get(flag) is True and yonkers.get(name) is None for flag, name in (
+        ("yonkers_resident", "line_55_yonkers_resident_surcharge"), ("yonkers_nonresident_earnings", "line_56_yonkers_nonresident_earnings_tax"))))
+    if not by_hand:
+        same("line_58_total_city_and_yonkers", line("nyc.line_54_after_city_credits") + max(line("nyc.line_54e_total_mctmt"), line("mctmt.line_54e_total_mctmt"))
+             + line("yonkers.line_55_yonkers_resident_surcharge") + line("yonkers.line_56_yonkers_nonresident_earnings_tax"), "lines 54 to 56 give")
+    left = line("line_76_total_payments") - line("line_60_total_taxes") - line("line_81_estimated_tax_penalty") - line("line_82_other_penalties")
+    same("line_78_refund", max(0.0, left) - line("line_79_applied_forward"), "lines 60, 76, 79, 81 and 82 give")
+
+
+def _check_washington(section: dict, profile: dict, state: dict, year: int, gain: float, carried: float) -> None:
+    """Washington taxes long-term gains alone, above a deduction that is far over most households. No form is due below it."""
+    answers = _section(profile, "washington_inputs")
+    if not section.get("computed_tax_year"):
+        deduction = _maybe_num((state.get("wa_capital_gains") or {}).get("standard_deduction"))
+        # Losses from before 2022 that the federal return took off do not count in Washington.
+        if max(0.0, gain + carried) > (deduction or 0) or answers.get("extension_requested") is True or answers.get("payment_made") is True:
+            raise Blocked("Washington taxes long-term capital gains, and this return needs its computation: the gain is over the deduction of the year (or that "
+                          "deduction is not in `tax_law_<year>.json`), or an extension or a payment was made. Work the Washington step (Step 10 of /tax-compute).")
+        return
+    if section["computed_tax_year"] != year:
+        raise Blocked(f"washington_ltcg_excise is computed for {section['computed_tax_year']}, and this return is for {year}. Work Step 10 of /tax-compute again.")
+    recorded = _num(section.get("federal_net_long_term"), "washington_ltcg_excise.federal_net_long_term")
+    if abs(recorded - gain) > 1:
+        raise Blocked(f"washington_ltcg_excise starts from a long-term gain of {recorded:,.2f}, and Schedule D line 15 is {gain:,.2f}. Work Step 10 of /tax-compute again.")
+
+
+def check_other_state(result: dict, profile: dict, tax_law: dict) -> None:
+    """A New York, North Carolina or Washington household whose state return is missing, or from before the federal return changed.
+
+    Both PDFs came out without a word about the state. California has its own builder (`build_california`), and a state
+    without an income tax, such as Florida, has nothing to hold."""
+    from agents.lib.capabilities import _filing_state
+    from agents.lib.projection import _section_computed
+    from agents.lib.tax_computations import _ROUNDING, compute_nc_tax, compute_ny_tax, ny_it203_plan
+    from agents.lib.tax_computations.state.registry import BY_CODE, BY_SECTION, selected_ny_return
+    try:
+        code, year, status = _filing_state(profile), _tax_year(result, profile), _filing_status(profile, result)
+        if code not in ("NY", "NC", "WA"):
+            return
+        row = BY_SECTION["new_york_it203"] if code == "NY" and ny_it203_plan(profile) else BY_CODE[code]
+        section, state = _section(result, row.section), tax_law.get("state") or {}
+        if state.get("code") != code:
+            raise Blocked(f"tax_law_{year}.json has no figures for {code}, the state of this return. Run /tax-setup for that state.")
+        if code == "WA":
+            _, gain = _schedule_d_nets(result)
+            carried = abs(_path_num(result, "schedule_d.part_ii_long_term.line_14_prior_year_carryover", "schedule_d line 14"))
+            return _check_washington(section, profile, state, year, gain, carried)
+        form = row.package_forms[0][1]
+        if code == "NY" and (chosen := selected_ny_return(result)) not in (None, row.variant or "IT201"):
+            raise Blocked(f"the profile asks for {form}, and the return holds Form {chosen}")
+        # Somebody who moved in the year makes the state return outside the toolkit, once the gate has their word for it.
+        flags, acknowledged = profile.get("flags") or {}, profile.get("acknowledged_limitations") or []
+        computed = _section_computed(result, row.section, row.evidence_fields)
+        if not row.variant and any(flags.get(flag) is True and rule in acknowledged for flag, rule in (
+                ("moved_states_this_year", "part_year_residency"), ("moved_abroad_this_year", "move_abroad"))):
+            if computed:
+                raise Blocked(f"the profile says that somebody moved in the year, and {row.section} holds {form} for a full year, which taxes all of it. "
+                              "Take that section out of result.json: the part-year return is made outside the toolkit.")
+            print(f"NOTE: nobody checked the part-year return of {code}: it is made outside the toolkit.", file=sys.stderr)
+            return
+        if not computed:
+            known = year in (row.reviewed_years or ())
+            raise Blocked(f"the {form} of this household is not computed, so the package would leave the state out. " + (
+                "Work Step 10 of /tax-compute. Where that step refuses this household, make the return in tax software and check it with /tax-verify." if known else
+                f"The toolkit does not compute that form for {year} yet: make the return in tax software and check it with /tax-verify."))
+        agi = _num(_section(result, "form_1040").get("line_11_agi"), "form_1040.line_11_agi")
+        kind = "NC" if code == "NC" else row.variant or "IT201"
+        dotted, allowed = {"IT201": ("line_19_federal_agi", _ROUNDING), "IT203": ("federal_amount.line_19", _IT203_ROUNDING),
+                           "NC": ("line_6_federal_agi", _ROUNDING)}[kind]
+        recorded = _path_num(section, dotted, f"{row.section}.{dotted}")
+        if abs(recorded - agi) > allowed:
+            raise Blocked(f"{row.section}.{dotted} holds {recorded:,.2f}, and the federal adjusted gross income (Form 1040 line 11) is {agi:,.2f}. "
+                          "The state return is from before a change. " + _STATE_STEP_AGAIN)
+        if "computed_tax_year" in section and section["computed_tax_year"] != year:
+            raise Blocked(f"{form} is computed for {section['computed_tax_year']}, and this return is for {year}. Work Step 10 of /tax-compute again.")
+        _check_state_arithmetic(section, row.section, kind)
+        if kind == "IT201":
+            if section.get("ny_filing_status") and _full_status_key(section["ny_filing_status"]) != _full_status_key(status):
+                raise Blocked("a New York return with another filing status than the federal one needs federal amounts of its own, which this toolkit does not work out")
+            _check_new_york(section, profile, state, status, agi)
+        elif kind == "IT203":
+            _check_new_york_deduction(section, row.section, "line_33_deduction", profile, state, status)
+            income, taxable = (_path_num(section, name, f"{row.section}.{name}") for name in ("line_32_nyagi", "line_37_taxable_income"))
+            tax = 0.0 if min(income, _path_num(section, "line_31_ny_source_agi", "line_31_ny_source_agi")) <= 0 else compute_ny_tax(taxable, income, status, state.get("brackets") or {}, state.get("bracket_schedule_by_status") or {},
+                                                         state.get("tax_table_benefit_recapture") or {}, state.get("tax_table"))["tax"]
+            _same_line(section, row.section, "line_38_tax", tax, "the rates of the year give", _ROUNDING)
+            share = _path_num(section, "line_44_base_tax", "line_44_base_tax") * _path_num(section, "line_45_income_percentage", "line_45_income_percentage")
+            _same_line(section, row.section, "line_46_allocated_tax", share, "lines 44 and 45 give", _ROUNDING)
+        elif kind == "NC":
+            owed = max(0.0, sum(_path_num(section, name, name) for name in ("line_19", "line_26e")) - _path_num(section, "line_25", "line_25"))
+            _same_line(section, row.section, "line_27_amount_due", owed + _path_num(section, "line_26d", "line_26d"), "lines 19, 25, 26d and 26e give", _ROUNDING)
+            # 0 is right for somebody who cannot take the federal one, and for a spouse whose husband or wife itemizes.
+            standard = (state.get("standard_deduction") or {}).get(_full_status_key(status))
+            if section.get("line_11_method") == "standard" and section.get("line_11_deduction") not in (0, standard):
+                raise Blocked(f"north_carolina_d400.line_11_deduction holds {section.get('line_11_deduction'):,.2f}, and that is not the standard deduction of this "
+                              f"filing status. {_STATE_STEP_AGAIN}")
+            tax = compute_nc_tax(_num(section.get("line_14_nc_taxable_income"), "line_14_nc_taxable_income"), year, state)["line_15_nc_tax"]
+            if abs(tax - _num(section.get("line_15_nc_tax"), "line_15_nc_tax")) > _ROUNDING:
+                raise Blocked(f"north_carolina_d400.line_15_nc_tax holds {section.get('line_15_nc_tax'):,.2f}, and the rate of {year} gives {tax:,.2f}. "
+                              "Work Step 10 of /tax-compute again.")
+    except Blocked:
+        raise
+    except (ValueError, TypeError, KeyError, AttributeError, ReturnBuilderError) as exc:
+        raise Blocked(f"the state return: {redact(exc)}") from None
+
+
 def california_differences(result: dict, derived: dict) -> list[str]:
     if not derived:
         return []
@@ -3804,6 +4031,7 @@ def _main(argv: list) -> int:
             print(f"Form {form} derived lines, Schedule P, FTB5805 and final settlement agree.")
             print(california[f"line_{123 if form == '540NR' else 113}_note"])
         if args.check:  # before the arithmetic: a return worked by hand leaves there with a pass
+            check_other_state(result, profile, tax_law)
             _check_taxable_benefits(result, profile)
         qbi_output: dict = {}
         derived, federal_2210 = _build_with_payment_workpaper(
