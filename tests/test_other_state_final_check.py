@@ -180,6 +180,9 @@ def test_somebody_who_moved_in_the_year_makes_that_return_elsewhere(capsys):
             check(state, flags={"moved_states_this_year": True})
         check(state, flags={"moved_states_this_year": True}, profile={"acknowledged_limitations": ["part_year_residency"]})
         assert f"nobody checked the part-year return of {state}" in capsys.readouterr().err
+        check(state, flags={"moved_abroad_this_year": True}, profile={"acknowledged_limitations": ["move_abroad"]})
+        with pytest.raises(RB.Blocked, match="for a full year, which taxes all of it"):
+            check(state, {"NY": new_york, "NC": carolina}[state](), flags={"moved_states_this_year": True}, profile={"acknowledged_limitations": ["part_year_residency"]})
         with pytest.raises(RB.Blocked, match="is not computed"):  # the word of somebody who did not move says nothing
             check(state, profile={"acknowledged_limitations": ["part_year_residency"]})
 
@@ -201,6 +204,10 @@ def test_a_part_year_new_york_return_is_held_to_the_same_income():
     RB.check_other_state(result, person, law)
     for change, why in (({"form_1040": {"line_11_agi": 120000}}, "federal_amount.line_19 holds 100,000.00"), ({"new_york_it203": {}}, "Form IT-203 of this household is not computed"),
                         ({"new_york_it203": section | {"computed_tax_year": 2024}}, "computed for 2024"),
+                        ({"new_york_it203": section | {"line_38_tax": section["line_38_tax"] + 90}}, "line_(38_tax|40_after_household) holds"),
+                        ({"new_york_it203": section | {"line_50_state_tax": 10}}, "line_50_state_tax holds"),
+                        ({"new_york_it203": section | {"line_68_refund": 900}}, "line_68_refund holds"),
+                        ({"meta": {"tax_year": 2025, "filing_status": "HoH"}}, "HoH|filing status"),
                         ({"new_york_it203": {}, "new_york_it201": new_york()}, "the return holds Form IT201")):
         with pytest.raises(RB.Blocked, match=why):
             RB.check_other_state(result | change, person, law)
@@ -225,6 +232,7 @@ def test_the_figures_of_another_state_are_not_used():
 @pytest.mark.parametrize("line, amount, why", [
     ("line_11_deduction", 19125, "line_14_nc_taxable_income holds"), ("line_14_nc_taxable_income", 1000, "line_14_nc_taxable_income holds"), ("line_19", 10, "line_19 holds"),
     ("line_20a_withholding", 900, "line_23 holds"), ("line_26a_tax_due", 0, "line_26a_tax_due holds"), ("line_28_overpayment", 50, "line_28_overpayment holds"),
+    ("line_27_amount_due", 10, "line_27_amount_due holds"), ("line_29", 40, "line_33 holds"),
     ("line_34_refund", 50, "line_34_refund holds")])
 def test_a_north_carolina_line_from_before_a_change_is_named(line, amount, why):
     with pytest.raises(RB.Blocked, match=why):
@@ -270,3 +278,33 @@ def test_a_new_state_cannot_be_registered_without_this_check():
     from agents.lib.tax_computations.state.registry import STATE_SECTIONS
     computed = {row.code for row in STATE_SECTIONS if row.reviewed_years is not None}
     assert computed == {"CA", "NY", "NC", "WA"}, "give the new state a part in return_builder.check_other_state"
+
+
+@pytest.mark.parametrize("claimed, deduction, good", [(True, 3100, True), (True, 8000, False), (False, 8000, True), (False, 3100, False), (None, 3100, True), (None, 8000, True)])
+def test_a_student_whom_a_parent_can_claim_has_the_small_deduction(claimed, deduction, good):
+    person, law = {"ca_exemptions": {"primary_can_be_claimed": claimed}}, ny_law()
+    section = {"line_34_deduction": deduction, "deduction_regime": None}
+    if good:
+        RB._check_new_york_deduction(section, "new_york_it201", "line_34_deduction", person, law, "single")
+    else:
+        with pytest.raises(RB.Blocked, match="not the New York standard deduction"):
+            RB._check_new_york_deduction(section, "new_york_it201", "line_34_deduction", person, law, "single")
+    RB._check_new_york_deduction(section | {"line_34_deduction": 20000, "deduction_regime": "itemized"}, "new_york_it201", "line_34_deduction", person, law, "single")
+
+
+@pytest.mark.parametrize("change", [{}, {"penalty": 20, "interest": 7}, {"use_tax": 30, "voluntary_contributions": 10},
+                                    {"payments": {"state_withholding": 9000, "city_withholding": 900, "yonkers_withholding": 0, "estimates_and_extension": 100}, "applied_to_next_year": 200}])
+@pytest.mark.parametrize("city", [True, False])
+def test_each_kind_of_part_year_settlement_passes(change, city):
+    person = part_year.profile(city) | {"tax_year": 2025}
+    result = {"meta": {"tax_year": 2025, "filing_status": "Single"}, "form_1040": {"line_11_agi": 100000}, "new_york_it203": part_year.compute(city=city, **change)}
+    RB.check_other_state(result, person, {"tax_year": 2025, "state": ny_law()})
+
+
+def test_a_part_year_return_with_no_new_york_income_has_no_tax():
+    person = part_year.profile(residence="nonresident") | {"tax_year": 2025}
+    rows = [part_year.row(resident=0, ny=0)]
+    section = part_year.compute(plan=person["state_filings"]["NY"], income_rows=rows)
+    assert section["line_31_ny_source_agi"] == 0 and section["line_37_taxable_income"] > 0
+    RB.check_other_state({"meta": {"tax_year": 2025, "filing_status": "Single"}, "form_1040": {"line_11_agi": 100000}, "new_york_it203": section},
+                         person, {"tax_year": 2025, "state": ny_law()})
