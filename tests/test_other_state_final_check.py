@@ -50,12 +50,13 @@ def new_york(agi=AGI, *, city=False, paid=0):
     end = compute_ny_settlement(total, state_withholding=paid)
     block = {"nyc_taxable_income": taxable, "charitable_gifts_trust_addback": 0, "line_47a_nyc_resident_tax": own["tax"], "line_47a_nyc_resident_tax_method": own["method"],
              **{name: local[name] for name in ("line_49_after_household_credit", "line_52_city_tax_before_credits", "line_54_after_city_credits", "line_54e_total_mctmt")}} if own else {}
-    return {"ny_filing_status": "mfj", "line_19_federal_agi": agi, "additions": {"line_24_total_additions": income["lines"]["line_24_total_additions"]},
-            "subtractions": {"line_32_total_subtractions": income["lines"]["line_32_total_subtractions"]}, "line_33_nyagi": income["nyagi"], "line_34_deduction": deduction,
+    lines = {name: income["lines"][name] for name in income["lines"]}
+    return {"ny_filing_status": "mfj", "line_19_federal_agi": agi, "additions": {name: lines[name] for name in lines if 20 <= int(name.split("_")[1]) <= 24},
+            "subtractions": {name: lines[name] for name in lines if 25 <= int(name.split("_")[1]) <= 32}, "line_33_nyagi": income["nyagi"], "line_34_deduction": deduction,
             "deduction_regime": "standard", "line_36_dependent_exemptions": 0, "line_37_taxable_income": taxable, "line_38_taxable_income": taxable,
             "line_39_ny_tax": tax["tax"], "line_46_total_state_tax": state["line_46_total_state_tax"], "nyc": block,
             "line_58_total_city_and_yonkers": local["line_58_total_city_and_yonkers"], "line_59_sales_or_use_tax": 0, "line_60_total_taxes": total,
-            "line_76_total_payments": end["total_payments"], **{name: end["lines"][name] for name in (
+            "refundable_credits_and_payments": {"line_72_state_withholding": paid}, "line_76_total_payments": end["total_payments"], **{name: end["lines"][name] for name in (
                 "line_77_overpaid", "line_78_refund", "line_79_applied_forward", "line_80_amount_owed", "line_81_estimated_tax_penalty", "line_82_other_penalties")}}
 
 
@@ -96,10 +97,14 @@ def test_a_missing_or_old_state_return_stops_the_package(tmp_path, state, sectio
 
 
 @pytest.mark.parametrize("line, amount, why", [
-    ("line_33_nyagi", 90000, "lines 24 and 32"), ("line_38_taxable_income", 60000, "lines 33, 34 and 36"), ("line_39_ny_tax", 1000, "rates of the year"),
-    ("line_46_total_state_tax", 0, "lines 39 to 45"), ("nyc.nyc_taxable_income", 40000, "line 38"), ("nyc.line_47a_nyc_resident_tax", 900, "City rates of the year"),
-    ("nyc.line_49_after_household_credit", 0, "does not reach lines 49 and 52"), ("nyc.line_52_city_tax_before_credits", 0, "does not reach lines 49 and 52"),
-    ("line_60_total_taxes", 4000, "lines 46, 58 and 59"), ("line_80_amount_owed", 0, "lines 60, 76, 81 and 82"), ("line_78_refund", 500, "lines 60, 76, 79, 81 and 82")])
+    ("additions.line_24_total_additions", 50000, "line_24_total_additions holds"), ("subtractions.line_32_total_subtractions", 900, "line_32_total_subtractions holds"),
+    ("line_33_nyagi", 90000, "line_33_nyagi holds"), ("line_38_taxable_income", 60000, "line_38_taxable_income holds"), ("line_39_ny_tax", 1000, "rates of the year"),
+    ("line_34_deduction", 8000, "line_37_taxable_income holds"), ("refundable_credits_and_payments.line_72_state_withholding", 6000, "line_76_total_payments holds"),
+    ("line_76_total_payments", 2000, "line_76_total_payments holds"), ("line_58_total_city_and_yonkers", 9000, "lines 54 to 56|line_60_total_taxes holds"),
+    ("line_46_total_state_tax", 0, "line_60_total_taxes holds"), ("nyc.nyc_taxable_income", 40000, "line 38"), ("nyc.line_47a_nyc_resident_tax", 900, "City rates of the year"),
+    ("nyc.line_47a_nyc_resident_tax", 0, "City rates of the year"), ("nyc.line_49_after_household_credit", 0, "lines 49, 52 and 54 do not follow"),
+    ("nyc.line_49_after_household_credit", 9000, "lines 49, 52 and 54 do not follow"), ("nyc.line_52_city_tax_before_credits", 0, "lines 49, 52 and 54 do not follow"),
+    ("line_60_total_taxes", 4000, "line_60_total_taxes holds"), ("line_80_amount_owed", 0, "line_80_amount_owed holds"), ("line_78_refund", 500, "lines 60, 76, 79, 81 and 82")])
 def test_a_new_york_line_from_before_a_change_is_named(line, amount, why):
     section = new_york(city=True)
     check("NY", section, flags=CITY)
@@ -115,6 +120,68 @@ def test_every_size_of_new_york_return_passes(agi, paid):
     if agi <= 0:  # an income of 0 or a loss still has the standard deduction as its evidence
         assert section["line_34_deduction"]
     check("NY", section, agi=agi, flags=CITY)
+
+
+def test_old_lines_that_agree_with_each_other_are_not_enough():
+    """Only line 19 was brought up to date, or only the State part, or only line 47a."""
+    with pytest.raises(RB.Blocked, match="line_24_total_additions holds 50,000.00"):
+        check("NY", new_york(50000, city=True) | {"line_19_federal_agi": AGI}, flags=CITY)
+    with pytest.raises(RB.Blocked, match="line_8 holds 50,000.00"):
+        check("NC", carolina(50000) | {"line_6_federal_agi": AGI})
+    old = new_york(16050, city=True)  # a City tax of 0 from a small income
+    assert old["nyc"]["line_47a_nyc_resident_tax"] == 0
+    new = new_york(AGI)
+    with pytest.raises(RB.Blocked, match="nyc.nyc_taxable_income holds 0.00"):
+        check("NY", new | {"nyc": old["nyc"]}, flags=CITY)
+    high, right = new_york(AGI, city=True), new_york(96000, city=True)
+    block = high["nyc"] | {name: right["nyc"][name] for name in ("nyc_taxable_income", "line_47a_nyc_resident_tax")}
+    with pytest.raises(RB.Blocked, match="lines 49, 52 and 54 do not follow"):
+        check("NY", right | {"nyc": block}, agi=96000, flags=CITY)
+
+
+def test_the_deduction_and_the_credits_are_held_too():
+    """Each of these returns adds up: the deduction is of another status, or the State tax is without a line."""
+    with pytest.raises(RB.Blocked, match="not the New York standard deduction"):
+        check("NY", new_york() | {"ny_filing_status": None}, status="HoH")
+    section = new_york()
+    for name in ("line_46_total_state_tax", "line_60_total_taxes", "line_80_amount_owed"):
+        section[name] -= 500
+    with pytest.raises(RB.Blocked, match="lines 39 to 45 give"):
+        check("NY", section)
+    check("NY", section | {"line_40_household_credit": 500})
+
+
+def test_a_city_tax_for_somebody_outside_the_city_is_refused():
+    with pytest.raises(RB.Blocked, match="nobody lived in the City"):
+        check("NY", new_york(city=True))
+
+
+def test_the_city_credit_table_is_asked_for_only_with_a_credit():
+    law = ny_law()
+    law["nyc_tax"]["household_credit"] = {"table": {"single": [], "mfj_hoh_qss": [], "mfs": []}}
+    check("NY", new_york(city=True), flags=CITY, law=law)
+    section = new_york(city=True)
+    section["nyc"]["line_49_after_household_credit"] -= 30
+    with pytest.raises(RB.Blocked, match="state.nyc_tax.household_credit.table is not in"):
+        check("NY", section, flags=CITY, law=law)
+
+
+def test_a_city_or_yonkers_tax_made_by_hand_is_left_to_the_tie_out():
+    """One spouse lived in the City: the engine refuses that household, line 47a stays null and line 58 has the tax."""
+    section = new_york(paid=0) | {"nyc": {"line_47a_nyc_resident_tax": None}}
+    for name in ("line_58_total_city_and_yonkers", "line_60_total_taxes", "line_80_amount_owed"):
+        section[name] += 1500
+    check("NY", section, flags=CITY)
+
+
+def test_somebody_who_moved_in_the_year_makes_that_return_elsewhere(capsys):
+    for state in ("NY", "NC"):
+        with pytest.raises(RB.Blocked, match="is not computed.*Where that step refuses this household"):
+            check(state, flags={"moved_states_this_year": True})
+        check(state, flags={"moved_states_this_year": True}, profile={"acknowledged_limitations": ["part_year_residency"]})
+        assert f"nobody checked the part-year return of {state}" in capsys.readouterr().err
+        with pytest.raises(RB.Blocked, match="is not computed"):  # the word of somebody who did not move says nothing
+            check(state, profile={"acknowledged_limitations": ["part_year_residency"]})
 
 
 def test_city_credits_are_named_and_not_refused(capsys):
@@ -155,8 +222,24 @@ def test_the_figures_of_another_state_are_not_used():
         check("NC", carolina(), law=ny_law())
 
 
+@pytest.mark.parametrize("line, amount, why", [
+    ("line_11_deduction", 19125, "line_14_nc_taxable_income holds"), ("line_14_nc_taxable_income", 1000, "line_14_nc_taxable_income holds"), ("line_19", 10, "line_19 holds"),
+    ("line_20a_withholding", 900, "line_23 holds"), ("line_26a_tax_due", 0, "line_26a_tax_due holds"), ("line_28_overpayment", 50, "line_28_overpayment holds"),
+    ("line_34_refund", 50, "line_34_refund holds")])
+def test_a_north_carolina_line_from_before_a_change_is_named(line, amount, why):
+    with pytest.raises(RB.Blocked, match=why):
+        check("NC", carolina() | {line: amount})
+
+
+def test_north_carolina_is_held_to_the_deduction_of_the_status():
+    with pytest.raises(RB.Blocked, match="not the standard deduction of this filing status"):
+        check("NC", carolina(), status="Single")
+    for paid, left in ((9000, {}), (9000, {"applied_to_next_year": 300, "underpayment_interest": 12}), (100, {"penalties": 20, "interest": 5, "underpayment_interest": 12})):
+        check("NC", compute_nc_d400(2025, "MFJ", AGI, nc_law(), **(_inputs() | {"withholding": paid} | left)))
+
+
 def test_north_carolina_is_held_to_the_rate_of_the_year():
-    with pytest.raises(RB.Blocked, match="line_15_nc_tax holds"):
+    with pytest.raises(RB.Blocked, match="line_17 holds"):
         check("NC", carolina() | {"line_15_nc_tax": 100.0})
     with pytest.raises(RB.Blocked, match="rate_tax_year"):
         check("NC", carolina(), law=nc_law() | {"rate_tax_year": 2024})
