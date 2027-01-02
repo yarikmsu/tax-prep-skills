@@ -227,7 +227,8 @@ The parsing agent should:
    pdfplumber underneath (it handles Unicode/Cyrillic), masking every page
 2. Use your multilingual ability to understand the content
 3. Convert all amounts to USD: DIVIDE each by the exchange rate from `tax_law_{year}.json` at path `exchange_rates.{CURRENCY}` (e.g., `exchange_rates.EUR`).
-   The rate is units of the currency for one dollar: at a rate of 0.9, 900 EUR are $1,000. Never multiply by it
+   The rate is units of the currency for one dollar: at a rate of 0.9, 900 EUR are $1,000. Never multiply by it.
+   First compare the saved rate with the IRS table of the year: an older file can hold it the other way round (dollars for one euro). Correct it with `tax_law_fetcher.py set`, and show the person one line, such as "1,000 EUR = $1,111"
 4. Note the original currency amounts alongside USD conversions
 
 ### 5. Merge Results

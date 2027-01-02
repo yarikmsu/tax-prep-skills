@@ -1209,8 +1209,10 @@ def _check_schedule_1a(result: dict, lines: dict, profile: dict, tax_law: dict, 
     held = {part: _path_num(result, f"schedule_1a.{part}.allowed", f"schedule_1a.{part}.allowed") for part in ("tips", "overtime", "car_loan", "senior")}
     raw = {part: _path_num(result, f"schedule_1a.{part}.raw", f"schedule_1a.{part}.raw") for part in ("tips", "overtime", "car_loan")}
     claimed = _path_num(result, "form_1040.line_13b_schedule_1a_deductions", "form_1040.line_13b_schedule_1a_deductions")
-    if abs(claimed - sum(held.values())) > _ROUNDING:
-        raise Blocked(f"form_1040.line_13b_schedule_1a_deductions holds {claimed:,.2f}, and the `allowed` parts of schedule_1a add up to {sum(held.values()):,.2f}. "
+    total = _path_num(result, "schedule_1a.total", "schedule_1a.total")
+    if abs(claimed - sum(held.values())) > _ROUNDING or total and abs(total - sum(held.values())) > _ROUNDING:
+        raise Blocked(f"form_1040.line_13b_schedule_1a_deductions holds {claimed:,.2f}, and the `allowed` parts of schedule_1a add up to {sum(held.values()):,.2f}"
+                      f" (its `total` is {total:,.2f}). "
                       "Copy the total of compute_schedule_1a to line 13b, or correct the parts, and run the builder again.")
     recorded = _maybe_num(sheet.get("magi")) or 0.0
     if _claims_form_2555(profile) and recorded <= lines["line_11_agi"]:
@@ -1413,6 +1415,9 @@ def _check_line_13c(result: dict, filing_status: str, tax_law: dict, year: int) 
     claimed = _section(result, "form_1040").get("line_13c_charitable_non_itemizer") or 0
     gifts = _section(result, "charitable_non_itemizer")
     if not claimed and not gifts.get("raw"):
+        if gifts.get("allowed"):  # the function returns it, and `raw` is written by hand
+            raise Blocked("charitable_non_itemizer has an `allowed` amount, and neither its `raw` nor form_1040.line_13c_charitable_non_itemizer has one. "
+                          "Write the cash gifts in `raw` and copy `allowed` to the line.")
         return
     limits = (tax_law.get("federal") or {}).get("charitable_non_itemizer") or {}
     try:

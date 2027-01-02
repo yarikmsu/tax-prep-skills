@@ -125,6 +125,19 @@ def test_the_gifts_beside_the_standard_deduction_reach_line_13c(claimed, raw, it
             RB._check_line_13c(result, "MFJ", law, year)
 
 
+def test_gifts_that_were_worked_out_without_their_input_are_not_passed_over():
+    """The function returns `allowed` and not `raw`, so an agent that copies only its answer leaves `raw` at 0."""
+    result = {"form_1040": {}, "charitable_non_itemizer": {"allowed": 1000, "raw": 0}}
+    with pytest.raises(RB.Blocked, match="copy `allowed` to the line"):
+        RB._check_line_13c(result, "MFJ", {"federal": {}}, 2026)
+
+
+def test_a_schedule_1a_total_without_its_parts_is_not_passed_over():
+    result = {"form_1040": {"line_13b_schedule_1a_deductions": 0}, "schedule_1a": {"total": 8000, "overtime": {"allowed": 0, "raw": 0}}}
+    with pytest.raises(RB.Blocked, match="its `total` is 8,000.00"):
+        RB._check_schedule_1a(result, {"line_11_agi": 90000}, {"flags": {}}, {"federal": {}}, "MFJ", 2025)
+
+
 def test_gifts_without_the_limit_of_the_year_are_not_passed_over():
     result = {"form_1040": {}, "charitable_non_itemizer": {"raw": 1000}}
     with pytest.raises(RB.Blocked, match="unfetched"):
@@ -155,6 +168,31 @@ def test_the_receipt_sees_the_corrected_box_without_a_new_run_of_the_gates(tmp_p
     parse_records.write_record(workspace, later)
     report = receipt.verify(workspace, for_filing=True)
     assert not report.valid and any("the box of taxable_interest" in reason for reason in report.reasons)
+
+
+@pytest.mark.parametrize("box", ["nan", "inf", float("nan")])
+def test_a_box_that_is_no_number_agrees_with_nothing(box):
+    assert parse_records._number_of(box) is None
+
+
+@pytest.mark.parametrize("year, good", [(2025, True), (2026, False), (None, False)], ids=["the return's own", "another year", "no return yet"])
+def test_the_year_of_a_form_is_held_to_the_computed_return(tmp_path, year, good):
+    """In January the profile is already for the new year, and the finished return of last year is still here."""
+    (tmp_path / "documents").mkdir()
+    (tmp_path / "documents/w2.csv").write_text("Box 1,5\n", encoding="utf-8")
+    parse_records.write_record(tmp_path, {"doc_id": "w2", "file": "documents/w2.csv", "payer": "synthetic", "person": "primary", "form_type": "W-2",
+                                          "key_boxes": {"wages": 5}, "boxes": {"Tax year": 2025, "1": 5}})
+    save(tmp_path / "taxpayer_profile.json", {"tax_year": 2026})
+    if year:
+        save(tmp_path / "result.json", {"meta": {"tax_year": year}})
+    ledger = parse_records.load_ledger(parse_records.build_ledger(tmp_path))
+    assert ("it is a form for 2025" in parse_records.ledger_drift(tmp_path, ledger)) is not good
+
+
+def test_the_bond_rates_say_that_they_go_the_other_way():
+    for file in (".agents/skills/tax-compute/references/income-and-agi.md", ".agents/skills/tax-setup/references/interview-income.md",
+                 "agents/templates/taxpayer_profile_template.json"):
+        assert "DOLLARS FOR ONE UNIT of the currency" in " ".join((REPO / file).read_text(encoding="utf-8").split()), file
 
 
 def test_every_guide_says_to_divide_by_the_exchange_rate():

@@ -28,6 +28,7 @@ while the agent still has the document open rather than after the arithmetic.
 from __future__ import annotations
 
 import json
+import math
 import re
 import sys
 from itertools import combinations
@@ -289,6 +290,16 @@ def _return_year(workspace: Path) -> object:
     return profile.get("tax_year") if isinstance(profile, dict) else None
 
 
+def _year_of_the_result(workspace: Path) -> object:
+    """The year the gates take: of the computed return, and before there is one, of the profile. The profile can already be for the next year."""
+    try:
+        result = json.loads((workspace / "result.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        result = None
+    meta = result.get("meta") if isinstance(result, dict) else None
+    return (meta.get("tax_year") if isinstance(meta, dict) else None) or _return_year(workspace)
+
+
 # The boxes of a W-2 whose number alone says what they are, by the category that `tax-parse` gives them.
 _W2_BOXES = {1: "wages", 2: "federal_withholding_w2", 3: "ss_wages", 4: "ss_tax_withheld", 5: "medicare_wages", 6: "medicare_tax_withheld",
              10: CARE_MONEY}
@@ -305,9 +316,10 @@ _FEDERAL_WITHHELD = re.compile(r"\bfederal\W+(?:income\W+)?(?:tax\W+)?withh", re
 
 def _number_of(value: object) -> float | None:
     try:
-        return float(str(value).replace(",", "").replace("$", "").strip())
+        number = float(str(value).replace(",", "").replace("$", "").strip())
     except ValueError:
         return None
+    return number if math.isfinite(number) else None  # "nan" agreed with every amount
 
 
 def _deferrals_in(boxes: dict, recorded: bool) -> dict[str, list[float]]:
@@ -460,7 +472,8 @@ def ledger_drift(workspace: Path, ledger: "list[LedgerRecord]") -> str:
 
     Every gate reads the ledger alone, so a box corrected in its record left the old
     refund ready to file. The ledger does not hold the boxes: a corrected box whose
-    `key_boxes` amount stayed the old one looks like no change at all. A ledger row without
+    `key_boxes` amount stayed the old one looks like no change at all. That covers the boxes that `_read_in_boxes` knows, of a W-2
+    and of most Forms 1099, and not Form 1098. A ledger row without
     a record is not a difference: a small ledger can be written by hand.
     """
     def figures(row: LedgerRecord) -> dict:
@@ -478,7 +491,7 @@ def ledger_drift(workspace: Path, ledger: "list[LedgerRecord]") -> str:
             fields = ", ".join(key for key in new if old and old[key] != new[key]) or "no row in the ledger"
             changed.append(f"{source_display_name(row.file)} ({fields})")
     if not changed:
-        if wrong := _records_against_their_boxes(records, _return_year(workspace)):
+        if wrong := _records_against_their_boxes(records, _year_of_the_result(workspace)):
             return ("\n  ".join(wrong) + "\n  Then run `sh agents/lib/run.sh -m agents.lib.parse_records --build-ledger` and compute the return again.")
         return ""
     return (f"The record in summaries/ and {LEDGER_NAME} differ for {'; '.join(changed)}. Read the document again and correct the record if it is wrong. "
