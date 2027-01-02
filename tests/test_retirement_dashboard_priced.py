@@ -243,17 +243,62 @@ def test_a_start_that_cannot_be_priced_stops():
         _dashboard(law=law, start=_start())
 
 
-def _run(tmp_path, *more):
-    for name, data in (("taxpayer_profile", PROFILE), ("projection_inputs", {"tax_year": 2026, "retirement_ytd": YTD}),
+def _run(tmp_path, *more, ytd=YTD):
+    for name, data in (("taxpayer_profile", PROFILE), ("projection_inputs", {"tax_year": 2026, "retirement_ytd": ytd}),
                        ("tax_law_2026", LAW), ("start", _start())):
         (tmp_path / f"{name}.json").write_text(json.dumps(data))
     return rd._main(["--profile", "taxpayer_profile.json", "--inputs", "projection_inputs.json", "--tax-law", "tax_law_2026.json",
                      "--workspace", str(tmp_path), "--year", "2026", "--magi", "66900", *more])
 
 
+def _set_today(monkeypatch, day):
+    monkeypatch.setattr(rd.datetime, "date", type("Day", (datetime.date,), {"today": classmethod(lambda cls: day)}))
+
+
+@pytest.mark.parametrize("prices", [("--start", "start.json"), ("--marginal-fed", "0.2", "--marginal-state", "0")], ids=["start", "rates"])
+@pytest.mark.parametrize("today, job, filing", [
+    ("2026-12-31", True, True), ("2027-01-01", False, True), ("2027-04-15", False, True), ("2027-04-16", False, False)])
+def test_the_page_shows_no_room_where_the_last_day_has_passed(tmp_path, capsys, monkeypatch, prices, today, job, filing):
+    _set_today(monkeypatch, datetime.date.fromisoformat(today))
+    ytd = {**YTD, "employee_401k": 4000, "plan_allows_after_tax_401k": True}
+    assert _run(tmp_path, *prices, "--json", ytd=ytd) == 0
+    out = json.loads(capsys.readouterr().out)
+    rows = {row["name"]: row for row in out["accounts"]}
+    expected = {"401(k) employee": job, "Mega Backdoor": job, "Traditional IRA": filing, "Roth IRA": filing, "HSA": filing}
+    assert {name: row["remaining"] > 0 for name, row in rows.items()} == expected
+    assert {name: not row["closed"] for name, row in rows.items()} == expected
+    assert all(row["annual_limit"] > 0 for row in rows.values()) and rows["401(k) employee"]["ytd_contributed"] == 4000
+    assert all(row["marginal_fed_saved"] == 0 for row in rows.values() if row["closed"])
+    assert (out["total_remaining"] > 0) is filing and (out["total_potential_fed_saved"] > 0) is filing
+    assert _run(tmp_path, *prices, ytd=ytd) == 0
+    page = capsys.readouterr().out
+    assert ("**Closed for 2026:** 401(k) employee, Mega Backdoor. The last day was 2026-12-31" in page) is not job
+    assert ("Still open for 2026, until 2027-04-15: Traditional IRA, Roth IRA, HSA." in page) is ("Still open" in page) is (filing and not job)
+    assert ("The last day was 2027-04-15" in page) is not filing
+
+
+def test_too_much_paid_in_still_shows_after_the_last_day(tmp_path, capsys, monkeypatch):
+    _set_today(monkeypatch, datetime.date(2027, 4, 16))
+    ytd = {**YTD, "employee_401k": 90000, "ira_traditional": 7000, "ira_roth": 7000}
+    assert _run(tmp_path, "--start", "start.json", "--json", ytd=ytd) == 0
+    rows = {row["name"]: row for row in json.loads(capsys.readouterr().out)["accounts"]}
+    assert rows["401(k) employee"]["over_contributed"] > 0 and rows["401(k) employee"]["remaining"] == 0
+    assert all("corrective distribution required" in rows[name]["note"] for name in ("Traditional IRA", "Roth IRA"))
+
+
+def test_a_closed_account_has_no_advice_to_pay_in():
+    """At a high income both IRA rows point to a backdoor Roth."""
+    covered = {**PROFILE, "flags": {**PROFILE["flags"], "has_employer_retirement_plan": True}}
+    report = rd.build_dashboard(covered, {"tax_year": 2026, "retirement_ytd": YTD}, LAW, modified_agi=900000, tax_year=2026,
+                                marginal_fed_rate=.2, marginal_state_rate=0)
+    assert "backdoor" in rd.render_markdown(rd.close_accounts(report, datetime.date(2027, 4, 15)))
+    closed = rd.close_accounts(report, datetime.date(2027, 4, 16))
+    assert {a.note for a in closed.accounts} == {"Closed for 2026: the last day was 2026-12-31.", "Closed for 2026: the last day was 2027-04-15."}
+
+
 def test_the_command_takes_a_start_or_both_rates(tmp_path, capsys, monkeypatch):
     # The command reads the clock: after December 31 no pay is left for a 401(k).
-    monkeypatch.setattr(rd.datetime, "date", type("Day", (datetime.date,), {"today": classmethod(lambda cls: DAY)}))
+    _set_today(monkeypatch, DAY)
     assert _run(tmp_path, "--start", "start.json", "--json") == 0
     out = json.loads(capsys.readouterr().out)
     assert out["priced_from_start"] is True and out["marginal_fed_rate"] is None

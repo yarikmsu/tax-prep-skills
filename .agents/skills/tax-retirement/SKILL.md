@@ -183,6 +183,8 @@ Print the rendered markdown. Then summarize for the user:
 
 ## Caveats (v1)
 
+- **The command reads today's date.** After December 31 no room is left in a 401(k) or in after-tax 401(k) money of that year: the last
+  pay of the year is over. An IRA and an HSA stay open until the filing date in April. The page names what is closed. Offer only what is open.
 - **Without `--start`, one rate prices every dollar.** Large contributions
   reach into a lower bracket, so the savings then read high. Say so to the user.
 - **MFS filers must specify `lived_apart_from_spouse_all_year`** — see

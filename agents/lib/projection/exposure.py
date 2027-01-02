@@ -426,11 +426,6 @@ def projected_result(report: ProjectionReport, profile: dict, prior_tax_law: "di
     """The planners' starting lines, from the projection's own figures."""
     proj, fed = report.proj, report.federal
     profit = round(proj.self_employment_net, 2)
-    prior = profile.get("prior_year") or {}
-    if profit > 0 and _number(prior.get("qbi_loss_carryforward") or 0, "profile prior QBI loss", signed=True):
-        raise ProjectionError(
-            "The profile records an unused business loss from last year (qbi_loss_carryforward). It lowers this year's "
-            "deduction for a business, and a projection does not count it. The planning tools cannot start from this projection.")
     if fed.amt or fed.minimum_tax_credit:
         raise ProjectionError(
             "The alternative minimum tax, or a credit for an earlier one, is part of this projection. It moves the other way "
@@ -476,6 +471,9 @@ def projected_result(report: ProjectionReport, profile: dict, prior_tax_law: "di
         result["schedule_1a"] = {"tips": {"allowed": tips}, "se_tips_deducted": tips}
     if proj.qbi_trade is not None:
         result["qbi_inputs"] = {"trades": {"business": proj.qbi_trade}}
+    if fed.qbi_prior_loss:
+        # Line 2 is already net of the plan, the tips and half the SE tax. Written with no profit too: a plan can add one.
+        result["form_8995_qbi"] = {"line_2_total_qbi": fed.qbi_before_loss, "line_3_prior_loss": -fed.qbi_prior_loss}
     if profit:
         result.update(_business_sections(proj, fed, report.year, profit))
     if report.state is not None and report.state.code == "CA" and not report.state.form_modeled:

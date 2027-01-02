@@ -1184,6 +1184,27 @@ def _solo_401k_paid(overrides: dict) -> "dict[str, float] | None":
     return paid
 
 
+def _open_business_loss(profile: dict) -> bool:
+    """True when nobody has answered what business loss last year left over."""
+    prior = profile.get("prior_year") or {}
+    value, unresolved = prior.get("qbi_loss_carryforward", 0), prior.get("import_unresolved")
+    questions = unresolved.get("questions") if isinstance(unresolved, dict) else unresolved
+    return (isinstance(value, bool) or not isinstance(value, (int, float))
+            or isinstance(questions, (list, dict)) and "qbi_loss" in questions)
+
+
+def _prior_business_loss(profile: dict, has_profit: bool) -> float:
+    """Last year's unused business loss, Form 8995 line 3, as a positive number. An open answer is not a zero."""
+    if not _open_business_loss(profile):
+        return abs(_num((profile.get("prior_year") or {}).get("qbi_loss_carryforward", 0), "prior_year.qbi_loss_carryforward"))
+    if has_profit:
+        raise ProjectionError(
+            "This projection has a business, and last year's unused business loss is not known. It lowers this year's deduction for the "
+            "business. Read the qualified business loss carryforward on last year's Form 8995, or on Schedule C of Form 8995-A. Record it as "
+            "the number prior_year.qbi_loss_carryforward, 0 for none, and take `qbi_loss` out of prior_year.import_unresolved if it is there.")
+    return 0.0
+
+
 def _qbi_limit_note(limit: float, trade: "dict | None", deduction: float) -> str:
     """The answers that set the 20% deduction over the income limit, so a wrong one can be seen."""
     answers = "" if trade is None else (
@@ -1781,10 +1802,13 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
     # QBI beyond what was actually deducted on line 13b; an override with
     # se_tips > schedule_1a is inconsistent and must not over-exclude). Codex P2.
     se_tips_qbi_excl = (
-        min(proj.schedule_1a_se_tips, proj.self_employment_net, sch1a)
+        min(proj.schedule_1a_se_tips, max(0.0, proj.self_employment_net), sch1a)
         if sch1a > 0 else 0.0)
     # A SEP-IRA or solo 401(k) comes off the business income too (Reg. §1.199A-3(b)(1)(vi)).
-    qbi_base = max(0.0, proj.self_employment_net - se_tips_qbi_excl - proj.business_plans)
+    own_qbi = proj.self_employment_net - se_tips_qbi_excl - proj.business_plans
+    qbi_base = max(0.0, own_qbi)
+    # Last year's unused business loss comes off it next (Form 8995 line 3).
+    qbi_loss = _prior_business_loss(profile, proj.self_employment_net > 0)
     cg_zero, cg_fifteen = capital_gains_limits(tax_law, fs, "federal projection")
     from agents.lib.tax_computations import child_age_problem
     if problem := child_age_problem(profile, tax_law.get("tax_year")):
@@ -1796,7 +1820,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
     niit_thr_map = niit_cfg.get("threshold") or {}
     qbi_column = qbi_status_key(fs)
     qbi_limit = (fed.get("qbi_threshold") or {}).get(qbi_column)
-    has_business = qbi_base > se["deductible_half"]
+    has_business = qbi_base - qbi_loss > se["deductible_half"]
     if qbi_limit is not None or has_business:
         qbi_limit = _fetched_num(qbi_limit, f"federal.qbi_threshold.{qbi_column}")
         if has_business and qbi_limit <= 0:
@@ -1826,7 +1850,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
             qualified_dividends=proj.qualified_dividends, net_long_term_gain=net_ltcg,
             # §199A(c)(4) / Reg. §1.199A-3(b)(1)(vi): QBI is net of the deductible
             # half of SE tax. SE health insurance is not a projection input.
-            qbi_income=qbi_base, half_se_tax=se["deductible_half"], ctc_children=children,
+            qbi_income=qbi_base - qbi_loss, qbi_prior_loss=qbi_loss, half_se_tax=se["deductible_half"], ctc_children=children,
             other_dependents=num_other_dependents(profile),
             qbi_trade=proj.qbi_trade,
             se_tax=se["se_tax"], se_earnings=se["se_earnings"], medicare_wages=proj.medicare_wages,
@@ -1859,6 +1883,9 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
         raise ProjectionError(
             f"The taxable income is over the limit of {_money(qbi_limit)} where the 20% deduction for a business depends on the wages and "
             "property of the business and on what it does (Form 8995-A). Answer `forecast_overrides.qbi_trade`, as the template explains.")
+    before_loss = round(own_qbi - se["deductible_half"], 2)
+    # Over the limit a service trade counts only a share of its income, so less of the loss is used up.
+    share_unknown = (qbi_limit is None or tax["taxable_income"] + tax["qbi_deduction"] > qbi_limit) and (proj.qbi_trade or {}).get("is_sstb") is not False
     withholding = round(proj.federal_withholding + _medicare_withholding(proj, tax_law), 2)
     balance = round(tax["total_federal_tax"] - withholding - proj.estimated_fed_paid, 2)
 
@@ -1873,6 +1900,8 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
         deduction=round(deduction, 2), itemized=itemized,
         schedule_1a_deduction=round(sch1a, 2), qbi_deduction=tax["qbi_deduction"],
         qbi_limit_note=_qbi_limit_note(qbi_limit, proj.qbi_trade, tax["qbi_deduction"]) if over_limit else None,
+        qbi_prior_loss=round(qbi_loss, 2), qbi_before_loss=before_loss if qbi_loss else 0.0,
+        qbi_loss_left=None if share_unknown else round(max(0.0, qbi_loss - before_loss), 2) if qbi_loss else 0.0,
         charitable_non_itemizer_deduction=round(charitable, 2),
         schedule_a_repriced=schedule_a is not None,
         schedule_a_notes=[] if schedule_a is None else schedule_a["notes"],
@@ -3193,6 +3222,8 @@ def build_report(inputs: dict, profile: dict, tax_law: dict, prior,
         left_out_notes=[
             *([] if proj.wages else ["NO WAGES ENTERED: this projection counts no job. If somebody has one, fill in `ytd` from the last paystub: "
                                      "the tax here is too low without it."]),
+            *(["Last year's unused business loss is not known (`prior_year.qbi_loss_carryforward`). A plan that adds a business then counts "
+               "none, and its deduction can read too high."] if _open_business_loss(profile) else []),
             *_left_out_notes(federal, inputs.get("forecast_overrides") or {}, counted_benefits=(
                 state_schedule is not None and bool((forecast or {}).get("taxable_social_security"))),
                 year=year),
