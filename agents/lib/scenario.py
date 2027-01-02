@@ -628,7 +628,8 @@ def _recorded_business_income(result: dict) -> dict:
             raise ScenarioError("Form 8995-A does not record the earlier year's loss it took off. Run /tax-compute again.")
         current = sum(_num(row["net"], "Form 8995-A business income") for row in trades)
         prior, dividends, prior_dividends = "schedule_c_prior_loss", "line_28_reit_dividends", "line_29_prior_reit_ptp_loss"
-    elif _known_amount(qbi.get("line_2_total_qbi")) or _known_amount(qbi.get("line_6_reit_dividends")):
+    elif (_known_amount(qbi.get("line_2_total_qbi")) or _known_amount(qbi.get("line_6_reit_dividends"))
+          or _known_amount(qbi.get("line_2_total_qbi")) is not None and _known_amount(qbi.get("line_3_prior_loss"))):
         current = _num(qbi.get("line_2_total_qbi"), "Form 8995 line 2")
         prior, dividends, prior_dividends = "line_3_prior_loss", "line_6_reit_dividends", "line_7_prior_reit_ptp_loss"
     else:
@@ -666,6 +667,9 @@ def _held_from_return(result: dict, inputs: dict) -> dict:
         if inputs["self_employment_net"] <= 0:
             held["other_adjustments"] = line_10
             held.update(_recorded_qbi_component(result))
+            if _get(result, "meta.projected_as_of", default=None) and (recorded := _recorded_business_income(result)):
+                # No profit yet, and last year's business loss waits for one.
+                held.update(recorded, se_net=inputs["self_employment_net"], se_half=0.0)
         return held
     trades = _get(result, "schedule_c.activities", default=None)
     in_business = {row.get("person") for row in trades if isinstance(row, dict)} if isinstance(trades, list) else set()

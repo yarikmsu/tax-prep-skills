@@ -337,7 +337,28 @@ def test_last_years_business_loss_comes_off_the_deduction(loss, deduction, left)
 def test_an_old_business_loss_waits_for_a_profit():
     for business in ({}, {"self_employment_net": -5000}):
         with_loss, without = (_projected(old_business_loss=loss, **business)[0] for loss in (10000, 0))
-        assert with_loss.federal == without.federal
+        assert with_loss.federal.total_tax == without.federal.total_tax
+        assert "unused business loss" not in P.render_markdown(with_loss)
+
+
+@pytest.mark.parametrize("value, still_open", [(None, False), (True, False), (False, False), ("", False), ([], False), ("10000", False), (0, True)])
+def test_an_old_business_loss_that_nobody_answered_is_no_zero(value, still_open):
+    def project(**business):
+        profile = {**_profile_mfj([]), "prior_year": {"qbi_loss_carryforward": value}}
+        if still_open:
+            profile["prior_year"]["import_unresolved"] = {"source_year": 2025, "questions": ["qbi_loss"]}
+        return _build_report({"pay_frequency": "biweekly", "ytd": {"wages": 120000}, "forecast_overrides": business},
+                             profile, _salt_law(), None, 2026, DAY)
+    with pytest.raises(P.ProjectionError, match="unused business loss is not known"):
+        project(**BUSINESS)
+    if value is None or still_open:
+        project()  # no business: nothing to ask
+
+
+def test_the_loss_left_of_a_service_business_over_its_limit_is_not_guessed():
+    report, _, _ = _projected(old_business_loss=10000, qbi_trade={"w2_wages": 0, "ubia": 0, "is_sstb": True}, **BUSINESS, **STOCK)
+    page = P.render_markdown(report)
+    assert "Form 8995-A, Schedule C, says how much is left" in page and "of loss is left" not in page
 
 
 def test_an_old_loss_as_large_as_the_profit_needs_no_answer_about_the_business():
@@ -348,15 +369,30 @@ def test_an_old_loss_as_large_as_the_profit_needs_no_answer_about_the_business()
         _projected(old_business_loss=20000, **BUSINESS, **STOCK)
 
 
-@pytest.mark.parametrize("loss", [10000, 30000])
-@pytest.mark.parametrize("more", [-4000, 20000])
-def test_a_plan_from_a_business_with_an_old_loss_costs_what_two_projections_say(loss, more):
-    (before, result, profile), (after, _, _) = (
-        _projected(old_business_loss=loss, self_employment_net=net, business_owner_ss_wages=0) for net in (30000, 30000 + more))
-    assert before.federal.qbi_deduction != after.federal.qbi_deduction or (loss, more) == (30000, -4000)
-    planned = scenario.compute_scenario(scenario.extract_baseline_inputs(result), {"self_employment_net": more},
+def test_an_old_loss_beside_an_income_of_exactly_zero_is_read():
+    # A solo 401(k) can take the whole profit less half the SE tax.
+    def read(**lines):
+        return scenario._recorded_business_income({"form_8995_qbi": lines})
+    assert read(line_2_total_qbi=0.0, line_3_prior_loss=-10000) == {"qbi_income": -10000, "qbi_prior_loss": 10000, "reit_dividends": 0}
+    assert read(line_2_total_qbi=0.0, line_3_prior_loss=0) == read(line_3_prior_loss=-10000) == {}
+
+
+TIPS = {"schedule_1a": 20000, "schedule_1a_se_tips": 20000}
+
+
+@pytest.mark.parametrize("loss, start, end, extra", [
+    (10000, 30000, 26000, {}), (10000, 30000, 50000, {}), (30000, 30000, 26000, {}), (30000, 30000, 50000, {}),
+    (10000, 20000, 35000, TIPS),  # the tips take the whole business income, so line 2 starts below zero
+    (10000, 0, 30000, {}), (10000, -5000, 30000, {}), (40000, -5000, 30000, {})])
+def test_a_plan_from_a_business_with_an_old_loss_costs_what_two_projections_say(loss, start, end, extra):
+    def project(net):
+        return _projected(old_business_loss=loss, **extra, **({"self_employment_net": net, "business_owner_ss_wages": 0} if net else {}))
+    (_, result, profile), (after, _, _) = project(start), project(end)
+    planned = scenario.compute_scenario(scenario.extract_baseline_inputs(result), {"self_employment_net": end - start},
                                         **scenario._rate_kwargs(profile, _law(), "MFJ", result))
-    assert planned["total_federal_tax"] == pytest.approx(after.federal.total_tax, abs=0.02)
+    assert planned["qbi_deduction"] == pytest.approx(after.federal.qbi_deduction, abs=0.02)
+    if start > 0:
+        assert planned["total_federal_tax"] == pytest.approx(after.federal.total_tax, abs=0.02)
 
 
 def _with_amt(exemption=50000, **worksheet):

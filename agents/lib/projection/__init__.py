@@ -1184,6 +1184,23 @@ def _solo_401k_paid(overrides: dict) -> "dict[str, float] | None":
     return paid
 
 
+def _prior_business_loss(profile: dict, has_profit: bool) -> float:
+    """Last year's unused business loss, Form 8995 line 3, as a positive number. An open answer is not a zero."""
+    prior = profile.get("prior_year") or {}
+    value = prior.get("qbi_loss_carryforward", 0)
+    unresolved = prior.get("import_unresolved")
+    questions = unresolved.get("questions") if isinstance(unresolved, dict) else unresolved
+    still_open = isinstance(questions, (list, dict)) and "qbi_loss" in questions
+    if (value is None or still_open) and not has_profit:
+        return abs(_num(value, "prior_year.qbi_loss_carryforward"))
+    if still_open or isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ProjectionError(
+            "This projection has a business, and last year's unused business loss is not known. It lowers this year's deduction for the "
+            "business. Read it on last year's Form 8995 line 16 and record it as the number prior_year.qbi_loss_carryforward, 0 for none"
+            + (", then take `qbi_loss` out of prior_year.import_unresolved." if still_open else "."))
+    return abs(_num(value, "prior_year.qbi_loss_carryforward"))
+
+
 def _qbi_limit_note(limit: float, trade: "dict | None", deduction: float) -> str:
     """The answers that set the 20% deduction over the income limit, so a wrong one can be seen."""
     answers = "" if trade is None else (
@@ -1784,11 +1801,10 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
         min(proj.schedule_1a_se_tips, proj.self_employment_net, sch1a)
         if sch1a > 0 else 0.0)
     # A SEP-IRA or solo 401(k) comes off the business income too (Reg. §1.199A-3(b)(1)(vi)).
-    qbi_base = max(0.0, proj.self_employment_net - se_tips_qbi_excl - proj.business_plans)
-    # Last year's unused business loss comes off it next (Form 8995 line 3). With no
-    # profit there is no deduction, and the loss goes on untouched.
-    qbi_loss = (abs(_num((profile.get("prior_year") or {}).get("qbi_loss_carryforward") or 0, "prior_year.qbi_loss_carryforward"))
-                if qbi_base else 0.0)
+    own_qbi = proj.self_employment_net - se_tips_qbi_excl - proj.business_plans
+    qbi_base = max(0.0, own_qbi)
+    # Last year's unused business loss comes off it next (Form 8995 line 3).
+    qbi_loss = _prior_business_loss(profile, proj.self_employment_net > 0)
     cg_zero, cg_fifteen = capital_gains_limits(tax_law, fs, "federal projection")
     from agents.lib.tax_computations import child_age_problem
     if problem := child_age_problem(profile, tax_law.get("tax_year")):
@@ -1877,7 +1893,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
         deduction=round(deduction, 2), itemized=itemized,
         schedule_1a_deduction=round(sch1a, 2), qbi_deduction=tax["qbi_deduction"],
         qbi_limit_note=_qbi_limit_note(qbi_limit, proj.qbi_trade, tax["qbi_deduction"]) if over_limit else None,
-        qbi_prior_loss=round(qbi_loss, 2), qbi_before_loss=round(qbi_base - se["deductible_half"], 2) if qbi_loss else 0.0,
+        qbi_prior_loss=round(qbi_loss, 2), qbi_before_loss=round(own_qbi - se["deductible_half"], 2) if qbi_loss else 0.0,
         charitable_non_itemizer_deduction=round(charitable, 2),
         schedule_a_repriced=schedule_a is not None,
         schedule_a_notes=[] if schedule_a is None else schedule_a["notes"],

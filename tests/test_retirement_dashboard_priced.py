@@ -278,10 +278,22 @@ def test_the_page_shows_no_room_where_the_last_day_has_passed(tmp_path, capsys, 
 
 
 def test_too_much_paid_in_still_shows_after_the_last_day(tmp_path, capsys, monkeypatch):
-    _set_today(monkeypatch, datetime.date(2027, 1, 1))
-    assert _run(tmp_path, "--start", "start.json", "--json", ytd={**YTD, "employee_401k": 90000}) == 0
-    row = json.loads(capsys.readouterr().out)["accounts"][0]
-    assert row["over_contributed"] > 0 and row["remaining"] == 0
+    _set_today(monkeypatch, datetime.date(2027, 4, 16))
+    ytd = {**YTD, "employee_401k": 90000, "ira_traditional": 7000, "ira_roth": 7000}
+    assert _run(tmp_path, "--start", "start.json", "--json", ytd=ytd) == 0
+    rows = {row["name"]: row for row in json.loads(capsys.readouterr().out)["accounts"]}
+    assert rows["401(k) employee"]["over_contributed"] > 0 and rows["401(k) employee"]["remaining"] == 0
+    assert all("corrective distribution required" in rows[name]["note"] for name in ("Traditional IRA", "Roth IRA"))
+
+
+def test_a_closed_account_has_no_advice_to_pay_in():
+    """At a high income both IRA rows point to a backdoor Roth."""
+    covered = {**PROFILE, "flags": {**PROFILE["flags"], "has_employer_retirement_plan": True}}
+    report = rd.build_dashboard(covered, {"tax_year": 2026, "retirement_ytd": YTD}, LAW, modified_agi=900000, tax_year=2026,
+                                marginal_fed_rate=.2, marginal_state_rate=0)
+    assert "backdoor" in rd.render_markdown(rd.close_accounts(report, datetime.date(2027, 4, 15)))
+    closed = rd.close_accounts(report, datetime.date(2027, 4, 16))
+    assert {a.note for a in closed.accounts} == {"Closed for 2026: the last day was 2026-12-31.", "Closed for 2026: the last day was 2027-04-15."}
 
 
 def test_the_command_takes_a_start_or_both_rates(tmp_path, capsys, monkeypatch):

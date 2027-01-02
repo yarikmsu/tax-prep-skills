@@ -755,9 +755,16 @@ def _kind(account: AccountStatus) -> str:
 
 
 def close_accounts(report: DashboardReport, today: datetime.date) -> DashboardReport:
-    """No room and no saving where the last day for the year's money has passed."""
+    """No room and no saving where the last day for the year's money has passed. A note about too much money stays."""
     last_day = _last_days(report.year)
-    return replace(report, accounts=[replace(a, closed=today > last_day[_kind(a)]) for a in report.accounts])
+
+    def close(a: AccountStatus) -> AccountStatus:
+        day = last_day[_kind(a)]
+        if today <= day:
+            return a
+        return replace(a, closed=True, note=a.note if a.over_contributed or a.pool_over_contributed else
+                       f"Closed for {report.year}: the last day was {day.isoformat()}.")
+    return replace(report, accounts=[close(a) for a in report.accounts])
 
 
 def _payable(report: DashboardReport, start: dict, today: datetime.date):

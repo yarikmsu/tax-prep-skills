@@ -472,7 +472,7 @@ def projected_result(report: ProjectionReport, profile: dict, prior_tax_law: "di
     if proj.qbi_trade is not None:
         result["qbi_inputs"] = {"trades": {"business": proj.qbi_trade}}
     if fed.qbi_prior_loss:
-        # Line 2 is already net of the plan, the tips and half the SE tax.
+        # Line 2 is already net of the plan, the tips and half the SE tax. Written with no profit too: a plan can add one.
         result["form_8995_qbi"] = {"line_2_total_qbi": fed.qbi_before_loss, "line_3_prior_loss": -fed.qbi_prior_loss}
     if profit:
         result.update(_business_sections(proj, fed, report.year, profit))
