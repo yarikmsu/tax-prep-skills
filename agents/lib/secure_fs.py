@@ -545,8 +545,8 @@ _LABEL_CONTINUES = re.compile(r"[^\S\n]*(?:on page 1 of your tax return|\(see in
 # since a payer's EIN stands after it too. What surrounds it decides: the
 # transfer's own captions, or a tax agency's name on the line (or the line
 # above) of a bank that prints none. A number the line itself names as the
-# sender's ID ("CO ID:", "ORIG ID:"), a trace, a routing or an account number
-# stays. A payroll or card ID goes too: a reference, no amount.
+# sender's ID ("CO ID:", "ORIG ID:"), an EIN, a trace, a routing or an account
+# number stays. A payroll or card ID goes too: a reference, no amount.
 # A caption's spaces are matched once, never by two loops in a row: a file of
 # blanks would stall the parse, which no clock can interrupt inside a match.
 _TRANSFER_CAPTIONS = (r"(?:(?!\b(?:CO|ORIG|FEDERAL|EMPLOYER|PAYER)\s+ID:)[^\n]){0,120}?")
@@ -562,9 +562,10 @@ _TAX_AGENCY = re.compile(
     rf"|(?<![A-Z])[A-Z]+{_TAX_REFUND_NAME}", re.IGNORECASE)
 _TAX_REFUND = re.compile(rf"(?<![A-Z]){_TAX_REFUND_NAME}", re.IGNORECASE)
 _TAX_TRANSFER_NUMBER = re.compile(
-    r"\b(?:(?:CO|ORIG)[^\S\n]+ID:|(?:TRACE|ROUTING(?:[^\S\n]+TRANSIT)?|ABA|RTN|ACCOUNT|ACCT|CUSIP)"
-    r"(?:[^\S\n]*(?:#|NO\.?|NUMBER))?(?:[^\S\n]*:)?)[^\S\n]*[0-9]+"
-    r"|(?<![0-9$])(?<![0-9][.,])([0-9]{9,})(?![0-9]|\.[0-9]|,[0-9]{3}(?![0-9.]))", re.IGNORECASE)
+    r"\b(?:(?:CO|ORIG)[^\S\n]+ID:|(?:TRACE|ROUTING(?:[^\S\n]+TRANSIT)?|ABA|RTN|ACCOUNT|ACCT|CUSIP"
+    r"|F?EIN|EMPLOYER[^\S\n]+IDENTIFICATION|PAYER['\u2019]?S[^\S\n]+TIN)"
+    r"(?:[^\S\n]*(?:#|NO\.?|NUMBER))?(?:[^\S\n]*\([A-Z]{2,4}\))?(?:[^\S\n]*:)?)[^\S\n]*[0-9]+"
+    r"|(?<![0-9$])(?<![0-9]\.)([0-9]{9,})(?![0-9]|\.[0-9])", re.IGNORECASE)
 
 
 def _transfer_id_spans(text: str) -> list:
@@ -581,19 +582,29 @@ def _transfer_id_spans(text: str) -> list:
     return spans
 
 
-def _transfer_row_spans(row) -> dict:
+def _is_whole_number(cell) -> bool:
+    return (isinstance(cell, int) and not isinstance(cell, bool)
+            or isinstance(cell, float) and math.isfinite(cell) and cell.is_integer())
+
+
+def _transfer_row_spans(row, above: str = "") -> tuple[dict, str]:
     """`_transfer_id_spans` across a table row, whose cells can set the number
-    apart from the words beside it: spans by column, in the cell's offsets."""
-    texts = [str(cell) if isinstance(cell, (str, int)) else "" for cell in row]
+    apart from the words beside it: spans by column, in the cell's offsets, and
+    the row as the one line the next row reads `above` it."""
+    texts = [cell if isinstance(cell, str) else str(int(cell)) if _is_whole_number(cell) else "" for cell in row]
     found: dict = {}
-    spans = _transfer_id_spans(" ".join(text.replace("\n", " ") for text in texts))
-    start = 0
-    for column, text in enumerate(texts):
-        for a, b in spans:
-            if start <= a and b <= start + len(text):
-                found.setdefault(column, []).append((a - start, b - start))
-        start += len(text) + 1
-    return found
+    line = " ".join(text.replace("\n", " ") for text in texts)
+    spans = _transfer_id_spans(f"{above}\n{line}")
+    starts = []
+    at = len(above) + 1
+    for text in texts:
+        starts.append(at)
+        at += len(text) + 1
+    for a, b in spans:
+        column = bisect_right(starts, a) - 1
+        if column >= 0 and b <= starts[column] + len(texts[column]):
+            found.setdefault(column, []).append((a - starts[column], b - starts[column]))
+    return found, line
 
 
 def _mask_spaced(text: str) -> str:
@@ -1543,6 +1554,7 @@ def mask_table(rows, runs=None, *, tick=lambda: None):
     can_shift = False
     dependent_columns: set = set()
     dependent_header: list = []
+    transfer_line = ""
     for row in rows:
         tick()
         if not isinstance(row, (list, tuple)):
@@ -1551,6 +1563,7 @@ def mask_table(rows, runs=None, *, tick=lambda: None):
             previous = []
             previous_labels = set()
             previous_fields = empty_fields
+            transfer_line = ""
             continue
         row_labels = {column for column, cell in enumerate(row) if _is_id_label_cell(cell)}
         header_labels = row_labels
@@ -1615,7 +1628,7 @@ def mask_table(rows, runs=None, *, tick=lambda: None):
                 whole = _whole_comb_spans(row[column])
                 if whole:
                     reached.setdefault(column, []).extend(whole)
-        transfers = _transfer_row_spans(row)
+        transfers, transfer_line = _transfer_row_spans(row, transfer_line)
         for column, spans in transfers.items():
             reached.setdefault(column, []).extend(spans)
         out = [mask_ssn(cell, runs, _original=original if isinstance(original, str) else None,
@@ -1624,7 +1637,10 @@ def mask_table(rows, runs=None, *, tick=lambda: None):
                for column, (cell, original) in enumerate(zip(positioned, row))]
         # The columns a PREVIOUS row's label governs, before this row's own
         # labels are read: a header governs what is under it, never itself.
-        for column in governed | displaced | {c for c in transfers if isinstance(row[c], int)}:
+        for column, spans in transfers.items():
+            if _is_whole_number(row[column]):
+                out[column] = mask_ssn(str(int(row[column])), runs, _reached=spans, tick=tick)
+        for column in governed | displaced:
             if column < len(out):
                 out[column] = _mask_id_value(out[column])
         for column in labels:

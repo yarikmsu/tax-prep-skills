@@ -9,7 +9,7 @@ import time
 import pytest
 
 from agents.lib.parse_utils import extract_csv, extract_pdf_text
-from agents.lib.secure_fs import _transfer_id_spans, mask_ssn, mask_table
+from agents.lib.secure_fs import _transfer_id_spans, _transfer_row_spans, mask_ssn, mask_table
 from tests.test_parse_utils import ROUTING, _draw
 
 SSN = "000" + "129876"
@@ -32,6 +32,8 @@ LINES = {
     "glued on both sides": f"REF=N00 12345CASTTAXRFD{SSN}",
     "commas around it": f"FRANCHISE TAX BD CASTTAXRFD,{SSN},226.00",
     "amount straight after it": f"IRS TREAS 310 TAX REF,{IRS},1234.00",
+    "a date and a comma before it": f"IRS TREAS 310 TAX REF 030426,{IRS} DOE",
+    "a whole amount after it": f"FRANCHISE TAX BD CASTTAXRFD {SSN},500",
     "line under the agency": f"FRANCHISE TAX BD CASTTAXRFD 030426\n{SSN} DOE, JOHN",
     "line under, beside a date": f"IRS TREAS 310 TAX REF CO ID:9111036170\n031526 {IRS} DOE, JOHN",
     "INDID": f"ORIG CO NAME:SOME STATE INDID:{SSN}",
@@ -70,6 +72,11 @@ def test_only_a_plain_nine_keeps_its_last_four():
     f"Income tax refunds {NINE}",
     f"TAX REF routing transit number {ROUTING}",
     f"TAX REF ABA {ROUTING} and CUSIP 0{CUSIP_END}",
+    f"TAX REF Routing Number (RTN) {ROUTING}, Account Number (DAN): {NINE}012",
+    f"Form 1099-G State tax refund EIN: {NINE} 1,234.56",
+    f"Employer identification number {NINE} state tax refund 120.00",
+    f"PAYER'S TIN {NINE} State income tax refund 120.00",
+    f"IRS TREAS 310 TAX REF 5,226.00\n03/05 ACME PAYROLL EIN {NINE} 2,500.00",
     f"SOME CO\nID:{NINE} INDN:DOE",
     f"DES:PAYROLL 2,500.00\n03/05 PAYER FEDERAL ID: {NINE}",
     f"DES:PAYROLL 2,500.00\n03/05 SHOP\n03/06 SHOP ID:{NINE}",
@@ -113,11 +120,29 @@ def test_the_pdf_reader_hides_it_in_a_statement(tmp_path):
     ["IND ID", SSN, "226.00"],
     ["FRANCHISE TAX\nBD CASTTAXRFD", SSN, None, 226.00],
     ["FRANCHISE TAX BD CASTTAXRFD", AS_NUMBER, 226],
+    ["FRANCHISE TAX BD CASTTAXRFD", float(AS_NUMBER), 226.0],
+    ["IRS TREAS 310 TAX REF", int(f"{AS_NUMBER}031526"), 5226],
 ])
 def test_a_table_row_is_read_as_one_line(row):
     masked = mask_table([row])[0]
     assert SSN[:5] not in str(masked) and str(AS_NUMBER) not in str(masked)
     assert masked[-1] == row[-1] and masked[0] == row[0]
+
+
+@pytest.mark.parametrize("rows", [
+    [["03/04/2026", "FRANCHISE TAX BD CASTTAXRFD", "226.00"], [None, f"{SSN} DOE, JOHN", None]],
+    [["03/04/2026", "IRS TREAS 310 DES:TAX REF", 226.0], ["", f"ID:{IRS}", ""]],
+    [["03/04/2026", "IRS TREAS 310 TAX REF"], [int(f"{AS_NUMBER}031526"), "DOE"]],
+])
+def test_a_description_wrapped_over_two_table_rows(rows):
+    masked = mask_table(rows)
+    assert SSN[:5] not in str(masked) and str(AS_NUMBER) not in str(masked)
+    assert masked[0] == rows[0]
+
+
+def test_a_table_row_two_below_the_agency_is_another_transfer():
+    rows = [["FRANCHISE TAX BD CASTTAXRFD", "226.00"], ["SHOP", "-1.00"], [NINE, int(NINE)]]
+    assert mask_table(rows) == rows
 
 
 @pytest.mark.parametrize("head", ["IND ID", "IND", "INDIVIDUAL ID NO", "TAX REF TRACE", "TAX REF ACCT NO", "TAX REF ROUTING",
@@ -128,3 +153,9 @@ def test_a_crafted_line_does_not_stall_the_reader(head, fill):
     start = time.perf_counter()
     _transfer_id_spans(head + fill * 40_000 + "x")
     assert time.perf_counter() - start < 5
+
+
+def test_a_very_wide_row_does_not_stall_the_reader():
+    start = time.perf_counter()
+    found, _ = _transfer_row_spans(["CASTTAXRFD"] + [NINE] * 60_000)
+    assert len(found) == 60_000 and time.perf_counter() - start < 5

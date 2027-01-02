@@ -402,10 +402,11 @@ run for 2026. The rule reads what surrounds the number: the transfer's own capti
 (`DES:` before it, `INDN:` after it, `IND ID`), or the name of a tax refund on its
 line. An agency's own name (`IRS TREAS`, `FRANCHISE TAX BD`, `CASTTAXRFD`) also
 reaches the next line, when its own line holds no such number. A table row is read
-as one line.
+as one line, and the next row as the line under it.
 
 A number captioned on that line as the sender's (`CO ID:`, `ORIG ID:`), or as a
-trace, routing, account or CUSIP number, stays, and so does every amount. Chase's
+trace, routing, account or CUSIP number or an EIN, stays, and so does every amount.
+An account number that only its column's heading names is masked on a refund's row. Chase's
 `PPD ID:` is the sender's too and is masked all the same, because nothing needs it.
 The ID of a payroll or card transfer is masked as well, and nine digits of it then
 look like a masked SSN, so the parse task takes no last four from a bank line. No
