@@ -1785,6 +1785,10 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
         if sch1a > 0 else 0.0)
     # A SEP-IRA or solo 401(k) comes off the business income too (Reg. §1.199A-3(b)(1)(vi)).
     qbi_base = max(0.0, proj.self_employment_net - se_tips_qbi_excl - proj.business_plans)
+    # Last year's unused business loss comes off it next (Form 8995 line 3). With no
+    # profit there is no deduction, and the loss goes on untouched.
+    qbi_loss = (abs(_num((profile.get("prior_year") or {}).get("qbi_loss_carryforward") or 0, "prior_year.qbi_loss_carryforward"))
+                if qbi_base else 0.0)
     cg_zero, cg_fifteen = capital_gains_limits(tax_law, fs, "federal projection")
     from agents.lib.tax_computations import child_age_problem
     if problem := child_age_problem(profile, tax_law.get("tax_year")):
@@ -1796,7 +1800,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
     niit_thr_map = niit_cfg.get("threshold") or {}
     qbi_column = qbi_status_key(fs)
     qbi_limit = (fed.get("qbi_threshold") or {}).get(qbi_column)
-    has_business = qbi_base > se["deductible_half"]
+    has_business = qbi_base - qbi_loss > se["deductible_half"]
     if qbi_limit is not None or has_business:
         qbi_limit = _fetched_num(qbi_limit, f"federal.qbi_threshold.{qbi_column}")
         if has_business and qbi_limit <= 0:
@@ -1826,7 +1830,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
             qualified_dividends=proj.qualified_dividends, net_long_term_gain=net_ltcg,
             # §199A(c)(4) / Reg. §1.199A-3(b)(1)(vi): QBI is net of the deductible
             # half of SE tax. SE health insurance is not a projection input.
-            qbi_income=qbi_base, half_se_tax=se["deductible_half"], ctc_children=children,
+            qbi_income=qbi_base - qbi_loss, qbi_prior_loss=qbi_loss, half_se_tax=se["deductible_half"], ctc_children=children,
             other_dependents=num_other_dependents(profile),
             qbi_trade=proj.qbi_trade,
             se_tax=se["se_tax"], se_earnings=se["se_earnings"], medicare_wages=proj.medicare_wages,
@@ -1873,6 +1877,7 @@ def project_federal_tax(proj: ProjectedInputs, profile: dict, tax_law: dict,
         deduction=round(deduction, 2), itemized=itemized,
         schedule_1a_deduction=round(sch1a, 2), qbi_deduction=tax["qbi_deduction"],
         qbi_limit_note=_qbi_limit_note(qbi_limit, proj.qbi_trade, tax["qbi_deduction"]) if over_limit else None,
+        qbi_prior_loss=round(qbi_loss, 2), qbi_before_loss=round(qbi_base - se["deductible_half"], 2) if qbi_loss else 0.0,
         charitable_non_itemizer_deduction=round(charitable, 2),
         schedule_a_repriced=schedule_a is not None,
         schedule_a_notes=[] if schedule_a is None else schedule_a["notes"],

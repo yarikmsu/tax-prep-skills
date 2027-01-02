@@ -38,11 +38,14 @@ def _law():
 def _salt_law():
     law = _law()
     law["federal"]["salt_cap"] = {"amount": 40400, "mfs_amount": 20200}
+    law["federal"]["retirement_401k"] = {"elective_deferral": 24500, "total_annual_limit": 72000}
     return law
 
 
-def _projected(status="MFJ", children=(), recurring=None, flags=None, **overrides):
+def _projected(status="MFJ", children=(), recurring=None, flags=None, old_business_loss=0, **overrides):
     profile = {**_profile_mfj(list(children)), "filing_status": status}
+    if old_business_loss:
+        profile["prior_year"] = {**(profile.get("prior_year") or {}), "qbi_loss_carryforward": old_business_loss}
     ytd = {"wages": 120000, "ss_wages": 120000, "medicare_wages": 126000, "federal_withholding": 14000}
     if flags:
         profile["flags"] = flags
@@ -64,6 +67,12 @@ HOUSEHOLDS = {
     "vested stock and gain": {**STOCK, "capital_gains_long": 90000}, "itemizer": {"itemized_deductions": 60000},
     "gifts": {"charitable_cash_gifts": 500}, "schedule 1-A": {"schedule_1a": 4000},
     "other income": {"other_income": 7000}, "freelancer": BUSINESS, "business loss": {"self_employment_net": -5000},
+    "freelancer with an old loss": {**BUSINESS, "old_business_loss": 10000},
+    "freelancer with a large old loss": {**BUSINESS, "old_business_loss": 30000},
+    "freelancer with a plan and an old loss": {"self_employment_net": 60000, "business_owner_ss_wages": 0, "old_business_loss": 10000,
+                                                     "sep_ira_deduction": 5000},
+    "service business over its limit with an old loss": {
+        **BUSINESS, **STOCK, "old_business_loss": 10000, "qbi_trade": {"w2_wages": 0, "ubia": 0, "is_sstb": True}},
     "freelancer with a job": {"self_employment_net": 90000, "business_owner_ss_wages": 120000},
     "business over its limit": {**BUSINESS, **STOCK, "qbi_trade": {"w2_wages": 4000, "ubia": 0, "is_sstb": False}},
     "service business over its limit": {**BUSINESS, **STOCK, "qbi_trade": {"w2_wages": 0, "ubia": 0, "is_sstb": True}},
@@ -309,11 +318,45 @@ def test_an_old_loss_leaves_nothing_for_a_new_one_to_save(tmp_path, capsys):
     assert report["fed_savings"] == 0
 
 
-def test_an_unused_business_loss_from_last_year_is_refused():
-    report, _, profile = _projected(**BUSINESS)
-    with pytest.raises(P.ProjectionError, match="unused business loss"):
-        projected_result(report, {**profile, "prior_year": {"qbi_loss_carryforward": 30000}})
-    projected_result(report, {**profile, "prior_year": {"qbi_loss_carryforward": 0}})
+@pytest.mark.parametrize("loss, deduction, left", [
+    # Half the SE tax on 30,000 is 30,000 x .9235 x .153 / 2 = 2,119.43, so Form 8995 line 2 is 27,880.57.
+    (0, 5576.11, None),        # 27,880.57 x 20%
+    (10000, 3576.11, "$0"),    # 17,880.57 x 20%
+    (-10000, 3576.11, "$0"),   # the form prints a loss as negative
+    (30000, 0, "$2,119"),      # 30,000 - 27,880.57 goes on to next year (line 16)
+])
+def test_last_years_business_loss_comes_off_the_deduction(loss, deduction, left):
+    report, _, _ = _projected(old_business_loss=loss, **BUSINESS)
+    assert report.federal.qbi_deduction == pytest.approx(deduction, abs=0.02)
+    page = P.render_markdown(report)
+    assert ("unused business loss" in page) is (left is not None)
+    if left:
+        assert f"{left} of loss is left for next year" in page
+
+
+def test_an_old_business_loss_waits_for_a_profit():
+    for business in ({}, {"self_employment_net": -5000}):
+        with_loss, without = (_projected(old_business_loss=loss, **business)[0] for loss in (10000, 0))
+        assert with_loss.federal == without.federal
+
+
+def test_an_old_loss_as_large_as_the_profit_needs_no_answer_about_the_business():
+    # Over the income limit the deduction depends on that answer. Here there is no deduction.
+    report, result, profile = _projected(old_business_loss=30000, **BUSINESS, **STOCK)
+    assert report.federal.qbi_deduction == 0 and report.federal.qbi_limit_note is None
+    with pytest.raises(P.ProjectionError, match="wages and property"):
+        _projected(old_business_loss=20000, **BUSINESS, **STOCK)
+
+
+@pytest.mark.parametrize("loss", [10000, 30000])
+@pytest.mark.parametrize("more", [-4000, 20000])
+def test_a_plan_from_a_business_with_an_old_loss_costs_what_two_projections_say(loss, more):
+    (before, result, profile), (after, _, _) = (
+        _projected(old_business_loss=loss, self_employment_net=net, business_owner_ss_wages=0) for net in (30000, 30000 + more))
+    assert before.federal.qbi_deduction != after.federal.qbi_deduction or (loss, more) == (30000, -4000)
+    planned = scenario.compute_scenario(scenario.extract_baseline_inputs(result), {"self_employment_net": more},
+                                        **scenario._rate_kwargs(profile, _law(), "MFJ", result))
+    assert planned["total_federal_tax"] == pytest.approx(after.federal.total_tax, abs=0.02)
 
 
 def _with_amt(exemption=50000, **worksheet):

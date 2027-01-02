@@ -1028,6 +1028,10 @@ def render_markdown(r: ProjectionReport) -> str:
     if f.schedule_a_repriced:
         lines.append("- Federal Schedule A is re-priced at projected AGI from its forecast inputs.")
         lines.extend(f"- {note}" for note in f.schedule_a_notes)
+    if f.qbi_prior_loss:
+        left = max(0.0, f.qbi_prior_loss - f.qbi_before_loss)
+        lines.append(f"- **Business deduction:** last year's unused business loss of {_money(f.qbi_prior_loss)} comes off this year's business "
+                     f"income before the 20% is worked out. {_money(left)} of loss is left for next year.")
     if f.qbi_limit_note:
         lines.append(f"- **Business deduction:** {f.qbi_limit_note}")
     if r.adjustments_note:
