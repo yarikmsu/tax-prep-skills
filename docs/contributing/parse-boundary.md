@@ -393,6 +393,28 @@ spelling explicitly, including a position-only layout, and removes a real PDF
 glyph's Unicode mapping to exercise pdfminer's `(cid:N)` fallback. It keeps no
 filled forms in the repository.
 
+#### The ID of a bank transfer
+
+A bank line for a tax refund prints the taxpayer's SSN with no label: nine bare
+digits from FTB (`DES:CASTTAXRFD ID:<SSN> INDN:<name>`), and from the IRS the same
+nine with six more digits set against them. Both reached the model in the first real
+run for 2026. The rule reads what surrounds the number: the transfer's own captions
+(`DES:` before it, `INDN:` after it, `IND ID`), or the name of a tax refund on its
+line. An agency's own name (`IRS TREAS`, `FRANCHISE TAX BD`, `CASTTAXRFD`) also
+reaches the next line, when its own line holds no such number. A table row is read
+as one line.
+
+A number captioned on that line as the sender's (`CO ID:`, `ORIG ID:`), or as a
+trace, routing, account or CUSIP number, stays, and so does every amount. Chase's
+`PPD ID:` is the sender's too and is masked all the same, because nothing needs it.
+The ID of a payroll or card transfer is masked as well, and nine digits of it then
+look like a masked SSN, so the parse task takes no last four from a bank line. No
+label's reach changed.
+
+Not covered: a bank that prints the number with neither captions nor a refund's or
+an agency's name, a caption more than 120 characters after `DES:`, and a number two
+lines below the name.
+
 #### AA116 seeded masking measurement
 
 Run the standalone harness from the checkout root. It checks the leak and
