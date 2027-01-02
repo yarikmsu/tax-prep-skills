@@ -12,6 +12,7 @@
       "Read(/documents/**/*.tif)",
       "Read(/documents/**/*.tiff)",
       "Read(/documents/**/*.webp)",
+      "Read(/documents/**/*.txt)",
       "Read(/archive/*/documents/**/*.pdf)",
       "Read(/archive/*/documents/**/*.csv)",
       "Read(/archive/*/documents/**/*.xlsx)",
@@ -23,6 +24,7 @@
       "Read(/archive/*/documents/**/*.tif)",
       "Read(/archive/*/documents/**/*.tiff)",
       "Read(/archive/*/documents/**/*.webp)",
+      "Read(/archive/*/documents/**/*.txt)",
       "Read(/*.pdf)",
       "Read(/*.csv)",
       "Read(/*.xlsx)"

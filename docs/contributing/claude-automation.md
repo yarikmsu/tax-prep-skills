@@ -18,12 +18,14 @@ always passes and one that never fires look identical from outside.**
 
 ## The deny rules for source papers
 
-`.claude/settings.json` refuses a direct read of the PDFs, tables and pictures in `documents/`, in an archived `documents/` and in the
+`.claude/settings.json` refuses a direct read of the PDFs, tables, pictures and text files in `documents/`, in an archived `documents/` and in the
 root, where the return of tax software is saved. The masked reader, `parse_utils.py`, still opens them. Checked on
 invented papers with prompts switched off (`bypassPermissions`): the Read tool, `cat`, `head`, `cp` and `pdftotext` were refused.
 
 - **By file type, not `documents/**`.** A Read rule refuses Write and Edit on the same path too, so the whole folder would
   stop `documents/paystub_manifest.json`, which `/tax-project` writes.
+- **A picture and a `.txt` have no masked reader.** The agent asks the person for the PDF. An old text copy of a return can hold
+  the whole Social Security number. In the root a `.txt` stays open: `requirements.txt` is one.
 - **It is not a boundary.** A script that opens the file itself, such as Python with `pdfplumber`, and `grep -r` over the folder still
   get through, and so does a workspace outside the checkout (`TAX_WORKSPACE`). The rule in `AGENTS.md` still holds.
 - **Claude Code only.** Other agents do not read this file.
@@ -96,7 +98,7 @@ Exit 0 silent, 2 blocking with the failing tail, 1 when TERM/INT/HUP killed the 
 that one has no verdict, so it must not block — and 1 also for a green pass that used
 three quarters of its timeout (AA9), with the warning on stderr where the signal's is
 empty. The hook no-ops without `jq` or a
-`.venv`.
+`.venv`, and in a `.venv` with no pytest: a workspace that only runs the skills has just the runtime packages.
 
 ### `harden-runtime-perms.sh` (`Write|Edit|NotebookEdit|Bash`, timeout 60s)
 
