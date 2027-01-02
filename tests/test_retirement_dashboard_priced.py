@@ -251,7 +251,9 @@ def _run(tmp_path, *more):
                      "--workspace", str(tmp_path), "--year", "2026", "--magi", "66900", *more])
 
 
-def test_the_command_takes_a_start_or_both_rates(tmp_path, capsys):
+def test_the_command_takes_a_start_or_both_rates(tmp_path, capsys, monkeypatch):
+    # The command reads the clock: after December 31 no pay is left for a 401(k).
+    monkeypatch.setattr(rd.datetime, "date", type("Day", (datetime.date,), {"today": classmethod(lambda cls: DAY)}))
     assert _run(tmp_path, "--start", "start.json", "--json") == 0
     out = json.loads(capsys.readouterr().out)
     assert out["priced_from_start"] is True and out["marginal_fed_rate"] is None
