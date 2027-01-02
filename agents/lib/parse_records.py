@@ -429,17 +429,24 @@ def _boxes_of_another_sale_or_year(record: dict, year: object) -> list[str]:
     return found
 
 
-def _require_printed_amounts(workspace: Path) -> None:
-    """The tie-out asks this again. Here the document is still open."""
-    year = _return_year(workspace)
+def _records_against_their_boxes(records: "list[tuple[Path, dict]]", year: object) -> list[str]:
+    """Where a record contradicts the boxes that it read itself. No document is opened."""
     wrong = [f"{source_display_name(record['file'])}: the record read another amount beside the box of {', '.join(names)} than it has in key_boxes. "
              "Read the box again and correct the one that is wrong, or add it. When another amount takes away from interest or dividends, such as those of a "
              "nominee or a bond premium, record the box and that amount, with a minus, in amount_parts, and the reason in taken_off. Tax withheld, foreign tax and a penalty for an early "
-             "withdrawal have their own lines and take nothing away" for _, record in read_records(workspace) if (names := _boxes_that_disagree(record))]
+             "withdrawal have their own lines and take nothing away" for _, record in records if (names := _boxes_that_disagree(record))]
+    wrong += [f"{source_display_name(record['file'])}: {problem}" for _, record in records for problem in _boxes_of_another_sale_or_year(record, year)]
+    return wrong
+
+
+def _require_printed_amounts(workspace: Path) -> None:
+    """The tie-out asks this again. Here the document is still open."""
+    year = _return_year(workspace)
+    records = read_records(workspace)
+    wrong = _records_against_their_boxes(records, year)
     wrong += [f"{source_display_name(record['file'])}: the record does not keep the box of {', '.join(names)}. Read the document again, and write each box in "
               '`boxes` with its number and its amount as printed, such as "2a": "32,000.00". On a statement with several forms the label names its form, such as '
-              '"1099-DIV box 1a"' for _, record in read_records(workspace) if (names := _amounts_without_a_box(record))]
-    wrong += [f"{source_display_name(record['file'])}: {problem}" for _, record in read_records(workspace) for problem in _boxes_of_another_sale_or_year(record, year)]
+              '"1099-DIV box 1a"' for _, record in records if (names := _amounts_without_a_box(record))]
     if wrong:
         raise ParseRecordError("\n  ".join(wrong))
     ledger = load_ledger(build_ledger(workspace))
@@ -449,17 +456,19 @@ def _require_printed_amounts(workspace: Path) -> None:
 
 
 def ledger_drift(workspace: Path, ledger: "list[LedgerRecord]") -> str:
-    """Where the saved ledger and the records differ, or "".
+    """Where the saved ledger and the records differ, or where a record differs from its own boxes, or "".
 
     Every gate reads the ledger alone, so a box corrected in its record left the old
-    refund ready to file. A ledger row without a record is not a difference: a small
-    ledger can be written by hand.
+    refund ready to file. The ledger does not hold the boxes: a corrected box whose
+    `key_boxes` amount stayed the old one looks like no change at all. A ledger row without
+    a record is not a difference: a small ledger can be written by hand.
     """
     def figures(row: LedgerRecord) -> dict:
         return vars(row) | {"key_boxes": dict(row.key_boxes)}
     saved = {row.file: figures(row) for row in ledger}
     try:
-        rows = [load_ledger({"records": [_ledger_view(data)]})[0] for _, data in read_records(workspace)]
+        records = read_records(workspace)
+        rows = [load_ledger({"records": [_ledger_view(data)]})[0] for _, data in records]
     except ParseRecordError as exc:
         return str(exc)
     changed = []
@@ -469,6 +478,8 @@ def ledger_drift(workspace: Path, ledger: "list[LedgerRecord]") -> str:
             fields = ", ".join(key for key in new if old and old[key] != new[key]) or "no row in the ledger"
             changed.append(f"{source_display_name(row.file)} ({fields})")
     if not changed:
+        if wrong := _records_against_their_boxes(records, _return_year(workspace)):
+            return ("\n  ".join(wrong) + "\n  Then run `sh agents/lib/run.sh -m agents.lib.parse_records --build-ledger` and compute the return again.")
         return ""
     return (f"The record in summaries/ and {LEDGER_NAME} differ for {'; '.join(changed)}. Read the document again and correct the record if it is wrong. "
             "Then run `sh agents/lib/run.sh -m agents.lib.parse_records --build-ledger` and compute the return again.")

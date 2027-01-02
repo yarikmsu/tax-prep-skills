@@ -257,6 +257,8 @@ published yet, and the plan reads others.
 
 **Exchange rates (if foreign income):**
 - Search: `"IRS yearly average exchange rate {year} {currency}"`
+- Write the rate as the IRS table prints it: units of the currency for ONE dollar. An amount is DIVIDED by it. A bank or
+  a news site often prints the other way round (dollars for one euro): that is 1 divided by this rate, so do not store it
 
 **Check for new tax legislation:**
 - Search: `"federal tax law changes {year}"` to catch any mid-year legislation (like OBBBA for 2025)

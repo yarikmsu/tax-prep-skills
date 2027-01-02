@@ -50,9 +50,9 @@ Foreign documents require exchange rates from `tax_law_{year}.json`. Verify data
    report is not this gate at all — it is the launcher refusing (no venv, wrong
    interpreter), so read the JSON before acting on the code. Act on the status,
    which says WHICH figures:
-   - **FRESH:** Proceed. Print exchange rates if foreign currencies present (e.g., `EUR: 1.08 per USD`).
+   - **FRESH:** Proceed. Print exchange rates if foreign currencies present (e.g., `EUR: 0.9 per USD`: units of the currency for one dollar).
    - **STALE:** Search the web (live results required — tax figures change annually; if your agent's web access is unavailable or cached-only, STOP and ask the user to paste the current figures with their source URL) for updated IRS yearly average exchange rates. Re-fetch if changed.
-   - **INCOMPLETE:** Check if `exchange_rates` section is populated. If empty and foreign currencies are in `taxpayer_profile.json`, search the web for `"IRS yearly average exchange rate {year} {currency}"` (same live-results requirement and STOP-and-ask degrade path as above). Exchange rates are stored at `tax_law.exchange_rates.{CURRENCY}` (e.g., `{"EUR": 1.08}`).
+   - **INCOMPLETE:** Check if `exchange_rates` section is populated. If empty and foreign currencies are in `taxpayer_profile.json`, search the web for `"IRS yearly average exchange rate {year} {currency}"` (same live-results requirement and STOP-and-ask degrade path as above). Exchange rates are stored at `tax_law.exchange_rates.{CURRENCY}` (e.g., `{"EUR": 0.9}`), the way the IRS table prints them: units of the currency for ONE dollar.
    - **NOT_FOUND:** **STOP.** Tell user to run `/tax-setup` first.
 4. If no foreign currencies in `taxpayer_profile.json`, skip exchange rate printing.
 
@@ -226,7 +226,8 @@ The parsing agent should:
 1. Extract text with the same `parse_utils.py extract` command as Step 3 —
    pdfplumber underneath (it handles Unicode/Cyrillic), masking every page
 2. Use your multilingual ability to understand the content
-3. Convert all amounts to USD using the exchange rate from `tax_law_{year}.json` at path `exchange_rates.{CURRENCY}` (e.g., `exchange_rates.EUR`)
+3. Convert all amounts to USD: DIVIDE each by the exchange rate from `tax_law_{year}.json` at path `exchange_rates.{CURRENCY}` (e.g., `exchange_rates.EUR`).
+   The rate is units of the currency for one dollar: at a rate of 0.9, 900 EUR are $1,000. Never multiply by it
 4. Note the original currency amounts alongside USD conversions
 
 ### 5. Merge Results

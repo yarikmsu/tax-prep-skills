@@ -101,7 +101,7 @@ def _write_cache(tmp_path, year, sdi_wage_limit="omit"):
         "_meta": {"fetched": datetime.now().isoformat()},
         "federal": {"fbar_threshold": 10000, "amt": {"exemption": {"single": 88100, "mfj": 137000, "mfs": 68500}, "phaseout_start": {"single": 626350, "mfj": 1252700, "mfs": 626350}, "rate_28_breakpoint": 239100}},
         "state": state,
-        "exchange_rates": {"EUR": 1.08},
+        "exchange_rates": {"EUR": 0.92},
     }
     (tmp_path / f"tax_law_{year}.json").write_text(json.dumps(data))
 
@@ -260,7 +260,7 @@ def test_empty_underpayment_rates_not_flagged(tmp_path):
                       **_ca_synthetic_form540_law(),
                   "itemized_phaseout": {"single": 244000, "mfj": 488000,
                                         "hoh": 366000}},
-        "exchange_rates": {"EUR": 1.08},
+        "exchange_rates": {"EUR": 0.92},
     }
     (tmp_path / "tax_law_2025.json").write_text(json.dumps(data))
     result = check_freshness(2025, str(tmp_path))
@@ -292,7 +292,7 @@ def test_absent_itemized_phaseout_flagged_for_ca(tmp_path):
         "_meta": {"fetched": datetime.now().isoformat()},
         "federal": {"fbar_threshold": 10000},
         "state": {"name": "California", "sdi_rate": 0.012},
-        "exchange_rates": {"EUR": 1.08},
+        "exchange_rates": {"EUR": 0.92},
     }
     (tmp_path / "tax_law_2025.json").write_text(json.dumps(data))
     result = check_freshness(2025, str(tmp_path))
@@ -311,7 +311,7 @@ def test_absent_amt_key_flagged(tmp_path):
         "state": {"name": "California", "sdi_rate": 0.012,
                   "itemized_phaseout": {"single": 244000, "mfj": 488000,
                                         "hoh": 366000}},
-        "exchange_rates": {"EUR": 1.08},
+        "exchange_rates": {"EUR": 0.92},
     }
     (tmp_path / "tax_law_2025.json").write_text(json.dumps(data))
     result = check_freshness(2025, str(tmp_path))
@@ -373,7 +373,7 @@ def test_verify_source_pinning_audits_exchange_rates():
     # Codex P2 (PR #48 round 3): fetched exchange rates scale reported USD
     # foreign income / FBAR values — they must be source-pinned too.
     d = create_empty_tax_law(2025)
-    d["exchange_rates"] = {"EUR": 1.08, "GBP": 1.28}
+    d["exchange_rates"] = {"EUR": 0.92, "GBP": 0.78}
     assert "exchange_rates" in verify_source_pinning(d)["unpinned"]
     d["_sources"] = {"exchange_rates":
                      "https://www.irs.gov/individuals/international-taxpayers/"
@@ -505,7 +505,7 @@ def test_freshness_non_authoritative_source_is_incomplete(tmp_path):
                            "phaseout_start": {"single": 626350, "mfj": 1252700,
                                               "mfs": 626350},
                            "rate_28_breakpoint": 239100}
-    d["exchange_rates"] = {"EUR": 1.08}
+    d["exchange_rates"] = {"EUR": 0.92}
     d["_sources"] = {"federal.filing_statuses": "https://smartasset.com/x"}
     (tmp_path / "tax_law_2025.json").write_text(json.dumps(d))
     result = check_freshness(2025, str(tmp_path))
@@ -538,7 +538,7 @@ def test_freshness_unpinned_is_advisory_not_status_flip(tmp_path):
                       **_ca_synthetic_form540_law(),
                   "itemized_phaseout": {"single": 244000, "mfj": 488000,
                                         "hoh": 366000}},
-        "exchange_rates": {"EUR": 1.08},
+        "exchange_rates": {"EUR": 0.92},
     }
     (tmp_path / "tax_law_2025.json").write_text(json.dumps(d))
     result = check_freshness(2025, str(tmp_path))
@@ -685,7 +685,7 @@ class TestFlFreshness:
                 },
             },
             "state": fl,
-            "exchange_rates": {"EUR": 1.08},
+            "exchange_rates": {"EUR": 0.92},
             "_sources": {
                 # Legacy schema: this sole pin named the county table while
                 # state_rate was the template's hardcoded 0.06 seed.

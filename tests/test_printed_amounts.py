@@ -527,8 +527,13 @@ def _misread(workspace, doc_id, change):
 
 
 def test_the_tie_out_stops_on_a_misread_box(household):
-    """The return is computed from the same misread, so every other check of the gate agrees."""
-    _misread(household, "w2-one", lambda r: r["key_boxes"].update(federal_withholding_w2=42000.0))
+    """The return is computed from the same misread, and the record has it beside the box too, so every other check agrees."""
+    def misread(row):
+        row["key_boxes"].update(federal_withholding_w2=42000.0)
+        if "boxes" in row:  # the ledger does not keep them
+            (label,) = [label for label in row["boxes"] if parse_records._read_in_boxes(row | {"boxes": {label: 1.0}}).get("federal_withholding_w2")]
+            row["boxes"][label] = 42000.0
+    _misread(household, "w2-one", misread)
     filing.run(household, "return_builder")
     assert filing.read_json(household / "result.json")["form_1040"]["line_25a_w2_withholding"] == 42000
     report = json.loads(filing.run(household, "tie_out", "--json", expected=2))

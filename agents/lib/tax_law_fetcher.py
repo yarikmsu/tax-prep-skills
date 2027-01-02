@@ -391,7 +391,7 @@ def create_empty_tax_law(year: int) -> dict:
         # entity state by /tax-setup when the taxpayer has K-1 income; pinned
         # under _sources as "ptet.<STATE>". CA/NY/NJ modeled.
         "ptet": {},
-        "exchange_rates": {},  # e.g., {"EUR": <annual_avg_rate>} — fetched from IRS.gov yearly average rates
+        "exchange_rates": {},  # {"EUR": <units of the currency for ONE dollar>}, as IRS.gov prints its yearly averages: divide by it
         # H4 source pinning: block-path → authoritative URL the figure was
         # fetched from (e.g. "federal.filing_statuses": "https://www.irs.gov/...").
         # /tax-setup records the primary source per fetched block; check_freshness
